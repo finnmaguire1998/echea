@@ -86,6 +86,36 @@ impl Test {
 }
 
 #[test]
+fn no_card_is_dragged_before_the_arpeggiator_and_it_stays() {
+    for (from, to) in [(1, 2), (2, 1)] {
+        let mut t = with_echoes(2, (3_200.0, 800.0));
+        let add = ActionId::AddEffect(ON_NOTES.1);
+        t.studio.run(add, false, &mut t.text);
+        t.studio.layout(t.size, &mut t.text);
+        let order = t.order();
+        // The place of the instrument is the first of these.
+        let cards = t.studio.sound_panel.cards();
+        let drag = |t: &mut Test, place: usize, x: f32| {
+            let start = t.middle(t.effect_name(place));
+            t.drag(start, [x, start[1]]);
+            t.studio.layout(t.size, &mut t.text);
+        };
+        let past = if to > from { 5.0 } else { -5.0 };
+        let [x, _] = t.middle(cards[to + 1]);
+        drag(&mut t, from, x + past);
+        assert_eq!(t.order(), [order[0], order[2], order[1]], "{from} to {to}");
+        // To the far left, where the arpeggiator is.
+        let [x, _] = t.middle(cards[1]);
+        drag(&mut t, 2, x - 5.0);
+        assert_eq!(t.order(), order);
+        // The arpeggiator itself stays.
+        let [x, _] = t.middle(cards[3]);
+        drag(&mut t, 0, x + 5.0);
+        assert_eq!(t.order(), order);
+    }
+}
+
+#[test]
 fn a_card_is_dragged_by_its_name() {
     for (from, to) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
         let mut t = with_echoes(3, (2_400.0, 800.0));
