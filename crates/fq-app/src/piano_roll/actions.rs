@@ -1,6 +1,7 @@
 //! What the menus and shortcuts do with notes: cutting, copying, quantising and the like.
 
 use super::*;
+use crate::note_rules::Rules;
 
 impl PianoRoll {
     /// Whether an action would do anything now.
@@ -14,6 +15,13 @@ impl PianoRoll {
             NoteAction::ChooseAll | NoteAction::Quantise => self.reachable().next().is_some(),
             // A synth part with no notes can be given a melody.
             NoteAction::Reshape => !self.is_drums() || self.reachable().next().is_some(),
+            NoteAction::ChooseRow => {
+                let pitch = self.pitch;
+                self.reachable().any(|(_, note)| note.pitch == pitch)
+            }
+            NoteAction::ShowOthers => self.can_show_others(),
+            NoteAction::SwitchPart => self.seen_behind().next().is_some(),
+            NoteAction::PlayChosen => !self.chosen.is_empty(),
             NoteAction::Paste => !self.copied.is_empty(),
             NoteAction::Cut | NoteAction::Copy | NoteAction::Duplicate | NoteAction::Delete => {
                 self.has_target()
@@ -40,7 +48,11 @@ impl PianoRoll {
         }
         if !matches!(
             action,
-            NoteAction::Fit | NoteAction::Reshape | NoteAction::MarkCrowded
+            NoteAction::Fit
+                | NoteAction::Reshape
+                | NoteAction::MarkCrowded
+                | NoteAction::ShowOthers
+                | NoteAction::PlayChosen
         ) {
             self.anchor = None;
         }
@@ -120,9 +132,26 @@ impl PianoRoll {
             NoteAction::Quantise => self.quantise(),
             NoteAction::OpenUp => self.open_up(),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
-            // The studio does this.
-            NoteAction::Reshape => {}
+            NoteAction::ChooseRow => self.choose_row(self.pitch, false),
+            NoteAction::ShowOthers => self.show_others = !self.show_others,
+            NoteAction::SwitchPart => self.ask_for_part(),
+            // The studio does these.
+            NoteAction::Reshape | NoteAction::PlayChosen => {}
         }
+    }
+
+    /// Chooses every note on this row, as well as those chosen already if `keeps`.
+    pub(super) fn choose_row(&mut self, pitch: u8, keeps: bool) {
+        let rules = Rules {
+            pitches: 1_u128.checked_shl(pitch.into()),
+            ..Rules::default()
+        };
+        let row = rules.matching(self.reachable());
+        if !keeps {
+            self.chosen.clear();
+        }
+        self.chosen.extend(row);
+        self.anchor = None;
     }
 
     /// Remembers a right-click, for the menu.

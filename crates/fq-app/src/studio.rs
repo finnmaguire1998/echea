@@ -87,6 +87,8 @@ mod mixing;
 mod pack_tests;
 mod packs;
 mod pads;
+mod parts;
+pub use parts::Only;
 mod panel;
 mod reshaping;
 mod shortcuts;
@@ -297,6 +299,8 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// Set while only the chosen notes play, with where that ends.
+    plays_chosen_until: Option<i64>,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
     /// Where the pointer is, while it is in the window.
@@ -488,7 +492,7 @@ impl<O: Output> Studio<O> {
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                let mut items = note_items([false; 2], [true, false], |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
@@ -539,6 +543,7 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            plays_chosen_until: None,
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder),
@@ -1038,6 +1043,7 @@ impl<O: Output> Studio<O> {
             self.history.end_step();
         }
         redraw |= self.follow_timeline(text);
+        redraw |= self.follow_asked_part(text);
         if let Event::SecondaryDown { point, .. } = *event {
             redraw |= self.open_context(point, outcome.used, text);
         }
@@ -1533,8 +1539,12 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        let holds = self.follow_held_note();
+        // A held note is heard already.
         for (pitch, velocity) in self.roll().take_heard() {
-            self.sound.preview(pitch, velocity, self.history.song());
+            if !holds {
+                self.sound.preview(pitch, velocity, self.history.song());
+            }
         }
         if let Some(message) = self.roll().take_message().filter(|_| !refused) {
             self.note_message = Some(message);
@@ -2053,8 +2063,8 @@ impl<O: Output> Studio<O> {
         let folded = self.folded_tools();
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
-        let marks = roll.marks_crowded();
-        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        let ticks = [roll.marks_crowded(), roll.shows_others()];
+        let mut items = note_items(folded, ticks, |action| roll.can(action), &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
@@ -2079,6 +2089,7 @@ impl<O: Output> Studio<O> {
 
     /// Makes the screen agree with the sound. Returns whether it changed.
     fn refresh(&mut self) -> bool {
+        self.follow_chosen();
         let recording = self.live.is_recording();
         self.sound.set_open_ended(recording, self.history.song());
         let playing = self.sound.is_playing();

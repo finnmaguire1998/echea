@@ -275,6 +275,7 @@ pub fn all() -> Vec<ActionId> {
         Theme(look::Theme::Light),
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
+        Note(NoteAction::ChooseRow),
         Note(NoteAction::Cut),
         Note(NoteAction::Copy),
         Note(NoteAction::Paste),
@@ -288,6 +289,9 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::StretchShorter),
         Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
+        Note(NoteAction::PlayChosen),
+        Note(NoteAction::ShowOthers),
+        Note(NoteAction::SwitchPart),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
         Louder,
@@ -446,6 +450,10 @@ impl ActionId {
                 NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
                 NoteAction::Reshape => "notes.reshape",
+                NoteAction::ChooseRow => "notes.choose_row",
+                NoteAction::PlayChosen => "notes.play_chosen",
+                NoteAction::ShowOthers => "notes.show_other_parts",
+                NoteAction::SwitchPart => "notes.switch_part",
             },
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
@@ -693,6 +701,10 @@ impl ActionId {
                 NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
                 NoteAction::Reshape => "transform change tools",
+                NoteAction::ChooseRow => "select pitch note name drum",
+                NoteAction::PlayChosen => "hear listen selection preview",
+                NoteAction::ShowOthers => "ghost faint tracks behind",
+                NoteAction::SwitchPart => "ghost faint go to track",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
@@ -830,6 +842,10 @@ impl ActionId {
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
+                | NoteAction::ChooseRow
+                | NoteAction::PlayChosen
+                | NoteAction::ShowOthers
+                | NoteAction::SwitchPart
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded => {
                     return None;

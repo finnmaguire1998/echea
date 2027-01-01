@@ -36,6 +36,7 @@ mod midi;
 mod mixer;
 mod move_lane;
 mod note_edits;
+mod note_rules;
 mod options;
 mod outputs;
 mod pacer;

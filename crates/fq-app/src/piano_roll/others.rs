@@ -1,0 +1,123 @@
+//! The notes of other tracks, shown faintly behind the part that is being written. They are
+//! only to look at: nothing that edits notes can reach them.
+
+use fq_model::{ClipId, Song, TrackId};
+
+use super::*;
+
+/// The most that are shown, so that the view stays within its drawing limit.
+pub(super) const MOST_BEHIND: usize = 4096;
+
+/// A note of another track, placed in the time of the part that is shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Behind {
+    pub track: TrackId,
+    pub clip: ClipId,
+    pub note: Note,
+}
+
+/// What other tracks play while this part plays for the first time, without drums.
+pub(super) fn behind(song: &Song, track: TrackId, clip: ClipId, length: i64) -> Vec<Behind> {
+    let Some(here) = song.clip(clip) else {
+        return Vec::new();
+    };
+    // Where the content of this part begins in the song.
+    let base = here.times().start - here.times().offset;
+    let seen = base..base.saturating_add(length);
+    let mut behind = Vec::new();
+    for (other, of) in song.tracks() {
+        if other == track || Rows::of(of).are_drums() {
+            continue;
+        }
+        for (id, clip) in of.clips() {
+            let times = clip.times();
+            if times.end() <= seen.start || times.start >= seen.end {
+                continue;
+            }
+            for pass in times.passes() {
+                let passed = pass.content.end - pass.content.start;
+                if pass.at + passed <= seen.start || pass.at >= seen.end {
+                    continue;
+                }
+                for (_, mut note) in clip.notes() {
+                    if !pass.content.contains(&note.start) {
+                        continue;
+                    }
+                    let at = pass.at + (note.start - pass.content.start);
+                    // As long as it sounds in this pass.
+                    let end = at + note.length.min(pass.content.end - note.start);
+                    let (at, end) = (at.max(seen.start), end.min(seen.end));
+                    if at >= end {
+                        continue;
+                    }
+                    (note.start, note.length) = (at - base, end - at);
+                    behind.push(Behind {
+                        track: other,
+                        clip: id,
+                        note,
+                    });
+                    if behind.len() == MOST_BEHIND {
+                        return behind;
+                    }
+                }
+            }
+        }
+    }
+    behind
+}
+
+impl PianoRoll {
+    /// Whether other tracks' notes show behind this part.
+    pub fn shows_others(&self) -> bool {
+        self.show_others
+    }
+
+    /// The note that the pointer is holding, which is heard until it is let go, as its pitch
+    /// and loudness.
+    pub fn held_note(&self) -> Option<(u8, u8)> {
+        let drag = self.drag.as_ref()?;
+        let heard = matches!(drag.kind, DragKind::Move | DragKind::Draw);
+        heard.then_some((drag.now.pitch, drag.now.velocity))
+    }
+
+    /// The part that was asked for by a click on one of its faint notes, or from the menu.
+    pub fn take_asked_part(&mut self) -> Option<(TrackId, ClipId)> {
+        self.asked_part.take()
+    }
+
+    /// Whether other parts can be seen here. Drum rows mean nothing to other instruments.
+    pub(super) fn can_show_others(&self) -> bool {
+        !self.is_drums()
+    }
+
+    /// Those that show now.
+    pub(super) fn seen_behind(&self) -> impl Iterator<Item = &Behind> {
+        let shows = self.show_others && self.can_show_others();
+        self.behind.iter().filter(move |_| shows)
+    }
+
+    /// The part of the faint note at this pitch and tick. The one that starts last is on top.
+    pub(super) fn behind_at(&self, pitch: u8, tick: i64) -> Option<(TrackId, ClipId)> {
+        let at = |behind: &&Behind| {
+            let note = behind.note;
+            note.pitch == pitch && (note.start..note.end()).contains(&tick)
+        };
+        let found = self.seen_behind().filter(at);
+        let top = found.max_by_key(|behind| behind.note.start)?;
+        Some((top.track, top.clip))
+    }
+
+    /// Goes to the part of the faint note at the keyboard's place, or of the first one.
+    pub(super) fn ask_for_part(&mut self) {
+        let first = self.seen_behind().next();
+        let first = first.map(|behind| (behind.track, behind.clip));
+        self.asked_part = self.behind_at(self.pitch, self.tick).or(first);
+    }
+
+    pub(super) fn paint_behind(&self, grid: Rect, theme: Theme, scene: &mut Scene) {
+        let color = theme.faint_text().with_opacity(0.3);
+        for behind in self.seen_behind() {
+            self.paint_note(grid, behind.note, color, scene);
+        }
+    }
+}

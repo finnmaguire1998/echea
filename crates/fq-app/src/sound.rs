@@ -3,6 +3,7 @@
 //! The song and the wish to play belong to the interface. This sends them to the
 //! engine, and sends them again if the engine could not take them the first time.
 
+use crate::studio::Only;
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -221,6 +222,8 @@ pub struct Sound<O> {
     /// The last short note that was asked for while the device was opening: its track,
     /// pitch and velocity.
     unsent_preview: Option<(TrackId, u8, u8)>,
+    /// While set, only these notes are heard.
+    only: Option<Only>,
     /// A sound to try once the device is open, on no track of the song.
     unsent_audition: Option<(TrackId, Track, u8, u8)>,
     /// What shows how a sound is, while it plays or is paused.
@@ -348,6 +351,7 @@ impl<O: Output> Sound<O> {
             midi_sender: Some(midi_sender),
             live_news: VecDeque::new(),
             unsent_preview: None,
+            only: None,
             solo_pads: BTreeSet::new(),
             unsent_audition: None,
             phrase: None,
@@ -708,6 +712,15 @@ impl<O: Output> Sound<O> {
     pub fn take_device_peak(&mut self, device: Option<DeviceId>) -> Peak {
         let link = self.link.as_mut();
         link.map_or_else(Peak::default, |link| link.band.take_device_peak(device))
+    }
+
+    /// Only these notes are heard from now on, or all of them again. It is only for
+    /// listening, and no part of the song.
+    pub fn set_only(&mut self, only: Option<Only>) {
+        self.only = only;
+        if let Some(link) = &mut self.link {
+            link.unsent = true;
+        }
     }
 
     /// Plays one short note.
@@ -1300,7 +1313,8 @@ impl<O: Output> Sound<O> {
             if std::mem::take(&mut link.another_song) {
                 link.band.start_another_song();
             }
-            let result = link.band.update(song, &self.sounds);
+            let some = self.only.as_ref().map(|only| only.of(song));
+            let result = link.band.update(some.as_ref().unwrap_or(song), &self.sounds);
             self.updated(result, song);
         }
         if fresh && !self.send_first_notes(song) {

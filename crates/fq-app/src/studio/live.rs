@@ -42,7 +42,13 @@ pub struct KeyChange {
 enum Source {
     Letter(Letter),
     Pointer,
+    /// A note that the pointer holds in the note view.
+    Roll,
 }
+
+/// Marks the keys of notes that are held in the note view. Like other previews, they are not
+/// remembered or recorded.
+const ROLL_KEYS: u64 = 1 << 62;
 
 struct Held {
     source: Source,
@@ -338,11 +344,18 @@ impl<O: Output> Studio<O> {
     }
 
     fn start_live(&mut self, source: Source, pitch: u8) {
+        let velocity = self.keys().velocity();
+        self.start_live_at(source, pitch, velocity);
+    }
+
+    fn start_live_at(&mut self, source: Source, pitch: u8, velocity: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
-        let key = LiveKey(self.live.next_key);
+        let mut key = LiveKey(self.live.next_key);
+        if matches!(source, Source::Roll) {
+            key.0 |= ROLL_KEYS;
+        }
         self.live.next_key = self.live.next_key.wrapping_add(1);
-        let velocity = self.keys().velocity();
         let action = LiveAction::Start { pitch, velocity };
         let note = LiveNote {
             key,
@@ -378,6 +391,24 @@ impl<O: Output> Studio<O> {
             action: LiveAction::End,
         };
         self.sound.play_live(note, self.history.song());
+    }
+
+    /// Holds the note that the pointer holds in the note view, for as long as it does. While
+    /// recording, it only gets the short preview, so that it is not taken down. Returns whether
+    /// a note is held.
+    pub(super) fn follow_held_note(&mut self) -> bool {
+        let recording = self.live.is_recording();
+        let wanted = self.roll().held_note().filter(|_| !recording);
+        let held = self.live.held.iter();
+        let mut held = held.filter(|held| matches!(held.source, Source::Roll));
+        let now = held.next().map(|held| held.pitch);
+        if now != wanted.map(|(pitch, _)| pitch) {
+            match wanted {
+                Some((pitch, velocity)) => self.start_live_at(Source::Roll, pitch, velocity),
+                None => self.end_live(Source::Roll, self.live.input_time),
+            }
+        }
+        wanted.is_some()
     }
 
     /// Plays what the pointer did to the on-screen keys.
@@ -474,6 +505,12 @@ impl<O: Output> Studio<O> {
         while let Some(news) = self.sound.next_live_news() {
             let ends_run = match news {
                 LiveNews::Played(track, played) => {
+                    if let Played::Note { note, .. } = played
+                        && note.key.0 & ROLL_KEYS != 0
+                        && !MIDI_KEYS.contains(&note.key.0)
+                    {
+                        continue;
+                    }
                     if let Played::Note { note, .. } = played
                         && MIDI_KEYS.contains(&note.key.0)
                     {
