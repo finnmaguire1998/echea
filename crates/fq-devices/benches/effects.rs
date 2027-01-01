@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser and Reverb take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive and Compressor take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{equaliser, filter, reverb, tone, utility};
+use fq_devices::{compressor, crush, drive, equaliser, filter, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -60,6 +60,33 @@ fn main() {
         (reverb::BASS_IN_MIDDLE, [0.0, 1.0]),
         (reverb::AMOUNT, [10.0, 100.0]),
     ];
+    let crush_values = [
+        // The fastest, so that it rounds as often as it can.
+        (crush::RATE, [47_000.0, 48_000.0]),
+        (crush::BITS, [4.0, 15.0]),
+        (crush::JITTER, [0.0, 100.0]),
+        (crush::SMOOTH, [0.0, 1.0]),
+        (crush::MIX, [0.0, 100.0]),
+    ];
+    let drive_values = [
+        (drive::SHAPE, [0.0, 2.0]),
+        (drive::DRIVE, [0.0, 100.0]),
+        (drive::TONE, [-100.0, 100.0]),
+        (drive::CLEAN_BASS, [0.0, 1.0]),
+        (drive::MIX, [0.0, 100.0]),
+        (drive::LEVEL, [-24.0, 24.0]),
+    ];
+    let compressor_values = [
+        (compressor::STARTS_AT, [-60.0, 0.0]),
+        (compressor::STRENGTH, [20.0, 1.0]),
+        (compressor::ATTACK, [0.1, 100.0]),
+        (compressor::RELEASE, [10.0, 1_000.0]),
+        (compressor::AUTO_RELEASE, [0.0, 1.0]),
+        (compressor::KEEP_BASS_OUT, [500.0, 20.0]),
+        (compressor::BLEND, [0.0, 100.0]),
+        (compressor::LEVEL, [-24.0, 24.0]),
+        (compressor::LISTEN, [0.0, 1.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -98,6 +125,28 @@ fn main() {
             reverb_values,
             moving,
         );
+        let mut device = crush::Crush::with_values(&[
+            (crush::RATE, 48_000.0),
+            (crush::JITTER, 100.0),
+            (crush::SMOOTH, 1.0),
+            (crush::MIX, 50.0),
+        ]);
+        measure(&format!("Crush, {name}"), &mut device, crush_values, moving);
+        let mut device = drive::Drive::with_values(&[(drive::SHAPE, 2.0), (drive::DRIVE, 100.0)]);
+        measure(&format!("Drive, {name}"), &mut device, drive_values, moving);
+        for watched in [false, true] {
+            let mut device = compressor::Compressor::with_values(&[(compressor::STARTS_AT, -30.0)]);
+            if let Some(readings) = device.readings() {
+                readings.watch(watched);
+            }
+            let watched = if watched { "watched" } else { "not watched" };
+            measure(
+                &format!("Compressor, {name}, {watched}"),
+                &mut device,
+                compressor_values,
+                moving,
+            );
+        }
     }
 }
 

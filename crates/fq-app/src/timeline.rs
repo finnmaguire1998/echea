@@ -27,8 +27,8 @@ use crate::{
     clip_drag::{self, Part},
     mixer::is_heard,
     piano_roll::{KEY_ZOOM, grid_lines, shape_numbers},
+    row_height::{Height, Heights},
     song_area::MUTED,
-    track_list::ROW,
 };
 
 /// The height of the ruler.
@@ -161,6 +161,12 @@ pub struct Timeline {
     numbers: Vec<(i64, TextLayout)>,
     /// The height that the rows have to fill.
     pub height: f32,
+    /// The tracks whose rows are folded or tall.
+    heights: Heights,
+    /// Room above the first row and below the last, which is left when rows change height
+    /// so that the one that was clicked does not move.
+    above: f32,
+    below: f32,
 }
 
 /// The clips of one track.
@@ -172,6 +178,8 @@ struct Row {
     times: Vec<ClipTimes>,
     color: u8,
     muted: bool,
+    /// How tall it is, in points.
+    height: f32,
 }
 
 /// The loop, while someone drags it. The song has not changed yet.
@@ -257,6 +265,9 @@ impl Timeline {
             asked: Vec::new(),
             numbers: Vec::new(),
             height: 0.0,
+            heights: Heights::new(),
+            above: 0.0,
+            below: 0.0,
         };
         timeline.set_content();
         timeline
@@ -268,8 +279,70 @@ impl Timeline {
         self.solo.clone_from(solo);
     }
 
+    pub fn heights(&self) -> &Heights {
+        &self.heights
+    }
+
+    /// Which rows are folded or tall, from now on.
+    pub fn set_heights(&mut self, heights: Heights) {
+        self.heights = heights;
+        for row in &mut self.rows {
+            let height = self.heights.get(&row.track).copied();
+            row.height = height.unwrap_or_default().points();
+        }
+    }
+
+    /// Which rows are folded or tall, keeping the top of the row at `anchor` where it is
+    /// in a list that is scrolled this far. Returns how far to scroll it.
+    pub fn change_heights(&mut self, heights: Heights, anchor: usize, scroll: f32) -> f32 {
+        let seen = self.span(anchor).0 - scroll;
+        self.above = 0.0;
+        self.set_heights(heights);
+        let scroll = self.span(anchor).0 - seen;
+        self.above = (-scroll).max(0.0);
+        self.below = scroll.max(0.0);
+        self.below
+    }
+
+    /// The room below the last row, if any was left.
+    pub fn below(&self) -> f32 {
+        self.below
+    }
+
+    /// Gives up room that was left, as the list is scrolled this far down. Returns whether
+    /// scrolling down closed some above the first row, which has then used the scroll.
+    pub fn close_room(&mut self, down: f32) -> bool {
+        self.below = (self.below + down.min(0.0)).max(0.0);
+        let closed = down.clamp(0.0, self.above);
+        self.above -= closed;
+        closed > 0.0
+    }
+
+    /// The top of a track's row, measured from where the first one usually is, and its height. Past
+    /// the last track is where a new one would go.
+    pub fn span(&self, place: usize) -> (f32, f32) {
+        let above = self.rows.iter().take(place);
+        let top = self.above + above.map(|row| row.height).sum::<f32>();
+        let row = self.rows.get(place);
+        (top, row.map_or(Height::Normal.points(), |row| row.height))
+    }
+
+    /// The place of the row at this height, measured from the top of the first, or the
+    /// number of tracks below them all.
+    pub fn place_at(&self, y: f32) -> usize {
+        let mut bottom = self.above;
+        let place = self.rows.iter().position(|row| {
+            bottom += row.height;
+            y < bottom
+        });
+        place.unwrap_or(self.rows.len())
+    }
+
     /// Shows the song as it is now.
     pub fn show(&mut self, song: &Song, track: TrackId, clip: Option<ClipId>) {
+        if self.rows.len() != song.tracks().count() {
+            (self.above, self.below) = (0.0, 0.0);
+        }
         self.loudness.show(song);
         if self.loop_range != song.loop_range() {
             // What a drag would do may no longer be right.
@@ -282,6 +355,8 @@ impl Timeline {
                 Row::new(id, track, faint)
             })
             .collect();
+        let heights = std::mem::take(&mut self.heights);
+        self.set_heights(heights);
         self.row = song.tracks().position(|(id, _)| id == track).unwrap_or(0);
         if self.chosen != clip {
             self.pointed_empty = false;
@@ -313,6 +388,7 @@ impl Timeline {
     /// Starts again at the beginning of another song. Show it afterwards.
     pub fn restart(&mut self) {
         self.loudness.clear();
+        (self.above, self.below) = (0.0, 0.0);
         self.cursor = 0;
         self.reach = 0;
         self.drag = None;
@@ -1043,6 +1119,9 @@ impl Timeline {
         let grid = self.grid();
         let at = self.across.at(point[0]);
         let last = self.rows.len().saturating_sub(1);
+        // The pointer is measured from the top of the row that was pressed.
+        let from = self.clip_drag.as_ref().map_or(0, |drag| drag.from);
+        let under = self.place_at(self.span(from).0 + point[1]).min(last);
         let Some(drag) = &mut self.clip_drag else {
             return;
         };
@@ -1070,8 +1149,7 @@ impl Timeline {
             }
         };
         if drag.id.is_some() && drag.part == Part::Body && !in_strip {
-            let down = (point[1] / ROW).floor() as isize;
-            drag.row = drag.from.saturating_add_signed(down).min(last);
+            drag.row = under;
         }
         if !drag.with.is_empty() {
             // The whole group stops where one of them would leave.
@@ -1424,6 +1502,7 @@ impl Row {
             times: track.clips().map(|(_, clip)| clip.times()).collect(),
             color: info.color,
             muted,
+            height: Height::Normal.points(),
         }
     }
 }
@@ -1668,13 +1747,13 @@ impl Widget for RowView {
             }
             Event::PointerMove { point } if timeline.box_drag.is_some() => {
                 let at = timeline.across.at(point[0]).round() as i64;
-                let down = match self.place {
-                    Some(_) => (point[1] / ROW).floor() as isize,
-                    None => 0,
-                };
                 let last = timeline.rows.len().saturating_sub(1);
+                let under = match self.place {
+                    Some(_) => timeline.place_at(timeline.span(row).0 + point[1]),
+                    None => row,
+                };
                 if let Some(drag) = &mut timeline.box_drag {
-                    drag.to = (at, row.saturating_add_signed(down).min(last));
+                    drag.to = (at, under.min(last));
                 }
             }
             Event::PointerUp { .. } if timeline.box_drag.is_some() => {
@@ -1700,8 +1779,9 @@ impl Widget for RowView {
                 let drag = timeline.clip_drag.as_ref();
                 if let Some(drag) = drag.filter(|drag| drag.moved && !in_strip) {
                     // Brings tracks that are out of sight into it.
-                    let top = (drag.row as f32 - drag.from as f32) * ROW;
-                    ctx.show_area(Rect::new(point[0].max(0.0), top, 1.0, ROW));
+                    let (top, height) = timeline.span(drag.row);
+                    let top = top - timeline.span(drag.from).0;
+                    ctx.show_area(Rect::new(point[0].max(0.0), top, 1.0, height));
                 }
             }
             Event::ModifiersChanged(modifiers) => {

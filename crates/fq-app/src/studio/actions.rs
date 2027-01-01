@@ -21,6 +21,7 @@ use crate::{
     mixer::Request,
     recent_file,
     reshape::ToolKind,
+    row_height::Height,
     track_list::{Choice, Request as Asked, short_name},
 };
 use crate::{effect_row::EFFECTS, pads::Choice as PadChoice};
@@ -440,6 +441,16 @@ impl<O: Output> Studio<O> {
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
             },
+            ActionId::Height(height) => match height {
+                Height::Folded => "Fold the track",
+                Height::Normal => "Reset the track's height",
+                Height::Tall => "Make the track tall",
+            },
+            ActionId::AllHeights(height) => match height {
+                Height::Folded => "Fold all tracks",
+                Height::Normal => "Reset every track's height",
+                Height::Tall => "Make all tracks tall",
+            },
             ActionId::ChooseTrack(id) => {
                 let track = self.song().track(id);
                 let name = track.map_or(String::new(), |track| short_name(track.info()));
@@ -460,6 +471,8 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
+            ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
                 effect_row::Choice::Switch => {
@@ -1196,6 +1209,12 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Track(choice) => {
                 self.change_tracks(Asked::Menu(self.chosen_place(), choice), None, text);
+            }
+            ActionId::Height(height) => {
+                self.set_height(self.chosen_place(), height, false, text);
+            }
+            ActionId::AllHeights(height) => {
+                self.set_height(self.chosen_place(), height, true, text);
             }
             ActionId::ChooseTrack(id) => {
                 if let Some(place) = track_list::place_of(self.song(), id) {

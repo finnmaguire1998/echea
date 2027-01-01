@@ -5,7 +5,10 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use fq_devices::echo::{AMOUNT, Echo, ID, REPEATS, SIDE_TO_SIDE, TIME, TONE};
+use fq_devices::echo::{
+    AMOUNT, Echo, HOLD, ID, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
+};
+use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
     Curve, Device, DeviceEvent, DeviceKind, EventBuffer, ParameterId, ParameterKind, ProcessConfig,
     ProcessContext, Tail, TimedEvent, Transport,
@@ -204,8 +207,12 @@ fn the_controls_are_permanent() {
         (1, "Time", [0.0, 5.0], 2.0),
         (2, "Repeats", [0.0, 80.0], 40.0),
         (3, "Amount", [0.0, 100.0], 30.0),
+        (7, "Right time", [0.0, 6.0], 0.0),
         (4, "Tone", [500.0, 18_000.0], 5_000.0),
         (5, "Side to side", [0.0, 1.0], 0.0),
+        (8, "Wow", [0.0, 100.0], 0.0),
+        (9, "Nudge", [-30.0, 30.0], 0.0),
+        (6, "Hold", [0.0, 1.0], 0.0),
     ];
     assert_eq!(found, expected);
 
@@ -215,6 +222,11 @@ fn the_controls_are_permanent() {
     };
     let times = ["1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2"];
     assert_eq!(*names, times);
+    let ParameterKind::Choice { names, .. } = &descriptor.parameters[3].kind else {
+        panic!("Right time is not a choice");
+    };
+    assert_eq!(names[0], "Same");
+    assert_eq!(names[1..], times);
     let numbers: Vec<_> = (descriptor.parameters.iter())
         .filter_map(|p| match &p.kind {
             ParameterKind::Number { unit, curve, .. } => Some((&**unit, *curve)),
@@ -225,6 +237,8 @@ fn the_controls_are_permanent() {
         ("%", Curve::Linear),
         ("%", Curve::Linear),
         ("Hz", Curve::Exponential),
+        ("%", Curve::Linear),
+        ("ms", Curve::Linear),
     ];
     assert_eq!(numbers, expected);
 }
@@ -346,11 +360,15 @@ fn random_changes(
     let mut events = Vec::new();
     let mut frame = 0;
     while frame < frames {
-        events.push(match random.below(5) {
+        events.push(match random.below(9) {
             0 => set(frame, TIME, random.below(6) as f32),
             1 => set(frame, REPEATS, random.part() * repeats),
             2 => set(frame, AMOUNT, random.part() * 100.0),
             3 => set(frame, TONE, 500.0 * 36_f32.powf(random.part())),
+            4 => set(frame, HOLD, random.below(2) as f32),
+            5 => set(frame, RIGHT_TIME, random.below(7) as f32),
+            6 => set(frame, WOW, random.below(3) as f32 * 50.0),
+            7 => set(frame, NUDGE, random.part() * 60.0 - 30.0),
             _ => set(frame, SIDE_TO_SIDE, random.below(2) as f32),
         });
         frame += random.below(most);
@@ -375,7 +393,7 @@ fn it_sounds_the_same_at_any_block_size() {
         run(&mut echo, (&left, &right), &tempos, &events, blocks)
     };
     let expected = render(&[1_000]);
-    for blocks in [&[1][..], &[64], &[256], &[0, 1, 7, 0, 0, 640, 33]] {
+    for blocks in [&[1][..], &[7], &[64], &[256], &[0, 1, 7, 0, 0, 640, 33]] {
         assert!(render(blocks) == expected, "{blocks:?}");
     }
 }
@@ -566,7 +584,7 @@ fn playing_never_uses_the_heap() {
                     0 => f32::from_bits(random.next()),
                     _ => random.part() * 100.0,
                 };
-                set(i * 85, ParameterId(random.below(7) as u32), value)
+                set(i * 85, ParameterId(random.below(11) as u32), value)
             });
             let bpm = match random.below(4) {
                 0 => f64::from(f32::from_bits(random.next())),
@@ -625,4 +643,453 @@ fn without_input_it_plays_only_echoes() {
     });
     assert_eq!(left[10], 0.5);
     assert_eq!(left.iter().filter(|sample| **sample != 0.0).count(), 1);
+}
+
+/// How the echo worked before it had Hold, Right time, Wow and Nudge, written plainly. Songs
+/// from then must still sound the same.
+struct Before {
+    sound: Vec<[f32; 2]>,
+    /// Repeats, Amount, Side to side and the strength of the filter.
+    controls: [Smoother; 4],
+    filtered: [f32; 2],
+    /// The old and the new distance, the one wanted, and how much of a fade is done.
+    distance: (usize, usize, usize, usize),
+}
+
+const FADE: usize = 1_440;
+
+impl Before {
+    fn new() -> Self {
+        let glide = || Smoother::new(RATE as f32, 0.02, 0.0);
+        Self {
+            sound: Vec::new(),
+            controls: [glide(), glide(), glide(), glide()],
+            filtered: [0.0; 2],
+            distance: (1, 1, 1, FADE),
+        }
+    }
+
+    fn follow(&mut self, [time, repeats, amount, tone, side]: [f32; 5], bpm: f64) {
+        let wanted = (BEATS[time as usize] * 60.0 / bpm * RATE).round() as usize;
+        let strength = 1.0 - (-std::f32::consts::TAU * tone / RATE as f32).exp();
+        let values = [repeats / 100.0, amount / 100.0, side, strength];
+        for (control, value) in self.controls.iter_mut().zip(values) {
+            if self.sound.is_empty() {
+                control.jump(value);
+            } else {
+                control.set_target(value);
+            }
+        }
+        self.distance.2 = wanted;
+        if self.sound.is_empty() {
+            self.distance = (wanted, wanted, wanted, FADE);
+        }
+    }
+
+    fn next(&mut self, input: [f32; 2]) -> [f32; 2] {
+        let clean = |s: f32| if s.abs() >= 1e-15 { s } else { 0.0 };
+        let mix = |from: [f32; 2], to: [f32; 2], part: f32| {
+            [0, 1].map(|side| from[side] * (1.0 - part) + to[side] * part)
+        };
+        let (from, to, wanted, done) = &mut self.distance;
+        if *done >= FADE && to != wanted {
+            (*from, *to, *done) = (*to, *wanted, 0);
+        }
+        *done = (*done + 1).min(FADE);
+        let part = *done as f32 / FADE as f32;
+        let read = |distance| {
+            let place = self.sound.len().checked_sub(distance);
+            place.map_or([0.0; 2], |place| self.sound[place])
+        };
+        let echo = if part < 1.0 {
+            mix(read(*from), read(*to), part)
+        } else {
+            read(*to)
+        };
+        let [repeats, amount, side, strength] = &mut self.controls;
+        let strength = strength.next_sample();
+        for (filtered, echo) in self.filtered.iter_mut().zip(echo) {
+            *filtered = clean(*filtered + strength * (echo - *filtered));
+        }
+        let repeats = repeats.next_sample();
+        let [left, right] = self.filtered.map(|side| side * repeats);
+        let straight = [input[0] + left, input[1] + right];
+        let crossed = [0.5 * input[0] + 0.5 * input[1] + right, left];
+        let new = mix(straight, crossed, side.next_sample());
+        self.sound.push(new.map(clean));
+        let amount = amount.next_sample();
+        [0, 1].map(|side| input[side] + echo[side] * amount)
+    }
+}
+
+#[test]
+fn old_songs_sound_the_same() {
+    let frames = 400_000;
+    let (left, right) = (noise(frames, 21), noise(frames, 22));
+    let old = [TIME, REPEATS, AMOUNT, TONE, SIDE_TO_SIDE];
+    let mut events = random_changes(&mut Random(23), frames, 3_000, 80.0);
+    events.retain(|event| {
+        let DeviceEvent::SetParameter { id, .. } = event.event else {
+            return false;
+        };
+        old.contains(&id)
+    });
+    let tempos = [
+        (0, 120.0),
+        (90_001, 20.0),
+        (250_000, 300.0),
+        (251_000, 97.3),
+    ];
+    let mut echo = Echo::new();
+    prepare(&mut echo, RATE, 256);
+    let out = run(&mut echo, (&left, &right), &tempos, &events, &[256]);
+
+    let mut before = Before::new();
+    let mut values = [2.0, 40.0, 30.0, 5_000.0, 0.0];
+    let mut bpm = 120.0;
+    before.follow(values, bpm);
+    let mut waiting = events.iter().peekable();
+    for frame in 0..frames {
+        if let Some((_, new)) = tempos.iter().find(|(at, _)| *at == frame) {
+            bpm = *new;
+            before.follow(values, bpm);
+        }
+        while let Some(event) = waiting.next_if(|event| event.frame == frame) {
+            if let DeviceEvent::SetParameter { id, value } = event.event {
+                values[old.iter().position(|old| *old == id).unwrap()] = value;
+                before.follow(values, bpm);
+            }
+        }
+        let expected = before.next([left[frame], right[frame]]);
+        assert_eq!([out.0[frame], out.1[frame]], expected, "{frame}");
+    }
+}
+
+/// Plays this for a while, and then only the echoes of it.
+fn held(values: &[(ParameterId, f32)], bpm: f64, rounds: usize) -> (Echo, usize) {
+    let mut echo = Echo::with_values(values);
+    prepare(&mut echo, RATE, 1_000);
+    // Longer than either side, and no whole number of blocks.
+    let frames = (2.0 * 60.0 / bpm * RATE) as usize + 12_345;
+    let (left, right) = (noise(frames, 31), noise(frames, 32));
+    for _ in 0..rounds {
+        run(&mut echo, (&left, &right), &[(0, bpm)], &[], &[256]);
+    }
+    (echo, frames)
+}
+
+fn silence(echo: &mut Echo, frames: usize, bpm: f64, events: &[TimedEvent]) -> Sound {
+    let silence = vec![0.0; frames];
+    run(echo, (&silence, &silence), &[(0, bpm)], events, &[1_000])
+}
+
+/// Ten minutes, in which every round must be exactly the one before.
+#[test]
+fn a_held_echo_never_fades_or_grows() {
+    for (side_to_side, right_time, round) in
+        [(0.0, 0.0, 12_000), (1.0, 0.0, 24_000), (0.0, 1.0, 12_000)]
+    {
+        let values = [
+            (TIME, 1.0),
+            (REPEATS, 80.0),
+            (AMOUNT, 100.0),
+            (SIDE_TO_SIDE, side_to_side),
+            (RIGHT_TIME, right_time),
+        ];
+        let (mut echo, _) = held(&values, 120.0, 1);
+        // The fade into Hold goes round too, so let that come back first.
+        silence(&mut echo, 24_000, 120.0, &[set(0, HOLD, 1.0)]);
+        let first = silence(&mut echo, round, 120.0, &[]);
+        assert!(peak(&first) > 0.5);
+        for again in 0..48_000 * 600 / round {
+            let next = silence(&mut echo, round, 120.0, &[]);
+            assert!(next == first, "round {again}");
+        }
+        assert_eq!(echo.tail(), Tail::Infinite);
+    }
+}
+
+/// Ten minutes again, while everything that moves the echoes keeps changing.
+#[test]
+fn a_held_echo_never_grows_while_its_controls_move() {
+    let values = [
+        (TIME, 1.0),
+        (REPEATS, 80.0),
+        (AMOUNT, 100.0),
+        (TONE, 18_000.0),
+    ];
+    let mut random = Random(33);
+    let (mut echo, frames) = held(&values, 120.0, 3);
+    // All that is in the memory, so nothing louder can come out of it later.
+    let (left, right) = (noise(frames, 31), noise(frames, 32));
+    let heard = run(&mut echo, (&left, &right), &[(0, 120.0)], &[], &[256]);
+    let most = [(&heard.0, &left), (&heard.1, &right)].map(|(out, dry)| {
+        let echoes = out.iter().zip(dry).map(|(out, dry)| (out - dry).abs());
+        echoes.fold(0.0, f32::max)
+    });
+    // What goes in last is not heard yet: full level, and 80% of the echoes.
+    let most = (1.0 + 0.8 * most[0].max(most[1])).max(most[0].max(most[1]));
+    silence(&mut echo, 1_000, 120.0, &[set(0, HOLD, 1.0)]);
+    let mut minutes = Vec::new();
+    for _ in 0..10 {
+        let mut loudest = 0.0_f32;
+        for _ in 0..60 {
+            let bpm = 20.0 + 280.0 * f64::from(random.part());
+            let mut events = random_changes(&mut random, 48_000, 9_000, 80.0);
+            events.retain(|event| {
+                !matches!(event.event, DeviceEvent::SetParameter { id, .. }
+                    if id == HOLD || id == AMOUNT || id == WOW)
+            });
+            loudest = loudest.max(peak(&silence(&mut echo, 48_000, bpm, &events)));
+        }
+        minutes.push(loudest);
+    }
+    println!("at most {most}, each minute {minutes:?}");
+    assert!(minutes.iter().all(|minute| *minute <= most * 1.000_1));
+    assert!(minutes[9] > 0.01, "it was lost");
+}
+
+#[test]
+fn new_sound_does_not_join_a_held_echo() {
+    let values = [(TIME, 1.0), (AMOUNT, 100.0), (HOLD, 1.0)];
+    let (mut echo, _) = held(&values, 120.0, 1);
+    assert_eq!(peak(&silence(&mut echo, 48_000, 120.0, &[])), 0.0);
+
+    // Two that hold the same, one with sound on top.
+    let hold = || {
+        let (mut echo, _) = held(&values[..2], 120.0, 1);
+        silence(&mut echo, 24_000, 120.0, &[set(0, HOLD, 1.0)]);
+        echo
+    };
+    let (mut quiet, mut played) = (hold(), hold());
+    let mut sound = noise(24_000, 34);
+    // Not even one bad sample may make a hole in it.
+    sound[5_000] = f32::NAN;
+    let alone = silence(&mut quiet, 24_000, 120.0, &[]);
+    let over = run(&mut played, (&sound, &sound), &[(0, 120.0)], &[], &[256]);
+    for frame in (0..24_000).filter(|frame| *frame != 5_000) {
+        assert_eq!(over.0[frame], sound[frame] + alone.0[frame]);
+    }
+    let [quiet, played] = [&mut quiet, &mut played].map(|e| silence(e, 24_000, 120.0, &[]));
+    assert!(quiet == played);
+}
+
+#[test]
+fn letting_go_lets_the_repeats_fade() {
+    let values = [(TIME, 0.0), (REPEATS, 50.0), (AMOUNT, 100.0)];
+    let mut echo = Echo::with_values(&values);
+    play(&mut echo, &vec![0.4; 12_000], 120.0, 256);
+    silence(&mut echo, 48_000, 120.0, &[set(0, HOLD, 1.0)]);
+    let out = silence(&mut echo, 24_000, 120.0, &[set(0, HOLD, 0.0)]).0;
+    // What goes in after the glide is half of what is heard, one sixteenth before.
+    for (echo, before) in [(1, 0), (2, 1), (3, 2)] {
+        let [now, before] = [echo, before].map(|echo| out[echo * 6_000 + 4_000]);
+        assert!(
+            before > 0.05 && (now - before * 0.5).abs() < 1e-4,
+            "{now} {before}"
+        );
+    }
+    assert!(matches!(echo.tail(), Tail::Samples(_)));
+}
+
+/// Where each side is not silent after a click.
+fn places(values: &[(ParameterId, f32)], bpm: f64, frames: usize) -> [Vec<usize>; 2] {
+    let mut echo = Echo::with_values(values);
+    // The quietest that Repeats lets through is still above 0, so leave out the filter's end.
+    let out = play(&mut echo, &click(frames), bpm, 1_000);
+    [out.0, out.1].map(|side| {
+        let heard = (1..frames).filter(|i| side[*i] != 0.0 && side[*i - 1] == 0.0);
+        heard.collect()
+    })
+}
+
+#[test]
+fn the_right_side_keeps_its_own_time() {
+    for bpm in [20.0, 300.0] {
+        for (choice, beats) in BEATS.iter().enumerate() {
+            let right = choice as f32 + 1.0;
+            let values = [
+                (TIME, 3.0),
+                (RIGHT_TIME, right),
+                (REPEATS, 0.0),
+                (AMOUNT, 100.0),
+            ];
+            let wait = |beats: f64| (beats * 60.0 / bpm * RATE).round() as usize;
+            let most = wait(beats.max(1.0));
+            let found = places(&values, bpm, most + 10);
+            assert_eq!(
+                found,
+                [vec![wait(1.0)], vec![wait(*beats)]],
+                "{bpm} {beats}"
+            );
+            let mut echo = Echo::with_values(&values);
+            play(&mut echo, &click(10), bpm, 10);
+            assert_eq!(echo.tail(), Tail::Samples(most as u64));
+        }
+    }
+}
+
+/// With Side to side, each echo waits as long as the side that it is on.
+#[test]
+fn echoes_can_bounce_unevenly() {
+    let values = [
+        (TIME, 1.0),
+        (RIGHT_TIME, 1.0),
+        (SIDE_TO_SIDE, 1.0),
+        (AMOUNT, 100.0),
+        // Bright, so that each echo is over before the next.
+        (TONE, 18_000.0),
+    ];
+    // An eighth is 12,000 samples, and a sixteenth 6,000.
+    let found = places(&values, 120.0, 40_000);
+    assert_eq!(found, [vec![12_000, 30_000], vec![18_000, 36_000]]);
+}
+
+/// Every repeat is as far from its beat as the first, and does not drift.
+#[test]
+fn nudge_moves_every_repeat_by_the_same() {
+    for bpm in [20.0, 300.0] {
+        for nudge in [-30.0, 30.0] {
+            let values = [
+                (TIME, 0.0),
+                (AMOUNT, 100.0),
+                (NUDGE, nudge),
+                (TONE, 18_000.0),
+            ];
+            let wait = (0.25 * 60.0 / bpm * RATE).round() as usize;
+            let found = places(&values, bpm, wait * 4);
+            let moved = (1_440.0 * nudge / 30.0) as isize;
+            let expected: Vec<_> = (1..=4)
+                .map(|echo| (echo * wait).strict_add_signed(moved))
+                .filter(|place| *place < wait * 4)
+                .collect();
+            assert_eq!(found, [expected.clone(), expected], "{bpm} {nudge}");
+        }
+    }
+    let mut echo = Echo::with_values(&[(TIME, 0.0), (REPEATS, 0.0), (NUDGE, 30.0)]);
+    play(&mut echo, &click(10), 120.0, 10);
+    assert_eq!(echo.tail(), Tail::Samples(6_000 + 1_440));
+}
+
+/// How far the pitch of the echoes of a 1 kHz sine goes up and down, in cents.
+fn waver(wow: f32, bpm: f64) -> [f64; 2] {
+    let values = [(TIME, 0.0), (REPEATS, 0.0), (AMOUNT, 100.0), (WOW, wow)];
+    let mut echo = Echo::with_values(&values);
+    prepare(&mut echo, RATE, 256);
+    let sine: Vec<f32> = (0..48_000 * 6)
+        .map(|i| (i as f64 / 48.0 * std::f64::consts::TAU).sin() as f32)
+        .collect();
+    let out = run(&mut echo, (&sine, &sine), &[(0, bpm)], &[], &[256]);
+    assert!(out.0 == out.1);
+    let echoes: Vec<f32> = out
+        .0
+        .iter()
+        .zip(&sine)
+        .map(|(out, dry)| out - dry)
+        .collect();
+    // Where it goes up through 0, between two samples.
+    let ups: Vec<f64> = (echoes.windows(2).enumerate().skip(48_000))
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(i, pair)| i as f64 + f64::from(pair[0] / (pair[0] - pair[1])))
+        .collect();
+    let cents = ups.windows(21).map(|waves| {
+        let length = (waves[20] - waves[0]) / 20.0;
+        1_200.0 * (48.0 / length).log2()
+    });
+    cents.fold([0.0, 0.0], |[low, high], now| [now.min(low), now.max(high)])
+}
+
+#[test]
+fn wow_wavers_the_pitch() {
+    for bpm in [20.0, 300.0] {
+        let [still, half, full] = [0.0, 50.0, 100.0].map(|wow| waver(wow, bpm));
+        println!("cents at {bpm}: {still:?}, {half:?}, {full:?}");
+        assert!(still.iter().all(|cents| cents.abs() < 0.5));
+        for (side, sign) in [(0, -1.0), (1, 1.0)] {
+            assert!((25.0..35.0).contains(&(full[side] * sign)), "{full:?}");
+            assert!((half[side] * 2.0 - full[side]).abs() < 1.0);
+        }
+    }
+}
+
+/// Wow changes only what is heard. What goes round stays as it was.
+#[test]
+fn wow_does_not_wear_out_a_held_echo() {
+    let values = [(TIME, 1.0), (AMOUNT, 100.0)];
+    let (mut still, _) = held(&values, 120.0, 1);
+    let (mut wavering, _) = held(&values, 120.0, 1);
+    silence(&mut still, 480_000, 120.0, &[set(0, HOLD, 1.0)]);
+    let events = [
+        set(0, HOLD, 1.0),
+        set(0, WOW, 100.0),
+        set(400_000, WOW, 0.0),
+    ];
+    let out = silence(&mut wavering, 480_000, 120.0, &events);
+    // A curve between samples can go a little above them.
+    assert!(peak(&out) < 1.5);
+    let [still, wavering] = [&mut still, &mut wavering].map(|e| silence(e, 24_000, 120.0, &[]));
+    assert!(still == wavering);
+}
+
+/// Each new control on its own, all the way from one end to the other and back.
+#[test]
+fn turning_a_new_control_never_clicks() {
+    for bpm in [20.0, 300.0] {
+        for (id, low, high) in [
+            (HOLD, 0.0, 1.0),
+            (RIGHT_TIME, 1.0, 6.0),
+            (RIGHT_TIME, 0.0, 2.0),
+            (NUDGE, -30.0, 30.0),
+            (WOW, 0.0, 100.0),
+        ] {
+            let frames = 48_000 * 20;
+            let sine: Vec<f32> = (0..frames)
+                .map(|i| (i as f64 * 50.0 / RATE * std::f64::consts::TAU).sin() as f32 * 0.5)
+                .collect();
+            let step = (0.5 * 50.0 / RATE * std::f64::consts::TAU) as f32;
+            let values = [(AMOUNT, 100.0), (REPEATS, 50.0), (id, low)];
+            let mut echo = Echo::with_values(&values);
+            prepare(&mut echo, RATE, 256);
+            let events: Vec<_> = (1..100)
+                .map(|i| set(i * 9_601, id, if i % 2 == 1 { high } else { low }))
+                .collect();
+            let out = run(&mut echo, (&sine, &sine), &[(0, bpm)], &events, &[256]);
+            let largest = |side: &[f32]| {
+                let steps = side.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+                steps.fold(0.0, f32::max)
+            };
+            let found = largest(&out.0).max(largest(&out.1));
+            let limit = largest_step(0.5, step, 0.5);
+            println!("{bpm} {id:?}: {found}, limit {limit}");
+            assert!(found <= limit, "{bpm} {id:?}: {found}, limit {limit}");
+        }
+    }
+}
+
+/// Nothing may be cut off, and nothing may be left over for the next time.
+#[test]
+fn the_new_controls_end_and_start_again_cleanly() {
+    for (wow, nudge) in [(100.0, 30.0), (100.0, -30.0), (0.0, 30.0)] {
+        let values = [
+            (TIME, 1.0),
+            (RIGHT_TIME, 1.0),
+            (SIDE_TO_SIDE, 1.0),
+            (REPEATS, 0.0),
+            (WOW, wow),
+            (NUDGE, nudge),
+        ];
+        let mut echo = Echo::with_values(&values);
+        // The click is the last sound, and the waver is somewhere in its cycle.
+        let mut sound = noise(60_000, 41);
+        sound.extend(click(40_000));
+        let first = play(&mut echo, &sound, 120.0, 256);
+        let Tail::Samples(tail) = echo.tail() else {
+            panic!("it does not hold");
+        };
+        let after = 60_001 + tail as usize;
+        let quiet = |side: &[f32]| side[after..].iter().all(|sample| *sample == 0.0);
+        assert!(quiet(&first.0) && quiet(&first.1), "{wow} {nudge}");
+        echo.reset();
+        assert!(run(&mut echo, (&sound, &sound), &[(0, 120.0)], &[], &[256]) == first);
+    }
 }

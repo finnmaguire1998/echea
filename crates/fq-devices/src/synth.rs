@@ -300,12 +300,30 @@ fn plays(choice: f32) -> f32 {
     f32::from(choice < PANEL_OFF)
 }
 
+/// Where a choice of waves is on a line with Wave 1 at -1, both in the middle and Wave 2 at 1,
+/// so that it can glide from any choice to any other.
+fn wave_line(choice: f32) -> f32 {
+    if choice == ONLY_WAVE_1 {
+        -1.0
+    } else if choice == ONLY_WAVE_2 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// How much of each wave a panel changes, from a place on that line.
+fn shares(line: f32) -> [f32; 2] {
+    [1.0 - line.max(0.0), 1.0 + line.min(0.0)]
+}
+
 /// The value that a control glides towards: octaves for frequencies, how much of it plays for
-/// a panel, and otherwise the control's own unit.
+/// a panel, a place on a line for a choice of waves, and otherwise the control's own unit.
 fn glides_to(place: usize, value: f32) -> f32 {
     match CONTROLS[place].id {
         CUTOFF | LFO_SPEED | SWEEP_SPEED => value.log2(),
         FILTER_PANEL | MOVEMENT_PANEL | SLIDE_PANEL | SPREAD_PANEL => plays(value),
+        FILTER_WAVES | MOVEMENT_WAVES => wave_line(value),
         TUNING_1 | TUNING_2 => value.round(),
         _ => value,
     }
@@ -348,12 +366,14 @@ struct Settings {
     volume: EnvelopeSettings,
     /// How much of the sound goes through the filter. The rest goes past it.
     filtered: f32,
+    /// How much of each wave the filter is for. The rest always goes past it.
+    through: [f32; 2],
     lfo_shape: LfoShape,
     lfo_hertz: f32,
     /// The shape and speed of the filter's own sweep, or `None` if it goes with the vibrato.
     sweep: Option<(LfoShape, f32)>,
-    /// In semitones.
-    vibrato: f32,
+    /// Of each wave, in semitones.
+    vibrato: [f32; 2],
     /// In octaves.
     wobble: f32,
     /// In dB.
@@ -393,11 +413,16 @@ impl Settings {
         // The filter raises the peak, so turn its input down by half as much.
         let resonance = v.get(RESONANCE);
         let filtered = v.get(FILTER_PANEL);
-        let drive = towards_part(1.0, 10_f32.powf(-resonance / 40.0), filtered);
+        // Without Wave 2, every panel changes Wave 1.
+        let of_waves = |id| shares(v.get(id) * v.get(WAVE_2_ON));
+        let through = of_waves(FILTER_WAVES);
+        let quieter = 10_f32.powf(-resonance / 40.0);
         let tones = array::from_fn(|i| {
+            let drive = towards_part(1.0, quieter, filtered * through[i]);
             let (right, left) = (FRAC_PI_4 + angles[i]).sin_cos();
             [amplitudes[i] * drive * left, amplitudes[i] * drive * right]
         });
+        let vibrato = v.vibrato_cents() / 100.0 * v.get(MOVEMENT_PANEL);
 
         let stretch = 8_f32.powf(length.x);
         let shape = |attack, decay, sustain, release| EnvelopeSettings {
@@ -419,12 +444,13 @@ impl Settings {
             filter: shape(FILTER_ATTACK, FILTER_DECAY, FILTER_SUSTAIN, FILTER_RELEASE),
             volume: shape(VOLUME_ATTACK, VOLUME_DECAY, VOLUME_SUSTAIN, VOLUME_RELEASE),
             filtered,
+            through,
             lfo_shape: lfo_shape(v.get(LFO_WAVE) as u8),
             lfo_hertz: v.get(LFO_SPEED).exp2(),
             sweep: (v.get(SWEEP_WAVE) as u8)
                 .checked_sub(1)
                 .map(|wave| (lfo_shape(wave), v.get(SWEEP_SPEED).exp2())),
-            vibrato: v.vibrato_cents() / 100.0 * v.get(MOVEMENT_PANEL),
+            vibrato: of_waves(MOVEMENT_WAVES).map(|share| vibrato * share),
             wobble: v.get(WOBBLE) * movement.down + 1.5 * movement.up,
             touch_volume: v.get(TOUCH_VOLUME),
             touch_brightness: v.get(TOUCH_BRIGHTNESS),
@@ -435,7 +461,7 @@ impl Settings {
 
 /// What the filter does, how each note goes and what moves, once the six simple dials have had
 /// their say. For drawing, and for the controls that show it. How hard a key is hit changes the
-/// cutoff further, and is left out. So is whether each panel is on.
+/// cutoff further, and is left out. So is whether each panel is on, and for which waves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Heard {
     pub cutoff_hertz: f32,
@@ -457,7 +483,8 @@ pub fn heard(value: impl Fn(ParameterId) -> Option<f32>) -> Heard {
     let values = Values(array::from_fn(|place| {
         let control = &CONTROLS[place];
         let value = match control.id {
-            FILTER_PANEL | MOVEMENT_PANEL | SPREAD_PANEL | SLIDE_PANEL => None,
+            FILTER_PANEL | MOVEMENT_PANEL | SPREAD_PANEL | SLIDE_PANEL | FILTER_WAVES
+            | MOVEMENT_WAVES => None,
             id => value(id).and_then(|value| control.limit(value)),
         };
         glides_to(place, value.unwrap_or(control.default_value()))
@@ -594,6 +621,8 @@ struct Sound {
     output: Ramp,
     /// How much of the sound goes through the filter.
     filtered: Ramp,
+    /// How much of each wave the filter is for.
+    through: [Ramp; 2],
     /// How far notes are bent, in semitones.
     bend: Smoother,
     /// The vibrato from the modulation wheel, in semitones.
@@ -620,7 +649,8 @@ impl Sound {
                     // `Envelope` glides to a new level itself.
                     FILTER_SUSTAIN | VOLUME_SUSTAIN => 0.0,
                     // These would click.
-                    WAVE_2_ON | FILTER_PANEL | MOVEMENT_PANEL | SPREAD_PANEL => FADE_SECONDS,
+                    WAVE_2_ON | FILTER_PANEL | MOVEMENT_PANEL | SPREAD_PANEL | FILTER_WAVES
+                    | MOVEMENT_WAVES => FADE_SECONDS,
                     _ => CONTROLS[i].smoothing_seconds(),
                 };
                 Smoother::new(step_rate, seconds, 0.0)
@@ -638,6 +668,7 @@ impl Sound {
             tones: Default::default(),
             output: Ramp::default(),
             filtered: Ramp::default(),
+            through: Default::default(),
             bend: Smoother::new(step_rate, WHEEL_SECONDS, 0.0),
             vibrato: Smoother::new(step_rate, WHEEL_SECONDS, 0.0),
             pull: Pull::default(),
@@ -683,6 +714,9 @@ impl Sound {
         }
         self.output.jump(self.settings.output);
         self.filtered.jump(self.settings.filtered);
+        for (ramp, to) in self.through.iter_mut().zip(self.settings.through) {
+            ramp.jump(to);
+        }
         self.pull = Pull {
             bend: wheels.semitones(values),
             vibrato: wheels.vibrato(),
@@ -862,6 +896,9 @@ impl Sound {
         }
         self.output.advance(self.settings.output);
         self.filtered.advance(self.settings.filtered);
+        for (ramp, to) in self.through.iter_mut().zip(self.settings.through) {
+            ramp.advance(to);
+        }
         self.pull = Pull {
             bend: self.bend.next_sample(),
             vibrato: self.vibrato.next_sample(),
@@ -899,10 +936,30 @@ impl Sound {
         // The voices share these, so work them out once.
         let at = |ramp: Ramp| array::from_fn(|i| ramp.at(self.sample + i));
         let gains = self.tones.map(|tone| tone.map(at));
-        let Ramp { from, to } = self.filtered;
-        let all = from == 1.0 && to == 1.0;
-        let filtered = (!all).then(|| at(self.filtered));
-        let mix = Mix { gains, filtered };
+        let is_all = |ramp: &Ramp| ramp.from == 1.0 && ramp.to == 1.0;
+        let filtered = (!is_all(&self.filtered)).then(|| at(self.filtered));
+        let is_apart = !self.through.iter().all(is_all);
+        let mix = if is_apart {
+            let through = self.through.map(at);
+            let heard = filtered.unwrap_or([1.0; STEP]);
+            // `part` is how much of a wave, at this sample.
+            let each = |part: &dyn Fn(usize, usize) -> f32| -> Gains {
+                array::from_fn(|wave| {
+                    gains[wave].map(|side| array::from_fn(|i| side[i] * part(wave, i)))
+                })
+            };
+            Mix {
+                gains: each(&|wave, i| through[wave][i]),
+                past: Some(each(&|wave, i| 1.0 - through[wave][i] * heard[i])),
+                filtered,
+            }
+        } else {
+            Mix {
+                gains,
+                past: None,
+                filtered,
+            }
+        };
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
             let (sample, now) = (self.sample, self.clock);
             voice.render(left, right, &mix, sample, now);
@@ -953,12 +1010,23 @@ fn hertz(pitch: f32) -> f32 {
     440.0 * ((pitch - 69.0) / 12.0).exp2()
 }
 
+/// For each wave, then each side, then each sample of a step.
+type Gains = [[[f32; STEP]; 2]; 2];
+
 /// How much of both waves each sample of a step has.
 struct Mix {
-    /// For each wave, then each side, then each sample.
-    gains: [[[f32; STEP]; 2]; 2],
-    /// How much of each sample goes through the filter, or `None` for all of it.
+    /// What the filter gets.
+    gains: Gains,
+    /// What goes past it, if the waves go different ways. Otherwise it is what the filter gets
+    /// and `filtered` leaves out.
+    past: Option<Gains>,
+    /// How much of what the filter gives is heard, or `None` for all of it.
     filtered: Option<[f32; STEP]>,
+}
+
+/// One side of one sample, with both waves added together.
+fn add_waves(gains: &Gains, [first, second]: [f32; 2], side: usize, i: usize) -> f32 {
+    first * gains[0][side][i] + second * gains[1][side][i]
 }
 
 /// How a note would sound in this step, if it did not move by itself.
@@ -1265,14 +1333,15 @@ impl Voice {
         let lfo = self.lfo_level.next_sample();
         let sweep = self.sweep_level.next_sample();
 
-        let vibrato = (settings.vibrato + pull.vibrato) * lfo;
+        // The wheel is for both waves, whichever Movement has.
+        let vibrato = settings.vibrato.map(|own| (own + pull.vibrato) * lfo);
         let bent = self.pitch + pull.bend;
-        self.still.tuning = settings.tuning.map(|tuning| pull.bend + tuning + vibrato);
+        self.still.tuning = array::from_fn(|i| pull.bend + settings.tuning[i] + vibrato[i]);
         if self.has_moved {
             self.tune(now);
         } else {
             for i in 0..2 {
-                let pitch = bent + settings.tuning[i] + vibrato;
+                let pitch = bent + settings.tuning[i] + vibrato[i];
                 if self.tone_pitches[i] != pitch {
                     self.tone_pitches[i] = pitch;
                     self.tones[i].set_frequency(hertz(pitch));
@@ -1356,17 +1425,20 @@ impl Voice {
         for (i, (left, right)) in (earlier..).zip(left.iter_mut().zip(right)) {
             tune(&mut self.tones);
             let [first, second] = &mut self.tones;
-            let (first, second) = (first.next_sample(), second.next_sample());
+            let waves = [first.next_sample(), second.next_sample()];
             self.volume_level = self.volume.next_sample();
             if let Some(cut) = &mut self.cut_left {
                 *cut = cut.saturating_sub(1);
             }
             let gain = self.volume_level * self.gain.at(sample + i) * self.cut_gain();
-            let side = |side: usize| first * mix.gains[0][side][i] + second * mix.gains[1][side][i];
-            let (l, r) = (side(0), side(1));
+            let [l, r] = [0, 1].map(|side| add_waves(&mix.gains, waves, side, i));
             // They always run, so that the sound is there when it goes through them again.
             let (mut low_l, mut low_r) = (self.filters[0].process(l), self.filters[1].process(r));
-            if let Some(filtered) = &mix.filtered {
+            if let Some(past) = &mix.past {
+                let part = mix.filtered.as_ref().map_or(1.0, |filtered| filtered[i]);
+                low_l = low_l * part + add_waves(past, waves, 0, i);
+                low_r = low_r * part + add_waves(past, waves, 1, i);
+            } else if let Some(filtered) = &mix.filtered {
                 let part = filtered[i];
                 low_l = low_l * part + l * (1.0 - part);
                 low_r = low_r * part + r * (1.0 - part);
@@ -1568,6 +1640,7 @@ mod tests {
                     let (mut left, mut right) = ([0.0; STEP], [0.0; STEP]);
                     let mix = Mix {
                         gains: [[[1.0; STEP]; 2]; 2],
+                        past: None,
                         filtered: None,
                     };
                     let now = sound.clock;

@@ -15,6 +15,7 @@ const features = [
 ['Keep your work safe',['Every edit is written to disk at once','Your changes can be restored after a crash','Go back to an earlier save','Undo and redo']],
 ['Make it yours',['Charcoal, black and light themes','Zoom the whole window from 75% to 200%','Press ⌘K to find any action, sound or track','Choose your own shortcuts']]];
 const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>';
+import { version } from '../release.js';
 ---
 
 <Base
@@ -22,7 +23,7 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
   title="Features | Echea"
   description="What you can make with Echea today: beats, melodies, sounds, effects and whole songs."
 >
-<div class="in banner aside"><div class="say"><h1>Make a whole song.</h1><p class="lead">What you can make with Echea today.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="in banner aside"><div class="say"><h1>Make a whole song.</h1><p class="lead">What you can make with Echea today.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
 <div class="show shot"><Shot name="app" width="2880" height="1800" alt="Five tracks on a timeline, above the notes of a melody." /></div></div>
 
 <section id="beats"><div class="in"><div class="head"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div></div>
