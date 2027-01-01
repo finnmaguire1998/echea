@@ -536,7 +536,7 @@ impl<O: Output> Studio<O> {
             note_message: None,
             crowding_stale: true,
             pointer_at: None,
-            zoom: Zoom::load(folder),
+            zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,

@@ -136,7 +136,7 @@ mod macos {
         let heard = chosen.clone();
         // SAFETY: The view and its window are alive.
         let bar = unsafe {
-            MenuBar::new(NonNull::from(&*view).cast(), move |id| {
+            MenuBar::new(NonNull::from(&*view).cast(), "Echea", move |id| {
                 heard.borrow_mut().push(id);
             })
         };
