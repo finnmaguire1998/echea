@@ -129,6 +129,50 @@ test('the button still works when the browser blocks storage', async ({ page, co
   await expect(page.getByRole('button', { name: `Switch to ${colorScheme}` })).toBeVisible();
 });
 
+test('each header link puts its heading just below the header', async ({ page }) => {
+  const links = await page.locator('header nav a').all();
+  expect(links.length).toBe(3);
+  for (const link of links) {
+    await link.click();
+    const id = (await link.getAttribute('href')).split('#')[1];
+    const gap = () =>
+      page.evaluate((target) => {
+        const heading = document.getElementById(target).querySelector('h2');
+        const header = document.querySelector('header');
+        return heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+      }, id);
+    await expect.poll(gap).toBeGreaterThan(16);
+    expect(await gap()).toBeLessThan(96);
+    await expect(link).toHaveAttribute('aria-current', 'true');
+  }
+});
+
+test('the header blurs what passes behind it', async ({ page }) => {
+  const blur = await page.evaluate(() => {
+    const style = getComputedStyle(document.querySelector('header'), '::before');
+    return style.backdropFilter || style.webkitBackdropFilter;
+  });
+  expect(blur).toContain('blur');
+  // Both spellings must survive the build: older Safari reads only the prefixed one.
+  const source = await (await page.request.get('./')).text();
+  expect(source).toMatch(/[^-]backdrop-filter:/);
+  expect(source).toContain('-webkit-backdrop-filter:');
+});
+
+test('parts of the page arrive as they are scrolled to, unless movement is off', async ({ page }) => {
+  const last = page.locator('#technical .reveal').last();
+  await expect(last).toHaveCSS('opacity', '1');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.reload();
+  // The app picture grows as it is scrolled to, where the browser can do that.
+  if (await page.evaluate(() => CSS.supports('animation-timeline: view()'))) {
+    await expect(page.locator('.stage .win')).toHaveCSS('animation-name', 'grow');
+  }
+  await expect(last).toHaveCSS('opacity', '0');
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toHaveCSS('opacity', '1');
+});
+
 test('an accessibility scan finds no fault', async ({ page }) => {
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target).join('; ')})`)).toEqual([]);

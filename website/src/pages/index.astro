@@ -12,6 +12,20 @@ const features = [
 ['Arrange and mix',['Up to 16 tracks on a timeline','Move, trim, split, repeat and copy clips','Mixer with pan, solo and level meters','Export a 24-bit WAV, and keep working while it saves']],
 ['Keep your work safe',['Every edit is written to disk at once','Your changes can be restored after a crash','Go back to an earlier save','Undo and redo']],
 ['Make it yours',['Charcoal, black and light themes','Zoom the whole window from 75% to 200%','Press ⌘K to find any action, sound or track','Choose your own shortcuts']]];
+const stats = [
+['0.16 s','to open','0.68 s the first time.'],
+['0.1%','of the processor or less, at rest','It leaves your Mac alone when you’re not playing.'],
+['3 hours','of looping with no dropouts','A heavier sound test, with 64 tracks, ran for 30 minutes without one too. The app itself allows 16.'],
+['62 MB','of memory or less, when stopped','Between 206 and 229 MB while playing.'],
+['10 MB','for the whole program','Measured on 31 December 2026.'],
+['0.5 ms','to search 10,000 file names','And 7 ms for 200,000.']];
+const technical = [
+['Its own audio engine','Written for Echea in Rust. The part that makes the sound uses no outside code.'],
+['Sound comes first','Sound is made on a thread of its own, which never waits for a file, a lock or new memory.'],
+['Drawn by the graphics chip','Echea draws its own interface on the graphics chip. There’s no web page inside.'],
+['Exact timing','Each beat has 80,640 steps, so triplets and quintuplets land exactly where they should.'],
+['A song is a folder','The song itself is a text file you can read, with your sound files beside it.'],
+['Safe from crashes','Every edit is written to a journal at once, and replayed if the app stops unexpectedly.']];
 const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>';
 ---
 
@@ -22,7 +36,7 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 >
 <div class="hero"><div class="in mid">
 <h1>The free music studio for your Mac.</h1>
-<p class="lead">Make beats, write melodies, shape sounds and mix a whole song. It's open source, with no account to create.</p>
+<p class="lead">Make beats, write melodies, shape sounds and mix a whole song. It's written in Rust to be fast, it's open source, and there's no account to create.</p>
 <span class="badge">Coming soon</span>
 <div class="row"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button></div>
 </div>
@@ -34,31 +48,42 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 ))}</div><p class="small">Everything you hear was made in the app. Turn a track off to hear the song without it.</p></div>
 </div>
 
-<section id="features"><div class="in"><div class="mid"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div>
-<div class="win crop plate" role="group" aria-label="Picture of the drum steps"><img class="d" src="img/steps-dark.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."><img class="l" src="img/steps-light.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."></div></div></section>
+<section id="features"><div class="in"><div class="mid reveal"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div>
+<div class="win crop plate reveal" role="group" aria-label="Picture of the drum steps"><img class="d" src="img/steps-dark.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."><img class="l" src="img/steps-light.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."></div></div></section>
 
-<section><div class="in"><div class="mid"><h2>See a sound as you shape it.</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div>
-<div class="win crop plate" role="group" aria-label="Picture of a sound being shaped"><img class="d" src="img/sound-dark.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."><img class="l" src="img/sound-light.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."></div>
+<section><div class="in"><div class="mid reveal"><h2>See a sound as you shape it.</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div>
+<div class="win crop plate reveal" role="group" aria-label="Picture of a sound being shaped"><img class="d" src="img/sound-dark.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."><img class="l" src="img/sound-light.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."></div>
 <div class="mid tracks"><div class="row fx">{effects.map(([file, name]) => (
 <button type="button" data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
 ))}</div><p class="small">One melody, with a different effect each time.</p></div></div></section>
 
-<section><div class="in"><div class="mid"><h2>Made for playing.</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads.</p></div>
+<section><div class="in"><div class="mid reveal"><h2>Made for playing.</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads.</p></div>
 <div class="tiles">
-<div class="tile w8"><h3>Your own sounds on every pad</h3><p>Start from sixteen drum kits, or drop in your own files. Each pad has its own effects.</p><div class="shot"><div><img class="d" src="img/pads-dark.webp" width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."><img class="l" src="img/pads-light.webp" width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."></div></div></div>
-<div class="tile w4"><h3>Balance every track</h3><p>Set volume and pan, or hear one track alone.</p><div class="shot both"><div><img class="d" src="img/mixer-dark.webp" width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."><img class="l" src="img/mixer-light.webp" width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."></div></div></div>
-<div class="tile w4"><div class="big">⇧⌘R</div><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div>
-<div class="tile w4"><div class="big">⌘K</div><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div>
-<div class="tile w4"><div class="big">Free</div><h3>Open source</h3><p>No account to create. The code is under the GPL.</p></div>
+<div class="tile reveal w8"><h3>Your own sounds on every pad</h3><p>Start from sixteen drum kits, or drop in your own files. Each pad has its own effects.</p><div class="shot"><div><img class="d" src="img/pads-dark.webp" width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."><img class="l" src="img/pads-light.webp" width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."></div></div></div>
+<div class="tile reveal w4"><h3>Balance every track</h3><p>Set volume and pan, or hear one track alone.</p><div class="shot both"><div><img class="d" src="img/mixer-dark.webp" width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."><img class="l" src="img/mixer-light.webp" width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."></div></div></div>
+<div class="tile reveal w4"><div class="big">⇧⌘R</div><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div>
+<div class="tile reveal w4"><div class="big">⌘K</div><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div>
+<div class="tile reveal w4"><div class="big">Free</div><h3>Open source</h3><p>No account to create. The code is under the GPL.</p></div>
 </div></div></section>
 
-<section><div class="in"><div class="mid"><h2>Everything you can do today.</h2></div>
-<div class="list">{features.map(([heading, lines]) => (
+<section><div class="in"><div class="mid reveal"><h2>Everything you can do today.</h2></div>
+<div class="list reveal">{features.map(([heading, lines]) => (
 <section><h3>{heading}</h3><ul>{lines.map((line) => <li>{line}</li>)}</ul></section>
 ))}</div>
 </div></section>
 
-<section id="soon"><div class="in"><div class="soon mid"><h2>Coming soon.</h2>
+<section id="performance"><div class="in"><div class="mid reveal"><h2>Incredibly fast. Written in Rust.</h2><p class="lead">Rust turns into the Mac's own machine code, with no pauses to tidy up memory while your song plays. That matters for music, where a late note is one you can hear.</p></div>
+<div class="stats">{stats.map(([figure, what, more]) => (
+<div class="tile reveal"><div class="big">{figure}</div><h3>{what}</h3><p>{more}</p></div>
+))}</div>
+<p class="small note reveal">Measured on a MacBook Air with an M3 chip and 16 GB of memory, on a version of Echea from 1 January 2027 unless a box says otherwise. Your Mac may differ.</p></div></section>
+
+<section id="technical"><div class="in"><div class="mid reveal"><h2>Under the bonnet.</h2><p class="lead">For those who like to know how it works.</p></div>
+<div class="cards">{technical.map(([heading, text]) => (
+<div class="tile reveal"><h3>{heading}</h3><p>{text}</p></div>
+))}</div></div></section>
+
+<section id="soon"><div class="in"><div class="soon mid reveal"><h2>Coming soon.</h2>
 <p class="lead">There is no download yet. Echea is being built in the open, and you can follow it on GitHub.</p>
 <div class="row"><a class="btn main" href="https://github.com/finnmaguire1998/echea">See the code on GitHub</a></div></div></div></section>
 
