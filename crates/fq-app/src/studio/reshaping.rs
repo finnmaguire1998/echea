@@ -194,7 +194,11 @@ impl<O: Output> Studio<O> {
         let Some(tool) = self.reshaping.tool else {
             return;
         };
-        let drum = self.reshaping.pending.as_ref().and_then(|pending| pending.drum);
+        let drum = self
+            .reshaping
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.drum);
         let tool = with_drum(tool, drum);
         let seed = self.reshaping.seed;
         let grid = self.roll().grid_size();

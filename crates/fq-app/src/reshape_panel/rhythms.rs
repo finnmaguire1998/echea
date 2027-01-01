@@ -40,7 +40,10 @@ impl Controls {
             hits: tree.add(parent, count("Hits", 1, MOST_STEPS, hits)),
             steps: tree.add(parent, count("Steps", 2, MOST_STEPS, steps)),
             turn: tree.add(parent, count("Turn", 0, MOST_STEPS - 1, turn)),
-            amount: tree.add(parent, percent("How much", 1.0, Vary::default().amount.into())),
+            amount: tree.add(
+                parent,
+                percent("How much", 1.0, Vary::default().amount.into()),
+            ),
             pitches: Vec::new(),
         }
     }

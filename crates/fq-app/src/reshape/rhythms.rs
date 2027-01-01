@@ -82,7 +82,11 @@ pub(super) fn spread(chosen: &Chosen, spread: Spread) -> Change {
     let starts = (0..)
         .map(|time| time * cycle)
         .take_while(|from| *from < chosen.end)
-        .flat_map(|from| places.iter().map(move |place| from + i64::from(*place) * step))
+        .flat_map(|from| {
+            places
+                .iter()
+                .map(move |place| from + i64::from(*place) * step)
+        })
         .filter(|start| *start < chosen.end);
     // The song would refuse more notes than this, so there is no need to go on.
     change.added = starts
@@ -170,7 +174,10 @@ pub(super) fn vary(
         let had = had.filter(|note| note.pitch == pitch);
         let velocity = mean_loudness(had, NEW_LOUDNESS);
         let velocity = (u32::from(velocity) * 3 / 4).max(1) as u8;
-        for start in (slot(from)..).map(|slot| slot * step).take_while(|s| *s < to) {
+        for start in (slot(from)..)
+            .map(|slot| slot * step)
+            .take_while(|s| *s < to)
+        {
             if start >= from && !on_a_beat(start) && !taken.contains(&(pitch, slot(start))) {
                 free.push(Note {
                     pitch,
@@ -184,7 +191,10 @@ pub(super) fn vary(
     let new = free.iter().filter(|_| random.below(500) < amount);
     change.added = new.take(Song::MOST_NOTES + 1).copied().collect();
     let old: BTreeMap<_, _> = notes.iter().copied().collect();
-    let same = change.made.iter().all(|(id, note)| old.get(id) == note.as_ref());
+    let same = change
+        .made
+        .iter()
+        .all(|(id, note)| old.get(id) == note.as_ref());
     if same && change.removed.is_empty() && change.added.is_empty() {
         // A version that is the same is no version.
         if !free.is_empty() {
@@ -208,7 +218,11 @@ fn louder_or_softer(note: Note, random: &mut Random) -> Note {
     let old = i64::from(note.velocity);
     let up = random.below(2) == 0;
     // Where there is no room one way, it goes the other.
-    let up = if old + by > 127 { false } else { up || old - by < 1 };
+    let up = if old + by > 127 {
+        false
+    } else {
+        up || old - by < 1
+    };
     let velocity = if up { old + by } else { old - by };
     Note {
         velocity: velocity.clamp(1, 127) as u8,

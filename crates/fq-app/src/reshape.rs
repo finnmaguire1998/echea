@@ -394,7 +394,10 @@ impl Tool {
 
     /// Whether the notes that it adds are chosen after it, in place of those they came from.
     pub fn chooses_added(self) -> bool {
-        matches!(self, Self::Pattern(_) | Self::Split(_) | Self::Melody(_) | Self::Spread(_))
+        matches!(
+            self,
+            Self::Pattern(_) | Self::Split(_) | Self::Melody(_) | Self::Spread(_)
+        )
     }
 }
 
@@ -545,7 +548,9 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
     let writes = matches!(tool.kind(), ToolKind::NewMelody | ToolKind::Spread);
     let nothing = chosen.notes.is_empty() && !writes;
     let kind = tool.kind();
-    if nothing || chosen.drums && !kind.works_on_drums() || !chosen.drums && kind.has_to_have_drums()
+    if nothing
+        || chosen.drums && !kind.works_on_drums()
+        || !chosen.drums && kind.has_to_have_drums()
     {
         return Outcome::default();
     }

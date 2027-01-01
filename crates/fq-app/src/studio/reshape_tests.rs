@@ -1390,8 +1390,14 @@ fn the_controls_of_both_fit_in_the_smallest_window_and_work_by_keyboard() {
         for id in controls {
             t.focus(id);
             let rect = t.studio.tree.rect(id);
-            assert!(rect.w > 0.0 && rect.x + rect.w <= 640.0, "{kind:?} {rect:?}");
-            assert!(rect.y >= 0.0 && rect.y + rect.h <= 420.0, "{kind:?} {rect:?}");
+            assert!(
+                rect.w > 0.0 && rect.x + rect.w <= 640.0,
+                "{kind:?} {rect:?}"
+            );
+            assert!(
+                rect.y >= 0.0 && rect.y + rect.h <= 420.0,
+                "{kind:?} {rect:?}"
+            );
         }
         t.focus(t.studio.ids.roll);
         t.key(Key::Enter);

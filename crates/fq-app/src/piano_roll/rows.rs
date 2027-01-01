@@ -36,7 +36,8 @@ impl PianoRoll {
         let first = pitches.next();
         let one = first.filter(|first| pitches.all(|pitch| pitch == *first));
         let here = Some(self.pitch).filter(|pitch| self.rows.row(*pitch).is_some());
-        one.or(here).or_else(|| self.rows.pitch(self.rows.len() - 1))
+        one.or(here)
+            .or_else(|| self.rows.pitch(self.rows.len() - 1))
     }
 }
 
