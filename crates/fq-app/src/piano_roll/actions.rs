@@ -15,10 +15,15 @@ impl PianoRoll {
                 self.reachable().next().is_some()
             }
             NoteAction::Paste => !self.copied.is_empty(),
-            NoteAction::Cut | NoteAction::Copy | NoteAction::Duplicate | NoteAction::Delete => {
-                self.has_target()
-            }
-            NoteAction::ClearMoves => !self.target_moves().is_empty(),
+            NoteAction::Cut
+            | NoteAction::Copy
+            | NoteAction::Duplicate
+            | NoteAction::Delete
+            | NoteAction::SwitchOff => self.has_target(),
+            NoteAction::ClearMoves => self
+                .target_moves()
+                .iter()
+                .any(|(_, moves)| moves.count() > 0),
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
             NoteAction::OpenUp => {
@@ -92,6 +97,16 @@ impl PianoRoll {
                 }
             }
             NoteAction::Delete => self.remove_targets(),
+            NoteAction::SwitchOff => {
+                let targets = self.targets();
+                let all_off = targets.iter().all(|(id, _)| !self.is_on(*id));
+                let others = targets
+                    .into_iter()
+                    .filter(|(id, _)| self.is_on(*id) != all_off);
+                let switch = |(id, _)| Command::SwitchNote(id, all_off);
+                let commands: Vec<_> = others.map(switch).collect();
+                self.commands.extend(commands);
+            }
             NoteAction::Join => self.commands.extend(self.joined()),
             NoteAction::ToKey => {
                 let placed = self.moved_to_key();

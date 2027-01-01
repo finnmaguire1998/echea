@@ -260,7 +260,8 @@ impl Song {
         let clip = self.clip(clip_id).ok_or(EditError::MissingClip)?;
         let was = clip.is_on(id);
         let moves = clip.note_moves(id).cloned().unwrap_or_default();
-        self.clip_mut(clip_id)?.set_note_moves(id, moves.with_on(on));
+        self.clip_mut(clip_id)?
+            .set_note_moves(id, moves.with_on(on));
         Ok(Command::SwitchNote(id, was))
     }
 
@@ -661,10 +662,13 @@ mod tests {
     fn an_off_note_stays_off_through_edits_and_when_it_is_put_back() {
         let (mut song, ids) = song(&[note(60, 0, 4)]);
         song.apply(Command::SwitchNote(ids[0], false)).unwrap();
-        song.apply(Command::ChangeNote(ids[0], note(61, 4, 2))).unwrap();
+        song.apply(Command::ChangeNote(ids[0], note(61, 4, 2)))
+            .unwrap();
         // Clearing every movement leaves it off.
-        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![(0, 5)])).unwrap();
-        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![])).unwrap();
+        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![(0, 5)]))
+            .unwrap();
+        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![]))
+            .unwrap();
         assert!(!song.is_on(ids[0]));
         let back = song.apply(Command::RemoveNote(ids[0])).unwrap();
         song.apply(back).unwrap();
@@ -690,7 +694,9 @@ mod tests {
     fn switching_off_and_on_are_one_undo_step_each() {
         let mut history = History::default();
         let id = history.song().new_note_id();
-        history.apply(Command::AddNote(CLIP, id, note(60, 0, 4))).unwrap();
+        history
+            .apply(Command::AddNote(CLIP, id, note(60, 0, 4)))
+            .unwrap();
         history.end_step();
         history.apply(Command::SwitchNote(id, false)).unwrap();
         history.end_step();
@@ -700,5 +706,4 @@ mod tests {
         assert!(history.undo());
         assert!(history.song().is_on(id) && history.song().note(id).is_some());
     }
-
 }

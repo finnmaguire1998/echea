@@ -107,8 +107,8 @@ mod tests {
     use std::ops::Range;
 
     use fq_model::{ClipId, ClipTimes, Command, Timing};
-    use fq_time::grid::GridSize;
     use fq_time::TICKS_PER_SIXTEENTH as STEP;
+    use fq_time::grid::GridSize;
 
     use super::*;
     use crate::track_notes;

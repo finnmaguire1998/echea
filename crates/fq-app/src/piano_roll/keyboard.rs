@@ -173,7 +173,7 @@ impl PianoRoll {
         self.put(placed, id, false);
         let now = placed.iter().find(|(other, _)| *other == id);
         if let Some((_, now)) = now.filter(|(_, now)| now.pitch != old) {
-            self.hear(*now);
+            self.hear_of(id, *now);
         }
     }
 

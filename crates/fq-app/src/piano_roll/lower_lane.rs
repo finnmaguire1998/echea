@@ -179,7 +179,7 @@ impl PianoRoll {
         let Some((id, note)) = last else { return };
         if let Some(velocity) = drag.velocity(id) {
             self.last.1 = velocity;
-            self.hear(Note { velocity, ..note });
+            self.hear_of(id, Note { velocity, ..note });
         } else {
             // A click means only this one, as it does in the grid.
             self.choose(id, note);

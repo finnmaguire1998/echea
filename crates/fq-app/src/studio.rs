@@ -2670,6 +2670,8 @@ mod mixer_tests;
 #[cfg(test)]
 mod note_move_tests;
 #[cfg(test)]
+mod note_off_tests;
+#[cfg(test)]
 mod note_tests;
 #[cfg(test)]
 mod output_tests;
