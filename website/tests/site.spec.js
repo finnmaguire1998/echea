@@ -6,6 +6,20 @@ import { expect, test } from '@playwright/test';
 const faults = new WeakMap();
 
 test.beforeEach(async ({ page, baseURL }) => {
+  // Keeps a note of what the page asks its audio to do, as a test cannot listen.
+  await page.addInitScript(() => {
+    window.heard = { started: 0, gains: [] };
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.heard.started += 1;
+      return start.apply(this, args);
+    };
+    const change = AudioParam.prototype.setTargetAtTime;
+    AudioParam.prototype.setTargetAtTime = function (value, ...args) {
+      window.heard.gains.push(value);
+      return change.call(this, value, ...args);
+    };
+  });
   const found = [];
   faults.set(page, found);
   const origin = new URL(baseURL).origin;
@@ -44,16 +58,25 @@ test('every picture loads and the page does not scroll sideways', async ({ page 
   expect(wider).toBeLessThanOrEqual(0);
 });
 
+// Decoding the sounds can take a while on a slow machine.
+const started = (page) => expect.poll(() => page.evaluate(() => window.heard.started), { timeout: 20_000 });
+const lastGain = (page) => page.evaluate(() => window.heard.gains.at(-1));
+
 test('the song plays, and each track turns off and on', async ({ page }) => {
   const play = page.locator('#play');
   await play.click();
   await expect(play).toHaveAttribute('aria-pressed', 'true');
+  const tracks = await page.locator('[data-track]').all();
+  expect(tracks.length).toBeGreaterThan(0);
+  await started(page).toBe(tracks.length);
   await expect(page.locator('#head')).toHaveCSS('opacity', '1');
-  for (const track of await page.locator('[data-track]').all()) {
+  for (const track of tracks) {
     await track.click();
     await expect(track).toHaveAttribute('aria-pressed', 'false');
+    expect(await lastGain(page)).toBe(0);
     await track.click();
     await expect(track).toHaveAttribute('aria-pressed', 'true');
+    expect(await lastGain(page)).toBe(1);
   }
   await play.click();
   await expect(play).toHaveAttribute('aria-pressed', 'false');
@@ -62,14 +85,11 @@ test('the song plays, and each track turns off and on', async ({ page }) => {
 test('each effect button plays and stops', async ({ page }) => {
   const buttons = await page.locator('[data-clip]').all();
   expect(buttons.length).toBeGreaterThan(0);
-  for (const button of buttons) {
-    const name = await button.getAttribute('data-clip');
-    const loaded = page.waitForResponse((response) => response.url().endsWith(`/audio/${name}.mp3`));
+  for (const [played, button] of buttons.entries()) {
     await button.click();
-    await loaded;
+    // A sound that is missing or cannot be decoded is never started.
+    await started(page).toBe(played + 1);
     await expect(button).toHaveAttribute('aria-pressed', 'true');
-    // A sound that cannot be decoded leaves a message on the button.
-    await expect(button).not.toHaveAttribute('title');
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'false');
   }
