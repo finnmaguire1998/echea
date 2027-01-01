@@ -326,6 +326,12 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::ToKey),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
+        Note(NoteAction::Chords),
+        Note(NoteAction::ChordSize),
+        Note(NoteAction::ChordTurn),
+        Note(NoteAction::ChordSpread),
+        Note(NoteAction::ChordTry),
+        Note(NoteAction::ChangeChord),
         Louder,
         Quieter,
         Note(NoteAction::Quantise),
@@ -475,6 +481,12 @@ impl ActionId {
                 NoteAction::ToKey => "notes.to_key",
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
+                NoteAction::Chords => "notes.chords",
+                NoteAction::ChordSize => "notes.chord_size",
+                NoteAction::ChordTurn => "notes.chord_turn",
+                NoteAction::ChordSpread => "notes.chord_spread",
+                NoteAction::ChordTry => "notes.try_chord",
+                NoteAction::ChangeChord => "notes.change_chord",
                 NoteAction::ClearMoves => "notes.clear_movements",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
@@ -726,6 +738,11 @@ impl ActionId {
                 NoteAction::Quantise => "quantize timing tidy",
                 NoteAction::Reshape => "transform change tools",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
+                NoteAction::Chords | NoteAction::ChordSize => "chord harmony triad seventh",
+                NoteAction::ChordTurn => "chord inversion",
+                NoteAction::ChordTry => "chord preview hear progression",
+                NoteAction::ChordSpread => "chord voicing open wide",
+                NoteAction::ChangeChord => "chord type inversion spread major minor",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
             Self::Reshape(kind) => kind.other_names(),
@@ -865,7 +882,13 @@ impl ActionId {
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
                 | NoteAction::OpenUp
-                | NoteAction::MarkCrowded => {
+                | NoteAction::MarkCrowded
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
+                | NoteAction::ChangeChord => {
                     return None;
                 }
             },
@@ -1355,6 +1378,12 @@ mod tests {
             "notes.to_key",
             "notes.open_up",
             "notes.mark_crowded",
+            "notes.chords",
+            "notes.chord_size",
+            "notes.chord_turn",
+            "notes.chord_spread",
+            "notes.try_chord",
+            "notes.change_chord",
             "notes.louder",
             "notes.quieter",
             "notes.quantise",

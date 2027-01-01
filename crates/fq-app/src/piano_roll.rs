@@ -46,6 +46,7 @@ use crate::{
 };
 
 mod actions;
+mod chords;
 mod crowding;
 mod in_key;
 mod keyboard;
@@ -59,6 +60,7 @@ mod step_drag;
 mod tests;
 mod widget;
 
+pub use chords::ChordChange;
 use keyboard::is_edit;
 use lower_lane::{bend_control, loudness_text};
 use note_drag::{Taken, beneath, earliest, keep_apart};
@@ -205,11 +207,23 @@ pub enum NoteAction {
     OpenUp,
     /// Shows or hides the marks under crowded low notes.
     MarkCrowded,
+    /// Whether a click places a whole chord.
+    Chords,
+    /// Three, four or five notes in the next chord.
+    ChordSize,
+    /// Turns the next chord upside down, by one note more each time.
+    ChordTurn,
+    /// Whether the next chord is spread out.
+    ChordSpread,
+    /// Hears the next chord of the key, which the next click places.
+    ChordTry,
+    /// Opens the menu of the chosen chord.
+    ChangeChord,
 }
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 21] = [
         Self::ChooseAll,
         Self::Cut,
         Self::Copy,
@@ -224,6 +238,12 @@ impl NoteAction {
         Self::ToKey,
         Self::OpenUp,
         Self::MarkCrowded,
+        Self::Chords,
+        Self::ChordSize,
+        Self::ChordTurn,
+        Self::ChordSpread,
+        Self::ChordTry,
+        Self::ChangeChord,
         Self::Fit,
     ];
 }
@@ -393,6 +413,17 @@ pub struct PianoRoll {
     bend_control: Option<(ControlId, f32)>,
     /// How far that is now, in semitones.
     bend_range: f32,
+    /// A click on an empty place adds a whole chord.
+    chord_mode: bool,
+    shape: chords::Shape,
+    chord_labels: Vec<chords::Label>,
+    /// The names in the row of chords to try, and the key and size that they are for.
+    row_names: Vec<TextLayout>,
+    row_of: Option<(SongKey, usize)>,
+    /// The names have to be made again.
+    chords_stale: bool,
+    /// The chord whose menu was asked for, and where.
+    asked_chord: Option<(Vec<NoteId>, [f32; 2])>,
 }
 
 /// A scroll bar that is being dragged, and how far from its start it is held.
@@ -586,6 +617,13 @@ impl PianoRoll {
             kind: String::new(),
             bend_control: None,
             bend_range: 0.0,
+            chord_mode: false,
+            shape: chords::Shape::default(),
+            chord_labels: Vec::new(),
+            row_names: Vec::new(),
+            row_of: None,
+            chords_stale: true,
+            asked_chord: None,
             ghosts: Vec::new(),
             crowding: Crowding::default(),
             marks_crowded: true,
@@ -680,6 +718,7 @@ impl PianoRoll {
 
     /// Shows the song as it is now.
     pub fn show(&mut self, song: &Song) {
+        self.chords_stale = true;
         let rows = self.rows;
         if let Some(track) = song.track(self.track) {
             // The key decides which pitches show, further down.

@@ -232,6 +232,10 @@ impl PianoRoll {
                         .extend(hits.into_iter().map(Command::RemoveNote));
                 } else if let Some((id, _)) = self.note_here() {
                     self.commands.push(Command::RemoveNote(id));
+                } else if self.places_chords() {
+                    self.place_chord(self.pitch, self.tick);
+                    // Not chosen, so the arrows carry on along the grid.
+                    self.chosen.clear();
                 } else if let Some((id, note)) = self.new_note(self.kept(self.pitch), self.tick) {
                     self.pitch = note.pitch;
                     let commands = self.place_notes(&[(id, note)]);

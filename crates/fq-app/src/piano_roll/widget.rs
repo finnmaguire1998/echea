@@ -22,6 +22,7 @@ impl Widget for PianoRoll {
             self.lane_names = names.into();
         }
         self.set_size(max);
+        self.shape_chord_names(ctx.text);
         shape_numbers(&self.across, &mut self.numbers, ctx.text);
         self.no_clip
             .get_or_insert_with(|| ctx.text.layout(NO_CLIP, look::TEXT, None));
@@ -279,12 +280,16 @@ impl Widget for PianoRoll {
         }
         let lane = self.lane_area(roll);
         let outline = self.outline(size);
-        let outline = outline.filter(|_| ctx.hovered());
+        let outline = outline.filter(|_| ctx.hovered() && !self.places_chords());
         self.paint_ghosts(grid, theme, scene);
         if self.shows_steps() {
             self.paint_steps(grid, outline, theme, scene);
         } else {
             self.paint_notes(grid, outline, theme, scene);
+        }
+        if !self.shows_steps() {
+            let preview = self.chord_preview(size, ctx.hovered(), ctx.shows_ring());
+            self.paint_chords(grid, &preview, theme, scene);
         }
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);

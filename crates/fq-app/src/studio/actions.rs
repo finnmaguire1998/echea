@@ -115,6 +115,7 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
 pub fn note_items(
     folded: [bool; 2],
     marks: bool,
+    chords: (bool, bool),
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
@@ -131,9 +132,15 @@ pub fn note_items(
         if action == NoteAction::MarkCrowded {
             item = item.ticked(marks);
         }
+        if action == NoteAction::Chords {
+            item = item.ticked(chords.0);
+        }
+        if action == NoteAction::ChordSpread {
+            item = item.ticked(chords.1);
+        }
         let starts_group = matches!(
             action,
-            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Fit
+            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Chords | NoteAction::Fit
         );
         if starts_tools || starts_group {
             item = item.line_above();
@@ -309,6 +316,12 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::Reshape => "Reshape",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
+        NoteAction::Chords => "Place whole chords",
+        NoteAction::ChordSize => "Next chord: 3, 4 or 5 notes",
+        NoteAction::ChordTurn => "Next chord: turn upside down",
+        NoteAction::ChordSpread => "Next chord: spread out",
+        NoteAction::ChordTry => "Try the next chord of the key",
+        NoteAction::ChangeChord => "Change the chord",
     }
 }
 

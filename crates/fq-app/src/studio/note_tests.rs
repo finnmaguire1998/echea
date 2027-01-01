@@ -109,6 +109,7 @@ impl Test {
         let expected = note_items(
             folded,
             self.roll().marks_crowded(),
+            (self.roll().places_chords(), self.roll().chord_shape().2),
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
@@ -1993,7 +1994,13 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::ToKey
             | NoteAction::ClearMoves
             | NoteAction::OpenUp
-            | NoteAction::MarkCrowded => unreachable!("it is passed over below"),
+            | NoteAction::MarkCrowded
+            | NoteAction::Chords
+            | NoteAction::ChordSize
+            | NoteAction::ChordTurn
+            | NoteAction::ChordSpread
+            | NoteAction::ChordTry
+            | NoteAction::ChangeChord => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
             NoteAction::OctaveDown => return t.key(Key::PageDown),
@@ -2011,6 +2018,12 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
+                | NoteAction::ChangeChord
         ) {
             continue;
         }
