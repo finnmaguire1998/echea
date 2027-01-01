@@ -114,6 +114,11 @@ impl MenuItem {
         self
     }
 
+    /// Whether it has a tick beside it.
+    pub fn is_ticked(&self) -> bool {
+        self.ticked
+    }
+
     /// Draws a separator above it.
     pub fn line_above(mut self) -> Self {
         self.line_above = true;

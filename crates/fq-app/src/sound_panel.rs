@@ -49,7 +49,7 @@ use crate::{
     pads::{Asked, PadBoard, PadFace},
     pictures::{Picture, Shape},
     rack::{self, BANK},
-    route_map::{self, RouteMap},
+    route_map::{self, RouteMap, Stop},
     shell::Panel,
     sound::known_instrument,
     sound_history::HistoryPicture,
@@ -665,10 +665,18 @@ impl SoundPanel {
     ) -> bool {
         let panels = self.panels.iter().map(|panel| {
             let on = synth_panels::state(*panel, sound) == State::On;
-            (panel.name().to_owned(), on)
+            Stop {
+                name: panel.name().to_owned(),
+                on,
+                wave: synth_panels::only_wave(*panel, sound),
+            }
         });
         let effects = names.iter().zip(row);
-        let effects = effects.map(|(name, (_, effect))| (name.clone(), effect.is_on()));
+        let effects = effects.map(|(name, (_, effect))| Stop {
+            name: name.clone(),
+            on: effect.is_on(),
+            wave: None,
+        });
         let stops: Vec<_> = panels.chain(effects).collect();
         let wave_2 = synth_panels::value(sound, WAVE_2_ON) != 0.0;
         RouteMap::show(tree, self.map, color, wave_2, &stops)
@@ -1499,7 +1507,7 @@ impl Instrument {
         if let Some(synth) = &self.synth {
             let view = synth_panels::view(sound);
             changed |= self.shown.show(tree, &view, color);
-            changed |= synth.show(tree, sound, &view, &self.shown);
+            changed |= synth.show(tree, (sound, &view), color, &self.shown);
         } else {
             changed |= self.shown.show(tree, sound, color);
         }
@@ -1963,6 +1971,7 @@ mod tests {
     use super::*;
     use crate::{
         card::Switch, filter_panel::TypeButton, keys::tests::NoClipboard, synth_panels::Panel,
+        wave_button::WaveButton,
     };
 
     /// The panel's room in the smallest window, and at 1280 × 800.
@@ -2254,6 +2263,9 @@ mod tests {
             FILTER_PANEL,
             SPREAD_PANEL,
             SLIDE_PANEL,
+            // Buttons in the top line.
+            FILTER_WAVES,
+            MOVEMENT_WAVES,
         ];
         assert_eq!(others, expected.iter().map(|id| id.0).collect());
         let own: BTreeSet<_> = own.iter().map(|(id, _)| id.0).collect();
@@ -2734,6 +2746,8 @@ mod tests {
                     seen.push(format!("{:?}", menu.chosen()));
                 } else if let Some(graph) = tree.get::<Graph>(id) {
                     seen.push(format!("{:?}", graph.points()));
+                } else if let Some(button) = tree.get::<WaveButton>(id) {
+                    seen.push(format!("{}", button.chosen));
                 } else if let Some(switch) = tree.get::<Switch>(id) {
                     seen.push(format!("{}", switch.on));
                 }
@@ -2775,6 +2789,16 @@ mod tests {
                     if parameter.id == SWEEP_SPEED {
                         // It is only used with a wave of its own.
                         test.set(SWEEP_WAVE.0, 1.0);
+                    }
+                    if parameter.id == MOVEMENT_WAVES {
+                        // Its buttons are on a panel that is not there without this.
+                        test.set(VIBRATO.0, 20.0);
+                        test.show();
+                        let other = look(&mut test);
+                        test.set(MOVEMENT_WAVES.0, default);
+                        test.show();
+                        assert_ne!(look(&mut test), other);
+                        continue;
                     }
                     test.show();
                     let name = &parameter.name;

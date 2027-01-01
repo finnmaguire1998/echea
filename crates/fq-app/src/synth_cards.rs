@@ -22,6 +22,7 @@ use crate::{
     sound_panel::Shown,
     synth_panels::{self, NOTE_SHAPES, Panel, State, parameter, value},
     usual_names::also_called,
+    wave_button::{self, WaveButton},
 };
 
 /// The four waves, on a field of 26 by 16.
@@ -117,6 +118,9 @@ const LOW_LEVEL: f32 = 58.0;
 /// A low picture leaves room for one dial beside it.
 const LOW_DIAL: f32 = 66.0;
 
+/// On the panels that cannot be for one wave.
+const USES_BOTH: &str = "Uses both waves together";
+
 /// The widgets of one wave.
 #[derive(Clone)]
 pub struct Wave {
@@ -162,6 +166,7 @@ impl Wave {
         let title = tree.add(card, Label::value(name));
         let switch = (place == 1).then(|| tree.add(card, Switch::new(true)));
         let picture = shown.add_picture(tree, card, Picture::Wave(place));
+        set_wave(tree, picture, place);
         let ids = [
             [WAVE_1, TUNING_1, FINE_1, LEVEL_1],
             [WAVE_2, TUNING_2, FINE_2, LEVEL_2],
@@ -303,6 +308,8 @@ pub struct PanelCard {
     pub card: WidgetId,
     pub switch: WidgetId,
     pub name: WidgetId,
+    /// Which waves it is for, if it can be for one.
+    pub waves: Option<[WidgetId; wave_button::COUNT]>,
     pub menu: WidgetId,
 }
 
@@ -332,6 +339,7 @@ impl PanelCard {
         let card = tree.add(parent, Card::default());
         let switch = tree.add(card, Switch::new(true));
         let name = tree.add(card, Name::new(panel.name()));
+        let waves = panel.waves().map(|_| WaveButton::add(tree, card));
         let menu = MenuButton::new("Turn on or off, or remove", panel_items(true));
         let menu = tree.add(card, menu.icon_only(Icon::More));
         Self {
@@ -339,16 +347,22 @@ impl PanelCard {
             card,
             switch,
             name,
+            waves,
             menu,
         }
     }
 
     fn fill(&self, tree: &mut Tree, body: Body) {
+        let words = match self.waves {
+            Some(waves) => waves.into(),
+            None => vec![tree.add(self.card, Label::new(USES_BOTH))],
+        };
         let card = tree.get_mut::<Card>(self.card);
         *card.expect("this widget is a card") = Card {
             header: Header {
                 switch: Some(self.switch),
                 name: Some(self.name),
+                words,
                 menu: Some(self.menu),
                 ..Header::default()
             },
@@ -369,12 +383,41 @@ impl PanelCard {
         }
         changed | show_switch(tree, self.switch, on)
     }
+
+    /// Makes its three buttons agree with the sound. Without Wave 2 there is nothing to choose,
+    /// so they go. Returns whether anything changed.
+    fn show_waves(&self, tree: &mut Tree, sound: &Sound, color: u8, faint: bool) -> bool {
+        let Some((buttons, id)) = self.waves.zip(self.panel.waves()) else {
+            return false;
+        };
+        let chosen = value(sound, id) as usize;
+        let mut changed = false;
+        for (place, button) in buttons.into_iter().enumerate() {
+            let button = tree.get_mut::<WaveButton>(button);
+            let button = button.expect("this widget chooses waves");
+            changed |= button.show(color, place == chosen, faint);
+        }
+        let shows = value(sound, WAVE_2_ON) != 0.0;
+        let card = tree.get_mut::<Card>(self.card);
+        let words = &mut card.expect("this widget is a card").header.words;
+        if words.is_empty() == shows {
+            *words = if shows { buttons.into() } else { Vec::new() };
+            changed = true;
+        }
+        changed
+    }
 }
 
 fn show_switch(tree: &mut Tree, id: WidgetId, on: bool) -> bool {
     let switch = tree.get_mut::<Switch>(id);
     let switch = switch.expect("this widget is a switch");
     std::mem::replace(&mut switch.on, on) != on
+}
+
+/// Gives a picture the colour of a wave. Returns whether that is a change.
+fn set_wave(tree: &mut Tree, id: WidgetId, wave: usize) -> bool {
+    let graph = tree.get_mut::<Graph>(id);
+    graph.expect("this widget is a picture").set_wave(wave)
 }
 
 fn dim_picture(tree: &mut Tree, id: WidgetId, faint: bool) -> bool {
@@ -474,8 +517,15 @@ impl SynthCards {
     }
 
     /// Makes everything that is not a dial, a list or a picture agree with the sound, of which
-    /// `view` is the [view](synth_panels::view). Returns whether anything changed.
-    pub fn show(&self, tree: &mut Tree, sound: &Sound, view: &Sound, shown: &Shown) -> bool {
+    /// `view` is the [view](synth_panels::view). `color` is the place of the track's colour.
+    /// Returns whether anything changed.
+    pub fn show(
+        &self,
+        tree: &mut Tree,
+        (sound, view): (&Sound, &Sound),
+        color: u8,
+        shown: &Shown,
+    ) -> bool {
         let mut changed = false;
         for (wave, id) in self.core.waves.iter().zip([WAVE_1, WAVE_2]) {
             changed |= mark_type(tree, &wave.types, Some(value(view, id) as usize));
@@ -486,6 +536,7 @@ impl SynthCards {
         let states = Panel::ALL.map(|panel| synth_panels::state(panel, sound));
         for (panel, state) in self.panels.iter().zip(states) {
             changed |= panel.show(tree, state == State::On);
+            changed |= panel.show_waves(tree, sound, color, state == State::Off);
         }
         let [movement, filter, spread, slide] = states.map(|state| state == State::Off);
         let apart = spread || !synth_panels::hears_wave_2(sound);
@@ -509,7 +560,9 @@ impl SynthCards {
             SWEEP_SPEED,
         ];
         dim(&of_filter, filter);
+        let wave = synth_panels::only_wave(Panel::Filter, sound).unwrap_or(0);
         for page in &self.pages {
+            changed |= set_wave(tree, page.picture, wave);
             changed |= dim_picture(tree, page.picture, filter);
             changed |= dim_types(tree, &page.types, filter);
         }
@@ -602,7 +655,13 @@ impl SynthCards {
             let place = |types: &[WidgetId]| types.iter().position(|other| *other == id);
             let [first, second] = &self.core.waves;
             let [_, note, sweep] = &self.pages;
-            if let Some(shape) = place(&first.types) {
+            let waves = self.panels.iter().find_map(|panel| {
+                let choice = place(panel.waves.as_ref()?)?;
+                Some((panel.panel.waves()?, choice))
+            });
+            if let Some((control, choice)) = waves {
+                synth_panels::turn(&mut after, control, choice as f32);
+            } else if let Some(shape) = place(&first.types) {
                 synth_panels::turn(&mut after, WAVE_1, shape as f32);
             } else if let Some(shape) = place(&second.types) {
                 synth_panels::turn(&mut after, WAVE_2, shape as f32);
