@@ -149,7 +149,7 @@ fn pads_are_written_in_a_form_that_people_can_read() {
 "#;
     let squeeze = |text: &str| text.split_whitespace().collect::<String>();
     assert!(squeeze(&text).contains(&squeeze(expected)), "{text}");
-    assert!(text.contains("\"version\": 16"), "{text}");
+    assert!(text.contains("\"version\": 17"), "{text}");
     assert!(text.contains("\"next_pad_id\": 1"), "{text}");
 
     let path = saved(&folder, &song);
@@ -166,7 +166,7 @@ fn pads_are_written_in_a_form_that_people_can_read() {
         ])
         .unwrap();
     let journal = fs::read_to_string(path.join("journal.log")).unwrap();
-    assert!(journal.starts_with("{\"journal\":17,"), "{journal}");
+    assert!(journal.starts_with("{\"journal\":18,"), "{journal}");
     for part in [
         r#"{"change_pad":{"id":0,"note":37,"name":"Kick","#,
         r#"{"add_effect":{"pad":0,"at":0,"effect":{"#,
@@ -535,7 +535,7 @@ fn a_file_from_before_pads_had_sound_files_still_opens() {
     let path = saved(&folder, &song);
     let file = path.join("project.json");
     let text = fs::read_to_string(&file).unwrap();
-    let older = text.replacen("\"version\": 16", "\"version\": 11", 1);
+    let older = text.replacen("\"version\": 17", "\"version\": 11", 1);
     assert_ne!(older, text);
     let opened = open_text(&older).unwrap();
     assert_eq!(opened.problems, [""; 0]);
@@ -553,7 +553,7 @@ fn a_file_from_before_pads_had_sound_files_still_opens() {
     drop(project);
     let journal = path.join("journal.log");
     let whole = fs::read_to_string(&journal).unwrap();
-    let older = whole.replacen("{\"journal\":17,", "{\"journal\":12,", 1);
+    let older = whole.replacen("{\"journal\":18,", "{\"journal\":12,", 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

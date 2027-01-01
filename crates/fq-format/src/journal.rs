@@ -6,7 +6,7 @@
 //! by halves.
 
 use fq_model::{
-    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, TrackId,
+    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundTimes, TrackId,
 };
 use fq_time::Tempo;
 use serde::{Deserialize, Serialize};
@@ -16,8 +16,8 @@ use crate::{
     identity::{Identity, IdentityData},
     song_file::{
         ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
-        MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, TimingData,
-        TrackData, ZoneData, key_of_text, key_text, pad_ids,
+        MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
+        TimingData, TrackData, ZoneData, key_of_text, key_text, pad_ids,
     },
 };
 
@@ -26,11 +26,11 @@ use crate::{
 /// version 7 no song IDs and one edit on each line, version 8 no sound files, version 9 no
 /// drum pads, version 10 could not give a track another instrument, version 11 had no
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
-/// movements of single notes, version 14 no timing, version 15 no key, and version 16 no
-/// instruments made of many recordings. Edits that follow
+/// movements of single notes, version 14 no timing, version 15 no key, version 16 no
+/// instruments made of many recordings, and version 17 no clips of sound. Edits that follow
 /// recovered ones go into the same file, so lines of this version can come after a first line
 /// that says an older one.
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -94,7 +94,21 @@ enum Line {
         track: u64,
         clip: ClipData,
     },
+    /// A clip of notes or of sound.
     RemoveClip(u64),
+    AddSound {
+        track: u64,
+        sound: SoundClipData,
+    },
+    /// Moves or trims a clip of sound.
+    ChangeSound {
+        id: u64,
+        /// The one it goes to, or stays in.
+        track: u64,
+        start: i64,
+        first_sample: u64,
+        samples: u64,
+    },
     ChangeClip {
         /// The one it goes to, or stays in.
         track: u64,
@@ -194,6 +208,24 @@ impl Line {
                 Command::AddClip(TrackId::new(track), id, Box::new(clip))
             }
             Self::RemoveClip(id) => Command::RemoveClip(ClipId::new(id)),
+            Self::AddSound { track, sound } => {
+                let (id, clip) = sound.parts()?;
+                Command::AddSoundClip(TrackId::new(track), id, Box::new(clip))
+            }
+            Self::ChangeSound {
+                id,
+                track,
+                start,
+                first_sample,
+                samples,
+            } => {
+                let times = SoundTimes {
+                    start,
+                    from: first_sample,
+                    length: samples,
+                };
+                Command::ChangeSoundClip(ClipId::new(id), TrackId::new(track), times)
+            }
             Self::ChangeClip { track, clip } => {
                 let (id, times) = clip.parts()?;
                 Command::ChangeClip(id, TrackId::new(track), times)
@@ -349,6 +381,17 @@ fn line(edit: &Command) -> Line {
             clip: ClipData::new(*id, clip),
         },
         Command::RemoveClip(id) => Line::RemoveClip(id.number()),
+        Command::AddSoundClip(track, id, clip) => Line::AddSound {
+            track: track.number(),
+            sound: SoundClipData::new(*id, clip),
+        },
+        Command::ChangeSoundClip(id, track, times) => Line::ChangeSound {
+            id: id.number(),
+            track: track.number(),
+            start: times.start,
+            first_sample: times.from,
+            samples: times.length,
+        },
         Command::ChangeClip(id, track, times) => Line::ChangeClip {
             track: track.number(),
             clip: PlaceData::new(*id, *times),
