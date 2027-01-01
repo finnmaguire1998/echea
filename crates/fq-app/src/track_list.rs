@@ -47,6 +47,8 @@ const EDGE: f32 = 2.0;
 const NAME_START: f32 = 20.0;
 /// The arrow that folds a row, after the edge.
 const ARROW: f32 = 16.0;
+/// How far down the arrow is in a row that also says what the track plays.
+const ARROW_DOWN: f32 = 3.0;
 /// How much of its colour that line keeps where the level does not reach.
 const FAINT_EDGE: f32 = 0.3;
 /// Above and below the clips in their row.
@@ -759,8 +761,10 @@ impl Widget for Rows {
                 put(*rename, left, top, MENU - left, LOW_ROW);
             } else {
                 put(row[0], 0.0, top, MUTE, height);
-                // At the top at every height, so that it stays under the pointer.
-                put(row[1], EDGE, top, ARROW, SQUARE);
+                // Beside the name, and near the top at every height, so that it stays
+                // under the pointer.
+                let down = if height < ROW { 0.0 } else { ARROW_DOWN };
+                put(row[1], EDGE, top + down, ARROW, SQUARE);
                 put(row[2], MUTE, middle, SQUARE, SQUARE);
                 if height >= ROW {
                     put(row[3], VOLUME, middle, VOLUME_WIDTH, SQUARE);

@@ -291,8 +291,8 @@ impl Icon {
                 [-6.75, -3.5],
             ]),
             Self::Back => pen.join(&[[2.5, -5.0], [-2.5, 0.0], [2.5, 5.0]]),
-            Self::Folded => pen.join(&[[-1.75, -3.5], [1.75, 0.0], [-1.75, 3.5]]),
-            Self::Unfolded => pen.join(&[[-3.5, -1.75], [0.0, 1.75], [3.5, -1.75]]),
+            Self::Folded => pen.join(&[[-2.5, -4.5], [2.5, 0.0], [-2.5, 4.5]]),
+            Self::Unfolded => pen.join(&[[-4.5, -2.5], [0.0, 2.5], [4.5, -2.5]]),
             Self::Speaker => {
                 const BOX: f32 = 2.0;
                 const BELL: f32 = 5.0;

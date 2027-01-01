@@ -217,12 +217,12 @@ fn the_row_that_was_clicked_stays_under_the_pointer() {
     }
     // Scrolled to the very end, where less content would pull every row down.
     t.scroll_list(10_000.0);
-    let top = arrow(&t, 15).y;
+    let top = name(&t, 15).y;
     click_arrow(&mut t, 15, Modifiers::default());
-    assert_eq!(arrow(&t, 15).y, top);
+    assert_eq!(name(&t, 15).y, top);
     assert_eq!(name(&t, 15).h, FOLDED);
     click_arrow(&mut t, 15, OPTION);
-    assert_eq!(arrow(&t, 15).y, top);
+    assert_eq!(name(&t, 15).y, top);
     assert_eq!(heights(&t, 16), [NORMAL; 16]);
 }
 
