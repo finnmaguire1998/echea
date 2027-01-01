@@ -1287,9 +1287,9 @@ impl PianoRoll {
             _ if self.clip.is_none() => false,
             NoteAction::Fit => true,
             _ if self.is_dragging() => false,
-            NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => {
-                self.reachable().next().is_some()
-            }
+            NoteAction::ChooseAll | NoteAction::Quantise => self.reachable().next().is_some(),
+            // A synth part with no notes can be given a melody.
+            NoteAction::Reshape => !self.is_drums() || self.reachable().next().is_some(),
             NoteAction::Paste => !self.copied.is_empty(),
             NoteAction::Cut | NoteAction::Copy | NoteAction::Duplicate | NoteAction::Delete => {
                 self.has_target()

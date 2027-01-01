@@ -6,6 +6,7 @@ use fq_ui::{slider::Slider, tree::Modifiers};
 
 use super::{tests::Test, *};
 use crate::{
+    actions::{ActionId, KeyChoice},
     piano_roll::NoteAction,
     reshape::{Tool, ToolKind},
     reshape_panel::WIDTH,
@@ -430,8 +431,13 @@ fn every_tool_is_found_by_both_names() {
         let entry = entries.iter().find(|entry| entry.action == action).unwrap();
         assert_eq!(entry.name, format!("Reshape: {}", kind.name()));
         // These two notes do not start together.
-        let strum = (kind == ToolKind::Strum).then_some("No chosen notes start together.");
-        assert_eq!(entry.reason, strum);
+        // And the song has no key.
+        let reason = match kind {
+            ToolKind::Strum => Some("No chosen notes start together."),
+            ToolKind::NewMelody => Some("Choose a key first."),
+            _ => None,
+        };
+        assert_eq!(entry.reason, reason);
     }
     assert_eq!(
         ActionId::Reshape(ToolKind::Backwards).search_words(),
@@ -459,7 +465,7 @@ fn drums_have_no_lengths_or_opposites() {
     let faint: Vec<_> = items.items().iter().map(is_faint).collect();
     let expected = [
         false, true, false, false, false, true, true, false, false, true, false, false, false,
-        false, true, true,
+        false, true, true, true,
     ];
     assert_eq!(faint, expected);
     t.tool(ToolKind::LineUp);
@@ -819,8 +825,12 @@ fn swap_round_switches_by_mouse_and_offers_no_lengths_on_drums() {
 }
 
 #[test]
-fn with_no_notes_there_is_nothing_to_reshape() {
+fn with_no_hits_there_is_nothing_to_reshape() {
     let mut t = Test::new();
+    // Reshape opens on an empty synth part, for New melody.
+    assert!(t.studio.roll().can(NoteAction::Reshape));
+    t.close_instruments();
+    t.add_with(1);
     assert!(!t.studio.roll().can(NoteAction::Reshape));
     assert_eq!(
         t.studio.refusal(ActionId::Note(NoteAction::Reshape)),
@@ -1113,4 +1123,146 @@ fn a_note_that_moves_shows_it_in_the_grid() {
     let what = t.studio.reshape.movements.what;
     t.pick_item(what, 2);
     assert_eq!(t.marks(), [0, 1]);
+}
+
+/// A synth part with no notes, Reshape open beside it.
+fn empty_part() -> Test {
+    let mut t = with(&[]);
+    t.open_reshape();
+    t
+}
+
+fn in_c(t: &mut Test) {
+    t.do_and_lay_out(ActionId::Key(KeyChoice::Root(0)));
+}
+
+impl Test {
+    fn do_and_lay_out(&mut self, action: ActionId) {
+        self.studio.run(action, false, &mut self.text);
+        self.studio.layout(self.size, &mut self.text);
+    }
+
+    /// With the keyboard, which scrolls to it.
+    fn press_dice(&mut self) {
+        self.focus(self.studio.reshape.dice);
+        self.key(Key::Enter);
+    }
+
+    fn slider_value(&self, id: WidgetId) -> f64 {
+        self.studio.tree.get::<Slider>(id).unwrap().value()
+    }
+}
+
+#[test]
+fn new_melody_says_to_choose_a_key_first() {
+    let mut t = empty_part();
+    t.tool(ToolKind::NewMelody);
+    assert_eq!(t.status(), "Choose a key first.");
+    assert!(t.hundredths().is_empty() && !t.studio.is_reshaping());
+    assert!(t.is_visible(t.studio.reshape.melody.no_key));
+    assert!(!t.is_visible(t.studio.reshape.melody.lowest));
+    assert_eq!(
+        t.studio.refusal(ActionId::Reshape(ToolKind::NewMelody)),
+        Some("Choose a key first.")
+    );
+    // Once there is a key, the controls show, and Dice writes one.
+    in_c(&mut t);
+    assert!(!t.is_visible(t.studio.reshape.melody.no_key));
+    assert!(t.is_visible(t.studio.reshape.melody.lowest));
+    t.press_dice();
+    assert!(!t.hundredths().is_empty());
+}
+
+#[test]
+fn a_melody_for_an_empty_part_is_kept_as_one_step() {
+    let mut t = empty_part();
+    in_c(&mut t);
+    t.tool(ToolKind::NewMelody);
+    let made = t.hundredths();
+    assert!(!made.is_empty());
+    assert!(t.status().starts_with("Not kept yet."), "{}", t.status());
+    t.press_dice();
+    assert_ne!(t.hundredths(), made);
+    let made = t.hundredths();
+    t.click_on(t.studio.reshape.keep);
+    assert_eq!(t.hundredths(), made);
+    assert!(t.undo());
+    assert!(t.hundredths().is_empty());
+}
+
+#[test]
+fn old_notes_show_faintly_behind_a_melody_and_cancel_brings_them_back() {
+    let mut t = played();
+    in_c(&mut t);
+    let before = t.studio.song().clone();
+    t.open_reshape();
+    t.tool(ToolKind::NewMelody);
+    assert_eq!(t.roll_of().ghosts().len(), 2);
+    t.click_on(t.studio.reshape.cancel);
+    assert!(*t.studio.song() == before);
+}
+
+#[test]
+fn the_ends_of_a_melody_push_each_other() {
+    let mut t = empty_part();
+    in_c(&mut t);
+    t.tool(ToolKind::NewMelody);
+    let melody = &t.studio.reshape.melody;
+    let (lowest, highest) = (melody.lowest, melody.highest);
+    let (softest, loudest) = (melody.softest, melody.loudest);
+    t.turn_dial(lowest, Key::End);
+    assert_eq!(t.slider_value(highest), 127.0);
+    t.turn_dial(highest, Key::Home);
+    assert_eq!(t.slider_value(lowest), 0.0);
+    t.turn_dial(loudest, Key::Home);
+    assert_eq!(t.slider_value(softest), 1.0);
+    let (shortest, longest) = (
+        t.studio.reshape.melody.shortest,
+        t.studio.reshape.melody.longest,
+    );
+    t.pick_item(shortest, 5);
+    let face = |t: &Test, id| {
+        t.studio
+            .tree
+            .get::<MenuButton>(id)
+            .unwrap()
+            .face_text()
+            .to_string()
+    };
+    assert_eq!(face(&t, longest), "1 bar");
+}
+
+#[test]
+fn new_melody_works_by_keyboard_in_the_smallest_window() {
+    let mut t = empty_part();
+    in_c(&mut t);
+    t.resize((640.0, 420.0));
+    t.do_and_lay_out(ActionId::Reshape(ToolKind::NewMelody));
+    assert!(!t.hundredths().is_empty());
+    let melody = &t.studio.reshape.melody;
+    let ids = [
+        melody.lowest,
+        melody.highest,
+        melody.shortest,
+        melody.longest,
+        melody.softest,
+        melody.loudest,
+        melody.full,
+        t.studio.reshape.dice,
+        t.studio.reshape.keep,
+    ];
+    t.focus(t.studio.reshape.tools);
+    for id in ids {
+        for _ in 0..4 {
+            if t.focused() == Some(id) {
+                break;
+            }
+            t.key(Key::Tab);
+        }
+        assert_eq!(t.focused(), Some(id));
+        // It scrolls into view.
+        let rect = t.studio.tree.rect(id);
+        assert!(rect.y >= 0.0 && rect.y + rect.h <= 420.0, "{rect:?}");
+        assert!(rect.x + rect.w <= 640.0, "{rect:?}");
+    }
 }
