@@ -402,3 +402,35 @@ test.describe('without scripts', () => {
     }
   });
 });
+
+const help = ['', 'install/', 'first-beat/', 'save-and-export/', 'write-notes/', 'drum-parts/', 'fix-a-problem/'];
+
+for (const path of help.map((name) => `help/${name}`)) {
+  test(`/${path} fits the screen, loads its pictures and passes an accessibility scan`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    for (const picture of await page.locator('img:visible').all()) {
+      await picture.scrollIntoViewIfNeeded();
+      await expect.poll(() => picture.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    }
+    const wider = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(wider).toBeLessThanOrEqual(0);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target).join('; ')})`)).toEqual([]);
+  });
+}
+
+test('the help page leads to all six guides', async ({ page }) => {
+  await page.goto('./help/');
+  const links = await page.locator('main .index a').all();
+  expect(links.length).toBe(help.length - 1);
+  for (const [at, link] of links.entries()) await expect(link).toHaveAttribute('href', `/echea/help/${help[at + 1]}`);
+});
+
+test('the header links to Help, and marks it on every help page', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    const link = page.locator('header a[data-page="help/"]');
+    await expect(link).toHaveAttribute('href', '/echea/help/');
+    await expect(link).toHaveAttribute('aria-current', 'page');
+  }
+});
