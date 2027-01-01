@@ -777,10 +777,11 @@ fn the_menu_of_a_sound() {
         let before = t.studio.song().clone();
         let point = on_sound(&mut t, sound);
         t.secondary(point);
-        assert_eq!(
-            names(&t),
-            ["Hear it", "-", "Use on this track", "Add as a new track"]
-        );
+        let mut items = vec!["Hear it", "-", "Use on this track", "Add as a new track"];
+        if sound == BASS {
+            items.extend(["-", "Use for new tracks"]);
+        }
+        assert_eq!(names(&t), items);
         assert_eq!(*t.studio.song(), before, "it is not chosen");
         assert_eq!(t.studio.sound.phrase(), None, "nor played");
         assert!(!t.hears_a_note());

@@ -17,6 +17,7 @@ use fq_ui::{
     help::Help,
     icon::Icon,
     look,
+    menu::MenuButton,
     scroll::{STRIP, ScrollArea},
     slider::Slider,
     text_field::TextField,
@@ -29,6 +30,8 @@ use fq_ui::{
 use crate::{
     file_browser::{self, Asked as FileAsked, FileList},
     file_strip::{self, Heard, Strip},
+    kept_file::{self, Kept},
+    kept_list::{KeptList, NameBox},
     song_area::draw_text,
     track_list::shorten,
 };
@@ -186,6 +189,12 @@ pub fn search(typed: &str, recorded: &[Item]) -> Vec<Item> {
 
 /// The tabs, in their order.
 pub const INSTRUMENTS_TAB: usize = 0;
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    command: false,
+    word: false,
+    control: false,
+};
 pub const FILES_TAB: usize = 1;
 
 /// What someone asked for.
@@ -213,6 +222,10 @@ pub enum Request {
     ClearSearch,
     /// Something was asked of the Files tab. [`Instruments::take_asked`] says what.
     Files,
+    /// "Keep this search".
+    Keep,
+    /// Something was asked of the kept searches, their field or their menu.
+    Kept,
 }
 
 /// The widgets of the panel.
@@ -222,6 +235,12 @@ pub struct Instruments {
     edge: WidgetId,
     search_box: WidgetId,
     field: WidgetId,
+    /// "Keep this search".
+    keep: WidgetId,
+    kept: WidgetId,
+    /// The field for a kept search's new name, and what holds it.
+    kept_name: [WidgetId; 2],
+    kept_menu: WidgetId,
     list: WidgetId,
     sounds: WidgetId,
     /// Such as "3 in Files", when this tab found nothing and the other did.
@@ -247,6 +266,13 @@ impl Instruments {
         let field = TextField::new("Search", "Search").bare().icon(Icon::Find);
         let field = field.height(SEARCH_HEIGHT);
         let field = tree.add(search_box, field);
+        let keep = tree.add(panel, Button::new("Keep this search").quiet());
+        let kept_scroll = tree.add(panel, ScrollArea::new("Kept searches"));
+        let kept = tree.add(kept_scroll, KeptList::default());
+        let name_box = tree.add(kept, NameBox);
+        let name = TextField::new("Name of the search", "").bare();
+        let name = tree.add(name_box, name);
+        let kept_menu = tree.add(kept, MenuButton::at_pointer("Kept search"));
         let sounds = tree.add(panel, ScrollArea::new("Sounds"));
         let list = tree.add(sounds, SoundList::new(search("", &[])));
         let files_scroll = tree.add(panel, ScrollArea::new("Your files"));
@@ -260,6 +286,10 @@ impl Instruments {
             edge,
             search_box,
             field,
+            keep,
+            kept,
+            kept_name: [name_box, name],
+            kept_menu,
             list,
             sounds,
             other,
@@ -307,6 +337,45 @@ impl Instruments {
     #[cfg(test)]
     pub fn heard_words(&self, tree: &Tree) -> Heard {
         self.strip.heard(tree).cloned().unwrap_or_default()
+    }
+
+    /// Marks the sound that new tracks start with, if one was chosen.
+    pub fn show_new_sound(&mut self, tree: &mut Tree, sound: Option<PresetId>) {
+        let list = tree.get_mut::<SoundList>(self.list);
+        list.expect("this widget is the list").new_sound = sound;
+    }
+
+    /// Where the menu of a sound that was asked for by key goes, from the top left of
+    /// the list.
+    pub fn pointed_at(&self, tree: &Tree) -> [f32; 2] {
+        let list = tree.get::<SoundList>(self.list);
+        [
+            NAME_AT,
+            list.expect("this widget is the list").pointed_below,
+        ]
+    }
+
+    /// The name of the sound whose row is marked as the one for new tracks.
+    #[cfg(test)]
+    pub fn marked_new<'a>(&self, tree: &'a Tree) -> Option<&'a str> {
+        let list = tree.get::<SoundList>(self.list);
+        let list = list.expect("this widget is the list");
+        let marked = list
+            .shown
+            .iter()
+            .find(|item| Some(item.id) == list.new_sound);
+        marked.map(|item| item.name)
+    }
+
+    #[cfg(test)]
+    pub fn keep_button(&self) -> WidgetId {
+        self.keep
+    }
+
+    #[cfg(test)]
+    pub fn offers_keep(&self, tree: &Tree) -> bool {
+        let panel = tree.get::<Panel>(self.panel);
+        panel.expect("this widget is the panel").keep
     }
 
     #[cfg(test)]
@@ -408,6 +477,36 @@ impl Instruments {
         self.field
     }
 
+    /// The rows of kept searches.
+    pub fn kept_list(&self) -> WidgetId {
+        self.kept
+    }
+
+    pub fn kept_menu(&self) -> WidgetId {
+        self.kept_menu
+    }
+
+    /// The field for a kept search's new name.
+    pub fn kept_name(&self) -> WidgetId {
+        self.kept_name[1]
+    }
+
+    /// Shows these kept searches.
+    pub fn show_kept(&self, tree: &mut Tree, searches: &[Kept]) {
+        let tab = self.tab(tree);
+        let list = tree.get_mut::<KeptList>(self.kept);
+        list.expect("this widget is the kept searches")
+            .show(searches, tab);
+    }
+
+    /// Replaces the words in the search box, and shows what matches them.
+    pub fn set_words(&mut self, tree: &mut Tree, words: &str, services: &mut Services) {
+        tree.change::<TextField>(self.field, services, |field, ctx| {
+            field.set_text(words, ctx);
+        });
+        self.filter(tree);
+    }
+
     /// Shows which sound the chosen track has, and whether there is room for another
     /// track.
     pub fn show(
@@ -479,17 +578,49 @@ impl Instruments {
         list.expect("this widget is the list").folded = folded;
     }
 
+    /// Whether the words in the box are not kept yet for this tab, and how many searches
+    /// are kept. Returns whether that changed.
+    fn settle_kept(&mut self, tree: &mut Tree) -> bool {
+        let tab = self.tab(tree);
+        let typed = kept_file::field(&self.typed(tree));
+        let list = tree.get::<KeptList>(self.kept);
+        let list = list.expect("this widget is the kept searches");
+        let (searches, shown_tab) = (list.searches(), list.tab());
+        let count = searches.len();
+        let has = |words: &String| {
+            let mut searches = searches.iter();
+            searches.any(|kept| kept.tab == tab && kept.words == *words)
+        };
+        let keep = typed.is_some_and(|words| !has(&words));
+        // The tab's name shows on the rows that lead to the other one.
+        if shown_tab != tab {
+            let searches = searches.to_vec();
+            self.show_kept(tree, &searches);
+        }
+        let panel = tree.get::<Panel>(self.panel);
+        let panel = panel.expect("this widget is the panel");
+        if (panel.keep, panel.kept) == (keep, count) {
+            return false;
+        }
+        let panel = tree.get_mut::<Panel>(self.panel);
+        let panel = panel.expect("this widget is the panel");
+        (panel.keep, panel.kept) = (keep, count);
+        true
+    }
+
     /// Keeps the name of a group at the top of the list, and the button to the other tab
     /// up to date. Returns whether to lay out again.
     pub fn settle(&mut self, tree: &mut Tree) -> bool {
+        let kept = self.settle_kept(tree);
         let area = tree.get::<ScrollArea>(self.sounds);
         let view_top = area.expect("this widget scrolls").scroll() - look::RING_REACH;
         let list = tree.get::<SoundList>(self.list);
-        let moved = list.expect("this widget is the list").view_top != view_top;
+        let mut moved = list.expect("this widget is the list").view_top != view_top;
         if moved {
             let list = tree.get_mut::<SoundList>(self.list);
             list.expect("this widget is the list").view_top = view_top;
         }
+        moved |= kept;
         let panel = tree.get::<Panel>(self.panel);
         let panel = panel.expect("this widget is the panel");
         let (tab, counts) = (panel.tab, panel.counts);
@@ -529,6 +660,19 @@ impl Instruments {
         ];
         if of_files.contains(&id) {
             return Some(Request::Files);
+        }
+        if id == self.keep {
+            return (*action == Action::Pressed).then_some(Request::Keep);
+        }
+        if [
+            self.kept,
+            self.kept_menu,
+            self.kept_name[0],
+            self.kept_name[1],
+        ]
+        .contains(&id)
+        {
+            return Some(Request::Kept);
         }
         if id == self.other {
             return (*action == Action::Pressed).then_some(Request::OtherTab);
@@ -642,6 +786,10 @@ struct Panel {
     track: Option<(String, u8)>,
     /// Whether the button to the other tab shows.
     other: bool,
+    /// Whether "Keep this search" shows.
+    keep: bool,
+    /// How many searches are kept.
+    kept: usize,
     shaped: Option<PanelWords>,
 }
 
@@ -690,7 +838,18 @@ impl Widget for Panel {
         } else {
             0.0
         };
-        if let [close, search_box, sounds, files, strip, other, edge] = ctx.children()[..] {
+        if let [
+            close,
+            search_box,
+            keep,
+            kept,
+            sounds,
+            files,
+            strip,
+            other,
+            edge,
+        ] = ctx.children()[..]
+        {
             ctx.layout_child(edge, Size::new(EDGE, max.h));
             ctx.place_child(edge, max.w - EDGE, 0.0);
             let button = close_size.expect("the panel has a close button");
@@ -699,7 +858,24 @@ impl Widget for Panel {
             let across = width - 2.0 * BOX_INSET;
             let size = ctx.layout_child(search_box, Size::new(across, max.h));
             ctx.place_child(search_box, BOX_INSET, TITLE);
-            let top = TITLE + size.h + UNDER_BOX;
+            let mut top = TITLE + size.h + UNDER_BOX;
+            if self.keep {
+                let size = ctx.layout_child(keep, Size::new(across, look::CONTROL_HEIGHT));
+                // Clear of the ring around the search box.
+                ctx.place_child(keep, BOX_INSET, top + look::RING_REACH);
+                top += size.h + look::RING_REACH + UNDER_BOX;
+            }
+            if self.kept > 0 {
+                // The rows scroll once they would take more than a third of what is left.
+                let room = (max.h - top - strip_height - note).max(0.0);
+                let most = (room / 3.0).max(2.0 * ROW);
+                // A scroll area keeps room around its rows for the keyboard's ring.
+                let rows = self.kept as f32 * ROW + 2.0 * look::RING_REACH;
+                let height = rows.min(most);
+                ctx.layout_child(kept, Size::new(max.w - EDGE, height));
+                ctx.place_child(kept, 0.0, top);
+                top += height + UNDER_GROUP;
+            }
             let height = (max.h - top - strip_height - note).max(0.0);
             if strip_height > 0.0 {
                 ctx.layout_child(strip, Size::new(width, strip_height));
@@ -882,6 +1058,10 @@ struct SoundList {
     /// The instruments from packs.
     recorded: Vec<Item>,
     lit: Option<PresetId>,
+    /// The sound that new tracks start with, which has a tick.
+    new_sound: Option<PresetId>,
+    /// The bottom of the row whose menu was asked for by key.
+    pointed_below: f32,
     /// The sound that is being tried.
     trying: Option<PresetId>,
     /// The chosen track's colour, by its place in the palette.
@@ -912,6 +1092,8 @@ impl SoundList {
             shown,
             recorded: Vec::new(),
             lit: None,
+            new_sound: None,
+            pointed_below: 0.0,
             trying: None,
             mark: 0,
             folded: 0,
@@ -1250,6 +1432,22 @@ impl Widget for SoundList {
                 }
                 ctx.redraw();
             }
+            // The menu of a sound, as the other button opens it.
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                ..
+            } if modifiers == SHIFT => {
+                let Some(place) = self.lit_place().or(self.cursor) else {
+                    return Handled::No;
+                };
+                let Some(Some(top)) = self.places().rows.get(place).copied() else {
+                    return Handled::No;
+                };
+                self.show_row(place, ctx);
+                self.pointed = self.shown.get(place).copied();
+                self.pointed_below = top + ROW;
+            }
             Event::KeyDown { key, modifiers, .. } if modifiers == Modifiers::default() => match key
             {
                 Key::Up | Key::Down => {
@@ -1316,6 +1514,13 @@ impl Widget for SoundList {
             }
             if lit == Some(place) {
                 mark(scene, area, row.y + ROW / 2.0, theme.track(self.mark));
+            }
+            if self.new_sound == Some(self.shown[place].id) {
+                tick(
+                    scene,
+                    [area.x + ARROW_AT, row.y + ROW / 2.0],
+                    theme.faint_text(),
+                );
             }
             let (name, about) = Self::words(shaped, place, area, row.y);
             draw_text(scene, &shaped.names[place], name, theme.text());
@@ -1549,6 +1754,19 @@ impl Widget for PanelEdge {
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::Splitter);
         node.set_label("Width of the instruments");
+    }
+}
+
+/// ✓, beside the sound that new tracks start with.
+fn tick(scene: &mut Scene, [x, y]: [f32; 2], color: Color) {
+    let points = [[x - 4.0, y], [x - 1.0, y + 3.0], [x + 4.5, y - 3.5]];
+    for ends in points.windows(2) {
+        scene.push(Primitive::Line {
+            from: ends[0],
+            to: ends[1],
+            width: 1.5,
+            color,
+        });
     }
 }
 
