@@ -18,6 +18,7 @@ const current = (path: string) => (path === page ? 'page' : undefined);
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- Before anything is drawn, so that a chosen theme never flashes the other one. -->
 <script is:inline>
+document.documentElement.classList.add('js');
 try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}
 </script>
 <title>{title}</title>
@@ -76,8 +77,21 @@ header nav a:focus-visible{outline-offset:-5px;border-radius:99px}
 header nav a[aria-current]{color:var(--ink)}header nav a[aria-current]::before{background:var(--tile)}
 #theme{width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--faint)}#theme:hover{background:var(--tile);color:var(--ink)}#theme[hidden]{display:block;visibility:hidden}
 #theme svg{width:18px;height:18px;margin:auto}#theme .moon,#theme[data-to=dark] .sun{display:none}#theme[data-to=dark] .moon{display:block}
-/* On a phone the pages get a row of their own. */
-@media(max-width:600px){html{--bar:96px}header .in{flex-wrap:wrap;align-content:center;row-gap:0}header .code{order:1}#theme{order:2}header nav{order:3;width:100%;justify-content:space-around;padding-block:0}}
+#menu{display:none}
+/* On a phone the pages are behind a button, or in a row of their own without scripts. */
+@media(max-width:600px){
+html:not(.js){--bar:96px}html:not(.js) header .in{flex-wrap:wrap;align-content:center;row-gap:0}
+html:not(.js) header .code{order:1}html:not(.js) #theme{order:2}html:not(.js) header nav{order:3;width:100%;justify-content:space-around;padding-block:0}
+.js #menu{display:block;width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--ink);margin-right:-10px}
+#menu svg{width:22px;height:22px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#menu path{transform-origin:12px 12px;transition:transform .25s,opacity .15s}
+header.open #menu .one{transform:translateY(5px) rotate(45deg)}header.open #menu .mid{opacity:0}header.open #menu .two{transform:translateY(-5px) rotate(-45deg)}
+.js header nav{display:none}
+.js header.open nav{display:flex;flex-direction:column;align-items:stretch;gap:0;position:absolute;top:100%;left:0;right:0;height:calc(100vh - var(--bar));height:calc(100dvh - var(--bar));padding:12px max(7vw,24px);background:var(--bg)}
+header.open::before{background:var(--bg)}
+.js header nav a{font-size:30px;font-weight:600;letter-spacing:-.025em;min-height:68px;padding:0;border-radius:0;border-bottom:1px solid var(--line);color:var(--ink)}
+.js header nav a::before{display:none}.js header nav a[aria-current]{color:var(--ac)}
+}
 
 
 .hero{padding-top:clamp(56px,8vw,120px);position:relative;overflow-x:clip}
@@ -202,6 +216,27 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @keyframes rise{from{opacity:0;transform:translateY(22px)}}
 @keyframes grow{from{transform:rotateX(16deg) scale(.92)}}
 @keyframes fill{from{transform:scaleX(0)}}
+@media(max-width:640px){
+section{--pad:68px}.banner{padding-top:36px;gap:14px}.banner+section{--pad:52px}
+.hero{padding-top:36px}.hero .lead{font-size:17px}
+.strips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
+.tr{width:auto;padding:10px 7px;font-size:13px;text-align:center}
+/* The app picture shows the tracks alone, large enough to read. */
+.app{aspect-ratio:1.93;overflow-y:hidden}.wide{min-width:230%}
+.crop img{width:188%}.crop img[src*="sound-"]{width:214%}.crop img[src*="pads-"]{width:160%}
+.fx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.fx>:first-child{grid-column:1/-1}
+.doors a{padding:24px;gap:10px}.doors h2{font-size:48px}
+.never li{font-size:17px;padding-block:9px}
+pre{padding:16px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.crates li{padding-block:10px;font-size:15px}
+.index a{padding-block:22px}.next{--pad:48px}
+.list{margin-top:24px}.list section{border-top:1px solid var(--line);padding:0}
+}
+summary{list-style:none}summary::-webkit-details-marker{display:none}
+@media(min-width:641px){.list summary{pointer-events:none}}
+@media(max-width:640px){.list summary{display:flex;justify-content:space-between;align-items:center;min-height:56px;cursor:pointer}.list summary h3{margin:0;padding:0}
+.list summary::after{content:"+";font-size:24px;color:var(--faint)}.list details[open] summary::after{content:"\2212"}.list details ul{padding-bottom:18px}}
+@media(max-width:360px){.tr{font-size:12px;padding-inline:3px}}
 @media(prefers-reduced-motion:no-preference){
 /* One page fades into the next, where the browser can do that. */
 @view-transition{navigation:auto}
@@ -216,7 +251,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 <body>
 <header><div class="in">
 <a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}>Echea</a>
-<nav aria-label="Pages">
+<nav aria-label="Pages" id="pages">
 {pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
 </nav>
 <!-- GitHub's own mark, from its Octicons (MIT licence). -->
@@ -225,6 +260,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.500 3.500 8.5 8.5 0 1 0 20.5 14.5Z"/></svg>
 </button>
+<button id="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="one" d="M4 7h16"/><path class="mid" d="M4 12h16"/><path class="two" d="M4 17h16"/></svg></button>
 </div></header>
 
 <main id="top">
@@ -238,6 +274,16 @@ const name=()=>{const to=shown()==='light'?'dark':'light';button.dataset.to=to;b
 button.addEventListener('click',()=>{root.dataset.theme=button.dataset.to;try{localStorage.setItem('theme',root.dataset.theme)}catch{}name()});
 light.addEventListener('change',name);
 name();button.hidden=false;
+}
+{
+// On a phone the page links are behind a button.
+const header=document.querySelector('header'),menu=document.getElementById('menu');
+const open=to=>{header.classList.toggle('open',to);menu.setAttribute('aria-expanded',to)};
+menu.addEventListener('click',()=>open(menu.getAttribute('aria-expanded')!=='true'));
+addEventListener('keydown',e=>{if(e.key==='Escape'&&header.classList.contains('open')){open(false);menu.focus()}});
+header.addEventListener('click',e=>{if(e.target.closest('a'))open(false)});
+// Coming back to a page must not find the menu still open.
+addEventListener('pageshow',()=>open(false));
 }
 {
 // The header gets a line under it once the page moves.

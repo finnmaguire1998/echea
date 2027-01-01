@@ -148,6 +148,7 @@ test('the button still works when the browser blocks storage', async ({ page, co
 test('each header link opens its page, which it then marks', async ({ page }) => {
   for (const [path, heading] of [...pages.slice(1), pages[0]]) {
     const link = page.locator(`header a[data-page="${path}"]`);
+    if (phone(page) && path) await page.getByRole('button', { name: 'Menu' }).click();
     await link.click();
     // The home page's own name link stays on the page, so that the song keeps playing.
     await expect(page).toHaveURL(new RegExp(`/echea/${path}(#top)?$`));
@@ -170,6 +171,7 @@ test('the header links to the code on GitHub, and everything in it is easy to ta
     'href',
     'https://github.com/finnmaguire1998/echea',
   );
+  if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
   for (const link of await page.locator('header a').all()) {
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
@@ -324,4 +326,38 @@ test('the line follows the song where movement is welcome', async ({ page }) => 
   const place = () => head.evaluate((line) => line.style.transform);
   const first = await place();
   await expect.poll(place).not.toBe(first);
+});
+
+const phone = (page) => page.viewportSize().width <= 600;
+
+test('on a phone the page links are behind a menu button, and the header is one row', async ({ page }) => {
+  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  await page.goto('./');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  const link = page.locator('header nav a').first();
+  expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  await expect(link).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(link).toBeVisible();
+  expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('Escape');
+  await expect(link).toBeHidden();
+  await expect(menu).toBeFocused();
+});
+
+test('on a phone the five tracks sit in one row, under Play', async ({ page }) => {
+  test.skip(!phone(page), 'a wide screen has them beside Play');
+  await page.goto('./');
+  const tops = await page.locator('[data-track]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+});
+
+test('on a phone the full list of features is folded away by kind', async ({ page }) => {
+  await page.goto('./features/');
+  const line = page.getByText('Undo and redo');
+  if (!phone(page)) return expect(line).toBeVisible();
+  await expect(line).toBeHidden();
+  await page.getByText('Keep your work safe').click();
+  await expect(line).toBeVisible();
 });
