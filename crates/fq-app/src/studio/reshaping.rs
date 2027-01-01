@@ -14,6 +14,7 @@ use crate::{
     piano_roll::{FULL, FULL_OF_MOVES},
     reshape::{
         Chosen, Tool, ToolKind, curves::has_chord, intervals::octave, movements::has_next, reshape,
+        rhythms::Spread,
     },
     reshape_panel::{Asked, Fits},
 };
@@ -34,6 +35,9 @@ struct Pending {
     /// The end of the part.
     end: i64,
     drums: bool,
+    /// The drum for Spread, if none is chosen in the panel. It is kept, so that moving
+    /// about does not move what was written.
+    drum: Option<u8>,
     /// The undo step, if the result changes anything.
     step: Option<StepId>,
     /// What the song shows, so that nothing is worked out twice.
@@ -42,6 +46,17 @@ struct Pending {
     /// someone else changed them.
     result: Vec<(NoteId, Note)>,
     chosen: BTreeSet<NoteId>,
+}
+
+/// Spread with its drum named, if it had none.
+fn with_drum(tool: Tool, drum: Option<u8>) -> Tool {
+    match tool {
+        Tool::Spread(spread) => Tool::Spread(Spread {
+            row: spread.row.or(drum),
+            ..spread
+        }),
+        _ => tool,
+    }
 }
 
 #[cfg(test)]
@@ -148,11 +163,19 @@ impl<O: Output> Studio<O> {
         if melody && self.clip_key().is_none() {
             return;
         }
+        let writes = melody || matches!(self.reshaping.tool, Some(Tool::Spread(_)));
         let roll = self.roll();
         let (ids, drums, end) = (roll.chosen_ids().clone(), roll.is_drums(), roll.part_end());
         let (all, moves) = (roll.notes().to_vec(), roll.moving().clone());
         let reachable = roll.reachable_ids();
-        if all.is_empty() && !melody {
+        // A drum that was kept in the tool may be of another track.
+        let listed = roll.drums();
+        let drum = roll.meant_drum();
+        if let Some(Tool::Spread(spread)) = &mut self.reshaping.tool {
+            let has = |row| listed.iter().any(|(pitch, _)| *pitch == row);
+            spread.row = spread.row.filter(|row| has(*row));
+        }
+        if all.is_empty() && !writes {
             return;
         }
         self.reshaping.pending = Some(Pending {
@@ -165,6 +188,7 @@ impl<O: Output> Studio<O> {
             reachable,
             end,
             drums,
+            drum,
             step: None,
             applied: None,
         });
@@ -177,6 +201,12 @@ impl<O: Output> Studio<O> {
         let Some(tool) = self.reshaping.tool else {
             return;
         };
+        let drum = self
+            .reshaping
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.drum);
+        let tool = with_drum(tool, drum);
         let seed = self.reshaping.seed;
         let grid = self.roll().grid_size();
         let new_id = self.song().new_note_id();
@@ -280,7 +310,15 @@ impl<O: Output> Studio<O> {
     /// Keeps the result, if there is one, as one step to undo.
     pub(super) fn keep_reshape(&mut self) {
         self.apply_reshape();
+        // The next turn of a control must not move Spread to another drum.
+        let drum = match self.reshaping.pending {
+            Some(_) => self.spread_drum(),
+            None => None,
+        };
         self.forget_result();
+        if let Some(Tool::Spread(spread)) = &mut self.reshaping.tool {
+            spread.row = drum;
+        }
     }
 
     /// The tool has not been used on the notes as they are now.
@@ -360,8 +398,21 @@ impl<O: Output> Studio<O> {
             octave: octave(self.clip_key()),
         };
         let pending = self.is_reshaping();
-        self.reshape
-            .show(&mut self.tree, self.reshaping.tool, fits, pending);
+        let drums = self.roll().drums();
+        self.reshape.list_drums(&mut self.tree, &drums);
+        let drum = self.spread_drum();
+        let tool = self.reshaping.tool.map(|tool| with_drum(tool, drum));
+        self.reshape.show(&mut self.tree, tool, fits, pending);
+    }
+
+    /// The drum that Spread writes for now.
+    pub(super) fn spread_drum(&mut self) -> Option<u8> {
+        let kept = self.reshaping.pending.as_ref().map(|pending| pending.drum);
+        let drum = kept.unwrap_or_else(|| self.roll().meant_drum());
+        match self.reshaping.tool {
+            Some(Tool::Spread(spread)) => spread.row.or(drum),
+            _ => drum,
+        }
     }
 
     /// The notes that a tool would be given: the chosen ones, or all that can be changed.

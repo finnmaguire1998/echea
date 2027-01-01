@@ -26,6 +26,7 @@ pub mod movements;
 pub mod ornaments;
 pub mod patterns;
 mod picture;
+pub mod rhythms;
 
 pub const WIDTH: f32 = 200.0;
 const SIDE: f32 = 12.0;
@@ -79,6 +80,7 @@ pub struct Widgets {
     pub ornaments: ornaments::Controls,
     pub movements: movements::Controls,
     pub melody: melody::Controls,
+    pub rhythms: rhythms::Controls,
     pub intervals: intervals::Controls,
     pub dice: WidgetId,
     pub reset: WidgetId,
@@ -111,10 +113,12 @@ impl Fits {
     fn takes(self, kind: ToolKind) -> bool {
         match kind {
             ToolKind::NewMelody => !self.drums,
+            ToolKind::Spread => self.drums,
             // The others change the notes there are.
             _ if self.notes == 0 => false,
             ToolKind::Strum => !self.drums && self.chords,
             ToolKind::Slide => !self.drums && self.apart,
+            ToolKind::Vary => self.drums,
             _ => !self.drums || kind.works_on_drums(),
         }
     }
@@ -157,6 +161,7 @@ impl Widgets {
             ornaments: ornaments::Controls::new(tree, controls),
             movements: movements::Controls::new(tree, controls),
             melody: melody::Controls::new(tree, controls),
+            rhythms: rhythms::Controls::new(tree, controls),
             intervals: intervals::Controls::new(tree, controls),
             dice: tree.add(controls, dice_button()),
             reset: tree.add(panel, button("Reset", false)),
@@ -182,7 +187,16 @@ impl Widgets {
             || self.ornaments.is_control(id)
             || self.movements.is_control(id)
             || self.melody.is_control(id)
+            || self.rhythms.is_control(id)
             || self.intervals.is_control(id)
+    }
+
+    /// The drums that Spread can be given, as pitch and name.
+    pub fn list_drums(&mut self, tree: &mut Tree, drums: &[(u8, String)]) {
+        if self.rhythms.list(tree, drums) {
+            // The menu is new, so it has yet to be set.
+            self.shown = None;
+        }
     }
 
     /// Makes them agree with the tool. `pending` is whether there is a result to keep.
@@ -236,6 +250,9 @@ impl Widgets {
             Some(Tool::Melody(melody)) => {
                 ids.extend(self.melody.show(tree, melody, fits));
             }
+            Some(tool @ (Tool::Spread(_) | Tool::Vary(_))) => {
+                ids.extend(self.rhythms.show(tree, tool));
+            }
             Some(tool @ Tool::AddNotes(_)) => {
                 ids.extend(self.intervals.show(tree, tool, fits));
             }
@@ -262,7 +279,8 @@ impl Widgets {
             let ornaments = patterns.or_else(|| self.ornaments.set(id, action, tool));
             let movements = ornaments.or_else(|| self.movements.set(id, action, tool));
             let melody = movements.or_else(|| self.melody.set(id, action, tool));
-            melody.or_else(|| self.intervals.set(id, action, tool))
+            let rhythms = melody.or_else(|| self.rhythms.set(id, action, tool));
+            rhythms.or_else(|| self.intervals.set(id, action, tool))
         };
         if let Some(tool) = tool.and_then(set) {
             return Some(Asked::Set(tool));

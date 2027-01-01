@@ -13,6 +13,7 @@ pub mod melody;
 pub mod movements;
 pub mod ornaments;
 pub mod patterns;
+pub mod rhythms;
 
 use curves::{Bend, Shape, Strum};
 use intervals::AddNotes;
@@ -20,6 +21,7 @@ use melody::Melody;
 use movements::{Slide, Wobble};
 use ornaments::{Fill, Grace, Swap};
 use patterns::{Pattern, Split};
+use rhythms::{Spread, Vary};
 
 /// No tool makes a note shorter than 1/128, unless it was shorter already.
 const SHORTEST: i64 = TICKS_PER_SIXTEENTH / 8;
@@ -48,11 +50,13 @@ pub enum ToolKind {
     Slide,
     Wobble,
     NewMelody,
+    Spread,
+    Vary,
     AddNotes,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::LineUp,
         Self::Lengths,
         Self::Loosen,
@@ -70,6 +74,8 @@ impl ToolKind {
         Self::Slide,
         Self::Wobble,
         Self::NewMelody,
+        Self::Spread,
+        Self::Vary,
         Self::AddNotes,
     ];
 
@@ -92,6 +98,8 @@ impl ToolKind {
             Self::Slide => "Slide",
             Self::Wobble => "Wobble",
             Self::NewMelody => "New melody",
+            Self::Spread => "Spread",
+            Self::Vary => "Vary",
             Self::AddNotes => "Add notes",
         }
     }
@@ -116,6 +124,8 @@ impl ToolKind {
             Self::Slide => "glissando portamento glide",
             Self::Wobble => "vibrato tremolo lfo",
             Self::NewMelody => "generate random riff tune idea",
+            Self::Spread => "euclidean rhythm even hits",
+            Self::Vary => "variation mutate beat",
             Self::AddNotes => "add interval octave harmony",
         }
     }
@@ -140,6 +150,8 @@ impl ToolKind {
             Self::Slide => "reshape.slide",
             Self::Wobble => "reshape.wobble",
             Self::NewMelody => "reshape.new_melody",
+            Self::Spread => "reshape.spread",
+            Self::Vary => "reshape.vary",
             Self::AddNotes => "reshape.add_notes",
         }
     }
@@ -159,6 +171,11 @@ impl ToolKind {
         )
     }
 
+    /// Only drums have rows to spread hits over, and beats to vary.
+    pub fn has_to_have_drums(self) -> bool {
+        matches!(self, Self::Spread | Self::Vary)
+    }
+
     /// Why it could do nothing to these notes, if it could not. There must be some.
     pub fn refusal(self, notes: &[Note], drums: bool) -> Option<&'static str> {
         if drums && !self.works_on_drums() {
@@ -174,6 +191,8 @@ impl ToolKind {
             });
         }
         match self {
+            Self::Spread if !drums => Some("Only drum tracks have rows to spread."),
+            Self::Vary if !drums => Some("Only drum tracks have beats to vary."),
             Self::Strum if !curves::has_chord(notes) => Some("No chosen notes start together."),
             Self::Slide if !movements::has_next(notes) => {
                 Some("Slide needs notes that come in turn.")
@@ -212,6 +231,8 @@ impl ToolKind {
             Self::Slide => Tool::Slide(Slide::default()),
             Self::Wobble => Tool::Wobble(Wobble::default()),
             Self::NewMelody => Tool::Melody(Melody::default()),
+            Self::Spread => Tool::Spread(Spread::default()),
+            Self::Vary => Tool::Vary(Vary::default()),
             Self::AddNotes => Tool::AddNotes(AddNotes::default()),
         }
     }
@@ -326,6 +347,8 @@ pub enum Tool {
     Slide(Slide),
     Wobble(Wobble),
     Melody(Melody),
+    Spread(Spread),
+    Vary(Vary),
     AddNotes(AddNotes),
 }
 
@@ -349,6 +372,8 @@ impl Tool {
             Self::Slide(_) => ToolKind::Slide,
             Self::Wobble(_) => ToolKind::Wobble,
             Self::Melody(_) => ToolKind::NewMelody,
+            Self::Spread(_) => ToolKind::Spread,
+            Self::Vary(_) => ToolKind::Vary,
             Self::AddNotes(_) => ToolKind::AddNotes,
         }
     }
@@ -364,6 +389,7 @@ impl Tool {
                 | Self::Split(_)
                 | Self::Fill(_)
                 | Self::Melody(_)
+                | Self::Vary(_)
                 | Self::Swap(Swap { shuffle: true, .. })
                 | Self::Wobble(Wobble {
                     shape: movements::Waveform::Random,
@@ -382,7 +408,11 @@ impl Tool {
     pub fn chooses_added(self) -> bool {
         matches!(
             self,
-            Self::Pattern(_) | Self::Split(_) | Self::Melody(_) | Self::AddNotes(_)
+            Self::Pattern(_)
+                | Self::Split(_)
+                | Self::Melody(_)
+                | Self::Spread(_)
+                | Self::AddNotes(_)
         )
     }
 }
@@ -532,9 +562,14 @@ impl From<Vec<Made>> for Change {
 }
 
 pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
-    // A melody can be written where there are no notes yet.
-    let nothing = chosen.notes.is_empty() && tool.kind() != ToolKind::NewMelody;
-    if nothing || chosen.drums && !tool.kind().works_on_drums() {
+    // A melody or a rhythm can be written where there are no notes yet.
+    let writes = matches!(tool.kind(), ToolKind::NewMelody | ToolKind::Spread);
+    let nothing = chosen.notes.is_empty() && !writes;
+    let kind = tool.kind();
+    if nothing
+        || chosen.drums && !kind.works_on_drums()
+        || !chosen.drums && kind.has_to_have_drums()
+    {
         return Outcome::default();
     }
     // Chance goes by this order, so that the same notes give the same result.
@@ -567,6 +602,8 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
         Tool::Slide(slide) => movements::slide(&notes, chosen, slide),
         Tool::Wobble(wobble) => movements::wobble(&notes, chosen, wobble),
         Tool::Melody(melody) => melody::melody(chosen, melody, &mut random),
+        Tool::Spread(spread) => rhythms::spread(chosen, spread),
+        Tool::Vary(vary) => rhythms::vary(&notes, chosen, vary, &mut random),
         Tool::AddNotes(add) => intervals::add_notes(&notes, chosen, add),
     };
     settle(chosen.notes, change)

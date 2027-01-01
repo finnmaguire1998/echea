@@ -1333,6 +1333,8 @@ mod tests {
             "reshape.slide",
             "reshape.wobble",
             "reshape.new_melody",
+            "reshape.spread",
+            "reshape.vary",
             "reshape.add_notes",
             "notes.steps",
             "notes.draw",
