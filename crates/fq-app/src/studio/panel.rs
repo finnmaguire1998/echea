@@ -127,7 +127,7 @@ impl<O: Output> Studio<O> {
         let again =
             has == Some(item.id) && (trying.is_some() || !(item.kind == drum_kit::ID && rack));
         if again {
-            self.forget_tried_coming();
+            self.forget_coming_here();
             // With nothing tried on the track yet, there is nothing left to try.
             self.trying = trying
                 .filter(|trying| trying.step.is_some())
@@ -139,6 +139,7 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(self.kept_instrument(item.kind));
             return;
         } else if trying.is_some() && first == Some(item.id) {
+            self.forget_coming_here();
             self.give_back_sound();
         } else if item.kind == Track::RECORDED {
             // The sound before it stays until this one has been read.
@@ -151,7 +152,7 @@ impl<O: Output> Studio<O> {
             return;
         } else {
             let tried = tried(None);
-            self.forget_tried_coming();
+            self.forget_coming_here();
             self.take_back_try();
             let before = self.song().clone();
             // A kit sets the drums on the pads of a rack, which stay where they are.

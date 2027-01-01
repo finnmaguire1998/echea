@@ -424,3 +424,26 @@ fn a_recorded_instrument_given_up_before_it_is_read_never_arrives() {
     t.settle_packs();
     assert_eq!(t.studio.song(), &before);
 }
+
+#[test]
+fn a_newer_choice_wins_over_a_recorded_instrument_that_is_being_read() {
+    for keep in [false, true] {
+        let folder = Folder::new();
+        let mut t = folder.start();
+        t.resize((1280.0, 800.0));
+        t.sounds_folder(&folder, &Server::new(Does::Send));
+        t.open_window();
+        t.press_pack(Act::Get);
+        t.settle_packs();
+        t.studio.close_packs();
+        t.resize_to_show();
+        t.pick_sound("Flute, plain");
+        if keep {
+            t.key(Key::Enter);
+        }
+        t.pick_sound("Deep Water");
+        assert!(!t.status().starts_with("Reading"), "{}", t.status());
+        t.settle_packs();
+        assert_eq!(t.first_track().kind(), Track::SYNTH, "{keep}");
+    }
+}

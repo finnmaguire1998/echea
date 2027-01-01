@@ -156,13 +156,23 @@ impl<O: Output> Studio<O> {
 
     /// Gives up reading a sound that was only being tried.
     pub(super) fn forget_tried_coming(&mut self) {
-        self.coming.take_if(|coming| coming.tried);
+        if self.coming.take_if(|coming| coming.tried).is_some() {
+            self.note_message = None;
+        }
+    }
+
+    /// Gives up reading a sound for the chosen track, which is being given another.
+    pub(super) fn forget_coming_here(&mut self) {
+        let here = Some(self.tracks.chosen);
+        if self.coming.take_if(|coming| coming.on == here).is_some() {
+            self.note_message = None;
+        }
     }
 
     /// The try has ended with this step, which the sound being read still replaces.
     pub(super) fn keep_coming(&mut self, step: Option<StepId>) {
         if let Some(coming) = self.coming.as_mut().filter(|coming| coming.tried) {
-            coming.over = step;
+            (coming.tried, coming.over) = (false, step);
         }
     }
 
