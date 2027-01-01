@@ -1,0 +1,3 @@
+{"journal":14,"follows":"2fc88d9b0a7bfbd8","song_id":"60cc895070eae6aa574498952eee52bd","created":1798721343,"made_from":null}
+{"edits":[{"set_note_moves":{"note":21,"control":"brightness","points":[[0,10],[50,-10]]}},{"add":{"clip":13,"id":22,"pitch":92,"start":60480,"length":20160,"velocity":100}}]}
+{"edits":[{"set_note_moves":{"note":21,"control":"loudness","points":[]}}]}

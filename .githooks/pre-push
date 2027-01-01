@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Refuses direct pushes to main. Changes reach it through pull requests.
+set -euo pipefail
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo "Push refused: main only changes through pull requests." >&2
+    exit 1
+  fi
+done

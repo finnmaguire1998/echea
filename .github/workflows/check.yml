@@ -1,0 +1,31 @@
+# Runs scripts/check.sh, the same checks as on a contributor's own Mac. It is not
+# required to merge. The code runs with a token that can only read, and no secrets.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Checks on a Mac
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          rustup toolchain install
+          cargo install cargo-deny --version 0.22.3 --locked
+      - name: Run the checks
+        run: scripts/check.sh

@@ -1,137 +1,452 @@
 #!/usr/bin/env bash
-# Tests check-post.py, the hook that stops a failing ticket before it is posted.
+# Tests the Claude hooks in temporary repositories, with pretend `gh` and `pgrep` commands.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-tmp=$(mktemp -d)
+
+# With no argument, runs every section side by side.
+if [ $# -eq 0 ]; then
+  pids=()
+  for section in quiet merge ask checks record; do "$here/test.sh" "$section" & pids+=($!); done
+  status=0
+  for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+  "$here/test-post.sh" || status=1
+  exit $status
+fi
+section=$1
+
+tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
-cp "$root/scripts/fixtures/task.md" "$tmp/good.md"
-host='claude'
-{ cat "$tmp/good.md"; echo "See https://$host.ai/code/session_abc"; } >"$tmp/link.md"
-echo 'Too short to be a ticket.' >"$tmp/short.md"
-cp "$root/scripts/fixtures/pull-request.md" "$tmp/pr.md"
-echo 'mutation { createIssue(input: {}) { clientMutationId } }' >"$tmp/m.graphql"
+# Git sets these when it runs a hook, and they would point the tests at the real repository.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 failures=0
 count=0
 
-# Usage: run <json of the tool call>
-run() { CLAUDE_PROJECT_DIR="$root" "$here/check-post.py" <<<"$1" >"$tmp/out" 2>&1; }
-bash_call() { jq -n --arg cwd "$tmp" --arg command "$1" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}'; }
+pass() { count=$((count + 1)); }
+fail() { count=$((count + 1)); failures=$((failures + 1)); echo "FAILED: $1" >&2; }
 
-expect() { # <status> <name> <json>
-  count=$((count + 1))
-  run "$3"
-  local status=$?
-  if [ $status -ne "$1" ]; then
-    failures=$((failures + 1))
-    echo "FAILED: $2: expected $1, got $status: $(cat "$tmp/out")" >&2
-  fi
+# Runs a hook as Claude Code does. Usage: hook <script> <folder> <command>
+hook() {
+  jq -n --arg cwd "$2" --arg command "$3" '{cwd: $cwd, tool_input: {command: $command}}' \
+    | "$repo/.claude/hooks/$1" >"$tmp/out" 2>&1
 }
-allows() { expect 0 "$1" "$(bash_call "$2")"; }
-refuses() { expect 2 "$1" "$(bash_call "$2")"; }
+allows() { # <name> <script> <folder> <command>
+  hook "$2" "$3" "$4"
+  local status=$?
+  if [ $status -eq 0 ]; then pass; else fail "$1: expected it to be allowed, got $status: $(cat "$tmp/out")"; fi
+}
+refuses() { # <name> <script> <folder> <command> <text in the message>
+  hook "$2" "$3" "$4"
+  local status=$?
+  # Claude Code only stops a command when a hook exits with 2.
+  if [ $status -eq 2 ] && grep -qF -- "$5" "$tmp/out"; then pass
+  else fail "$1: expected a refusal mentioning '$5', got $status: $(cat "$tmp/out")"; fi
+}
+runs() { # <name> <expected status> <text> <command...>
+  local name=$1 expected=$2 text=$3
+  shift 3
+  "$@" >"$tmp/out" 2>&1
+  local status=$?
+  if [ $status -eq "$expected" ] && grep -qF -- "$text" "$tmp/out"; then pass
+  else fail "$name: expected $expected mentioning '$text', got $status: $(cat "$tmp/out")"; fi
+}
 
-t="--title 'Move drum pads from the keyboard'"
-l="--label 'size: S'"
+repo=$tmp/repo
+other="$tmp/other tree"
+mkdir -p "$repo/.claude/hooks" "$repo/scripts" "$tmp/bin" "$tmp/gh"
+cp "$here"/*.sh "$here"/*.pl "$repo/.claude/hooks/"
+cp "$root/scripts/quiet-mac.sh" "$repo/scripts/" 2>/dev/null
+git -C "$repo" init -q -b main
+git -C "$repo" add -A
+git -C "$repo" -c user.name=Test -c user.email=test@example.com -c core.hooksPath=/dev/null commit -qm start
+git -C "$repo" worktree add -q "$other" -b other
+export PATH="$tmp/bin:$PATH"
 
-allows "a good ticket" "gh issue create $t --body-file good.md $l"
-refuses "a ticket with a Claude link" "gh issue create $t --body-file link.md $l"
-refuses "a ticket without sections" "gh issue create $t --body-file short.md $l"
-refuses "a ticket without a size label" "gh issue create $t --body-file good.md"
-refuses "a body given in the command" "gh issue create $t $l --body 'Too short'"
-refuses "the short options" "gh issue create -t 'Move drum pads' -F short.md -l 'size: S'"
-refuses "options written with =" "gh issue create --title='Move drum pads' --body-file=short.md --label='size: S'"
-refuses "after cd" "cd $tmp && gh issue create $t --body-file link.md $l"
-refuses "inside bash -c" "bash -c \"gh issue create $t --body-file link.md $l\""
-refuses "text that is only known when it runs" "gh issue create $t $l --body \"\$(cat good.md)\""
-refuses "text from standard input" "gh issue create $t $l --body-file -"
-refuses "a file that is not there" "gh issue create $t $l --body-file none.md"
-refuses "a file written by the same command" "cp link.md good2.md; gh issue create $t $l --body-file good2.md"
-refuses "no body at all" "gh issue create $t $l"
+# --- Quiet Mac ---
+if [ "$section" = quiet ]; then
 
-allows "editing only labels" "gh issue edit 3 --add-label blocked"
-allows "a good edit" "gh issue edit 3 --body-file good.md"
-refuses "a bad edit" "gh issue edit 3 --body-file link.md"
-refuses "a bad new title" "gh issue edit 3 --title 'As in Logic Pro'"
-allows "a short comment" "gh issue comment 3 --body 'Done.'"
-refuses "a comment with a Claude link" "gh issue comment 3 --body 'https://$host.ai/chat/abc'"
-allows "a good pull request" "gh pr create --title 'feat: swap two pads' --body-file pr.md"
-allows "a draft" "gh pr create --draft --title 'feat: swap two pads' --body-file pr.md"
-allows "after a push" "git push -u origin x && gh pr create --title 'feat: swap two pads' --body-file pr.md"
-refuses "a pull request without sections" "gh pr create --title 'feat: swap two pads' --body 'Pads can change places.'"
-refuses "a bad pull request title" "gh pr edit 3 --title 'stuff'"
-refuses "a pull request with a Claude link" "gh pr create --title 'Add a swap action' --body 'https://$host.ai/code/x'"
+cat >"$tmp/bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+# Searches a pretend list of processes for the pattern, which is the last argument.
+touch "$FAKE_BUSY"
+sed -E 's/^[0-9]+ //' "$FAKE_BUSY" | grep -E -- "${!#}"
+EOF
+chmod +x "$tmp/bin/pgrep"
+export FAKE_BUSY=$tmp/busy
+quiet() { (cd "$1" && shift && scripts/quiet-mac.sh "$@"); }
+reservation=$repo/.git/fq-quiet-mac
 
-api='gh api repos/finnmaguire1998/echea'
-allows "a good ticket through the API" "$api/issues -f title='Move drum pads' -F body=@good.md -f 'labels[]=size: S'"
-refuses "a bad ticket through the API" "$api/issues -f title='Move drum pads' -F body=@link.md -f 'labels[]=size: S'"
-refuses "the API with -X" "gh api -X POST repos/{owner}/{repo}/issues -f title=wip -f body=short"
-refuses "an API edit" "gh api -X PATCH repos/finnmaguire1998/echea/issues/3 -F body=@link.md"
-refuses "an API comment" "$api/issues/3/comments -f body='https://$host.ai/chat/abc'"
-refuses "an API pull request edit" "gh api -X PATCH repos/finnmaguire1998/echea/pulls/3 -f body='https://$host.ai/chat/abc'"
-refuses "the API reading a whole file of fields" "$api/issues --input post.json"
-allows "reading tickets" "$api/issues --jq '.[].title'"
-allows "reading one with a query" "gh api -X GET repos/finnmaguire1998/echea/issues -f state=all"
-allows "adding a label" "$api/issues/3/labels -f 'labels[]=blocked'"
-allows "a ticket in another repository" "gh api repos/someone/else/issues -f title=x -f body=y"
-allows "another repository by option" "gh issue create --repo someone/else --title x --body y"
-allows "a command that is not about tickets" "git status && ls"
-allows "a file that only mentions the command" "cat > notes.md <<'EOF'
-gh issue create --title x
-EOF"
-
-tool() { jq -n --arg name "$1" --arg body "$2" '{tool_name: $name, tool_input: {owner: "finnmaguire1998", repo: "echea", title: "Move drum pads", body: $body, labels: ["size: S"]}}'; }
-expect 0 "a good ticket through a GitHub tool" "$(tool mcp__github__create_issue "$(cat "$tmp/good.md")")"
-expect 2 "a bad ticket through a GitHub tool" "$(tool mcp__github__create_issue "$(cat "$tmp/link.md")")"
-expect 2 "input that cannot be read" "not json"
-
-# Found in review.
-x='link.md'
-url="https://$host.ai/chat/abc"
-refuses "a variable as the number" "$api/issues/\$N -X PATCH -F body=@$x"
-refuses "a variable as the repository" "gh api repos/\$REPO/issues -f title='x y' -F body=@$x"
-refuses "-R before the command" "gh -R finnmaguire1998/echea issue create -t 'x y' -F $x"
-refuses "-R before the verb" "gh issue -R finnmaguire1998/echea create -t 'x y' -F $x"
-refuses "capital letters" "gh issue comment 3 -R FinnMaguire1998/Echea -F $x"
-refuses "a repository as an address" "gh issue comment 3 -R https://github.com/finnmaguire1998/echea.git/ -F $x"
-refuses "a repository in a variable" "gh issue comment 3 --repo \"\$REPO\" -F $x"
-refuses "a full address" "gh api https://api.github.com/repos/finnmaguire1998/echea/issues/3/comments -F body=@$x"
-refuses "colons and a query" "gh api 'repos/:owner/:repo/issues/3/comments?x=1' -F body=@$x"
-refuses "inside a substitution" "echo \"#\$(gh issue comment 3 -F $x)\""
-refuses "a substitution in a setting" "out=\"\$($api/issues/3/comments -F body=@$x)\""
-refuses "eval" "eval \"gh issue comment 3 -F $x\""
-refuses "a heredoc given to bash" "bash <<'EOF'
-gh issue comment 3 -F $x
-EOF"
-for wrapper in nohup 'timeout 60' xargs '!' '{' 'find . -exec'; do
-  refuses "after $wrapper" "$wrapper gh issue comment 3 -F $x"
+allows "no reservation" quiet-mac.sh "$other" "cargo test"
+runs "status when free" 0 "not reserved" quiet "$repo" status
+runs "minutes must be a number" 2 "Usage" quiet "$repo" start soon "timing"
+runs "at most 60 minutes" 2 "60" quiet "$repo" start 61 "timing"
+runs "a reason is needed" 2 "Usage" quiet "$repo" start 10
+for process in "cargo test" "/Users/x/.cargo/bin/cargo build" "/x/bin/rustc --crate-name a" \
+  "bash scripts/check.sh" "/bin/bash /x/scripts/check.sh"; do
+  echo "123 $process" >"$FAKE_BUSY"
+  runs "running already: $process" 1 "$process" quiet "$repo" start 10 "timing"
+  if [ -e "$reservation" ]; then fail "a refused start left a reservation"; else pass; fi
 done
-refuses "a GraphQL file" "gh api graphql -F query=@m.graphql"
-refuses "closing with a comment" "gh issue close 3 --comment '$url'"
-refuses "a review" "gh pr review 3 --comment --body '$url'"
-refuses "a merge message" "gh pr merge 3 --squash --body '$url'"
-refuses "a release" "$api/releases -f tag_name=v1 -f body='$url'"
-refuses "a review through the API" "$api/pulls/3/reviews -f event=COMMENT -f body='$url'"
-allows "code in single quotes" "gh issue comment 3 --body 'Run \`cargo test\` now'"
-allows "a price in single quotes" "gh issue comment 3 --body 'Costs \$5'"
-refuses "a variable in double quotes" "gh issue comment 3 --body \"\$TEXT\""
-allows "an apostrophe in a comment" "ls # gh isn't needed"
-allows "help" "gh issue create --help"
+# Stops `start` while it looks for builds.
+echo "123 vim cargo.txt" >"$FAKE_BUSY"
+mv "$tmp/bin/pgrep" "$tmp/pgrep"
+printf '#!/bin/sh\nkill -TERM $PPID\nsleep 1\n' >"$tmp/bin/pgrep"
+chmod +x "$tmp/bin/pgrep"
+(cd "$repo" && exec scripts/quiet-mac.sh start 5 "interrupted") >/dev/null 2>&1
+if [ -e "$reservation" ]; then fail "an interrupted start left a reservation"; else pass; fi
+rm -f "$reservation"
+# Kills `start` outright while it looks for builds, which it leaves running.
+printf '#!/bin/sh\ntouch "$FAKE_BUSY.reached"\nexec sleep 5\n' >"$tmp/bin/pgrep"
+(cd "$repo" && exec scripts/quiet-mac.sh start 5 "killed") >/dev/null 2>&1 &
+killed=$!
+for _ in $(seq 100); do [ -e "$FAKE_BUSY.reached" ] && break; sleep 0.1; done
+if [ -e "$FAKE_BUSY.reached" ]; then pass; else fail "the start to be killed never looked for builds"; fi
+kill -9 "$killed"
+wait "$killed" 2>/dev/null
+rm -f "$reservation" # as if it had expired
+mv "$tmp/pgrep" "$tmp/bin/pgrep"
+runs "start after another was killed" 0 "reserved" quiet "$other" start 5 "next"
+runs "stop after another was killed" 0 "free" quiet "$other" stop
+runs "minutes with a leading zero" 0 "10 more min" quiet "$repo" start 010 "timing"
+runs "start" 0 "reserved" quiet "$repo" start 10 "timing for #10"
+runs "status when reserved" 0 "timing for #10" quiet "$other" status
+runs "someone else cannot start" 1 "timing for #10" quiet "$other" start 10 "mine"
+runs "someone else cannot stop" 1 "timing for #10" quiet "$other" stop
 
-x='pr.md'
-allows "a body edit with no title" "gh pr edit 3 --body-file $x"
-allows "resolving a review thread" "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"x\"}) {thread{id}} }'"
-allows "a merge keeping a sign-off" "gh pr merge 3 --squash --body 'Signed-off-by: Sam Jones <sam@mail.co.uk>'"
-refuses "a merge message through the API" "gh api -X PUT repos/finnmaguire1998/echea/pulls/3/merge -f commit_message='$url'"
-allows "after a redirected push" "git push -u origin x 2>&1 | tail -3 && gh pr create --title 'feat: swap two pads' --body-file pr.md"
-refuses "joined review options" "gh pr review 3 -ab '$url'"
-expect 2 "a merge through a GitHub tool" "$(jq -n --arg m "$url" '{tool_name:"mcp__github__merge_pull_request",tool_input:{owner:"finnmaguire1998",repo:"echea",commit_message:$m}}')"
+for command in "cargo test" "cargo build --release" "cargo +nightly miri test" "cargo t" \
+  ". ~/.cargo/env; cargo clippy" "PATH=x cargo run" "~/.cargo/bin/cargo bench" \
+  "time cargo check" "caffeinate -i cargo test" "git status && cargo test" "(cargo test)" \
+  "scripts/check.sh" "bash scripts/check.sh" "./scripts/check.sh > log 2>&1" \
+  $'git status\ncargo test' \
+  'RUSTFLAGS="-C target-cpu=native" cargo build' "V1=2 cargo test" "/usr/bin/time -l cargo test" \
+  "timeout 600 cargo test" "command cargo test" "{ cargo test; }" "if x; then y; else cargo test; fi" \
+  "while cargo test; do x; done" "bash -c 'cargo test'" 'bash -lc "cd /tmp; cargo test"' \
+  $'cargo \\\n  test' "cargo --color always test" "cargo --config a.toml test" "cargo fix" \
+  'echo "$(cargo test)"' 'echo `cargo test`' "cargo test 2>&1 | tail" "x=\$(cargo test)" \
+  $'cat <<E\ntext\nE\ncargo test' "(cd $repo && git log -1); cargo test"; do
+  refuses "another worktree: $command" quiet-mac.sh "$other" "$command" "timing for #10"
+done
+for command in "cargo fmt --all" "cargo tree" "cargo --version" "git commit -m 'run cargo test'" \
+  "echo cargo test" "cat scripts/check.sh" "git log" "grep -n 'cargo build' notes.md" \
+  $'git commit -m "x\n\ncargo test passes"' 'git commit -m "fix (cargo test was slow)"' \
+  $'git commit -m "$(cat <<\'E\'\nscripts/check.sh passes; it\'s fine\ncargo test\nE\n)"' \
+  $'python3 - <<\'E\'\ncargo test\nE' "git log # cargo test" "command -v cargo" 'echo $((1 + (2)))'; do
+  allows "another worktree: $command" quiet-mac.sh "$other" "$command"
+done
+allows "the owner" quiet-mac.sh "$repo" "cargo test"
+allows "the owner in a subfolder" quiet-mac.sh "$repo/scripts" "cargo test"
+allows "cd to the owner" quiet-mac.sh "$other" "cd $repo && cargo test"
+for command in 'cd "$(git rev-parse --show-toplevel)" && cargo test' "cd $repo 2>/dev/null && cargo test" \
+  "cd -- scripts && cargo test" $'cd scripts # a note\ncargo test' "(cd /tmp && ls); cargo test"; do
+  allows "the owner: $command" quiet-mac.sh "$repo" "$command"
+done
+allows "cd to the current folder" quiet-mac.sh "$repo" 'cd "$PWD" && cargo test'
+refuses "pushd away" quiet-mac.sh "$repo" "pushd \"$other\"; cargo test" "timing"
+refuses "cd beside the top folder" quiet-mac.sh "$repo" 'cd "$(git rev-parse --show-toplevel)/../x" && cargo test' "which folder"
+allows "only checking a script" quiet-mac.sh "$other" "bash -n scripts/check.sh"
+for command in "W=$repo; cd \$W && cargo test" "export W=$repo; cd \"\${W}/scripts\"; cargo test"; do
+  allows "cd through a variable: $command" quiet-mac.sh "$other" "$command"
+done
+for command in "W=\"$other\"; cd \"\$W\" && cargo test" "W=$repo; for W in /tmp; do cd \$W; cargo test; done" \
+  "(W=$repo); cd \$W; cargo test" "W=$repo true; cd \$W; cargo test"; do
+  refuses "another folder through a variable: $command" quiet-mac.sh "$repo" "$command" "timing"
+done
+refuses "says when the folder is unclear" quiet-mac.sh "$repo" 'cd $SOMEWHERE && cargo test' "which folder"
+refuses "cd away from the owner" quiet-mac.sh "$repo" "cd \"$other\" && cargo test" "timing for #10"
+refuses "outside the repository" quiet-mac.sh "$tmp" "cargo test" "timing for #10"
+refuses "an unknown folder" quiet-mac.sh "$repo" 'cd $SOMEWHERE && cargo test' "timing for #10"
+echo "123 cargo run" >"$FAKE_BUSY"
+runs "the owner can extend it while measuring" 0 "20 more min" quiet "$repo" start 20 "timing again"
+runs "still reserved after extending" 0 "timing again" quiet "$other" status
+: >"$FAKE_BUSY"
+runs "stop" 0 "free" quiet "$repo" stop
+allows "after stop" quiet-mac.sh "$other" "cargo test"
+for _ in $(seq 40); do
+  printf '%s\n%s\n%s\n' 1 "$repo" "old run" >"$reservation"
+  (quiet "$repo" start 5 a >"$tmp/first" 2>&1; echo "status $?" >>"$tmp/first") &
+  (quiet "$other" start 5 b >"$tmp/second" 2>&1; echo "status $?" >>"$tmp/second") &
+  wait
+  if [ "$(cat "$tmp/first" "$tmp/second" | grep '^status' | sort | tr -d '\n')" = "status 0status 1" ]; then pass
+  else fail "two sessions starting at once, exactly one should succeed: $(cat "$tmp/first" "$tmp/second")"; fi
+done
+rm -f "$reservation"
 
-refuses "merge with -sb" "gh pr merge 3 -sb '$url'"
-refuses "merge with -sdb" "gh pr merge 3 -sdb '$url'"
-refuses "review with -aF" "gh pr review 3 -aF link.md"
-refuses "review with the text joined on" "gh pr review 3 -ab'$url'"
-refuses "auto-merge with a message" "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{commitBody:\"x\"}) {clientMutationId} }'"
-refuses "dismissing a review" "gh api graphql -f query='mutation { dismissPullRequestReview(input:{message:\"x\"}) {clientMutationId} }'"
+printf '%s\n%s\n%s\n' "$(($(date +%s) - 1))" "$repo" "old run" >"$reservation"
+allows "after it expires" quiet-mac.sh "$other" "cargo test"
+runs "status after it expires" 0 "not reserved" quiet "$other" status
+runs "start after another expires" 0 "reserved" quiet "$other" start 5 "new run"
+runs "stop the new one" 0 "free" quiet "$other" stop
+echo "nonsense" >"$reservation"
+allows "a damaged reservation" quiet-mac.sh "$other" "cargo test"
+rm -f "$reservation"
 
-echo "$((count - failures)) of $count tests passed."
-[ $failures -eq 0 ]
+fi
+# --- Merge check ---
+if [ "$section" = merge ]; then
+
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# Answers `gh api <path>` from files, and fails for anything it was not given.
+[ "$1" = api ] || exit 1
+shift
+for arg in "$@"; do
+  case $arg in
+    */pulls/7) file=pull ;;
+    */pulls/7/files*) file=files ;;
+    */issues/7/comments*) file=comments ;;
+    */commits/*) file=commit ;;
+    */compare/*) file=compare ;;
+  esac
+done
+[ -n "${file:-}" ] && cat "$FAKE_GH/$file" 2>/dev/null
+EOF
+chmod +x "$tmp/bin/gh"
+export FAKE_GH=$tmp/gh
+sha=1111111111111111111111111111111111111111
+old=2222222222222222222222222222222222222222
+tree=3333333333333333333333333333333333333333
+fit="Independent review: fit to merge"
+realtime="Real-time review: no problems found"
+comments() { # writes one comment by the owner for each argument
+  jq -n '[$ARGS.positional[] | {body: ., author_association: "OWNER"}]' --args "$@" >"$FAKE_GH/comments"
+}
+good() {
+  echo "{\"state\":\"open\",\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}" >"$FAKE_GH/pull"
+  echo '[{"filename":"crates/fq-ui/src/lib.rs"}]' >"$FAKE_GH/files"
+  echo "{\"commit\":{\"tree\":{\"sha\":\"$tree\"}}}" >"$FAKE_GH/commit"
+  printf '%s\n' "$old" "$tree" "$old" >"$repo/.git/fq-checked-trees"
+  echo '{"behind_by":0}' >"$FAKE_GH/compare"
+  comments "**$fit** ($sha)"
+}
+pin="--match-head-commit $sha"
+merge="gh pr merge 7 --merge $pin"
+put=repos/a/b/pulls/7/merge
+
+good
+allows "a complete pull request" require-review.sh "$repo" "$merge"
+allows "given as a link" require-review.sh "$repo" "gh pr merge https://github.com/a/b/pull/7 --merge $pin"
+allows "number after the flags" require-review.sh "$repo" "gh pr merge --merge $pin 7"
+allows "numbers in other flags" require-review.sh "$repo" "gh pr merge --body 'Closes 74' --subject 'x (#8)' $pin 7"
+allows "over two lines" require-review.sh "$repo" $'gh pr merge \\\n 7 '"$pin"
+allows "through the API" require-review.sh "$repo" "gh api -X PUT $put -f sha=$sha"
+jq -n --arg command "$merge" '{cwd: "/", tool_input: {command: $command}}' >"$tmp/input"
+if "$other/.claude/hooks/require-review.sh" <"$tmp/input" >"$tmp/out" 2>&1; then pass
+else fail "checked in another worktree: $(cat "$tmp/out")"; fi
+refuses "no commit given" require-review.sh "$repo" "gh pr merge 7 --merge" "$pin"
+refuses "another commit given" require-review.sh "$repo" "gh pr merge 7 --match-head-commit $old" "$pin"
+refuses "no commit given to the API" require-review.sh "$repo" "gh api -X PUT $put" "sha=$sha"
+refuses "no number" require-review.sh "$repo" "gh pr merge --merge" "number"
+refuses "a branch name" require-review.sh "$repo" "gh pr merge my-branch --merge" "number"
+refuses "a number the hook cannot see" require-review.sh "$repo" 'gh api -X PUT repos/a/b/pulls/$n/merge' "number"
+allows "a number in a variable" require-review.sh "$repo" "n=7; sha=$sha; gh pr merge \$n --match-head-commit \$sha"
+refuses "two merges at once" require-review.sh "$repo" "$merge && gh pr merge 8" "one at a time"
+
+echo "$old" >"$repo/.git/fq-checked-trees"
+for command in "gh pr view 7" "git commit -m 'explain gh pr merge'" "gh api $put" \
+  $'git commit -m "docs: hooks\n\ngh pr merge now needs a review"' \
+  $'gh pr comment 7 --body "$(cat <<\'E\'\ngh pr merge is refused\nE\n)"'; do
+  allows "not a merge: $command" require-review.sh "$repo" "$command"
+done
+for command in "$merge" "git fetch && $merge" "until $merge; do sleep 1; done" "{ $merge; }" \
+  "timeout 60 $merge" "timeout -s KILL 60 $merge" "env -u GH_TOKEN $merge" "sh -c '$merge'" \
+  "bash -euo pipefail -c '$merge'" "bash -o pipefail -c '$merge'" "gh pr -R a/b merge 7 $pin" "GH_TOKEN=\"\$(gh auth token)\" $merge" \
+  "gh -R a/b pr merge 7 $pin" "/opt/homebrew/bin/$merge" "gh api -X PUT $put -f sha=$sha" \
+  "gh api -XPUT $put -f sha=$sha" $'gh api -X PUT \\\n '"$put -f sha=$sha" \
+  "gh api --method=PUT $put -f sha=$sha" "gh api $put -f commit_title='x (#7)' -f sha=$sha -X PUT"; do
+  refuses "not checked: $command" require-review.sh "$repo" "$command" "check.sh"
+done
+mkdir -p "$tmp/no-jq"
+printf '#!/bin/sh\nexit 127\n' >"$tmp/no-jq/jq"
+chmod +x "$tmp/no-jq/jq"
+jq -n --arg command "$merge" '{cwd: "/", tool_input: {command: $command}}' >"$tmp/input"
+(PATH="$tmp/no-jq:$PATH" "$repo/.claude/hooks/require-review.sh" <"$tmp/input" >/dev/null 2>&1)
+if [ $? -eq 2 ]; then pass; else fail "a broken jq must refuse the merge"; fi
+rm "$repo/.git/fq-checked-trees"
+refuses "nothing was ever checked" require-review.sh "$repo" "$merge" "check.sh"
+echo "x$tree" >"$repo/.git/fq-checked-trees"
+refuses "a record that only contains the files' name" require-review.sh "$repo" "$merge" "check.sh"
+good
+echo '{"behind_by":2}' >"$FAKE_GH/compare"
+refuses "behind main" require-review.sh "$repo" "$merge" "main"
+good
+comments
+refuses "no review" require-review.sh "$repo" "$merge" "$fit"
+comments "$fit ($old)"
+refuses "review of an older commit" require-review.sh "$repo" "$merge" "$fit"
+comments "$fit ($old)"$'\n'"Then $sha was pushed"
+refuses "review of an older commit that mentions the new one" require-review.sh "$repo" "$merge" "$fit"
+comments "$fit ($sha)" "The earlier review follows"$'\n'"## Independent review: not yet ($old)"$'\n'"$sha answers it"
+allows "an answered review of an older commit" require-review.sh "$repo" "$merge"
+comments "\`$fit ($sha)\`"
+allows "a verdict shown as code" require-review.sh "$repo" "$merge"
+allows "turning off auto-merge" require-review.sh "$repo" "gh pr merge 7 --disable-auto"
+comments "$fit ($old)" "Pushed $sha"
+refuses "commit named in another comment" require-review.sh "$repo" "$merge" "$fit"
+comments "Independent review: not yet ($sha)"
+refuses "review says not yet" require-review.sh "$repo" "$merge" "$fit"
+comments "Once fixed, this can say \"$fit\" ($sha)"
+refuses "verdict only quoted" require-review.sh "$repo" "$merge" "$fit"
+jq -n --arg b "$fit ($sha)" '[{body: $b, author_association: "NONE"}]' >"$FAKE_GH/comments"
+refuses "review by a stranger" require-review.sh "$repo" "$merge" "$fit"
+comments "$fit ($sha)" "Independent review: not yet ($sha)"
+refuses "a later review of the same commit says not yet" require-review.sh "$repo" "$merge" "$fit"
+good
+echo '[{"filename":"crates/fq-engine/src/lib.rs"}]' >"$FAKE_GH/files"
+refuses "no audio review" require-review.sh "$repo" "$merge" "$realtime"
+comments "$fit ($sha)" "$realtime ($sha)"
+allows "with an audio review" require-review.sh "$repo" "$merge"
+comments "$fit ($sha)" "$realtime ($sha)" "Real-time review: problems found ($sha)"
+refuses "a later audio review finds problems" require-review.sh "$repo" "$merge" "$realtime"
+comments "$fit ($sha)"
+echo '[{"filename":"docs/a.rs","previous_filename":"crates/fq-engine/src/a.rs"}]' >"$FAKE_GH/files"
+refuses "a file moved out of an audio crate" require-review.sh "$repo" "$merge" "$realtime"
+jq -n '[range(3000) | {filename: "crates/fq-engine/src/file\(.).rs"}]' >"$FAKE_GH/files"
+refuses "thousands of audio files" require-review.sh "$repo" "$merge" "$realtime"
+for file in pull files commit compare comments; do
+  good
+  rm "$FAKE_GH/$file"
+  refuses "GitHub gives no $file" require-review.sh "$repo" "$merge" "GitHub"
+done
+
+fi
+# --- Asking before a merge ---
+if [ "$section" = ask ]; then
+
+# The hook must answer with a prompt, not merely refuse or stay silent.
+asks() { # <name> <command>
+  hook ask-merge.sh "$repo" "$2"
+  local status=$?
+  if [ $status -eq 0 ] && [ "$(jq -r '.hookSpecificOutput.permissionDecision' "$tmp/out" 2>/dev/null)" = ask ]; then pass
+  else fail "$1: expected a prompt, got $status: $(cat "$tmp/out")"; fi
+}
+quiet() { # <name> <command>
+  hook ask-merge.sh "$repo" "$2"
+  local status=$?
+  if [ $status -eq 0 ] && [ ! -s "$tmp/out" ]; then pass
+  else fail "$1: expected no prompt, got $status: $(cat "$tmp/out")"; fi
+}
+tool() { # <expected: ask|quiet> <tool name>
+  jq -n --arg tool "$2" '{cwd: "/", tool_name: $tool, tool_input: {}}' | "$repo/.claude/hooks/ask-merge.sh" >"$tmp/out" 2>&1
+  local status=$? answer=quiet
+  if [ -s "$tmp/out" ]; then answer=$(jq -r '.hookSpecificOutput.permissionDecision' "$tmp/out" 2>/dev/null); fi
+  if [ $status -eq 0 ] && [ "$answer" = "$1" ]; then pass
+  else fail "tool $2: expected $1, got $status: $(cat "$tmp/out")"; fi
+}
+pull=repos/a/b/pulls/7
+for command in "gh pr merge 7" "gh pr merge" "gh pr -R a/b merge 7" "gh -R a/b pr merge 7 --auto" \
+  "git fetch && gh pr merge 7 --squash" "sh -c 'gh pr merge 7'" "GH_TOKEN=x timeout 60 gh pr merge 7" \
+  'url=$(gh pr merge 7)' "gh api -X PUT $pull/merge" "gh api -XPUT $pull/merge" "gh api --method=put $pull/merge" \
+  "gh api $pull/merge -f sha=abc -X PUT" 'gh api -X PUT repos/a/b/pulls/$n/merge' "gh api $pull/merge -f merge_method=squash" \
+  'gh api -X PUT "$url"' "gh api repos/a/b/merges -f base=main -f head=x" "gh api -X PUT $pull/ccr/auto_merge" \
+  "gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=abc" \
+  "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" \
+  "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'" \
+  "gh api graphql -F query=@m.graphql" \
+  "curl -X PUT https://api.github.com/$pull/merge"; do
+  asks "$command" "$command"
+done
+for command in "gh pr view 7" "gh pr view 7 --json mergeable" "git merge origin/main" "git commit -m 'explain gh pr merge'" \
+  "gh api $pull/merge" "gh api $pull" "gh api -X POST repos/a/b/issues/7/comments -f body=merge" \
+  "gh api graphql -f query='{ viewer { login } }'" "echo gh pr merge" "gh pr merge --help" \
+  $'git commit -m "x\n\ngh pr merge now asks"'; do
+  quiet "$command" "$command"
+done
+for name in mcp__github__merge_pull_request mcp__github__enable_pr_auto_merge mcp__Linear__MergePullRequest \
+  mcp__Linear__EnablePullRequestAutoMerge; do
+  tool ask "$name"
+done
+for name in mcp__github__get_pull_request mcp__Linear__MergeIssueLabels; do tool quiet "$name"; done
+jq -n '{cwd: "/", tool_input: {command: "gh pr merge 7"}}' >"$tmp/input"
+mkdir -p "$tmp/no-jq"
+printf '#!/bin/sh\nexit 127\n' >"$tmp/no-jq/jq"
+chmod +x "$tmp/no-jq/jq"
+(PATH="$tmp/no-jq:$PATH" "$repo/.claude/hooks/ask-merge.sh" <"$tmp/input" >/dev/null 2>&1)
+if [ $? -eq 2 ]; then pass; else fail "a broken jq must refuse the merge"; fi
+# The prompt only shows if Claude Code runs the hook for shell commands and for GitHub tools.
+matcher=$(jq -r '.hooks.PreToolUse[] | select([.hooks[].command] | any(endswith("ask-merge.sh\""))) | .matcher' "$root/.claude/settings.json")
+for name in Bash mcp__github__merge_pull_request mcp__Linear__EnablePullRequestAutoMerge; do
+  if [ -n "$matcher" ] && grep -qE "^($matcher)$" <<<"$name"; then pass; else fail "settings.json does not run ask-merge.sh for $name"; fi
+done
+
+fi
+# --- Checks before a pull request ---
+if [ "$section" = checks ]; then
+
+refuses "checks not run" require-checks.sh "$repo" "gh pr create --fill" "has not passed"
+git -C "$repo" rev-parse 'HEAD^{tree}' >"$repo/.git/fq-checked-tree"
+allows "checks passed" require-checks.sh "$repo" "gh pr create --fill"
+allows "cd to a checked worktree" require-checks.sh "$other" "cd $repo && gh pr create --fill"
+refuses "cd to an unchecked worktree" require-checks.sh "$repo" "cd \"$other\" && gh pr create" "has not passed"
+refuses "cd to an unknown folder" require-checks.sh "$repo" 'cd $X && gh pr create' "which folder"
+for command in "echo gh pr create" "gh pr view 7" "git switch --create new" \
+  $'git commit -m "x\n\ngh pr create is refused"' $'cat > notes <<\'E\'\ncd "$x" && gh pr create\nE'; do
+  allows "not creating one: $command" require-checks.sh "$other" "$command"
+done
+jq -n --arg cwd "$tmp" '{cwd: $cwd, tool_input: {command: "gh pr create"}}' >"$tmp/input"
+"$repo/.claude/hooks/require-checks.sh" <"$tmp/input" >/dev/null 2>&1
+if [ $? -eq 2 ]; then pass; else fail "outside a repository, creating a pull request must be refused"; fi
+for command in "gh --repo=a/b pr create" "gh pr -R a/b create" "bash -euo pipefail -c 'gh pr create'" "gh pr new" "url=\$(gh pr create --fill)" "if gh pr create; then x; fi" "gh -R a/b pr create"; do
+  refuses "creating one: $command" require-checks.sh "$other" "$command" "has not passed"
+done
+
+fi
+# --- What scripts/check.sh records ---
+if [ "$section" = record ]; then
+
+# The real script, with pretend tools, in a repository of its own.
+cp "$root/scripts/check.sh" "$repo/scripts/"
+printf '#!/bin/sh\n' >"$repo/.claude/hooks/test.sh"
+printf '#!/bin/sh\n' >"$repo/scripts/test-board.sh"
+printf '#!/bin/sh\n' >"$repo/scripts/test-miri.sh"
+chmod +x "$repo/scripts/test-board.sh" "$repo/scripts/test-miri.sh"
+echo one >"$repo/file"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=Test -c user.email=test@example.com -c core.hooksPath=/dev/null commit -qm files
+printf '#!/bin/sh\n[ "$1" != test ] || eval "$FAKE_TEST"\n' >"$tmp/bin/cargo"
+printf '#!/bin/sh\necho "$FAKE_SYSTEM"\n' >"$tmp/bin/uname"
+chmod +x "$tmp/bin"/*
+list=$repo/.git/fq-checked-trees
+export FAKE_SYSTEM=Darwin FAKE_TEST=
+start() { rm -f "$list" "$repo/.git/fq-checked-tree"; }
+nothing_listed() { # <name>
+  if [ -e "$list" ] || [ -e "$repo/.git/fq-checked-tree" ]; then fail "$1: a pass was recorded"; else pass; fi
+}
+
+start
+runs "a pass" 0 "All checks passed" "$repo/scripts/check.sh"
+if [ "$(cat "$list" 2>/dev/null)" = "$(git -C "$repo" rev-parse 'HEAD^{tree}')" ]; then pass; else fail "a pass must list the committed files"; fi
+
+start
+FAKE_TEST="exit 1" runs "a failed test" 1 "Some checks failed" "$repo/scripts/check.sh"
+nothing_listed "a failed test"
+
+start
+FAKE_TEST="echo changed >'$repo/file'" runs "files changed during the run" 0 "run the checks again" "$repo/scripts/check.sh"
+nothing_listed "files changed during the run"
+echo one >"$repo/file"
+
+start
+FAKE_SYSTEM=Linux runs "a pass on Linux" 0 "All checks passed" "$repo/scripts/check.sh"
+if [ -e "$list" ]; then fail "a pass on Linux must not be listed"; else pass; fi
+
+# Git can't read these, so nobody can say which files were tested.
+start
+# A filter that must work and always fails stops git reading the file. Taking away
+# the permission to read it would not stop an administrator, as in a cloud session.
+echo secret >"$repo/unreadable"
+echo 'unreadable filter=refuse' >"$repo/.git/info/attributes"
+git -C "$repo" config filter.refuse.clean false
+git -C "$repo" config filter.refuse.required true
+runs "a file git cannot read" 1 "which files" "$repo/scripts/check.sh"
+nothing_listed "a file git cannot read"
+rm -f "$repo/unreadable" "$repo/.git/info/attributes"
+
+start
+git init -q "$repo/empty"
+runs "an empty repository inside this one" 1 "which files" "$repo/scripts/check.sh"
+nothing_listed "an empty repository inside this one"
+rm -rf "$repo/empty"
+
+fi
+if [ $failures -gt 0 ]; then echo "$failures of $count hook tests failed ($section)." >&2; exit 1; fi
+echo "All $count hook tests passed ($section)."

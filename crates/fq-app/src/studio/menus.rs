@@ -1,0 +1,66 @@
+//! What the Mac's menu bar has now, and what choosing from it does.
+
+use fq_platform::menu::Menu;
+
+use super::*;
+use crate::menu_bar;
+
+impl<O: Output> Studio<O> {
+    /// What the Mac's menu bar has now.
+    pub fn menus(&mut self, full_screen: bool) -> Vec<Menu> {
+        let choices = menu_bar::choices().map(|action| (action, self.can_choose(action)));
+        let can: Vec<_> = choices.collect();
+        let now = menu_bar::Now {
+            busy: self.shell().is_finder_open() || self.files.is_asking(),
+            asks_for_keys: self.is_asking(),
+            shortcuts: &self.shortcuts,
+            theme: self.theme(),
+            exporting: self.is_exporting(),
+            full_screen,
+        };
+        menu_bar::menus(&now, |action| can.contains(&(action, true)))
+    }
+
+    /// Whether choosing this from the menu bar would do anything.
+    fn can_choose(&mut self, action: ActionId) -> bool {
+        if self.is_in_text() && action.is_for_grid() {
+            // They change the text.
+            return true;
+        }
+        // Undo forgets a name that is being typed.
+        let forgets = self.tree.focused() == Some(self.tracks.list.field());
+        if forgets && action == ActionId::Undo {
+            return true;
+        }
+        (!action.is_for_grid() || self.grid_has_keys(action)) && self.refusal(action).is_none()
+    }
+
+    /// Someone chose this from the menu bar, which does what its shortcut does. Returns
+    /// whether to draw again.
+    pub fn choose_from_menu(&mut self, id: usize, text: &mut TextSystem) -> bool {
+        let Some(action) = menu_bar::chosen(id) else {
+            return false;
+        };
+        // A menu that is open in the window would swallow the key press, and nothing would
+        // happen. Opening the Mac's own menu does not close it.
+        let close = Event::KeyDown {
+            key: Key::Escape,
+            modifiers: Default::default(),
+            repeat: false,
+        };
+        let closed = self.tree.popup().is_some() && self.event(&close, text);
+        if let Some(press) = menu_bar::key_press(action, self.is_in_text(), &self.shortcuts) {
+            return self.event(&press, text) || closed;
+        }
+        if action.is_for_grid() && !self.grid_has_keys(action) {
+            return closed;
+        }
+        // As a key press does, so that Undo and Save know about the notes played until now.
+        let added = self.follow_playing();
+        self.history.end_step();
+        self.note_step = None;
+        let redraw = self.run(action, false, text);
+        self.record();
+        self.refresh() || redraw || added || closed
+    }
+}

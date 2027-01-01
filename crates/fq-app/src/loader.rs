@@ -1,0 +1,825 @@
+//! Gets sound files ready to play, on a thread of its own.
+//!
+//! It reads files that someone drops, and keeps a copy of each with the song. It also reads the
+//! sounds of a song that was opened, and any that undo brings back. The studio looks for
+//! results now and then with [`Loader::poll`], and is the only one that changes the song.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs::{self, File},
+    io::{self, Read},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+};
+
+use fq_compiler::Sounds;
+use fq_devices::{recorded, sampler};
+use fq_engine::sample::{SmallSound, SoundData, free_unused};
+use fq_format::Media;
+use fq_media::{Audio, Refused};
+use fq_model::{Song, SoundFile};
+
+use crate::{
+    drop::{FOLDER, Plan, file_name, short, track_name},
+    sound_panel::Heard,
+};
+
+/// Why a sound of the song cannot be played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    Missing,
+    Damaged,
+}
+
+impl Trouble {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Damaged => "damaged",
+        }
+    }
+}
+
+/// A file that was read and kept, and is not in the song yet.
+pub struct Added {
+    pub sound: SoundFile,
+    pub data: SoundData,
+    /// For its track or pad.
+    pub name: String,
+    /// The whole file, in case it has to be kept somewhere else after all.
+    bytes: Arc<Vec<u8>>,
+}
+
+/// Files that were dropped or chosen together, which become one undo step.
+pub struct Batch {
+    /// What to do with them.
+    pub plan: Plan,
+    pub added: Vec<Added>,
+    /// A sentence for each file that was refused.
+    pub refused: Vec<String>,
+    /// How many files there were.
+    pub total: usize,
+    /// Those that were refused.
+    pub failed: Vec<PathBuf>,
+    /// Those that have not been read yet, in order.
+    left: VecDeque<PathBuf>,
+    /// How many are being kept again.
+    keeping: usize,
+}
+
+/// What a file is read for. The same file can be needed for more than one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Form {
+    Sampler,
+    /// One of the many recordings of an instrument, with its loop.
+    Recording(Option<(u64, u64)>),
+}
+
+/// A file by its name in `media/`, and what it is read for.
+type Key = (String, Form);
+
+/// A file that is ready to play, in the form that was asked for. Copies share it.
+#[derive(Clone)]
+enum Ready {
+    Sampler(SoundData),
+    Recording(Option<(u64, u64)>, SmallSound),
+}
+
+impl Ready {
+    fn add_to(self, sounds: &mut Sounds, file: String) {
+        match self {
+            Self::Sampler(data) => sounds.insert(file, data),
+            Self::Recording(repeat, sound) => sounds.insert_recording(file, repeat, sound),
+        }
+    }
+
+    /// Its length, as [`Song::MOST_SOUND`] counts it.
+    fn frames(&self) -> u64 {
+        match self {
+            Self::Sampler(data) => data.frames() as u64,
+            Self::Recording(_, sound) => (sound.frames() as u64).div_ceil(2),
+        }
+    }
+}
+
+/// A song that is exported once each of its sounds is ready, missing or damaged.
+pub struct Wait {
+    pub song: Song,
+    pub sounds: Sounds,
+    troubles: BTreeMap<Key, Trouble>,
+    left: BTreeSet<Key>,
+    generation: u64,
+}
+
+impl Wait {
+    /// Why this sound cannot be played, if it was tried.
+    pub fn trouble(&self, file: &str) -> Option<Trouble> {
+        trouble(&self.troubles, file)
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.left.is_empty()
+    }
+}
+
+enum Job {
+    /// Copy these recordings of an instrument into the song.
+    Bring(u64, Vec<PathBuf>, Media),
+    /// Read a file that someone chose, and keep a copy.
+    Add(PathBuf, Media),
+    /// Keep a copy here too.
+    Keep(Arc<Vec<u8>>, String, Media),
+    /// Read a sound of the song, which says that it has this many frames.
+    Load(Key, u64, Media),
+}
+
+enum Done {
+    Brought(u64, Result<Vec<String>, String>),
+    Added(Result<Added, String>),
+    Kept(Result<(), String>),
+    Loaded(Key, Result<Ready, Trouble>),
+}
+
+/// Which jobs still matter. Each song that is opened has the next number.
+struct Matters {
+    /// The song that is open.
+    now: AtomicU64,
+    /// Sounds are read from this one on, because an export may still need them.
+    oldest: AtomicU64,
+}
+
+pub struct Loader {
+    matters: Arc<Matters>,
+    generation: u64,
+    /// `None` until there is something to do.
+    jobs: Option<Sender<(u64, Job)>>,
+    results: Option<Receiver<(u64, Done)>>,
+    /// Results of jobs that no thread could take.
+    failed: VecDeque<(u64, Done)>,
+    batches: VecDeque<Batch>,
+    /// The files of instruments that are being copied into the song, and those that were.
+    bringing: usize,
+    brought: VecDeque<(u64, Result<Vec<String>, String>)>,
+    /// The sounds of the song that are being read, and what to call them.
+    loading: BTreeMap<Key, String>,
+    sounds: Sounds,
+    /// Every sound in `sounds` and its length, from the oldest.
+    known: Vec<(Key, u64)>,
+    troubles: BTreeMap<Key, Trouble>,
+    /// A test holds this to keep the thread waiting.
+    #[cfg(test)]
+    pub gate: Arc<std::sync::Mutex<()>>,
+}
+
+impl Loader {
+    pub fn new() -> Self {
+        Self {
+            matters: Arc::new(Matters {
+                now: AtomicU64::new(0),
+                oldest: AtomicU64::new(0),
+            }),
+            generation: 0,
+            jobs: None,
+            results: None,
+            failed: VecDeque::new(),
+            batches: VecDeque::new(),
+            bringing: 0,
+            brought: VecDeque::new(),
+            loading: BTreeMap::new(),
+            sounds: Sounds::default(),
+            known: Vec::new(),
+            troubles: BTreeMap::new(),
+            #[cfg(test)]
+            gate: Arc::default(),
+        }
+    }
+
+    /// Every sound that is ready, by its name in `media/`.
+    pub fn sounds(&self) -> &Sounds {
+        &self.sounds
+    }
+
+    /// Why this sound cannot be played, if it was tried.
+    pub fn trouble(&self, file: &str) -> Option<Trouble> {
+        trouble(&self.troubles, file)
+    }
+
+    /// What the Sound tab says about this sound.
+    pub fn heard(&self, file: &str) -> Heard {
+        let stereo = self.sounds.get(file).map(|data| {
+            let whole = data.levels().first();
+            whole.is_some_and(|level| level.right.is_some())
+        });
+        let stereo = stereo.or_else(|| self.sounds.is_recording_stereo(file));
+        Heard {
+            stereo,
+            trouble: self.trouble(file),
+        }
+    }
+
+    /// Whether [`poll`](Self::poll) will have news.
+    pub fn is_busy(&self) -> bool {
+        !self.batches.is_empty() || !self.loading.is_empty() || self.bringing > 0
+    }
+
+    /// The name of the file that is being read, if any.
+    pub fn reading(&self) -> Option<String> {
+        let mut left = self.batches.iter().flat_map(|batch| &batch.left);
+        let next = left.next().map(|path| file_name(path));
+        next.or_else(|| self.loading.values().next().cloned())
+    }
+
+    /// Reads these files and keeps copies here. `folders` more were refused already.
+    pub fn add(&mut self, paths: Vec<PathBuf>, folders: usize, plan: Plan, media: &Media) {
+        self.batches.push_back(Batch {
+            plan,
+            added: Vec::new(),
+            refused: vec![FOLDER.into(); folders],
+            total: paths.len() + folders,
+            left: paths.iter().cloned().collect(),
+            failed: Vec::new(),
+            keeping: 0,
+        });
+        for path in paths {
+            self.send(Job::Add(path, media.clone()));
+        }
+    }
+
+    /// Copies the recordings of an instrument into the song. `token` tells the result apart.
+    pub fn bring(&mut self, token: u64, files: Vec<PathBuf>, media: &Media) {
+        self.bringing += 1;
+        self.send(Job::Bring(token, files, media.clone()));
+    }
+
+    /// The names that the song has for the files of an instrument, once they are copied.
+    pub fn take_brought(&mut self) -> Option<(u64, Result<Vec<String>, String>)> {
+        self.brought.pop_front()
+    }
+
+    /// The oldest batch, once all of its files have been read and kept.
+    pub fn ready(&self) -> Option<&Batch> {
+        let batch = self.batches.front();
+        batch.filter(|batch| batch.left.is_empty() && batch.keeping == 0)
+    }
+
+    pub fn take_ready(&mut self) -> Option<Batch> {
+        self.ready()?;
+        self.batches.pop_front()
+    }
+
+    /// Keeps the files of the oldest batch here as well, because the song has moved.
+    pub fn keep_again(&mut self, media: &Media) {
+        let Some(batch) = self.batches.front_mut() else {
+            return;
+        };
+        batch.keeping = batch.added.len();
+        let jobs = batch.added.iter().map(|added| {
+            let ending = added.sound.file.rsplit('.').next().unwrap_or_default();
+            Job::Keep(added.bytes.clone(), ending.into(), media.clone())
+        });
+        for job in jobs.collect::<Vec<_>>() {
+            self.send(job);
+        }
+    }
+
+    /// A sound is in the song now, or was found again.
+    pub fn insert(&mut self, file: String, data: SoundData) {
+        // If it was missing, other forms of it can be read now too.
+        self.troubles.retain(|(other, _), _| *other != file);
+        self.add_ready((file, Form::Sampler), Ready::Sampler(data));
+    }
+
+    fn add_ready(&mut self, key: Key, ready: Ready) {
+        self.troubles.remove(&key);
+        self.known.retain(|(other, _)| *other != key);
+        self.known.push((key.clone(), ready.frames()));
+        ready.add_to(&mut self.sounds, key.0);
+    }
+
+    fn is_ready(&self, (file, form): &Key) -> bool {
+        match form {
+            Form::Sampler => self.sounds.get(file).is_some(),
+            Form::Recording(repeat) => self.sounds.recording(file, *repeat).is_some(),
+        }
+    }
+
+    fn give_up(&mut self, key: Key, trouble: Trouble) {
+        give_up(&mut self.sounds, &key);
+        self.troubles.insert(key, trouble);
+    }
+
+    /// Reads every sound of the song that is not ready yet. Call this after each edit.
+    pub fn follow(&mut self, song: &Song, media: impl FnOnce() -> Option<Media>) {
+        let needed: Vec<_> = sounds_of(song)
+            .filter(|(key, _)| {
+                !self.troubles.contains_key(key)
+                    && !self.is_ready(key)
+                    && !self.loading.contains_key(key)
+            })
+            .collect();
+        if !needed.is_empty() {
+            // A damaged song can say two lengths for one file. Its limit counts the longer one.
+            let mut lengths = BTreeMap::new();
+            for (key, asked) in needed {
+                let longest = lengths.entry(key).or_insert((0, asked.name));
+                longest.0 = asked.frames.max(longest.0);
+            }
+            let media = media();
+            for (key, (frames, name)) in lengths {
+                let Some(media) = &media else {
+                    self.give_up(key, Trouble::Missing);
+                    continue;
+                };
+                self.loading.insert(key.clone(), name.to_owned());
+                self.send(Job::Load(key, frames, media.clone()));
+            }
+        }
+        self.forget_old(song);
+    }
+
+    /// Undo may need the sounds that the song does not use any more. But if they are longer
+    /// than a whole song can have, this forgets the oldest.
+    fn forget_old(&mut self, song: &Song) {
+        let used: BTreeSet<_> = sounds_of(song).map(|(key, _)| key).collect();
+        let is_unused = |(key, _): &&(Key, u64)| !used.contains(key);
+        let unused = self.known.iter().filter(is_unused);
+        let mut total: u64 = unused.map(|(_, frames)| frames).sum();
+        if total <= Song::MOST_SOUND {
+            return;
+        }
+        self.known.retain(|known| {
+            let forget = total > Song::MOST_SOUND && is_unused(&known);
+            if forget {
+                let ((file, form), frames) = known;
+                total -= frames;
+                match form {
+                    Form::Sampler => self.sounds.remove(file),
+                    Form::Recording(repeat) => self.sounds.remove_recording(file, *repeat),
+                }
+            }
+            !forget
+        });
+        free_unused();
+    }
+
+    #[cfg(test)]
+    pub fn forget_all(&mut self) {
+        self.known.clear();
+        self.sounds = Sounds::default();
+    }
+
+    /// Another song was opened. Forgets everything about the last one, but still reads what
+    /// this export needs.
+    pub fn restart(&mut self, export: Option<&Wait>) {
+        self.generation += 1;
+        // Relaxed: a job that starts just before this only does work that nobody needs.
+        self.matters.now.store(self.generation, Ordering::Relaxed);
+        self.end_wait(export);
+        self.batches.clear();
+        self.bringing = 0;
+        self.brought.clear();
+        self.loading.clear();
+        self.troubles.clear();
+        self.known.clear();
+        self.sounds = Sounds::default();
+        free_unused();
+    }
+
+    /// Only this export still needs sounds of a song that is not open any more.
+    pub fn end_wait(&mut self, export: Option<&Wait>) {
+        let oldest = export.map_or(self.generation, |wait| wait.generation);
+        self.matters.oldest.store(oldest, Ordering::Relaxed);
+    }
+
+    /// Everything that is needed to export this song, some of which may come later through
+    /// [`poll`](Self::poll). The song is the one that is open.
+    pub fn wait_for(&self, song: Song) -> Wait {
+        let keys = sounds_of(&song).map(|(key, _)| key);
+        let left = keys.filter(|key| self.loading.contains_key(key));
+        Wait {
+            left: left.collect(),
+            sounds: self.sounds.clone(),
+            troubles: self.troubles.clone(),
+            generation: self.generation,
+            song,
+        }
+    }
+
+    /// Takes in what the thread has done. Returns whether anything did.
+    pub fn poll(&mut self, mut export: Option<&mut Wait>) -> bool {
+        let mut changed = false;
+        while let Some((generation, done)) = self.next_result() {
+            if let (Some(wait), Done::Loaded(key, result)) = (export.as_deref_mut(), &done)
+                && wait.generation == generation
+                && wait.left.remove(key)
+            {
+                match result {
+                    Ok(ready) => ready.clone().add_to(&mut wait.sounds, key.0.clone()),
+                    Err(trouble) => {
+                        give_up(&mut wait.sounds, key);
+                        wait.troubles.insert(key.clone(), *trouble);
+                    }
+                }
+            }
+            if generation == self.generation {
+                self.take_in(done);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn next_result(&mut self) -> Option<(u64, Done)> {
+        let failed = self.failed.pop_front();
+        failed.or_else(|| self.results.as_ref()?.try_recv().ok())
+    }
+
+    fn take_in(&mut self, done: Done) {
+        match done {
+            Done::Brought(token, result) => {
+                self.bringing = self.bringing.saturating_sub(1);
+                self.brought.push_back((token, result));
+            }
+            Done::Added(result) => {
+                let mut batches = self.batches.iter_mut();
+                let batch = batches.find(|batch| !batch.left.is_empty());
+                let Some(batch) = batch else { return };
+                let path = batch.left.pop_front().unwrap_or_default();
+                match result {
+                    Ok(added) => batch.added.push(added),
+                    Err(why) => {
+                        batch.refused.push(refusal(&file_name(&path), &why));
+                        batch.failed.push(path);
+                    }
+                }
+            }
+            Done::Kept(result) => {
+                // Only the first batch is ever kept again.
+                let Some(batch) = self.batches.front_mut() else {
+                    return;
+                };
+                batch.keeping = batch.keeping.saturating_sub(1);
+                if let Err(why) = result {
+                    // Those after it would be mixed up with it, so none go in.
+                    batch.refused = vec![why];
+                    batch.added.clear();
+                }
+            }
+            Done::Loaded(key, result) => {
+                self.loading.remove(&key);
+                match result {
+                    Ok(ready) => self.add_ready(key, ready),
+                    // Someone may have brought it back meanwhile.
+                    Err(_) if self.is_ready(&key) => {}
+                    Err(trouble) => self.give_up(key, trouble),
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, job: Job) {
+        if self.jobs.is_none() {
+            let (jobs, theirs) = mpsc::channel();
+            let (sender, results) = mpsc::channel();
+            let matters = Arc::clone(&self.matters);
+            #[cfg(test)]
+            let gate = Arc::clone(&self.gate);
+            let work = move || {
+                // This ends when the app does, or sooner if it closes the window.
+                for (generation, job) in theirs {
+                    #[cfg(test)]
+                    drop(gate.lock());
+                    if let Some(done) = work(generation, job, &matters)
+                        && sender.send((generation, done)).is_err()
+                    {
+                        break;
+                    }
+                }
+            };
+            let name = "fq-loader".into();
+            if thread::Builder::new().name(name).spawn(work).is_ok() {
+                (self.jobs, self.results) = (Some(jobs), Some(results));
+            }
+        }
+        let Some(jobs) = &self.jobs else {
+            return self.failed.push_back((self.generation, fault(job)));
+        };
+        // The thread only ends after this.
+        let _ = jobs.send((self.generation, job));
+    }
+}
+
+impl Drop for Loader {
+    /// The thread is not waited for, because a slow disk must not keep the app open.
+    fn drop(&mut self) {
+        self.matters.now.store(u64::MAX, Ordering::Relaxed);
+        self.matters.oldest.store(u64::MAX, Ordering::Relaxed);
+    }
+}
+
+/// Instruments made of many recordings play without this one.
+fn give_up(sounds: &mut Sounds, (file, form): &Key) {
+    if let Form::Recording(repeat) = form {
+        sounds.give_up(file.clone(), *repeat);
+    }
+}
+
+/// Why a file cannot be played in one of the forms that were tried.
+fn trouble(troubles: &BTreeMap<Key, Trouble>, file: &str) -> Option<Trouble> {
+    // The first form comes before all others of the same file.
+    let mut from = troubles.range((file.to_owned(), Form::Sampler)..);
+    let ((found, _), trouble) = from.next()?;
+    (found == file).then_some(*trouble)
+}
+
+/// How long a sound is, and what to call it while it is read.
+struct Asked<'a> {
+    frames: u64,
+    name: &'a str,
+}
+
+/// Everything that the song plays. Two can be the same.
+fn sounds_of(song: &Song) -> impl Iterator<Item = (Key, Asked<'_>)> {
+    let samplers = song.zone_files().map(|sound| {
+        let (frames, name) = (sound.frames, sound.name.as_str());
+        ((sound.file.clone(), Form::Sampler), Asked { frames, name })
+    });
+    let tracks = song.tracks().filter_map(|(_, track)| track.recorded());
+    let recordings = tracks.flat_map(|recorded| {
+        recorded.recordings.iter().map(|recording| {
+            let form = Form::Recording(recording.repeat);
+            let (frames, name) = (recording.sound.frames, recorded.name.as_str());
+            ((recording.sound.file.clone(), form), Asked { frames, name })
+        })
+    });
+    samplers.chain(recordings)
+}
+
+/// Such as "1 recording".
+pub fn recordings(count: usize) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} recording{plural}")
+}
+
+/// What to say about a file that did not go in.
+fn refusal(name: &str, why: &str) -> String {
+    format!("“{}”: {why}", short(name))
+}
+
+/// The result of a job that was never done.
+fn fault(job: Job) -> Done {
+    match job {
+        Job::Add(..) => Done::Added(Err(Refused::Damaged.to_string())),
+        Job::Bring(token, ..) => Done::Brought(token, Err(Refused::Damaged.to_string())),
+        Job::Keep(..) => Done::Kept(Err(not_kept(&io::ErrorKind::Other.into()))),
+        Job::Load(key, ..) => Done::Loaded(key, Err(Trouble::Damaged)),
+    }
+}
+
+/// `None` if nobody needs this any more.
+fn work(generation: u64, job: Job, matters: &Matters) -> Option<Done> {
+    let is_open = || matters.now.load(Ordering::Relaxed) == generation;
+    let matters = match &job {
+        Job::Add(..) | Job::Keep(..) | Job::Bring(..) => is_open(),
+        Job::Load(..) => generation >= matters.oldest.load(Ordering::Relaxed),
+    };
+    if !matters {
+        return None;
+    }
+    // A fault in what reads the files counts as a damaged one, and must not close the app.
+    // Nothing that it leaves behind is used again.
+    let result = match &job {
+        Job::Add(path, media) => catch_unwind(AssertUnwindSafe(|| {
+            add(path, media, is_open).map(Done::Added)
+        })),
+        Job::Bring(token, files, media) => catch_unwind(AssertUnwindSafe(|| {
+            bring(files, media, is_open).map(|names| Done::Brought(*token, names))
+        })),
+        Job::Keep(bytes, ending, media) => catch_unwind(AssertUnwindSafe(|| {
+            let kept = media.add(bytes, ending);
+            Some(Done::Kept(kept.map(drop).map_err(|why| not_kept(&why))))
+        })),
+        Job::Load(key, frames, media) => catch_unwind(AssertUnwindSafe(|| {
+            Some(Done::Loaded(key.clone(), load(key, *frames, media)))
+        })),
+    };
+    result.unwrap_or_else(|_| Some(fault(job)))
+}
+
+/// `None` if another song was opened meanwhile.
+fn bring(
+    files: &[PathBuf],
+    media: &Media,
+    is_open: impl Fn() -> bool,
+) -> Option<Result<Vec<String>, String>> {
+    let mut names = Vec::with_capacity(files.len());
+    for path in files {
+        if !is_open() {
+            return None;
+        }
+        let copied = read_file(path).and_then(|bytes| {
+            let ending = ending(path, &bytes);
+            media
+                .add_recording(&bytes, &ending)
+                .map_err(|e| not_kept(&e))
+        });
+        match copied {
+            Ok(name) => names.push(name),
+            Err(why) => return Some(Err(why)),
+        }
+    }
+    Some(Ok(names))
+}
+
+/// `None` if another song was opened meanwhile, so that nothing is left in its folder.
+fn add(path: &Path, media: &Media, is_open: impl Fn() -> bool) -> Option<Result<Added, String>> {
+    let read = read_file(path).and_then(|bytes| {
+        let (rate, data) = decode(&bytes).map_err(|why| why.to_string())?;
+        Ok((bytes, rate, data))
+    });
+    let (bytes, sample_rate, data) = match read {
+        Ok(read) => read,
+        Err(why) => return Some(Err(why)),
+    };
+    if !is_open() {
+        return None;
+    }
+    let added = media.add(&bytes, &ending(path, &bytes));
+    Some(match added {
+        Err(error) => Err(not_kept(&error)),
+        Ok(file) => Ok(Added {
+            sound: SoundFile {
+                file,
+                name: file_name(path),
+                sample_rate,
+                frames: data.frames() as u64,
+            },
+            data,
+            name: track_name(path),
+            bytes: Arc::new(bytes),
+        }),
+    })
+}
+
+/// `frames` is how long the song says that the sound is.
+fn load((file, form): &Key, frames: u64, media: &Media) -> Result<Ready, Trouble> {
+    let bytes = media.read(file).map_err(|error| match error.kind() {
+        io::ErrorKind::InvalidData => Trouble::Damaged,
+        _ => Trouble::Missing,
+    })?;
+    let audio = read_at_most(&bytes, frames).ok_or(Trouble::Damaged)?;
+    let ready = match *form {
+        Form::Sampler => prepare(audio).map(Ready::Sampler),
+        Form::Recording(repeat) => {
+            let right = other_side(&audio.left, audio.right);
+            // The instrument limits these to the sound that there is.
+            let place = |place| usize::try_from(place).unwrap_or(usize::MAX);
+            let places = repeat.map(|(start, end)| (place(start), place(end)));
+            let sound = recorded::prepare(audio.sample_rate, audio.left, right, places);
+            sound.map(|sound| Ready::Recording(repeat, sound))
+        }
+    };
+    ready.ok_or(Trouble::Damaged)
+}
+
+/// `None` if the file cannot be read, or is much longer than the song says.
+///
+/// The limit on all the sound in a song counts what the song says. A song made to do harm could
+/// say little and fill the memory. This has to be found out before there is a [`SoundData`],
+/// because that stays in memory until [`free_unused`], even if nobody ever had it.
+fn read_at_most(bytes: &[u8], frames: u64) -> Option<Audio> {
+    let audio = fq_media::read(bytes).ok()?;
+    // Another version of a decoder may differ a bit.
+    let most = frames.saturating_add(frames / 10).saturating_add(8_192);
+    (audio.left.len() as u64 <= most).then_some(audio)
+}
+
+/// The right side of a sound, unless it is the same as the left. Many stereo files hold the
+/// same sound twice, and it plays the same from one copy.
+pub fn other_side(left: &[f32], right: Option<Vec<f32>>) -> Option<Vec<f32>> {
+    right.filter(|right| right != left)
+}
+
+fn decode(bytes: &[u8]) -> Result<(u32, SoundData), Refused> {
+    let audio = fq_media::read(bytes)?;
+    let sample_rate = audio.sample_rate;
+    Ok((sample_rate, prepare(audio).ok_or(Refused::Empty)?))
+}
+
+fn prepare(audio: Audio) -> Option<SoundData> {
+    let right = other_side(&audio.left, audio.right);
+    sampler::prepare(audio.sample_rate, audio.left, right)
+}
+
+fn not_kept(error: &io::Error) -> String {
+    format!("This sound could not be kept with the song: {error}.")
+}
+
+/// Reads all of an ordinary file that is not too large. Follows links, because the user chose
+/// this file.
+pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::NotFound => "This file is not there any more.".to_owned(),
+        _ => format!("This file could not be opened: {error}."),
+    };
+    // Opening a pipe would wait for ever, so look first.
+    let about = fs::metadata(path).map_err(failed)?;
+    if about.is_dir() {
+        return Err(FOLDER.into());
+    }
+    if !about.is_file() {
+        return Err("This is not an ordinary file.".into());
+    }
+    let too_large = || {
+        let most = fq_media::MOST_BYTES >> 20;
+        Err(format!("This file is too large. It can have {most} MB."))
+    };
+    if about.len() > fq_media::MOST_BYTES {
+        return too_large();
+    }
+    let mut bytes = Vec::with_capacity(about.len() as usize);
+    let file = File::open(path).map_err(failed)?;
+    // It may have grown since.
+    let mut file = file.take(fq_media::MOST_BYTES + 1);
+    file.read_to_end(&mut bytes).map_err(failed)?;
+    if bytes.len() as u64 > fq_media::MOST_BYTES {
+        return too_large();
+    }
+    Ok(bytes)
+}
+
+/// The ending of the copy: the file's own if a song can have it, or else one that says what is
+/// in the file.
+fn ending(path: &Path, bytes: &[u8]) -> String {
+    let own = path.extension().and_then(|ending| ending.to_str());
+    let is_good = |ending: &&str| {
+        (1..=5).contains(&ending.len()) && ending.bytes().all(|c| c.is_ascii_alphanumeric())
+    };
+    if let Some(ending) = own.filter(is_good) {
+        return ending.to_ascii_lowercase();
+    }
+    let ending = match (bytes.get(..4), bytes.get(4..8), bytes.get(8..12)) {
+        (Some(b"RIFF"), ..) => "wav",
+        (Some(b"FORM"), _, Some(b"AIFC")) => "aifc",
+        (Some(b"FORM"), ..) => "aiff",
+        (Some(b"fLaC"), ..) => "flac",
+        (Some(b"OggS"), ..) => "ogg",
+        (_, Some(b"ftyp"), _) => "m4a",
+        _ => "mp3",
+    };
+    ending.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::studio::drop_tests::{kick, wav};
+    use fq_format::{Identity, Project};
+    use std::time::SystemTime;
+
+    #[test]
+    fn a_sound_that_is_the_same_on_both_sides_is_kept_once() {
+        let left: Vec<_> = (0..1_000).map(|i| (i as f32 * 0.1).sin() * 0.5).collect();
+        let mut other = left.clone();
+        other[999] = -0.5;
+        let place = std::env::temp_dir().join(format!("fq-one-side-{}", std::process::id()));
+        let identity = Identity::new(SystemTime::now());
+        let project = Project::create(&place, &Song::default(), &identity, None).unwrap();
+        for (right, is_stereo) in [(&left, false), (&other, true)] {
+            let mut file = Vec::new();
+            fq_format::wav::write_stereo(&mut file, 48_000, &left, right).unwrap();
+            let (_, added) = decode(&file).unwrap();
+            let kept = project.media().add(&file, "wav").unwrap();
+            let key = (kept, Form::Sampler);
+            let Ready::Sampler(opened) = load(&key, 1_000, &project.media()).unwrap() else {
+                panic!("it was asked for a sampler")
+            };
+            for data in [added, opened] {
+                for level in data.levels() {
+                    assert_eq!(level.right.is_some(), is_stereo);
+                }
+                assert_eq!(data.frames(), 1_000);
+            }
+        }
+        project.close().unwrap();
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn a_sound_much_longer_than_its_song_says_is_refused_before_it_is_kept() {
+        let bytes = wav(48_000, &kick());
+        let real = kick().len() as u64;
+        for says in [real, real + 1_000, real - 1_000] {
+            assert!(read_at_most(&bytes, says).is_some(), "{says}");
+        }
+        for says in [0, 1_000] {
+            assert!(read_at_most(&bytes, says).is_none(), "{says}");
+        }
+    }
+}

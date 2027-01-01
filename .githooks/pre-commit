@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Refuses commits when the staged Rust code is not formatted.
+set -euo pipefail
+
+# Apps started before Rust was installed may not have it on their PATH.
+command -v rustfmt >/dev/null || PATH="$HOME/.cargo/bin:$PATH"
+
+unformatted=()
+while IFS= read -r -d '' file; do
+  if ! command -v rustfmt >/dev/null; then
+    echo "Commit refused: rustfmt was not found, so formatting can't be checked. Install Rust from rustup.rs." >&2
+    exit 1
+  fi
+  # Reads the staged version, which can differ from the file on disk.
+  # When reading stdin, rustfmt prints differences but still exits with 0.
+  if ! diff=$(git show ":$file" | rustfmt --edition 2024 --check) || [ -n "$diff" ]; then
+    unformatted+=("$file")
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs')
+
+if [ ${#unformatted[@]} -gt 0 ]; then
+  echo "Commit refused: these staged files are not formatted:" >&2
+  printf '  %s\n' "${unformatted[@]}" >&2
+  echo "Run 'cargo fmt --all', stage the result and try again." >&2
+  exit 1
+fi

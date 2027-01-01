@@ -1,0 +1,9 @@
+{"journal":5,"follows":"0ad3c970002137aa"}
+{"add_track":{"at":9,"track":{"id":3,"name":"Track 4","color":3,"volume_db":0.0,"muted":false,"instrument":{"id":3,"type":"freequency.drum-kit","preset":null,"controls":{}},"parent":null,"output":"main","active_lane":0,"lanes":[{"id":0,"clips":[{"id":6,"start":0,"length":645120,"offset":0,"loop_start":0,"loop_length":645120,"notes":[]}]}],"slots":[]}}}
+{"control":[3,20,0.25]}
+{"move_track":[3,0]}
+{"remove":0}
+{"add_clip":{"track":3,"clip":{"id":7,"start":645120,"length":322560,"offset":0,"loop_start":0,"loop_length":322560,"notes":[{"id":8,"pitch":50,"start":0,"length":20160,"velocity":100}]}}}
+{"change_clip":{"track":3,"id":7,"start":1290240,"length":967680,"offset":20160,"loop_start":0,"loop_length":322560}}
+{"remove_clip":6}
+{"loop":{"start":322560,"length":645120,"on":false}}

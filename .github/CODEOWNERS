@@ -1,0 +1,25 @@
+# Files that set the project's rules, checks and decisions.
+# GitHub asks the owner to review changes to them. The rules for main do not
+# require that review.
+
+# GitHub's files for this project, including this one
+/.github/ @finnmaguire1998
+
+# Scripts and hooks
+/scripts/ @finnmaguire1998
+/.githooks/ @finnmaguire1998
+
+# Claude's instructions and settings, including its hooks
+/CLAUDE.md @finnmaguire1998
+/.claude/ @finnmaguire1998
+
+# Rules for third-party code, and the Rust version
+/deny.toml @finnmaguire1998
+/rust-toolchain.toml @finnmaguire1998
+
+# Architecture and decision records
+/docs/architecture.md @finnmaguire1998
+/docs/decisions/ @finnmaguire1998
+
+# How to report a security fault
+/SECURITY.md @finnmaguire1998

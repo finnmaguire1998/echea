@@ -1,0 +1,837 @@
+//! The Mixer tab: a strip for each track, and one for the whole song.
+//!
+//! Like the list of tracks, it never changes the song. It shows what the studio tells it to,
+//! and turns what people do into [`Request`]s.
+
+use std::{collections::BTreeSet, time::Instant};
+
+use fq_gfx::{Rect, Scene, TextLayout};
+use fq_model::{Song, TrackId, TrackInfo};
+use fq_ui::{
+    accesskit,
+    button::Button,
+    fader::{self, Fader},
+    look,
+    meter::{self, Levels, Meter},
+    slider::Slider,
+    tree::{
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
+        Tree, Widget, WidgetId,
+    },
+};
+
+use crate::{
+    control,
+    shell::{MARGIN, Panel},
+    song_area::draw_text,
+    track_list::{mute_button, shorten},
+};
+
+const STRIP: f32 = 84.0;
+const BETWEEN: f32 = 4.0;
+const PITCH: f32 = STRIP + BETWEEN;
+const MAIN: f32 = 96.0;
+/// Before Main.
+const BEFORE_MAIN: f32 = 12.0;
+const NAME: f32 = 24.0;
+const PAN: f32 = 22.0;
+const BUTTONS: f32 = 28.0;
+const BUTTON: f32 = 32.0;
+const VALUE: f32 = 18.0;
+/// Where the volume and its meter begin.
+const TOP: f32 = NAME + PAN + BUTTONS;
+/// The value, and the peak below it, which only Main has.
+const BOTTOM: f32 = 2.0 * VALUE;
+/// Between a volume and its meter.
+const APART: f32 = 4.0;
+const PAIR: f32 = fader::WIDTH + APART + meter::WIDTH;
+/// The edge in the track's colour.
+const EDGE: f32 = 2.0;
+const LINE: f32 = 1.0;
+/// Pan moves in steps of this many hundredths.
+const PAN_STEP: f64 = 1.0;
+/// How many widgets each strip has.
+const EACH: usize = 6;
+
+/// What someone asked for. Tracks are given by their place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Request {
+    Choose(usize),
+    /// Choose the track to the left or right.
+    Step(isize),
+    Mute(usize),
+    Solo(usize),
+    Volume(usize, f32),
+    /// From -1 on the left to 1 on the right.
+    Pan(usize, f32),
+    MainVolume(f32),
+    /// Forget the highest level of the song.
+    ClearPeak,
+    /// Remove the mark from the meter of a track.
+    ClearMark(usize),
+    ClearMainMark,
+}
+
+/// Whether a track is heard. A solo wins over mute.
+pub fn is_heard(solo: &BTreeSet<TrackId>, id: TrackId, info: &TrackInfo) -> bool {
+    if solo.is_empty() {
+        !info.muted
+    } else {
+        solo.contains(&id)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct StripIds {
+    pub name: WidgetId,
+    pub pan: WidgetId,
+    pub mute: WidgetId,
+    pub solo: WidgetId,
+    pub fader: WidgetId,
+    pub meter: WidgetId,
+}
+
+impl StripIds {
+    fn all(&self) -> [WidgetId; EACH] {
+        [
+            self.name, self.pan, self.mute, self.solo, self.fader, self.meter,
+        ]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct MainIds {
+    pub fader: WidgetId,
+    pub meter: WidgetId,
+    pub peak: WidgetId,
+}
+
+/// The widgets. There are always enough strips for the most tracks, and those that are not
+/// needed are hidden. A strip belongs to a place, not to a track.
+pub struct Mixer {
+    area: WidgetId,
+    strips_area: WidgetId,
+    strips: Vec<StripIds>,
+    main: MainIds,
+    /// The track in each strip.
+    ids: Vec<TrackId>,
+    chosen: usize,
+    /// The highest level of the song since it started to play, where 1 is full.
+    peak: f32,
+}
+
+impl Mixer {
+    pub fn new(tree: &mut Tree, parent: WidgetId) -> Self {
+        let area = tree.add(parent, Area::default());
+        let strips_area = tree.add(area, Strips::default());
+        let strips = (0..Song::MOST_TRACKS)
+            .map(|_| StripIds {
+                name: tree.add(strips_area, Name::default()),
+                pan: tree.add(strips_area, Pan::new()),
+                mute: tree.add(strips_area, mute_button(false).width(BUTTON)),
+                solo: tree.add(strips_area, solo_button(false)),
+                fader: tree.add(strips_area, Fader::new("Volume", 0.0)),
+                meter: tree.add(strips_area, Meter::default()),
+            })
+            .collect();
+        let main = MainIds {
+            fader: tree.add(area, Fader::new("Main volume", 0.0)),
+            peak: tree.add(area, Peak::default()),
+            meter: tree.add(area, Meter::default()),
+        };
+        Self {
+            area,
+            strips_area,
+            strips,
+            main,
+            ids: Vec::new(),
+            chosen: 0,
+            peak: 0.0,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn area(&self) -> WidgetId {
+        self.area
+    }
+
+    /// The panel for the shell. The chosen strip's name gets the keyboard.
+    pub fn panel(&self) -> Panel {
+        Panel {
+            id: self.area,
+            focus: self.strips[self.chosen].name,
+            tools: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn strip(&self, place: usize) -> StripIds {
+        self.strips[place]
+    }
+
+    #[cfg(test)]
+    pub fn main(&self) -> MainIds {
+        self.main
+    }
+
+    /// Shows the song's tracks as they are now.
+    pub fn show(
+        &mut self,
+        tree: &mut Tree,
+        song: &Song,
+        chosen: TrackId,
+        solo: &BTreeSet<TrackId>,
+    ) {
+        let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
+        if ids != self.ids {
+            self.move_levels(tree, &ids);
+        }
+        let place = ids.iter().position(|id| *id == chosen).unwrap_or(0);
+        let reveal = place != self.chosen || ids != self.ids;
+        (self.ids, self.chosen) = (ids, place);
+        for (strip, (id, track)) in self.strips.iter().zip(song.tracks()) {
+            let info = track.info();
+            let name = get::<Name>(tree, strip.name);
+            name.show(info, !is_heard(solo, id, info));
+            get::<Pan>(tree, strip.pan)
+                .0
+                .set_value(f64::from(info.pan) * 100.0);
+            let mute = mute_button(info.muted).width(BUTTON);
+            *get::<Button>(tree, strip.mute) = mute;
+            *get::<Button>(tree, strip.solo) = solo_button(solo.contains(&id));
+            get::<Fader>(tree, strip.fader).set_value(info.volume_db.into());
+        }
+        get::<Fader>(tree, self.main.fader).set_value(song.main_volume_db().into());
+        let strips = get::<Strips>(tree, self.strips_area);
+        strips.count = self.ids.len();
+        strips.chosen = self.chosen;
+        strips.colors = song.tracks().map(|(_, track)| track.info().color).collect();
+        strips.values = song
+            .tracks()
+            .map(|(_, track)| value_text(track.info().volume_db))
+            .collect();
+        if reveal {
+            strips.reveal = Some(self.chosen);
+        }
+        get::<Area>(tree, self.area).value = value_text(song.main_volume_db());
+    }
+
+    /// A meter goes with its track to another place.
+    fn move_levels(&self, tree: &mut Tree, ids: &[TrackId]) {
+        let old: Vec<_> = self
+            .ids
+            .iter()
+            .zip(&self.strips)
+            .map(|(id, strip)| (*id, get::<Meter>(tree, strip.meter).levels))
+            .collect();
+        for (id, strip) in ids.iter().zip(&self.strips) {
+            let levels = old.iter().find(|(other, _)| other == id);
+            get::<Meter>(tree, strip.meter).levels =
+                levels.map_or_else(Levels::default, |(_, levels)| *levels);
+        }
+    }
+
+    /// What an action asks for, if the widget is one of these.
+    pub fn respond(&self, id: WidgetId, action: &Action) -> Option<Request> {
+        if id == self.main.fader {
+            return match action {
+                Action::ValueChanged(db) => Some(Request::MainVolume(*db as f32)),
+                _ => None,
+            };
+        }
+        if id == self.main.peak {
+            return (*action == Action::Pressed).then_some(Request::ClearPeak);
+        }
+        if id == self.main.meter {
+            return (*action == Action::Pressed).then_some(Request::ClearMainMark);
+        }
+        if id == self.strips_area {
+            return match action {
+                Action::Selected(place) => Some(Request::Choose(*place)),
+                _ => None,
+            };
+        }
+        let (place, strip) = self.strip_of(id)?;
+        match *action {
+            Action::Selected(_) if id == strip.name => Some(Request::Choose(place)),
+            Action::ValueChanged(by) if id == strip.name => Some(Request::Step(by as isize)),
+            Action::Pressed if id == strip.mute => Some(Request::Mute(place)),
+            Action::Pressed if id == strip.solo => Some(Request::Solo(place)),
+            Action::Pressed if id == strip.meter => Some(Request::ClearMark(place)),
+            Action::ValueChanged(db) if id == strip.fader => {
+                Some(Request::Volume(place, db as f32))
+            }
+            Action::ValueChanged(pan) if id == strip.pan => {
+                Some(Request::Pan(place, (pan / 100.0) as f32))
+            }
+            Action::Submitted if id == strip.pan => Some(Request::Pan(place, 0.0)),
+            _ => None,
+        }
+    }
+
+    fn strip_of(&self, id: WidgetId) -> Option<(usize, &StripIds)> {
+        let mut strips = self.strips.iter().enumerate();
+        strips.find(|(_, strip)| strip.all().contains(&id))
+    }
+
+    /// Whether Tab passes this by, because it belongs to a track that is not chosen.
+    pub fn is_skipped(&self, id: WidgetId) -> bool {
+        self.strip_of(id)
+            .is_some_and(|(place, _)| place != self.chosen)
+    }
+
+    /// The name in the strip at this place.
+    pub fn name(&self, place: usize) -> WidgetId {
+        self.strips[place].name
+    }
+
+    /// Scrolls just far enough to show the chosen strip, at the next layout.
+    pub fn reveal(&self, tree: &mut Tree) {
+        get::<Strips>(tree, self.strips_area).reveal = Some(self.chosen);
+    }
+
+    /// Takes in the levels of each track and of the song, and lets the bars fall. Returns
+    /// whether anything changed.
+    pub fn hear(
+        &mut self,
+        tree: &mut Tree,
+        now: Instant,
+        mut track: impl FnMut(TrackId) -> [f32; 2],
+        main: [f32; 2],
+    ) -> bool {
+        let mut changed = false;
+        for (id, strip) in self.ids.iter().zip(&self.strips) {
+            changed |= get::<Meter>(tree, strip.meter).levels.hear(track(*id), now);
+        }
+        changed |= get::<Meter>(tree, self.main.meter).levels.hear(main, now);
+        let loudest = main[0].max(main[1]);
+        if loudest > self.peak {
+            self.peak = loudest;
+            get::<Peak>(tree, self.main.peak).show(loudest);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Whether a bar is still up, so that it has to come down.
+    pub fn is_moving(&self, tree: &Tree) -> bool {
+        let meters = self.strips.iter().take(self.ids.len());
+        let mut meters = meters.map(|strip| strip.meter).chain([self.main.meter]);
+        meters.any(|id| {
+            let meter = tree.get::<Meter>(id);
+            meter.is_some_and(|meter| meter.levels.is_up())
+        })
+    }
+
+    pub fn has_peak(&self) -> bool {
+        self.peak > 0.0
+    }
+
+    /// Forgets the highest level of the song, and its mark.
+    pub fn clear_peak(&mut self, tree: &mut Tree) {
+        self.peak = 0.0;
+        get::<Peak>(tree, self.main.peak).show(0.0);
+        self.clear_main_mark(tree);
+    }
+
+    /// Forgets the peak and every mark, such as when the song starts to play.
+    pub fn clear_peaks(&mut self, tree: &mut Tree) {
+        self.clear_peak(tree);
+        for place in 0..self.strips.len() {
+            self.clear_mark(tree, place);
+        }
+    }
+
+    pub fn clear_mark(&self, tree: &mut Tree, place: usize) {
+        get::<Meter>(tree, self.strips[place].meter).levels.unmark();
+    }
+
+    pub fn clear_main_mark(&self, tree: &mut Tree) {
+        get::<Meter>(tree, self.main.meter).levels.unmark();
+    }
+}
+
+fn get<W: Widget>(tree: &mut Tree, id: WidgetId) -> &mut W {
+    tree.get_mut(id).expect("the mixer added this widget")
+}
+
+/// A volume as a strip shows it, such as "−6.0" or "Off".
+fn value_text(db: f32) -> String {
+    let text = control::shown(db.into(), "dB", true);
+    text.trim_end_matches(" dB").to_owned()
+}
+
+/// The highest level as Main shows it, such as "Peak −2.1".
+fn peak_text(peak: f32) -> String {
+    if peak <= 0.0 {
+        return String::new();
+    }
+    let db = control::shown(f64::from(20.0 * peak.log10()), "dB", false);
+    let db = db.trim_end_matches(" dB");
+    let plus = if peak > 1.0 { "+" } else { "" };
+    format!("Peak {plus}{db}")
+}
+
+/// Lit while the track is soloed.
+fn solo_button(on: bool) -> Button {
+    let button = Button::new("S").width(BUTTON).quiet();
+    let button =
+        button.about("Solo: hear only the tracks that have it on. Press it again to stop.");
+    if on {
+        button.named("Stop soloing").primary()
+    } else {
+        button.named("Solo")
+    }
+}
+
+/// Text in the middle of an area.
+fn centred(scene: &mut Scene, text: &TextLayout, area: Rect, color: fq_gfx::Color) {
+    let spare = (area.w - text.width()).max(0.0);
+    let area = Rect::new(area.x + spare / 2.0, area.y, text.width(), area.h);
+    draw_text(scene, text, area, color);
+}
+
+/// The whole tab: the strips, and Main at the right.
+#[derive(Default)]
+struct Area {
+    value: String,
+    shaped: Option<(String, TextLayout, TextLayout)>,
+}
+
+impl Widget for Area {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        let [strips, fader, peak, meter] = ctx.children()[..] else {
+            return max;
+        };
+        let main = max.w - MARGIN - MAIN;
+        let width = (main - BEFORE_MAIN - MARGIN).max(0.0);
+        ctx.layout_child(strips, Size::new(width, max.h));
+        ctx.place_child(strips, MARGIN, 0.0);
+        let height = (max.h - TOP - BOTTOM).max(0.0);
+        let left = main + (MAIN - PAIR) / 2.0;
+        ctx.layout_child(fader, Size::new(fader::WIDTH, height));
+        ctx.place_child(fader, left, TOP);
+        ctx.layout_child(meter, Size::new(meter::WIDTH, height));
+        ctx.place_child(meter, left + fader::WIDTH + APART, TOP);
+        ctx.layout_child(peak, Size::new(MAIN, VALUE));
+        ctx.place_child(peak, main, max.h - VALUE);
+        if self
+            .shaped
+            .as_ref()
+            .is_none_or(|(value, ..)| *value != self.value)
+        {
+            let name = ctx.text.layout("Main", look::STRONG_TEXT, None);
+            let value = ctx.text.layout(&self.value, look::SMALL_TEXT, None);
+            self.shaped = Some((self.value.clone(), name, value));
+        }
+        max
+    }
+
+    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
+        Handled::No
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let main = area.x + area.w - MARGIN - MAIN;
+        let line = Rect::new(main - BEFORE_MAIN / 2.0, area.y, LINE, area.h);
+        scene.fill(line, 0.0, theme.field_edge());
+        if let Some((_, name, value)) = &self.shaped {
+            centred(
+                scene,
+                name,
+                Rect::new(main, area.y, MAIN, NAME),
+                theme.text(),
+            );
+            let below = Rect::new(main, area.y + area.h - BOTTOM, MAIN, VALUE);
+            centred(scene, value, below, theme.text());
+        }
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+    }
+}
+
+/// The strips, which scroll sideways. Behind their controls it draws the chosen one, the
+/// lines between them and their values.
+///
+/// A press on an empty part of a strip sends [`Action::Selected`] with its place.
+#[derive(Default)]
+struct Strips {
+    count: usize,
+    chosen: usize,
+    colors: Vec<u8>,
+    values: Vec<String>,
+    shaped: Vec<(String, TextLayout)>,
+    /// How far the first strip is to the left of the view.
+    scroll: f32,
+    /// A strip to bring into view at the next layout.
+    reveal: Option<usize>,
+}
+
+impl Strips {
+    /// The most that it can scroll in this width.
+    fn most(&self, width: f32) -> f32 {
+        (self.count as f32 * PITCH - BETWEEN - width).max(0.0)
+    }
+
+    /// Scrolls just far enough to show what is between these, from the left of the view.
+    fn show(&mut self, left: f32, right: f32, width: f32) {
+        let by = left.min(0.0) + (right - width).max(0.0).min(left.max(0.0));
+        self.scroll = (self.scroll + by).clamp(0.0, self.most(width));
+    }
+}
+
+impl Widget for Strips {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        ctx.clip_children();
+        if let Some(place) = self.reveal.take() {
+            let left = place as f32 * PITCH - self.scroll;
+            self.show(left, left + STRIP, max.w);
+        }
+        self.scroll = self.scroll.clamp(0.0, self.most(max.w));
+        let height = (max.h - TOP - BOTTOM).max(0.0);
+        let children = ctx.children();
+        for (place, strip) in children.chunks(EACH).enumerate().take(self.count) {
+            let x = place as f32 * PITCH - self.scroll;
+            if x + STRIP <= 0.0 || x >= max.w {
+                continue;
+            }
+            let [name, pan, mute, solo, fader, meter] = *strip else {
+                continue;
+            };
+            let mut put = |id, left, top, w, h| {
+                ctx.layout_child(id, Size::new(w, h));
+                ctx.place_child(id, x + left, top);
+            };
+            put(name, 0.0, 0.0, STRIP, NAME);
+            put(pan, 8.0, NAME, STRIP - 16.0, PAN);
+            let buttons = (STRIP - 2.0 * BUTTON - BETWEEN) / 2.0;
+            let top = NAME + PAN + (BUTTONS - look::CONTROL_HEIGHT) / 2.0;
+            put(mute, buttons, top, BUTTON, look::CONTROL_HEIGHT);
+            let second = buttons + BUTTON + BETWEEN;
+            put(solo, second, top, BUTTON, look::CONTROL_HEIGHT);
+            let left = (STRIP - PAIR) / 2.0;
+            put(fader, left, TOP, fader::WIDTH, height);
+            put(
+                meter,
+                left + fader::WIDTH + APART,
+                TOP,
+                meter::WIDTH,
+                height,
+            );
+        }
+        self.shaped.truncate(self.values.len());
+        for (place, value) in self.values.iter().enumerate() {
+            if self.shaped.get(place).is_none_or(|(old, _)| old != value) {
+                let layout = ctx.text.layout(value, look::SMALL_TEXT, None);
+                let shaped = (value.clone(), layout);
+                if place < self.shaped.len() {
+                    self.shaped[place] = shaped;
+                } else {
+                    self.shaped.push(shaped);
+                }
+            }
+        }
+        max
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        let width = ctx.size().w;
+        match *event {
+            Event::Scroll { delta, .. } => {
+                // A wheel that only goes up and down moves them too.
+                let by = if delta[0] != 0.0 { delta[0] } else { delta[1] };
+                let scroll = (self.scroll + by).clamp(0.0, self.most(width));
+                if scroll == self.scroll {
+                    return Handled::No;
+                }
+                self.scroll = scroll;
+                ctx.redraw();
+            }
+            Event::PointerDown { point, .. } => {
+                let along = point[0] + self.scroll;
+                let place = (along / PITCH).floor() as usize;
+                if place >= self.count || along - place as f32 * PITCH >= STRIP {
+                    return Handled::No;
+                }
+                ctx.emit(Action::Selected(place));
+            }
+            Event::ShowArea { area } => {
+                self.show(area.x, area.x + area.w, width);
+            }
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let left = |place: usize| area.x + place as f32 * PITCH - self.scroll;
+        let seen = |x: f32| x + PITCH > area.x && x < area.x + area.w;
+        // Only what is inside the view, so that nothing draws over Main.
+        let inside = |x: f32, w: f32| {
+            let from = x.max(area.x);
+            Rect::new(from, area.y, (x + w).min(area.x + area.w) - from, area.h)
+        };
+        if self.chosen < self.count && seen(left(self.chosen)) {
+            let row = inside(left(self.chosen), STRIP);
+            if row.w > 0.0 {
+                scene.fill(row, 0.0, theme.chosen_row());
+            }
+        }
+        for place in 1..self.count {
+            let x = left(place) - (BETWEEN + LINE) / 2.0;
+            if x >= area.x && x + LINE <= area.x + area.w {
+                let line = Rect::new(x, area.y, LINE, area.h);
+                scene.fill(line, 0.0, theme.field_edge());
+            }
+        }
+        for (place, (_, value)) in self.shaped.iter().enumerate() {
+            let x = left(place);
+            // A value that is partly out of sight would be cut in two.
+            if x >= area.x && x + STRIP <= area.x + area.w {
+                let below = Rect::new(x, area.y + area.h - BOTTOM, STRIP, VALUE);
+                centred(scene, value, below, theme.text());
+            }
+        }
+        for (place, color) in self.colors.iter().enumerate() {
+            let x = left(place);
+            if x >= area.x && x + EDGE <= area.x + area.w {
+                let edge = Rect::new(x, area.y + 4.0, EDGE, NAME - 8.0);
+                scene.fill(edge, 0.0, theme.track(*color));
+            }
+        }
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+    }
+}
+
+/// A track's name at the top of its strip.
+///
+/// A press sends [`Action::Selected`], and Left and Right send [`Action::ValueChanged`] with
+/// how far along to choose.
+#[derive(Default)]
+struct Name {
+    name: String,
+    faint: bool,
+    shaped: Option<(TextLayout, f32)>,
+}
+
+impl Name {
+    fn show(&mut self, info: &TrackInfo, faint: bool) {
+        if self.name != info.name {
+            self.name.clone_from(&info.name);
+            self.shaped = None;
+        }
+        self.faint = faint;
+    }
+}
+
+impl Widget for Name {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        ctx.accept_focus();
+        let width = max.w - 2.0 * look::BUTTON_PADDING;
+        if self.shaped.as_ref().is_none_or(|(_, old)| *old != width) {
+            let (_, layout) = shorten(&self.name, look::STRONG_TEXT, width, ctx.text);
+            self.shaped = Some((layout, width));
+        }
+        max
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match *event {
+            Event::PointerDown { .. } => {
+                ctx.request_focus();
+                ctx.emit(Action::Selected(0));
+            }
+            Event::KeyDown { key, modifiers, .. } if !modifiers.command => {
+                let by = match key {
+                    Key::Left => -1.0,
+                    Key::Right => 1.0,
+                    _ => return Handled::No,
+                };
+                ctx.emit(Action::ValueChanged(by));
+            }
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        if let Some((name, _)) = &self.shaped {
+            let color = if self.faint {
+                theme.faint_text()
+            } else {
+                theme.text()
+            };
+            centred(scene, name, area, color);
+        }
+        if ctx.shows_ring() {
+            let inside = Rect::new(area.x + 4.0, area.y + 2.0, area.w - 8.0, area.h - 4.0);
+            look::ring(scene, theme, inside, look::NOTE_RADIUS);
+        }
+    }
+
+    fn pointer_shape(&self, _: Pointing) -> PointerShape {
+        PointerShape::Hand
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::Button);
+        node.set_label(self.name.as_str());
+    }
+}
+
+/// Left to right. A double click sends [`Action::Submitted`], to go back to the middle.
+struct Pan(Slider);
+
+impl Pan {
+    fn new() -> Self {
+        let slider = Slider::new("Pan", "", -100.0..=100.0, PAN_STEP, 0.0);
+        Self(slider.bare().centered())
+    }
+}
+
+impl Widget for Pan {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        self.0.layout(ctx, max)
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        if let Event::PointerDown { clicks: 2, .. } = event {
+            ctx.request_focus();
+            ctx.emit(Action::Submitted);
+            return Handled::Yes;
+        }
+        self.0.event(ctx, event)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        self.0.paint(ctx, scene);
+    }
+
+    fn pointer_shape(&self, at: Pointing) -> PointerShape {
+        self.0.pointer_shape(at)
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        self.0.access(node);
+    }
+}
+
+/// The highest level of the song, in words. It is red when the song is too loud, and a
+/// press sends [`Action::Pressed`], to forget it.
+#[derive(Default)]
+struct Peak {
+    text: String,
+    loud: bool,
+    shaped: Option<(String, TextLayout)>,
+}
+
+impl Peak {
+    fn show(&mut self, peak: f32) {
+        (self.text, self.loud) = (peak_text(peak), peak > 1.0);
+    }
+}
+
+impl Widget for Peak {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        if !self.text.is_empty() {
+            ctx.accept_focus();
+        }
+        if self
+            .shaped
+            .as_ref()
+            .is_none_or(|(old, _)| *old != self.text)
+        {
+            let layout = ctx.text.layout(&self.text, look::SMALL_TEXT, None);
+            self.shaped = Some((self.text.clone(), layout));
+        }
+        max
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match *event {
+            Event::PointerDown { .. } if !self.text.is_empty() => ctx.emit(Action::Pressed),
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } if !modifiers.command && !self.text.is_empty() => ctx.emit(Action::Pressed),
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        if let Some((_, text)) = &self.shaped {
+            let color = if self.loud {
+                theme.recording()
+            } else {
+                theme.faint_text()
+            };
+            centred(scene, text, area, color);
+        }
+        if ctx.shows_ring() {
+            look::ring(scene, theme, area, look::NOTE_RADIUS);
+        }
+    }
+
+    fn pointer_shape(&self, _: Pointing) -> PointerShape {
+        if self.text.is_empty() {
+            PointerShape::Usual
+        } else {
+            PointerShape::Hand
+        }
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::Button);
+        node.set_label(self.text.as_str());
+    }
+}
+
+#[cfg(test)]
+impl Mixer {
+    /// Whether a strip's name is faint.
+    pub fn is_faint(&self, tree: &Tree, place: usize) -> bool {
+        let name = tree.get::<Name>(self.strips[place].name);
+        name.expect("this widget is a name").faint
+    }
+
+    /// What each track's meter shows, and the peak of the song.
+    pub fn heard(&self, tree: &Tree) -> (Vec<[f32; 2]>, f32) {
+        let meters = self.strips.iter().take(self.ids.len());
+        let shown = meters.map(|strip| tree.get::<Meter>(strip.meter).unwrap().levels.shown().0);
+        (shown.collect(), self.peak)
+    }
+
+    pub fn peak_text(&self, tree: &Tree) -> String {
+        tree.get::<Peak>(self.main.peak).unwrap().text.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_volume_and_a_peak_are_read_as_people_read_them() {
+        assert_eq!(value_text(0.0), "0.0");
+        assert_eq!(value_text(-4.5), "−4.5");
+        assert_eq!(value_text(-60.0), "Off");
+        assert_eq!(peak_text(0.0), "");
+        assert_eq!(peak_text(0.5), "Peak −6.0");
+        assert_eq!(peak_text(1.3), "Peak +2.3");
+    }
+}

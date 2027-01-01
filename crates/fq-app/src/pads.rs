@@ -1,0 +1,495 @@
+//! The sixteen pads of a drum rack, and what stands around them on the Sound tab.
+//!
+//! These widgets only say what someone asked for. The studio does it.
+
+use fq_gfx::{Rect, Scene, TextLayout};
+use fq_ui::{
+    accesskit,
+    button::Button,
+    look,
+    menu::{MenuButton, MenuItem},
+    tree::{
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
+        Pointing, Size, Tree, Widget, WidgetId,
+    },
+};
+
+use crate::{
+    label::Label,
+    rack::BANK,
+    song_area::draw_text,
+    tool::{Face, Tool},
+    track_list::shorten,
+};
+
+/// Pads in a line, and lines of them.
+pub const ACROSS: usize = 4;
+const SIDE: f32 = 6.0;
+const GAP: f32 = 4.0;
+/// The line above the pads, and the one below.
+const TOP: f32 = 28.0;
+const BOTTOM: f32 = 22.0;
+/// How far a press moves before it drags the pad.
+const DRAG: f32 = 6.0;
+/// The arrow buttons below the pads.
+const ARROW: f32 = 24.0;
+const ALL: &str = "All drums";
+
+/// What the menu of an empty pad has after the drums.
+const SOUND_FILE: &str = "Sound file…";
+
+/// The keys that play the pads, from the bottom left, to the right and up.
+pub const LETTERS: [&str; BANK as usize] = [
+    "Z", "X", "C", "V", "A", "S", "D", "F", "Q", "W", "E", "R", "1", "2", "3", "4",
+];
+
+/// What the menu of a pad with a sound has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Rename,
+    /// Choose a sound file for it.
+    Replace,
+    Color,
+    Mute,
+    Solo,
+    Remove,
+}
+
+impl Choice {
+    pub const ALL: [Self; 6] = [
+        Self::Rename,
+        Self::Replace,
+        Self::Color,
+        Self::Mute,
+        Self::Solo,
+        Self::Remove,
+    ];
+}
+
+/// What someone asked of a pad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Asked {
+    /// It was pressed, so it plays and its controls show.
+    Press,
+    /// Plays it.
+    Play,
+    /// It is being dragged, to this point measured from its own top left corner.
+    Drag([f32; 2]),
+    /// It was let go there, or put back if it is `None`.
+    Drop(Option<[f32; 2]>),
+    /// The keyboard goes to the pad this far to the right and up.
+    Step(isize, isize),
+}
+
+/// What a pad shows. An empty one has no name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PadFace {
+    pub name: Option<String>,
+    pub color: u8,
+    pub muted: bool,
+    pub solo: bool,
+    pub chosen: bool,
+    pub cut: bool,
+}
+
+/// One of the sixteen.
+pub struct DrumPad {
+    /// Its place from the bottom left.
+    place: usize,
+    face: PadFace,
+    lit: bool,
+    menu: MenuButton,
+    /// Where a press began, and whether it has become a drag.
+    pressed: Option<([f32; 2], bool)>,
+    asked: Option<Asked>,
+    shaped: Option<(Option<TextLayout>, f32)>,
+    letter: Option<TextLayout>,
+}
+
+fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
+    if face.name.is_none() {
+        let items = drums.iter().chain([&SOUND_FILE]);
+        return items.map(|name| MenuItem::new(*name)).collect();
+    }
+    Choice::ALL
+        .iter()
+        .map(|choice| {
+            MenuItem::new(match choice {
+                Choice::Rename => "Rename",
+                Choice::Replace => "Replace",
+                Choice::Color => "Change colour",
+                Choice::Mute if face.muted => "Unmute",
+                Choice::Mute => "Mute",
+                Choice::Solo if face.solo => "Stop soloing",
+                Choice::Solo => "Solo",
+                Choice::Remove => "Remove",
+            })
+        })
+        .collect()
+}
+
+fn drum_names() -> [&'static str; fq_devices::drum_kit::PLACES.len()] {
+    fq_devices::drum_kit::PLACES.map(|place| place.name)
+}
+
+impl DrumPad {
+    fn new(place: usize) -> Self {
+        let face = PadFace::default();
+        let menu = MenuButton::new("Choose a sound", menu_items(&face, &drum_names()));
+        Self {
+            place,
+            face,
+            lit: false,
+            menu,
+            pressed: None,
+            asked: None,
+            shaped: None,
+            letter: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn face(&self) -> &PadFace {
+        &self.face
+    }
+
+    /// How many items its menu has.
+    #[cfg(test)]
+    pub fn items(&self) -> usize {
+        self.menu.items().len()
+    }
+
+    #[cfg(test)]
+    pub fn is_lit(&self) -> bool {
+        self.lit
+    }
+
+    /// Returns whether anything changed.
+    pub fn show(&mut self, face: PadFace) -> bool {
+        if face == self.face {
+            return false;
+        }
+        let items = menu_items(&face, &drum_names());
+        if items != self.menu.items() {
+            self.menu.set_items(items);
+        }
+        if face.name != self.face.name {
+            self.shaped = None;
+        }
+        self.face = face;
+        true
+    }
+
+    /// Returns whether that changed.
+    pub fn light(&mut self, lit: bool) -> bool {
+        std::mem::replace(&mut self.lit, lit) != lit
+    }
+
+    pub fn take_asked(&mut self) -> Option<Asked> {
+        self.asked.take()
+    }
+
+    fn ask(&mut self, asked: Asked, ctx: &mut EventCtx) {
+        self.asked = Some(asked);
+        ctx.emit(Action::Pressed);
+    }
+
+    /// Opens the menu from the keyboard or another button of the mouse.
+    fn open_menu(&mut self, ctx: &mut EventCtx) {
+        ctx.request_focus();
+        let enter = Event::KeyDown {
+            key: Key::Enter,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        };
+        let _ = self.menu.event(ctx, &enter);
+    }
+}
+
+impl Widget for DrumPad {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        // This opens the menu's box, and shapes its items.
+        self.menu.layout(ctx, max);
+        ctx.accept_focus();
+        if self.letter.is_none() {
+            self.letter = Some(ctx.text.layout(LETTERS[self.place], look::TINY_TEXT, None));
+        }
+        if self
+            .shaped
+            .as_ref()
+            .is_none_or(|(_, width)| *width != max.w)
+        {
+            let name = self.face.name.as_deref();
+            let name = name.map(|name| shorten(name, look::TINY_TEXT, max.w - 8.0, ctx.text).1);
+            self.shaped = Some((name, max.w));
+        }
+        max
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        // While the menu is open, it has everything.
+        if self.menu.is_open() {
+            return self.menu.event(ctx, event);
+        }
+        let filled = self.face.name.is_some();
+        match *event {
+            Event::PointerDown { point, .. } => {
+                ctx.request_focus();
+                self.pressed = Some((point, false));
+                Handled::Yes
+            }
+            Event::PointerMove { point } => {
+                let Some((start, dragging)) = self.pressed else {
+                    return Handled::No;
+                };
+                let far = (point[0] - start[0]).hypot(point[1] - start[1]) > DRAG;
+                if filled && (dragging || far) {
+                    self.pressed = Some((start, true));
+                    self.ask(Asked::Drag(point), ctx);
+                }
+                Handled::Yes
+            }
+            Event::PointerUp { point } => {
+                match self.pressed.take() {
+                    Some((_, true)) => self.ask(Asked::Drop(Some(point)), ctx),
+                    Some(_) if ctx.contains(point) => {
+                        if filled {
+                            self.ask(Asked::Press, ctx);
+                        } else {
+                            self.open_menu(ctx);
+                        }
+                    }
+                    _ => {}
+                }
+                Handled::Yes
+            }
+            Event::PointerCancel => {
+                if let Some((_, true)) = self.pressed.take() {
+                    self.ask(Asked::Drop(None), ctx);
+                }
+                Handled::Yes
+            }
+            Event::SecondaryDown { .. } => {
+                if filled {
+                    self.open_menu(ctx);
+                }
+                Handled::Yes
+            }
+            Event::KeyDown {
+                key,
+                modifiers,
+                repeat,
+            } if !modifiers.command => {
+                let step = match key {
+                    Key::Left => Some((-1, 0)),
+                    Key::Right => Some((1, 0)),
+                    Key::Up => Some((0, 1)),
+                    Key::Down => Some((0, -1)),
+                    _ => None,
+                };
+                if let Some((right, up)) = step {
+                    self.ask(Asked::Step(right, up), ctx);
+                    return Handled::Yes;
+                }
+                match key {
+                    Key::Space if filled && !repeat => self.ask(Asked::Play, ctx),
+                    Key::Enter if filled && !repeat => self.ask(Asked::Press, ctx),
+                    Key::Space | Key::Enter if !filled && !repeat => self.open_menu(ctx),
+                    Key::Space | Key::Enter => {}
+                    _ => return Handled::No,
+                }
+                Handled::Yes
+            }
+            _ => Handled::No,
+        }
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let face = &self.face;
+        let (back, words) = match &face.name {
+            _ if self.lit => (theme.accent(), theme.on_accent()),
+            None => (theme.control(), theme.faint_text()),
+            Some(_) if face.chosen => (theme.track(face.color), theme.panel()),
+            Some(_) => (theme.clip(face.color), theme.text()),
+        };
+        // Muted pads are faint.
+        let back = if face.muted {
+            back.mix(theme.panel(), 0.6)
+        } else {
+            back
+        };
+        let back = if ctx.hovered() {
+            back.mix(theme.text(), 0.08)
+        } else {
+            back
+        };
+        scene.fill(area, look::RADIUS, back);
+        if let Some(letter) = &self.letter {
+            let at = Rect::new(area.x + 4.0, area.y + 3.0, area.w, letter.height());
+            draw_text(scene, letter, at, words);
+        }
+        // Marks: soloed, and cut off by another pad.
+        let mut x = area.x + area.w - 8.0;
+        for (mark, color) in [(face.solo, theme.accent()), (face.cut, words)] {
+            if mark {
+                scene.fill(Rect::new(x, area.y + 4.0, 4.0, 4.0), 2.0, color);
+                x -= 6.0;
+            }
+        }
+        if let Some((Some(name), _)) = &self.shaped {
+            let line = Rect::new(
+                area.x + 4.0,
+                area.y + area.h - name.height() - 4.0,
+                area.w - 8.0,
+                name.height(),
+            );
+            draw_text(scene, name, line, words);
+        }
+        if ctx.shows_ring() {
+            look::ring(scene, theme, area, look::RADIUS);
+        }
+    }
+
+    fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        self.menu.paint_popup(ctx, scene);
+    }
+
+    fn pointer_shape(&self, at: Pointing) -> PointerShape {
+        if self.menu.is_open() {
+            self.menu.pointer_shape(at)
+        } else if self.pressed.is_some_and(|(_, dragging)| dragging) {
+            PointerShape::Grabbing
+        } else {
+            PointerShape::Hand
+        }
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        let name = self.face.name.clone();
+        Button::new(name.unwrap_or_else(|| "Empty pad".into())).access(node);
+    }
+}
+
+/// The widgets around the pads.
+#[derive(Clone, Copy)]
+pub struct PadBoard {
+    pub all: WidgetId,
+    pub add: WidgetId,
+    /// From the bottom left, to the right and up.
+    pub pads: [WidgetId; BANK as usize],
+    pub before: WidgetId,
+    pub after: WidgetId,
+    pub range: WidgetId,
+    /// Holds all of these.
+    pub holder: WidgetId,
+}
+
+/// The widget that holds them.
+struct Board(PadBoard);
+
+impl PadBoard {
+    /// Adds the board below `parent`, and returns it with the widget that holds it.
+    pub fn new(tree: &mut Tree, parent: WidgetId, add: Vec<MenuItem>) -> (WidgetId, Self) {
+        // The ids come after the board's own, so it is filled in afterwards.
+        let holder = tree.add(parent, Board(Self::empty(parent)));
+        let all = tree.add(holder, Tool::new(Face::Word, ALL));
+        let add = tree.add(holder, MenuButton::new("+ Effect", add));
+        // The top line of pads comes first in the order for Tab.
+        let mut pads = [holder; BANK as usize];
+        let order = (0..ACROSS)
+            .rev()
+            .flat_map(|line| (0..ACROSS).map(move |i| line * ACROSS + i));
+        for place in order {
+            pads[place] = tree.add(holder, DrumPad::new(place));
+        }
+        let before = tree.add(holder, Tool::new(Face::Before, "The sixteen notes below"));
+        let range = tree.add(holder, Label::new(""));
+        let after = tree.add(holder, Tool::new(Face::After, "The sixteen notes above"));
+        let board = Self {
+            all,
+            add,
+            pads,
+            before,
+            after,
+            range,
+            holder,
+        };
+        tree.get_mut::<Board>(holder)
+            .expect("this widget is the board")
+            .0 = board;
+        (holder, board)
+    }
+
+    fn empty(id: WidgetId) -> Self {
+        Self {
+            all: id,
+            add: id,
+            pads: [id; BANK as usize],
+            before: id,
+            after: id,
+            range: id,
+            holder: id,
+        }
+    }
+
+    /// The line above the pads.
+    pub fn top(&self, tree: &Tree) -> Rect {
+        let area = tree.rect(self.holder);
+        Rect { h: TOP, ..area }
+    }
+
+    /// The notes of the sixteen that show, as words, and whether there are more on each side.
+    pub fn show_range(&self, tree: &mut Tree, bank: u8) -> bool {
+        let name = |note| crate::piano_roll::name(note);
+        let last = bank.saturating_add(BANK - 1).min(127);
+        let text = format!("{} to {}", name(bank), name(last));
+        let label = tree.get_mut::<Label>(self.range);
+        label.expect("this widget is a label").set(&text)
+    }
+}
+
+impl Widget for Board {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        let PadBoard {
+            all,
+            add,
+            pads,
+            before,
+            after,
+            range,
+            holder: _,
+        } = self.0;
+        let line = Size::new(max.w, look::CONTROL_HEIGHT);
+        let size = ctx.layout_child(all, line);
+        ctx.place_child(all, SIDE, (TOP - size.h) / 2.0);
+        let room = Size::new(max.w - 2.0 * SIDE - size.w, look::CONTROL_HEIGHT);
+        let add_size = ctx.layout_child(add, room);
+        ctx.place_child(add, max.w - SIDE - add_size.w, (TOP - add_size.h) / 2.0);
+        let wide = (max.w - 2.0 * SIDE - GAP * (ACROSS - 1) as f32) / ACROSS as f32;
+        let high = (max.h - TOP - BOTTOM - GAP * (ACROSS - 1) as f32) / ACROSS as f32;
+        for (place, id) in pads.into_iter().enumerate() {
+            let (column, up) = (place % ACROSS, place / ACROSS);
+            let x = SIDE + column as f32 * (wide + GAP);
+            let y = TOP + (ACROSS - 1 - up) as f32 * (high + GAP);
+            ctx.layout_child(id, Size::new(wide.max(0.0), high.max(0.0)));
+            ctx.place_child(id, x, y);
+        }
+        let y = max.h - BOTTOM;
+        let arrow = Size::new(ARROW, BOTTOM);
+        for (id, x) in [(before, SIDE), (after, max.w - SIDE - ARROW)] {
+            ctx.layout_child(id, arrow);
+            ctx.place_child(id, x, y);
+        }
+        // Kept clear of the arrows, which it would otherwise cover.
+        let room = max.w - 2.0 * (SIDE + ARROW);
+        let size = ctx.layout_child(range, Size::new(room.max(0.0), BOTTOM));
+        ctx.place_child(range, (max.w - size.w) / 2.0, y + (BOTTOM - size.h) / 2.0);
+        max
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+    }
+}

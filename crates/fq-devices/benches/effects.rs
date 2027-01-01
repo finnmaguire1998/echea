@@ -1,0 +1,158 @@
+//! Measures how long Filter, Utility, Tone, Equaliser and Reverb take for a block of 256 samples at 48 kHz.
+//!
+//! ```bash
+//! cargo bench -p fq-devices --bench effects
+//! ```
+//!
+//! The median must be under 53 µs, even when every control always moves. That is 1% of the
+//! 5,333 µs available for such a block.
+
+use std::hint::black_box;
+use std::time::Instant;
+
+use fq_devices::{equaliser, filter, reverb, tone, utility};
+use fq_engine::device::{
+    Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
+    Transport,
+};
+use fq_engine::plan::{Stereo, StereoMut};
+
+const BLOCK: usize = 256;
+const BLOCKS: usize = 20_000;
+
+fn main() {
+    let filter_values = [
+        (filter::TYPE, [0.0, 1.0]),
+        (filter::CUTOFF, [20.0, 20_000.0]),
+        (filter::RESONANCE, [0.0, 24.0]),
+    ];
+    let utility_values = [
+        (utility::LEVEL, [-60.0, 24.0]),
+        (utility::WIDTH, [0.0, 200.0]),
+        (utility::BASS_IN_MIDDLE, [0.0, 1.0]),
+    ];
+    let tone_values = [
+        (tone::LOW, [-15.0, 15.0]),
+        (tone::MID, [-12.0, 12.0]),
+        (tone::MID_AT, [120.0, 7_500.0]),
+        (tone::HIGH, [-15.0, 15.0]),
+        (tone::RUMBLE, [0.0, 1.0]),
+        (tone::LEVEL, [-24.0, 24.0]),
+    ];
+    // All eight points. Each stays there, because one that is away costs nothing.
+    let equaliser_values: [_; 4 * equaliser::POINTS] = std::array::from_fn(|i| {
+        let place = i / 4;
+        match i % 4 {
+            // A bell and a notch, or it would fade out and need no width.
+            0 => (equaliser::shape(place), [0.0, 5.0]),
+            1 => (equaliser::frequency(place), [20.0, 20_000.0]),
+            2 => (equaliser::gain(place), [-18.0, 18.0]),
+            _ => (equaliser::width(place), [0.2, 4.0]),
+        }
+    });
+    let reverb_values = [
+        (reverb::SIZE, [0.0, 100.0]),
+        (reverb::LENGTH, [0.2, 12.0]),
+        (reverb::TONE, [500.0, 18_000.0]),
+        (reverb::WAIT, [0.0, 200.0]),
+        (reverb::WAIT_AS, [0.0, 4.0]),
+        (reverb::WIDTH, [0.0, 100.0]),
+        (reverb::BASS_IN_MIDDLE, [0.0, 1.0]),
+        (reverb::AMOUNT, [10.0, 100.0]),
+    ];
+    let mut eight = Vec::new();
+    for place in 0..equaliser::POINTS {
+        eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
+    }
+    for (name, moving) in [("steady", false), ("every control always moving", true)] {
+        let mut device = filter::Filter::new();
+        measure(
+            &format!("Filter, {name}"),
+            &mut device,
+            filter_values,
+            moving,
+        );
+        // Not its defaults, which leave the sums out.
+        let mut device = utility::Utility::with_values(&[(utility::WIDTH, 150.0)]);
+        measure(
+            &format!("Utility, {name}"),
+            &mut device,
+            utility_values,
+            moving,
+        );
+        let mut device = tone::Tone::with_values(&[(tone::LOW, 6.0)]);
+        measure(&format!("Tone, {name}"), &mut device, tone_values, moving);
+        // Listening costs a little more.
+        eight.push((equaliser::LISTEN, f32::from(moving)));
+        let mut device = equaliser::Equaliser::with_values(&eight);
+        measure(
+            &format!("Equaliser, {name}"),
+            &mut device,
+            equaliser_values,
+            moving,
+        );
+        let mut device = reverb::Reverb::new();
+        measure(
+            &format!("Reverb, {name}"),
+            &mut device,
+            reverb_values,
+            moving,
+        );
+    }
+}
+
+/// With `moving`, each control goes to its two values in turn.
+fn measure<const N: usize>(
+    name: &str,
+    device: &mut dyn Device,
+    values: [(ParameterId, [f32; 2]); N],
+    moving: bool,
+) {
+    device.prepare(&ProcessConfig {
+        sample_rate: 48_000.0,
+        max_frames: BLOCK,
+    });
+    let input: [f32; BLOCK] = std::array::from_fn(|i| (i as f32 * 0.1).sin() * 0.5);
+    let other = input.map(|sample| sample * -0.3);
+    let mut sent = EventBuffer::new(1);
+    let mut times: Vec<f64> = (0..BLOCKS)
+        .map(|block| {
+            let events = values.map(|(id, values)| TimedEvent {
+                frame: 0,
+                event: DeviceEvent::SetParameter {
+                    id,
+                    value: values[block % 2],
+                },
+            });
+            let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
+            let start = Instant::now();
+            device.process(ProcessContext {
+                inputs: &[Stereo {
+                    left: black_box(&input),
+                    right: black_box(&other),
+                }],
+                output: StereoMut {
+                    left: &mut left,
+                    right: &mut right,
+                },
+                events: if moving { &events } else { &[] },
+                sent: &mut sent,
+                transport: Transport {
+                    playing: true,
+                    bpm: 120.0,
+                    position: 0.0,
+                },
+            });
+            let time = start.elapsed().as_secs_f64() * 1e6;
+            black_box((left, right));
+            time
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!(
+        "{name}: best {:.2} µs, median {:.2} µs, worst {:.2} µs",
+        times[0],
+        times[BLOCKS / 2],
+        times[BLOCKS - 1]
+    );
+}
