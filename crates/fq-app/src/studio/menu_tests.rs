@@ -19,7 +19,7 @@ const SELECT_ALL: ActionId = ActionId::Note(NoteAction::ChooseAll);
 
 /// One that works.
 #[derive(Clone, Default)]
-struct Board(Rc<RefCell<Option<String>>>);
+pub struct Board(Rc<RefCell<Option<String>>>);
 
 impl Clipboard for Board {
     fn read(&mut self) -> Result<Option<String>, String> {
@@ -47,7 +47,7 @@ impl Test {
     }
 
     /// Whether the menu bar lets people choose this now.
-    fn can(&mut self, action: ActionId) -> bool {
+    pub fn can(&mut self, action: ActionId) -> bool {
         let id = choices().position(|other| other == action).unwrap();
         let menus = self.menus();
         let mut items = menus.iter().flat_map(|menu| &menu.items);
@@ -197,6 +197,7 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::WindowZoomIn,
         ActionId::WindowZoomOut,
         ActionId::Find,
+        ActionId::SendFeedback,
     ];
     let last: Vec<_> = last.into_iter().chain(zoom).collect();
     let with = |middle: &[ActionId]| [&always, middle, &last].concat();

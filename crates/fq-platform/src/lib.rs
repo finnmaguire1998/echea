@@ -1,6 +1,8 @@
 //! Operating system integration: audio output, MIDI input, real-time threads,
-//! the clipboard, dialogs, downloads, dates, text input, the title bar and the setting for less movement.
+//! the clipboard, dialogs, downloads, dates,
+//! which Mac this is, text input, the title bar and the setting for less movement.
 
+pub mod about_mac;
 pub mod audio;
 pub mod clipboard;
 pub mod clock;

@@ -86,6 +86,7 @@ pub enum ActionId {
     Export,
     StartEmpty,
     Find,
+    SendFeedback,
     ShowNotes,
     ShowSound,
     ShowMixer,
@@ -206,6 +207,7 @@ pub fn all() -> Vec<ActionId> {
         Export,
         StartEmpty,
         Find,
+        SendFeedback,
         ShowNotes,
         ShowSound,
         ShowMixer,
@@ -315,6 +317,7 @@ impl ActionId {
             Self::Export => "song.export",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
+            Self::SendFeedback => "help.feedback",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -467,6 +470,7 @@ impl ActionId {
             | Self::MoreSound
             | Self::Theme(_)
             | Self::RestoreShortcuts => "View",
+            Self::SendFeedback => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -534,6 +538,7 @@ impl ActionId {
             Self::Export => "wav bounce render mixdown",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
@@ -1139,6 +1144,7 @@ mod tests {
             "song.export",
             "song.start_empty",
             "view.find",
+            "help.feedback",
             "view.notes",
             "view.sound",
             "view.mixer",
