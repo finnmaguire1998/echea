@@ -102,6 +102,8 @@ const SIDE: f32 = 16.0;
 const TABS: f32 = 24.0;
 const SENTENCE: f32 = 20.0;
 const TYPES: f32 = 28.0;
+/// The height of a row of choices that have their names below them.
+pub const NAMED: f32 = 44.0;
 const GAP: f32 = 8.0;
 /// The lowest picture that is still worth having above everything else.
 const LEAST_PICTURE: f32 = 76.0;
@@ -118,8 +120,10 @@ pub struct Parts {
     pub picture: WidgetId,
     /// For the keyboard, one for each point of the picture.
     pub keys: Vec<WidgetId>,
-    /// Holds the types, and stands for their control.
-    pub row: WidgetId,
+    /// Holds the types, and stands for their control. `None` if there is nothing to choose.
+    pub row: Option<WidgetId>,
+    /// The room for that row. Without one, the picture has it.
+    row_height: f32,
     pub types: Vec<WidgetId>,
     pub dials: Vec<WidgetId>,
 }
@@ -145,12 +149,10 @@ impl Parts {
         let sentence = tree.add(card, Sentence::new(names.clone()));
         let picture = shown.add_picture(tree, card, description.picture);
         let keys = shown.keys_of(picture);
-        let row = tree.add(card, TypeRow);
+        let curves = description.types.iter().map(|kind| kind.curve);
+        let choices: Vec<_> = names.iter().map(String::as_str).zip(curves).collect();
+        let (row, types) = type_row(tree, card, &choices, false);
         shown.controls.push(Control::new(row, kind));
-        let types = names.into_iter().zip(description.types);
-        let types: Vec<_> = types
-            .map(|(name, kind)| tree.add(row, TypeButton::new(name, kind.curve)))
-            .collect();
         let sentence_widget = tree.get_mut::<Sentence>(sentence);
         sentence_widget.expect("this widget is the sentence").types = types.clone();
         let dials = description.dials.iter().map(|id| {
@@ -167,10 +169,57 @@ impl Parts {
             sentence,
             picture,
             keys,
-            row,
+            row: Some(row),
+            row_height: TYPES,
             types,
             dials,
         }
+    }
+
+    /// Adds the widgets of one of several pages, which share `tabs`. Only one of them is in the
+    /// card at a time. `choices` have names and curves, and `dials` have names of their own.
+    pub fn page(
+        tree: &mut Tree,
+        card: WidgetId,
+        tabs: WidgetId,
+        picture: Picture,
+        choices: &[(&str, Curve)],
+        dials: &[(&str, &ParameterDescriptor)],
+        shown: &mut Shown,
+    ) -> Self {
+        let sentence = tree.add(card, Sentence::new(vec![String::new()]));
+        let picture = shown.add_picture(tree, card, picture);
+        let keys = shown.keys_of(picture);
+        let (row, types) = if choices.is_empty() {
+            (None, Vec::new())
+        } else {
+            let (row, types) = type_row(tree, card, choices, true);
+            (Some(row), types)
+        };
+        let dials = dials.iter().map(|(name, parameter)| {
+            let (cell, control) = Cell::named(tree, card, parameter, name);
+            shown.controls.push(control);
+            cell.id()
+        });
+        let dials = dials.collect();
+        Self {
+            tabs: Some(tabs),
+            sentence,
+            picture,
+            keys,
+            row,
+            row_height: NAMED,
+            types,
+            dials,
+        }
+    }
+
+    /// Makes a page say this above its picture, and have this choice. Returns whether anything
+    /// changed.
+    pub fn say(&self, tree: &mut Tree, chosen: Option<usize>, says: String) -> bool {
+        let widget = tree.get_mut::<Sentence>(self.sentence);
+        let widget = widget.expect("this widget is the sentence");
+        widget.show(0, vec![says]) | mark_type(tree, &self.types, chosen)
     }
 
     /// Makes the sentence and the icons agree with the sound. Returns whether anything
@@ -191,11 +240,7 @@ impl Parts {
         let widget = tree.get_mut::<Sentence>(self.sentence);
         let widget = widget.expect("this widget is the sentence");
         let mut changed = widget.show(chosen, says.collect());
-        for (place, id) in self.types.iter().enumerate() {
-            let button = tree.get_mut::<TypeButton>(*id);
-            let button = button.expect("this widget is a type");
-            changed |= std::mem::replace(&mut button.chosen, place == chosen) != (place == chosen);
-        }
+        changed |= mark_type(tree, &self.types, Some(chosen));
         changed
     }
 
@@ -218,13 +263,26 @@ impl Parts {
         self.keys.first().copied()
     }
 
+    /// Whether there is so little room that the picture goes at the side. The tabs are in the
+    /// top line of the card then.
+    pub fn is_low(&self, inside: f32) -> bool {
+        self.picture_height(inside) < LEAST_PICTURE
+    }
+
+    /// How high the picture can be with the rest above and below it.
+    fn picture_height(&self, inside: f32) -> f32 {
+        let tabs = if self.tabs.is_some() { TABS + GAP } else { 0.0 };
+        inside - tabs - (SENTENCE + GAP + GAP + self.row_height + GAP + CELL)
+    }
+
     /// Puts everything in place, in a card with this much room below its top line. Returns
     /// the width of the card.
     pub fn lay_out(&self, ctx: &mut LayoutCtx, top: f32, inside: f32) -> f32 {
-        let tabs = if self.tabs.is_some() { TABS + GAP } else { 0.0 };
-        let fixed = tabs + SENTENCE + GAP + TYPES + GAP + CELL;
-        let stacked = inside - fixed - GAP;
-        let is_low = stacked < LEAST_PICTURE;
+        let is_low = self.is_low(inside);
+        let mut stacked = self.picture_height(inside);
+        if self.row.is_none() {
+            stacked += self.row_height + GAP;
+        }
         let (width, left, column) = if is_low {
             let left = SIDE + LOW_PICTURE + SIDE;
             (LOW_WIDTH, left, LOW_WIDTH - left - SIDE)
@@ -235,7 +293,7 @@ impl Parts {
             drop_in(ctx, self.picture, Size::new(LOW_PICTURE, inside), SIDE, top);
         }
         let mut y = top;
-        if let Some(id) = self.tabs {
+        if let Some(id) = self.tabs.filter(|_| !is_low) {
             drop_in(ctx, id, Size::new(column, TABS), left, y);
             y += TABS + GAP;
         }
@@ -245,8 +303,13 @@ impl Parts {
             drop_in(ctx, self.picture, Size::new(column, stacked), left, y);
             y += stacked + GAP;
         }
-        drop_in(ctx, self.row, Size::new(column, TYPES), left, y);
-        y += TYPES + GAP;
+        if let Some(row) = self.row {
+            drop_in(ctx, row, Size::new(column, self.row_height), left, y);
+            y += self.row_height + GAP;
+        } else if is_low {
+            // Where they are on the pages with a row.
+            y += self.row_height + GAP;
+        }
         // The dials share the width, with equal room around each.
         let dial = column / self.dials.len().max(1) as f32;
         for (i, id) in self.dials.iter().enumerate() {
@@ -261,6 +324,52 @@ impl Parts {
         }
         width
     }
+}
+
+/// The height of the tabs, wherever they are.
+pub const TAB_ROW: f32 = TABS;
+
+/// Lines from the top left of a field of [`ICON`].
+pub type Curve = &'static [[f32; 2]];
+
+/// Adds a row with a button for each name and curve, which has the name below it if `named`.
+/// Returns the row and its buttons.
+pub fn type_row(
+    tree: &mut Tree,
+    parent: WidgetId,
+    choices: &[(&str, Curve)],
+    named: bool,
+) -> (WidgetId, Vec<WidgetId>) {
+    let row = tree.add(parent, TypeRow);
+    let buttons = choices.iter().map(|(name, curve)| {
+        let mut button = TypeButton::new((*name).to_owned(), curve);
+        button.named = named;
+        tree.add(row, button)
+    });
+    (row, buttons.collect())
+}
+
+fn type_button(tree: &mut Tree, id: WidgetId) -> &mut TypeButton {
+    let button = tree.get_mut::<TypeButton>(id);
+    button.expect("this widget is a type")
+}
+
+/// Makes only the chosen one of these buttons look chosen. Returns whether that is a change.
+pub fn mark_type(tree: &mut Tree, types: &[WidgetId], chosen: Option<usize>) -> bool {
+    let places = types.iter().enumerate();
+    places.fold(false, |changed, (place, id)| {
+        let is_chosen = chosen == Some(place);
+        let button = type_button(tree, *id);
+        changed | (std::mem::replace(&mut button.chosen, is_chosen) != is_chosen)
+    })
+}
+
+/// Makes these buttons look faint, or not. Returns whether that is a change.
+pub fn dim_types(tree: &mut Tree, types: &[WidgetId], faint: bool) -> bool {
+    types.iter().fold(false, |changed, id| {
+        let button = type_button(tree, *id);
+        changed | (std::mem::replace(&mut button.faint, faint) != faint)
+    })
 }
 
 /// The names of the types.
@@ -339,7 +448,11 @@ impl Widget for Sentence {
         let theme = ctx.theme();
         let area = ctx.rect();
         draw_text(scene, name, area, theme.text());
-        let x = area.x + name.width() + SPACE;
+        let x = if name.width() > 0.0 {
+            area.x + name.width() + SPACE
+        } else {
+            area.x
+        };
         let rest = Rect::new(x, area.y, (area.x + area.w - x).max(0.0), area.h);
         draw_text(scene, says, rest, theme.faint_text());
     }
@@ -348,7 +461,11 @@ impl Widget for Sentence {
         node.set_role(accesskit::Role::Label);
         if let (Some(name), Some(says)) = (self.names.get(self.chosen), self.says.get(self.chosen))
         {
-            node.set_value(format!("{name}. {says}"));
+            node.set_value(if name.is_empty() {
+                says.clone()
+            } else {
+                format!("{name}. {says}")
+            });
         }
     }
 }
@@ -378,6 +495,11 @@ pub struct TypeButton {
     name: String,
     curve: &'static [[f32; 2]],
     chosen: bool,
+    /// What it belongs to is off.
+    faint: bool,
+    /// Its name is below its curve.
+    named: bool,
+    shaped: Option<TextLayout>,
     /// Knows when it is pressed.
     button: Button,
 }
@@ -394,6 +516,9 @@ impl TypeButton {
             name,
             curve,
             chosen: false,
+            faint: false,
+            named: false,
+            shaped: None,
         }
     }
 }
@@ -401,6 +526,10 @@ impl TypeButton {
 impl Widget for TypeButton {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
+        if self.named && self.shaped.is_none() {
+            let shaped = ctx.text.layout(&self.name, look::SMALL_TEXT, None);
+            self.shaped = Some(shaped);
+        }
         max
     }
 
@@ -421,15 +550,24 @@ impl Widget for TypeButton {
         if let Some(fill) = fill {
             scene.fill(area, look::RADIUS, fill);
         }
-        let color = if self.chosen {
+        let color = if self.chosen && !self.faint {
             theme.text()
         } else {
             theme.faint_text()
         };
+        let name = self.shaped.as_ref().map_or(0.0, TextLayout::height);
         let [left, top] = [
             area.x + (area.w - ICON[0]) / 2.0,
-            area.y + (area.h - ICON[1]) / 2.0,
+            area.y + (area.h - ICON[1] - name) / 2.0,
         ];
+        if let Some(name) = &self.shaped {
+            let origin = [area.x + (area.w - name.width()) / 2.0, top + ICON[1]];
+            scene.push(Primitive::Text {
+                layout: name.clone(),
+                origin,
+                color,
+            });
+        }
         for ends in self.curve.windows(2) {
             let place = |[x, y]: [f32; 2]| [left + x, top + y];
             scene.push(Primitive::Line {
@@ -449,7 +587,8 @@ impl Widget for TypeButton {
     }
 
     fn help(&self) -> Option<Help> {
-        Some(Help {
+        // A name that shows needs no box that says it.
+        (!self.named).then(|| Help {
             name: self.name.clone(),
             ..Help::default()
         })

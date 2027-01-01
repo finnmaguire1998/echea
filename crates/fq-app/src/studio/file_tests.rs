@@ -758,7 +758,7 @@ fn a_song_is_safe_when_its_project_is_deleted_or_moved() {
     assert_eq!(t.notes().len(), 4);
 }
 
-const BRIGHTNESS: ControlId = ControlId(fq_devices::controls::BRIGHTNESS.0);
+const SOFTNESS: ControlId = ControlId(fq_devices::controls::SOFTNESS.0);
 
 #[test]
 fn a_sound_is_the_same_after_saving_quitting_and_opening() {
@@ -782,7 +782,7 @@ fn a_sound_is_the_same_after_saving_quitting_and_opening() {
     t.show_sound_tab();
     let plain = render(t.studio.song());
     t.choose_preset(2);
-    t.turn(t.dial(BRIGHTNESS), 37.0);
+    t.turn(t.dial(SOFTNESS), 37.0);
     let sound = render(t.studio.song());
     assert!(sound != plain);
     t.save_as(place.clone());
@@ -800,7 +800,7 @@ fn the_last_song_opens_with_its_own_sound() {
     t.click(60, 0);
     t.show_sound_tab();
     t.choose_preset(2);
-    t.turn(t.dial(BRIGHTNESS), 37.0);
+    t.turn(t.dial(SOFTNESS), 37.0);
     let song = t.studio.song().clone();
     t.save_as(folder.join("Tune.echea"));
     t.quit();
@@ -844,10 +844,10 @@ fn a_crash_loses_no_change_to_the_sound() {
     let mut t = folder.start();
     t.show_sound_tab();
     t.choose_preset(1);
-    t.turn(t.dial(BRIGHTNESS), 40.0);
+    t.turn(t.dial(SOFTNESS), 40.0);
     t.choose_preset(2);
     t.undo();
-    t.turn(t.dial(BRIGHTNESS), -10.0);
+    t.turn(t.dial(SOFTNESS), -10.0);
     let song = t.studio.song().clone();
     assert!(
         t.sound()
@@ -864,7 +864,7 @@ fn a_crash_loses_no_change_to_the_sound() {
     t.save_as(place.clone());
     fs::remove_dir_all(&place).unwrap();
     t.show_sound_tab();
-    t.turn(t.dial(BRIGHTNESS), 5.0);
+    t.turn(t.dial(SOFTNESS), 5.0);
     assert!(t.status().contains("moved or deleted"), "{}", t.status());
     let song = t.studio.song().clone();
     folder.crash(t);
@@ -1673,7 +1673,7 @@ fn a_crash_never_leaves_part_of_an_action() {
     t.redo();
     shown.push(t.studio.song().clone());
     t.show_sound_tab();
-    let rect = t.studio.tree.rect(t.dial(BRIGHTNESS));
+    let rect = t.studio.tree.rect(t.dial(SOFTNESS));
     let dial = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
     let mut last = Vec::new();
     t.down(dial);

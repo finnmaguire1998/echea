@@ -8,7 +8,7 @@ use fq_ui::{dial::Dial, tree::Modifiers};
 use super::{tests::Test, *};
 
 const SOUND: usize = 1;
-const BRIGHTNESS: ControlId = ControlId(fq_devices::controls::BRIGHTNESS.0);
+const SOFTNESS: ControlId = ControlId(fq_devices::controls::SOFTNESS.0);
 
 impl Test {
     /// A window of this size that shows the Sound tab.
@@ -28,9 +28,10 @@ impl Test {
         }
     }
 
-    /// Every control's widget, and whether it is a dial.
+    /// The widget of every control that has been on the screen, and whether it is a dial.
     pub fn controls(&self) -> Vec<(WidgetId, bool)> {
         let controls = self.studio.sound_panel.controls();
+        let controls = controls.filter(|(id, _)| self.studio.tree.rect(*id).w > 0.0);
         let is_number = |kind: &ParameterKind| matches!(kind, ParameterKind::Number { .. });
         controls.map(|(id, p)| (id, is_number(&p.kind))).collect()
     }
@@ -92,7 +93,6 @@ fn the_whole_sound_can_change_while_the_melody_plays() {
     t.show_sound_tab();
     let start = t.studio.song().clone();
     t.click_on(t.studio.ids.play);
-    t.click_on(t.studio.sound_panel.more());
     let mut steps = 0;
     let mut check = |t: &mut Test, before: Song, what: &str| {
         assert_ne!(*t.studio.song(), before, "{what} changed nothing");
@@ -161,12 +161,12 @@ fn undo_and_redo_are_heard_while_the_song_plays() {
 #[test]
 fn turning_a_dial_away_and_back_leaves_nothing_to_undo() {
     let mut t = Test::with_sound_tab((1000.0, 700.0));
-    let dial = t.dial(BRIGHTNESS);
+    let dial = t.dial(SOFTNESS);
     let [x, y] = t.center(dial);
     t.down([x, y]);
     for up in [10.0, 40.0, 20.0] {
         t.send(Event::PointerMove { point: [x, y - up] });
-        assert!(t.sound().control(BRIGHTNESS).is_some());
+        assert!(t.sound().control(SOFTNESS).is_some());
     }
     t.send(Event::PointerMove { point: [x, y] });
     t.send(Event::PointerUp { point: [x, y] });
@@ -293,48 +293,12 @@ fn put_back_is_one_undo_step() {
 }
 
 #[test]
-fn simple_and_all_controls_change_only_what_shows() {
-    for by_mouse in [true, false] {
-        let mut t = Test::with_sound_tab((1280.0, 800.0));
-        let start = t.studio.song().clone();
-        let row = &t.studio.sound_panel;
-        let [simple, all] = [false, true].map(|more| row.view(more));
-        let (hidden, _) = t.controls()[6];
-        assert!(!t.is_visible(hidden));
-        // Only the one that would change something shows.
-        for (id, other, shows) in [(all, simple, true), (simple, all, false)] {
-            t.press_tool(id, by_mouse);
-            assert_eq!(t.is_visible(hidden), shows);
-            t.reach(other);
-            assert!(t.is_visible(other));
-            assert!(t.focused().is_some(), "the keyboard goes somewhere");
-        }
-        assert_eq!(*t.studio.song(), start);
-        assert!(!t.undo());
-        // An effect has a card of its own, so they stay.
-        t.studio.run(
-            ActionId::AddEffect(fq_devices::echo::ID),
-            false,
-            &mut t.text,
-        );
-        t.studio.layout(t.size, &mut t.text);
-        assert!(t.is_visible(all));
-    }
-}
-
-#[test]
 fn space_plays_after_a_click_on_a_button_in_the_row() {
     let mut t = Test::with_sound_tab((1280.0, 800.0));
-    t.turn(t.dial(BRIGHTNESS), 20.0);
+    t.turn(t.dial(SOFTNESS), 20.0);
     let row = &t.studio.sound_panel;
     let [before, after] = row.steps();
-    let ids = [
-        row.put_back(),
-        before,
-        after,
-        row.view(true),
-        row.view(false),
-    ];
+    let ids = [row.put_back(), before, after];
     let mut playing = false;
     for id in ids {
         t.click_on(id);
@@ -349,15 +313,14 @@ fn space_plays_after_a_click_on_a_button_in_the_row() {
 #[test]
 fn turning_a_control_makes_no_sound() {
     let mut t = Test::with_sound_tab((1280.0, 800.0));
-    t.click_on(t.studio.sound_panel.more());
     let value = |t: &Test, control: ControlId| t.sound().control(control);
-    let dial = t.dial(BRIGHTNESS);
+    let dial = t.dial(SOFTNESS);
     let [x, y] = t.center(dial);
     let up = [x, y - 20.0];
 
     t.down([x, y]);
     t.send(Event::PointerMove { point: up });
-    assert!(value(&t, BRIGHTNESS).is_some());
+    assert!(value(&t, SOFTNESS).is_some());
     assert!(!t.hears_a_note(), "it is being turned");
     t.send(Event::PointerUp { point: up });
     assert!(!t.hears_a_note(), "it was turned");
@@ -368,7 +331,7 @@ fn turning_a_control_makes_no_sound() {
         modifiers: Modifiers::default(),
     });
     t.send(Event::PointerUp { point: [x, y] });
-    assert_eq!(value(&t, BRIGHTNESS), None);
+    assert_eq!(value(&t, SOFTNESS), None);
     assert!(!t.hears_a_note(), "it went back to its default");
 
     t.down([x, y]);
@@ -378,24 +341,28 @@ fn turning_a_control_makes_no_sound() {
     assert!(!t.hears_a_note(), "the drag was given up");
 
     for key in [Key::Up, Key::PageDown] {
-        let before = value(&t, BRIGHTNESS);
+        let before = value(&t, SOFTNESS);
         t.key(key);
-        assert_ne!(value(&t, BRIGHTNESS), before);
+        assert_ne!(value(&t, SOFTNESS), before);
         assert!(!t.hears_a_note(), "{key:?}");
     }
 
     let wave = ControlId(fq_devices::controls::WAVE_1.0);
-    t.choose(t.dial(wave), 1);
+    let triangle = t.studio.sound_panel.synth().core.waves[0].types[1];
+    t.click_on(triangle);
     assert_eq!(value(&t, wave), Some(1.0));
     assert!(!t.hears_a_note(), "a wave was chosen");
 
     let one_note = ControlId(fq_devices::controls::ONE_NOTE.0);
-    let before = value(&t, one_note);
-    t.choose(t.dial(one_note), 0);
-    if value(&t, one_note) == before {
-        t.choose(t.dial(one_note), 1);
-    }
-    assert_ne!(value(&t, one_note), before);
+    let slide = crate::synth_panels::Panel::Slide;
+    t.studio.run(ActionId::AddPanel(slide), false, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(value(&t, one_note), Some(1.0));
+    assert!(!t.hears_a_note(), "a panel was added");
+    let switch = t.studio.sound_panel.synth().panel(slide).switch;
+    t.reach(switch);
+    t.click_on(switch);
+    assert_eq!(value(&t, one_note), None);
     assert!(!t.hears_a_note(), "a switch was changed");
 }
 
@@ -407,36 +374,40 @@ fn turning_a_dial_changes_a_held_note() {
         t.show_sound_tab();
         t.play('a');
         assert!(t.listen(4_800) > 0.01, "the note is held");
-        t.turn(t.dial(BRIGHTNESS), up);
-        assert_eq!(t.sound().control(BRIGHTNESS).is_some(), up != 0.0);
+        t.turn(t.dial(SOFTNESS), up);
+        assert_eq!(t.sound().control(SOFTNESS).is_some(), up != 0.0);
         t.device.record(4_800)
     };
     let unchanged = heard(0.0);
     assert!(heard(0.0) == unchanged, "two runs should sound the same");
-    assert!(heard(-60.0) != unchanged);
+    assert!(heard(60.0) != unchanged);
 }
 
 #[test]
 fn what_fits_can_be_reached_without_scrolling() {
-    for (size, more) in [(crate::SMALLEST_WINDOW, false), ((1280.0, 800.0), true)] {
+    for size in [crate::SMALLEST_WINDOW, (1280.0, 800.0)] {
         let mut t = Test::with_sound_tab(size);
-        if more {
-            t.click_on(t.studio.sound_panel.more());
-        }
+        t.close_instruments();
+        t.studio.layout(t.size, &mut t.text);
         let panel = t.studio.tree.rect(t.studio.ids.sound.id);
-        let controls = t.controls();
-        let count = if more { controls.len() } else { 6 };
-        for (id, _) in &controls[..count] {
-            // Every control shows at once from top to bottom, but not from side to side.
-            if more {
-                t.reach(*id);
-            }
-            let rect = t.studio.tree.rect(*id);
-            let inside = rect.intersect(panel);
-            assert!((inside.w - rect.w).abs() < 0.01, "at {size:?}");
-            assert_eq!(inside.h, rect.h, "at {size:?}");
-            let center = t.center(*id);
-            assert_eq!(t.studio.tree.hit_test(center), Some(*id), "at {size:?}");
+        let synth = t.studio.sound_panel.synth();
+        let core = &synth.core;
+        let mut ids: Vec<_> = core.waves.iter().flat_map(|wave| wave.dials).collect();
+        ids.extend(core.dials);
+        ids.extend(core.waves[1].switch);
+        if size == crate::SMALLEST_WINDOW {
+            ids.extend(core.waves.iter().map(|wave| wave.list));
+        } else {
+            // The filter fits beside it.
+            ids.extend(core.waves.iter().flat_map(|wave| wave.types.clone()));
+            ids.extend(&synth.pages[0].dials);
+            ids.push(t.studio.sound_panel.add_panel()[0]);
+        }
+        for id in ids {
+            let rect = t.studio.tree.rect(id);
+            assert_eq!(rect.intersect(panel), rect, "at {size:?}");
+            let center = t.center(id);
+            assert_eq!(t.studio.tree.hit_test(center), Some(id), "at {size:?}");
         }
     }
 }
@@ -461,9 +432,8 @@ fn turning_a_dial_leaves_the_notes_and_the_scrolling_alone() {
     let cell = t.cell(60, 4);
     let notes = t.notes();
     t.show_sound_tab();
-    t.click_on(t.studio.sound_panel.more());
     t.studio.layout(t.size, &mut t.text);
-    let dial = t.dial(BRIGHTNESS);
+    let dial = t.dial(SOFTNESS);
     let place = t.studio.tree.rect(dial);
     let [x, y] = t.center(dial);
     let start = t.sound().clone();
@@ -511,9 +481,9 @@ fn turning_a_dial_leaves_the_notes_and_the_scrolling_alone() {
 fn dragging_a_note_leaves_the_sound_alone() {
     let mut t = with_a_note((1280.0, 800.0));
     t.show_sound_tab();
-    t.turn(t.dial(BRIGHTNESS), 30.0);
+    t.turn(t.dial(SOFTNESS), 30.0);
     let sound = t.sound().clone();
-    let dial = t.center(t.dial(BRIGHTNESS));
+    let dial = t.center(t.dial(SOFTNESS));
     show_notes_tab(&mut t);
     let (from, to) = (t.point(60, 4, 0.5), t.point(62, 8, 0.5));
     t.down(from);
@@ -541,7 +511,7 @@ fn escape_only_stops_the_drag_of_a_note() {
     t.studio.set_expanded(true);
     t.studio.layout(t.size, &mut t.text);
     let notes = t.notes();
-    let dial = t.dial(BRIGHTNESS);
+    let dial = t.dial(SOFTNESS);
     let [x, y] = t.center(dial);
     let start = t.sound().clone();
     t.down([x, y]);
@@ -590,7 +560,7 @@ fn changing_tab_ends_a_drag() {
     t.send(Event::PointerUp { point: from });
     assert_eq!((t.sound(), t.notes()), (&start, notes.clone()));
 
-    let dial = t.center(t.dial(BRIGHTNESS));
+    let dial = t.center(t.dial(SOFTNESS));
     t.down(dial);
     let point = [dial[0], dial[1] - 20.0];
     t.send(Event::PointerMove { point });

@@ -862,7 +862,7 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(asked, Some(event), text);
                 continue;
             }
-            if let Some(asked) = self.sound_panel.asked(id, &action) {
+            if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
                 self.change_effects(asked, Some(event), text);
                 redraw = true;
                 continue;
@@ -911,6 +911,12 @@ impl<O: Output> Studio<O> {
                 self.show_sound();
                 redraw = true;
                 self.free_space(event, text);
+                continue;
+            }
+            if self.sound_panel.follow_tab(&mut self.tree, id, &action) {
+                // The keyboard may have been on a widget of the other tab.
+                self.show_sound();
+                redraw = true;
                 continue;
             }
             if self.sound_panel.unmark_level(&mut self.tree, id, &action) {

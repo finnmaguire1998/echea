@@ -805,4 +805,124 @@ mod tests {
             }
         }
     }
+
+    /// A picture with this drawing and one point for each place, in the whole window.
+    fn shown(graph: Graph, drawing: Drawing, points: &[[f32; 2]]) -> Fixture {
+        let mut graph = graph;
+        graph.show(4, drawing, points.iter().map(|at| point(*at)).collect());
+        let mut f = Fixture::new();
+        f.tree = crate::tree::Tree::new(graph);
+        f.layout();
+        f
+    }
+
+    fn scene(f: &Fixture) -> Scene {
+        let mut scene = Scene::default();
+        f.tree.paint(&mut scene);
+        scene
+    }
+
+    #[test]
+    fn an_upright_scale_goes_from_the_bottom_to_the_top() {
+        const MARKS: &[(f32, &str)] = &[(0.25, "100"), (0.75, "1k")];
+        let f = shown(
+            Graph::new("Sweep", ["", ""]).upright(MARKS),
+            Drawing::Empty,
+            &[],
+        );
+        let scene = scene(&f);
+        let words: Vec<_> = scene
+            .items()
+            .filter_map(|(item, _)| match item {
+                Primitive::Text { origin, .. } => Some(*origin),
+                _ => None,
+            })
+            .collect();
+        let [low, high] = words[..] else {
+            panic!("each mark has a word, not {words:?}");
+        };
+        assert_eq!(low[0], high[0]);
+        assert!(low[1] > high[1]);
+    }
+
+    #[test]
+    fn only_a_picture_with_one_point_is_dragged_from_anywhere() {
+        for (points, is_dragged) in [
+            (&[[0.5, 0.5]][..], true),
+            (&[[0.2, 0.5], [0.8, 0.5]], false),
+        ] {
+            let graph = Graph::new("Sweep", ["", ""]).upright(&[]);
+            let mut f = shown(graph, Drawing::Empty, points);
+            let id = f.tree.root();
+            let [x, y] = place(&f, id, [0.5, 0.9]);
+            f.down([x, y], 1, NONE);
+            let moved = actions(f.move_to([x + 20.0, y]));
+            assert_eq!(!moved.is_empty(), is_dragged);
+        }
+    }
+
+    #[test]
+    fn a_line_around_a_level_is_filled_on_both_sides() {
+        let line = vec![[0.0, 1.0], [1.0, 0.0]];
+        let f = shown(
+            Graph::new("Wave", ["", ""]).anywhere(&[]),
+            Drawing::Around(line, 0.5),
+            &[],
+        );
+        let id = f.tree.root();
+        let [_, level] = place(&f, id, [0.0, 0.5]);
+        assert_finite(&scene(&f));
+        let mut ends = [f32::INFINITY, f32::NEG_INFINITY];
+        for (item, _) in scene(&f).items() {
+            if let Primitive::Triangle { corners, .. } = item {
+                for [_, y] in corners {
+                    ends = [ends[0].min(*y), ends[1].max(*y)];
+                }
+            }
+        }
+        assert!(
+            ends[0] < level - 10.0 && ends[1] > level + 10.0,
+            "{ends:?} {level}"
+        );
+    }
+
+    #[test]
+    fn a_dashed_line_has_gaps_and_reaches_its_end() {
+        let mut scene = Scene::default();
+        let color = look::Theme::default().text();
+        dash(
+            &mut scene,
+            &[[0.0, 0.0], [21.0, 0.0], [21.0, 0.0], [21.0, 10.0]],
+            color,
+        );
+        let lines = scene.items().map(|(item, _)| match item {
+            Primitive::Line { from, to, .. } => (*from, *to),
+            other => panic!("only lines, not {other:?}"),
+        });
+        let lines: Vec<_> = lines.collect();
+        let drawn: f32 = lines
+            .iter()
+            .map(|(from, to)| (to[0] - from[0]).hypot(to[1] - from[1]))
+            .sum();
+        assert!((drawn - 31.0 / 2.0).abs() <= DASH, "{drawn}");
+        assert!(lines.iter().any(|(_, to)| to[1] > 5.0));
+    }
+
+    #[test]
+    fn a_faint_picture_loses_the_colour_of_its_track() {
+        let line = Drawing::Line(vec![[0.0, 0.5], [1.0, 0.5]]);
+        let mut f = shown(Graph::new("Wave", ["", ""]).anywhere(&[]), line, &[]);
+        let strong = f.tree.theme().track(4);
+        let has = |f: &Fixture| {
+            scene(f).items().any(|(item, _)| match item {
+                Primitive::Line { color, .. } => *color == strong,
+                _ => false,
+            })
+        };
+        assert!(has(&f));
+        let id = f.tree.root();
+        assert!(f.tree.get_mut::<Graph>(id).unwrap().set_faint(true));
+        assert!(!f.tree.get_mut::<Graph>(id).unwrap().set_faint(true));
+        assert!(!has(&f));
+    }
 }

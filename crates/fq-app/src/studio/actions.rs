@@ -355,14 +355,6 @@ impl<O: Output> Studio<O> {
             ActionId::WindowZoomIn => "Zoom the window in",
             ActionId::WindowZoomOut => "Zoom the window out",
             ActionId::WindowZoomReset => "Window at actual size",
-            ActionId::MoreSound => {
-                let more = self.sound_panel.shows_more();
-                return either(
-                    more,
-                    "Show simple sound controls",
-                    "Show all sound controls",
-                );
-            }
             ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
             ActionId::RestoreShortcuts => "Restore all shortcuts",
             ActionId::Louder => match self.roll().lane_for_keys() {
@@ -424,7 +416,17 @@ impl<O: Output> Studio<O> {
                 return format!("Track: {name}");
             }
             ActionId::AddEffect(kind) if kind == fq_devices::echo::ID => "Add an echo",
-            ActionId::AddEffect(kind) if kind == fq_devices::filter::ID => "Add a filter",
+            ActionId::AddEffect(kind) if kind == fq_devices::filter::ID => {
+                // A synth has a filter of its own.
+                return either(
+                    self.sound_panel.is_synth(),
+                    "Add a track filter",
+                    "Add a filter",
+                );
+            }
+            ActionId::AddPanel(panel) => {
+                return format!("Add panel: {}", panel.name());
+            }
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
@@ -529,14 +531,12 @@ impl<O: Output> Studio<O> {
                 self.shell().has_room_for_instruments(),
                 "The window is too narrow.",
             ),
-            ActionId::MoreSound => (
-                self.sound_panel.more_button().is_some(),
-                if self.sound_panel.has_controls() {
-                    "All of its controls always show."
-                } else {
-                    "This track has no sound controls."
-                },
-            ),
+            ActionId::AddPanel(_) if !self.sound_panel.is_synth() => {
+                (false, "Only the synth has panels.")
+            }
+            ActionId::AddPanel(panel) => {
+                (!self.sound_panel.has_panel(panel), "It is already added.")
+            }
             ActionId::RestoreShortcuts => {
                 (!self.shortcuts.are_default(), "None have been changed.")
             }
@@ -688,13 +688,17 @@ impl<O: Output> Studio<O> {
                 _ => None,
             };
         }
-        if let Some(asked) = self.sound_panel.asked(id, action) {
+        if let Some(asked) = self.sound_panel.asked(&self.tree, id, action) {
             return Some(match asked {
                 AskedOfRow::ShowInstrument => ActionId::ShowInstrument,
                 AskedOfRow::Show(place) => ActionId::ShowEffect(self.effect_at(place)?),
                 AskedOfRow::Do(_, choice) => ActionId::Effect(choice),
                 // Only a drag asks for this, and it has no button.
                 AskedOfRow::Move(..) => return None,
+                AskedOfRow::AddPanel(panel) => ActionId::AddPanel(panel),
+                AskedOfRow::ShowPanel(_)
+                | AskedOfRow::SwitchPanel(_)
+                | AskedOfRow::RemovePanel(_) => return None,
                 AskedOfRow::Add(kind) => ActionId::AddEffect(kind),
             });
         }
@@ -733,10 +737,6 @@ impl<O: Output> Studio<O> {
                     (self.instruments.close(), ActionId::Instruments),
                 ];
                 let button = buttons.into_iter().find(|(button, _)| *button == id);
-                let more = || {
-                    let more = self.sound_panel.more_button();
-                    (more == Some(id)).then_some(ActionId::MoreSound)
-                };
                 let preset = || {
                     let preset = self.sound_panel.preset_of(id, action);
                     preset.map(ActionId::Preset)
@@ -746,7 +746,7 @@ impl<O: Output> Studio<O> {
                     let replace = self.sound_panel.replace();
                     (replace == Some(id)).then_some(ActionId::ReplaceSound)
                 };
-                action.or_else(more).or_else(replace).or_else(preset)
+                action.or_else(replace).or_else(preset)
             }
             Action::Chosen(item) if id == ids.song_menu => SONG_ACTIONS.get(item).copied(),
             Action::Chosen(item) if id == ids.length => match part_length::BARS.get(item) {
@@ -1019,11 +1019,6 @@ impl<O: Output> Studio<O> {
             ActionId::WindowZoomIn | ActionId::WindowZoomOut | ActionId::WindowZoomReset => {
                 self.zoom_window(action);
             }
-            ActionId::MoreSound => {
-                // They are the instrument's.
-                self.sound_panel.toggle_more();
-                self.show_device(None);
-            }
             ActionId::Theme(theme) => self.choose_theme(theme),
             ActionId::Louder | ActionId::Quieter => {
                 let louder = action == ActionId::Louder;
@@ -1128,6 +1123,9 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::AddEffect(kind) => self.change_effects(AskedOfRow::Add(kind), None, text),
+            ActionId::AddPanel(panel) => {
+                self.change_effects(AskedOfRow::AddPanel(panel), None, text);
+            }
             ActionId::Effect(choice) => {
                 if let Some(place) = self.chosen_effect() {
                     self.change_effects(AskedOfRow::Do(place, choice), None, text);
@@ -1347,7 +1345,7 @@ impl<O: Output> Studio<O> {
         recent.truncate(RECENT);
         // People should see what changes.
         let panel = match action {
-            ActionId::Preset(_) | ActionId::MoreSound => Some(SOUND),
+            ActionId::Preset(_) | ActionId::AddPanel(_) => Some(SOUND),
             _ if self.zooms_song(action) => None,
             _ if action.group() == "Effects" || action.group() == "Drum pads" => Some(SOUND),
             _ if action.is_for_grid() || action.group() == "Notes" => Some(NOTES),

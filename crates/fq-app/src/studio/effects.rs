@@ -37,7 +37,10 @@ impl<O: Output> Studio<O> {
     pub(super) fn effect_name(&self, id: DeviceId) -> String {
         let row = self.row();
         let place = place_of(&row, id).unwrap_or(usize::MAX);
-        names(&row).into_iter().nth(place).unwrap_or_default()
+        names(&row, self.sound_panel.is_synth())
+            .into_iter()
+            .nth(place)
+            .unwrap_or_default()
     }
 
     /// Where the effect is whose controls show, if it is not the instrument.
@@ -64,10 +67,30 @@ impl<O: Output> Studio<O> {
                 let effect = Box::new(Effect::new(kind));
                 let last = self.effect_ids().len();
                 let add = Command::AddEffect(self.sound_panel.row_chain(), id, last, effect);
-                if self.change_row(add, Some(id)) && last + 1 == Track::MOST_EFFECTS {
-                    // "Add effect" cannot keep the keyboard now.
+                let is_full = last + 1 == Track::MOST_EFFECTS && !self.sound_panel.is_synth();
+                if self.change_row(add, Some(id)) && is_full {
+                    // "+ Effect" cannot keep the keyboard now.
                     next = Some(self.sound_panel.name(Some(last)));
                 }
+            }
+            Asked::ShowPanel(panel) => {
+                self.sound_panel.go_to_panel(panel);
+                self.show_sound();
+            }
+            Asked::AddPanel(panel) | Asked::SwitchPanel(panel) | Asked::RemovePanel(panel) => {
+                let place = (self.song(), self.tracks.chosen);
+                let edits = self.sound_panel.panel_edits(asked, place);
+                self.history.end_step();
+                match asked {
+                    Asked::AddPanel(_) => self.sound_panel.go_to_panel(panel),
+                    Asked::RemovePanel(_) => next = Some(self.sound_panel.name(None)),
+                    _ => {}
+                }
+                if !self.change_sound(edits) {
+                    // It is there already, and only has to come into view.
+                    self.show_sound();
+                }
+                self.history.end_step();
             }
             Asked::Move(from, to) => {
                 if let Some(id) = self.effect_at(from) {

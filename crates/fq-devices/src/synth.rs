@@ -910,9 +910,10 @@ impl Sound {
         let Ramp { from, to } = self.filtered;
         let all = from == 1.0 && to == 1.0;
         let filtered = (!all).then(|| at(self.filtered));
+        let mix = Mix { gains, filtered };
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
             let (sample, now) = (self.sample, self.clock);
-            voice.render(left, right, &gains, filtered.as_ref(), sample, now);
+            voice.render(left, right, &mix, sample, now);
             voice.stop_if_silent();
         }
         for (i, (left, right)) in left.iter_mut().zip(right).enumerate() {
@@ -958,6 +959,14 @@ fn samples(seconds: f32, rate: f32) -> u64 {
 /// The pitch is in semitones, where 69 is 440 Hz.
 fn hertz(pitch: f32) -> f32 {
     440.0 * ((pitch - 69.0) / 12.0).exp2()
+}
+
+/// How much of both waves each sample of a step has.
+struct Mix {
+    /// For each wave, then each side, then each sample.
+    gains: [[[f32; STEP]; 2]; 2],
+    /// How much of each sample goes through the filter, or `None` for all of it.
+    filtered: Option<[f32; STEP]>,
 }
 
 /// How a note would sound in this step, if it did not move by itself.
@@ -1308,17 +1317,7 @@ impl Voice {
         }
     }
 
-    /// `gains` are for each tone, then each side, then each sample. `filtered` is how much of
-    /// each sample goes through the filter, or `None` for all of it.
-    fn render(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        gains: &[[[f32; STEP]; 2]; 2],
-        filtered: Option<&[f32; STEP]>,
-        sample: usize,
-        now: u64,
-    ) {
+    fn render(&mut self, left: &mut [f32], right: &mut [f32], mix: &Mix, sample: usize, now: u64) {
         self.is_new = false;
         let bending = self.lines.pitch.left(now).min(left.len() as u64) as usize;
         if bending > 0 {
@@ -1333,7 +1332,7 @@ impl Voice {
                 }
             };
             let (left, right) = (&mut left[..bending], &mut right[..bending]);
-            self.render_part(left, right, gains, filtered, 0, sample, slide);
+            self.render_part(left, right, mix, 0, sample, slide);
             self.hertz = hertz;
             let now = now + bending as u64;
             if self.lines.pitch.left(now) == 0 {
@@ -1342,7 +1341,7 @@ impl Voice {
         }
         if bending < left.len() {
             let (left, right) = (&mut left[bending..], &mut right[bending..]);
-            self.render_part(left, right, gains, filtered, bending, sample, |_| {});
+            self.render_part(left, right, mix, bending, sample, |_| {});
         }
         let frames = left.len() as u64;
         self.attack_left = self.attack_left.saturating_sub(frames);
@@ -1351,14 +1350,13 @@ impl Voice {
         }
     }
 
-    /// `gains` start this many samples earlier, at `sample` of the step. `tune` is called
+    /// `mix` starts this many samples earlier, at `sample` of the step. `tune` is called
     /// before each sample.
     fn render_part(
         &mut self,
         left: &mut [f32],
         right: &mut [f32],
-        gains: &[[[f32; STEP]; 2]; 2],
-        filtered: Option<&[f32; STEP]>,
+        mix: &Mix,
         earlier: usize,
         sample: usize,
         mut tune: impl FnMut(&mut [Oscillator; 2]),
@@ -1372,11 +1370,11 @@ impl Voice {
                 *cut = cut.saturating_sub(1);
             }
             let gain = self.volume_level * self.gain.at(sample + i) * self.cut_gain();
-            let side = |side: usize| first * gains[0][side][i] + second * gains[1][side][i];
+            let side = |side: usize| first * mix.gains[0][side][i] + second * mix.gains[1][side][i];
             let (l, r) = (side(0), side(1));
             // They always run, so that the sound is there when it goes through them again.
             let (mut low_l, mut low_r) = (self.filters[0].process(l), self.filters[1].process(r));
-            if let Some(filtered) = filtered {
+            if let Some(filtered) = &mix.filtered {
                 let part = filtered[i];
                 low_l = low_l * part + l * (1.0 - part);
                 low_r = low_r * part + r * (1.0 - part);
@@ -1576,9 +1574,12 @@ mod tests {
                 sound.next_step();
                 for (place, heard) in voices.iter_mut().enumerate() {
                     let (mut left, mut right) = ([0.0; STEP], [0.0; STEP]);
-                    let gains = [[[1.0; STEP]; 2]; 2];
+                    let mix = Mix {
+                        gains: [[[1.0; STEP]; 2]; 2],
+                        filtered: None,
+                    };
                     let now = sound.clock;
-                    sound.voices[place].render(&mut left, &mut right, &gains, None, 0, now);
+                    sound.voices[place].render(&mut left, &mut right, &mix, 0, now);
                     heard.extend(left.into_iter().chain(right));
                 }
                 sound.clock += STEP as u64;

@@ -580,10 +580,12 @@ mod tests {
             sample_rate: 48_000.0,
             max_frames: 256,
         });
-        let controls = sound.controls().map(|(id, value)| DeviceEvent::SetParameter {
-            id: ParameterId(id.0),
-            value,
-        });
+        let controls = sound
+            .controls()
+            .map(|(id, value)| DeviceEvent::SetParameter {
+                id: ParameterId(id.0),
+                value,
+            });
         let notes = [48, 64].map(|pitch| DeviceEvent::NoteOn {
             key: NoteKey(pitch.into()),
             pitch,

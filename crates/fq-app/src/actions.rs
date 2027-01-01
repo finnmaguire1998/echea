@@ -21,7 +21,7 @@ use fq_ui::{
 
 use crate::{
     effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, track_list::Choice,
+    reshape::ToolKind, synth_panels::Panel, track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -105,7 +105,6 @@ pub enum ActionId {
     WindowZoomOut,
     /// Back to the screen's own size.
     WindowZoomReset,
-    MoreSound,
     /// The colours of the whole window.
     Theme(Theme),
     RestoreShortcuts,
@@ -165,6 +164,8 @@ pub enum ActionId {
     DoublePart,
     /// Of this type, to the chosen track.
     AddEffect(&'static str),
+    /// To the synth of the chosen track.
+    AddPanel(Panel),
     /// Switch, move or remove the effect whose controls show.
     Effect(effect_row::Choice),
     /// Show the controls of the instrument, or of an effect.
@@ -221,7 +222,6 @@ pub fn all() -> Vec<ActionId> {
         WindowZoomIn,
         WindowZoomOut,
         WindowZoomReset,
-        MoreSound,
         Theme(look::Theme::Charcoal),
         Theme(look::Theme::Black),
         Theme(look::Theme::Light),
@@ -282,6 +282,7 @@ pub fn all() -> Vec<ActionId> {
         ShowInstrument,
         MoreInstruments,
     ]);
+    all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
@@ -329,7 +330,6 @@ impl ActionId {
             Self::WindowZoomIn => "view.window_zoom_in",
             Self::WindowZoomOut => "view.window_zoom_out",
             Self::WindowZoomReset => "view.window_zoom_reset",
-            Self::MoreSound => "view.more_sound",
             Self::Theme(Theme::Charcoal) => "theme.charcoal",
             Self::Theme(Theme::Black) => "theme.black",
             Self::Theme(Theme::Light) => "theme.light",
@@ -388,6 +388,10 @@ impl ActionId {
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
+            Self::AddPanel(Panel::Movement) => "sound.add_movement",
+            Self::AddPanel(Panel::Filter) => "sound.add_filter",
+            Self::AddPanel(Panel::Spread) => "sound.add_spread",
+            Self::AddPanel(Panel::Slide) => "sound.add_slide",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
@@ -464,7 +468,6 @@ impl ActionId {
             | Self::WindowZoomIn
             | Self::WindowZoomOut
             | Self::WindowZoomReset
-            | Self::MoreSound
             | Self::Theme(_)
             | Self::RestoreShortcuts => "View",
             Self::Note(_)
@@ -494,7 +497,7 @@ impl ActionId {
             Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
                 "Effects"
             }
-            Self::Preset(_) | Self::MoreInstruments => "Sounds",
+            Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
         }
     }
 
@@ -548,7 +551,6 @@ impl ActionId {
             Self::WindowZoomIn => "bigger larger scale interface text size",
             Self::WindowZoomOut => "smaller scale interface text size",
             Self::WindowZoomReset => "usual 100% scale interface text size",
-            Self::MoreSound => "advanced details more fewer",
             Self::Theme(theme) if theme.is_dark() => "colours colors appearance dark mode",
             Self::Theme(_) => "colours colors appearance bright mode",
             Self::RestoreShortcuts => "reset default",
@@ -603,6 +605,10 @@ impl ActionId {
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
             Self::AddEffect(_) => "new delay fx",
+            Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
+            Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
+            Self::AddPanel(Panel::Spread) => "wide stereo thick unison synth",
+            Self::AddPanel(Panel::Slide) => "glide portamento mono legato synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
@@ -1154,7 +1160,6 @@ mod tests {
             "view.window_zoom_in",
             "view.window_zoom_out",
             "view.window_zoom_reset",
-            "view.more_sound",
             "theme.charcoal",
             "theme.black",
             "theme.light",
@@ -1268,6 +1273,10 @@ mod tests {
             "effects.add_reverb",
             "effects.show_instrument",
             "sound.more_instruments",
+            "sound.add_movement",
+            "sound.add_filter",
+            "sound.add_spread",
+            "sound.add_slide",
             "effects.switch",
             "effects.duplicate",
             "effects.earlier",
@@ -1281,9 +1290,9 @@ mod tests {
             1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
             7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12, 74,
             75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91, 221,
-            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53, 54, 55,
-            56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214, 215, 69,
-            70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
+            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53,
+            54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214,
+            215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
         ];
         ids.extend(
             synth

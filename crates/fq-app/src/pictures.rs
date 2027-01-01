@@ -160,8 +160,8 @@ impl Picture {
         match self {
             Self::Filter | Self::Kept => graph.anywhere(MARKS),
             Self::NoteFilter | Self::Sweep => graph.upright(MARKS),
-            // Their names are above them.
-            Self::Wave(_) | Self::Note => graph.anywhere(&[]),
+            // Its name is above it.
+            Self::Wave(_) => graph.anywhere(&[]),
             _ => graph,
         }
     }

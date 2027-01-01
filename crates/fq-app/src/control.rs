@@ -134,6 +134,28 @@ impl Cell {
         (cell, Control::new(id, parameter))
     }
 
+    /// Adds a small dial with a name of its own, for a place that says what it belongs to.
+    pub fn named(
+        tree: &mut Tree,
+        parent: WidgetId,
+        parameter: &ParameterDescriptor,
+        name: &str,
+    ) -> (Self, Control) {
+        let Some(range) = dial_range(parameter) else {
+            return Self::new(tree, parent, parameter);
+        };
+        let dial = match &parameter.kind {
+            _ if parameter.main => Dial::new(name, range, signed, range.default),
+            // The whole word is too wide for a narrow column.
+            ParameterKind::Number { unit, .. } if unit == "semitones" => {
+                Dial::new(name, range, |v| shown(v, "semi", false), range.default)
+            }
+            _ => Dial::new(name, range, with_unit(parameter), range.default),
+        };
+        let id = tree.add(parent, dial.about(about(parameter)).small());
+        (Self::Dial(id), Control::new(id, parameter))
+    }
+
     /// Adds the large dial for a main control, with this name. A list, if it is not a number.
     pub fn main(
         tree: &mut Tree,
@@ -146,6 +168,13 @@ impl Cell {
         };
         let id = tree.add(parent, dial);
         (Self::Main(id), Control::new(id, parameter))
+    }
+
+    /// The widget that holds the value.
+    pub fn id(&self) -> WidgetId {
+        match *self {
+            Self::Main(id) | Self::Dial(id) | Self::Menu { id, .. } => id,
+        }
     }
 
     pub fn width(&self) -> f32 {

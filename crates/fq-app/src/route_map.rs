@@ -1,0 +1,242 @@
+//! The way that a synth's sound takes, above its cards: the two waves, each panel and effect,
+//! and the speakers. A press on a name brings its card into view.
+
+use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
+use fq_ui::{
+    accesskit, look,
+    tree::{Event, EventCtx, Handled, LayoutCtx, PaintCtx, Size, Tree, Widget, WidgetId},
+};
+
+use crate::{card::Name, control::drop_in, shell::MARGIN, song_area::draw_text};
+
+pub const HEIGHT: f32 = 56.0;
+/// It leaves when the panel is lower than this.
+pub const LEAST_ROOM: f32 = 300.0;
+/// Of each name.
+const STOP: f32 = 26.0;
+/// How far the names of the two waves are above and below the middle.
+const APART: f32 = 12.0;
+const WAVE: f32 = 22.0;
+/// The lines from the waves to where they meet.
+const MEET: f32 = 26.0;
+const LINE: f32 = 14.0;
+const THICK: f32 = 2.0;
+const SPEAKERS: &str = "Speakers";
+const MORE: &str = "…";
+/// Between the speakers and the button.
+const GAP: f32 = 16.0;
+
+/// A name on the map, and whether it is on.
+pub type Stop = (String, bool);
+
+pub struct RouteMap {
+    /// The names of the two waves, and then as many as have been needed.
+    names: Vec<WidgetId>,
+    /// How many of them are for the panels and effects of this track.
+    count: usize,
+    /// "+ Add panel".
+    add: WidgetId,
+    /// The place of the track's colour.
+    color: u8,
+    /// Whether each wave and each stop is on.
+    on: Vec<bool>,
+    /// The last layout placed these, from the map's own left.
+    boxes: Vec<Rect>,
+    /// Where the waves begin and meet, and where each straight line is.
+    meets: [f32; 2],
+    lines: Vec<[f32; 2]>,
+    speakers: Option<TextLayout>,
+    speakers_at: f32,
+    more: Option<TextLayout>,
+    /// Where "…" is, if some names have no room.
+    more_at: Option<f32>,
+}
+
+impl RouteMap {
+    /// Adds the map below `parent`. `button` makes the one that adds a panel, below
+    /// the map. Returns the map and that button.
+    pub fn add(
+        tree: &mut Tree,
+        parent: WidgetId,
+        button: impl FnOnce(&mut Tree, WidgetId) -> WidgetId,
+    ) -> (WidgetId, WidgetId) {
+        let map = Self {
+            names: Vec::new(),
+            count: 0,
+            add: parent,
+            color: 0,
+            on: Vec::new(),
+            boxes: Vec::new(),
+            meets: [0.0; 2],
+            lines: Vec::new(),
+            speakers: None,
+            speakers_at: 0.0,
+            more: None,
+            more_at: None,
+        };
+        let id = tree.add(parent, map);
+        let waves = ["Wave 1", "Wave 2"].map(|name| tree.add(id, Name::new(name)));
+        let add = button(tree, id);
+        let map = tree.get_mut::<Self>(id).expect("the map was just added");
+        (map.names, map.add) = (waves.into(), add);
+        (id, add)
+    }
+
+    /// Shows these stops after the waves. Returns whether anything changed.
+    pub fn show(tree: &mut Tree, id: WidgetId, color: u8, wave_2: bool, stops: &[Stop]) -> bool {
+        let map = |tree: &mut Tree| -> Option<(Vec<WidgetId>, WidgetId)> {
+            let map = tree.get_mut::<Self>(id)?;
+            Some((map.names.clone(), map.add))
+        };
+        let Some((mut names, add)) = map(tree) else {
+            return false;
+        };
+        while names.len() < stops.len() + 2 {
+            names.push(tree.add(id, Name::new("")));
+            // The button stays last for Tab.
+            tree.move_child(add, names.len());
+        }
+        let mut changed = false;
+        let all = [("Wave 1", true), ("Wave 2", wave_2)];
+        let all = all.into_iter();
+        let all = all.chain(stops.iter().map(|(name, on)| (name.as_str(), *on)));
+        for (widget, (name, on)) in names.iter().zip(all) {
+            let widget = tree.get_mut::<Name>(*widget);
+            changed |= widget.expect("this widget is a name").show(name, on);
+        }
+        let on = [true, wave_2]
+            .into_iter()
+            .chain(stops.iter().map(|(_, on)| *on));
+        let on: Vec<_> = on.collect();
+        let Some(map) = tree.get_mut::<Self>(id) else {
+            return changed;
+        };
+        changed |= (map.count, map.color, &map.on) != (stops.len(), color, &on);
+        (map.names, map.count, map.color, map.on) = (names, stops.len(), color, on);
+        changed
+    }
+
+    /// Which name this widget is: 0 and 1 are the waves, and the stops come after them.
+    pub fn place_of(&self, id: WidgetId) -> Option<usize> {
+        let mut names = self.names.iter().take(self.count + 2);
+        names.position(|name| *name == id)
+    }
+
+    #[cfg(test)]
+    pub fn shown(&self) -> &[WidgetId] {
+        &self.names[..self.boxes.len() + 2]
+    }
+
+    #[cfg(test)]
+    pub fn leaves_some_out(&self) -> bool {
+        self.more_at.is_some()
+    }
+}
+
+impl Widget for RouteMap {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        let middle = max.h / 2.0;
+        let button = Size::new(max.w, look::CONTROL_HEIGHT);
+        let add = ctx.layout_child(self.add, button);
+        ctx.place_child(self.add, max.w - MARGIN - add.w, middle - add.h / 2.0);
+
+        let mut shape = |words: &str| ctx.text.layout(words, look::SMALL_TEXT, None);
+        let speakers = self.speakers.get_or_insert_with(|| shape(SPEAKERS)).width();
+        let more = self.more.get_or_insert_with(|| shape(MORE)).width();
+
+        let (waves, stops) = self.names.split_at(2);
+        let any = |h| Size::new(f32::INFINITY, h);
+        let widths = [waves[0], waves[1]].map(|id| ctx.layout_child(id, any(WAVE)).w);
+        let wave = widths[0].max(widths[1]);
+        for (id, way) in waves.iter().zip([-1.0, 1.0]) {
+            let y = middle + way * APART - WAVE / 2.0;
+            drop_in(ctx, *id, Size::new(wave, WAVE), MARGIN, y);
+        }
+        let mut x = MARGIN + wave;
+        self.meets = [x, x + MEET];
+        x += MEET;
+
+        let stops = &stops[..self.count];
+        let widths: Vec<_> = stops
+            .iter()
+            .map(|id| ctx.layout_child(*id, any(STOP)).w)
+            .collect();
+        let room = max.w - MARGIN - add.w - GAP - (LINE + GAP / 2.0 + speakers);
+        let all: f32 = widths.iter().map(|width| LINE + width).sum();
+        let is_full = x + all > room;
+        let room = if is_full { room - LINE - more } else { room };
+
+        (self.boxes, self.lines, self.more_at) = (Vec::new(), Vec::new(), None);
+        for (id, width) in stops.iter().zip(widths) {
+            if x + LINE + width > room {
+                // One without room is not laid out, which hides it.
+                break;
+            }
+            self.lines.push([x, x + LINE]);
+            x += LINE;
+            let place = Rect::new(x, middle - STOP / 2.0, width, STOP);
+            drop_in(ctx, *id, Size::new(width, STOP), place.x, place.y);
+            self.boxes.push(place);
+            x += width;
+        }
+        if is_full {
+            self.lines.push([x, x + LINE]);
+            x += LINE;
+            self.more_at = Some(x);
+            x += more;
+        }
+        self.lines.push([x, x + LINE]);
+        self.speakers_at = x + LINE + GAP / 2.0;
+        max
+    }
+
+    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
+        Handled::No
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let middle = area.y + area.h / 2.0;
+        let mut line = |from: [f32; 2], to: [f32; 2], color: Color| {
+            scene.push(Primitive::Line {
+                from: [area.x + from[0], middle + from[1]],
+                to: [area.x + to[0], middle + to[1]],
+                width: THICK,
+                color,
+            });
+        };
+        let strong = theme.track(self.color);
+        let [start, end] = self.meets;
+        let bend = start + MEET / 3.0;
+        for (way, on) in [-APART, APART].into_iter().zip(&self.on) {
+            let color = if *on { strong } else { theme.field_edge() };
+            line([start, way], [bend, way], color);
+            line([bend, way], [end, 0.0], color);
+        }
+        for [from, to] in &self.lines {
+            line([*from, 0.0], [*to, 0.0], strong);
+        }
+        for place in &self.boxes {
+            scene.push(Primitive::Quad {
+                rect: Rect::new(area.x + place.x, area.y + place.y, place.w, place.h),
+                radius: look::RADIUS,
+                fill: theme.card(),
+                border: 1.0,
+                border_color: theme.field_edge(),
+            });
+        }
+        let words = |x: f32| Rect::new(area.x + x, area.y, area.w, area.h);
+        if let Some(text) = &self.speakers {
+            draw_text(scene, text, words(self.speakers_at), theme.faint_text());
+        }
+        if let (Some(text), Some(x)) = (&self.more, self.more_at) {
+            draw_text(scene, text, words(x), theme.faint_text());
+        }
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+        node.set_label("The way the sound takes");
+    }
+}
