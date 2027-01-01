@@ -173,10 +173,14 @@ fn using_or_dragging_searching_changing_tabs_and_hiding_the_panel_stop_it() {
         t.finish_dropping();
         t.hear_name("Kick 2.wav");
         assert!(near(t.loudness(), 0.5), "before {what}");
+        // Return and ＋ put the file on a new track, which then plays it once. The loader
+        // waits until the file has been looked at, so that only its preview could be heard.
+        let gate = t.studio.loader.gate.clone();
+        let held = gate.lock().unwrap();
         stop(&mut t);
-        // The loader may still be reading what Return and ＋ used. That makes no sound.
         assert_eq!(t.loudness(), 0.0, "{what}");
         assert!(!t.studio.sound.is_playing_file(), "{what}");
+        drop(held);
         t.send(Event::PointerCancel);
         t.studio.show_your_files();
         t.studio.layout(t.size, &mut t.text);
