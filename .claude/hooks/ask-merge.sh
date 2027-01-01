@@ -80,7 +80,7 @@ merging="/pulls/[^/]*/merge|/merges($|\\?)|auto_merge|$mutations"
 curl_merges() {
   local word writes='' unknown=''
   for word in "$@"; do
-    [[ $word =~ /pulls/[^/]*/merge|/merges($|\?)|auto_merge|$mutations ]] && return 0
+    [[ $word =~ $merging ]] && return 0
     [[ $word =~ ^(-[a-zA-Z]*X|--request=)?(PUT|PATCH|POST)$ ]] && writes=1
     [[ $word == *$'\x01'* ]] && unknown=1
   done
