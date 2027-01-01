@@ -1,6 +1,6 @@
 //! What each action does, whether it can be done now, and the box that finds them.
 
-use crate::actions::KeyChoice;
+use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
 use fq_devices::{
     drum_kit,
@@ -320,6 +320,14 @@ impl<O: Output> Studio<O> {
                 return either(on, "Turn the loop off", "Turn the loop on");
             }
             ActionId::LoopClip => "Loop the chosen clip",
+            ActionId::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "Move the loop on",
+                LoopEdit::Earlier => "Move the loop back",
+                LoopEdit::Longer => "Loop twice as long",
+                LoopEdit::Shorter => "Loop half as long",
+                LoopEdit::StartHere => "Loop starts here",
+                LoopEdit::EndHere => "Loop ends here",
+            },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
             ActionId::Export => {
@@ -498,6 +506,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
                     None => Some(CHOOSE_CLIP),
@@ -981,6 +990,10 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
+            ActionId::LoopEdit(edit) => {
+                self.cancel_drag(text);
+                self.edit_loop(edit);
+            }
             ActionId::DeleteClip => self.clip_action(NoteAction::Delete, text),
             ActionId::SplitClips => {
                 self.cancel_drag(text);
