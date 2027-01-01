@@ -1,0 +1,23 @@
+---
+import Base from '../../layouts/Base.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const pages = [
+['install', 'Install and open Echea', 'There is no download yet. Here is how to build it yourself.'],
+['first-beat', 'Make your first beat', 'A two-bar beat with a bass line, saved as a sound file.'],
+['save-and-export', 'Save and export', 'Where your song is, how to go back and how to share the sound.'],
+['write-notes', 'Write notes', 'Add, move, copy and lengthen notes.'],
+['drum-parts', 'Build drum parts', 'Steps, kits, pads and your own sounds.'],
+['fix-a-problem', 'Fix a problem', 'No sound, a sudden close or a song that will not open.']];
+---
+
+<Base
+  page="help/"
+  title="Help | Echea"
+  description="Short guides to installing Echea, making a first beat and fixing common problems."
+>
+<div class="in banner"><h1>Help</h1><p class="lead">Short guides to the things you will want to do first.</p></div>
+<nav class="in index" aria-label="Help pages">
+{pages.map(([path, name, about]) => <a href={`${base}help/${path}/`}><h2>{name}</h2><p>{about}</p></a>)}
+</nav>
+</Base>
