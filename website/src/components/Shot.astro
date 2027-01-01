@@ -1,0 +1,7 @@
+---
+// A picture of the app, in the theme the page is shown in.
+const { name, width, height, alt } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+<img class="d" src={`${base}img/${name}-dark.webp`} width={width} height={height} loading="lazy" alt={alt}><img class="l" src={`${base}img/${name}-light.webp`} width={width} height={height} loading="lazy" alt={alt}>
