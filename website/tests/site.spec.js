@@ -291,3 +291,27 @@ test('an effect button starts where the melody does', async ({ page }) => {
   await page.locator('[data-clip="fx-echo"]').click();
   await expect.poll(() => page.evaluate(() => window.startedFrom)).toBeCloseTo(11.43, 1);
 });
+
+test('with less movement asked for, playing the song moves nothing', async ({ page }) => {
+  await page.goto('./');
+  const play = page.locator('#play');
+  await play.click();
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+  const drawn = () =>
+    page.evaluate(() => {
+      const head = document.getElementById('head');
+      return [getComputedStyle(head).opacity, getComputedStyle(head).transform, document.getElementById('app').scrollLeft];
+    });
+  await page.waitForTimeout(500);
+  const before = await drawn();
+  await page.waitForTimeout(1500);
+  expect(await drawn()).toEqual(before);
+  expect(before[0]).toBe('0');
+});
+
+for (const path of ['', 'features/', 'performance/', 'technical/', 'no-such-page']) {
+  test(`/${path} says there is no download yet`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    await expect(page.locator('main')).toContainText('There is no download yet.');
+  });
+}
