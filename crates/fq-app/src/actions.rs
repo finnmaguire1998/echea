@@ -38,6 +38,8 @@ pub enum KeyChoice {
     Keep,
     /// Whether only the key's rows show.
     Only,
+    /// Whether choosing another key also moves the notes.
+    Move,
     /// Whether the chosen clip has a key of its own.
     Part,
 }
@@ -46,7 +48,7 @@ impl KeyChoice {
     pub fn all() -> impl Iterator<Item = Self> {
         let roots = (0..12).map(Self::Root);
         let scales = Scale::ALL.into_iter().map(Self::Scale);
-        let rest = [Self::Keep, Self::Only, Self::Part];
+        let rest = [Self::Keep, Self::Only, Self::Move, Self::Part];
         [Self::None]
             .into_iter()
             .chain(roots)
@@ -61,6 +63,7 @@ impl KeyChoice {
             Self::Scale(scale) => format!("key.scale.{}", scale.name().to_lowercase()),
             Self::Keep => "key.keep".into(),
             Self::Only => "key.only".into(),
+            Self::Move => "key.move".into(),
             Self::Part => "key.part".into(),
         }
     }
@@ -285,6 +288,7 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::Paste),
         Note(NoteAction::Duplicate),
         Note(NoteAction::Delete),
+        Note(NoteAction::SwitchOff),
         Note(NoteAction::Join),
         Note(NoteAction::ClearMoves),
         Note(NoteAction::OctaveUp),
@@ -438,6 +442,7 @@ impl ActionId {
                 NoteAction::Paste => "notes.paste",
                 NoteAction::Duplicate => "notes.duplicate",
                 NoteAction::Delete => "notes.delete",
+                NoteAction::SwitchOff => "notes.switch_off",
                 NoteAction::Join => "notes.join",
                 NoteAction::ToKey => "notes.to_key",
                 NoteAction::OpenUp => "notes.open_up",
@@ -688,6 +693,7 @@ impl ActionId {
                 NoteAction::Cut | NoteAction::Copy | NoteAction::Paste => "",
                 NoteAction::Duplicate => "repeat copy",
                 NoteAction::Delete => "remove erase",
+                NoteAction::SwitchOff => "switch on mute unmute deactivate",
                 NoteAction::Join => "merge glue one",
                 NoteAction::ToKey => "scale fit in tune",
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
@@ -707,6 +713,7 @@ impl ActionId {
             Self::FinerGrid => "snap step smaller",
             Self::CoarserGrid => "snap step bigger wider",
             Self::Key(KeyChoice::Part) => "key scale tune notes fit part",
+            Self::Key(KeyChoice::Move) => "key scale transpose shift capo",
             Self::Key(_) => "key scale tune notes fit",
             Self::PartLength(_) | Self::PartLengthOther => {
                 "bars part clip loop longer shorter repeat"
@@ -824,6 +831,7 @@ impl ActionId {
                 NoteAction::Copy => letter('c'),
                 NoteAction::Paste => letter('v'),
                 NoteAction::Duplicate => letter('d'),
+                NoteAction::SwitchOff => shifted('d'),
                 NoteAction::Delete => Keys::Fixed("⌫"),
                 NoteAction::OctaveUp => Keys::Fixed("⇧ ↑"),
                 NoteAction::OctaveDown => Keys::Fixed("⇧ ↓"),
@@ -1315,6 +1323,7 @@ mod tests {
             "notes.paste",
             "notes.duplicate",
             "notes.delete",
+            "notes.switch_off",
             "notes.join",
             "notes.clear_movements",
             "notes.octave_up",
@@ -1347,6 +1356,8 @@ mod tests {
             "reshape.slide",
             "reshape.wobble",
             "reshape.new_melody",
+            "reshape.spread",
+            "reshape.vary",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1390,6 +1401,7 @@ mod tests {
             "key.scale.blues",
             "key.keep",
             "key.only",
+            "key.move",
             "key.part",
             "clip.bars_1",
             "clip.bars_2",

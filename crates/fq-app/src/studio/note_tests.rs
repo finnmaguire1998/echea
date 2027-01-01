@@ -1999,6 +1999,7 @@ fn every_item_in_more_works_like_its_keys() {
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
             NoteAction::OctaveDown => return t.key(Key::PageDown),
+            NoteAction::SwitchOff => return t.command_shift_d(),
         };
         t.shortcut(letter);
     };
@@ -2032,7 +2033,9 @@ fn every_item_in_more_works_like_its_keys() {
             }
             let looks = [NoteAction::ChooseAll, NoteAction::Copy, NoteAction::Fit];
             let edits = !looks.contains(&action);
-            assert_eq!(t.ticks() != all_played(), edits, "{action:?}");
+            // It leaves every note where it is.
+            let moves = edits && action != NoteAction::SwitchOff;
+            assert_eq!(t.ticks() != all_played(), moves, "{action:?}");
             let result = (t.ticks(), t.chosen(), t.described(), t.cell(60, 0));
             assert_eq!(t.undo(), edits);
             assert_eq!(t.ticks(), all_played(), "{action:?}");

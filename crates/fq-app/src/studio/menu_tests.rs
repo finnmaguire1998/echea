@@ -204,7 +204,8 @@ fn faint_items_follow_what_can_be_done() {
     assert_eq!(t.choosable(), with(&[]), "there is nothing in the song");
 
     t.click(60, 0);
-    let notes = [ActionId::Export, ActionId::Undo, CUT, COPY, SELECT_ALL];
+    let off = ActionId::Note(NoteAction::SwitchOff);
+    let notes = [ActionId::Export, ActionId::Undo, CUT, COPY, SELECT_ALL, off];
     assert_eq!(t.choosable(), with(&notes));
     t.choose_menu(COPY);
     assert!(t.can(PASTE));

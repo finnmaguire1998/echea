@@ -61,11 +61,20 @@ impl Panel {
         }
     }
 
+    /// The control that says which waves it is for. Two of them always need both.
+    pub fn waves(self) -> Option<ParameterId> {
+        match self {
+            Self::Movement => Some(MOVEMENT_WAVES),
+            Self::Filter => Some(FILTER_WAVES),
+            Self::Spread | Self::Slide => None,
+        }
+    }
+
     /// What goes back to its default when the panel goes. Of the two with a part in an old
     /// simple dial, [`remove`] sees to that part.
     fn controls(self) -> &'static [ParameterId] {
         match self {
-            Self::Movement => &[VIBRATO, LFO_SPEED, LFO_WAVE],
+            Self::Movement => &[VIBRATO, LFO_SPEED, LFO_WAVE, MOVEMENT_WAVES],
             Self::Filter => &[
                 BRIGHTNESS,
                 CUTOFF,
@@ -80,6 +89,7 @@ impl Panel {
                 SWEEP_WAVE,
                 SWEEP_SPEED,
                 WOBBLE,
+                FILTER_WAVES,
             ],
             Self::Spread => &[THICKNESS, WIDTH, SPREAD],
             Self::Slide => &[ONE_NOTE, GLIDE, ALWAYS_GLIDE],
@@ -150,6 +160,16 @@ pub fn state(panel: Panel, sound: &Sound) -> State {
         (true, true) => State::Off,
         (true, false) => State::On,
     }
+}
+
+/// The place of the only wave that a panel is for, or `None` for both. While Wave 2 is off, it
+/// does not count, and every panel changes Wave 1.
+pub fn only_wave(panel: Panel, sound: &Sound) -> Option<usize> {
+    if value(sound, WAVE_2_ON) == 0.0 {
+        return None;
+    }
+    let choice = value(sound, panel.waves()?);
+    (choice != BOTH_WAVES).then(|| usize::from(choice == ONLY_WAVE_2))
 }
 
 /// The sound with Cutoff, Vibrato and the filter's sweep as they are heard, for the widgets to
@@ -499,6 +519,30 @@ mod tests {
             assert_eq!(value(&now, id), expected);
         }
         assert_eq!(states(&now), [On; 4]);
+    }
+
+    #[test]
+    fn a_new_panel_is_for_both_waves() {
+        for (panel, id) in [
+            (Panel::Movement, MOVEMENT_WAVES),
+            (Panel::Filter, FILTER_WAVES),
+        ] {
+            let mut now = Sound::default();
+            add(&mut now, panel);
+            assert_eq!(only_wave(panel, &now), None);
+            for (choice, wave) in [(ONLY_WAVE_1, 0), (ONLY_WAVE_2, 1)] {
+                turn(&mut now, id, choice);
+                assert_eq!(only_wave(panel, &now), Some(wave));
+                let chosen = now.clone();
+                turn(&mut now, WAVE_2_ON, 0.0);
+                assert_eq!(only_wave(panel, &now), None);
+                turn(&mut now, WAVE_2_ON, 1.0);
+                assert_eq!(now, chosen, "the choice waited");
+            }
+            remove(&mut now, panel);
+            add(&mut now, panel);
+            assert_eq!(only_wave(panel, &now), None);
+        }
     }
 
     #[test]
