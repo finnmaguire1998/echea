@@ -15,6 +15,8 @@ use fq_dsp::filter::{Filter, FilterMode};
 use fq_dsp::noise::Noise;
 use fq_dsp::oscillator::{Oscillator, Waveform};
 
+use crate::level::from_db;
+
 /// How long an old sound takes to fade when the drum is hit again.
 const HIT_FADE_SECONDS: f32 = 0.003;
 const CUT_FADE_SECONDS: f32 = 0.005;
@@ -801,10 +803,6 @@ fn fall(envelope: &mut Envelope, seconds: f32) {
         release: 0.0,
     });
     envelope.press();
-}
-
-fn from_db(db: f32) -> f32 {
-    10_f32.powf(db / 20.0)
 }
 
 fn limited(value: f32, (low, high): (f32, f32), default: f32) -> f32 {

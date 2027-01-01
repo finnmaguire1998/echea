@@ -1,16 +1,14 @@
 //! An effect that turns the lows, mids and highs of a sound up or down.
 
-use std::sync::Arc;
-
 use fq_dsp::eq::{Band, BandShape};
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
-    Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
-    ProcessConfig, ProcessContext, Tail,
+    Curve, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
 };
 
-use crate::effect::{Controls, GLIDE_MS, Step, go_through};
+use crate::effect::{Controls, GLIDE_MS, effect_device};
+use crate::level::{from_db, narrowed};
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.tone";
@@ -42,69 +40,7 @@ pub struct Tone {
     sound: Option<Sound>,
 }
 
-impl Tone {
-    /// Every control at its default.
-    pub fn new() -> Self {
-        Self::with_values(&[])
-    }
-
-    /// Starts with these values instead. Limits them to what each control allows, and
-    /// ignores controls it does not have.
-    pub fn with_values(values: &[(ParameterId, f32)]) -> Self {
-        Self {
-            controls: Controls::new(descriptor(), values),
-            sound: None,
-        }
-    }
-}
-
-impl Default for Tone {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Device for Tone {
-    fn descriptor(&self) -> Arc<DeviceDescriptor> {
-        Arc::clone(&self.controls.descriptor)
-    }
-
-    fn prepare(&mut self, config: &ProcessConfig) {
-        let rate = config.sample_rate as f32;
-        self.sound = Some(Sound::new(rate, settings(&self.controls.values)));
-    }
-
-    fn process(&mut self, context: ProcessContext<'_>) {
-        let Self { controls, sound } = self;
-        go_through(context, |step| match step {
-            Step::Sound(left, right) => {
-                if let Some(sound) = sound {
-                    sound.render(left, right);
-                }
-            }
-            Step::Set(id, value) => {
-                controls.set(id, value);
-                if let Some(sound) = sound {
-                    sound.follow(settings(&controls.values));
-                }
-            }
-        });
-    }
-
-    fn reset(&mut self) {
-        if let Some(sound) = &mut self.sound {
-            sound.reset(settings(&self.controls.values));
-        }
-    }
-
-    fn latency_samples(&self) -> u32 {
-        0
-    }
-
-    fn tail(&self) -> Tail {
-        Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
-    }
-}
+effect_device!(Tone);
 
 /// What the sound is worked out from.
 #[derive(Clone, Copy)]
@@ -193,7 +129,7 @@ struct Sound {
 }
 
 impl Sound {
-    fn new(rate: f32, settings: Settings) -> Self {
+    fn new(rate: f32, values: [f32; 6]) -> Self {
         let glide = || Smoother::new(rate, GLIDE_MS / 1_000.0, 0.0);
         let mut sound = Self {
             rate,
@@ -209,11 +145,11 @@ impl Sound {
             rumble_on: false,
             fresh: true,
         };
-        sound.follow(settings);
+        sound.follow(values);
         sound
     }
 
-    fn follow(&mut self, settings: Settings) {
+    fn follow(&mut self, values: [f32; 6]) {
         let Settings {
             low,
             mid,
@@ -221,7 +157,7 @@ impl Sound {
             high,
             rumble,
             level,
-        } = settings;
+        } = settings(&values);
         self.rumble_on = rumble >= 0.5;
         self.at_defaults =
             low == 0.0 && mid == 0.0 && high == 0.0 && level == 0.0 && !self.rumble_on;
@@ -231,7 +167,7 @@ impl Sound {
             (&mut self.high, high),
             (&mut self.mid_at, mid_at.log2()),
             (&mut self.rumble, rumble),
-            (&mut self.level, 10_f32.powf(level / 20.0)),
+            (&mut self.level, from_db(level)),
         ];
         for (control, value) in controls {
             if self.fresh {
@@ -245,7 +181,7 @@ impl Sound {
         }
     }
 
-    fn reset(&mut self, settings: Settings) {
+    fn reset(&mut self, values: [f32; 6]) {
         for band in &mut self.bands {
             band.reset();
         }
@@ -253,7 +189,7 @@ impl Sound {
             side.reset();
         }
         self.fresh = true;
-        self.follow(settings);
+        self.follow(values);
     }
 
     fn bands_are_moving(&self) -> bool {
@@ -312,11 +248,6 @@ impl Sound {
     }
 }
 
-/// Limits the sample to what fits.
-fn narrowed(sample: f64) -> f32 {
-    sample.max(f64::from(f32::MIN)).min(f64::from(f32::MAX)) as f32
-}
-
 fn descriptor() -> DeviceDescriptor {
     let control = |id, name: &'static str, main, kind, help: &'static str| ParameterDescriptor {
         id,
@@ -334,19 +265,19 @@ fn descriptor() -> DeviceDescriptor {
         curve,
         smoothing_ms: GLIDE_MS,
     };
-    let gain = |most: f32| number("dB", -most, most, 0.0, Curve::Linear);
+    let turn = |most: f32| number("dB", -most, most, 0.0, Curve::Linear);
     DeviceDescriptor {
         id: ID.into(),
         name: "Tone".into(),
         kind: DeviceKind::Effect,
         parameters: vec![
-            control(LOW, "Low", true, gain(15.0), "Turns the bass up or down."),
-            control(MID, "Mid", true, gain(12.0), "Turns the middle up or down."),
+            control(LOW, "Low", true, turn(15.0), "Turns the bass up or down."),
+            control(MID, "Mid", true, turn(12.0), "Turns the middle up or down."),
             control(
                 HIGH,
                 "High",
                 true,
-                gain(15.0),
+                turn(15.0),
                 "Turns the treble up or down.",
             ),
             control(
@@ -367,7 +298,7 @@ fn descriptor() -> DeviceDescriptor {
                 LEVEL,
                 "Level",
                 false,
-                gain(24.0),
+                turn(24.0),
                 "How loud the sound is after this effect.",
             ),
         ],

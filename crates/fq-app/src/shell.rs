@@ -513,10 +513,6 @@ impl Widget for Shell {
         max
     }
 
-    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
-        Handled::No
-    }
-
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let window = ctx.rect();
         for (top, left) in &self.lines {
@@ -635,12 +631,6 @@ impl Widget for NotesPanel {
         ctx.place_child(grid, 0.0, 0.0);
         max
     }
-
-    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
-        Handled::No
-    }
-
-    fn paint(&self, _: &mut PaintCtx, _: &mut Scene) {}
 
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::GenericContainer);
