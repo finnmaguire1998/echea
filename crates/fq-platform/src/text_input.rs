@@ -71,7 +71,7 @@ thread_local! {
 /// the text and wake the program. Deal with stored text before the next event,
 /// or a key pressed straight afterwards can overtake it.
 ///
-/// Call it once, for the program's only window.
+/// Call it once for each window. The last `handler` gets the text of all of them.
 ///
 /// # Safety
 ///
@@ -82,8 +82,9 @@ pub unsafe fn watch(view: NonNull<c_void>, handler: impl Fn(Inserted) + 'static)
     // SAFETY: The caller promises that this is a live view.
     let view: &AnyObject = unsafe { view.cast().as_ref() };
     let (ours, _) = CLASSES.with(|classes| *classes.get_or_init(|| extend(view.class())));
-    // SAFETY: Our class extends the view's own class without adding storage,
-    // so everything that was true of the view still is. Key-value observing,
+    // SAFETY: Our class extends the class of the first view that was watched. A later
+    // window's view has that class, or the one that it extends, and our class adds no
+    // storage, so everything that was true of the view still is. Key-value observing,
     // part of macOS, changes the class of objects in the same way.
     unsafe { AnyObject::set_class(view, ours) };
 }

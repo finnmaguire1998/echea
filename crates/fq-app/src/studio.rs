@@ -83,6 +83,7 @@ mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod mixing;
+mod popping;
 #[cfg(test)]
 mod pack_tests;
 mod packs;
@@ -196,8 +197,8 @@ struct Ids {
     /// The menu of what was right-clicked.
     context: WidgetId,
     expand: WidgetId,
-    /// Gives the Mixer a window of its own.
-    mixer_window: WidgetId,
+    /// Gives the section that shows a window of its own.
+    own_window: WidgetId,
     /// Holds the grid and the keys.
     notes: WidgetId,
     roll: WidgetId,
@@ -264,13 +265,11 @@ impl Ids {
                     ],
                 },
                 self.sound.clone(),
-                Panel {
-                    tools: vec![item(self.mixer_window, ICON_BUTTON_WIDTH, GAP)],
-                    ..self.mixer.clone()
-                },
+                self.mixer.clone(),
             ],
             gives_way: self.lane,
             folding_tools: [self.reshape, self.quantise],
+            own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
@@ -494,7 +493,7 @@ impl<O: Output> Studio<O> {
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
             },
-            mixer_window: tree.add(root, mixer_window_button(&shortcuts)),
+            own_window: tree.add(root, own_window_button(NOTES, &shortcuts)),
             expand: tree.add(root, expand_button(false, &shortcuts)),
             notes: {
                 notes = tree.add(root, NotesPanel::default());
@@ -737,10 +736,8 @@ impl<O: Output> Studio<O> {
             };
             self.tree.focus(panel.focus, &mut services);
         }
-        if self.tree.takes_text() {
-            // An action from the Mixer's window can start typing in the main one.
-            self.bring_main();
-        }
+        // An action from one window can start typing in another.
+        self.follow_text_window();
     }
 
     /// Draws everything. Returns where the caret is, if something takes text.
@@ -1346,8 +1343,7 @@ impl<O: Output> Studio<O> {
     /// Returns whether anything changed.
     fn follow_levels(&mut self, now: Instant) -> bool {
         let mixed = self.follow_mixer_levels(now);
-        let shown = self.shell().panel().map(|panel| panel.id);
-        let is_shown = shown == Some(self.ids.sound.id);
+        let is_shown = self.shows(SOUND);
         self.sound
             .watch_levels(is_shown.then_some(self.tracks.chosen));
         if !is_shown {
@@ -1362,6 +1358,11 @@ impl<O: Output> Studio<O> {
         self.history.song()
     }
 
+    fn shell_ref(&self) -> &Shell {
+        let shell = self.tree.get(self.tree.root());
+        shell.expect("the root is the shell")
+    }
+
     fn shell(&mut self) -> &mut Shell {
         let shell = self.tree.get_mut(self.tree.root());
         shell.expect("the root is the shell")
@@ -1369,12 +1370,15 @@ impl<O: Output> Studio<O> {
 
     /// Shows a tab's panel. With `focus`, also gives it the keyboard.
     fn show_panel(&mut self, index: usize, focus: bool) {
-        if index != NOTES {
+        if self.windows.is_out(index) {
+            return;
+        }
+        if index != NOTES && !self.windows.is_out(NOTES) {
             self.keep_reshape();
         }
-        if index != MIXER {
-            self.windows.other_tab = index;
-        }
+        self.windows.showed(index);
+        let button = self.tree.get_mut(self.ids.own_window);
+        *button.expect("this widget is a button") = own_window_button(index, &self.shortcuts);
         self.shell().show_panel(index);
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
         tabs.expect("this widget is the tabs").select(index);
@@ -1384,7 +1388,7 @@ impl<O: Output> Studio<O> {
     /// Gives the panel nearly all the height, or shares it with the song again.
     fn set_expanded(&mut self, expanded: bool) {
         self.shell().set_expanded(expanded);
-        self.roll().show_lane(expanded);
+        self.show_lane_if_room();
         let button = self.tree.get_mut(self.ids.expand);
         *button.expect("this widget is a button") = expand_button(expanded, &self.shortcuts);
     }
@@ -1553,10 +1557,7 @@ impl<O: Output> Studio<O> {
     }
 
     fn shows_notes(&mut self) -> bool {
-        let roll = self.ids.roll;
-        self.shell()
-            .panel()
-            .is_some_and(|panel| panel.focus == roll)
+        self.shows(NOTES)
     }
 
     /// Turns the song into an empty one, as one step to undo.
@@ -1856,7 +1857,7 @@ impl<O: Output> Studio<O> {
     /// Leaves out what this track does not have, and makes the menu of lanes agree with the
     /// roll. Returns whether that changed.
     fn show_lanes(&mut self) -> bool {
-        let is_expanded = self.shell().is_expanded();
+        let is_expanded = self.shell().is_expanded() || self.windows.is_out(NOTES);
         let roll = self.roll();
         let is_drums = roll.is_drums();
         let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
@@ -2407,9 +2408,18 @@ fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
 }
 
-fn mixer_window_button(shortcuts: &Shortcuts) -> Button {
+/// What gives the section of this tab a window.
+fn window_action(tab: usize) -> ActionId {
+    match tab {
+        NOTES => ActionId::NotesWindow,
+        SOUND => ActionId::SoundWindow,
+        _ => ActionId::MixerWindow,
+    }
+}
+
+fn own_window_button(tab: usize, shortcuts: &Shortcuts) -> Button {
     let name = "Open in its own window";
-    icon_button(Icon::OwnWindow, name, ActionId::MixerWindow, shortcuts)
+    icon_button(Icon::OwnWindow, name, window_action(tab), shortcuts)
         .about("You can put it beside the song or on another screen.")
 }
 

@@ -170,7 +170,7 @@ struct App {
     painted: Option<Instant>,
     /// Something may have changed since then.
     changed: bool,
-    /// The main window, once it is open, and then the Mixer's while it has one.
+    /// The main window, once it is open, and then those of the sections that have one.
     panes: Vec<Pane>,
     /// The window that the pointer was last in.
     pointer_in: Place,
@@ -207,12 +207,7 @@ impl App {
             },
         )?;
         #[cfg(target_os = "macos")]
-        {
-            let messages = self.messages.clone();
-            // Waking only fails when the app is closing.
-            let wake = move || drop(messages.send_event(Message::Text));
-            self.typing.watch(&window, wake);
-        }
+        self.watch_typing(&window);
         let window = Arc::new(window);
         let size = window.inner_size();
         let gpu = WindowRenderer::new(window.clone(), size.width, size.height)?;
@@ -243,38 +238,54 @@ impl App {
         self.pane(Place::Main).map(|pane| &pane.window)
     }
 
-    /// Opens or closes the Mixer's own window, as the studio wants it.
-    fn follow_mixer_window(&mut self, event_loop: &ActiveEventLoop) {
-        let wanted = self.studio.has_mixer_window();
-        if wanted == self.pane(Place::Mixer).is_some() {
-            return;
-        }
-        if wanted {
-            if let Err(why) = self.open_mixer(event_loop) {
-                self.studio.no_mixer_window(&why, &mut self.text);
-            }
-        } else {
-            let had_keyboard = self.pane(Place::Mixer).is_some_and(|pane| pane.focused);
-            self.panes.retain(|pane| pane.place != Place::Mixer);
-            (self.pointer_in, self.files_in) = (Place::Main, Place::Main);
-            if let Some(main) = self.panes.first_mut() {
-                // The system gives it the keyboard now, but only says so in a moment.
-                main.focused |= had_keyboard;
-            }
-        }
-        self.show_change();
+    /// Collects the text that a window is given without key presses.
+    #[cfg(target_os = "macos")]
+    fn watch_typing(&self, window: &Window) {
+        let messages = self.messages.clone();
+        // Waking only fails when the app is closing.
+        let wake = move || drop(messages.send_event(Message::Text));
+        self.typing.watch(window, wake);
     }
 
-    fn open_mixer(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+    /// Opens or closes the windows of the sections, as the studio wants them.
+    fn follow_own_windows(&mut self, event_loop: &ActiveEventLoop) {
+        for place in Place::OWN {
+            let wanted = self.studio.has_window(place);
+            if wanted == self.pane(place).is_some() {
+                continue;
+            }
+            if wanted {
+                if let Err(why) = self.open_own(event_loop, place) {
+                    self.studio.no_window(place, &why, &mut self.text);
+                }
+            } else {
+                let had_keyboard = self.pane(place).is_some_and(|pane| pane.focused);
+                self.panes.retain(|pane| pane.place != place);
+                if self.pointer_in == place {
+                    self.pointer_in = Place::Main;
+                }
+                if self.files_in == place {
+                    self.files_in = Place::Main;
+                }
+                if let Some(main) = self.panes.first_mut() {
+                    // The system gives it the keyboard now, but only says so in a moment.
+                    main.focused |= had_keyboard;
+                }
+            }
+            self.show_change();
+        }
+    }
+
+    fn open_own(&mut self, event_loop: &ActiveEventLoop, place: Place) -> Result<(), String> {
         let main = self.pane(Place::Main);
         let Some((main, gpu)) = main.and_then(|main| Some((main, main.gpu.as_ref()?))) else {
             // The app is closing.
             return Ok(());
         };
         let attributes = Window::default_attributes()
-            .with_title(mixer_title(&self.studio.title().0))
-            .with_inner_size(LogicalSize::<f32>::from(windows::FIRST_MIXER))
-            .with_min_inner_size(LogicalSize::<f32>::from(windows::SMALLEST_MIXER))
+            .with_title(own_title(place, &self.studio.title().0))
+            .with_inner_size(LogicalSize::<f32>::from(place.first_size()))
+            .with_min_inner_size(LogicalSize::<f32>::from(place.smallest_size()))
             .with_theme(Some(title_bar_style(self.theme)))
             // Until it is in its place.
             .with_visible(false);
@@ -283,29 +294,31 @@ impl App {
             .map_err(|e| e.to_string())?;
         if let Ok(inner) = main.window.inner_position() {
             let scale = zoom::scale(main.window.scale_factor(), main.zoom);
-            let [x, y] = self.studio.mixer_came_from().map(f64::from);
-            let mut place = [
+            let [x, y] = self.studio.came_from(place).map(f64::from);
+            let mut at = [
                 f64::from(inner.x) + x * scale,
                 f64::from(inner.y) + y * scale,
             ];
             if let Some(screen) = main.window.current_monitor() {
-                let (at, room) = (screen.position(), screen.size());
+                let (corner, room) = (screen.position(), screen.size());
                 let size = window.outer_size();
-                place = windows::on_screen(
-                    place,
+                at = windows::on_screen(
+                    at,
                     [size.width.into(), size.height.into()],
-                    [at.x.into(), at.y.into()],
+                    [corner.x.into(), corner.y.into()],
                     [room.width.into(), room.height.into()],
                 );
             }
-            window.set_outer_position(PhysicalPosition::new(place[0], place[1]));
+            window.set_outer_position(PhysicalPosition::new(at[0], at[1]));
         }
         let window = Arc::new(window);
         let size = window.inner_size();
         let gpu = gpu.beside(Arc::clone(&window), size.width, size.height)?;
+        #[cfg(target_os = "macos")]
+        self.watch_typing(&window);
         window.set_visible(true);
         window.request_redraw();
-        self.panes.push(Pane::new(Place::Mixer, window, gpu));
+        self.panes.push(Pane::new(place, window, gpu));
         Ok(())
     }
 
@@ -326,10 +339,13 @@ impl App {
 
     /// Does what the window must do after input, which says whether to draw again.
     fn follow(&mut self, redraw: bool) {
-        let Some(window) = self.window() else { return };
-        let window = Arc::clone(window);
-        if self.studio.take_input_method_reset() {
-            self.typing.reset(&window);
+        if self.window().is_none() {
+            return;
+        }
+        if self.studio.take_input_method_reset()
+            && let Some(pane) = self.panes.iter().find(|pane| pane.focused)
+        {
+            self.typing.reset(&pane.window);
         }
         self.show_pointer();
         if redraw {
@@ -419,7 +435,7 @@ impl App {
             let size = pane.size();
             let zoom = match pane.place {
                 Place::Main => self.studio.zoom_for(size),
-                Place::Mixer => self.studio.zoom_for_mixer(size),
+                place => self.studio.zoom_for_window(place, size),
             };
             let before = std::mem::replace(&mut pane.zoom, zoom);
             if before != zoom {
@@ -430,7 +446,7 @@ impl App {
             let size = Size::new(width, height);
             match pane.place {
                 Place::Main => main_size = size,
-                Place::Mixer => self.studio.set_mixer_size(size),
+                place => self.studio.set_window_size(place, size),
             }
         }
         if zoomed {
@@ -447,14 +463,29 @@ impl App {
         (self.painted, self.changed) = (Some(now), false);
         // Another app may be in front only briefly, so leave typing as it was.
         if self.active {
-            let caret = caret.map(|area| Rect {
-                x: zoom::to_system(area.x, zoom),
-                y: zoom::to_system(area.y, zoom),
-                w: zoom::to_system(area.w, zoom),
-                h: zoom::to_system(area.h, zoom),
-            });
-            self.typing.place_caret(&self.panes[0].window, caret);
+            self.place_caret(caret);
         }
+    }
+
+    /// Tells the window that the caret is in where it is, or the one with the keyboard that
+    /// nothing takes text.
+    fn place_caret(&mut self, caret: Option<Rect>) {
+        let has_caret = |pane: &&Pane| {
+            caret.is_some_and(|area| Place::nearest(area.x) == pane.place)
+        };
+        let pane = self.panes.iter().find(has_caret);
+        let pane = pane.or_else(|| self.panes.iter().find(|pane| pane.focused));
+        let Some(pane) = pane.or(self.panes.first()) else {
+            return;
+        };
+        let ([left, top], zoom) = (pane.place.corner(), pane.zoom);
+        let caret = caret.map(|area| Rect {
+            x: zoom::to_system(area.x - left, zoom),
+            y: zoom::to_system(area.y - top, zoom),
+            w: zoom::to_system(area.w, zoom),
+            h: zoom::to_system(area.h, zoom),
+        });
+        self.typing.place_caret(&pane.window, caret);
     }
 
     /// Gives the pointer the shape of what is under it, in the window that it is in.
@@ -579,8 +610,8 @@ impl App {
         if request == Request::Quit {
             return event_loop.exit();
         }
-        // It is asked on the main window, which may be behind the Mixer's or in the Dock.
-        let another = self.pane(Place::Mixer).is_some();
+        // It is asked on the main window, which may be behind another or in the Dock.
+        let another = self.panes.len() > 1;
         if let Some(main) = self
             .pane(Place::Main)
             .filter(|main| another && !main.focused)
@@ -658,8 +689,8 @@ impl App {
         window.set_title(&format!("{} – Echea", title.0));
         #[cfg(target_os = "macos")]
         winit::platform::macos::WindowExtMacOS::set_document_edited(&**window, !title.1);
-        if let Some(mixer) = self.pane(Place::Mixer) {
-            mixer.window.set_title(&mixer_title(&title.0));
+        for pane in self.panes.iter().filter(|pane| pane.place != Place::Main) {
+            pane.window.set_title(&own_title(pane.place, &title.0));
         }
         self.title = Some(title);
     }
@@ -712,20 +743,20 @@ impl App {
         }
         let done = match place {
             Place::Main => self.move_window(&event),
-            Place::Mixer if windows::closes(&event) => {
-                self.close_mixer();
+            place if windows::closes(&event) => {
+                self.close_own(place);
                 true
             }
-            Place::Mixer => false,
+            _ => false,
         };
         if !done {
             self.send(&event);
         }
     }
 
-    /// Puts the Mixer back in its tab. Its window closes once this event is dealt with.
-    fn close_mixer(&mut self) {
-        self.studio.put_mixer_back(&mut self.text);
+    /// Puts a section back in its tab. Its window closes once this event is dealt with.
+    fn close_own(&mut self, place: Place) {
+        self.studio.put_back(place, &mut self.text);
         self.show_change();
     }
 
@@ -774,7 +805,7 @@ impl ApplicationHandler<Message> for App {
             return;
         };
         match &event {
-            WindowEvent::CloseRequested if place == Place::Mixer => self.close_mixer(),
+            WindowEvent::CloseRequested if place != Place::Main => self.close_own(place),
             // Without dialogs, unsaved edits are offered the next time instead.
             WindowEvent::CloseRequested if cfg!(not(target_os = "macos")) => event_loop.exit(),
             WindowEvent::CloseRequested => self.studio.ask_to_quit(&mut self.text),
@@ -891,7 +922,7 @@ impl ApplicationHandler<Message> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.drop_files();
-        self.follow_mixer_window(event_loop);
+        self.follow_own_windows(event_loop);
         if let Some(place) = self.studio.take_to_front()
             && let Some(pane) = self.pane(place)
         {
@@ -920,9 +951,9 @@ impl ApplicationHandler<Message> for App {
     }
 }
 
-/// The title of the Mixer's own window, for a song of this name.
-fn mixer_title(song: &str) -> String {
-    format!("Mixer – {song}")
+/// The title of a section's own window, for a song of this name.
+fn own_title(place: Place, song: &str) -> String {
+    format!("{} – {song}", place.name())
 }
 
 fn run() -> Result<(), String> {

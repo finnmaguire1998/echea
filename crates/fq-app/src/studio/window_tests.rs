@@ -4,7 +4,7 @@ use super::{tests::Test, *};
 use crate::{
     SMALLEST_WINDOW,
     mixer::StripIds,
-    windows::{FIRST_MIXER, MIXER_CORNER, SMALLEST_MIXER},
+    windows::Place,
 };
 
 impl Test {
@@ -28,7 +28,7 @@ impl Test {
     fn with_mixer_window() -> Self {
         let mut t = Self::with_three();
         t.show_mixer();
-        t.click_on(t.studio.ids.mixer_window);
+        t.click_on(t.studio.ids.own_window);
         assert_eq!(t.follow_windows(), Some(Place::Mixer));
         t
     }
@@ -43,8 +43,13 @@ impl Test {
 
     fn is_in_own_window(&self, id: WidgetId) -> bool {
         let [x, y] = self.middle(id);
-        let (w, h) = FIRST_MIXER;
-        Rect::new(MIXER_CORNER[0], MIXER_CORNER[1], w, h).contains([x, y])
+        let (w, h) = Place::Mixer.first_size();
+        Rect::new(Place::Mixer.corner()[0], Place::Mixer.corner()[1], w, h).contains([x, y])
+    }
+
+    /// Whether any of the Mixer still shows beside the song.
+    fn has_strips_in_main(&self) -> bool {
+        self.mixer_shows() && !self.is_in_own_window(self.strip_of(0).fader)
     }
 
     fn name(&mut self) -> String {
@@ -67,8 +72,8 @@ fn the_button_opens_the_mixer_in_a_window_and_the_panel_shows_what_it_did_before
         let mut t = Test::with_three();
         t.studio.show_panel(before, true);
         t.studio.layout(t.size, &mut t.text);
-        let button = t.studio.ids.mixer_window;
-        assert!(!t.is_visible(button), "there is nothing for it to do here");
+        let button = t.studio.ids.own_window;
+        assert!(t.is_visible(button), "the notes and the sound have windows too");
         t.show_mixer();
         let (button, expand) = (
             t.studio.tree.rect(button),
@@ -77,12 +82,12 @@ fn the_button_opens_the_mixer_in_a_window_and_the_panel_shows_what_it_did_before
         assert!(button.x + button.w < expand.x && button.y == expand.y);
         let panel = t.studio.tree.rect(t.studio.mixer.area());
 
-        t.click_on(t.studio.ids.mixer_window);
-        assert!(t.studio.has_mixer_window());
-        assert_eq!(t.studio.mixer_came_from(), [panel.x, panel.y]);
+        t.click_on(t.studio.ids.own_window);
+        assert!(t.studio.has_window(Place::Mixer));
+        assert_eq!(t.studio.came_from(Place::Mixer), [panel.x, panel.y]);
         assert_eq!(t.follow_windows(), Some(Place::Mixer));
         assert_eq!(t.shown_tab(), before);
-        assert!(!t.is_visible(t.studio.ids.mixer_window));
+        assert!(!t.has_strips_in_main(), "the mixer has gone");
         for place in 0..3 {
             let strip = t.strip_of(place);
             for id in [strip.name, strip.pan, strip.mute, strip.solo, strip.fader] {
@@ -116,7 +121,7 @@ fn the_tab_stays_with_a_mark_and_choosing_it_brings_the_window_forward() {
         assert!(t.mixer_shows());
         assert_eq!(t.focused(), Some(t.strip_of(1).name));
     }
-    t.studio.put_mixer_back(&mut t.text);
+    t.studio.put_back(Place::Mixer, &mut t.text);
     t.studio.layout(t.size, &mut t.text);
     assert!(
         t.studio.tree.rect(t.studio.ids.tabs).w < wide,
@@ -128,14 +133,14 @@ fn the_tab_stays_with_a_mark_and_choosing_it_brings_the_window_forward() {
 fn closing_the_window_puts_the_mixer_back_in_its_tab_and_changes_nothing_else() {
     let mut t = Test::with_mixer_window();
     let (song, can_redo) = (t.studio.song().clone(), t.studio.history.can_redo());
-    t.studio.put_mixer_back(&mut t.text);
+    t.studio.put_back(Place::Mixer, &mut t.text);
     t.studio.layout(t.size, &mut t.text);
-    assert!(!t.studio.has_mixer_window());
+    assert!(!t.studio.has_window(Place::Mixer));
     assert_eq!(t.studio.song(), &song);
     assert_eq!(t.studio.history.can_redo(), can_redo);
     assert_eq!(t.shown_tab(), NOTES);
     assert!(!t.mixer_shows());
-    let [x, y] = MIXER_CORNER;
+    let [x, y] = Place::Mixer.corner();
     assert_eq!(t.studio.tree.hit_test([x + 10.0, y + 10.0]), None);
     assert_eq!(t.focused(), Some(t.studio.ids.roll));
     // The tab works as it always did.
@@ -145,7 +150,7 @@ fn closing_the_window_puts_the_mixer_back_in_its_tab_and_changes_nothing_else() 
     assert!(t.mixer_shows() && !t.is_in_own_window(t.strip_of(0).fader));
     assert_eq!(t.studio.take_to_front(), None);
     // Closing what is not open does nothing.
-    t.studio.put_mixer_back(&mut t.text);
+    t.studio.put_back(Place::Mixer, &mut t.text);
     assert_eq!(t.shown_tab(), MIXER);
 }
 
@@ -154,13 +159,13 @@ fn find_opens_the_window_and_then_offers_to_put_the_mixer_back() {
     let mut t = Test::with_three();
     assert_eq!(t.name(), "Open the Mixer in its own window");
     assert!(t.choose_in_box(ActionId::MixerWindow));
-    assert!(t.studio.has_mixer_window());
+    assert!(t.studio.has_window(Place::Mixer));
     assert_eq!(t.follow_windows(), Some(Place::Mixer));
     assert_eq!(t.shown_tab(), NOTES);
     assert_eq!(t.name(), "Put the Mixer back");
     t.go_to(Place::Main);
     assert!(t.choose_in_box(ActionId::MixerWindow));
-    assert!(!t.studio.has_mixer_window());
+    assert!(!t.studio.has_window(Place::Mixer));
     assert_eq!(t.studio.take_to_front(), None);
 }
 
@@ -320,7 +325,7 @@ fn each_window_keeps_its_place_and_a_click_lands_on_what_was_clicked() {
     });
     let scrolled = t.studio.tree.rect(t.strip_of(0).name).x;
     assert!(
-        scrolled < MIXER_CORNER[0],
+        scrolled < Place::Mixer.corner()[0],
         "the chosen strip is out of sight"
     );
     t.go_to(Place::Main);
@@ -337,13 +342,13 @@ fn tab_goes_around_the_mixers_window_only() {
     for _ in 0..40 {
         t.key(Key::Tab);
         let id = t.focused().unwrap();
-        assert!(t.studio.tree.is_in_second(id));
+        assert_eq!(t.studio.tree.window_of_widget(id), Place::Mixer.corner()[0]);
     }
     t.go_to(Place::Main);
     for _ in 0..40 {
         t.key(Key::Tab);
         let id = t.focused().unwrap();
-        assert!(!t.studio.tree.is_in_second(id));
+        assert_eq!(t.studio.tree.window_of_widget(id), 0.0);
     }
 }
 
@@ -353,7 +358,7 @@ fn another_song_shows_in_the_window_that_stays() {
     assert!(t.is_visible(t.strip_of(2).name));
     t.studio.replace_song(Some(Song::default()), &mut t.text);
     t.studio.layout(t.size, &mut t.text);
-    assert!(t.studio.has_mixer_window());
+    assert!(t.studio.has_window(Place::Mixer));
     assert!(t.is_visible(t.strip_of(0).name) && t.is_in_own_window(t.strip_of(0).name));
     assert!(!t.is_visible(t.strip_of(1).name));
 }
@@ -377,12 +382,12 @@ fn expand_and_double_clicking_a_clip_still_work_beside_the_window() {
 #[test]
 fn everything_in_the_smallest_window_can_be_reached() {
     let mut t = Test::with_mixer_window();
-    let (w, h) = SMALLEST_MIXER;
-    t.studio.set_mixer_size(Size::new(w, h));
+    let (w, h) = Place::Mixer.smallest_size();
+    t.studio.set_window_size(Place::Mixer, Size::new(w, h));
     let (width, height) = SMALLEST_WINDOW;
     t.size = Size::new(width, height);
     t.studio.layout(t.size, &mut t.text);
-    let [x, y] = MIXER_CORNER;
+    let [x, y] = Place::Mixer.corner();
     let window = Rect::new(x, y, w, h);
     let strip = t.strip_of(0);
     let main = t.studio.mixer.main();
@@ -412,10 +417,10 @@ fn each_window_has_its_own_largest_zoom() {
     }
     let chosen = t.studio.zoom_for(large);
     assert_eq!(chosen, 1.5);
-    let (w, h) = SMALLEST_MIXER;
-    assert_eq!(t.studio.zoom_for_mixer(Size::new(w, h)), 1.0);
-    assert_eq!(t.studio.zoom_for_mixer(Size::new(w * 1.25, h * 3.0)), 1.25);
-    assert_eq!(t.studio.zoom_for_mixer(Size::new(w * 3.0, h * 3.0)), 1.5);
+    let (w, h) = Place::Mixer.smallest_size();
+    assert_eq!(t.studio.zoom_for_window(Place::Mixer, Size::new(w, h)), 1.0);
+    assert_eq!(t.studio.zoom_for_window(Place::Mixer, Size::new(w * 1.25, h * 3.0)), 1.25);
+    assert_eq!(t.studio.zoom_for_window(Place::Mixer, Size::new(w * 3.0, h * 3.0)), 1.5);
     assert_eq!(
         t.studio.zoom_for(large),
         chosen,
@@ -437,10 +442,10 @@ fn nothing_is_painted_between_the_windows() {
             }
             _ => continue,
         };
-        if right < MIXER_CORNER[0] / 2.0 {
+        if right < Place::Mixer.corner()[0] / 2.0 {
             main += 1;
         } else {
-            assert!(left > MIXER_CORNER[0] - 200.0, "{item:?}");
+            assert!(left > Place::Mixer.corner()[0] - 200.0, "{item:?}");
             mixer += 1;
         }
     }

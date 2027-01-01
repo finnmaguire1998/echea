@@ -264,7 +264,7 @@ impl<O: Output> Studio<O> {
             (ids.turn_loop, ActionId::Loop),
             (ids.quantise, ActionId::Note(NoteAction::Quantise)),
             (ids.expand, ActionId::Expand),
-            (ids.mixer_window, ActionId::MixerWindow),
+            (ids.own_window, window_action(self.shell_ref().shown_panel())),
             (ids.show_keys, ActionId::ShowKeys),
         ] {
             let button = self.tree.get_mut::<Button>(id);

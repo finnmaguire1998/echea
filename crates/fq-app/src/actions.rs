@@ -128,6 +128,10 @@ pub enum ActionId {
     ShowMixer,
     /// Give the Mixer a window of its own, or put it back in its tab.
     MixerWindow,
+    /// The same for the notes.
+    NotesWindow,
+    /// The same for the sound.
+    SoundWindow,
     Expand,
     ShowKeys,
     /// Show or hide the Instruments panel.
@@ -258,6 +262,8 @@ pub fn all() -> Vec<ActionId> {
         ShowSound,
         ShowMixer,
         MixerWindow,
+        NotesWindow,
+        SoundWindow,
         ClearPeak,
         Expand,
         ShowKeys,
@@ -397,6 +403,8 @@ impl ActionId {
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
             Self::MixerWindow => "view.mixer_window",
+            Self::NotesWindow => "view.notes_window",
+            Self::SoundWindow => "view.sound_window",
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
@@ -548,6 +556,8 @@ impl ActionId {
             | Self::ShowSound
             | Self::ShowMixer
             | Self::MixerWindow
+            | Self::NotesWindow
+            | Self::SoundWindow
             | Self::ClearPeak
             | Self::Expand
             | Self::ShowKeys
@@ -646,7 +656,9 @@ impl ActionId {
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
-            Self::MixerWindow => "separate second screen pop out detach float dock",
+            Self::MixerWindow | Self::NotesWindow | Self::SoundWindow => {
+                "separate second screen pop out detach float dock"
+            }
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
@@ -1279,6 +1291,8 @@ mod tests {
             "view.sound",
             "view.mixer",
             "view.mixer_window",
+            "view.notes_window",
+            "view.sound_window",
             "view.clear_peak",
             "view.expand",
             "view.keys",
