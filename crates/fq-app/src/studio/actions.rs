@@ -401,6 +401,7 @@ impl<O: Output> Studio<O> {
                     "Click only while recording",
                 );
             }
+            ActionId::GoToBar => "Go to a bar",
             ActionId::Loop => {
                 let on = self.song().loop_range().on;
                 return either(on, "Turn the loop off", "Turn the loop on");
@@ -1050,6 +1051,7 @@ impl<O: Output> Studio<O> {
         let fields = [
             self.tracks.list.field(),
             self.ids.length_field,
+            self.ids.position_field,
             self.instruments.field(),
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
@@ -1139,6 +1141,7 @@ impl<O: Output> Studio<O> {
                     ..clicks
                 });
             }
+            ActionId::GoToBar => self.start_going(text),
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
             ActionId::LoopEdit(edit) => {
