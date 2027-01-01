@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { version } from '../src/release.js';
 
 // Every test also fails on an error in the page, a request that fails, or a
 // request to another site.
@@ -315,6 +316,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
 
 for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
+    test.skip(!!version, 'a version is published');
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
   });
