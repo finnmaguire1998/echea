@@ -82,6 +82,10 @@ pub enum ActionId {
     /// Open the song at this place of the list of recent ones.
     OpenRecent(u8),
     /// Empty that list.
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        expect(dead_code, reason = "only the Mac's menu has it")
+    )]
     ClearRecent,
     Save,
     SaveAs,
