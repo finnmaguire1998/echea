@@ -13,6 +13,7 @@ use std::{
 
 use fq_devices::{
     controls::{WAVE_1, WAVE_2_ON},
+    crush, drive,
     drum_kit::{self, PLACES},
     echo, filter,
     presets::{self, Preset},
@@ -46,7 +47,7 @@ use crate::{
     pads::{Asked, PadBoard, PadFace},
     pictures::{Picture, Shape},
     rack::{self, BANK},
-    route_map::{self, RouteMap},
+    route_map::{self, RouteMap, Stop},
     shell::Panel,
     sound::known_instrument,
     synth_cards::SynthCards,
@@ -64,7 +65,15 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 5] = [echo::ID, tone::ID, filter::ID, utility::ID, reverb::ID];
+const PANEL_EFFECTS: [&str; 7] = [
+    echo::ID,
+    tone::ID,
+    filter::ID,
+    utility::ID,
+    reverb::ID,
+    crush::ID,
+    drive::ID,
+];
 const TURN: &str = "Turn into pads";
 
 /// Controls of the sampler. These ids are permanent.
@@ -649,10 +658,18 @@ impl SoundPanel {
     ) -> bool {
         let panels = self.panels.iter().map(|panel| {
             let on = synth_panels::state(*panel, sound) == State::On;
-            (panel.name().to_owned(), on)
+            Stop {
+                name: panel.name().to_owned(),
+                on,
+                wave: synth_panels::only_wave(*panel, sound),
+            }
         });
         let effects = names.iter().zip(row);
-        let effects = effects.map(|(name, (_, effect))| (name.clone(), effect.is_on()));
+        let effects = effects.map(|(name, (_, effect))| Stop {
+            name: name.clone(),
+            on: effect.is_on(),
+            wave: None,
+        });
         let stops: Vec<_> = panels.chain(effects).collect();
         let wave_2 = synth_panels::value(sound, WAVE_2_ON) != 0.0;
         RouteMap::show(tree, self.map, color, wave_2, &stops)
@@ -1138,6 +1155,11 @@ impl SoundPanel {
         Some(PLACES[now.drum].pitch)
     }
 
+    /// Whether this is the small button that tries the drum that shows.
+    pub fn is_hear_button(&self, id: WidgetId) -> bool {
+        self.now().hear == Some(id)
+    }
+
     /// Whether this is a button about the instrument's sounds.
     pub fn is_tool(&self, id: WidgetId) -> bool {
         self.replace() == Some(id)
@@ -1435,7 +1457,7 @@ impl Instrument {
         if let Some(synth) = &self.synth {
             let view = synth_panels::view(sound);
             changed |= self.shown.show(tree, &view, color);
-            changed |= synth.show(tree, sound, &view, &self.shown);
+            changed |= synth.show(tree, (sound, &view), color, &self.shown);
         } else {
             changed |= self.shown.show(tree, sound, color);
         }
@@ -1899,6 +1921,7 @@ mod tests {
     use super::*;
     use crate::{
         card::Switch, filter_panel::TypeButton, keys::tests::NoClipboard, synth_panels::Panel,
+        wave_button::WaveButton,
     };
 
     /// The panel's room in the smallest window, and at 1280 × 800.
@@ -2102,7 +2125,9 @@ mod tests {
                     blocks,
                     more,
                 } => {
-                    ids.extend(pictures);
+                    // A low card with many controls in a narrow panel has no picture.
+                    let shows = |id: &&WidgetId| self.tree.rect(**id).w > 0.0;
+                    ids.extend(pictures.iter().filter(shows));
                     ids.extend(cells.iter().flat_map(cell));
                     for block in blocks.iter().filter(|_| *more) {
                         ids.push(block.name);
@@ -2183,6 +2208,9 @@ mod tests {
             FILTER_PANEL,
             SPREAD_PANEL,
             SLIDE_PANEL,
+            // Buttons in the top line.
+            FILTER_WAVES,
+            MOVEMENT_WAVES,
         ];
         assert_eq!(others, expected.iter().map(|id| id.0).collect());
         let own: BTreeSet<_> = own.iter().map(|(id, _)| id.0).collect();
@@ -2423,6 +2451,12 @@ mod tests {
                             }
                         }
                     }
+                    // The synth hides the pictures of panels that are not in front.
+                    if size == LARGE && kind != Track::SYNTH {
+                        for picture in test.panel.pictures() {
+                            assert!(test.tree.rect(picture).w > 0.0, "{what}");
+                        }
+                    }
                     let add = if kind != Track::SYNTH {
                         test.panel.add()[usize::from(count == 8)]
                     } else if size.h < route_map::LEAST_ROOM {
@@ -2441,7 +2475,7 @@ mod tests {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
             for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1].map(|e| (*k, e))) {
-                let mut test = Test::with(Size::new(12_000.0, size.h), kind).with_echoes(effects);
+                let mut test = Test::with(Size::new(16_000.0, size.h), kind).with_echoes(effects);
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
                     // The longest names and values.
@@ -2657,6 +2691,8 @@ mod tests {
                     seen.push(format!("{:?}", menu.chosen()));
                 } else if let Some(graph) = tree.get::<Graph>(id) {
                     seen.push(format!("{:?}", graph.points()));
+                } else if let Some(button) = tree.get::<WaveButton>(id) {
+                    seen.push(format!("{}", button.chosen));
                 } else if let Some(switch) = tree.get::<Switch>(id) {
                     seen.push(format!("{}", switch.on));
                 }
@@ -2698,6 +2734,16 @@ mod tests {
                     if parameter.id == SWEEP_SPEED {
                         // It is only used with a wave of its own.
                         test.set(SWEEP_WAVE.0, 1.0);
+                    }
+                    if parameter.id == MOVEMENT_WAVES {
+                        // Its buttons are on a panel that is not there without this.
+                        test.set(VIBRATO.0, 20.0);
+                        test.show();
+                        let other = look(&mut test);
+                        test.set(MOVEMENT_WAVES.0, default);
+                        test.show();
+                        assert_ne!(look(&mut test), other);
+                        continue;
                     }
                     test.show();
                     let name = &parameter.name;

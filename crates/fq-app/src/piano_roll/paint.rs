@@ -119,7 +119,15 @@ impl PianoRoll {
                 Look::Chosen => theme.chosen_note_at(note.velocity),
                 Look::Shortened | Look::Removed => faint,
             };
-            self.paint_note(grid, note, fill, scene);
+            if self.is_on(id) {
+                self.paint_note(grid, note, fill, scene);
+            } else {
+                let color = match look {
+                    Look::Chosen => theme.chosen_note_at(note.velocity),
+                    _ => theme.track_note(self.color, note.velocity),
+                };
+                self.paint_hollow(grid, note, color, scene);
+            }
         }
         for line in self.crowded_lines(grid) {
             scene.fill(line, 0.0, theme.faint_text());
@@ -159,6 +167,19 @@ impl PianoRoll {
             border: 1.0,
             border_color: theme.accent(),
         });
+    }
+
+    /// A note that is switched off: faint, with only its edge clear.
+    fn paint_hollow(&self, grid: Rect, note: Note, color: Color, scene: &mut Scene) {
+        if let Some(area) = self.note_area(grid, note) {
+            scene.push(Primitive::Quad {
+                rect: area,
+                radius: CORNER.min(area.w / 2.0).min(area.h / 2.0),
+                fill: color.with_opacity(OFF_FILL),
+                border: OFF_EDGE,
+                border_color: color.with_opacity(OFF_BORDER),
+            });
+        }
     }
 
     pub(super) fn paint_note(&self, grid: Rect, note: Note, fill: Color, scene: &mut Scene) {

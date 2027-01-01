@@ -7,14 +7,15 @@ import Player from '../components/Player.astro';
 const effects = [['dry','No effect'],['echo','Echo'],['reverb','Reverb'],['filter','Filter'],['tone','Tone']];
 const features = [
 ['Write',['Draw, move, cut and copy notes, by mouse or keyboard','Pick a key and keep every note in it','Quantise notes, or set a timing you can change later','Strum chords, reverse a melody or fill its gaps with note tools','Make notes slide, or wobble in pitch, brightness or loudness']],
-['Play and record',['Play with your computer’s keys or a MIDI keyboard','Record the sustain pedal and both wheels','Hear a count-in and a metronome','Keep what you played while Record was off','Choose which speakers or headphones it plays on']],
+['Play and record',['Play with your computer’s keys or a MIDI keyboard','Play softly or hard from the computer’s keys','Record the sustain pedal and both wheels','Hear a count-in and a metronome','Keep what you played while Record was off','Choose which speakers or headphones it plays on']],
 ['Drums',['Sixteen ready-made kits','Six drums to shape, each with its own picture','Sixteen pads, each with its own effects','Your own sound files on any pad']],
-['Sounds',['121 ready-made synth sounds to start from','Six simple dials, with every control behind them','Play your own sound files from the keyboard','Hear sounds and files before you use them']],
-['Effects',['Echo, filter, tone, reverb and utility','Up to eight on a track, in any order','Ready-made settings for each one','Pictures with points you can drag']],
-['Arrange and mix',['Up to 16 tracks on a timeline','Move, trim, split, repeat and copy clips','Mixer with pan, solo and level meters','Export a 24-bit WAV, and keep working while it saves']],
+['Sounds',['122 ready-made synth sounds to start from','Two waves, with Movement, Filter, Spread and Slide panels to add','Play your own sound files from the keyboard','Hear sounds and files before you use them']],
+['Effects',['Echo, Crush, Drive, filter, tone, reverb and utility','Hold an echo to keep it going, and play over it','Up to eight on a track, in any order','Ready-made settings for each one','Pictures with points you can drag']],
+['Arrange and mix',['Up to 16 tracks on a timeline','Fold a track’s row, or make it taller','Move, trim, split, repeat and copy clips','Mixer with pan, solo and level meters','Export a 24-bit WAV, and keep working while it saves']],
 ['Keep your work safe',['Every edit is written to disk at once','Your changes can be restored after a crash','Go back to an earlier save','Undo and redo']],
 ['Make it yours',['Charcoal, black and light themes','Zoom the whole window from 75% to 200%','Press ⌘K to find any action, sound or track','Choose your own shortcuts']]];
 const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>';
+import { version } from '../release.js';
 ---
 
 <Base
@@ -22,7 +23,7 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
   title="Features | Echea"
   description="What you can make with Echea today: beats, melodies, sounds, effects and whole songs."
 >
-<div class="in banner aside"><div class="say"><h1>Make a whole song.</h1><p class="lead">What you can make with Echea today.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="in banner aside"><div class="say"><h1>Make a whole song.</h1><p class="lead">What you can make with Echea today.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
 <div class="show shot"><Shot name="app" width="2880" height="1800" alt="Five tracks on a timeline, above the notes of a melody." /></div></div>
 
 <section id="beats"><div class="in"><div class="head"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div></div>
@@ -30,7 +31,7 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 <div class="in trio"><div><h3>Sixteen ready-made kits</h3><p>Start from one, then shape each of its six drums with its own picture.</p></div><div><h3>Or draw notes</h3><p>Move, cut and copy them by mouse or keyboard, and keep every one in the key.</p></div><div><h3>Fix the timing later</h3><p>Quantise, or set a timing you can change at any time.</p></div></div></section>
 
 <section id="sound"><div class="in"><div class="head"><h2>See a sound as you shape it.</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div></div>
-<div class="bleed"><div class="win crop" role="group" aria-label="Picture of a sound being shaped"><Shot name="sound" width="2304" height="1100" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb." /></div></div>
+<div class="bleed"><div class="win crop" role="group" aria-label="Picture of a sound being shaped"><Shot name="sound" width="2304" height="1100" alt="The Sound tab: a synth showing its two waves and the shape of each note, beside its filter panel." /></div></div>
 <div class="in"><div class="listen"><canvas class="scope" aria-hidden="true"></canvas><div class="row fx">{effects.map(([file, name]) => (
 <button type="button" data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
 ))}</div><p class="small">One melody, with a different effect each time.<span class="seen"> The line is the sound you are hearing.</span></p></div></div></section>

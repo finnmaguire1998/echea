@@ -1186,7 +1186,9 @@ fn notes_that_move_by_themselves_do_not_click() {
     assert!(worst <= -40.0, "{worst:.1} dB");
 }
 
-const NEW: [(ParameterId, f32); 7] = [
+const NEW: [(ParameterId, f32); 9] = [
+    (FILTER_WAVES, BOTH_WAVES),
+    (MOVEMENT_WAVES, BOTH_WAVES),
     (WAVE_2_ON, 1.0),
     (FILTER_PANEL, PANEL_AS_CONTROLS),
     (MOVEMENT_PANEL, PANEL_AS_CONTROLS),
@@ -1363,6 +1365,10 @@ fn turning_a_panel_or_wave_2_on_and_off_does_not_click() {
         (SPREAD_PANEL, PANEL_OFF),
         (SLIDE_PANEL, PANEL_OFF),
         (SWEEP_WAVE, 4.0),
+        (FILTER_WAVES, ONLY_WAVE_1),
+        (FILTER_WAVES, ONLY_WAVE_2),
+        (MOVEMENT_WAVES, ONLY_WAVE_1),
+        (MOVEMENT_WAVES, ONLY_WAVE_2),
     ] {
         let first = if id == WAVE_2_ON {
             1.0
@@ -1374,5 +1380,144 @@ fn turning_a_panel_or_wave_2_on_and_off_does_not_click() {
         let change = click(&sound);
         println!("{id:?}: {change:.1} dB");
         assert!(change < -40.0, "{id:?}: {change}");
+    }
+}
+
+const CHOICES: [f32; 3] = [BOTH_WAVES, ONLY_WAVE_1, ONLY_WAVE_2];
+
+/// Two different waves that can be told apart, with a filter and vibrato that are easy to hear.
+fn two_waves() -> Values {
+    vec![
+        (WAVE_1, SAW),
+        (WAVE_2, 3.0),
+        (TUNING_2, 7.0),
+        (LEVEL_2, -3.0),
+        (CUTOFF, 500.0),
+        (RESONANCE, 9.0),
+        (SPREAD, 0.0),
+        // Quiet, so that the ceiling leaves the sum alone.
+        (OUTPUT_LEVEL, -12.0),
+    ]
+}
+
+/// The loudest sample of the first sound less the sum of the other two, in dBFS.
+fn apart(whole: &(Vec<f32>, Vec<f32>), parts: [&(Vec<f32>, Vec<f32>); 2]) -> f64 {
+    let side = |whole: &[f32], a: &[f32], b: &[f32]| {
+        let both = a.iter().zip(b).map(|(a, b)| a + b);
+        let rest = whole.iter().zip(both).map(|(whole, both)| whole - both);
+        peak(&rest.collect::<Vec<_>>())
+    };
+    let [a, b] = parts;
+    let most = side(&whole.0, &a.0, &b.0).max(side(&whole.1, &a.1, &b.1));
+    decibels(f64::from(most).max(1e-12))
+}
+
+#[test]
+fn each_wave_goes_its_own_way() {
+    let sweeps = [(WOBBLE, 1.5), (SWEEP_WAVE, 2.0), (SWEEP_SPEED, 7.0)];
+    for more in [&[][..], &sweeps] {
+        for vibrato in [0.0, 60.0] {
+            let values = with(&with(&two_waves(), more), &[(VIBRATO, vibrato)]);
+            for filter in CHOICES {
+                for movement in CHOICES {
+                    let choices = [(FILTER_WAVES, filter), (MOVEMENT_WAVES, movement)];
+                    let whole = phrase(&with(&values, &choices));
+                    assert!(peak(&whole.0) > 0.01);
+                    // One wave by itself, with the panels that it goes through.
+                    let alone = |silent, other_only| {
+                        let mut one = with(&values, &[(silent, -60.0)]);
+                        if filter == other_only {
+                            one.push((FILTER_PANEL, PANEL_OFF));
+                        }
+                        if movement == other_only {
+                            one.push((MOVEMENT_PANEL, PANEL_OFF));
+                        }
+                        phrase(&one)
+                    };
+                    let first = alone(LEVEL_2, ONLY_WAVE_2);
+                    let second = alone(LEVEL_1, ONLY_WAVE_1);
+                    let most = apart(&whole, [&first, &second]);
+                    println!("filter {filter}, movement {movement}: {most:.1} dBFS");
+                    assert!(most < -100.0, "{filter} {movement}: {most}");
+                    if filter != BOTH_WAVES {
+                        assert!(whole != phrase(&values), "it is heard");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_choices_wait_while_wave_2_is_off() {
+    for values in [
+        vec![(WAVE_2_ON, 0.0)],
+        vec![(WAVE_2_ON, 0.0), (VIBRATO, 50.0)],
+    ] {
+        let values = with(&two_waves(), &values);
+        let both = phrase(&values);
+        for choice in CHOICES {
+            for id in [FILTER_WAVES, MOVEMENT_WAVES] {
+                assert!(phrase(&with(&values, &[(id, choice)])) == both, "{id:?}");
+            }
+        }
+    }
+    // Turned on again during a note, the choice is back.
+    let values = with(&two_waves(), &[(FILTER_WAVES, ONLY_WAVE_1)]);
+    let note = on(0, 0, 50, 100);
+    let turns = [note, set(4_800, WAVE_2_ON, 0.0), set(9_600, WAVE_2_ON, 1.0)];
+    let (stays, _) = play(&values, RATE, 512, 48_000, &[note]);
+    let (back, _) = play(&values, RATE, 512, 48_000, &turns);
+    let rest: Vec<_> = (stays.iter().zip(&back)).map(|(a, b)| a - b).collect();
+    assert!(peak(&rest[4_800..9_600]) > 1e-3);
+    assert!(peak(&rest[40_000..]) < 1e-4, "{}", peak(&rest[40_000..]));
+}
+
+/// The wheel is the player's own, whichever wave Movement has.
+#[test]
+fn the_modulation_wheel_bends_both_waves() {
+    let values = [(SHAPE_AMOUNT, 0.0), (WAVE_1, SINE), (WAVE_2, SINE)];
+    let events = [wheel(0, 1.0), on(0, 0, 57, 100)];
+    let sound = |choice| {
+        let values = with(&values, &[(MOVEMENT_WAVES, choice)]);
+        play(&values, RATE, 512, 20_000, &events)
+    };
+    for choice in [ONLY_WAVE_1, ONLY_WAVE_2] {
+        assert!(sound(choice) == sound(BOTH_WAVES));
+    }
+}
+
+#[test]
+fn changing_the_choices_during_a_chord_makes_no_jump() {
+    let sines = [
+        (WAVE_1, SINE),
+        (WAVE_2, SINE),
+        (TUNING_2, 7.0),
+        (CUTOFF, 400.0),
+        (RESONANCE, 9.0),
+        (VIBRATO, 20.0),
+        (SPREAD, 60.0),
+        (SHAPE_AMOUNT, 0.0),
+        (OUTPUT_LEVEL, -6.0),
+    ];
+    let mut random = Random(5);
+    let mut events = vec![on(0, 0, 45, 100), on(0, 1, 52, 100), on(0, 2, 57, 100)];
+    for i in 1..40 {
+        let id = [FILTER_WAVES, MOVEMENT_WAVES][random.below(2)];
+        // Some follow before the last change is over.
+        let frame = i * 1_100 + random.below(1_100);
+        events.push(set(frame, id, random.below(3) as f32));
+        if random.below(3) == 0 {
+            events.push(set(frame + 60, id, random.below(3) as f32));
+        }
+    }
+    events.sort_by_key(|event| event.frame);
+    let whole = play(&sines, RATE, 48_000, 48_000, &events);
+    let change = click(&whole.0).max(click(&whole.1));
+    println!("{change:.1} dB");
+    assert!(change < -40.0, "{change}");
+    for block in [1, 7, 64, 1_000] {
+        let parts = play(&sines, RATE, block, 48_000, &events);
+        assert!(parts == whole, "blocks of {block}");
     }
 }

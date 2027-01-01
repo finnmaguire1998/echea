@@ -1,13 +1,26 @@
 ---
 import Base from '../layouts/Base.astro';
 import Next from '../components/Next.astro';
+import { lanes } from '../lanes.js';
+import { version } from '../release.js';
 
 // In the order of docs/roadmap.md and the open tickets. Change it when they change.
 const stages = [
-['Coming next',['A Mac app to download','A compressor','Synth sounds built from two waves, with more added as panels','Distortion and crush effects','Reading and saving MIDI files']],
-['After that',['Sound files on the timeline','Automation: draw how a dial moves over a song','Record a voice','Song sections and tempo changes','Chords you place and name in the note view','Save your own sounds']],
-['Later',['Wavetable and FM synths','Plugins from other makers','Playing live','Windows and Linux','Echea in the browser']]] as const;
-const [next, ...later] = stages;
+['Coming next',{
+sounds:['Up to four waves in one synth','Turn your own recordings into instruments'],
+songs:['Reading and saving MIDI files'],
+mixing:['A compressor','A mastering app that finishes your songs'],
+app:['A Mac app to download']}],
+['After that',{
+sounds:['Use your own sound as a wave in the synth','Save your own sounds'],
+writing:['Record a voice','Chords you place and name in the note view'],
+songs:['Sound files on the timeline','Song sections and tempo changes','Automation: draw how a dial moves over a song']}],
+['Later',{
+sounds:['FM synths','Plugins from other makers'],
+writing:['Playing live'],
+app:['Windows and Linux','Echea in the browser']}]];
+// A lane with nothing in it at any stage is not drawn.
+const used = lanes.filter(([id]) => stages.some(([, items]) => items[id]));
 ---
 
 <Base
@@ -15,11 +28,20 @@ const [next, ...later] = stages;
   title="Roadmap | Echea"
   description="What is coming to Echea next, and what comes later."
 >
-<div class="in banner aside"><div class="say"><h1>Where Echea is going.</h1><p class="lead">What we plan to build, in the order we expect to build it.</p><p class="small">There is no download yet. There are no dates, and plans can change.</p></div>
-<div class="show figure"><h2>{next[0]}</h2><ul>{next[1].map((item) => <li>{item}</li>)}</ul></div></div>
+<div class="in banner aside"><div class="say"><h1>Where Echea is going.</h1><p class="lead">What we plan to build, in the order we expect to build it.</p><p class="small">{!version && 'There is no download yet. '}There are no dates, and plans can change.</p></div>
+<!-- The whole road at a glance: a block for each thing, paler the further off it is. -->
+<div class="show figure glance" aria-hidden="true"><div class="cols">{stages.map(([name]) => <span>{name}</span>)}</div>
+{used.map(([id, , colour]) => (
+<div class="tracks" style={`--c:var(--${colour})`}>{stages.map(([, items]) => <span>{(items[id] ?? []).map(() => <i></i>)}</span>)}</div>
+))}</div></div>
 
-<section><div class="in plan">{later.map(([name, items]) => (
-<section><h2>{name}</h2><ul>{items.map((item) => <li>{item}</li>)}</ul></section>
-))}</div></section>
+<section class="road"><div class="in">
+<ol class="stages" style={`--rows:${used.length}`}>
+<li class="key today" aria-hidden="true">Today</li>{used.map(([, name, colour], row) => <li class="key" aria-hidden="true" style={`--c:var(--${colour});--row:${row + 2}`}>{name}</li>)}
+{stages.map(([name, items], at) => (
+<li class="era" data-at={at} style={`--col:${at + 2}`}><h2>{name}</h2>{used.map(([id, lane, colour], row) => items[id] && (
+<div class="lane" data-lane={id} style={`--c:var(--${colour});--row:${row + 2}`}><h3>{lane}</h3><ul>{items[id].map((item) => <li class="clip">{item}</li>)}</ul></div>
+))}</li>
+))}</ol></div></section>
 <Next path="changelog/" name="Changelog" about="What has changed in each version." />
 </Base>

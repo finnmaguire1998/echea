@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { version } from '../src/release.js';
 
 // Every test also fails on an error in the page, a request that fails, or a
 // request to another site.
@@ -315,6 +316,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
 
 for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
+    test.skip(!!version, 'a version is published');
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
   });
@@ -570,4 +572,79 @@ test('the changelog page shows every line of CHANGELOG.md, in its order', async 
   expect(written.length).toBeGreaterThan(0);
   await page.goto('./changelog/');
   await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
+});
+
+for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
+  test(`neighbouring strips of /${path} have different backgrounds, and smaller headings than the top`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const strips = await page.locator('main > :is(div.banner, div.hero, section)').evaluateAll((all) =>
+      all.map((strip) => getComputedStyle(strip).backgroundColor),
+    );
+    for (let at = 1; at < strips.length; at++) expect(strips[at]).not.toBe(strips[at - 1]);
+    const size = (heading) => Number.parseFloat(getComputedStyle(heading).fontSize);
+    const top = await page.locator('h1').evaluate(size);
+    for (const heading of await page.locator('main > section > .in h2, main > section > .in > .head h2, main > section > .in > .mid h2').all()) {
+      // The two figures on the home page are larger than a heading, but not than the top one.
+      const figure = await heading.evaluate((h) => h.closest('.doors') !== null);
+      if (figure) expect(await heading.evaluate(size)).toBeLessThan(top);
+      else expect(await heading.evaluate(size)).toBeLessThan(top * 0.75);
+    }
+    // The top strip keeps its contents clear of the grey one below it.
+    const room = await page.locator('main > :is(div.banner, div.hero)').evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingBottom));
+    expect(room).toBeGreaterThanOrEqual(64);
+  });
+}
+
+for (const path of ['', 'features/', 'help/']) {
+  test(`the logo sits beside the name on /${path} and follows the theme`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const mark = page.locator('header .name svg.mark');
+    await expect(mark).toBeVisible();
+    await expect(page.locator('header .name')).toHaveAccessibleName('Echea');
+    const inner = () => mark.locator('circle').last().evaluate((circle) => getComputedStyle(circle).fill);
+    const first = await inner();
+    await page.locator('#theme').click();
+    await expect.poll(inner).not.toBe(first);
+    expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  });
+}
+
+test('the roadmap is a timeline: three stages, side by side on a computer and one under another on a phone', async ({ page }) => {
+  await page.goto('./roadmap/');
+  const stages = page.locator('.road .era');
+  await expect(stages.locator('h2')).toHaveText(['Coming next', 'After that', 'Later']);
+  const boxes = await stages.evaluateAll((all) => all.map((stage) => stage.getBoundingClientRect().toJSON()));
+  for (let at = 1; at < boxes.length; at++) {
+    if (page.viewportSize().width > 860) expect(boxes[at].x).toBeGreaterThanOrEqual(boxes[at - 1].right - 1);
+    else expect(boxes[at].y).toBeGreaterThanOrEqual(boxes[at - 1].bottom - 1);
+  }
+  // On a computer, one lane is level across all the stages.
+  if (page.viewportSize().width > 860) {
+    const level = await page.locator('.road .lane[data-lane="sounds"]').evaluateAll((all) => all.map((lane) => Math.round(lane.getBoundingClientRect().y)));
+    expect(level.length).toBe(3);
+    expect(new Set(level).size).toBe(1);
+  }
+  // The further off a thing is, the paler it is drawn.
+  const grounds = await Promise.all([0, 1, 2].map((at) => stages.nth(at).locator('.clip').first().evaluate((clip) => getComputedStyle(clip).backgroundColor)));
+  expect(new Set(grounds).size).toBe(3);
+  // Each part of a stage is named, for those who do not see the lanes.
+  for (const lane of await page.locator('.road .lane').all()) await expect(lane.locator('h3')).toHaveCount(1);
+  // What is in the app already is not still to come.
+  await expect(page.locator('.road')).not.toContainText(/distortion|crush/i);
+});
+
+test('the changelog’s picture counts the changes in each part, from CHANGELOG.md', async ({ page }) => {
+  const log = readFileSync('../CHANGELOG.md', 'utf8');
+  const first = log.slice(log.search(/^## /m)).split(/^## /m)[1];
+  const parts = first.split(/^### /m).slice(1).map((part) => {
+    const lines = part.split('\n');
+    return `${lines[0]} ${lines.filter((line) => line.startsWith('- ')).length}`;
+  });
+  await page.goto('./changelog/');
+  await expect(page.locator('.banner .show li')).toHaveCount(parts.length);
+  for (const [at, part] of parts.entries()) {
+    const row = page.locator('.banner .show li').nth(at);
+    await expect(row).toHaveText(new RegExp(part.replace(/ (\d+)$/, '\\s*$1')));
+    await expect(row.locator('i')).toHaveCount(Number(part.split(' ').at(-1)));
+  }
 });

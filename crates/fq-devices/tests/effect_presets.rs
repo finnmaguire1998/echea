@@ -8,15 +8,20 @@ use std::thread;
 
 use common::{RATE, noise, prepare, run, sine};
 use fq_devices::effect_presets::{EffectPreset, effect_presets};
-use fq_devices::{create, echo, equaliser, filter, reverb, tone, utility};
+use fq_devices::{
+    compressor, create, crush, drive, echo, equaliser, filter, reverb, tone, utility,
+};
 
-const EFFECTS: [&str; 6] = [
+const EFFECTS: [&str; 9] = [
     echo::ID,
     filter::ID,
     utility::ID,
     tone::ID,
     equaliser::ID,
     reverb::ID,
+    crush::ID,
+    drive::ID,
+    compressor::ID,
 ];
 
 #[test]

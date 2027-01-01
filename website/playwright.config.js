@@ -9,14 +9,22 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: { baseURL: 'http://localhost:4321/echea/' },
-  webServer: {
-    command: 'npm run preview -- --port 4321',
+  // The site, and a second copy built as it will be once a version is published.
+  webServer: [
+    { command: 'npm run preview -- --port 4321', port: 4321 },
+    {
+      command: 'npx astro build --outDir dist-released && node tests/serve.js dist-released 4322',
+      port: 4322,
+      env: { ECHEA_RELEASE: '9.9.9' },
+    },
+  ].map(({ command, port, env }) => ({
+    command,
     // Astro would otherwise move its server to the background when run by an agent,
     // and the tests would lose it.
-    env: { ASTRO_PREVIEW_BACKGROUND: '1', ASTRO_TELEMETRY_DISABLED: '1' },
-    url: 'http://localhost:4321/echea/',
+    env: { ASTRO_PREVIEW_BACKGROUND: '1', ASTRO_TELEMETRY_DISABLED: '1', ...env },
+    url: `http://localhost:${port}/echea/`,
     reuseExistingServer: !process.env.CI,
-  },
+  })),
   projects: ['chromium', 'webkit'].flatMap((browser) =>
     Object.entries(sizes).flatMap(([size, viewport]) =>
       ['light', 'dark'].map((colorScheme) => ({

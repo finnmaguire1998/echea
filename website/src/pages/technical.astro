@@ -34,6 +34,7 @@ const device = `pub trait Device: Send {
     // And two more, for devices
     // that play sound files.
 }`;
+import { version } from '../release.js';
 ---
 
 <Base
@@ -41,7 +42,7 @@ const device = `pub trait Device: Send {
   title="Technical | Echea"
   description="How Echea is implemented: its threads, audio engine, renderer, file format and code."
 >
-<div class="in banner aside"><div class="say"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="in banner aside"><div class="say"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
 <div class="show"><pre tabindex="0" aria-label="The Device trait in Rust, the interface every instrument and effect has"><code>{device}</code></pre></div></div>
 
 <section id="shape"><div class="in"><div class="head"><h2>One song, two worlds.</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    drum_kit, echo, filter,
+    crush, drive, drum_kit, echo, filter,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -21,7 +21,7 @@ use fq_ui::{
 
 use crate::{
     effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, synth_panels::Panel, track_list::Choice,
+    reshape::ToolKind, row_height::Height, synth_panels::Panel, track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -38,6 +38,8 @@ pub enum KeyChoice {
     Keep,
     /// Whether only the key's rows show.
     Only,
+    /// Whether choosing another key also moves the notes.
+    Move,
     /// Whether the chosen clip has a key of its own.
     Part,
 }
@@ -46,7 +48,7 @@ impl KeyChoice {
     pub fn all() -> impl Iterator<Item = Self> {
         let roots = (0..12).map(Self::Root);
         let scales = Scale::ALL.into_iter().map(Self::Scale);
-        let rest = [Self::Keep, Self::Only, Self::Part];
+        let rest = [Self::Keep, Self::Only, Self::Move, Self::Part];
         [Self::None]
             .into_iter()
             .chain(roots)
@@ -61,6 +63,7 @@ impl KeyChoice {
             Self::Scale(scale) => format!("key.scale.{}", scale.name().to_lowercase()),
             Self::Keep => "key.keep".into(),
             Self::Only => "key.only".into(),
+            Self::Move => "key.move".into(),
             Self::Part => "key.part".into(),
         }
     }
@@ -189,6 +192,10 @@ pub enum ActionId {
     ClearPeak,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
+    /// How tall the chosen track's row is.
+    Height(Height),
+    /// How tall every track's row is.
+    AllHeights(Height),
     ChooseTrack(TrackId),
     /// Including `Fit` and `Quantise`.
     Note(NoteAction),
@@ -230,6 +237,7 @@ pub enum ActionId {
 
 /// Every action that is the same in every song, in the order to list them.
 pub fn all() -> Vec<ActionId> {
+    use crate::row_height::Height as Row;
     use ActionId::*;
     let mut all = vec![
         Play,
@@ -287,6 +295,7 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::Paste),
         Note(NoteAction::Duplicate),
         Note(NoteAction::Delete),
+        Note(NoteAction::SwitchOff),
         Note(NoteAction::Join),
         Note(NoteAction::ClearMoves),
         Note(NoteAction::OctaveUp),
@@ -332,11 +341,19 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Height(Row::Folded),
+        Height(Row::Normal),
+        Height(Row::Tall),
+        AllHeights(Row::Folded),
+        AllHeights(Row::Normal),
+        AllHeights(Row::Tall),
         AddEffect(echo::ID),
         AddEffect(filter::ID),
         AddEffect(utility::ID),
         AddEffect(tone::ID),
         AddEffect(reverb::ID),
+        AddEffect(crush::ID),
+        AddEffect(drive::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -435,6 +452,7 @@ impl ActionId {
                 NoteAction::Paste => "notes.paste",
                 NoteAction::Duplicate => "notes.duplicate",
                 NoteAction::Delete => "notes.delete",
+                NoteAction::SwitchOff => "notes.switch_off",
                 NoteAction::Join => "notes.join",
                 NoteAction::ToKey => "notes.to_key",
                 NoteAction::OpenUp => "notes.open_up",
@@ -463,11 +481,19 @@ impl ActionId {
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
             },
+            Self::Height(Height::Folded) => "track.fold",
+            Self::Height(Height::Normal) => "track.normal_height",
+            Self::Height(Height::Tall) => "track.tall",
+            Self::AllHeights(Height::Folded) => "track.fold_all",
+            Self::AllHeights(Height::Normal) => "track.normal_height_all",
+            Self::AllHeights(Height::Tall) => "track.tall_all",
             Self::AddEffect(kind) if kind == echo::ID => "effects.add_echo",
             Self::AddEffect(kind) if kind == filter::ID => "effects.add_filter",
             Self::AddEffect(kind) if kind == utility::ID => "effects.add_utility",
             Self::AddEffect(kind) if kind == tone::ID => "effects.add_tone",
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
+            Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
+            Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
@@ -587,6 +613,8 @@ impl ActionId {
             | Self::MuteTrack
             | Self::Solo
             | Self::Track(_)
+            | Self::Height(_)
+            | Self::AllHeights(_)
             | Self::ChooseTrack(_) => "Tracks",
             Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
                 "Effects"
@@ -681,6 +709,7 @@ impl ActionId {
                 NoteAction::Cut | NoteAction::Copy | NoteAction::Paste => "",
                 NoteAction::Duplicate => "repeat copy",
                 NoteAction::Delete => "remove erase",
+                NoteAction::SwitchOff => "switch on mute unmute deactivate",
                 NoteAction::Join => "merge glue one",
                 NoteAction::ToKey => "scale fit in tune",
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
@@ -697,6 +726,7 @@ impl ActionId {
             Self::FinerGrid => "snap step smaller",
             Self::CoarserGrid => "snap step bigger wider",
             Self::Key(KeyChoice::Part) => "key scale tune notes fit part",
+            Self::Key(KeyChoice::Move) => "key scale transpose shift capo",
             Self::Key(_) => "key scale tune notes fit",
             Self::PartLength(_) | Self::PartLengthOther => {
                 "bars part clip loop longer shorter repeat"
@@ -713,11 +743,24 @@ impl ActionId {
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
+            Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
+                "collapse smaller row height"
+            }
+            Self::Height(Height::Normal) | Self::AllHeights(Height::Normal) => {
+                "unfold reset row size"
+            }
+            Self::Height(Height::Tall) | Self::AllHeights(Height::Tall) => {
+                "grow bigger expand row height"
+            }
             Self::ChooseTrack(_) => "choose instrument",
             Self::AddEffect(kind) if kind == filter::ID => "cutoff low pass high pass sweep fx",
             Self::AddEffect(kind) if kind == utility::ID => "gain volume width stereo mono bass fx",
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
+            Self::AddEffect(kind) if kind == crush::ID => "bitcrusher lo-fi crunch grit sampler fx",
+            Self::AddEffect(kind) if kind == drive::ID => {
+                "distortion saturation overdrive fuzz grit warm fx"
+            }
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
@@ -801,6 +844,7 @@ impl ActionId {
                 NoteAction::Copy => letter('c'),
                 NoteAction::Paste => letter('v'),
                 NoteAction::Duplicate => letter('d'),
+                NoteAction::SwitchOff => shifted('d'),
                 NoteAction::Delete => Keys::Fixed("⌫"),
                 NoteAction::OctaveUp => Keys::Fixed("⇧ ↑"),
                 NoteAction::OctaveDown => Keys::Fixed("⇧ ↓"),
@@ -1297,6 +1341,7 @@ mod tests {
             "notes.paste",
             "notes.duplicate",
             "notes.delete",
+            "notes.switch_off",
             "notes.join",
             "notes.clear_movements",
             "notes.octave_up",
@@ -1329,6 +1374,8 @@ mod tests {
             "reshape.slide",
             "reshape.wobble",
             "reshape.new_melody",
+            "reshape.spread",
+            "reshape.vary",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1372,6 +1419,7 @@ mod tests {
             "key.scale.blues",
             "key.keep",
             "key.only",
+            "key.move",
             "key.part",
             "clip.bars_1",
             "clip.bars_2",
@@ -1394,11 +1442,19 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.fold",
+            "track.normal_height",
+            "track.tall",
+            "track.fold_all",
+            "track.normal_height_all",
+            "track.tall_all",
             "effects.add_echo",
             "effects.add_filter",
             "effects.add_utility",
             "effects.add_tone",
             "effects.add_reverb",
+            "effects.add_crush",
+            "effects.add_drive",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",

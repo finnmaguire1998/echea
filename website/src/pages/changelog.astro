@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import Base from '../layouts/Base.astro';
 import Next from '../components/Next.astro';
+import { lanes } from '../lanes.js';
 
 // The repository's changelog: "## version (note)", then paragraphs, "### group" and "- line".
 // A line that only points to another file, such as the full list of features, is left out.
@@ -22,7 +23,10 @@ for (const line of readFileSync('../CHANGELOG.md', 'utf8').split('\n')) {
 // A link reads as its words.
 const words = (text: string) => text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 const [latest] = versions;
+// A part the roadmap does not know is drawn in grey.
+const colour = (name: string) => `--c:var(--${lanes.find(([, lane]) => lane === name)?.[2] ?? 'faint'})`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+import { version } from '../release.js';
 ---
 
 <Base
@@ -30,15 +34,19 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
   title="Changelog | Echea"
   description="What changed in each version of Echea."
 >
-<div class="in banner aside"><div class="say"><h1>What changed.</h1><p class="lead">Every version of Echea, newest first.</p><p class="small">Coming soon. There is no download yet.</p></div>
-<div class="show figure"><p class="big">{latest.name}</p><p class="figure-note">{capital(latest.note)}</p></div></div>
+<div class="in banner aside"><div class="say"><h1>What changed.</h1><p class="lead">Every version of Echea, newest first.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
+<!-- The newest version at a glance: a block for each change, in the colour of its part. -->
+<div class="show figure glance"><p class="big">{latest.name}</p><p class="figure-note">{capital(latest.note)}</p>
+<ul>{latest.groups.map((group) => (
+<li style={colour(group.name)}><span>{group.name} <b>{group.lines.length}</b></span><span class="blocks" aria-hidden="true">{group.lines.map(() => <i></i>)}</span></li>
+))}</ul></div></div>
 
 {versions.map((version, at) => (
-<section class="log"><div class="in"><div class="head"><h2>{at === 0 ? 'In this version' : version.name}</h2>{at > 0 && version.note && <p class="small">{capital(version.note)}</p>}</div>
-{version.intro.map((text) => <p class="lead">{words(text)}</p>)}
-{version.groups.map((group) => (
-<h3>{group.name}</h3><ul>{group.lines.map((line) => <li>{words(line)}</li>)}</ul>
-))}</div></section>
+<section class="log"><div class="in"><div class="head"><h2>{at === 0 ? 'In this version' : version.name}</h2>{at > 0 && version.note && <span class="small">{capital(version.note)}</span>}</div>
+<div class="entry">{version.intro.map((text) => <p class="lead">{words(text)}</p>)}
+<div class="cards">{version.groups.map((group) => (
+<div class="card" style={colour(group.name)}><h3>{group.name}</h3><ul>{group.lines.map((line) => <li>{words(line)}</li>)}</ul></div>
+))}</div></div></div></section>
 ))}
 <Next path="roadmap/" name="Roadmap" about="What is coming next." />
 </Base>

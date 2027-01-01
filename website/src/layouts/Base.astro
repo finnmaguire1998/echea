@@ -28,7 +28,7 @@ try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.do
 /* Blue and the track colours are the app's own, from its Charcoal and Light themes. */
 :root{color-scheme:light dark;
 --bg:light-dark(#FFF,#000);--tile:light-dark(#F5F5F6,#161617);--card:light-dark(#FFF,#242426);--ink:light-dark(#1D1D1F,#F2F2F3);--faint:light-dark(#67676C,#A0A0A5);
---line:light-dark(#DCDCDF,#323235);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
+--line:light-dark(#DCDCDF,#323235);--band:light-dark(#F5F5F7,#151517);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
 --t0:light-dark(#9A5A35,#CF8A7E);--t1:light-dark(#06726E,#89D3B3);--t2:light-dark(#6E4373,#A792CD);--t3:light-dark(#7D7125,#E3B980);--t4:light-dark(#0A5F84,#54ADBD)}
 *{box-sizing:border-box;min-width:0}
 html{--bar:52px;scroll-padding-top:var(--bar)}
@@ -36,7 +36,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 -apple-sys
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}li{list-style:none}
 h1,h2,h3{font-weight:600;text-wrap:balance}
 h1{font-size:clamp(42px,7.4vw,88px);line-height:1.03;letter-spacing:-.035em}
-h2{font-size:clamp(34px,5.2vw,62px);line-height:1.06;letter-spacing:-.03em}
+h2{font-size:clamp(28px,3.2vw,40px);line-height:1.1;letter-spacing:-.025em}
 h3{font-size:clamp(22px,2.1vw,27px);line-height:1.16;letter-spacing:-.018em}
 a{color:inherit}
 :focus-visible{outline:3px solid var(--ac);outline-offset:3px;border-radius:8px}
@@ -69,6 +69,8 @@ header .in{display:flex;align-items:center;gap:4px;height:var(--bar)}
 header a{text-decoration:none;font-size:13px;color:var(--faint);transition:color .25s,background .25s}header a:hover{color:var(--ink)}
 header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-right:auto}
 header .name,header .code{display:flex;align-items:center;min-height:44px}
+header .name{gap:9px}.mark{width:24px;height:24px}
+.mark circle{fill:light-dark(#E3DAF2,#4A4163)}.mark circle:nth-child(2){fill:light-dark(#C3B2E2,#6C5E90)}.mark circle:nth-child(3){fill:light-dark(#8F78BE,#A792CD)}.mark circle:nth-child(4){fill:light-dark(#4B3A78,#EBE3F7)}
 header .code{margin-left:auto;justify-content:center;min-width:44px}
 header nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}header nav::-webkit-scrollbar{display:none}
 header nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
@@ -120,8 +122,14 @@ header.open::before{background:var(--bg)}
 .muted{position:absolute;left:19.9%;right:.7%;top:calc(8.85% + var(--row)*5.17%);height:5.1%;background:color-mix(in srgb,var(--bg) 72%,transparent);opacity:0;transition:opacity .25s;pointer-events:none}.muted.off{opacity:1}
 .caption{margin-top:22px;text-align:center}
 
-section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
-.chapter h2{font-size:clamp(40px,6.6vw,88px);letter-spacing:-.04em;line-height:1.02}
+section{--pad:clamp(88px,10vw,144px);padding-top:var(--pad)}
+.chapter h2{font-size:clamp(30px,4vw,52px);letter-spacing:-.03em;line-height:1.06}
+/* Every other strip of a page has a ground of its own, so that one can be told from the next.
+   What is a tile on the plain ground is lighter than the ground here. */
+main>section{padding-bottom:var(--pad)}
+main>:is(.hero,.banner){padding-bottom:clamp(88px,10vw,144px)}
+main>section:nth-of-type(odd){background:var(--band);--tile:light-dark(#FFF,#222224)}
+main:has(>section)+footer{margin-top:0}
 .more{color:var(--ac);font-weight:500;text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.more:hover{text-decoration:underline}
 /* Pictures that run wider than the text, so the app can be seen. */
 .bleed{max-width:1360px;margin:clamp(36px,5vw,68px) auto 0;padding-inline:max(2.4vw,18px)}
@@ -129,7 +137,7 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 .pair>div:last-child{max-height:100%}
 .doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .doors a{background:var(--tile);border-radius:clamp(20px,2.2vw,32px);padding:clamp(28px,4vw,56px);text-decoration:none;display:flex;flex-direction:column;gap:14px;align-items:flex-start}
-.doors h2{font-size:clamp(52px,7vw,96px);font-variant-numeric:tabular-nums;line-height:1}.doors p{color:var(--faint);font-size:clamp(18px,1.7vw,22px);max-width:22em}.doors .more{margin-top:auto}
+.doors h2{font-size:clamp(44px,5.5vw,72px);font-variant-numeric:tabular-nums;line-height:1}.doors p{color:var(--faint);font-size:clamp(18px,1.7vw,22px);max-width:22em}.doors .more{margin-top:auto}
 
 /* The top of an inner page. */
 .banner{display:grid;justify-items:start;gap:18px;padding-top:clamp(56px,8vw,112px)}
@@ -145,18 +153,63 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 .show.figure{padding:28px}.show .big{font-size:clamp(60px,7vw,92px);font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
 .show .budget{margin-top:20px}.show .time{height:72px;background:var(--bg)}.show .ends{font-size:15px}.show .figure-note{margin-top:16px;color:var(--faint)}
 .show h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}.show li{padding-block:11px;border-top:1px solid var(--line)}
-.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.plan>section{--pad:0px;padding:28px;border-radius:18px;background:var(--tile)}
-.plan h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}
-.plan li{padding-block:11px;border-top:1px solid var(--line)}
-.log .lead{margin-top:18px;font-size:19px}.log h3{font-size:20px;margin-top:32px}.log ul{margin-top:8px;max-width:40em}.log li{padding-block:8px;color:var(--faint);border-top:1px solid var(--line)}
-@media(max-width:900px){.plan{grid-template-columns:minmax(0,1fr)}}
+/* The roadmap and the changelog are timelines, with a colour for each part of the app.
+   The roadmap's glance has a column for each stage, paler the further off it is. */
+.glance .cols,.glance .tracks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.glance .cols{font-size:13px;color:var(--faint);padding-bottom:6px}
+.glance .tracks{border-top:1px solid var(--line);padding-block:8px}.glance .tracks span{display:grid;align-content:start;gap:4px}
+.glance .tracks i{height:12px;border-radius:4px;background:var(--c)}
+.glance .tracks span:nth-child(2) i{opacity:.6}.glance .tracks span:nth-child(3) i{opacity:.32}
+.glance ul{margin-top:20px}.glance li{display:grid;gap:6px;padding-block:9px;border-top:1px solid var(--line);font-size:15px}
+.glance li span:first-child{display:flex;justify-content:space-between;gap:12px}
+.blocks{display:flex;flex-wrap:wrap;gap:3px}.blocks i{width:18px;height:12px;border-radius:3px;background:var(--c)}
+
+/* Stages run left to right from today, and each part of the app keeps to its own lane. */
+.key{display:none}
+.stages{display:grid;gap:36px 14px;position:relative}
+.era{display:grid;align-content:start;gap:14px;position:relative}
+.era h2{font-size:24px;letter-spacing:-.02em}
+.lane{display:grid;align-content:start;gap:6px}
+.lane h3{display:flex;align-items:center;gap:8px;font-size:14px;letter-spacing:0;color:var(--faint);font-weight:500}
+.lane h3::before{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:var(--c)}
+.lane ul{display:grid;gap:6px}
+.clip{padding:11px 14px;border-radius:10px;background:color-mix(in srgb,var(--c) 20%,var(--tile));border-left:4px solid var(--c);font-size:15.5px;line-height:1.35}
+.era[data-at="1"] .clip{background:color-mix(in srgb,var(--c) 9%,var(--tile))}
+.era[data-at="2"] .clip{background:var(--tile);border-left-color:color-mix(in srgb,var(--c) 45%,transparent)}
+@media(min-width:861px){
+/* The lanes of all three stages line up, as tracks do in the app, with their names down the left. */
+.stages{grid-template-columns:150px repeat(3,minmax(0,1fr));grid-template-rows:auto repeat(var(--rows),auto);row-gap:0}
+.era{grid-column:var(--col);grid-row:1/-1;grid-template-rows:subgrid}
+.era h2{grid-row:1;padding-bottom:12px;border-bottom:2px solid var(--line)}
+.lane{grid-row:var(--row);padding-block:7px}
+.key{display:flex;align-items:start;gap:8px;grid-column:1;grid-row:var(--row);padding-top:17px;font-size:14px;line-height:1.35;color:var(--faint)}
+.key:not(.today)::before{content:"";width:9px;height:9px;margin-top:5px;flex:none;border-radius:50%;background:var(--c)}
+.key.today{grid-row:1;justify-content:end;padding:6px 10px 0 0;font-weight:600;color:var(--ac)}
+/* Read out, but not shown: the names are down the left. */
+.lane h3{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* The line the song has played up to. */
+.stages::before{content:"";grid-column:2;grid-row:1/-1;justify-self:start;width:2px;margin-left:-9px;background:var(--ac)}
+}
+/* On a phone the road runs down the page. */
+@media(max-width:860px){
+.stages{padding-left:26px}.stages::before{content:"";position:absolute;left:4px;top:8px;bottom:0;width:2px;background:var(--line)}
+.era::before{content:"";position:absolute;left:-26px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--ac)}
+.era[data-at="1"]::before{opacity:.6}.era[data-at="2"]::before{background:var(--bg);box-shadow:inset 0 0 0 2px var(--ac)}
+}
+
+/* A version, with a card for each part that changed. */
+.entry{margin-top:clamp(24px,3vw,36px);border-left:2px solid var(--line);padding-left:clamp(18px,3vw,36px);position:relative}
+.entry::before{content:"";position:absolute;left:-8px;top:4px;width:14px;height:14px;border-radius:50%;background:var(--ac)}
+.entry .lead{font-size:19px;margin-bottom:24px}
+.cards{columns:2;column-gap:18px}
+.card{break-inside:avoid;margin-bottom:18px;padding:26px 28px;border-radius:18px;background:var(--tile);border-top:4px solid var(--c)}
+.card h3{font-size:20px;padding-bottom:12px}.card li{padding-block:9px;color:var(--faint);border-top:1px solid var(--line);font-size:16px}
+@media(max-width:900px){.cards{columns:1}.card{padding:20px}}
 @media(max-width:860px){.aside{grid-template-columns:minmax(0,1fr)}.aside h1{font-size:40px}}
 
 /* A link to a section puts its heading, not its padding, just below the header. */
 section[id]{scroll-margin-top:calc(32px - var(--pad))}
 .head{display:grid;justify-items:start;gap:18px}
-.banner+section{--pad:clamp(64px,8vw,112px)}
 
 .trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 36px;margin-top:clamp(36px,4vw,56px)}
 .trio>div{display:grid;align-content:start;justify-items:start;gap:8px;border-top:2px solid var(--line);padding-top:18px}
@@ -174,7 +227,7 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 
 /* The way on from the foot of a page. */
 .index a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 24px;align-items:baseline;padding-block:32px;border-block:1px solid var(--line);text-decoration:none}
-.index h2{font-size:clamp(28px,3.4vw,46px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
+.index h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
 .index p{color:var(--faint);font-size:clamp(17px,1.6vw,21px)}
 
 /* Names on the left, what is true of them on the right. */
@@ -228,7 +281,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @keyframes grow{from{transform:rotateX(16deg) scale(.92)}}
 @keyframes fill{from{transform:scaleX(0)}}
 @media(max-width:640px){
-section{--pad:68px}.banner{padding-top:36px;gap:14px}.banner+section{--pad:52px}
+section{--pad:68px}.banner{padding-top:36px;gap:14px}main>:is(.hero,.banner){padding-bottom:68px}
 .hero{padding-top:36px}.hero .lead{font-size:17px}
 .strips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
 .tr{width:auto;padding:10px 7px;font-size:13px;text-align:center}
@@ -236,7 +289,7 @@ section{--pad:68px}.banner{padding-top:36px;gap:14px}.banner+section{--pad:52px}
 .app{aspect-ratio:1.93;overflow-y:hidden}.wide{min-width:230%}
 .crop img{width:188%}.crop img[src*="sound-"]{width:214%}.crop img[src*="pads-"]{width:160%}
 .fx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.fx>:first-child{grid-column:1/-1}
-.doors a{padding:24px;gap:10px}.doors h2{font-size:48px}
+.doors a{padding:24px;gap:10px}.doors h2{font-size:38px}
 .never li{font-size:17px;padding-block:9px}
 pre{padding:16px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .crates li{padding-block:10px;font-size:15px}
@@ -261,7 +314,8 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 </head>
 <body>
 <header><div class="in">
-<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}>Echea</a>
+<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}><!-- The app's icon, drawn here so that it follows the header's theme button. -->
+<svg class="mark" viewBox="4.74 4.74 22.52 22.52" aria-hidden="true"><circle cx="16" cy="16" r="11.26"/><circle cx="13.2" cy="16" r="8.47"/><circle cx="10.41" cy="16" r="5.67"/><circle cx="7.61" cy="16" r="2.87"/></svg>Echea</a>
 <nav aria-label="Pages" id="pages">
 {pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
 </nav>

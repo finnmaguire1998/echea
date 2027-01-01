@@ -8,7 +8,7 @@ use fq_devices::{
     sampler,
 };
 use fq_format::Version;
-use fq_model::{Key, Scale};
+use fq_model::{Key, OutOfRange, Scale, change_key, semitones};
 use fq_model::{Timing, Track};
 use fq_time::bar_start;
 use fq_ui::finder::{Finder, Row};
@@ -21,6 +21,7 @@ use crate::{
     mixer::Request,
     recent_file,
     reshape::ToolKind,
+    row_height::Height,
     track_list::{Choice, Request as Asked, short_name},
 };
 use crate::{effect_row::EFFECTS, pads::Choice as PadChoice};
@@ -170,6 +171,7 @@ pub fn key_items(
     own: bool,
     has_clip: bool,
     view: (bool, bool),
+    moves: bool,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
     let scale = key.map_or(Scale::Major, |key| key.scale);
@@ -186,6 +188,7 @@ pub fn key_items(
             }
             KeyChoice::Keep => ("Keep notes in key".into(), view.0),
             KeyChoice::Only => ("Show only the key's notes".into(), view.1),
+            KeyChoice::Move => ("Move notes with the key".into(), moves),
             KeyChoice::Part => ("Only for this clip".into(), own),
         };
         let item = with_keys(MenuItem::new(name), ActionId::Key(choice), shortcuts).ticked(ticked);
@@ -207,6 +210,35 @@ fn capital(name: &str) -> String {
     let mut letters = name.chars();
     let first = letters.next().map(|first| first.to_uppercase().to_string());
     first.unwrap_or_default() + letters.as_str()
+}
+
+/// Whether a track's notes stay where they are when the key changes: drums, and a sound
+/// from a file that is only ever played on one pitch, which is most likely a loop or a hit.
+fn stays_put(track: &Track) -> bool {
+    let notes = track.clips().flat_map(|(_, clip)| clip.notes());
+    let mut pitches = notes.map(|(_, note)| note.pitch);
+    let first = pitches.next();
+    track.kind() == drum_kit::ID
+        || track.kind() == Track::RACK
+        || track.zone().is_some() && pitches.all(|pitch| Some(pitch) == first)
+}
+
+/// What the status line says after the notes have moved.
+fn moved_to_key(clips: usize, from: SongKey, to: SongKey) -> String {
+    let s = |count: usize| if count == 1 { "" } else { "s" };
+    let by = semitones(from, to);
+    let how_far = match usize::from(by.unsigned_abs()) {
+        0 => String::new(),
+        far => {
+            let way = if by > 0 { "up" } else { "down" };
+            format!(", {far} semitone{} {way}", s(far))
+        }
+    };
+    let (from, to) = (from.name(), to.name());
+    format!(
+        "Moved {clips} clip{} from {from} to {to}{how_far}.",
+        s(clips)
+    )
 }
 
 /// How strong the timing of a clip can be made in the app. `None` is as played.
@@ -260,6 +292,7 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::Paste => "Paste",
         NoteAction::Duplicate => "Duplicate",
         NoteAction::Delete => "Delete the chosen notes",
+        NoteAction::SwitchOff => "Switch off",
         NoteAction::Join => "Join",
         NoteAction::ToKey => "Move to the key",
         NoteAction::OctaveUp => "Octave up",
@@ -469,6 +502,16 @@ impl<O: Output> Studio<O> {
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
             },
+            ActionId::Height(height) => match height {
+                Height::Folded => "Fold the track",
+                Height::Normal => "Reset the track's height",
+                Height::Tall => "Make the track tall",
+            },
+            ActionId::AllHeights(height) => match height {
+                Height::Folded => "Fold all tracks",
+                Height::Normal => "Reset every track's height",
+                Height::Tall => "Make all tracks tall",
+            },
             ActionId::ChooseTrack(id) => {
                 let track = self.song().track(id);
                 let name = track.map_or(String::new(), |track| short_name(track.info()));
@@ -489,6 +532,8 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
+            ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
                 effect_row::Choice::Switch => {
@@ -653,6 +698,7 @@ impl<O: Output> Studio<O> {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
                     NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => NO_NOTES,
                     NoteAction::Paste => "Copy a note first.",
+                    NoteAction::SwitchOff => CHOOSE,
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
@@ -671,8 +717,8 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
-                let writes = kind == ToolKind::NewMelody;
-                let keyless = writes && self.clip_key().is_none();
+                let melody = kind == ToolKind::NewMelody;
+                let keyless = melody && self.clip_key().is_none();
                 let roll = self.roll();
                 let drums = roll.is_drums();
                 let keyless = keyless && !drums;
@@ -680,10 +726,15 @@ impl<O: Output> Studio<O> {
                 let refusal = refusal.or(keyless.then_some("Choose a key first."));
                 let reason = match refusal {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    Some(refusal) if !notes.is_empty() || drums || keyless => refusal,
+                    Some(refusal)
+                        if !notes.is_empty() || drums || keyless || kind.has_to_have_drums() =>
+                    {
+                        refusal
+                    }
                     _ => NO_NOTES,
                 };
                 // The others change the notes there are.
+                let writes = melody || kind == ToolKind::Spread;
                 let something = writes || !notes.is_empty();
                 (
                     roll.can(NoteAction::Reshape) && refusal.is_none() && something,
@@ -1245,6 +1296,12 @@ impl<O: Output> Studio<O> {
             ActionId::Track(choice) => {
                 self.change_tracks(Asked::Menu(self.chosen_place(), choice), None, text);
             }
+            ActionId::Height(height) => {
+                self.set_height(self.chosen_place(), height, false, text);
+            }
+            ActionId::AllHeights(height) => {
+                self.set_height(self.chosen_place(), height, true, text);
+            }
             ActionId::ChooseTrack(id) => {
                 if let Some(place) = track_list::place_of(self.song(), id) {
                     self.change_tracks(Asked::Choose(place), None, text);
@@ -1519,6 +1576,7 @@ impl<O: Output> Studio<O> {
             KeyChoice::Scale(scale) => format!("Scale: {}", scale.name()),
             KeyChoice::Keep => "Keep notes in key".into(),
             KeyChoice::Only => "Show only the key's notes".into(),
+            KeyChoice::Move => "Move notes with the key".into(),
             KeyChoice::Part => "Key only for this clip".into(),
         }
     }
@@ -1554,6 +1612,11 @@ impl<O: Output> Studio<O> {
                 self.show_key();
                 return;
             }
+            KeyChoice::Move => {
+                self.moves_with_key = !self.moves_with_key;
+                self.show_key();
+                return;
+            }
             KeyChoice::Part => {
                 if let Some(clip) = self.tracks.clip {
                     let own = (!own).then_some(key);
@@ -1562,9 +1625,57 @@ impl<O: Output> Studio<O> {
                 return;
             }
         };
-        match self.tracks.clip.filter(|_| own) {
+        let only = self.tracks.clip.filter(|_| own);
+        if self.moves_with_key {
+            if self.live.is_recording() {
+                let why = "Stop recording first, then change the key.";
+                self.note_message = Some(why.into());
+                return;
+            }
+            if let (Some(from), Some(to)) = (key, new) {
+                return self.move_to_key(only, from, to);
+            }
+            let why = "Choose the song's key first. The next change moves the notes.";
+            self.note_message = Some(why.into());
+        }
+        match only {
             Some(clip) => self.change_key(&Command::SetPartKey(clip, Some(new))),
             None => self.change_key(&Command::SetKey(new)),
+        }
+    }
+
+    /// Changes the key of the song, or of one clip, and moves its notes with it, as one
+    /// step.
+    fn move_to_key(&mut self, only: Option<ClipId>, from: SongKey, to: SongKey) {
+        if from == to {
+            return;
+        }
+        let song = self.song();
+        let stays = |id| song.track(id).is_some_and(stays_put);
+        let commands = match change_key(song, only, to, stays) {
+            Ok(commands) => commands,
+            Err(OutOfRange { track }) => {
+                let name = song.track(track).map(|track| track.info().name.clone());
+                self.note_message = Some(format!(
+                    "Nothing changed: a note on “{}” would go past the highest or lowest pitch.",
+                    name.unwrap_or_default()
+                ));
+                return;
+            }
+        };
+        let clips = commands.iter().filter_map(|command| match command {
+            Command::AddNote(clip, ..) | Command::AddMovingNote(clip, ..) => Some(*clip),
+            _ => None,
+        });
+        let clips = clips.collect::<BTreeSet<_>>().len();
+        if let Err(error) = self.history.apply_to(None, &commands) {
+            self.note_message = Some(format!("That was not done, because {error}."));
+            return;
+        }
+        self.show_song();
+        self.show_key();
+        if clips > 0 {
+            self.note_message = Some(moved_to_key(clips, from, to));
         }
     }
 }

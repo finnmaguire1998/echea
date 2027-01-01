@@ -10,8 +10,11 @@ on:
 
 permissions: {}
 
+# A newer push to a pull request replaces its scan. Each commit on main has a
+# group of its own, so that no scan there is ever cancelled: GitHub marks a
+# cancelled run with a cross, which looks like a failure.
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

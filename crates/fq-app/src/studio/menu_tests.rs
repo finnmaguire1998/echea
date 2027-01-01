@@ -206,6 +206,7 @@ fn faint_items_follow_what_can_be_done() {
     assert_eq!(t.choosable(), with(&[]), "there is nothing in the song");
 
     t.click(60, 0);
+    let off = ActionId::Note(NoteAction::SwitchOff);
     let notes = [
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
@@ -214,6 +215,7 @@ fn faint_items_follow_what_can_be_done() {
         CUT,
         COPY,
         SELECT_ALL,
+        off,
     ];
     assert_eq!(t.choosable(), with(&notes));
     t.choose_menu(COPY);

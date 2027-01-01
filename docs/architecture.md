@@ -112,6 +112,7 @@ pub trait Device: Send {
     fn tail(&self) -> Tail;
     fn set_sample(&mut self, sample: Option<Sample>) {} // real-time safe; only for devices that play one
     fn set_recordings(&mut self, all: Option<Recordings>) {} // the same, for devices that play many
+    fn readings(&self) -> Option<Arc<Readings>> { None } // what it does to the sound, for the screen; never on the audio thread
 }
 ```
 
@@ -213,7 +214,7 @@ Only building from source is offered today. The other routes are planned.
 | Build from source | M0 | `cargo run --release` with Rust and Apple's Command Line Tools |
 | Homebrew | after notarisation | Homebrew has been phasing out apps that fail macOS security checks |
 
-`scripts/make-mac-app.sh` makes the `.dmg`, for Apple silicon. Publishing it is a later step.
+`scripts/make-mac-app.sh` makes the `.dmg`, for Apple silicon. The Release workflow, started by hand, builds it from `main` on one of GitHub's Macs and saves it as a draft release with the version's part of the changelog. It never publishes: the project owner tries the file and presses **Publish release**. The website offers the download only once `website/src/release.js` names the published version.
 
 **Decided for the first versions:** no paid Apple Developer membership (listed at $99/year), so the app is signed without a name and not notarised. People who download the `.dmg` must approve the app in System Settings the first time they open it. Joining later removes that step. The project stays free either way.
 

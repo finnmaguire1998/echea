@@ -16,7 +16,8 @@ if [ "${1:-}" = --mac ]; then
     case $file in
       crates/fq-platform/* | crates/fq-window/* | Cargo.lock | Cargo.toml | */Cargo.toml | \
         rust-toolchain.toml | .cargo/* | scripts/check.sh | scripts/app-changed.sh | \
-        .github/workflows/check.yml) mac=true ;;
+        .github/workflows/check.yml | packaging/macos/* | scripts/make-mac-app.sh | \
+        scripts/test-make-mac-app.sh) mac=true ;;
     esac
   done <<<"$files"
   if grep -Eq '^[+-].*target_os' <<<"$lines"; then mac=true; fi
