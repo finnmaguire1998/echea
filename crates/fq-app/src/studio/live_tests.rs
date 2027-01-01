@@ -2055,3 +2055,24 @@ fn the_pointer_and_the_pads_of_a_rack_play_at_the_same_touch() {
     t.wait(STEP);
     assert_eq!(recorded_velocities(&t), [80, 80]);
 }
+
+#[test]
+fn a_rack_goes_softer_and_harder_and_a_held_pad_keeps_its_loudness() {
+    let mut t = Test::with_keys();
+    // A drum rack.
+    t.add_with(1);
+    t.shortcut('r');
+    t.play('z');
+    t.wait(STEP);
+    touch(&mut t, "6");
+    t.play('c');
+    t.wait(STEP);
+    t.lift('z');
+    t.lift('c');
+    t.wait(STEP);
+    touch(&mut t, "55");
+    t.tap('v');
+    t.shortcut('r');
+    t.wait(STEP);
+    assert_eq!(recorded_velocities(&t), [100, 120, 80]);
+}
