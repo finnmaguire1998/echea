@@ -1283,6 +1283,7 @@ fn tab_visits_everything_in_order() {
     t.click(60, 0);
     let [name, mute, volume, menu, block] = t.row(0);
     let add = t.studio.tracks.list.add();
+    let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
     let length = t.studio.ids.length;
     let search = t.studio.instruments.field();
@@ -1309,6 +1310,7 @@ fn tab_visits_everything_in_order() {
         edge,
         turn_loop,
         name,
+        arrow,
         mute,
         volume,
         menu,

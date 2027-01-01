@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{echo, filter, reverb, tone, utility};
+use crate::{crush, drive, echo, filter, reverb, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -117,6 +117,41 @@ const TONE: &[EffectPreset] = &[
             (tone::MID_AT, 400.0),
             (tone::RUMBLE, 1.0),
             (tone::LEVEL, -1.0),
+        ],
+    ),
+];
+
+/// Shape is Warm, Strong or Fuzz.
+const DRIVE: &[EffectPreset] = &[
+    preset(1, "A little warmth", &[]),
+    preset(
+        2,
+        "Fuller bass",
+        &[
+            (drive::SHAPE, 1.0),
+            (drive::DRIVE, 45.0),
+            (drive::TONE, -20.0),
+            (drive::CLEAN_BASS, 1.0),
+        ],
+    ),
+    preset(
+        3,
+        "Weighty drums",
+        &[
+            (drive::SHAPE, 1.0),
+            (drive::DRIVE, 60.0),
+            (drive::MIX, 50.0),
+        ],
+    ),
+    preset(4, "Thick and warm", &[(drive::DRIVE, 70.0)]),
+    preset(
+        5,
+        "Ragged lead",
+        &[
+            (drive::SHAPE, 2.0),
+            (drive::DRIVE, 55.0),
+            (drive::TONE, -30.0),
+            (drive::LEVEL, -2.0),
         ],
     ),
 ];
@@ -241,6 +276,43 @@ const REVERB: &[EffectPreset] = &[
     ),
 ];
 
+const CRUSH: &[EffectPreset] = &[
+    preset(1, "Crunchy", &[]),
+    preset(
+        2,
+        "Old sampler",
+        &[
+            (crush::RATE, 22_000.0),
+            (crush::BITS, 12.0),
+            (crush::SMOOTH, 1.0),
+        ],
+    ),
+    preset(
+        3,
+        "Toy keyboard",
+        &[(crush::RATE, 8_000.0), (crush::BITS, 7.0)],
+    ),
+    preset(
+        4,
+        "Gravel",
+        &[
+            (crush::RATE, 6_000.0),
+            (crush::JITTER, 70.0),
+            (crush::MIX, 60.0),
+        ],
+    ),
+    preset(
+        5,
+        "Broken radio",
+        &[
+            (crush::RATE, 2_500.0),
+            (crush::BITS, 5.0),
+            (crush::JITTER, 20.0),
+            (crush::SMOOTH, 1.0),
+        ],
+    ),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -251,6 +323,8 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         tone::ID => TONE,
         equaliser::ID => EQUALISER,
         reverb::ID => REVERB,
+        crush::ID => CRUSH,
+        drive::ID => DRIVE,
         _ => &[],
     }
 }

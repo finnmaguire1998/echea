@@ -21,7 +21,11 @@ const url = (guide) => `${base}help/${guide.slug}/`;
 <section class="start" aria-labelledby="start"><h2 id="start">{startName}</h2><div class="two">
 <a class="card" href={url(install)}><h3>{install.name}</h3><p>{install.about}</p></a>
 <a class="card beat1" href={url(beat)}><div><h3>{beat.name}</h3><p>{beat.about}</p></div><figure class="shot"><div class="pic"><Shot name="steps" width={2304} height={660} alt="" /></div></figure></a>
-</div></section>
+</div>
+{install.sections.length > 0 && <ul class="also" aria-label={install.name}>
+{install.sections.map(([id, name]) => <li><a href={`${url(install)}#${id}`}>{name}</a></li>)}
+</ul>}
+</section>
 <div class="cols">
 {others.map(([group, list], at) => <section aria-labelledby={`group-${at}`}><h2 id={`group-${at}`}>{group}</h2><div>
 {list.map((guide) => <div class="topic"><h3><a href={url(guide)}>{guide.name}</a></h3><p>{guide.about}</p><ul>

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    drum_kit, echo, filter,
+    crush, drive, drum_kit, echo, filter,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -21,7 +21,7 @@ use fq_ui::{
 
 use crate::{
     effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, synth_panels::Panel, track_list::Choice,
+    reshape::ToolKind, row_height::Height, synth_panels::Panel, track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -185,6 +185,10 @@ pub enum ActionId {
     ClearPeak,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
+    /// How tall the chosen track's row is.
+    Height(Height),
+    /// How tall every track's row is.
+    AllHeights(Height),
     ChooseTrack(TrackId),
     /// Including `Fit` and `Quantise`.
     Note(NoteAction),
@@ -226,6 +230,7 @@ pub enum ActionId {
 
 /// Every action that is the same in every song, in the order to list them.
 pub fn all() -> Vec<ActionId> {
+    use crate::row_height::Height as Row;
     use ActionId::*;
     let mut all = vec![
         Play,
@@ -324,11 +329,19 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Height(Row::Folded),
+        Height(Row::Normal),
+        Height(Row::Tall),
+        AllHeights(Row::Folded),
+        AllHeights(Row::Normal),
+        AllHeights(Row::Tall),
         AddEffect(echo::ID),
         AddEffect(filter::ID),
         AddEffect(utility::ID),
         AddEffect(tone::ID),
         AddEffect(reverb::ID),
+        AddEffect(crush::ID),
+        AddEffect(drive::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -451,11 +464,19 @@ impl ActionId {
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
             },
+            Self::Height(Height::Folded) => "track.fold",
+            Self::Height(Height::Normal) => "track.normal_height",
+            Self::Height(Height::Tall) => "track.tall",
+            Self::AllHeights(Height::Folded) => "track.fold_all",
+            Self::AllHeights(Height::Normal) => "track.normal_height_all",
+            Self::AllHeights(Height::Tall) => "track.tall_all",
             Self::AddEffect(kind) if kind == echo::ID => "effects.add_echo",
             Self::AddEffect(kind) if kind == filter::ID => "effects.add_filter",
             Self::AddEffect(kind) if kind == utility::ID => "effects.add_utility",
             Self::AddEffect(kind) if kind == tone::ID => "effects.add_tone",
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
+            Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
+            Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
@@ -570,6 +591,8 @@ impl ActionId {
             | Self::MuteTrack
             | Self::Solo
             | Self::Track(_)
+            | Self::Height(_)
+            | Self::AllHeights(_)
             | Self::ChooseTrack(_) => "Tracks",
             Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
                 "Effects"
@@ -693,11 +716,24 @@ impl ActionId {
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
+            Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
+                "collapse smaller row height"
+            }
+            Self::Height(Height::Normal) | Self::AllHeights(Height::Normal) => {
+                "unfold reset row size"
+            }
+            Self::Height(Height::Tall) | Self::AllHeights(Height::Tall) => {
+                "grow bigger expand row height"
+            }
             Self::ChooseTrack(_) => "choose instrument",
             Self::AddEffect(kind) if kind == filter::ID => "cutoff low pass high pass sweep fx",
             Self::AddEffect(kind) if kind == utility::ID => "gain volume width stereo mono bass fx",
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
+            Self::AddEffect(kind) if kind == crush::ID => "bitcrusher lo-fi crunch grit sampler fx",
+            Self::AddEffect(kind) if kind == drive::ID => {
+                "distortion saturation overdrive fuzz grit warm fx"
+            }
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
@@ -1372,11 +1408,19 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.fold",
+            "track.normal_height",
+            "track.tall",
+            "track.fold_all",
+            "track.normal_height_all",
+            "track.tall_all",
             "effects.add_echo",
             "effects.add_filter",
             "effects.add_utility",
             "effects.add_tone",
             "effects.add_reverb",
+            "effects.add_crush",
+            "effects.add_drive",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",

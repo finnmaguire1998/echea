@@ -1,10 +1,34 @@
 ---
 import Help from '../../layouts/Help.astro';
+import { download, version } from '../../release.js';
 ---
 
 <Help slug="install" lead="How to get Echea running on your Mac.">
+{version ? <>
+<p class="tip">Echea is at an early stage, so keep a copy of anything you would hate to lose.</p>
+<h2 id="download">Download</h2>
+<p>You need a Mac with Apple silicon (an M1 chip or newer).</p>
+<ol>
+<li><a href={download}>Download Echea {version}</a>.</li>
+<li>Open the file you downloaded.</li>
+<li>Drag Echea onto the Applications folder beside it.</li>
+</ol>
+<h2 id="open-it-the-first-time">Open it the first time</h2>
+<p>Your Mac will say "“Echea” Not Opened", and that Apple could not check it for harmful software. This is because Echea isn't registered with Apple, which costs money each year, so the Mac can't check it. Only carry on if you downloaded Echea from this website.</p>
+<ol>
+<li>Open Echea from Applications.</li>
+<li>When the warning appears, press <b>Done</b>. Don't press "Move to Trash".</li>
+<li>Open <b>System Settings</b>, choose <b>Privacy &amp; Security</b> and scroll down to Security.</li>
+<li>Beside the line saying Echea was blocked, press <b>Open Anyway</b>. The button is there for about an hour after you try to open Echea.</li>
+<li>Enter your password or use Touch ID if asked.</li>
+</ol>
+<p>You only need to do this once for each copy you download.</p>
+<h2 id="build-it-yourself">Build it from the code</h2>
+<p>You can also build Echea yourself. You need a Mac with Apple silicon and an internet connection.</p>
+</> : <>
 <p class="tip"><b>There is no download yet.</b> When there is one, this page will show how to open it for the first time.</p>
 <p>Until then, you can build Echea yourself. You need a Mac with Apple silicon and an internet connection.</p>
+</>}
 <ol>
 <li>Open the Terminal app.</li>
 <li>Type <code>xcode-select --install</code> and press Return. This adds Apple's Command Line Tools. You do not need Xcode.</li>
@@ -14,5 +38,5 @@ import Help from '../../layouts/Help.astro';
 <li>Type <code>cargo run --release</code> and press Return. The first time takes a while. Then Echea opens.</li>
 </ol>
 <p>To open it again later, do steps 5 and 6.</p>
-<p>Echea is at an early stage, so keep a copy of anything you would hate to lose.</p>
+{!version && <p>Echea is at an early stage, so keep a copy of anything you would hate to lose.</p>}
 </Help>
