@@ -285,7 +285,14 @@ pub fn all() -> Vec<ActionId> {
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
-    all.extend([PadChoice::Mute, PadChoice::Solo, PadChoice::Remove].map(Pad));
+    let pad = [
+        PadChoice::Mute,
+        PadChoice::Solo,
+        PadChoice::MoveOut,
+        PadChoice::CopyOut,
+        PadChoice::Remove,
+    ];
+    all.extend(pad.map(Pad));
     all
 }
 
@@ -405,6 +412,8 @@ impl ActionId {
             Self::Pad(choice) => match choice {
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
+                PadChoice::MoveOut => "pads.to_track",
+                PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
                 // It is the same as `ReplaceSound`.
                 PadChoice::Rename | PadChoice::Color | PadChoice::Replace => return None,
@@ -1301,6 +1310,8 @@ mod tests {
                 "add.tom",
                 "mute",
                 "solo",
+                "to_track",
+                "copy_to_track",
                 "remove",
             ]
             .map(|pad| format!("pads.{pad}")),

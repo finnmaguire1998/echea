@@ -164,6 +164,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
 - Drag a pad to move it, or to swap it with another. Its notes go with it.
 - Right-click a pad to rename it, change its colour or remove it.
+- Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.
 
