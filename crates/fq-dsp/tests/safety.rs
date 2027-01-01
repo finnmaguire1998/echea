@@ -8,6 +8,7 @@ use fq_dsp::envelope::{Envelope, EnvelopeSettings};
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_dsp::lfo::{Lfo, LfoShape};
 use fq_dsp::oscillator::{Oscillator, Waveform};
+use fq_dsp::oversample::Oversampler;
 use fq_dsp::smoother::Smoother;
 
 /// Counts how often each thread uses the heap.
@@ -244,17 +245,24 @@ fn only_new_uses_the_heap() {
         }
     });
     assert_eq!(calls, 0);
+    let mut oversampler = Oversampler::new(48_000.0);
+    let calls = heap_calls(|| {
+        oversampler.process(black_box(&mut [0.5; 32]), |_, _| {});
+        oversampler.reset();
+    });
+    assert_eq!(calls, 0);
 }
 
 #[test]
 fn new_refuses_a_bad_sample_rate() {
     for rate in [0.0, -48_000.0, f32::NAN, f32::INFINITY] {
-        let makers: [fn(f32); 5] = [
+        let makers: [fn(f32); 6] = [
             |rate| _ = Oscillator::new(rate),
             |rate| _ = Filter::new(rate),
             |rate| _ = Envelope::new(rate),
             |rate| _ = Lfo::new(rate),
             |rate| _ = Smoother::new(rate, 0.01, 0.0),
+            |rate| _ = Oversampler::new(rate),
         ];
         for make in makers {
             assert!(std::panic::catch_unwind(|| make(rate)).is_err(), "{rate}");
@@ -270,4 +278,5 @@ fn every_part_can_move_to_another_thread() {
     check::<Envelope>();
     check::<Lfo>();
     check::<Smoother>();
+    check::<Oversampler>();
 }

@@ -82,6 +82,8 @@ pub struct Piano {
     /// The arrow whose letter is down.
     lettered: Option<bool>,
     presses: Vec<Press>,
+    /// Width left empty at the right, for something that the program draws there.
+    beside: f32,
     /// One for each letter.
     letters: Vec<TextLayout>,
     /// The name of each C, from the lowest.
@@ -104,6 +106,7 @@ impl Piano {
             pressed: None,
             lettered: None,
             presses: Vec::new(),
+            beside: 0.0,
             letters: Vec::new(),
             octaves: Vec::new(),
         }
@@ -147,6 +150,16 @@ impl Piano {
         (self.over, self.lettered) = (None, None);
     }
 
+    /// Leaves this much width empty at the right, for something that the program draws.
+    pub fn leave_beside(&mut self, width: f32) {
+        self.beside = width;
+    }
+
+    /// The part of `whole` that the keys fill.
+    pub fn body(&self, whole: Rect) -> Rect {
+        Rect::new(whole.x, whole.y, (whole.w - self.beside).max(0.0), whole.h)
+    }
+
     /// The first and last pitch shown.
     pub fn range(&self) -> (u8, u8) {
         (self.first, HIGHEST.min(self.first + KEYS - 1))
@@ -182,13 +195,15 @@ impl Piano {
     /// The key at a point measured from the top left corner of the widget.
     pub fn pitch_at(&self, size: Size, point: [f32; 2]) -> Option<u8> {
         let mut keys = self.in_drawing_order().rev();
-        keys.find(|pitch| self.key_rect(size.area(), *pitch).contains(point))
+        let body = self.body(size.area());
+        keys.find(|pitch| self.key_rect(body, *pitch).contains(point))
     }
 
     /// The arrow at a point measured from the top left corner of the widget.
     fn arrow_at(&self, size: Size, point: [f32; 2]) -> Option<bool> {
         let mut arrows = [false, true].into_iter();
-        arrows.find(|up| arrow_rect(size.area(), *up).contains(point))
+        let body = self.body(size.area());
+        arrows.find(|up| arrow_rect(body, *up).contains(point))
     }
 
     /// Follows which arrow the pointer is over. Returns whether that changed.
@@ -318,7 +333,7 @@ impl Widget for Piano {
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
-        let whole = ctx.rect();
+        let whole = self.body(ctx.rect());
         scene.push_clip(whole);
         self.paint_arrow(whole, false, ctx.hovered(), theme, scene);
         self.paint_arrow(whole, true, ctx.hovered(), theme, scene);

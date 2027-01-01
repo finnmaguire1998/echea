@@ -5,6 +5,7 @@
 
 use fq_devices::drum_kit::PLACES;
 use fq_gfx::{Primitive, Rect, Scene, TextLayout};
+use fq_model::MIDI_MAX;
 use fq_ui::{
     accesskit,
     look::{self, Theme},
@@ -19,8 +20,12 @@ pub use fq_ui::piano::Press;
 
 use crate::{pads::LETTERS as LETTER_NAMES, rack::BANK, track_list::shorten};
 
-/// How hard letters and the pointer play.
-pub const VELOCITY: u8 = 100;
+/// How hard letters and the pointer play until that is changed.
+const VELOCITY: u8 = 100;
+/// What 5 takes off it and 6 adds.
+const TOUCH_STEP: u8 = 20;
+/// The room beside the keys for "Touch 127".
+const TOUCH_WIDTH: f32 = 68.0;
 
 /// Which of [`fq_ui::piano::LETTERS`] plays each drum, in the order of [`PLACES`]. They are side by side.
 const PADS: [u8; PLACES.len()] = [0, 2, 4, 5, 7, 9];
@@ -33,6 +38,9 @@ pub enum Letter {
     Note(u8),
     OctaveDown,
     OctaveUp,
+    /// Makes the letters and the pointer play more softly.
+    Softer,
+    Harder,
     /// Only plays a pad of a drum rack, the one at this place from the bottom left.
     Other(u8),
 }
@@ -60,6 +68,8 @@ impl Letter {
             KeyCode::Semicolon => 16,
             KeyCode::KeyZ => return Some(Self::OctaveDown),
             KeyCode::KeyX => return Some(Self::OctaveUp),
+            KeyCode::Digit5 => return Some(Self::Softer),
+            KeyCode::Digit6 => return Some(Self::Harder),
             KeyCode::KeyC => return Some(Self::Other(2)),
             KeyCode::KeyV => return Some(Self::Other(3)),
             KeyCode::KeyQ => return Some(Self::Other(8)),
@@ -88,7 +98,7 @@ impl Letter {
             // W and E.
             Self::Note(1) => 9,
             Self::Note(3) => 10,
-            Self::Note(_) => return None,
+            Self::Note(_) | Self::Softer | Self::Harder => return None,
             Self::Other(pad) => pad,
         })
     }
@@ -107,6 +117,10 @@ pub struct RackKeys {
 pub struct Keys {
     /// Also follows the pointer, and holds what is lit, for the pads.
     piano: Piano,
+    /// How hard to play, once that has been changed. It shows beside the keys from then
+    /// on. It is not saved.
+    touch: Option<u8>,
+    touch_words: Option<TextLayout>,
     /// There are pads instead of keys.
     drums: bool,
     /// The pads of a rack, instead of either.
@@ -121,11 +135,40 @@ impl Keys {
     pub fn new() -> Self {
         Self {
             piano: Piano::new(),
+            touch: None,
+            touch_words: None,
             drums: false,
             rack: None,
             rack_words: Vec::new(),
             names: Vec::new(),
         }
+    }
+
+    /// How hard letters and the pointer play.
+    pub fn velocity(&self) -> u8 {
+        self.touch.unwrap_or(VELOCITY)
+    }
+
+    /// Plays more softly or harder from now on. Returns whether to draw again.
+    pub fn change_touch(&mut self, harder: bool) -> bool {
+        let velocity = if harder {
+            (self.velocity() + TOUCH_STEP).min(MIDI_MAX)
+        } else {
+            (self.velocity() - TOUCH_STEP).max(TOUCH_STEP)
+        };
+        if self.touch.replace(velocity) == Some(velocity) {
+            return false;
+        }
+        self.touch_words = None;
+        self.piano.leave_beside(TOUCH_WIDTH);
+        // A rack's names have less room beside the touch.
+        self.rack_words.clear();
+        true
+    }
+
+    /// The part of `whole` that the keys or pads fill.
+    fn body(&self, whole: Rect) -> Rect {
+        self.piano.body(whole)
     }
 
     /// Shows the pads of a drum kit, or a piano.
@@ -194,14 +237,15 @@ impl Keys {
 
     /// The key or pad at a point measured from the top left corner of the widget.
     fn pitch_at(&self, size: Size, point: [f32; 2]) -> Option<u8> {
+        let body = self.body(size.area());
         if let Some(rack) = &self.rack {
             let mut places = 0..BANK;
-            let under = places.find(|i| rack_rect(size.area(), usize::from(*i)).contains(point));
+            let under = places.find(|i| rack_rect(body, usize::from(*i)).contains(point));
             return under.map(|i| rack.first + i);
         }
         if self.drums {
             let mut pads = PLACES.iter().zip(0..);
-            let under = pads.find(|(_, i)| pad_rect(size.area(), *i).contains(point));
+            let under = pads.find(|(_, i)| pad_rect(body, *i).contains(point));
             return under.map(|(place, _)| place.pitch);
         }
         self.piano.pitch_at(size, point)
@@ -304,8 +348,13 @@ impl Widget for Keys {
                 .map(|name| ctx.text.layout(name, look::SMALL_TEXT, None))
                 .collect();
         }
+        if let Some(velocity) = self.touch.filter(|_| self.touch_words.is_none()) {
+            let words = format!("Touch {velocity}");
+            self.touch_words = Some(ctx.text.layout(&words, look::SMALL_TEXT, None));
+        }
+        let width = self.body(Rect::new(0.0, 0.0, max.w, 0.0)).w;
         if let Some(rack) = self.rack.as_ref().filter(|_| self.rack_words.is_empty()) {
-            let width = (max.w / 4.0 - 12.0).max(0.0);
+            let width = (width / 4.0 - 12.0).max(0.0);
             self.rack_words = rack
                 .names
                 .iter()
@@ -341,7 +390,18 @@ impl Widget for Keys {
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
-        let whole = ctx.rect();
+        let whole = self.body(ctx.rect());
+        if let Some(words) = &self.touch_words {
+            let space = ctx.rect().w - whole.w;
+            scene.push(Primitive::Text {
+                layout: words.clone(),
+                origin: [
+                    whole.x + whole.w + (space - words.width()) / 2.0,
+                    whole.y + (whole.h - words.height()) / 2.0,
+                ],
+                color: theme.text(),
+            });
+        }
         if let Some(rack) = &self.rack {
             return self.paint_rack(whole, rack, theme, scene);
         }
@@ -482,6 +542,33 @@ pub mod tests {
 
     fn stuck() -> (Color, Color) {
         (Theme::Charcoal.control(), Theme::Charcoal.field_edge())
+    }
+
+    #[test]
+    fn the_touch_shows_beside_the_keys_once_it_has_changed() {
+        // The narrowest that the keys are, and a wide window.
+        for width in [616.0, 1_256.0] {
+            let mut s = Shown::new(width);
+            let before = s.texts().len();
+            for (harder, level) in [(false, 80), (true, 100), (true, 120), (true, 127)] {
+                assert!(s.keys().change_touch(harder));
+                s.tree.layout(s.size, &mut s.text);
+                assert_eq!(s.keys().velocity(), level);
+                let words = format!("Touch {level}");
+                let words = s.text.layout(&words, look::SMALL_TEXT, None);
+                let texts = s.texts();
+                assert_eq!(texts.len(), before + 1);
+                let found = texts
+                    .iter()
+                    .find(|(text, _)| glyphs(text) == glyphs(&words));
+                let (_, area) = found.expect("the level is written");
+                assert!(area.x + area.w <= width, "nothing is cut off");
+                let size = s.size;
+                let body = s.keys().body(size.area());
+                assert!(area.x >= body.x + body.w, "it is beside the keys");
+            }
+            assert!(!s.keys().change_touch(true), "it stays at the most");
+        }
     }
 
     #[test]

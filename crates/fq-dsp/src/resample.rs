@@ -290,7 +290,7 @@ pub fn halve(sound: &[f32]) -> Vec<f32> {
 }
 
 /// The modified Bessel function of order 0, which shapes a Kaiser window.
-fn bessel(x: f64) -> f64 {
+pub(crate) fn bessel(x: f64) -> f64 {
     let mut term = 1.0;
     let mut sum = 1.0;
     for i in 1..40 {

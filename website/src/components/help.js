@@ -1,8 +1,14 @@
+import { version } from '../release.js';
+
 // The help guides, in reading order, with the sections of each. Each section's
 // name is its heading on the page, and its address the heading's id.
 export const groups = [
   ['Start here', [
-    { slug: 'install', name: 'Install and open Echea', about: 'There is no download yet. Here is how to build it yourself.', sections: [
+    { slug: 'install', name: 'Install and open Echea', about: version ? 'Download it, and open it for the first time.' : 'There is no download yet. Here is how to build it yourself.', sections: version ? [
+      ['download', 'Download'],
+      ['open-it-the-first-time', 'Open it the first time'],
+      ['build-it-yourself', 'Build it from the code'],
+    ] : [
     ] },
     { slug: 'first-beat', name: 'Make your first beat', about: 'A two-bar beat with a bass line, saved as a sound file.', sections: [
     ] },

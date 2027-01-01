@@ -6,17 +6,21 @@ import Player from '../components/Player.astro';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const tracks = ['Drums','Bass','Keys','Melody','Air'];
+import { download, version } from '../release.js';
 ---
 
 <Base
   page=""
   title="Echea, a free music studio for the Mac"
-  description="Echea is a free, open source music studio for the Mac. Make beats, write melodies, shape sounds and mix a whole song. Coming soon."
+  description={`Echea is a free, open source music studio for the Mac. Make beats, write melodies, shape sounds and mix a whole song.${version ? '' : ' Coming soon.'}`}
 >
 <div class="hero"><div class="in mid">
 <h1>The free music studio for your Mac.</h1>
 <p class="lead">Make beats, write melodies, shape sounds and mix a whole song. Free and open source, written in Rust, with no account to create.</p>
-<p class="small">Coming soon. There is no download yet.</p>
+{version ? <>
+<div class="row get"><a class="btn main" href={download}>Download for Mac</a><a class="more" href={`${base}help/install/`}>How to open it the first time</a></div>
+<p class="small">Version {version}, for Macs with Apple silicon (M1 or newer).</p>
+</> : <p class="small">Coming soon. There is no download yet.</p>}
 <div class="transport"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button>
 <div class="strips" id="tracks" role="group" aria-label="Tracks in the song">{tracks.map((name, i) => (
 <button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}><span>{name}</span><i class="meter" aria-hidden="true"></i></button>

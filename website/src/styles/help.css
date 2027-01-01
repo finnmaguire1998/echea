@@ -17,6 +17,7 @@
 .card{display:flex;flex-direction:column;gap:0;padding:24px;border-radius:16px;background:var(--tile);text-decoration:none;overflow:hidden;transition:background .2s}
 .card:hover{background:color-mix(in srgb,var(--tile) 60%,var(--line))}.card:focus-visible{border-radius:16px}
 .card p{color:var(--faint);margin-top:6px}
+.also{display:flex;flex-wrap:wrap;gap:0 24px;margin-top:10px}.also a{display:block;padding-block:10px;font-size:15.5px;color:var(--ac);text-decoration:none}.also a:hover{text-decoration:underline}
 .beat1{flex-direction:row;gap:28px;padding-right:0;padding-bottom:0}.beat1>div{flex:0 0 200px;padding-bottom:24px}
 .beat1 .shot{flex:1;margin:0;align-self:stretch;position:relative;min-height:190px}
 .beat1 .pic{position:absolute;inset:0;border-radius:10px 0 0 0;box-shadow:0 0 0 1px var(--line)}.beat1 img{height:100%;object-fit:cover;object-position:left bottom}

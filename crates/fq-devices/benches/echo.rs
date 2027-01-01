@@ -9,9 +9,12 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::echo::{AMOUNT, Echo, REPEATS, SIDE_TO_SIDE, TIME, TONE};
+use fq_devices::echo::{
+    AMOUNT, Echo, HOLD, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
+};
 use fq_engine::device::{
-    Device, DeviceEvent, EventBuffer, ProcessConfig, ProcessContext, TimedEvent, Transport,
+    Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
+    Transport,
 };
 use fq_engine::plan::{Stereo, StereoMut};
 
@@ -20,12 +23,19 @@ const BLOCK: usize = 256;
 const BLOCKS: usize = 5_000;
 
 fn main() {
-    measure("steady", false);
-    measure("every control and the tempo always moving", true);
+    measure("steady", &[], false);
+    measure("held", &[(HOLD, 1.0)], false);
+    let apart = [(RIGHT_TIME, 1.0), (NUDGE, 30.0)];
+    measure("the sides apart and nudged", &apart, false);
+    let all = [(RIGHT_TIME, 1.0), (NUDGE, 30.0), (WOW, 100.0)];
+    measure("the sides apart, nudged and wavering", &all, false);
+    measure("every control and the tempo always moving", &all, true);
 }
 
-fn measure(name: &str, moving: bool) {
-    let mut echo = Echo::with_values(&[(TIME, 5.0), (REPEATS, 80.0), (AMOUNT, 100.0)]);
+fn measure(name: &str, more: &[(ParameterId, f32)], moving: bool) {
+    let mut values = vec![(TIME, 5.0), (REPEATS, 80.0), (AMOUNT, 100.0)];
+    values.extend(more);
+    let mut echo = Echo::with_values(&values);
     echo.prepare(&ProcessConfig {
         sample_rate: 48_000.0,
         max_frames: BLOCK,
@@ -40,6 +50,10 @@ fn measure(name: &str, moving: bool) {
                 (AMOUNT, if even { 100.0 } else { 10.0 }),
                 (TONE, if even { 18_000.0 } else { 500.0 }),
                 (SIDE_TO_SIDE, f32::from(even)),
+                (HOLD, f32::from(block % 4 < 2)),
+                (RIGHT_TIME, if even { 1.0 } else { 6.0 }),
+                (WOW, if even { 100.0 } else { 10.0 }),
+                (NUDGE, if even { 30.0 } else { -30.0 }),
             ];
             let events = values.map(|(id, value)| TimedEvent {
                 frame: 0,

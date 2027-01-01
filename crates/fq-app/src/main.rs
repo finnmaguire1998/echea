@@ -55,6 +55,7 @@ mod recorder;
 mod reshape;
 mod reshape_panel;
 mod route_map;
+mod row_height;
 mod shell;
 mod song_area;
 mod sound;

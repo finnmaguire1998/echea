@@ -205,7 +205,8 @@ fn check_rows(t: &Test, seen: usize, count: usize) {
             let lines = t.lines_in(ids[0]);
             assert_eq!(lines.len(), 2, "its name and what it plays");
             for line in &lines {
-                assert_eq!(line.area.x, name.x + 12.0);
+                // Clear of the arrow that folds the row.
+                assert_eq!(line.area.x, name.x + 20.0);
                 assert!(line.area.x + line.area.w <= mute.x - 8.0);
                 assert!(contains(line.clip, line.area), "nothing is cut off");
             }
