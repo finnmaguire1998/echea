@@ -61,6 +61,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - A strip below the list shows the chosen file's name, length, a picture of its sound and what Return will do. Click the picture or ▸ to hear it, or ■ to stop.
 - With "Start in time with the song" on in the strip's menu, files start on the next bar, and a loop with its tempo in its name follows the song's tempo. The strip says how its pitch changes. The same menu plays files through the chosen track's effects.
 - Files are listed without ".wav" and the like, unless two differ only in that. Rest the pointer on one to see its full path.
+- Fold a track's row, or make it tall enough to follow the tune in its parts, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 
 ## Mixer
 

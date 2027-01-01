@@ -52,6 +52,7 @@ mod rail;
 mod recorder;
 mod reshape;
 mod reshape_panel;
+mod row_height;
 mod shell;
 mod song_area;
 mod sound;

@@ -19,6 +19,9 @@ const LEAST_LINE: f64 = 3.0;
 const LEAST_HEIGHT: f32 = 10.0;
 /// The height of a note's mark, and the space above the highest and below the lowest.
 const MARK: f32 = 2.0;
+/// In a clip this tall or taller, marks are thick enough to follow a tune by.
+const TALL: f32 = 60.0;
+const TALL_MARK: f32 = 4.0;
 const PADDING: f32 = 4.0;
 /// Between a clip and one that starts where it ends.
 const GAP: f32 = 1.0;
@@ -294,7 +297,8 @@ impl Clip {
         let seen = seen.start.saturating_sub(away)..seen.end.saturating_sub(away);
         let from = marks.partition_point(|m| m.start.saturating_add(self.longest) <= seen.start);
         let to = marks.partition_point(|m| m.start < seen.end);
-        let room = view.area.h - 2.0 * PADDING - MARK;
+        let thick = if view.area.h < TALL { MARK } else { TALL_MARK };
+        let room = view.area.h - 2.0 * PADDING - thick;
         for mark in (from.next_multiple_of(every)..to)
             .step_by(every)
             .map(|place| marks[place])
@@ -307,7 +311,7 @@ impl Clip {
             let y = view.area.y + PADDING + (1.0 - mark.height) * room;
             // A little shorter than it lasts, so that repeated notes stay apart.
             let width = (time.w - 1.0).max(1.0);
-            scene.fill(Rect::new(time.x, y, width, MARK), 0.0, color);
+            scene.fill(Rect::new(time.x, y, width, thick), 0.0, color);
         }
     }
 }

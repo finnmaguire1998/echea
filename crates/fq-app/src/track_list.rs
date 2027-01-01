@@ -27,6 +27,7 @@ use fq_ui::{
 use crate::loudness::Line;
 use crate::{
     mixer::is_heard,
+    row_height::{Height, Heights},
     shell::{MARGIN, STRIP},
     song_area::{Parts, STRIP_INSET, SongArea, TrackMenu, draw_text},
     sound_panel::sound_name,
@@ -35,14 +36,17 @@ use crate::{
 
 /// Everything to the left of the timeline.
 pub const LEFT: f32 = 248.0;
-pub const ROW: f32 = 46.0;
+const ROW: f32 = Height::Normal.points();
 /// The row of "Add track", and the space that the field for a name needs.
 const LOW_ROW: f32 = 36.0;
-/// Above and below a control in the middle of its row.
-const INSET: f32 = (ROW - look::CONTROL_HEIGHT) / 2.0;
+/// Above and below the field for a name, in its row.
 const LOW_INSET: f32 = (LOW_ROW - look::CONTROL_HEIGHT) / 2.0;
 /// The edge in the track's colour.
 const EDGE: f32 = 2.0;
+/// Where a row's name starts, clear of the arrow.
+const NAME_START: f32 = 20.0;
+/// The arrow that folds a row, after the edge.
+const ARROW: f32 = 16.0;
 /// How much of its colour that line keeps where the level does not reach.
 const FAINT_EDGE: f32 = 0.3;
 /// Above and below the clips in their row.
@@ -112,6 +116,8 @@ pub enum Request {
     Mute(usize),
     Volume(usize, f32),
     ResetVolume(usize),
+    /// The row's arrow.
+    NextHeight(usize),
     Menu(usize, Choice),
     /// With an instrument of this type.
     Add(&'static str),
@@ -121,6 +127,7 @@ pub enum Request {
 
 struct Row {
     name: WidgetId,
+    arrow: WidgetId,
     mute: WidgetId,
     volume: WidgetId,
     menu: WidgetId,
@@ -151,6 +158,7 @@ fn paint_edge(edge: Rect, color: Color, line: Option<Line>, scene: &mut Scene) {
 /// needed are hidden. A row belongs to a place in the list, not to a track.
 pub struct TrackList {
     song: WidgetId,
+    scroll: WidgetId,
     rows_area: WidgetId,
     rows: Vec<Row>,
     add: WidgetId,
@@ -180,6 +188,7 @@ impl TrackList {
         let mut rows: Vec<_> = (0..Song::MOST_TRACKS)
             .map(|_| Row {
                 name: tree.add(rows_area, Name::default()),
+                arrow: tree.add(rows_area, Arrow::new(Height::Normal)),
                 mute: tree.add(rows_area, mute_button(false)),
                 volume: tree.add(rows_area, Volume::new()),
                 menu: tree.add(rows_area, row_menu()),
@@ -205,6 +214,7 @@ impl TrackList {
         });
         Self {
             song,
+            scroll,
             rows_area,
             rows,
             add,
@@ -270,13 +280,54 @@ impl TrackList {
 
     /// The name, mute, volume, menu and clips of the track at this place.
     pub fn controls(&self, place: usize) -> [WidgetId; 5] {
-        self.rows[place].ids()
+        let row = &self.rows[place];
+        [row.name, row.mute, row.volume, row.menu, row.clips]
     }
 
     /// Which tracks are heard instead of all. It takes effect when the song is next shown.
     pub fn set_solo(&mut self, solo: &BTreeSet<TrackId>) {
         self.solo.clone_from(solo);
         self.timeline.borrow_mut().set_solo(solo);
+    }
+
+    /// Folds rows or makes them tall. The top of the row at `anchor` stays where it is
+    /// in the window, if the list can scroll that far. Lay out afterwards.
+    pub fn set_heights(&self, tree: &mut Tree, heights: Heights, anchor: usize) {
+        let mut timeline = self.timeline.borrow_mut();
+        let old = timeline.span(anchor).0;
+        timeline.set_heights(heights);
+        let moved = timeline.span(anchor).0 - old;
+        drop(timeline);
+        let scroll = tree.get_mut::<ScrollArea>(self.scroll);
+        let scroll = scroll.expect("this widget scrolls");
+        let to = (scroll.scroll() + moved).max(0.0);
+        scroll.set_scroll(to);
+        let rows = tree.get_mut::<Rows>(self.rows_area);
+        rows.expect("this widget holds the rows").hold = to;
+        self.show_arrows(tree);
+    }
+
+    /// Makes each arrow point the way that its row is.
+    fn show_arrows(&self, tree: &mut Tree) {
+        let timeline = self.timeline.borrow();
+        for (place, row) in self.rows.iter().enumerate().take(self.infos.len()) {
+            let arrow = tree.get_mut::<Arrow>(row.arrow);
+            let arrow = arrow.expect("this widget is an arrow");
+            let folded = timeline.span(place).1 < ROW;
+            if arrow.folded != folded {
+                *arrow = Arrow::new(if folded {
+                    Height::Folded
+                } else {
+                    Height::Normal
+                });
+            }
+        }
+    }
+
+    /// Whether Option was held for the latest press of this row's arrow.
+    pub fn option_held(&self, tree: &Tree, place: usize) -> bool {
+        let arrow = tree.get::<Arrow>(self.rows[place].arrow);
+        arrow.is_some_and(|arrow| arrow.all)
     }
 
     /// Shows the song's tracks as they are now.
@@ -317,8 +368,12 @@ impl TrackList {
         menu.show(names, self.chosen);
         let rows = tree.get_mut::<Rows>(self.rows_area);
         let rows = rows.expect("this widget holds the rows");
+        if rows.colors.len() != count {
+            rows.hold = 0.0;
+        }
         rows.colors = self.infos.iter().map(|info| info.color).collect();
         rows.chosen = self.chosen;
+        self.show_arrows(tree);
     }
 
     /// What an action asks for, if the widget is one of these.
@@ -345,6 +400,7 @@ impl TrackList {
             Action::Selected(_) if id == row.name => Some(Request::Open(place)),
             Action::Submitted if id == row.name => Some(Request::Rename(place)),
             Action::Pressed if id == row.mute => Some(Request::Mute(place)),
+            Action::Pressed if id == row.arrow => Some(Request::NextHeight(place)),
             Action::ValueChanged(value) if id == row.volume => {
                 Some(Request::Volume(place, *value as f32))
             }
@@ -373,7 +429,7 @@ impl TrackList {
         if y < tree.rect(self.song).y + RULER || y < top {
             return None;
         }
-        let place = ((y - top) / ROW).floor() as usize;
+        let place = self.timeline.borrow().place_at(y - top);
         Some(if place < self.infos.len() {
             TrackPointed::Track(place)
         } else {
@@ -433,11 +489,11 @@ impl TrackList {
     /// Scrolls just far enough to show the chosen track, and "Add track" if that is next
     /// and there is room. Lay out before and after.
     pub fn reveal(&self, tree: &mut Tree, services: &mut Services) {
-        let top = self.chosen as f32 * ROW;
+        let (top, row) = self.timeline.borrow().span(self.chosen);
         let is_last = self.chosen + 1 == self.infos.len();
-        let both = ROW + LOW_ROW;
+        let both = row + LOW_ROW;
         let has_room = tree.rect(self.song).h >= RULER + both + 2.0 * SHIFT;
-        let height = if is_last && has_room { both } else { ROW };
+        let height = if is_last && has_room { both } else { row };
         tree.change::<Rows>(self.rows_area, services, |_, ctx| {
             ctx.show_area(Rect::new(0.0, top, ctx.size().w, height));
         });
@@ -445,8 +501,17 @@ impl TrackList {
 }
 
 impl Row {
-    fn ids(&self) -> [WidgetId; 5] {
-        [self.name, self.mute, self.volume, self.menu, self.clips]
+    /// In the order that Tab follows.
+    fn ids(&self) -> [WidgetId; 6] {
+        let Self {
+            name,
+            arrow,
+            mute,
+            volume,
+            menu,
+            clips,
+        } = *self;
+        [name, arrow, mute, volume, menu, clips]
     }
 }
 
@@ -469,7 +534,8 @@ impl TrackList {
         if y < song.y + RULER {
             return None;
         }
-        let place = ((y - tree.rect(self.rows_area).y) / ROW).floor().max(0.0) as usize;
+        let y = y - tree.rect(self.rows_area).y;
+        let place = self.timeline.borrow().place_at(y);
         Some(if place < self.infos.len() {
             Landing::Track(place)
         } else {
@@ -484,11 +550,12 @@ impl TrackList {
         if !self.is_shown(tree) {
             return song;
         }
-        let (place, height) = match landing {
-            Landing::Track(place) => (place, ROW),
-            Landing::New => (self.infos.len(), LOW_ROW),
+        let timeline = self.timeline.borrow();
+        let (top, height) = match landing {
+            Landing::Track(place) => timeline.span(place),
+            Landing::New => (timeline.span(self.infos.len()).0, LOW_ROW),
         };
-        let top = tree.rect(self.rows_area).y + place as f32 * ROW;
+        let top = tree.rect(self.rows_area).y + top;
         let (first, last) = (song.y + RULER, song.y + song.h - height);
         let width = song.w - MARGIN;
         Rect::new(song.x, top.min(last).max(first), width, height)
@@ -640,6 +707,9 @@ struct Rows {
     renaming: Option<usize>,
     /// See [`TrackList::show_drop`].
     drop: Option<Landing>,
+    /// How far down the list was left when rows changed height. It stays that long, so
+    /// that the row that was clicked does not move.
+    hold: f32,
 }
 
 impl Rows {
@@ -651,6 +721,7 @@ impl Rows {
             chosen: 0,
             renaming: None,
             drop: None,
+            hold: 0.0,
         }
     }
 }
@@ -658,7 +729,7 @@ impl Rows {
 impl Widget for Rows {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         let children = ctx.children();
-        let (controls, rest) = children.split_at(Song::MOST_TRACKS * 4);
+        let (controls, rest) = children.split_at(Song::MOST_TRACKS * 5);
         let [rename, add, clips @ ..] = rest else {
             return Size::new(max.w, 0.0);
         };
@@ -667,36 +738,50 @@ impl Widget for Rows {
             ctx.place_child(id, x - SHIFT, y);
         };
         let rows = controls
-            .chunks(4)
+            .chunks(5)
             .zip(clips)
             .enumerate()
             .take(self.colors.len());
+        // Each row's clips borrow the timeline as they are laid out.
+        let timeline = self.timeline.borrow();
+        let count = self.colors.len();
+        let spans: Vec<_> = (0..=count).map(|place| timeline.span(place)).collect();
+        let least = timeline.height - 2.0 * look::RING_REACH;
+        drop(timeline);
         for (place, (row, clips)) in rows {
-            let top = place as f32 * ROW;
-            let middle = top + INSET;
+            let (top, height) = spans[place];
+            // A tall row keeps its controls where a normal one has them.
+            let middle = top + (height.min(ROW) - SQUARE) / 2.0;
             if self.renaming == Some(place) {
                 // The ring around the field needs room on every side.
-                let top = top + (ROW - LOW_ROW) / 2.0;
+                let top = (top + (height.min(ROW) - LOW_ROW) / 2.0).max(0.0);
                 let left = MARGIN - look::RING_REACH;
                 put(*rename, left, top, MENU - left, LOW_ROW);
             } else {
-                put(row[0], 0.0, top, MUTE, ROW);
-                put(row[1], MUTE, middle, SQUARE, SQUARE);
-                put(row[2], VOLUME, middle, VOLUME_WIDTH, SQUARE);
+                put(row[0], 0.0, top, MUTE, height);
+                // At the top at every height, so that it stays under the pointer.
+                put(row[1], EDGE, top, ARROW, SQUARE);
+                put(row[2], MUTE, middle, SQUARE, SQUARE);
+                if height >= ROW {
+                    put(row[3], VOLUME, middle, VOLUME_WIDTH, SQUARE);
+                }
             }
-            put(row[3], MENU, middle, SQUARE, SQUARE);
+            put(row[4], MENU, middle, SQUARE, SQUARE);
             let width = (max.w + SHIFT - LEFT).max(0.0);
-            put(*clips, LEFT, top, width, ROW);
+            put(*clips, LEFT, top, width, height);
         }
-        let top = self.colors.len() as f32 * ROW;
+        let top = spans[count].0;
         put(*add, MARGIN, top + LOW_INSET, LEFT, SQUARE);
-        let least = self.timeline.borrow().height - 2.0 * look::RING_REACH;
-        Size::new(max.w, (top + LOW_ROW).max(least))
+        Size::new(max.w, (top + LOW_ROW).max(least + self.hold))
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         if self.still && matches!(event, Event::ShowArea { .. }) {
             return Handled::Yes;
+        }
+        if let Event::Scroll { delta, .. } = event {
+            // Scrolling back up gives up the room that was held.
+            self.hold = (self.hold + delta[1].min(0.0)).max(0.0);
         }
         let Event::KeyDown { key, modifiers, .. } = event else {
             // Below the last track.
@@ -718,17 +803,24 @@ impl Widget for Rows {
         let Rect { x, y, w, h } = ctx.rect();
         // From the side of the window, but not over the scroll bar, which is drawn first.
         let (x, w) = (x - SHIFT, SHIFT + w);
-        let row = Rect::new(x, y + self.chosen as f32 * ROW, w, ROW);
+        let timeline = self.timeline.borrow();
+        // A track's row, in the window.
+        let span = |place| {
+            let (top, height) = timeline.span(place);
+            (y + top, height)
+        };
+        let (top, height) = span(self.chosen);
+        let row = Rect::new(x, top, w, height);
         scene.fill(row, 0.0, theme.chosen_row());
         let across = Rect::new(x + LEFT, y, (w - LEFT).max(0.0), h);
-        self.timeline.borrow().paint_empty(across, theme, scene);
+        timeline.paint_empty(across, theme, scene);
         for (place, color) in self.colors.iter().enumerate() {
-            let top = y + place as f32 * ROW;
-            let under = Rect::new(x, top + ROW - LINE, w, LINE);
+            let (top, height) = span(place);
+            let under = Rect::new(x, top + height - LINE, w, LINE);
             scene.fill(under, 0.0, theme.beat_line());
-            let line = self.timeline.borrow().line(place);
+            let line = timeline.line(place);
             paint_edge(
-                Rect::new(x, top, EDGE, ROW),
+                Rect::new(x, top, EDGE, height),
                 theme.track(*color),
                 line,
                 scene,
@@ -738,12 +830,12 @@ impl Widget for Rows {
         let mark = |top: f32| Rect::new(x, top, w, 2.0);
         match self.drop {
             Some(Landing::Track(place)) => {
-                let top = y + place as f32 * ROW;
+                let (top, height) = span(place);
                 scene.fill(mark(top), 0.0, theme.accent());
-                scene.fill(mark(top + ROW - 2.0), 0.0, theme.accent());
+                scene.fill(mark(top + height - 2.0), 0.0, theme.accent());
             }
             Some(Landing::New) => {
-                let top = y + self.colors.len() as f32 * ROW;
+                let (top, _) = span(self.colors.len());
                 scene.fill(mark(top), 0.0, theme.accent());
             }
             None => {}
@@ -801,7 +893,7 @@ impl Name {
 impl Widget for Name {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
-        let width = max.w - look::PADDING - NAME_GAP;
+        let width = max.w - NAME_START - NAME_GAP;
         if self.shaped.as_ref().is_none_or(|(_, old)| *old != width) {
             let lines = [
                 (&self.name, look::STRONG_TEXT),
@@ -847,15 +939,20 @@ impl Widget for Name {
                 theme.text()
             };
             let (first, second) = (name.height(), plays.height());
-            let x = area.x + look::PADDING;
-            let y = area.y + (area.h - first - second) / 2.0;
+            let x = area.x + NAME_START;
+            // A folded row has room for the name only.
+            let folded = area.h < ROW;
+            let lines = if folded { first } else { first + second };
+            let y = area.y + (area.h.min(ROW) - lines) / 2.0;
             draw_text(scene, name, Rect::new(x, y, area.w, first), color);
-            let below = Rect::new(x, y + first, area.w, second);
-            draw_text(scene, plays, below, theme.faint_text());
+            if !folded {
+                let below = Rect::new(x, y + first, area.w, second);
+                draw_text(scene, plays, below, theme.faint_text());
+            }
         }
         if ctx.shows_ring() {
-            // The whole ring is inside the row, beside the colour.
-            let left = EDGE + look::RING_REACH;
+            // The whole ring is inside the row, beside the arrow.
+            let left = EDGE + ARROW;
             let inside = Rect::new(
                 area.x + left,
                 area.y + look::RING_REACH,
@@ -873,6 +970,57 @@ impl Widget for Name {
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::Button);
         node.set_label(self.name.as_str());
+    }
+}
+
+/// The small arrow that folds a row or makes it tall. With Option it is for every row.
+struct Arrow {
+    button: Button,
+    folded: bool,
+    /// Option was held for the latest press.
+    all: bool,
+}
+
+impl Arrow {
+    fn new(height: Height) -> Self {
+        let folded = height == Height::Folded;
+        let icon = if folded { Icon::Folded } else { Icon::Unfolded };
+        let button = Button::new("Height of the track").icon_only(icon).quiet();
+        let button = button.about("Folded, normal or tall. Hold Option to change every track.");
+        Self {
+            button: button.width(ARROW),
+            folded,
+            all: false,
+        }
+    }
+}
+
+impl Widget for Arrow {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        self.button.layout(ctx, max)
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        if let Event::PointerDown { modifiers, .. } | Event::KeyDown { modifiers, .. } = event {
+            self.all = modifiers.word;
+        }
+        self.button.event(ctx, event)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        self.button.paint(ctx, scene);
+    }
+
+    fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        self.button.paint_popup(ctx, scene);
+    }
+
+    fn pointer_shape(&self, at: Pointing) -> PointerShape {
+        self.button.pointer_shape(at)
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        self.button.access(node);
     }
 }
 
@@ -1014,6 +1162,10 @@ impl Widget for Rename {
 
 #[cfg(test)]
 impl TrackList {
+    pub fn arrow(&self, place: usize) -> WidgetId {
+        self.rows[place].arrow
+    }
+
     pub fn add(&self) -> WidgetId {
         self.add
     }

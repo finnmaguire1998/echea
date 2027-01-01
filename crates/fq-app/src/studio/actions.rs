@@ -20,6 +20,7 @@ use crate::{
     effect_row::{self, Request as AskedOfRow},
     mixer::Request,
     reshape::ToolKind,
+    row_height::Height,
     track_list::{Choice, Request as Asked, short_name},
 };
 use crate::{effect_row::EFFECTS, pads::Choice as PadChoice};
@@ -417,6 +418,16 @@ impl<O: Output> Studio<O> {
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
+            },
+            ActionId::Height(height) => match height {
+                Height::Folded => "Fold the track",
+                Height::Normal => "Reset the track's height",
+                Height::Tall => "Make the track tall",
+            },
+            ActionId::AllHeights(height) => match height {
+                Height::Folded => "Fold all tracks",
+                Height::Normal => "Reset every track's height",
+                Height::Tall => "Make all tracks tall",
             },
             ActionId::ChooseTrack(id) => {
                 let track = self.song().track(id);
@@ -1121,6 +1132,12 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Track(choice) => {
                 self.change_tracks(Asked::Menu(self.chosen_place(), choice), None, text);
+            }
+            ActionId::Height(height) => {
+                self.set_height(self.chosen_place(), height, false, text);
+            }
+            ActionId::AllHeights(height) => {
+                self.set_height(self.chosen_place(), height, true, text);
             }
             ActionId::ChooseTrack(id) => {
                 if let Some(place) = track_list::place_of(self.song(), id) {
