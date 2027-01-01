@@ -267,6 +267,45 @@ fn another_song_has_nothing_to_paste() {
 }
 
 #[test]
+fn a_song_full_of_echoes_can_still_move_one() {
+    let mut t = two_tracks(1);
+    // The song's other 127 are on the pads of a drum rack.
+    t.studio.history.end_step();
+    let song = t.studio.song();
+    let (rack, device) = (song.new_track_id(), song.new_device_id());
+    let track = Track::new(song.new_track_info(), device).with_kind(Track::RACK);
+    t.studio.apply(Command::AddTrack(rack, 2, Box::new(track)));
+    let mut pad = None;
+    for i in 0..Song::MOST_ECHOES_AND_REVERBS - 1 {
+        let song = t.studio.song();
+        if i % Track::MOST_EFFECTS == 0 {
+            let info = PadInfo {
+                note: (i / Track::MOST_EFFECTS) as u8,
+                name: "Pad".into(),
+                color: 1,
+                volume_db: 0.0,
+                pan: 0.0,
+                muted: false,
+                cut_by: Default::default(),
+            };
+            let (id, device) = (song.new_pad_id(), song.new_device_id());
+            let new = Box::new(Pad::new(info, device));
+            t.studio.apply(Command::AddPad(rack, id, new));
+            pad = Some(id);
+        }
+        let id = t.studio.song().new_device_id();
+        let echo = Box::new(Effect::new(echo::ID));
+        t.studio
+            .apply(Command::AddEffect(Chain::Pad(pad.unwrap()), id, 0, echo));
+    }
+    let effect = t.effects()[0].0;
+    let to = t.track(1);
+    let moving = t.studio.drop_label(effect, to, false);
+    assert_eq!(moving, format!("Move Echo to {}", t.name_of_track(1)));
+    assert_eq!(t.studio.drop_label(effect, to, true), effect_row::SONG_FULL);
+}
+
+#[test]
 fn the_menu_above_the_pads_pastes_to_the_whole_track() {
     let mut t = two_tracks(1);
     t.do_to(0, COPY, Mouse);

@@ -99,10 +99,20 @@ impl<O: Output> Studio<O> {
         self.history.end_step();
     }
 
+    /// Why an effect cannot go on to another track, if it cannot.
+    fn send_refusal(&self, effect: &Effect, to: TrackId, copy: bool) -> Option<&'static str> {
+        if copy {
+            return self.no_room_on(to, std::slice::from_ref(effect));
+        }
+        // A move leaves the song with as many as before.
+        let there = self.song().track(to).map_or(0, |t| t.effects().count());
+        (there >= Track::MOST_EFFECTS).then_some(FULL)
+    }
+
     /// The label for an effect that is dragged on to a track: what would happen, or why not.
     pub(super) fn drop_label(&self, id: DeviceId, to: TrackId, copy: bool) -> String {
         let effect = self.song().effect(id);
-        let refusal = effect.and_then(|effect| self.no_room_on(to, std::slice::from_ref(effect)));
+        let refusal = effect.and_then(|effect| self.send_refusal(effect, to, copy));
         if let Some(reason) = refusal {
             return reason.into();
         }
@@ -119,15 +129,7 @@ impl<O: Output> Studio<O> {
         let Some(effect) = self.song().effect(id).cloned() else {
             return;
         };
-        // A move leaves the song with as many as before.
-        let refusal = match copy {
-            true => self.no_room_on(to, std::slice::from_ref(&effect)),
-            false => {
-                let there = self.song().track(to).map_or(0, |t| t.effects().count());
-                (there >= Track::MOST_EFFECTS).then_some(FULL)
-            }
-        };
-        if let Some(reason) = refusal {
+        if let Some(reason) = self.send_refusal(&effect, to, copy) {
             self.note_message = Some(reason.into());
             return;
         }
