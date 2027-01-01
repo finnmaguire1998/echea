@@ -177,5 +177,11 @@ count=$((count + 1))
 "$check" nonsense </dev/null >/dev/null 2>&1
 if [ $? -ne 2 ]; then failures=$((failures + 1)); echo "FAILED: an unknown kind should be a usage error" >&2; fi
 
+count=$((count + 1))
+if [ "$("$check" links <<<'Closes #12, closes #13. Fix #17')" != $'12\n13\n17' ]; then
+  failures=$((failures + 1)); echo "FAILED: every ticket that GitHub would close" >&2
+fi
+passes "a note's opening written as code" ticket --title "$title" <<<"${task/Let people/Write \`<!--\` to hide text. Let people}"
+
 echo "$((count - failures)) of $count tests passed."
 [ $failures -eq 0 ]

@@ -8,7 +8,7 @@
 #   pr       a pull request's description, and its title if given
 #   pr-title  only a pull request's title; the text is not read
 #   links    prints the ticket numbers that a description links, and checks nothing
-#   commit   a whole commit message
+#   commit   a whole commit message, such as one written for a merge
 #   comment  a comment
 #   keys     a diff, whose added lines are searched for keys and passwords
 # Options:
@@ -16,6 +16,7 @@
 #   --label <name>   a label of a ticket. Give it once for each label.
 #   --need-size      a ticket must have exactly one size label
 #   --merge          the commit is a merge, which needs no sign-off
+#   --no-link        do not ask for a ticket, when the title is not known
 #   --draft          the pull request is a draft, whose checklist may be unticked
 #
 # Exits with 0 if the text passes, 1 if it does not, and 2 if it was run wrongly.
@@ -77,7 +78,7 @@ my @TICKET_ONLY = (
 );
 
 my $kind = shift // '';
-my ($title, @labels, $need_size, $merge, $draft);
+my ($title, @labels, $need_size, $merge, $draft, $no_link);
 while (@ARGV) {
     my $option = shift;
     if    ($option eq '--title')     { $title = shift // '' }
@@ -85,6 +86,7 @@ while (@ARGV) {
     elsif ($option eq '--need-size') { $need_size = 1 }
     elsif ($option eq '--merge')     { $merge = 1 }
     elsif ($option eq '--draft')     { $draft = 1 }
+    elsif ($option eq '--no-link')   { $no_link = 1 }
     else  { usage("unknown option $option") }
 }
 usage("unknown kind '$kind'") unless $kind =~ /^(?:ticket|pr|pr-title|links|commit|comment|keys)$/;
@@ -121,7 +123,7 @@ sub search_addresses {
 # Text without the notes that GitHub does not show.
 sub shown {
     my ($part) = @_;
-    $part =~ s/<!--.*?(?:-->|\z)//gs;
+    $part =~ s/(`[^`\n]*`)|<!--.*?(?:-->|\z)/$1 \/\/ ''/ges;
     return $part;
 }
 
@@ -146,7 +148,8 @@ sub require_sections {
     }
 }
 
-my @links = shown($text) =~ /^[ \t]*(?:Closes|Fixes|Resolves|Part of):?[ \t]+#(\d+)/gmi;
+my $CLOSING = qr/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of):?[ \t]+#(\d+)/i;
+my @links = shown($text) =~ /$CLOSING/g;
 if ($kind eq 'links') { my %once; print "$_\n" for grep { !$once{$_}++ } @links; exit 0 }
 
 if ($kind eq 'keys') {
@@ -197,7 +200,7 @@ if ($kind eq 'pr') {
         push @problems, 'every line of the checklist must be ticked, or the pull request marked as a draft';
     }
     # Small fixes to spelling or documents may go without a ticket.
-    if (!@links && ($title // '') !~ /^docs:/) {
+    if (!$no_link && !@links && ($title // '') !~ /^docs:/) {
         push @problems, 'no ticket is linked: add a line such as "Closes #12" (only a "docs:" change may go without)';
     }
 }

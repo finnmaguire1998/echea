@@ -117,5 +117,14 @@ refuses "a variable in double quotes" "gh issue comment 3 --body \"\$TEXT\""
 allows "an apostrophe in a comment" "ls # gh isn't needed"
 allows "help" "gh issue create --help"
 
+x='pr.md'
+allows "a body edit with no title" "gh pr edit 3 --body-file $x"
+allows "resolving a review thread" "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"x\"}) {thread{id}} }'"
+allows "a merge keeping a sign-off" "gh pr merge 3 --squash --body 'Signed-off-by: Sam Jones <sam@mail.co.uk>'"
+refuses "a merge message through the API" "gh api -X PUT repos/finnmaguire1998/echea/pulls/3/merge -f commit_message='$url'"
+allows "after a redirected push" "git push -u origin x 2>&1 | tail -3 && gh pr create --title 'feat: swap two pads' --body-file pr.md"
+refuses "joined review options" "gh pr review 3 -ab '$url'"
+expect 2 "a merge through a GitHub tool" "$(jq -n --arg m "$url" '{tool_name:"mcp__github__merge_pull_request",tool_input:{owner:"finnmaguire1998",repo:"echea",commit_message:$m}}')"
+
 echo "$((count - failures)) of $count tests passed."
 [ $failures -eq 0 ]

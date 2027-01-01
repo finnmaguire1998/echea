@@ -22,7 +22,7 @@ class Refused(Exception):
     pass
 
 
-def check(kind, body, title=None, labels=(), need_size=False, draft=False):
+def check(kind, body, title=None, labels=(), need_size=False, draft=False, extra=()):
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.join(os.path.dirname(__file__), "..", "..")
     command = [os.path.join(root, "scripts", "check-text.sh"), kind]
     if title is not None:
@@ -33,6 +33,7 @@ def check(kind, body, title=None, labels=(), need_size=False, draft=False):
         command.append("--need-size")
     if draft:
         command.append("--draft")
+    command += extra
     result = subprocess.run(command, input=unmask(body).encode(errors="replace"), capture_output=True)
     if result.returncode != 0:
         report = (result.stdout + result.stderr).decode(errors="replace").strip()
@@ -82,6 +83,7 @@ def prepare(text):
 
     text = re.sub(r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)^\t*\2$", heredoc, text, flags=re.S | re.M)
     text = text.replace("\\\n", " ")
+    text = re.sub(r"\d*>&\d", "", text)
     out, quote, index = [], "", 0
     while index < len(text):
         char = text[index]
@@ -176,7 +178,7 @@ POSTING = {
     ("pr", "comment"): TEXT,
     ("pr", "close"): CLOSING,
     ("pr", "reopen"): CLOSING,
-    ("pr", "review"): TEXT,
+    ("pr", "review"): {**TEXT, "-ab": "body", "-cb": "body", "-rb": "body"},
     ("pr", "merge"): {**TEXT, "--subject": "title"},
     ("release", "create"): {**TEXT, "--notes": "body", "-n": "body", "--notes-file": "file"},
     ("release", "edit"): {**TEXT, "--notes": "body", "-n": "body", "--notes-file": "file"},
@@ -206,10 +208,15 @@ def porcelain(folder, noun, verb, arguments):
         check(kind, body, title, labels, need_size=kind == "ticket", draft="draft" in found)
     elif noun != "release" and verb == "edit":
         if body is not None:
-            check(kind, body, title, labels, draft=True)
+            # An edit may not give the title, which decides whether a ticket is needed.
+            check(kind, body, title, labels, draft=True, extra=["--no-link"] if kind == "pr" and title is None else [])
         elif title is not None:
             check("pr-title" if kind == "pr" else "comment", "" if kind == "pr" else title,
                   title if kind == "pr" else None)
+    elif verb == "merge":
+        # The squash message keeps the contributors' sign-off lines.
+        if title or body:
+            check("commit", f"{title or 'Merge the pull request'}\n\n{body or ''}", extra=["--merge"])
     else:
         if verb == "comment" and body is None:
             raise Refused("This was not posted. Give the comment with --body or --body-file.")
@@ -244,7 +251,8 @@ def api(folder, arguments):
             value = pair.partition("=")[2]
             if value.startswith("@"):
                 text += " " + read_file(folder, value[1:])
-        if "input" in found or ("mutation" in text and re.search(r"Issue|PullRequest|Comment|Review", text)):
+        writes = r"(?:create|update|add|submit|close|reopen|merge)\w*(?:Issue|PullRequest|Comment|Review|Discussion)"
+        if "input" in found or ("mutation" in text and re.search(writes, text)):
             raise Refused("This was not posted. Use the REST API, whose text can be checked.")
         return
 
@@ -286,13 +294,19 @@ def api(folder, arguments):
     title, body = values.get("title"), values.get("body")
     draft = str(values.get("draft", "")).lower() == "true"
 
+    if re.fullmatch(r"pulls/\d+/merge", rest_of_path):
+        title, body = values.get("commit_title"), values.get("commit_message")
+        if title or body:
+            check("commit", f"{title or 'Merge the pull request'}\n\n{body or ''}", extra=["--merge"])
+        return
+
     match = re.fullmatch(r"(issues|pulls)(/\d+)?", rest_of_path)
     if match:
         kind = "ticket" if match[1] == "issues" else "pr"
         if match[2] is None and method == "POST":
             check(kind, body or "", title or "", labels, need_size=kind == "ticket", draft=draft)
         elif body is not None:
-            check(kind, body, title, labels, draft=True)
+            check(kind, body, title, labels, draft=True, extra=["--no-link"] if kind == "pr" and title is None else [])
         elif title is not None:
             check("pr-title" if kind == "pr" else "comment", "" if kind == "pr" else title,
                   title if kind == "pr" else None)
@@ -303,7 +317,7 @@ def api(folder, arguments):
 
 
 # Commands that may run before a file is posted, because they change no file.
-HARMLESS = re.compile(r"^(?:git (?:push|fetch|status|log|add|commit)|ls|true|pwd)\b")
+HARMLESS = re.compile(r"^(?:git (?:push|fetch|status|log|add|commit)\b|ls\b|true\b|pwd\b|(?:tail|head)(?: -n)?(?: -?\d+)?$)")
 
 
 def shell(folder, text, depth=0):
@@ -382,7 +396,11 @@ def main():
         return
     action = name.rsplit("__", 1)[-1]
     title, body = given.get("title"), given.get("body")
-    if "comment" in action or "review" in action:
+    if "merge" in action:
+        title, body = given.get("commit_title"), given.get("commit_message")
+        if title or body:
+            check("commit", f"{title or 'Merge the pull request'}\n\n{body or ''}", extra=["--merge"])
+    elif "comment" in action or "review" in action:
         if body:
             check("comment", body)
     elif "issue" in action or "pull_request" in action:
@@ -392,7 +410,8 @@ def main():
             check(kind, body or "", title or "", given.get("labels") or [],
                   need_size=kind == "ticket", draft=bool(given.get("draft")))
         elif body is not None:
-            check(kind, body, title, given.get("labels") or [], draft=True)
+            check(kind, body, title, given.get("labels") or [], draft=True,
+                  extra=["--no-link"] if kind == "pr" and title is None else [])
         elif title is not None:
             check("comment", title)
 

@@ -64,10 +64,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Test the checks
-        run: |
-          scripts/check-text.test.sh
-          .claude/hooks/test.sh
       - name: Check the description, ticket, commits and changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,8 +73,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          # Use the rules on the target branch, so that a change to them cannot
-          # pass itself. Until they are there, use the ones in this change.
+          # Use the rules on the target branch, so that a change to the script is
+          # judged by the old one. Until they are there, use the ones in this change.
           check=scripts/check-text.sh
           if git cat-file -e "$BASE:$check" 2>/dev/null; then
             git show "$BASE:$check" >"$RUNNER_TEMP/check-text.sh"
@@ -112,3 +108,8 @@ jobs:
           echo "Keys and passwords"
           { git log -p --format= "$BASE..$HEAD"; git diff "$BASE...$HEAD"; } | "$check" keys || failed=1
           exit $failed
+      - name: Test the checks
+        if: success() || failure()
+        run: |
+          scripts/check-text.test.sh
+          .claude/hooks/test.sh
