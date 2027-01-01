@@ -1,17 +1,9 @@
 ---
-import Base from '../../layouts/Base.astro';
-import Next from '../../components/Next.astro';
+import Help from '../../layouts/Help.astro';
 ---
 
-<Base
-  page="help/install/"
-  title="Install and open Echea | Echea"
-  description="There is no download yet. Here is how to build it yourself."
->
-<article class="doc">
-<h1>Install and open Echea</h1>
-<p class="lead">How to get Echea running on your Mac.</p>
-<p><b>There is no download yet.</b> When there is one, this page will show how to open it for the first time.</p>
+<Help slug="install" lead="How to get Echea running on your Mac.">
+<p class="tip"><b>There is no download yet.</b> When there is one, this page will show how to open it for the first time.</p>
 <p>Until then, you can build Echea yourself. You need a Mac with Apple silicon and an internet connection.</p>
 <ol>
 <li>Open the Terminal app.</li>
@@ -23,6 +15,4 @@ import Next from '../../components/Next.astro';
 </ol>
 <p>To open it again later, do steps 5 and 6.</p>
 <p>Echea is at an early stage, so keep a copy of anything you would hate to lose.</p>
-</article>
-<Next path="help/first-beat/" name="Make your first beat" about="A two-bar beat with a bass line, saved as a sound file." />
-</Base>
+</Help>
