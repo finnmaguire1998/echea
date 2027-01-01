@@ -1,6 +1,6 @@
 # Runs scripts/check.sh, the same checks as on a contributor's own Mac. It is not
 # required to merge. The code runs with a token that can only read, and no secrets.
-name: Check
+name: App
 
 on:
   pull_request:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   check:
-    name: Checks on a Mac
+    name: Build and test on macOS
     runs-on: macos-26
     timeout-minutes: 60
     steps:
