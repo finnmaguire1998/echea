@@ -36,7 +36,7 @@ impl PianoRoll {
         };
         let elsewhere = opened.elsewhere.and_then(|track| self.crowding.name(track));
         let elsewhere = elsewhere
-            .map(|name| format!("The higher note is on {name}. Open that part to move it."));
+            .map(|name| format!("The higher note is on {name}. Open that clip to move it."));
         let said: Vec<_> = stayed.into_iter().chain(elsewhere).collect();
         if !said.is_empty() {
             self.message = Some(said.join(" "));
