@@ -30,7 +30,7 @@ const STATUS_HEIGHT: f32 = 28.0;
 /// Low enough for a whole focus ring above the bottom of the window.
 const STATUS_CONTROL: f32 = STATUS_HEIGHT - 2.0 * look::RING_REACH;
 pub const START_EMPTY_WIDTH: f32 = 88.0;
-pub const SHARE_WIDTH: f32 = 60.0;
+pub const SHARE_WIDTH: f32 = 56.0;
 /// The button at the left of the status line.
 pub const KEYS_WIDTH: f32 = 46.0;
 /// The button that shows the sound output, in a window this wide or wider.
@@ -506,7 +506,8 @@ impl Shell {
         ctx.place_child(parts.share_menu, at, window.h - STATUS_HEIGHT);
         if self.share {
             place(ctx, parts.share, at, button);
-            room = (room - GAP - button).max(0.0);
+            // Close, so that the news of an export fits in the smallest window.
+            room = (room - LEAST_GAP - button).max(0.0);
         }
         place(ctx, parts.status, left, room);
     }
