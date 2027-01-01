@@ -21,13 +21,18 @@ const crates = [
 ['fq-window','Passes the window’s input to the widgets','800'],
 ['fq-time','Ticks, tempo and the grid','200']];
 const device = `pub trait Device: Send {
-    fn descriptor(&self) -> Arc<DeviceDescriptor>; // its controls
-    fn prepare(&mut self, config: &ProcessConfig); // may allocate
-    fn process(&mut self, context: ProcessContext<'_>); // real-time safe
-    fn reset(&mut self); // silence, keeping the settings
+    // Its controls.
+    fn descriptor(&self) -> Arc<DeviceDescriptor>;
+    // May allocate.
+    fn prepare(&mut self, config: &ProcessConfig);
+    // Real-time safe.
+    fn process(&mut self, context: ProcessContext<'_>);
+    // Silence, keeping the settings.
+    fn reset(&mut self);
     fn latency_samples(&self) -> u32;
     fn tail(&self) -> Tail;
-    // and two more, for devices that play sound files
+    // And two more, for devices
+    // that play sound files.
 }`;
 ---
 
@@ -41,7 +46,7 @@ const device = `pub trait Device: Send {
 
 <section id="shape"><div class="in"><div class="head"><h2>One song, two worlds.</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>
 <ol class="flow">
-<li><b>Views</b><span>Every click and key becomes a command.</span></li>
+<li><b>Views</b><span>Every edit becomes a command.</span></li>
 <li><b>Document</b><span>The one source of truth, with undo and a journal.</span></li>
 <li><b>Plan compiler</b><span>Builds an unchangeable render plan from the document.</span></li>
 <li class="rt"><b>Audio callback</b><span>Swaps in the new plan through a lock-free queue, runs it and writes the output.</span></li>

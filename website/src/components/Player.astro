@@ -28,10 +28,14 @@ function watch(ears,many,mine){
   draw();
 }
 trace();addEventListener('resize',()=>trace());
+// A still line is drawn again in the new colour when the theme changes.
+const redraw=()=>{if(!stopNow)trace()};
+new MutationObserver(redraw).observe(document.documentElement,{attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: light)').addEventListener('change',redraw);
 const load=f=>files[f]??=fetch(`${document.documentElement.dataset.base}audio/${f}.mp3`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).catch(e=>{delete files[f];throw e});
 const wake=()=>{ctx??=new AudioContext();return ctx.resume()};
 const stop=()=>{token++;stopNow?.();stopNow=null};
-async function start(button,names,{many=false,ended=()=>{}}={}){
+async function start(button,names,{many=false,from=0,ended=()=>{}}={}){
   const was=button.getAttribute('aria-pressed')==='true';
   stop(); if(was)return null;
   const mine=token;
@@ -45,15 +49,16 @@ async function start(button,names,{many=false,ended=()=>{}}={}){
     const ears=[];
     nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain(),ear=ctx.createAnalyser();s.buffer=b;ear.fftSize=1024;ears[i]=ear;
       if(many){gains[i]=g;g.gain.value=on[i]?1:0}
-      s.connect(g).connect(ear).connect(ctx.destination);s.start(at);return s});
+      s.connect(g).connect(ear).connect(ctx.destination);s.start(at,from);return s});
     watch(ears,many,mine);
     const last=nodes[bufs.reduce((m,b,i)=>b.duration>bufs[m].duration?i:m,0)];
     last.onended=()=>{if(mine===token)stop()};
     return at;
   }catch{ if(mine===token){stop();button.title='The sound could not be loaded. Please try again.'} return null }
 }
+// The effect clips open with 4 bars of the song in which the melody has not come in yet.
 document.querySelectorAll('[data-clip]').forEach(b=>b.addEventListener('click',async()=>{
-  await start(b,[b.dataset.clip])}));
+  await start(b,[b.dataset.clip],{from:4*4*60/84})}));
 tracks.forEach((b,i)=>b.addEventListener('click',()=>{
   on[i]=!on[i];b.setAttribute('aria-pressed',on[i]);
   document.querySelector(`[data-row="${b.dataset.track}"]`)?.classList.toggle('off',!on[i]);

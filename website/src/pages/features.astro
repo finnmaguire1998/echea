@@ -33,11 +33,11 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 <div class="bleed"><div class="win crop" role="group" aria-label="Picture of a sound being shaped"><Shot name="sound" width="2304" height="1100" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb." /></div></div>
 <div class="in"><div class="listen"><canvas class="scope" aria-hidden="true"></canvas><div class="row fx">{effects.map(([file, name]) => (
 <button type="button" data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
-))}</div><p class="small">One melody, with a different effect each time. The line is the sound you are hearing.</p></div></div></section>
+))}</div><p class="small">One melody, with a different effect each time.<span class="seen"> The line is the sound you are hearing.</span></p></div></div></section>
 
 <section id="playing"><div class="in"><div class="head"><h2>Made for playing.</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads. Then balance the tracks.</p></div>
 <div class="pair"><div class="win crop" role="group" aria-label="Picture of the drum pads"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="896" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div>
-<div class="trio"><div><kbd>⇧⌘R</kbd><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div><div><kbd>⌘K</kbd><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div><div><kbd>Space</kbd><h3>Play and stop</h3><p>With a count-in and a metronome when you record.</p></div></div></div></section>
+<div class="trio"><div><kbd>⇧⌘R</kbd><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div><div><kbd>⌘K</kbd><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div><div><kbd>Space</kbd><h3>Play and stop</h3><p>Recording has a metronome and a count-in you can switch on.</p></div></div></div></section>
 
 <section id="all"><div class="in"><div class="head"><h2>Everything you can do today.</h2></div>
 <div class="list">{features.map(([heading, lines]) => (
