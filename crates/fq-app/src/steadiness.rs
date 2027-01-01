@@ -171,8 +171,10 @@ mod tests {
     fn late_blocks_and_reports_from_the_device_are_gaps_too() {
         let (mut gaps, start) = (Gaps::default(), Instant::now());
         let later = |seconds| start + Duration::from_secs(seconds);
-        let mut stats = StreamStats::default();
-        stats.late_callbacks = 1;
+        let mut stats = StreamStats {
+            late_callbacks: 1,
+            ..StreamStats::default()
+        };
         assert!(!gaps.look(stats, true, later(0)));
         stats.overloads = 1;
         assert!(!gaps.look(stats, true, later(1)));
