@@ -3967,6 +3967,8 @@ mod tests {
             if i % 10 == 0 {
                 controls.end_live(0..=i % 60, 0).unwrap();
             }
+            // Some of the time the keys rub out, and are silent.
+            controls.set_rubbing(i % 7 < 3).unwrap();
             // This checks that the heap is not used.
             run(&mut player, 240, 240);
         }
