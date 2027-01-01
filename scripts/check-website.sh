@@ -7,6 +7,7 @@
 # Exits with 0 if the site passes and 1 if it does not.
 set -euo pipefail
 site=${1:-"$(cd "$(dirname "$0")/.." && pwd)/website/dist"}
+site=${site%/}
 page="$site/index.html"
 if [ ! -f "$page" ]; then
   echo "there is no index.html in $site"

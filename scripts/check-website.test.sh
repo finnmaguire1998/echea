@@ -67,6 +67,13 @@ site; mkdir "$tmp/site/help"; echo '<img src="../img/a.webp">' >"$tmp/site/help/
 site; mkdir "$tmp/site/help"; echo '<img src="img/a.webp">' >"$tmp/site/help/index.html"; run "a wrong path in a page in a folder" 1 "help/index.html"
 site; echo 'fetch("https://example.com/")' >"$tmp/site/a.js"; run "a script file that loads from elsewhere" 1 "another site"
 site; echo 'body{background:url(img/missing.png)}' >"$tmp/site/a.css"; run "a style sheet naming a missing file" 1 "img/missing.png"
+count=$((count + 1))
+site
+if ! "$check" "$tmp/site/" >"$tmp/out" 2>&1; then
+  failures=$((failures + 1))
+  echo "FAILED: a folder given with a slash at the end:" >&2
+  cat "$tmp/out" >&2
+fi
 site; rm "$tmp/site/index.html"; run "no page" 1 "index.html"
 
 count=$((count + 1))
