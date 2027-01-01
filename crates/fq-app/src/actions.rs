@@ -38,6 +38,8 @@ pub enum KeyChoice {
     Keep,
     /// Whether only the key's rows show.
     Only,
+    /// Whether choosing another key also moves the notes.
+    Move,
     /// Whether the chosen clip has a key of its own.
     Part,
 }
@@ -46,7 +48,7 @@ impl KeyChoice {
     pub fn all() -> impl Iterator<Item = Self> {
         let roots = (0..12).map(Self::Root);
         let scales = Scale::ALL.into_iter().map(Self::Scale);
-        let rest = [Self::Keep, Self::Only, Self::Part];
+        let rest = [Self::Keep, Self::Only, Self::Move, Self::Part];
         [Self::None]
             .into_iter()
             .chain(roots)
@@ -61,6 +63,7 @@ impl KeyChoice {
             Self::Scale(scale) => format!("key.scale.{}", scale.name().to_lowercase()),
             Self::Keep => "key.keep".into(),
             Self::Only => "key.only".into(),
+            Self::Move => "key.move".into(),
             Self::Part => "key.part".into(),
         }
     }
@@ -598,6 +601,7 @@ impl ActionId {
             Self::FinerGrid => "snap step smaller",
             Self::CoarserGrid => "snap step bigger wider",
             Self::Key(KeyChoice::Part) => "key scale tune notes fit part",
+            Self::Key(KeyChoice::Move) => "key scale transpose shift capo",
             Self::Key(_) => "key scale tune notes fit",
             Self::PartLength(_) | Self::PartLengthOther => {
                 "bars part clip loop longer shorter repeat"
@@ -1260,6 +1264,7 @@ mod tests {
             "key.scale.blues",
             "key.keep",
             "key.only",
+            "key.move",
             "key.part",
             "clip.bars_1",
             "clip.bars_2",
