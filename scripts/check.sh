@@ -39,14 +39,17 @@ scripts/test-miri.sh
 scripts/test-check.sh
 scripts/test-app-changed.sh
 cargo fmt --all --check
+# Downloads every system's libraries first. One test reads them all with `--offline`,
+# and an empty machine has none yet.
+cargo fetch --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
 pids=()
 if [ "$part" = mac ]; then
   # Of the app's many tests, only some need a Mac. scripts/test-check.sh fails if
   # a file with such a test is left out here.
-  { cargo test --workspace --exclude fq-app --locked --no-fail-fast \
-    && cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests; } & pids+=($!)
+  cargo test --workspace --exclude fq-app --locked --no-fail-fast & pids+=($!)
+  cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests & pids+=($!)
 else
   cargo test --workspace --locked --no-fail-fast & pids+=($!)
   cargo deny --locked check licenses bans sources & pids+=($!)

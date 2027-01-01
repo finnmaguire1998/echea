@@ -42,8 +42,9 @@ lacks() { if grep -qF -- "$1" <<<"$ran"; then fail "$2 ran: $1"; fi; }
 everything='cargo test --workspace --locked --no-fail-fast'
 others='cargo test --workspace --exclude fq-app --locked --no-fail-fast'
 layout='cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests'
+fetch='cargo fetch --locked'
 both=(.claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh
-  scripts/test-app-changed.sh 'cargo fmt' 'cargo clippy')
+  scripts/test-app-changed.sh 'cargo fmt' "$fetch" 'cargo clippy')
 linux_only=('cargo deny' 'cargo build')
 
 run
@@ -73,7 +74,7 @@ run everything
 # Every test of the app that builds or behaves differently on a Mac must be one
 # that `mac` runs, so that a new one cannot be left out of GitHub's Mac job.
 app=$here/../crates/fq-app/src
-chosen=$(sed -n 's/.*cargo test -p fq-app .* -- \([^;]*\);.*/\1/p' "$here/check.sh")
+chosen=$(sed -n 's/.*cargo test -p fq-app .* -- \([^&]*\) &.*/\1/p' "$here/check.sh")
 for file in $(cd "$app" && grep -rlF 'target_os = "macos"' .); do
   grep -qF '#[test]' "$app/$file" || continue
   name=${file#./}
