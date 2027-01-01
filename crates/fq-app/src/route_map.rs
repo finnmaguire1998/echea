@@ -1,5 +1,6 @@
 //! The way that a synth's sound takes, above its cards: the two waves, each panel and effect,
-//! and the speakers. A press on a name brings its card into view.
+//! and the speakers. A panel for only one wave is on the line of that wave, and the two lines
+//! meet after the last of those. A press on a name brings its card into view.
 
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
 use fq_ui::{
@@ -26,8 +27,13 @@ const MORE: &str = "…";
 /// Between the speakers and the button.
 const GAP: f32 = 16.0;
 
-/// A name on the map, and whether it is on.
-pub type Stop = (String, bool);
+/// A panel or an effect on the map.
+pub struct Stop {
+    pub name: String,
+    pub on: bool,
+    /// The place of the only wave that goes through it, or `None` for both.
+    pub wave: Option<usize>,
+}
 
 pub struct RouteMap {
     /// The names of the two waves, and then as many as have been needed.
@@ -40,10 +46,13 @@ pub struct RouteMap {
     color: u8,
     /// Whether each wave and each stop is on.
     on: Vec<bool>,
+    /// The only wave of each stop, if it has one.
+    only: Vec<Option<usize>>,
     /// The last layout placed these, from the map's own left.
     boxes: Vec<Rect>,
-    /// Where the waves begin and meet, and where each straight line is.
-    meets: [f32; 2],
+    /// Where the lines of the waves begin, where they turn to each other, and where they meet.
+    meets: [f32; 3],
+    /// Where each line after that is.
     lines: Vec<[f32; 2]>,
     speakers: Option<TextLayout>,
     speakers_at: f32,
@@ -66,8 +75,9 @@ impl RouteMap {
             add: parent,
             color: 0,
             on: Vec::new(),
+            only: Vec::new(),
             boxes: Vec::new(),
-            meets: [0.0; 2],
+            meets: [0.0; 3],
             lines: Vec::new(),
             speakers: None,
             speakers_at: 0.0,
@@ -97,22 +107,27 @@ impl RouteMap {
             tree.move_child(add, names.len());
         }
         let mut changed = false;
-        let all = [("Wave 1", true), ("Wave 2", wave_2)];
-        let all = all.into_iter();
-        let all = all.chain(stops.iter().map(|(name, on)| (name.as_str(), *on)));
-        for (widget, (name, on)) in names.iter().zip(all) {
+        let all = [("Wave 1", true, Some(0)), ("Wave 2", wave_2, Some(1))];
+        let after = stops.iter();
+        let after = after.map(|stop| (stop.name.as_str(), stop.on, stop.wave));
+        for (widget, (name, on, wave)) in names.iter().zip(all.into_iter().chain(after)) {
             let widget = tree.get_mut::<Name>(*widget);
-            changed |= widget.expect("this widget is a name").show(name, on);
+            let widget = widget.expect("this widget is a name");
+            changed |= widget.show(name, on);
+            let wave = wave.map(|wave| (color, wave));
+            changed |= std::mem::replace(&mut widget.wave, wave) != wave;
         }
         let on = [true, wave_2]
             .into_iter()
-            .chain(stops.iter().map(|(_, on)| *on));
+            .chain(stops.iter().map(|stop| stop.on));
         let on: Vec<_> = on.collect();
+        let only: Vec<_> = stops.iter().map(|stop| stop.wave).collect();
         let Some(map) = tree.get_mut::<Self>(id) else {
             return changed;
         };
-        changed |= (map.count, map.color, &map.on) != (stops.len(), color, &on);
+        changed |= (map.count, map.color, &map.on, &map.only) != (stops.len(), color, &on, &only);
         (map.names, map.count, map.color, map.on) = (names, stops.len(), color, on);
+        map.only = only;
         changed
     }
 
@@ -153,8 +168,7 @@ impl Widget for RouteMap {
             drop_in(ctx, *id, Size::new(wave, WAVE), MARGIN, y);
         }
         let mut x = MARGIN + wave;
-        self.meets = [x, x + MEET];
-        x += MEET;
+        let start = x;
 
         let stops = &stops[..self.count];
         let widths: Vec<_> = stops
@@ -163,22 +177,43 @@ impl Widget for RouteMap {
             .collect();
         let room = max.w - MARGIN - add.w - GAP - (LINE + GAP / 2.0 + speakers);
         let all: f32 = widths.iter().map(|width| LINE + width).sum();
-        let is_full = x + all > room;
+        let is_full = x + MEET + all > room;
         let room = if is_full { room - LINE - more } else { room };
 
         (self.boxes, self.lines, self.more_at) = (Vec::new(), Vec::new(), None);
-        for (id, width) in stops.iter().zip(widths) {
-            if x + LINE + width > room {
+        // How many come before the waves meet.
+        let apart = self.only.iter().rposition(Option::is_some);
+        let apart = apart.map_or(0, |last| last + 1);
+        let mut meets = None;
+        let meet = |x: &mut f32| {
+            let turn = *x;
+            *x += MEET;
+            [start, turn, *x]
+        };
+        for (place, (id, width)) in stops.iter().zip(widths).enumerate() {
+            if place == apart {
+                meets = Some(meet(&mut x));
+            }
+            let still_to_meet = if place < apart { MEET } else { 0.0 };
+            if x + LINE + width + still_to_meet > room {
                 // One without room is not laid out, which hides it.
                 break;
             }
-            self.lines.push([x, x + LINE]);
+            if place >= apart {
+                self.lines.push([x, x + LINE]);
+            }
             x += LINE;
-            let place = Rect::new(x, middle - STOP / 2.0, width, STOP);
-            drop_in(ctx, *id, Size::new(width, STOP), place.x, place.y);
-            self.boxes.push(place);
+            let (y, h) = match self.only[place] {
+                Some(wave) => (middle + [-APART, APART][wave] - WAVE / 2.0, WAVE),
+                // Across both lines.
+                None if place < apart => (middle - APART - WAVE / 2.0, 2.0 * APART + WAVE),
+                None => (middle - STOP / 2.0, STOP),
+            };
+            drop_in(ctx, *id, Size::new(width, h), x, y);
+            self.boxes.push(Rect::new(x, y, width, h));
             x += width;
         }
+        self.meets = meets.unwrap_or_else(|| meet(&mut x));
         if is_full {
             self.lines.push([x, x + LINE]);
             x += LINE;
@@ -207,10 +242,14 @@ impl Widget for RouteMap {
             });
         };
         let strong = theme.track(self.color);
-        let [start, end] = self.meets;
-        let bend = start + MEET / 3.0;
-        for (way, on) in [-APART, APART].into_iter().zip(&self.on) {
-            let color = if *on { strong } else { theme.field_edge() };
+        let [start, turn, end] = self.meets;
+        let bend = turn + MEET / 3.0;
+        for (wave, (way, on)) in [-APART, APART].into_iter().zip(&self.on).enumerate() {
+            let color = if *on {
+                theme.wave(self.color, wave)
+            } else {
+                theme.field_edge()
+            };
             line([start, way], [bend, way], color);
             line([bend, way], [end, 0.0], color);
         }
