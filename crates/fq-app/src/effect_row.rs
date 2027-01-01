@@ -3,7 +3,7 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    echo,
+    drive, echo,
     effect_presets::{EffectPreset, effect_presets},
     filter, reverb, tone, utility,
 };
@@ -33,12 +33,13 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 5] = [
+pub const EFFECTS: [(&str, &str); 6] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
     ("Tone", tone::ID),
     ("Reverb", reverb::ID),
+    ("Drive", drive::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.

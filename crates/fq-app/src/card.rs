@@ -59,7 +59,7 @@ const PADS_ACROSS: usize = 3;
 const FEW_CONTROLS: usize = 3;
 const CROWDED_PADS_ACROSS: usize = 2;
 /// An effect with more controls than this does the same.
-const MOST_IN_LINE: usize = 6;
+const MOST_IN_LINE: usize = 5;
 /// The room that is left between those two lines.
 const CROWDED_GAP: f32 = 2.0;
 /// Of the part that has the chosen drum, in the same two cases.

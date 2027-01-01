@@ -428,6 +428,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
+            ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
                 effect_row::Choice::Switch => {

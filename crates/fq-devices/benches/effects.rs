@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser and Reverb take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb and Drive take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{equaliser, filter, reverb, tone, utility};
+use fq_devices::{drive, equaliser, filter, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -60,6 +60,14 @@ fn main() {
         (reverb::BASS_IN_MIDDLE, [0.0, 1.0]),
         (reverb::AMOUNT, [10.0, 100.0]),
     ];
+    let drive_values = [
+        (drive::SHAPE, [0.0, 2.0]),
+        (drive::DRIVE, [0.0, 100.0]),
+        (drive::TONE, [-100.0, 100.0]),
+        (drive::CLEAN_BASS, [0.0, 1.0]),
+        (drive::MIX, [0.0, 100.0]),
+        (drive::LEVEL, [-24.0, 24.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -98,6 +106,8 @@ fn main() {
             reverb_values,
             moving,
         );
+        let mut device = drive::Drive::with_values(&[(drive::SHAPE, 2.0), (drive::DRIVE, 100.0)]);
+        measure(&format!("Drive, {name}"), &mut device, drive_values, moving);
     }
 }
 

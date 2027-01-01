@@ -755,7 +755,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 4] = [
+const OTHERS: [(usize, &[&str], &str, &str); 5] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -780,6 +780,12 @@ const OTHERS: [(usize, &[&str], &str, &str); 4] = [
         &["Add a reverb", "space", "ambience"],
         "Reverb",
         "freequency.reverb",
+    ),
+    (
+        5,
+        &["Add a drive effect", "distortion", "saturation", "fuzz"],
+        "Drive",
+        "freequency.drive",
     ),
 ];
 
@@ -962,6 +968,13 @@ fn each_effects_card_fits_in_the_smallest_window() {
             title.x >= 0.0 && menu.x + menu.w <= 640.0,
             "{name}: {title:?} {menu:?}"
         );
+        let controls = t.studio.sound_panel.controls();
+        let controls: Vec<_> = controls.map(|(id, p)| (id, p.name.clone())).collect();
+        for (id, control) in controls {
+            // The filter shows its types as icons.
+            let is_type = kind == fq_devices::filter::ID && control == "Type";
+            assert!(is_type || t.is_visible(id), "{name}: {control}");
+        }
     }
 }
 
