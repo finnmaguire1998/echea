@@ -933,6 +933,11 @@ impl SoundPanel {
         Some(PLACES[now.drum].pitch)
     }
 
+    /// Whether this is the small button that tries the drum that shows.
+    pub fn is_hear_button(&self, id: WidgetId) -> bool {
+        self.now().hear == Some(id)
+    }
+
     /// Whether this is a button about the instrument's sounds.
     pub fn is_tool(&self, id: WidgetId) -> bool {
         self.replace() == Some(id)

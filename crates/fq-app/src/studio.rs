@@ -907,7 +907,7 @@ impl<O: Output> Studio<O> {
             }
             if let Some(pitch) = self.sound_panel.heard(id, &action) {
                 // A pad is as loud as the keys. The small button only tries the drum.
-                let velocity = if id == self.sound_panel.hear() {
+                let velocity = if self.sound_panel.is_hear_button(id) {
                     TRY_SOUND.1
                 } else {
                     self.keys().velocity()
