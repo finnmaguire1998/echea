@@ -361,3 +361,14 @@ test('on a phone the full list of features is folded away by kind', async ({ pag
   await page.getByText('Keep your work safe').click();
   await expect(line).toBeVisible();
 });
+
+test('on a phone the open menu shows a cross whose lines share a centre', async ({ page }) => {
+  test.skip(!phone(page), 'there is no menu button on a wide screen');
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const [one, two] = await page
+    .locator('#menu .one, #menu .two')
+    .evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().toJSON()));
+  expect(one.x + one.width / 2).toBeCloseTo(two.x + two.width / 2, 0);
+  expect(one.y + one.height / 2).toBeCloseTo(two.y + two.height / 2, 0);
+});
