@@ -78,6 +78,7 @@ mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
+mod kept;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
@@ -344,6 +345,8 @@ pub struct Studio<O> {
     try_once_read: Option<fq_devices::presets::PresetId>,
     rail: Rail,
     browser: browser::Browser,
+    /// The searches that are kept, and what is being done with one.
+    searches: kept::Searches,
     /// The sound that is being dragged from the panel, and where it would land.
     dragged: Option<panel::Dragged>,
     /// The sounds that are being tried on a track.
@@ -569,6 +572,7 @@ impl<O: Output> Studio<O> {
             try_once_read: None,
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
+            searches: kept::Searches::load(folder),
             dragged: None,
             trying: None,
             reshape: reshape_widgets,
@@ -625,6 +629,7 @@ impl<O: Output> Studio<O> {
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
         studio.start_browser();
+        studio.show_searches();
         studio.show_song();
         studio.refresh();
         studio
@@ -884,6 +889,7 @@ impl<O: Output> Studio<O> {
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
         self.follow_typing_length(event);
+        self.follow_naming_search(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
@@ -932,10 +938,10 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if let Some(asked) = self.instruments.asked(&self.tree, id, &action) {
-                if asked == crate::instruments::Request::Files {
-                    self.use_files_tab(id, &action, text);
-                } else {
-                    self.use_instruments(asked, text);
+                match asked {
+                    crate::instruments::Request::Files => self.use_files_tab(id, &action, text),
+                    crate::instruments::Request::Kept => self.use_kept(id, &action, text),
+                    asked => self.use_instruments(asked, text),
                 }
                 redraw = true;
                 continue;
@@ -2689,6 +2695,8 @@ mod group_tests;
 mod instrument_tests;
 #[cfg(test)]
 mod keep_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
