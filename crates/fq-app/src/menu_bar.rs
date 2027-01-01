@@ -31,7 +31,7 @@ const FILE: [&[ActionId]; 3] = [
     &[ActionId::Save, ActionId::SaveAs],
     &[ActionId::Export],
 ];
-const EDIT: [&[ActionId]; 2] = [
+const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
     &[
         ActionId::Note(NoteAction::Cut),
@@ -39,6 +39,7 @@ const EDIT: [&[ActionId]; 2] = [
         ActionId::Note(NoteAction::Paste),
         ActionId::Note(NoteAction::ChooseAll),
     ],
+    &[ActionId::Note(NoteAction::SwitchOff)],
 ];
 const THEMES: [&[ActionId]; 1] = [&[
     ActionId::Theme(Theme::Charcoal),
@@ -188,6 +189,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::Note(NoteAction::Copy) => "Copy",
         ActionId::Note(NoteAction::Paste) => "Paste",
         ActionId::Note(NoteAction::ChooseAll) => "Select all",
+        ActionId::Note(NoteAction::SwitchOff) => "Switch off",
         ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
         ActionId::MatchMac => "Theme: Match the Mac",
         ActionId::WindowZoomIn => "Zoom in",
@@ -327,6 +329,8 @@ mod tests {
                     "Copy ⌘C",
                     "Paste ⌘V",
                     "Select all ⌘A",
+                    "-",
+                    "Switch off ⇧⌘D",
                 ],
             ),
             (
@@ -469,7 +473,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 19);
+        assert_eq!(ids.len(), 20);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{crush, drive, echo, filter, reverb, tone, utility};
+use crate::{compressor, crush, drive, echo, filter, reverb, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -313,6 +313,67 @@ const CRUSH: &[EffectPreset] = &[
     ),
 ];
 
+/// Auto release is on unless a setting names it.
+const COMPRESSOR: &[EffectPreset] = &[
+    preset(1, "Steady", &[]),
+    preset(
+        2,
+        "Punch",
+        &[
+            (compressor::STRENGTH, 4.0),
+            (compressor::ATTACK, 30.0),
+            (compressor::AUTO_RELEASE, 0.0),
+            (compressor::RELEASE, 80.0),
+            (compressor::LEVEL, 3.0),
+        ],
+    ),
+    preset(
+        3,
+        "Glue the mix",
+        &[
+            (compressor::STARTS_AT, -14.0),
+            (compressor::STRENGTH, 2.0),
+            (compressor::ATTACK, 30.0),
+            (compressor::KEEP_BASS_OUT, 100.0),
+            (compressor::LEVEL, 1.0),
+        ],
+    ),
+    preset(
+        4,
+        "Up close",
+        &[
+            (compressor::STARTS_AT, -26.0),
+            (compressor::STRENGTH, 4.0),
+            (compressor::ATTACK, 3.0),
+            (compressor::LEVEL, 5.0),
+        ],
+    ),
+    preset(
+        5,
+        "Even bass",
+        &[
+            (compressor::STARTS_AT, -22.0),
+            (compressor::STRENGTH, 4.0),
+            (compressor::ATTACK, 20.0),
+            (compressor::AUTO_RELEASE, 0.0),
+            (compressor::RELEASE, 200.0),
+            (compressor::LEVEL, 3.0),
+        ],
+    ),
+    preset(
+        6,
+        "Thicker drums",
+        &[
+            (compressor::STARTS_AT, -40.0),
+            (compressor::STRENGTH, 10.0),
+            (compressor::ATTACK, 5.0),
+            (compressor::AUTO_RELEASE, 0.0),
+            (compressor::BLEND, 40.0),
+            (compressor::LEVEL, 3.0),
+        ],
+    ),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -325,6 +386,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         reverb::ID => REVERB,
         crush::ID => CRUSH,
         drive::ID => DRIVE,
+        compressor::ID => COMPRESSOR,
         _ => &[],
     }
 }

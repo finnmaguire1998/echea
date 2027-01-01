@@ -25,7 +25,7 @@ use fq_engine::dealer::Dealer;
 use fq_engine::device::{Device, DeviceKind};
 use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
 use fq_engine::live::LiveReceiver;
-use fq_engine::meter::Peak;
+use fq_engine::meter::{Peak, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
 use fq_engine::plan::{GraphSpec, Node, NodeId, compile};
 use fq_engine::player::{
@@ -912,8 +912,8 @@ impl Band {
         peaks.fold(Peak::default(), Peak::max)
     }
 
-    /// Measures the sound after the instrument and after each effect of this track, and of no
-    /// other. It costs nothing for the rest. The sound stays exactly the same.
+    /// Measures the sound after the instrument and after each effect of this track, and what
+    /// each effect does to it, and of no other track. It costs nothing for the rest. The sound stays exactly the same.
     pub fn watch_levels(&mut self, track: Option<TrackId>) {
         self.watched = track;
         for member in &self.members {
@@ -930,11 +930,7 @@ impl Band {
     /// the track's volume and pan, or those of its pad. `None` is the track's instrument. 0 if
     /// it is not playing.
     pub fn take_device_peak(&mut self, device: Option<DeviceId>) -> Peak {
-        let members = self.members.iter();
-        let members = members.filter(|member| {
-            self.watched.is_some() && member.track == self.watched && !member.replaced
-        });
-        let peaks = members.map(|member| match device {
+        let peaks = self.watched_members().map(|member| match device {
             None => member.player.take_peak(),
             Some(id) => {
                 let pads = member.rack.as_ref().map(|rack| rack.take_peak(id));
@@ -942,6 +938,29 @@ impl Band {
             }
         });
         peaks.fold(Peak::default(), Peak::max)
+    }
+
+    /// What this effect of the watched track, or of one of its pads, heard and did since the
+    /// last call. Nothing while it is off. `None` if it never says, or is not playing.
+    pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
+        let readings = self.watched_members().filter_map(|member| {
+            let pads = member.rack.as_ref();
+            let pads = pads.and_then(|rack| rack.take_reading(device));
+            member
+                .row
+                .take_reading(device)
+                .into_iter()
+                .chain(pads)
+                .reduce(Reading::and)
+        });
+        readings.reduce(Reading::and)
+    }
+
+    /// The members that play the track that someone watches.
+    fn watched_members(&self) -> impl Iterator<Item = &Member> {
+        self.members.iter().filter(|member| {
+            self.watched.is_some() && member.track == self.watched && !member.replaced
+        })
     }
 
     /// As [`take_peak`](Self::take_peak), for the final sound before the safety net. Above 1
@@ -4022,6 +4041,53 @@ mod tests {
             playback.band.take_device_peak(Some(effect)),
             Peak::default()
         );
+    }
+
+    #[test]
+    fn a_compressor_on_a_track_says_what_it_did() {
+        use fq_devices::compressor;
+
+        let (mut song, bass, melody) = two_tracks();
+        let mut add = |chain, kind: &str| {
+            let id = song.new_device_id();
+            let effect = Box::new(Effect::new(kind));
+            song.apply(Command::AddEffect(chain, id, usize::MAX, effect))
+                .unwrap();
+            id
+        };
+        let effect = add(Chain::Track(bass), compressor::ID);
+        let other = add(Chain::Track(melody), compressor::ID);
+        let silent = add(Chain::Track(bass), fq_devices::utility::ID);
+        let make = |_, _: &Track| Box::new(Level(0.5)) as Box<dyn Device>;
+        let mut playback = playback(RATE, 256, make);
+        let mut take = |song: &Song, watched| {
+            playback.band.watch_levels(watched);
+            // Past the fades at the start.
+            hear(&mut playback, song);
+            playback.band.take_device_reading(effect);
+            let frames = hear(&mut playback, song).len();
+            let others = [other, silent].map(|id| playback.band.take_device_reading(id));
+            assert_eq!(others, [None, None]);
+            (playback.band.take_device_reading(effect), frames)
+        };
+        assert_eq!(take(&song, None).0, None);
+
+        let (reading, frames) = take(&song, Some(bass));
+        let reading = reading.unwrap();
+        let down = compressor::turned_down(20.0 * 0.5_f32.log10(), -20.0, 3.0);
+        assert_eq!(reading.level, 0.5);
+        assert!((reading.down_db - down).abs() < 0.01, "{reading:?}, {down}");
+        // The instrument here only plays on the left.
+        assert_eq!(reading.energy_in, 0.25 * frames as f64);
+        let quieter = 10.0 * (reading.energy_in / reading.energy_out).log10();
+        assert!(
+            (quieter - f64::from(down)).abs() < 0.01,
+            "{quieter}, {down}"
+        );
+
+        // Switched off, it does nothing. Another track's effects are not watched.
+        song.apply(Command::SwitchEffect(effect, false)).unwrap();
+        assert_eq!(take(&song, Some(bass)).0, Some(Reading::default()));
     }
 
     #[test]

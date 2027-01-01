@@ -114,6 +114,7 @@ pub trait Device: Send {
     fn tail(&self) -> Tail;
     fn set_sample(&mut self, sample: Option<Sample>) {} // real-time safe; only for devices that play one
     fn set_recordings(&mut self, all: Option<Recordings>) {} // the same, for devices that play many
+    fn readings(&self) -> Option<Arc<Readings>> { None } // what it does to the sound, for the screen; never on the audio thread
 }
 ```
 
