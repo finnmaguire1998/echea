@@ -135,8 +135,11 @@ impl Crowding {
         let (Some(open), Some(clip)) = (open, clip.and_then(|id| song.clip(id))) else {
             return crowding;
         };
-        // Which note of the part starts at each pitch and place in the song.
-        let timed = clip.heard_notes();
+        // Which note of the part starts at each pitch and place in the song. The latest wins: the
+        // others ended before it, or swing leaves nothing of them.
+        let mut timed = clip.heard_notes();
+        timed.sort_by_key(|(_, note)| note.start);
+        let swing = song.swing();
         let mut starting = HashMap::new();
         for pass in clip.times().passes() {
             for (id, note) in &timed {
@@ -144,14 +147,9 @@ impl Crowding {
                     continue;
                 }
                 let start = note.start.max(pass.content.start);
-                let key = (note.pitch, pass.at + (start - pass.content.start));
-                // One that ended before this repeat counts only if the pedal holds it into
-                // it, and no other starts there.
-                if note.end() > pass.content.start {
-                    starting.insert(key, *id);
-                } else {
-                    starting.entry(key).or_insert(*id);
-                }
+                let at = swing.heard(pass.at + (start - pass.content.start));
+                // One that ended before this repeat counts only if the pedal holds it into it.
+                starting.insert((note.pitch, at), *id);
             }
         }
         let open_shift = shift(open);

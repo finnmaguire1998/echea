@@ -9,12 +9,14 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
+use crate::swing;
 use fq_devices::{drum_kit, sampler};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, EditError, History, Song, StepId, Timing, Track, TrackId,
+    Clip, ClipId, ClipTimes, Command, EditError, History, Song, StepId, Swing, Timing, Track,
+    TrackId,
 };
 use fq_platform::audio::StreamStats;
 use fq_platform::outputs::OutputList;
@@ -495,7 +497,7 @@ impl<O: Output> Studio<O> {
             tempo: tree.add(root, tempo_field(song)),
             key: tree.add(root, key_button()),
             click: tree.add(root, click_button(false, &shortcuts)),
-            click_menu: tree.add(root, click_menu(clicks)),
+            click_menu: tree.add(root, click_menu(clicks, song.swing())),
             undo: tree.add(root, undo_button(&shortcuts)),
             redo: tree.add(root, redo_button(&shortcuts)),
             export: tree.add(root, export_button(false, &shortcuts)),
@@ -1516,7 +1518,7 @@ impl<O: Output> Studio<O> {
             self.live.song_stops();
         }
         self.live.interrupt_memory();
-        let from = playing.then(|| self.start_place());
+        let from = playing.then(|| self.heard_from(self.start_place()));
         self.sound.set_playing(from, self.history.song());
         if !playing {
             // This is also the cure if one ever sticks.
@@ -1528,7 +1530,7 @@ impl<O: Output> Studio<O> {
     fn play_on(&mut self) {
         let stopped = self.sound.stopped_at();
         let stopped = stopped.filter(|at| self.plays_from(*at));
-        let from = stopped.unwrap_or_else(|| self.start_place());
+        let from = stopped.unwrap_or_else(|| self.heard_from(self.start_place()));
         self.sound.set_playing(Some(from), self.history.song());
     }
 
@@ -1543,7 +1545,20 @@ impl<O: Output> Studio<O> {
     fn change_clicks(&mut self, clicks: Clicks) {
         self.sound.set_clicks(clicks, self.history.song());
         click_file::save(self.folder.as_deref(), clicks);
-        self.set_items(self.ids.click_menu, click_items(clicks));
+        self.show_click_menu();
+    }
+
+    fn show_click_menu(&mut self) {
+        let items = click_items(self.sound.clicks(), self.song().swing());
+        self.set_items(self.ids.click_menu, items);
+    }
+
+    /// As one undo step, which is heard at once if the song plays.
+    fn choose_swing(&mut self, choice: swing::Choice) {
+        self.history.end_step();
+        self.apply(Command::SetSwing(choice.swing()));
+        self.history.end_step();
+        self.note_message = Some(choice.message());
     }
 
     fn apply(&mut self, command: Command) {
@@ -1863,6 +1878,7 @@ impl<O: Output> Studio<O> {
         let clip = self.tracks.clip;
         self.roll().choose_clip(&song, track, clip);
         self.roll().show(&song);
+        self.show_click_menu();
         self.crowding_stale = true;
         self.show_solo(&song);
         self.tracks.list.timeline().show(&song, track, clip);
@@ -2298,7 +2314,7 @@ impl<O: Output> Studio<O> {
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();
         changed |= self.song_menu().show(name, !saved);
-        let position = self.sound.position();
+        let position = self.playing_at();
         let cursor = self.tracks.list.timeline().cursor();
         let (tempo, end) = (self.song().tempo(), self.song().end());
         let at = position.unwrap_or(cursor);
@@ -2430,8 +2446,8 @@ fn click_button(on: bool, shortcuts: &Shortcuts) -> Button {
 }
 
 /// Beside the metronome's button.
-fn click_menu(clicks: Clicks) -> MenuButton {
-    MenuButton::new("Count-in and click", click_items(clicks))
+fn click_menu(clicks: Clicks, swing: Swing) -> MenuButton {
+    MenuButton::new("Count-in, click and swing", click_items(clicks, swing))
         .level(
             "Click level",
             f64::from(Clicks::MOST_LEVEL),
@@ -2439,17 +2455,25 @@ fn click_menu(clicks: Clicks) -> MenuButton {
         )
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
-        .about("Bars of clicks before a recording, and how loud the clicks are.")
+        .about("Bars of clicks before a recording, how loud the clicks are, and the song's swing.")
 }
 
-fn click_items(clicks: Clicks) -> Vec<MenuItem> {
+fn click_items(clicks: Clicks, swing: Swing) -> Vec<MenuItem> {
     let bars = 0..=Clicks::MOST_BARS;
     let bars = bars
         .map(|bars| MenuItem::new(actions::count_in_name(bars)).ticked(bars == clicks.count_in));
     let only = MenuItem::new("Click only while recording")
         .ticked(clicks.only_recording)
         .line_above();
-    bars.chain([only]).collect()
+    let swings = swing::Choice::all().map(|choice| {
+        let item = MenuItem::new(choice.name()).ticked(choice.is(swing));
+        if choice.starts_group() {
+            item.line_above()
+        } else {
+            item
+        }
+    });
+    bars.chain([only]).chain(swings).collect()
 }
 
 fn undo_button(shortcuts: &Shortcuts) -> Button {
@@ -2833,6 +2857,8 @@ mod sound_tests;
 mod starter_tests;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod swing_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

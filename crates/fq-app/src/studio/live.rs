@@ -436,7 +436,8 @@ impl<O: Output> Studio<O> {
         if !self.sound.is_playing() {
             // Anywhere, even past the end.
             let from = self.tracks.list.timeline().cursor();
-            self.sound.count_in(from, self.history.song());
+            self.sound
+                .count_in(self.heard_from(from), self.history.song());
         }
         if !self.sound.is_playing() {
             // The app is closing, or it is already known that there is no sound.
@@ -542,9 +543,10 @@ impl<O: Output> Studio<O> {
             return false;
         }
         let mut changed = false;
+        let swing = self.song().swing();
         while let Some((pass, recorded)) = self.live.finished.pop_front() {
             self.live.waiting.retain(|(other, _)| *other == pass);
-            changed |= match recorded {
+            changed |= match recorded.written(swing) {
                 Recorded::Note(note) => self.add_note(pass, note),
                 Recorded::Moves(moves) => self.add_moves(pass, &moves),
             };
@@ -698,7 +700,7 @@ impl<O: Output> Studio<O> {
         if self.roll().is_dragging() || self.tracks.list.timeline().is_dragging() {
             return false;
         }
-        let from = self.start_place();
+        let from = self.heard_from(self.start_place());
         let song = self.history.song();
         let loop_range = song.loop_range();
         let repeat = loop_range.start..loop_range.start + loop_range.length;
@@ -772,8 +774,11 @@ fn into_song(song: &Song, kept: &Kept) -> Result<Added, EditError> {
         notes: 0,
         last: None,
     };
+    let swing = song.swing();
+    let recorded = kept.recorded.iter().cloned();
+    let recorded: Vec<_> = recorded.map(|new| new.written(swing)).collect();
     let mut own = None;
-    for recorded in &kept.recorded {
+    for recorded in &recorded {
         let Recorded::Note(note) = recorded else {
             continue;
         };
@@ -794,7 +799,7 @@ fn into_song(song: &Song, kept: &Kept) -> Result<Added, EditError> {
         added.last = recorder::clip_at(copy.song(), note).map(|(id, _)| (id, note.pitch));
     }
     // After the notes, which may have added the clips that these go into.
-    for recorded in &kept.recorded {
+    for recorded in &recorded {
         let Recorded::Moves(moves) = recorded else {
             continue;
         };

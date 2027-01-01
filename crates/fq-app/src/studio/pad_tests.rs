@@ -526,6 +526,21 @@ fn a_pad_lights_when_the_song_hits_it() {
 }
 
 #[test]
+fn a_pad_lights_when_a_swinging_song_hits_it() {
+    let mut t = rack();
+    t.put(SNARE, STEP, STEP);
+    let triplet = crate::swing::Choice::Sixteenth(crate::swing::Amount::Triplet);
+    t.studio.choose_swing(triplet);
+    t.key(Key::Space);
+    let lit = |t: &Test| t.studio.tree.get::<DrumPad>(t.pad(SNARE)).unwrap().is_lit();
+    // A step is 6,000 samples, and this one is heard at 8,000.
+    t.wait(7_000);
+    assert!(!lit(&t));
+    t.wait(2_000);
+    assert!(lit(&t));
+}
+
+#[test]
 fn a_pad_lights_for_every_clip_of_its_track() {
     let mut t = rack();
     let open = t.studio.tracks.clip;
