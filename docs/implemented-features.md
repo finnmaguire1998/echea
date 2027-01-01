@@ -49,6 +49,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
+- A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.
 - Each sound says in two words what it is like, such as "Warm, mellow", and search understands those words and a few more, such as "piano" or "kick".
 - Fold the groups of sounds you don't need. While you scroll, the name of the group you are in stays at the top.
 - When a search finds something only in the other tab, a button takes you there.

@@ -13,6 +13,7 @@ use std::{
 
 use fq_format::pack;
 use fq_platform::download::DownloadError;
+use fq_ui::tree::Key;
 
 use super::{drop_tests::wav, file_tests::Folder, tests::Test, *};
 use crate::{
@@ -378,4 +379,48 @@ fn a_pack_held_over_the_window_says_what_letting_go_does() {
     let files = drop::Files::new(vec![PathBuf::from("orchestra.zip")]);
     let (_, words) = drop::plan(t.studio.song(), &files, None, true);
     assert_eq!(words, drop::ADDS_PACK);
+}
+
+#[test]
+fn a_recorded_instrument_can_be_tried_and_given_back() {
+    for keep in [false, true] {
+        let folder = Folder::new();
+        let mut t = folder.start();
+        t.resize((1280.0, 800.0));
+        t.sounds_folder(&folder, &Server::new(Does::Send));
+        t.open_window();
+        t.press_pack(Act::Get);
+        t.settle_packs();
+        t.studio.close_packs();
+        t.resize_to_show();
+        let before = t.studio.song().clone();
+        t.pick_sound("Deep Water");
+        t.pick_sound("Flute, plain");
+        t.settle_packs();
+        assert_eq!(t.first_track().kind(), Track::RECORDED);
+        t.key(if keep { Key::Enter } else { Key::Escape });
+        if keep {
+            assert!(t.undo());
+        }
+        assert_eq!(t.studio.song(), &before, "{keep}");
+        assert!(!t.studio.history.can_undo());
+    }
+}
+
+#[test]
+fn a_recorded_instrument_given_up_before_it_is_read_never_arrives() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.resize((1280.0, 800.0));
+    t.sounds_folder(&folder, &Server::new(Does::Send));
+    t.open_window();
+    t.press_pack(Act::Get);
+    t.settle_packs();
+    t.studio.close_packs();
+    t.resize_to_show();
+    let before = t.studio.song().clone();
+    t.pick_sound("Flute, plain");
+    t.key(Key::Escape);
+    t.settle_packs();
+    assert_eq!(t.studio.song(), &before);
 }

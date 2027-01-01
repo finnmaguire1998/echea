@@ -21,6 +21,10 @@ pub struct Coming {
     item: Item,
     /// The track that gets it. `None` makes a new one.
     on: Option<TrackId>,
+    /// It is being tried, so it can be given back.
+    tried: bool,
+    /// The step of the try before it, which was kept while this one was being read.
+    over: Option<StepId>,
 }
 
 impl<O: Output> Studio<O> {
@@ -115,17 +119,19 @@ impl<O: Output> Studio<O> {
 
     /// Copies a recorded instrument into the song, and then gives it to the chosen track, or
     /// to a new one.
-    pub(super) fn bring_recorded(&mut self, item: Item, new: bool) {
+    ///
+    /// Returns whether the copying began.
+    pub(super) fn bring_recorded(&mut self, item: Item, new: bool) -> bool {
         if !new && !self.may_become(item.kind) {
             self.note_message = Some(self.kept_instrument(item.kind));
-            return;
+            return false;
         }
         let Some(media) = self.files.media() else {
             self.note_message = Some(drop::NOWHERE.into());
-            return;
+            return false;
         };
         let Some(playable) = self.packs.find(item.id) else {
-            return;
+            return false;
         };
         let files = playable.files();
         self.packs_token += 1;
@@ -133,10 +139,31 @@ impl<O: Output> Studio<O> {
             token: self.packs_token,
             item,
             on: (!new).then_some(self.tracks.chosen),
+            tried: false,
+            over: None,
         });
         self.loader.bring(self.packs_token, files, &media);
         // A large one takes a moment to copy.
         self.note_message = Some(format!("Reading “{}”…", item.name));
+        true
+    }
+
+    pub(super) fn mark_coming_as_tried(&mut self) {
+        if let Some(coming) = &mut self.coming {
+            coming.tried = true;
+        }
+    }
+
+    /// Gives up reading a sound that was only being tried.
+    pub(super) fn forget_tried_coming(&mut self) {
+        self.coming.take_if(|coming| coming.tried);
+    }
+
+    /// The try has ended with this step, which the sound being read still replaces.
+    pub(super) fn keep_coming(&mut self, step: Option<StepId>) {
+        if let Some(coming) = self.coming.as_mut().filter(|coming| coming.tried) {
+            coming.over = step;
+        }
     }
 
     fn put_on_track(&mut self, coming: &Coming, files: Vec<String>) {
@@ -172,6 +199,14 @@ impl<O: Output> Studio<O> {
                 self.tracks.clip = Some(clip);
             }
             Some(id) => {
+                let over = coming.over.or_else(|| {
+                    let tried = coming.tried;
+                    self.try_step().filter(|_| tried)
+                });
+                if let Some(step) = over.filter(|step| self.history.is_latest(*step)) {
+                    let undone = self.history.replace_step(Some(step), &[]);
+                    debug_assert!(undone.is_ok(), "{undone:?}");
+                }
                 let Some(track) = self.song().track(id) else {
                     return;
                 };
@@ -199,6 +234,9 @@ impl<O: Output> Studio<O> {
                     return;
                 }
                 self.history.end_step();
+                if coming.tried {
+                    self.tried_has_come();
+                }
             }
         }
         self.note_message = None;

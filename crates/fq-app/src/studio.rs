@@ -87,6 +87,8 @@ mod panel;
 mod reshaping;
 mod shortcuts;
 mod tracks;
+#[cfg(test)]
+mod try_tests;
 mod typed_length;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items};
@@ -331,6 +333,8 @@ pub struct Studio<O> {
     browser: browser::Browser,
     /// The sound that is being dragged from the panel, and where it would land.
     dragged: Option<panel::Dragged>,
+    /// The sounds that are being tried on a track.
+    trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
     reshaping: Reshaping,
@@ -546,6 +550,7 @@ impl<O: Output> Studio<O> {
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
             dragged: None,
+            trying: None,
             reshape: reshape_widgets,
             reshaping: Reshaping::default(),
             tracks,
@@ -746,6 +751,12 @@ impl<O: Output> Studio<O> {
         );
         // Whatever else Escape does, except closing the menu of a sound.
         self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
+        if self.follow_try(event) {
+            self.live.note_use(event, true);
+            self.record();
+            self.refresh();
+            return true;
+        }
         // Escape in the Files tab stops the file that is heard, and does no more.
         let in_files = [
             self.instruments.files(),
@@ -1625,6 +1636,8 @@ impl<O: Output> Studio<O> {
     fn replace_song(&mut self, song: Option<Song>, text: &mut TextSystem) -> bool {
         let Some(song) = song else { return false };
         self.cancel_drag(text);
+        self.trying = None;
+        self.coming = None;
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
@@ -2004,6 +2017,7 @@ impl<O: Output> Studio<O> {
             self.take_back_output();
         }
         let mut changed = self.show_outputs();
+        self.drop_stale_try();
         changed |= self.show_phrase();
         changed |= self.shows_playing != playing;
         if self.shows_playing != playing {

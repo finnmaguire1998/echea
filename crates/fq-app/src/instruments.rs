@@ -438,6 +438,24 @@ impl Instruments {
         list.expect("this widget is the list").pointed.take()
     }
 
+    /// Shows which sound is being tried on the chosen track, if any.
+    pub fn show_trying(&mut self, tree: &mut Tree, trying: Option<PresetId>) {
+        let list = tree.get::<SoundList>(self.list);
+        if list.expect("this widget is the list").trying != trying {
+            let list = tree.get_mut::<SoundList>(self.list);
+            list.expect("this widget is the list").trying = trying;
+        }
+    }
+
+    /// The name of the sound whose row says that it is being tried.
+    #[cfg(test)]
+    pub fn trying<'a>(&self, tree: &'a Tree) -> Option<&'a str> {
+        let list = tree.get::<SoundList>(self.list);
+        let list = list.expect("this widget is the list");
+        let item = list.shown.iter().find(|item| Some(item.id) == list.trying);
+        item.map(|item| item.name)
+    }
+
     /// Shows the sound whose phrase is heard or paused, and whether it is heard. Returns
     /// whether that changed.
     pub fn show_phrase(&mut self, tree: &mut Tree, phrase: Option<(PresetId, bool)>) -> bool {
@@ -815,6 +833,9 @@ struct Shaped {
     groups: Vec<[TextLayout; 2]>,
     nothing: Option<TextLayout>,
     more: TextLayout,
+    /// The sound that was being tried, whose name leaves room to say so.
+    trying: Option<PresetId>,
+    tried: TextLayout,
 }
 
 /// Where everything is, from the top of the list.
@@ -844,6 +865,8 @@ struct SoundList {
     /// The instruments from packs.
     recorded: Vec<Item>,
     lit: Option<PresetId>,
+    /// The sound that is being tried.
+    trying: Option<PresetId>,
     /// The chosen track's colour, by its place in the palette.
     mark: u8,
     /// Which groups are folded, with a bit for each. A search opens them all.
@@ -872,6 +895,7 @@ impl SoundList {
             shown,
             recorded: Vec::new(),
             lit: None,
+            trying: None,
             mark: 0,
             folded: 0,
             view_top: -look::RING_REACH,
@@ -1076,13 +1100,13 @@ impl SoundList {
 impl Widget for SoundList {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
-        let fresh = self
-            .shaped
-            .as_ref()
-            .is_some_and(|shaped| shaped.width == max.w && shaped.shown == self.shown);
+        let fresh = self.shaped.as_ref().is_some_and(|shaped| {
+            shaped.width == max.w && shaped.shown == self.shown && shaped.trying == self.trying
+        });
         if !fresh {
             let room = Self::full(max.w) - NAME_AT - RIGHT - 2.0 * BUTTON;
             let short = |text: &str, style, ctx: &mut TextSystem| shorten(text, style, room, ctx).1;
+            let tried = short("Trying", look::SMALL_TEXT, ctx.text);
             let mut names = Vec::new();
             let mut abouts = Vec::new();
             let mut groups = Vec::new();
@@ -1098,7 +1122,13 @@ impl Widget for SoundList {
                     ]);
                     last = Some(item.category);
                 }
-                names.push(short(item.name, look::TEXT, ctx.text));
+                let name = if Some(item.id) == self.trying {
+                    let taken = tried.width() + WORDS_GAP;
+                    shorten(item.name, look::TEXT, room - taken, ctx.text).1
+                } else {
+                    short(item.name, look::TEXT, ctx.text)
+                };
+                names.push(name);
                 abouts.push(short(item.about, look::SMALL_TEXT, ctx.text));
             }
             let nothing = self.shown.is_empty().then(|| {
@@ -1115,6 +1145,8 @@ impl Widget for SoundList {
                 abouts,
                 groups,
                 nothing,
+                trying: self.trying,
+                tried,
             });
         }
         Size::new(max.w, self.places().height)
@@ -1275,8 +1307,19 @@ impl Widget for SoundList {
             let (name, about) = Self::words(shaped, place, area, row.y);
             draw_text(scene, &shaped.names[place], name, theme.text());
             let phrase = self.phrase_of(place);
-            if under.is_none() && phrase.is_none() {
-                if let Some(about) = about {
+            let quiet = under.is_none() && phrase.is_none();
+            let tried = self.trying == Some(self.shown[place].id);
+            if tried {
+                // At the right, or left of the buttons.
+                let words = &shaped.tried;
+                let taken = if quiet { INSET } else { RIGHT + 2.0 * BUTTON };
+                let x = area.x + area.w - taken - words.width();
+                let y = row.y + (ROW - words.height()) / 2.0;
+                let line = Rect::new(x, y, words.width(), words.height());
+                draw_text(scene, words, line, theme.text());
+            }
+            if quiet {
+                if let Some(about) = about.filter(|_| !tried) {
                     draw_text(scene, &shaped.abouts[place], about, theme.faint_text());
                 }
                 continue;

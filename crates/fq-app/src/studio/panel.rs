@@ -1,7 +1,7 @@
 //! What the Instruments panel does to the song.
 
 use fq_devices::{drum_kit, phrases, presets::PresetId};
-use fq_model::Track;
+use fq_model::{DeviceId, Track, TrackId};
 use fq_ui::tree::Services;
 
 use super::{
@@ -22,24 +22,46 @@ pub struct Dragged {
     drop: Option<Landing>,
 }
 
+/// Sounds that are being tried on a track. Until one is kept, the first can come back.
+#[derive(Clone, Copy)]
+pub struct Trying {
+    track: TrackId,
+    /// The undo step from the first sound to the one that is tried. `None` while the first
+    /// one to be tried is still being read.
+    step: Option<StepId>,
+    /// The sound that the track had, if it was one of the list, and its instrument.
+    first: Option<PresetId>,
+    device: DeviceId,
+    sound: PresetId,
+}
+
 impl<O: Output> Studio<O> {
     pub(super) fn use_instruments(&mut self, asked: Asked, text: &mut TextSystem) {
         match asked {
             Asked::Use(item) => self.use_sound(item, text),
-            Asked::Add(item) => self.add_sound(item, text),
+            Asked::Add(item) => {
+                self.keep_tried();
+                self.add_sound(item, text);
+            }
             Asked::Again(item) => self.hear_phrase(item),
             Asked::Dragged(item, point) => self.drag_sound(item, point),
             Asked::Dropped(keep) => {
                 let dragged = self.dragged.take();
                 self.tracks.list.show_drop(&mut self.tree, None);
                 self.note_message = None;
-                match dragged.filter(|_| keep) {
+                let dragged = dragged.filter(|_| keep);
+                if dragged.is_some_and(|dragged| dragged.drop.is_some()) {
+                    self.keep_tried();
+                }
+                match dragged {
                     Some(Dragged {
                         item,
                         drop: Some(Landing::Track(place)),
                     }) => {
                         self.choose_place(place, text);
                         self.use_sound(item, text);
+                        // A drag says which sound is wanted.
+                        self.keep_tried();
                     }
                     Some(Dragged {
                         item,
@@ -54,7 +76,10 @@ impl<O: Output> Studio<O> {
                 self.show_rail();
             }
             Asked::Folded => self.save_instruments(),
-            Asked::More => self.open_packs(text),
+            Asked::More => {
+                self.keep_tried();
+                self.open_packs(text);
+            }
             Asked::OtherTab => {
                 let other = 1 - self.instruments.tab(&self.tree);
                 self.open_tab(other);
@@ -77,39 +102,205 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Gives the chosen track this sound, and lets it be heard.
+    /// Tries this sound on the chosen track, and lets it be heard.
     fn use_sound(&mut self, item: Item, text: &mut TextSystem) {
         self.stop_phrase();
-        if item.kind == Track::RECORDED {
-            let track = self.song().track(self.tracks.chosen);
-            if track.and_then(lit_sound) != Some(item.id) {
-                self.bring_recorded(item, false);
-            } else if !self.is_playing() {
+        self.drop_stale_try();
+        let Some(track) = self.song().track(self.tracks.chosen) else {
+            return;
+        };
+        let (has, rack) = (lit_sound(track), track.kind() == Track::RACK);
+        let trying = self.trying;
+        let (first, device) = match trying {
+            Some(trying) => (trying.first, trying.device),
+            None => (has, track.instrument().0),
+        };
+        let tried = |step| Trying {
+            track: self.tracks.chosen,
+            step,
+            first,
+            device,
+            sound: item.id,
+        };
+        // What it has may have been changed by hand, which choosing it again would lose.
+        // A kit that is chosen again puts the drums of a rack back.
+        let again =
+            has == Some(item.id) && (trying.is_some() || !(item.kind == drum_kit::ID && rack));
+        if again {
+            self.forget_tried_coming();
+            // With nothing tried on the track yet, there is nothing left to try.
+            self.trying = trying
+                .filter(|trying| trying.step.is_some())
+                .map(|trying| Trying {
+                    sound: item.id,
+                    ..trying
+                });
+        } else if !self.may_become(item.kind) {
+            self.note_message = Some(self.kept_instrument(item.kind));
+            return;
+        } else if trying.is_some() && first == Some(item.id) {
+            self.give_back_sound();
+        } else if item.kind == Track::RECORDED {
+            // The sound before it stays until this one has been read.
+            let tried = tried(trying.and_then(|trying| trying.step));
+            if self.bring_recorded(item, false) {
+                self.trying = Some(tried);
+                self.mark_coming_as_tried();
+                self.show_instruments();
+            }
+            return;
+        } else {
+            let tried = tried(None);
+            self.forget_tried_coming();
+            self.take_back_try();
+            let before = self.song().clone();
+            // A kit sets the drums on the pads of a rack, which stay where they are.
+            if item.kind == drum_kit::ID && self.chosen_is_rack() {
+                self.use_kit(item.id);
+            } else {
+                self.show_device(None);
+                if !self.change_instrument(item.kind, Some(item.id), text) {
+                    self.note_message = Some(self.kept_instrument(item.kind));
+                }
+            }
+            self.trying = None;
+            if *self.song() != before {
+                let step = self.history.latest_step();
+                self.trying = Some(Trying { step, ..tried });
+            }
+        }
+        self.show_instruments();
+        if !self.is_playing() {
+            if item.kind != Track::RECORDED {
+                self.try_sound(item);
+            } else {
                 let (pitch, velocity) = TRY_SOUND;
                 self.sound.preview(pitch, velocity, self.history.song());
             }
-            return;
         }
+    }
+
+    fn chosen_is_rack(&self) -> bool {
         let track = self.song().track(self.tracks.chosen);
-        // A kit sets the drums on the pads of a rack, which stay where they are.
-        if item.kind == drum_kit::ID && track.is_some_and(|track| track.kind() == Track::RACK) {
-            self.use_kit(item.id);
-            if !self.is_playing() {
-                self.try_sound(item);
-            }
+        track.is_some_and(|track| track.kind() == Track::RACK)
+    }
+
+    /// Takes the tried sound off its track again, if nothing has been done since. The try
+    /// itself carries on.
+    pub(super) fn take_back_try(&mut self) {
+        // What was just played counts too.
+        self.follow_playing();
+        let Some(Trying {
+            track,
+            step,
+            device,
+            ..
+        }) = self.trying
+        else {
             return;
+        };
+        let Some(step) = step.filter(|step| self.history.is_latest(*step)) else {
+            return;
+        };
+        let now = self.song().track(track);
+        if now.is_some_and(|now| now.instrument().0 != device) {
+            // The keys may mean something else now.
+            self.end_held_now();
+            self.stop_recording();
+            self.follow_playing();
+            self.new_run();
         }
-        // What it has may have been changed by hand, which choosing it again would lose.
-        if track.and_then(lit_sound) != Some(item.id) {
-            self.show_device(None);
-            if !self.change_instrument(item.kind, Some(item.id), text) {
-                self.note_message = Some(self.kept_instrument(item.kind));
-                return;
+        let undone = self.history.replace_step(Some(step), &[]);
+        debug_assert!(undone.is_ok(), "{undone:?}");
+        self.show_device(None);
+        self.show_song();
+    }
+
+    /// Puts the first sound back exactly, with no step left to undo.
+    fn give_back_sound(&mut self) {
+        self.forget_tried_coming();
+        self.take_back_try();
+        self.trying = None;
+        self.note_message = None;
+        self.show_instruments();
+    }
+
+    /// Keeps the sound that is being tried.
+    pub(super) fn keep_tried(&mut self) {
+        let Some(trying) = self.trying.take() else {
+            return;
+        };
+        // One that is still being read takes the place of the one before it.
+        self.keep_coming(trying.step);
+        self.show_instruments();
+    }
+
+    /// Ends a try that something else has overtaken.
+    pub(super) fn drop_stale_try(&mut self) {
+        let Some(trying) = self.trying else {
+            return;
+        };
+        let open = self.shell().instruments_open();
+        let stale = !open
+            || self.instruments.tab(&self.tree) != INSTRUMENTS_TAB
+            || trying.track != self.tracks.chosen
+            || trying
+                .step
+                .is_some_and(|step| !self.history.is_latest(step));
+        if stale {
+            self.keep_tried();
+        }
+    }
+
+    /// The step that a sound which has just been read takes the place of.
+    pub(super) fn try_step(&self) -> Option<StepId> {
+        self.trying.and_then(|trying| trying.step)
+    }
+
+    /// Takes in that the sound which was being read is now on its track.
+    pub(super) fn tried_has_come(&mut self) {
+        let step = self.history.latest_step();
+        if let Some(trying) = &mut self.trying {
+            trying.step = step;
+        }
+    }
+
+    /// Keeps or gives back the sound that is being tried, as this event says. Returns
+    /// whether the event is used up by that.
+    pub(super) fn follow_try(&mut self, event: &Event) -> bool {
+        if self.trying.is_none() {
+            return false;
+        }
+        match *event {
+            // A click elsewhere is carrying on. Play is for listening.
+            Event::PointerDown { point, .. } | Event::SecondaryDown { point, .. } => {
+                let panel = self.tree.rect(self.instruments.id());
+                if !panel.contains(point)
+                    && self.tree.popup().is_none()
+                    && self.tree.hit_test(point) != Some(self.ids.play)
+                {
+                    self.keep_tried();
+                }
             }
+            Event::KeyDown { key: Key::Tab, .. } => self.keep_tried(),
+            Event::KeyDown {
+                key: key @ (Key::Enter | Key::Escape),
+                modifiers,
+                repeat: false,
+            } if modifiers == Modifiers::default() => {
+                if self.pressed || self.tree.popup().is_some() || self.shell().is_finder_open() {
+                    return false;
+                }
+                if key == Key::Escape {
+                    self.give_back_sound();
+                } else {
+                    self.keep_tried();
+                }
+                return true;
+            }
+            _ => {}
         }
-        if !self.is_playing() {
-            self.try_sound(item);
-        }
+        false
     }
 
     /// Gives the drums of the chosen rack the sounds of a kit, as one undo step.
@@ -130,7 +321,8 @@ impl<O: Output> Studio<O> {
         }
         self.stop_phrase();
         if item.kind == Track::RECORDED {
-            return self.bring_recorded(item, true);
+            self.bring_recorded(item, true);
+            return;
         }
         let sound = first_sound(item.kind, Some(item.id));
         if self.new_track(item.kind, sound, text) && !self.is_playing() {
@@ -297,6 +489,12 @@ impl<O: Output> Studio<O> {
         let full = song.tracks().count() >= Song::MOST_TRACKS;
         let info = track.map(Track::info);
         self.instruments.show(&mut self.tree, lit, full, info);
+        let trying = self.trying.filter(|trying| {
+            trying.track == self.tracks.chosen
+                && trying.step.is_none_or(|step| self.history.is_latest(step))
+        });
+        let trying = trying.map(|trying| trying.sound);
+        self.instruments.show_trying(&mut self.tree, trying);
         self.show_rail();
     }
 }
