@@ -16,6 +16,19 @@ impl<O: Output> Studio<O> {
         self.windows.is_out(tab) || shell.is_some_and(|shell| shell.shown_panel() == tab)
     }
 
+    /// Gives these sections their windows again, as when the app last closed. The main window
+    /// keeps the keyboard.
+    pub fn restore_windows(&mut self, open: [bool; 3], text: &mut TextSystem) {
+        for (place, open) in Place::OWN.into_iter().zip(open) {
+            if open && !self.has_window(place) {
+                self.toggle_window(place, text);
+                self.windows.to_front = Some(Place::Main);
+                // What had it may be in the other window now.
+                self.to_panel = true;
+            }
+        }
+    }
+
     /// Where the section was in the main window when it got a window of its own, in the
     /// studio's points.
     pub fn came_from(&self, place: Place) -> [f32; 2] {
@@ -52,7 +65,9 @@ impl<O: Output> Studio<O> {
         self.tree
             .set_other_areas(areas.into_iter().flatten().collect());
         self.shell().set_elsewhere(areas);
-        let out: Vec<usize> = (0..areas.len()).filter(|tab| areas[*tab].is_some()).collect();
+        let out: Vec<usize> = (0..areas.len())
+            .filter(|tab| areas[*tab].is_some())
+            .collect();
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
         let tabs = tabs.expect("this widget is the tabs");
         tabs.set_marks(&out, Icon::OwnWindow);

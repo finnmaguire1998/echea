@@ -806,7 +806,10 @@ impl<O: Output> Studio<O> {
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
                     (ids.expand, ActionId::Expand),
-                    (ids.own_window, window_action(self.shell_ref().shown_panel())),
+                    (
+                        ids.own_window,
+                        window_action(self.shell_ref().shown_panel()),
+                    ),
                     (ids.show_keys, ActionId::ShowKeys),
                     (self.instruments.close(), ActionId::Instruments),
                 ];

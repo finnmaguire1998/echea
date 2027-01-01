@@ -458,7 +458,10 @@ impl Shell {
             // The tabs move closer together for it, if that is all it takes. No tool moves.
             let beside = x - margin - GAP - button.width - gap;
             let narrowest = tabs.w > beside
-                && ctx.layout_child(parts.tabs, Size::new(beside.max(0.0), h)).w > beside;
+                && ctx
+                    .layout_child(parts.tabs, Size::new(beside.max(0.0), h))
+                    .w
+                    > beside;
             if narrowest {
                 ctx.layout_child(parts.tabs, Size::new(spare, h));
             } else {
@@ -501,7 +504,13 @@ impl Shell {
 
     /// Fills the window that a panel has to itself: its tools in a row at the top, if it has
     /// any, and the panel below them.
-    fn lay_out_own_window(&mut self, parts: &Parts, ctx: &mut LayoutCtx, panel: &Panel, area: Rect) {
+    fn lay_out_own_window(
+        &mut self,
+        parts: &Parts,
+        ctx: &mut LayoutCtx,
+        panel: &Panel,
+        area: Rect,
+    ) {
         // Below the line under the window's title bar.
         let mut top = area.y + LINE;
         let mut tools = panel.tools.clone();

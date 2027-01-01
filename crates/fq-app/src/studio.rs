@@ -83,12 +83,12 @@ mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod mixing;
-mod popping;
 #[cfg(test)]
 mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod popping;
 mod reshaping;
 mod shortcuts;
 mod tracks;

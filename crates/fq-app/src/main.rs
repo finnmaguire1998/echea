@@ -70,9 +70,11 @@ mod tool;
 mod track_list;
 mod usual_names;
 mod velocity;
+mod window_file;
 mod windows;
 
 use std::{
+    path::PathBuf,
     process::ExitCode,
     sync::Arc,
     thread,
@@ -101,10 +103,11 @@ use fq_ui::{
 use fq_window::{TextInput, WindowClipboard};
 use winit::{
     application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalPosition},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{ModifiersState, PhysicalKey},
+    monitor::MonitorHandle,
     window::{Window, WindowId},
 };
 
@@ -114,6 +117,7 @@ use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
 use studio::{KeyChange, Studio, Wake};
+use window_file::Spot;
 use windows::{Pane, Place};
 
 /// How often to follow the sound while no frames are drawn, for example because
@@ -126,6 +130,9 @@ const LOSE_GRAPHICS_EVERY: Duration = Duration::from_secs(5);
 
 /// Any smaller, and the top bar or the grid would not fit.
 const SMALLEST_WINDOW: (f32, f32) = (640.0, 420.0);
+
+/// A window's place is remembered once it has stopped moving for this long.
+const SETTLED: Duration = Duration::from_secs(1);
 
 /// Wakes the app from outside its window's own events.
 enum Message {
@@ -153,6 +160,8 @@ enum Message {
 struct App {
     started: Instant,
     smoke_test: bool,
+    /// The same, which stays so.
+    smoked: bool,
     /// Print how punctual the sound was, once the app closes.
     sound_stats: bool,
     studio: Studio<OutputControl>,
@@ -183,6 +192,12 @@ struct App {
     files_in: Place,
     /// Files that were dropped and are not with the studio yet.
     dropped: Drops,
+    /// Where the windows are remembered, if anywhere.
+    folder: Option<PathBuf>,
+    /// Where each window was, and which were open.
+    saved: window_file::Saved,
+    /// When to remember that again, after something moved.
+    save_at: Option<Instant>,
     /// Where the window was when its top bar was last pressed.
     pressed_at: Option<PhysicalPosition<i32>>,
     /// The open project's name, and whether it is all saved, as last shown.
@@ -206,6 +221,13 @@ impl App {
                 bar_height: shell::BAR_HEIGHT,
             },
         )?;
+        if let Some(was) = self.saved.spot(Place::Main) {
+            let screens: Vec<Spot> = event_loop.available_monitors().map(screen_spot).collect();
+            let first = event_loop.primary_monitor().map(screen_spot);
+            if let Some(first) = first.or_else(|| screens.first().copied()) {
+                put(&window, window_file::choose(was, &screens, first));
+            }
+        }
         #[cfg(target_os = "macos")]
         self.watch_typing(&window);
         let window = Arc::new(window);
@@ -226,6 +248,8 @@ impl App {
         // Until the system says otherwise.
         pane.focused = true;
         self.panes.push(pane);
+        let open = Place::OWN.map(|place| self.saved.is_open(place));
+        self.studio.restore_windows(open, &mut self.text);
         Ok(())
     }
 
@@ -259,6 +283,8 @@ impl App {
                     self.studio.no_window(place, &why, &mut self.text);
                 }
             } else {
+                // To open it there again.
+                self.note_spots();
                 let had_keyboard = self.pane(place).is_some_and(|pane| pane.focused);
                 self.panes.retain(|pane| pane.place != place);
                 if self.pointer_in == place {
@@ -272,8 +298,50 @@ impl App {
                     main.focused |= had_keyboard;
                 }
             }
+            self.save_at = Some(Instant::now() + SETTLED);
             self.show_change();
         }
+    }
+
+    /// Notes where each window is. One that fills the screen or is in the Dock keeps the
+    /// place that it had before.
+    fn note_spots(&mut self) {
+        for pane in &self.panes {
+            let window = &pane.window;
+            if window.fullscreen().is_some() || window.is_minimized() == Some(true) {
+                continue;
+            }
+            // Not every system says.
+            let Ok(at) = window.outer_position() else {
+                continue;
+            };
+            let scale = window.scale_factor();
+            let at = at.to_logical::<f64>(scale);
+            let size = window.inner_size().to_logical::<f64>(scale);
+            if size.width >= 1.0 && size.height >= 1.0 {
+                let spot = Spot {
+                    x: at.x,
+                    y: at.y,
+                    w: size.width,
+                    h: size.height,
+                };
+                self.saved.set_spot(pane.place, spot);
+            }
+        }
+    }
+
+    /// Remembers where the windows are, and which sections have their own.
+    fn save_windows(&mut self) {
+        self.save_at = None;
+        // A run that only measures the start leaves no trace.
+        if self.panes.is_empty() {
+            return;
+        }
+        self.note_spots();
+        for place in Place::OWN {
+            self.saved.set_open(place, self.studio.has_window(place));
+        }
+        window_file::save(self.folder.as_deref(), &self.saved);
     }
 
     fn open_own(&mut self, event_loop: &ActiveEventLoop, place: Place) -> Result<(), String> {
@@ -292,7 +360,13 @@ impl App {
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| e.to_string())?;
-        if let Ok(inner) = main.window.inner_position() {
+        if let Some(was) = self.saved.spot(place) {
+            let screens: Vec<Spot> = window.available_monitors().map(screen_spot).collect();
+            let mains = main.window.current_monitor().map(screen_spot);
+            if let Some(mains) = mains.or_else(|| screens.first().copied()) {
+                put(&window, window_file::choose(was, &screens, mains));
+            }
+        } else if let Ok(inner) = main.window.inner_position() {
             let scale = zoom::scale(main.window.scale_factor(), main.zoom);
             let [x, y] = self.studio.came_from(place).map(f64::from);
             let mut at = [
@@ -470,9 +544,8 @@ impl App {
     /// Tells the window that the caret is in where it is, or the one with the keyboard that
     /// nothing takes text.
     fn place_caret(&mut self, caret: Option<Rect>) {
-        let has_caret = |pane: &&Pane| {
-            caret.is_some_and(|area| Place::nearest(area.x) == pane.place)
-        };
+        let has_caret =
+            |pane: &&Pane| caret.is_some_and(|area| Place::nearest(area.x) == pane.place);
         let pane = self.panes.iter().find(has_caret);
         let pane = pane.or_else(|| self.panes.iter().find(|pane| pane.focused));
         let Some(pane) = pane.or(self.panes.first()) else {
@@ -813,6 +886,7 @@ impl ApplicationHandler<Message> for App {
                 gpu.resize(size.width, size.height);
                 pane.window.request_redraw();
                 self.changed = true;
+                self.save_at = Some(Instant::now() + SETTLED);
             }
             WindowEvent::Focused(active) => {
                 pane.focused = *active;
@@ -829,7 +903,10 @@ impl ApplicationHandler<Message> for App {
                 self.show_change();
             }
             // It may be on another screen now.
-            WindowEvent::Moved(_) => pane.screen_frame = None,
+            WindowEvent::Moved(_) => {
+                pane.screen_frame = None;
+                self.save_at = Some(Instant::now() + SETTLED);
+            }
             WindowEvent::Occluded(false) => pane.window.request_redraw(),
             WindowEvent::RedrawRequested => self.draw(event_loop, place),
             WindowEvent::HoveredFile(path) => {
@@ -898,6 +975,9 @@ impl ApplicationHandler<Message> for App {
     /// This is also how the app hears about Quit in the Dock and logging out. The program
     /// then ends without dropping anything, so whatever must happen has to happen here.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if !self.smoked {
+            self.save_windows();
+        }
         self.studio.close(&mut self.text);
         if std::mem::take(&mut self.sound_stats) {
             println!("{:?}", self.studio.sound_stats());
@@ -906,6 +986,9 @@ impl ApplicationHandler<Message> for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         let now = Instant::now();
+        if self.save_at.is_some_and(|at| at <= now) {
+            self.save_windows();
+        }
         let mut due = false;
         for pane in &mut self.panes {
             if pane.next_draw.take_if(|next| *next <= now).is_some() {
@@ -941,14 +1024,40 @@ impl ApplicationHandler<Message> for App {
         self.show_menus();
         self.go_behind();
         let next_draw = windows::soonest(self.panes.iter().map(|pane| pane.next_draw));
-        event_loop.set_control_flow(match self.studio.wake() {
-            _ if let Some(next) = next_draw => ControlFlow::WaitUntil(next),
-            Wake::Never => ControlFlow::Wait,
-            Wake::After(time) => ControlFlow::wait_duration(time),
+        let next = windows::soonest([next_draw, self.save_at]);
+        let studio = match self.studio.wake() {
+            _ if next_draw.is_some() => None,
+            Wake::Never => None,
+            Wake::After(time) => Some(time),
             // Each frame asks for the next, but covered windows draw no frames.
-            Wake::NextFrame => ControlFlow::wait_duration(HIDDEN_UPDATE),
+            Wake::NextFrame => Some(HIDDEN_UPDATE),
+        };
+        let studio = studio.and_then(|time| Instant::now().checked_add(time));
+        event_loop.set_control_flow(match windows::soonest([next, studio]) {
+            Some(next) => ControlFlow::WaitUntil(next),
+            None => ControlFlow::Wait,
         });
     }
+}
+
+/// A screen's place.
+fn screen_spot(screen: MonitorHandle) -> Spot {
+    let scale = screen.scale_factor();
+    let at = screen.position().to_logical::<f64>(scale);
+    let size = screen.size().to_logical::<f64>(scale);
+    Spot {
+        x: at.x,
+        y: at.y,
+        w: size.width,
+        h: size.height,
+    }
+}
+
+/// Puts a window in a place.
+fn put(window: &Window, spot: Spot) {
+    // The system says the new size in an event, if not at once.
+    let _ = window.request_inner_size(LogicalSize::new(spot.w, spot.h));
+    window.set_outer_position(LogicalPosition::new(spot.x, spot.y));
 }
 
 /// The title of a section's own window, for a song of this name.
@@ -1016,6 +1125,10 @@ fn run() -> Result<(), String> {
         #[cfg(target_os = "macos")]
         menu_bar: None,
         pressed_at: None,
+        saved: window_file::load(options.folder.as_deref()),
+        folder: options.folder.clone(),
+        save_at: None,
+        smoked: options.smoke_test,
         title: None,
         messages: event_loop.create_proxy(),
         error: None,

@@ -611,7 +611,10 @@ impl Tree {
         // Nothing is further from its own window than from another.
         let from = |left: f32| (area.x - left).abs();
         let others = self.others.iter().map(|other| other.x);
-        others.fold(0.0, |best, left| if from(left) < from(best) { left } else { best })
+        others.fold(
+            0.0,
+            |best, left| if from(left) < from(best) { left } else { best },
+        )
     }
 
     /// The left edge of the area of the window that shows this widget.
@@ -1115,9 +1118,8 @@ impl Tree {
             Some(Place::After(id)) => (index(id) + 1, index(id) + 1),
             None => (0, 0),
         };
-        let accepts = |id: &&WidgetId| {
-            self.node(**id).focusable && self.window_of_widget(**id) == self.front
-        };
+        let accepts =
+            |id: &&WidgetId| self.node(**id).focusable && self.window_of_widget(**id) == self.front;
         let next = if back {
             let (earlier, later) = order.split_at(before);
             earlier.iter().rev().chain(later.iter().rev()).find(accepts)
