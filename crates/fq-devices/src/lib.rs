@@ -1,6 +1,7 @@
 //! Built-in instruments and effects. They also build for WebAssembly.
 
 pub mod click;
+pub mod compressor;
 pub mod controls;
 pub mod drum;
 pub mod drum_kit;
@@ -38,6 +39,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         tone::ID => Box::new(tone::Tone::new()),
         equaliser::ID => Box::new(equaliser::Equaliser::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
+        compressor::ID => Box::new(compressor::Compressor::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
 }
@@ -59,6 +61,7 @@ mod tests {
             tone::ID,
             equaliser::ID,
             reverb::ID,
+            compressor::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);

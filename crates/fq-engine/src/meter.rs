@@ -1,6 +1,6 @@
 //! How loud a sound is, for the screen to show.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// The highest level on each side, where 1 is full level. It can be higher.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,33 +37,49 @@ fn highest(samples: &[f32]) -> f32 {
     f32::from_bits(bits.fold(0, u32::max))
 }
 
+/// Holds the highest number until someone takes it. One thread notes, another takes.
+#[derive(Default)]
+struct Highest {
+    /// The bits of an `f32`, which is never below 0.
+    bits: AtomicU32,
+}
+
+impl Highest {
+    /// Real-time safe.
+    fn note(&self, number: f32) {
+        // The bits of a number that is negative or not a number would beat every other.
+        if number > 0.0 {
+            // Relaxed: this value stands alone.
+            self.bits.fetch_max(number.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// The highest since the last call, and starts again from 0.
+    fn take(&self) -> f32 {
+        // Relaxed: this value stands alone.
+        f32::from_bits(self.bits.swap(0, Ordering::Relaxed))
+    }
+}
+
 /// Holds the highest level until someone takes it. One thread notes, another takes.
 #[derive(Default)]
 pub(crate) struct Meter {
-    /// The bits of an `f32`, which is never below 0.
-    left: AtomicU32,
-    right: AtomicU32,
+    left: Highest,
+    right: Highest,
 }
 
 impl Meter {
     /// Real-time safe.
     pub(crate) fn note(&self, peak: Peak) {
-        for (side, level) in [(&self.left, peak.left), (&self.right, peak.right)] {
-            // The bits of a number that is negative or not a number would beat every level.
-            if level > 0.0 {
-                // Relaxed: this value stands alone.
-                side.fetch_max(level.to_bits(), Ordering::Relaxed);
-            }
-        }
+        self.left.note(peak.left);
+        self.right.note(peak.right);
     }
 
     /// The highest since the last call, and starts again from 0.
     pub(crate) fn take(&self) -> Peak {
-        // Relaxed: each value stands alone.
-        let take = |side: &AtomicU32| f32::from_bits(side.swap(0, Ordering::Relaxed));
         Peak {
-            left: take(&self.left),
-            right: take(&self.right),
+            left: self.left.take(),
+            right: self.right.take(),
         }
     }
 }
@@ -94,6 +110,110 @@ impl Tap {
 
     pub(crate) fn take(&self) -> Peak {
         self.meter.take()
+    }
+}
+
+/// What an effect heard and did since the last time it was asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Reading {
+    /// The highest level that set it off, where 1 is full level.
+    pub level: f32,
+    /// The furthest that it turned the sound down, in dB, from 0 up.
+    pub down_db: f32,
+    /// Every sample multiplied by itself, added up over both sides: of the sound that
+    /// came in, and of the sound after Blend but before Level.
+    pub energy_in: f64,
+    pub energy_out: f64,
+}
+
+impl Reading {
+    /// What two effects heard and did, as one.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            level: self.level.max(other.level),
+            down_db: self.down_db.max(other.down_db),
+            energy_in: self.energy_in + other.energy_in,
+            energy_out: self.energy_out + other.energy_out,
+        }
+    }
+}
+
+/// Adds up numbers until someone takes the sum. One thread adds, another takes.
+#[derive(Default)]
+struct Total {
+    /// The bits of an `f64`. Only the thread that adds changes it, so nothing is lost.
+    sum: AtomicU64,
+    /// The sum when it was last taken. Only the thread that takes uses it.
+    taken: AtomicU64,
+}
+
+impl Total {
+    /// Real-time safe.
+    fn add(&self, number: f64) {
+        // One that is not a number, or has no end, would stay in the sum for ever.
+        if number > 0.0 && number.is_finite() {
+            // Relaxed: only this thread changes it, and it stands alone.
+            let sum = f64::from_bits(self.sum.load(Ordering::Relaxed)) + number;
+            self.sum.store(sum.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// What was added since the last call.
+    fn take(&self) -> f64 {
+        // Relaxed: the sum stands alone, and only this thread uses the other.
+        let sum = self.sum.load(Ordering::Relaxed);
+        let taken = self.taken.swap(sum, Ordering::Relaxed);
+        f64::from_bits(sum) - f64::from_bits(taken)
+    }
+}
+
+/// Where an effect reports what it does to the sound. It only costs anything while someone
+/// watches. The device and its [`EffectControls`](crate::effect::EffectControls) share one:
+/// the audio thread notes, and one other thread watches and takes.
+#[derive(Default)]
+pub struct Readings {
+    watched: AtomicBool,
+    level: Highest,
+    down_db: Highest,
+    energy_in: Total,
+    energy_out: Total,
+}
+
+impl Readings {
+    /// Whether anyone wants to know. Real-time safe.
+    pub fn is_watched(&self) -> bool {
+        // Relaxed: this value stands alone.
+        self.watched.load(Ordering::Relaxed)
+    }
+
+    /// Adds what the effect did, if anyone watches. Call it once for each call to
+    /// [`process`](crate::device::Device::process). Real-time safe.
+    pub fn note(&self, reading: Reading) {
+        if self.is_watched() {
+            self.level.note(reading.level);
+            self.down_db.note(reading.down_db);
+            self.energy_in.add(reading.energy_in);
+            self.energy_out.add(reading.energy_out);
+        }
+    }
+
+    /// Starts or stops watching. What was noted before is forgotten.
+    pub fn watch(&self, on: bool) {
+        // Relaxed: this value stands alone.
+        if self.watched.swap(on, Ordering::Relaxed) != on {
+            self.take();
+        }
+    }
+
+    /// Everything since the last call, and starts again from 0.
+    pub fn take(&self) -> Reading {
+        Reading {
+            level: self.level.take(),
+            down_db: self.down_db.take(),
+            energy_in: self.energy_in.take(),
+            energy_out: self.energy_out.take(),
+        }
     }
 }
 
@@ -205,6 +325,105 @@ mod tests {
             let mut whole = levels.into_iter().filter(|level| *level >= 1.0);
             let mut last = 0.0;
             assert!(whole.all(|level| std::mem::replace(&mut last, level) < level));
+        }
+    }
+
+    fn reading(level: f32, down_db: f32, energy_in: f64, energy_out: f64) -> Reading {
+        Reading {
+            level,
+            down_db,
+            energy_in,
+            energy_out,
+        }
+    }
+
+    #[test]
+    fn readings_keep_the_highest_and_add_up_the_energies() {
+        let readings = Readings::default();
+        readings.watch(true);
+        let calls = heap_calls(|| {
+            assert!(readings.is_watched());
+            readings.note(reading(0.5, 3.0, 1.0, 0.25));
+            readings.note(reading(0.25, 6.0, 2.0, 0.5));
+        });
+        assert_eq!(calls, 0);
+        assert_eq!(readings.take(), reading(0.5, 6.0, 3.0, 0.75));
+        assert_eq!(readings.take(), Reading::default());
+        // What was taken before does not come back.
+        for _ in 0..1_000 {
+            readings.note(reading(0.1, 0.5, 0.25, 0.125));
+        }
+        assert_eq!(readings.take(), reading(0.1, 0.5, 250.0, 125.0));
+        // None of these is a level or an energy.
+        for odd in [f32::NAN, -f32::NAN, -1.0, -0.0] {
+            readings.note(reading(odd, odd, odd.into(), odd.into()));
+        }
+        readings.note(reading(0.0, 0.0, f64::INFINITY, f64::INFINITY));
+        assert_eq!(readings.take(), Reading::default());
+        readings.note(reading(1.0, 1.0, 1.0, 1.0));
+        assert_eq!(readings.take(), reading(1.0, 1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn readings_note_only_while_they_are_watched() {
+        let readings = Readings::default();
+        let some = reading(0.5, 3.0, 1.0, 0.25);
+        readings.note(some);
+        assert!(!readings.is_watched());
+        assert_eq!(readings.take(), Reading::default());
+        readings.watch(true);
+        assert_eq!(readings.take(), Reading::default());
+        // Watching again does not forget, but stopping does.
+        readings.note(some);
+        readings.watch(true);
+        assert_eq!(readings.take(), some);
+        readings.note(some);
+        readings.watch(false);
+        readings.note(some);
+        assert_eq!(readings.take(), Reading::default());
+    }
+
+    #[test]
+    fn two_readings_together_have_the_highest_and_the_sum() {
+        let both = reading(0.5, 1.0, 2.0, 1.0).and(reading(0.25, 3.0, 4.0, 0.5));
+        assert_eq!(both, reading(0.5, 3.0, 6.0, 1.5));
+    }
+
+    #[test]
+    fn no_reading_is_lost_or_made_up_between_two_threads() {
+        // Fewer under Miri, which is very slow.
+        let count = if cfg!(miri) { 200 } else { 1_000_000 };
+        let readings = Readings::default();
+        readings.watch(true);
+        let mut taken = Vec::new();
+        thread::scope(|scope| {
+            let noting = scope.spawn(|| {
+                for number in 1..=count {
+                    // Whole numbers up to here are exact, and so are their sums.
+                    let level = number as f32;
+                    readings.note(reading(level, level * 2.0, 1.0, 2.0));
+                }
+            });
+            while !noting.is_finished() {
+                taken.push(readings.take());
+            }
+        });
+        taken.push(readings.take());
+        let sum = |energy: fn(&Reading) -> f64| taken.iter().map(energy).sum::<f64>();
+        assert_eq!(sum(|reading| reading.energy_in), f64::from(count));
+        assert_eq!(sum(|reading| reading.energy_out), f64::from(count) * 2.0);
+        assert!(
+            taken
+                .iter()
+                .all(|r| r.energy_in >= 0.0 && r.energy_out >= 0.0)
+        );
+        for highest in [|r: &Reading| r.level, |r: &Reading| r.down_db / 2.0] {
+            // Every number is taken at most once, and in order.
+            let numbers = taken.iter().map(highest).filter(|number| *number > 0.0);
+            let numbers: Vec<_> = numbers.collect();
+            assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(numbers.iter().all(|number| number.fract() == 0.0));
+            assert_eq!(numbers.last(), Some(&(count as f32)));
         }
     }
 

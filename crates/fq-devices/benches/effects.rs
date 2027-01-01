@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser and Reverb take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb and Compressor take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{equaliser, filter, reverb, tone, utility};
+use fq_devices::{compressor, equaliser, filter, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -60,6 +60,17 @@ fn main() {
         (reverb::BASS_IN_MIDDLE, [0.0, 1.0]),
         (reverb::AMOUNT, [10.0, 100.0]),
     ];
+    let compressor_values = [
+        (compressor::STARTS_AT, [-60.0, 0.0]),
+        (compressor::STRENGTH, [20.0, 1.0]),
+        (compressor::ATTACK, [0.1, 100.0]),
+        (compressor::RELEASE, [10.0, 1_000.0]),
+        (compressor::AUTO_RELEASE, [0.0, 1.0]),
+        (compressor::KEEP_BASS_OUT, [500.0, 20.0]),
+        (compressor::BLEND, [0.0, 100.0]),
+        (compressor::LEVEL, [-24.0, 24.0]),
+        (compressor::LISTEN, [0.0, 1.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -98,6 +109,19 @@ fn main() {
             reverb_values,
             moving,
         );
+        for watched in [false, true] {
+            let mut device = compressor::Compressor::with_values(&[(compressor::STARTS_AT, -30.0)]);
+            if let Some(readings) = device.readings() {
+                readings.watch(watched);
+            }
+            let watched = if watched { "watched" } else { "not watched" };
+            measure(
+                &format!("Compressor, {name}, {watched}"),
+                &mut device,
+                compressor_values,
+                moving,
+            );
+        }
     }
 }
 
