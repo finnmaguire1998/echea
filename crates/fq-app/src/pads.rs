@@ -330,11 +330,11 @@ impl Widget for DrumPad {
                 }
                 Handled::Yes
             }
+            // Where Option is Control, it counts as Command too.
             Event::KeyDown {
                 key,
                 modifiers,
                 repeat,
-                // Where Option is Control, it counts as both.
             } if !modifiers.command || modifiers.word => {
                 let way = match key {
                     Key::Left => Some(Way::Left),
