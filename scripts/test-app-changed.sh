@@ -49,7 +49,7 @@ done
 # The line already there that names a system is not one this change touches.
 mac false "a screen change" crates/fq-app/src/studio.rs 'fn c() {}'
 mac true "a new line for one system" crates/fq-app/src/studio.rs '#[cfg(not(target_os = "macos"))]'
-mac false "a document that names target_os" docs/notes.md 'target_os'
+mac true "a line naming target_os in any file" scripts/other.sh 'target_os'
 mac false "a website change" website/src/a.astro changed
 printf 'fn a() {}\n' >"$tmp/crates/fq-app/src/studio.rs"
 mac true "a removed line for one system" crates/fq-app/src/studio.rs 'fn d() {}'

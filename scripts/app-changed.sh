@@ -9,8 +9,8 @@
 set -euo pipefail
 if [ "${1:-}" = --mac ]; then
   files=$(git diff --name-only --no-renames "$2" "$3")
-  # Added and removed lines only, in Rust files.
-  lines=$(git diff --no-renames --unified=0 "$2" "$3" -- '*.rs')
+  # Added and removed lines only, in any file.
+  lines=$(git diff --no-renames --unified=0 "$2" "$3")
   mac=false
   while IFS= read -r file; do
     case $file in
