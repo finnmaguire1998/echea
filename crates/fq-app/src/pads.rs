@@ -109,6 +109,8 @@ pub struct DrumPad {
     menu: MenuButton,
     /// Where a press began, and whether it has become a drag.
     pressed: Option<([f32; 2], bool)>,
+    /// See [`take_holds`](Self::take_holds).
+    holds: Vec<bool>,
     asked: Option<Asked>,
     shaped: Option<(Option<TextLayout>, f32)>,
     letter: Option<TextLayout>,
@@ -159,6 +161,7 @@ impl DrumPad {
             lit: false,
             menu,
             pressed: None,
+            holds: Vec::new(),
             asked: None,
             shaped: None,
             letter: None,
@@ -206,6 +209,11 @@ impl DrumPad {
     /// Returns whether that changed.
     pub fn light(&mut self, lit: bool) -> bool {
         std::mem::replace(&mut self.lit, lit) != lit
+    }
+
+    /// When the pointer went down on the pad and came up, since the last call.
+    pub fn take_holds(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.holds)
     }
 
     pub fn take_asked(&mut self) -> Option<Asked> {
@@ -259,6 +267,9 @@ impl Widget for DrumPad {
             Event::PointerDown { point, .. } => {
                 ctx.request_focus();
                 self.pressed = Some((point, false));
+                if filled {
+                    self.holds.push(true);
+                }
                 Handled::Yes
             }
             Event::PointerMove { point } => {
@@ -273,6 +284,9 @@ impl Widget for DrumPad {
                 Handled::Yes
             }
             Event::PointerUp { point } => {
+                if self.pressed.is_some() && filled {
+                    self.holds.push(false);
+                }
                 match self.pressed.take() {
                     Some((_, true)) => self.ask(Asked::Drop(Some(point)), ctx),
                     Some(_) if ctx.contains(point) => {
@@ -287,6 +301,9 @@ impl Widget for DrumPad {
                 Handled::Yes
             }
             Event::PointerCancel => {
+                if self.pressed.is_some() && filled {
+                    self.holds.push(false);
+                }
                 if let Some((_, true)) = self.pressed.take() {
                     self.ask(Asked::Drop(None), ctx);
                 }

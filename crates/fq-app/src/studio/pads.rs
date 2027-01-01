@@ -61,7 +61,8 @@ impl<O: Output> Studio<O> {
     }
 
     fn hear_pad_at(&mut self, velocity: u8) {
-        if let Some((_, info)) = self.chosen_pad() {
+        // While rubbing out, a pad that is pressed makes no sound.
+        if let Some((_, info)) = self.chosen_pad().filter(|_| !self.live.rub.is_on()) {
             self.sound.preview(info.note, velocity, self.history.song());
         }
     }
@@ -358,10 +359,11 @@ impl<O: Output> Studio<O> {
                 }
                 self.free_space(event, text);
             }
-            PadAsked::Play => {
+            PadAsked::Play if !self.live.rub.is_on() => {
                 let velocity = self.keys().velocity();
                 self.sound.preview(note, velocity, self.history.song());
             }
+            PadAsked::Play => {}
             PadAsked::Step(right, up) => {
                 let column = (place % ACROSS).saturating_add_signed(right);
                 let line = (place / ACROSS).saturating_add_signed(up);
