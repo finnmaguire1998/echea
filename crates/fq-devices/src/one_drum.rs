@@ -1,0 +1,194 @@
+//! One drum on its own, for a pad of a drum rack.
+//!
+//! There is one instrument for each kind of drum, so that no control ever changes its
+//! meaning. Each sounds exactly as that drum does in the drum kit. There is no Level,
+//! because the pad's volume does that.
+//!
+//! Every sound is original, and released under CC0 1.0.
+
+use std::sync::Arc;
+
+use fq_engine::device::{
+    Device, DeviceDescriptor, DeviceEvent, DeviceKind, ParameterDescriptor, ParameterId,
+    ParameterKind, ProcessConfig, ProcessContext, Tail, TimedEvent,
+};
+
+use crate::drum::{Drum, DrumKind, Hit};
+use crate::drum_kit::{CONTROLS, Control, PLACES, Place, details, shape};
+
+/// Every kind of drum, with its ID. Permanent, because saved songs will use them.
+pub const IDS: [(DrumKind, &str); 6] = [
+    (DrumKind::Kick, "freequency.kick"),
+    (DrumKind::Snare, "freequency.snare"),
+    (DrumKind::Clap, "freequency.clap"),
+    (DrumKind::ClosedHat, "freequency.closed-hat"),
+    (DrumKind::OpenHat, "freequency.open-hat"),
+    (DrumKind::Tom, "freequency.tom"),
+];
+
+/// How many controls it has. Their ids count from 1: Pitch, Length, Attack, Tone, Dirt and
+/// the drum's own. They are those of the drum kit, without Level.
+const COUNT: usize = CONTROLS.len() - 1;
+
+/// One drum. Any note plays it.
+pub struct OneDrum {
+    kind: DrumKind,
+    descriptor: Arc<DeviceDescriptor>,
+    values: [f32; COUNT],
+    /// Made by `prepare`.
+    drum: Option<Box<Drum>>,
+}
+
+impl OneDrum {
+    /// Every control starts at its default.
+    pub fn new(kind: DrumKind) -> Self {
+        let mut values = [0.0; COUNT];
+        for (value, control) in values.iter_mut().zip(&CONTROLS[1..]) {
+            *value = control.default;
+        }
+        Self {
+            kind,
+            descriptor: Arc::new(descriptor(kind)),
+            values,
+            drum: None,
+        }
+    }
+
+    /// The drum with this ID, or `None` if there is none.
+    pub fn with_id(id: &str) -> Option<Self> {
+        let kind = IDS.iter().find(|(_, other)| *other == id);
+        kind.map(|(kind, _)| Self::new(*kind))
+    }
+
+    /// Only the next hit uses it.
+    fn set(&mut self, ParameterId(id): ParameterId, value: f32) {
+        let id = id as usize;
+        let place = id.checked_sub(1).and_then(|i| self.values.get_mut(i));
+        if let (Some(place), Some(control)) = (place, CONTROLS.get(id))
+            && value.is_finite()
+        {
+            *place = value.max(control.range.0).min(control.range.1);
+        }
+    }
+
+    fn handle(&mut self, event: DeviceEvent) {
+        let Some(drum) = &mut self.drum else {
+            if let DeviceEvent::SetParameter { id, value } = event {
+                self.set(id, value);
+            }
+            return;
+        };
+        match event {
+            DeviceEvent::NoteOn { velocity, .. } => {
+                let [semitones, length, details @ ..] = self.values;
+                drum.hit(Hit {
+                    velocity,
+                    level_db: 0.0,
+                    semitones,
+                    length: length / 100.0,
+                    shape: shape(details),
+                });
+            }
+            DeviceEvent::SetParameter { id, value } => self.set(id, value),
+            // A drum plays to its end.
+            DeviceEvent::NoteOff { .. }
+            | DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::MoveNote { .. } => {}
+            DeviceEvent::Cut => drum.cut(),
+        }
+    }
+
+    fn add_to(&mut self, output: &mut [f32]) {
+        if let Some(drum) = &mut self.drum {
+            drum.add_to(output);
+        }
+    }
+}
+
+fn descriptor(kind: DrumKind) -> DeviceDescriptor {
+    let id = IDS.iter().find(|(other, _)| *other == kind);
+    let place = PLACES.iter().find(|place| place.kind == kind);
+    let name = place.map_or("Drum", |place: &Place| place.name);
+    let controls = CONTROLS.iter().enumerate().skip(1);
+    let parameters = controls
+        .zip(details(kind, name))
+        .map(|((id, control), (name, help))| {
+            let Control {
+                unit,
+                range: (min, max),
+                default,
+                curve,
+            } = *control;
+            ParameterDescriptor {
+                id: ParameterId(id as u32),
+                name: name.into(),
+                group: "".into(),
+                main: true,
+                help: Some(help.into()),
+                kind: ParameterKind::Number {
+                    unit: unit.into(),
+                    min,
+                    max,
+                    default,
+                    curve,
+                    // A ringing drum does not change, so there is nothing to smooth.
+                    smoothing_ms: 0.0,
+                },
+            }
+        });
+    DeviceDescriptor {
+        id: id.map_or("", |(_, id)| id).into(),
+        name: name.into(),
+        kind: DeviceKind::Instrument,
+        parameters: parameters.collect(),
+    }
+}
+
+impl Device for OneDrum {
+    fn descriptor(&self) -> Arc<DeviceDescriptor> {
+        Arc::clone(&self.descriptor)
+    }
+
+    fn prepare(&mut self, config: &ProcessConfig) {
+        self.drum = Some(Box::new(Drum::new(self.kind, config.sample_rate as f32)));
+    }
+
+    /// Extreme settings can pass full level. Nothing is lost, because the pad's volume can
+    /// bring it down again.
+    fn process(&mut self, context: ProcessContext<'_>) {
+        let (left, right) = (context.output.left, context.output.right);
+        left.fill(0.0);
+        right.fill(0.0);
+        let frames = left.len().min(right.len());
+        let mut done = 0;
+        for TimedEvent { frame, event } in context.events {
+            let frame = (*frame).clamp(done, frames);
+            self.add_to(&mut left[done..frame]);
+            done = frame;
+            self.handle(*event);
+        }
+        self.add_to(&mut left[done..frames]);
+        for (left, right) in left.iter().zip(right) {
+            *right = *left;
+        }
+    }
+
+    fn reset(&mut self) {
+        if let Some(drum) = &mut self.drum {
+            drum.reset();
+        }
+    }
+
+    fn latency_samples(&self) -> u32 {
+        0
+    }
+
+    fn tail(&self) -> Tail {
+        let [_, length, .., own] = self.values;
+        Tail::Samples(self.drum.as_ref().map_or(0, |drum| {
+            drum.lasts(length / 100.0, own / 100.0)
+                .max(drum.remaining())
+        }))
+    }
+}

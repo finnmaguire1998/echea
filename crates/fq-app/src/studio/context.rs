@@ -1,0 +1,534 @@
+//! The menu of what was right-clicked: a clip, a track, an empty place, a note, a drum hit, an
+//! effect or a sound. Opening it never changes the song. Each item does what its button or
+//! shortcut does.
+
+use fq_devices::drum_kit;
+use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
+use fq_time::bar_start;
+use fq_ui::menu::{MenuButton, MenuItem};
+
+use super::*;
+use crate::{
+    effect_row::{self, Request as AskedOfRow},
+    instruments::{Item as Sound, Request as AskedOfPanel},
+    piano_roll::Pointed,
+    track_list::{self, Choice, INSTRUMENTS, TrackPointed},
+};
+
+/// What the menu is about, by id, because the song can change while it is open.
+pub(super) enum Subject {
+    /// The clip under the pointer, and every clip that the menu is about.
+    Clips {
+        under: ClipId,
+        ids: Vec<ClipId>,
+        at: i64,
+    },
+    /// An empty part of a track.
+    Space {
+        track: TrackId,
+        at: i64,
+    },
+    /// Below the last track.
+    Below,
+    Track(TrackId),
+    /// The card of an effect.
+    Effect(DeviceId),
+    /// A sound in the Instruments panel.
+    Sound(Sound),
+    /// Notes, or with `steps` the hits of the step grid.
+    Notes {
+        clip: ClipId,
+        ids: Vec<NoteId>,
+        under: NoteId,
+        tick: i64,
+        steps: bool,
+    },
+}
+
+/// What an item does.
+#[derive(Clone, Copy)]
+enum Does {
+    OpenNotes,
+    Clips(NoteAction),
+    Split,
+    Loop,
+    AddClip,
+    PasteHere,
+    AddTrack(&'static str),
+    AddSound,
+    Rename,
+    Mute,
+    Change(Choice),
+    Notes(NoteAction),
+    CutInTwo,
+    Effect(effect_row::Choice),
+    HearSound,
+    UseSound,
+    AddAsTrack,
+}
+
+#[derive(Default)]
+pub(super) struct Context {
+    /// What the timeline was right-clicked on, until the menu opens.
+    pub clicked: Option<Subject>,
+    /// What the open menu is about, and what its items do.
+    open: Option<(Subject, Vec<Does>)>,
+    /// The menu gets the keyboard once it has been laid out.
+    to_menu: bool,
+}
+
+/// The items of a menu as it is put together.
+#[derive(Default)]
+struct Items {
+    items: Vec<Item>,
+    line: bool,
+}
+
+struct Item {
+    name: &'static str,
+    does: Does,
+    /// Its shortcut is shown, if it has one.
+    action: Option<ActionId>,
+    can: bool,
+    line_above: bool,
+}
+
+impl Items {
+    /// A separator above whatever comes next.
+    fn line(&mut self) {
+        self.line = true;
+    }
+
+    fn add(&mut self, name: &'static str, does: Does, action: Option<ActionId>, can: bool) {
+        self.items.push(Item {
+            name,
+            does,
+            action,
+            can,
+            line_above: std::mem::take(&mut self.line),
+        });
+    }
+
+    fn note(&mut self, name: &'static str, action: NoteAction, can: bool) {
+        self.add(name, Does::Notes(action), Some(ActionId::Note(action)), can);
+    }
+
+    fn clip(&mut self, name: &'static str, action: NoteAction) {
+        self.add(
+            name,
+            Does::Clips(action),
+            Some(ActionId::Note(action)),
+            true,
+        );
+    }
+
+    /// What the menu shows, and what each item does.
+    fn finish(self, shortcuts: &Shortcuts) -> (Vec<MenuItem>, Vec<Does>) {
+        let items = self.items.into_iter().map(|item| {
+            let mut shown = MenuItem::new(item.name);
+            if let Some(keys) = item.action.and_then(|action| shortcuts.keys(action)) {
+                shown = shown.shortcut(keys.shown());
+            }
+            if !item.can {
+                shown = shown.disabled();
+            }
+            if item.line_above {
+                shown = shown.line_above();
+            }
+            (shown, item.does)
+        });
+        items.unzip()
+    }
+}
+
+impl Context {
+    /// Whether the menu of a sound is open.
+    pub fn is_about_a_sound(&self) -> bool {
+        matches!(self.open, Some((Subject::Sound(_), _)))
+    }
+}
+
+impl<O: Output> Studio<O> {
+    /// Opens the menu of what was right-clicked, at the pointer, and returns whether it did.
+    /// `used` is whether a widget used the click.
+    pub(super) fn open_context(
+        &mut self,
+        point: [f32; 2],
+        used: bool,
+        text: &mut TextSystem,
+    ) -> bool {
+        // A drag carries on as if nothing had been clicked.
+        if self.tree.is_dragging() {
+            return false;
+        }
+        let subject = self
+            .context
+            .clicked
+            .take()
+            .or_else(|| self.clicked_note())
+            .or_else(|| {
+                self.instruments
+                    .take_pointed(&mut self.tree)
+                    .map(Subject::Sound)
+            })
+            .or_else(|| self.clicked_effect(point, used))
+            .or_else(|| self.clicked_track(point, used));
+        let Some(subject) = subject else {
+            return false;
+        };
+        self.choose_for_context(&subject, text);
+        let (items, does) = self.context_items(&subject);
+        if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
+            shell.context_at = point;
+        }
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.context);
+        menu.expect("this widget is the menu").open_at(items);
+        self.context.open = Some((subject, does));
+        self.context.to_menu = true;
+        true
+    }
+
+    fn clicked_note(&mut self) -> Option<Subject> {
+        let Pointed {
+            ids,
+            under,
+            tick,
+            steps,
+        } = self.roll().take_pointed()?;
+        Some(Subject::Notes {
+            clip: self.tracks.clip?,
+            ids,
+            under,
+            tick,
+            steps,
+        })
+    }
+
+    /// The effect whose card is under the pointer, unless what is there has a menu of its
+    /// own.
+    fn clicked_effect(&self, point: [f32; 2], used: bool) -> Option<Subject> {
+        let hit = self.tree.hit_test(point).filter(|_| !used)?;
+        let count = self.effect_ids().len();
+        let place = (0..count).find(|place| {
+            let card = self.sound_panel.card(*place);
+            holds(&self.tree, card, hit)
+        })?;
+        self.effect_at(place).map(Subject::Effect)
+    }
+
+    fn clicked_track(&mut self, point: [f32; 2], used: bool) -> Option<Subject> {
+        let hit = self.tree.hit_test(point).filter(|_| !used)?;
+        match self.tracks.list.pointed(&self.tree, hit, point)? {
+            TrackPointed::Track(place) => self.track_at(place).map(Subject::Track),
+            TrackPointed::Below => Some(Subject::Below),
+        }
+    }
+
+    /// What was clicked becomes chosen, unless it already is one of several that are.
+    fn choose_for_context(&mut self, subject: &Subject, text: &mut TextSystem) {
+        if let Subject::Clips { under, .. } = subject {
+            let chosen = self.tracks.list.timeline().selection();
+            if !chosen.contains(under) {
+                self.select_clips(Some(*under), vec![*under], text);
+            }
+        }
+    }
+
+    fn context_items(&mut self, subject: &Subject) -> (Vec<MenuItem>, Vec<Does>) {
+        let mut menu = Items::default();
+        match *subject {
+            Subject::Clips { under, at, .. } => {
+                let split = self.split_place(under, at).is_some();
+                menu.add("Open notes", Does::OpenNotes, None, true);
+                menu.line();
+                menu.clip("Cut", NoteAction::Cut);
+                menu.clip("Copy", NoteAction::Copy);
+                menu.clip("Duplicate", NoteAction::Duplicate);
+                menu.line();
+                let action = Some(ActionId::SplitClips);
+                menu.add("Split here", Does::Split, action, split);
+                let action = Some(ActionId::LoopClip);
+                menu.add("Loop this clip", Does::Loop, action, true);
+                menu.line();
+                menu.clip("Delete", NoteAction::Delete);
+            }
+            Subject::Space { .. } => {
+                menu.add("Add a clip here", Does::AddClip, None, true);
+                let paste = self.can_arrange(NoteAction::Paste).0;
+                let action = Some(ActionId::Note(NoteAction::Paste));
+                menu.add("Paste here", Does::PasteHere, action, paste);
+            }
+            Subject::Below => {
+                let room = self.song().tracks().count() < Song::MOST_TRACKS;
+                for (_, kind) in INSTRUMENTS {
+                    let name = if kind == drum_kit::ID {
+                        "Add a drum track"
+                    } else if kind == Track::SYNTH {
+                        "Add a synth track"
+                    } else {
+                        "Add a track"
+                    };
+                    let action = Some(ActionId::AddTrack(kind));
+                    menu.add(name, Does::AddTrack(kind), action, room);
+                }
+                let action = Some(ActionId::AddSound);
+                menu.add("Sound file…", Does::AddSound, action, room);
+            }
+            Subject::Track(id) => {
+                let count = self.song().tracks().count();
+                let place = self.place_of_track(id).unwrap_or(0);
+                let muted = self.song().track(id).is_some_and(|t| t.info().muted);
+                let can_copy = self.song().room_to_copy(id).is_ok();
+                let track = |choice| Some(ActionId::Track(choice));
+                let can = |choice| track_list::can_choose(choice, place, count, can_copy);
+                let item = |menu: &mut Items, choice: Choice, name: &'static str| {
+                    menu.add(name, Does::Change(choice), track(choice), can(choice));
+                };
+                let rename = track(Choice::Rename);
+                menu.add("Rename", Does::Rename, rename, true);
+                item(&mut menu, Choice::Duplicate, "Duplicate track");
+                menu.line();
+                let mute = if muted { "Unmute" } else { "Mute" };
+                menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
+                menu.line();
+                item(&mut menu, Choice::Up, "Move up");
+                item(&mut menu, Choice::Down, "Move down");
+                menu.line();
+                item(&mut menu, Choice::Delete, "Delete");
+            }
+            Subject::Effect(id) => {
+                let ids = self.effect_ids();
+                let place = ids.iter().position(|other| *other == id).unwrap_or(0);
+                let on = self.song().effect(id).is_some_and(Effect::is_on);
+                let room = self.room_for_another(id);
+                for choice in effect_row::Choice::ALL {
+                    if matches!(
+                        choice,
+                        effect_row::Choice::Earlier | effect_row::Choice::Remove
+                    ) {
+                        menu.line();
+                    }
+                    let (name, can) = choice.item(place, ids.len(), on, room);
+                    let action = Some(ActionId::Effect(choice));
+                    menu.add(name, Does::Effect(choice), action, can);
+                }
+            }
+            Subject::Sound(item) => {
+                let heard = self.sound.phrase() == Some((item.id, true));
+                let hear = if heard { "Pause" } else { "Hear it" };
+                // A recorded instrument is only read once a track has it.
+                let track = self.song().track(self.tracks.chosen);
+                let readable = item.kind != Track::RECORDED
+                    || track.and_then(super::panel::lit_sound) == Some(item.id);
+                menu.add(hear, Does::HearSound, None, readable);
+                menu.line();
+                menu.add("Use on this track", Does::UseSound, None, true);
+                let room = self.song().tracks().count() < Song::MOST_TRACKS;
+                menu.add("Add as a new track", Does::AddAsTrack, None, room);
+            }
+            Subject::Notes { under, steps, .. } => {
+                let roll = self.roll();
+                let can = |action| roll.can(action);
+                menu.note("Cut", NoteAction::Cut, can(NoteAction::Cut));
+                menu.note("Copy", NoteAction::Copy, can(NoteAction::Copy));
+                let duplicate = can(NoteAction::Duplicate);
+                menu.note("Duplicate", NoteAction::Duplicate, duplicate);
+                menu.line();
+                if !steps {
+                    let cut = roll.can_cut(under);
+                    menu.add("Cut in two here", Does::CutInTwo, None, cut);
+                    menu.note("Join", NoteAction::Join, can(NoteAction::Join));
+                    let up = can(NoteAction::OctaveUp);
+                    menu.note("Octave up", NoteAction::OctaveUp, up);
+                    let down = can(NoteAction::OctaveDown);
+                    menu.note("Octave down", NoteAction::OctaveDown, down);
+                    menu.line();
+                    let quantise = can(NoteAction::Quantise);
+                    menu.note("Quantise", NoteAction::Quantise, quantise);
+                    menu.note("Reshape", NoteAction::Reshape, can(NoteAction::Reshape));
+                    menu.line();
+                }
+                menu.note("Delete", NoteAction::Delete, can(NoteAction::Delete));
+            }
+        }
+        menu.finish(&self.shortcuts)
+    }
+
+    fn place_of_track(&self, id: TrackId) -> Option<usize> {
+        self.song().tracks().position(|(other, _)| other == id)
+    }
+
+    /// Where "Split here" would cut this clip, if it can.
+    fn split_place(&mut self, id: ClipId, at: i64) -> Option<i64> {
+        let line = self.tracks.list.timeline().grid().nearest(at);
+        let times = self.song().clip(id)?.times();
+        let inside = times.start + ClipTimes::SHORTEST..=times.end() - ClipTimes::SHORTEST;
+        inside.contains(&line).then_some(line)
+    }
+
+    /// Does what was chosen from the menu, or nothing if it closed without a choice. The
+    /// keyboard then goes back to the timeline or the notes.
+    pub(super) fn use_context(&mut self, action: &Action, text: &mut TextSystem) {
+        let Some((subject, does)) = self.context.open.take() else {
+            return;
+        };
+        let chosen = match action {
+            Action::Chosen(item) => does.get(*item).copied(),
+            // Something else may have taken the keyboard, which keeps it.
+            _ if self.tree.focused().is_some_and(|id| id != self.ids.context) => return,
+            _ => None,
+        };
+        if matches!(subject, Subject::Notes { .. }) {
+            self.focus(self.ids.roll, text);
+        } else if !matches!(chosen, Some(Does::Rename)) {
+            // Rename gives the keyboard to the name instead.
+            self.tracks.focus_timeline = true;
+        }
+        if let Some(does) = chosen {
+            self.do_for_context(subject, does, text);
+        }
+    }
+
+    /// Nothing happens if what the menu was about has gone.
+    fn do_for_context(&mut self, subject: Subject, does: Does, text: &mut TextSystem) {
+        match subject {
+            Subject::Clips { under, mut ids, at } => {
+                let chosen = self.tracks.list.timeline().selection();
+                if chosen.contains(&under) {
+                    ids = chosen;
+                }
+                ids.retain(|id| self.song().clip(*id).is_some());
+                let Some(&first) = ids.first() else { return };
+                let primary = if ids.contains(&under) { under } else { first };
+                let shown = self.tracks.clip.filter(|id| ids.contains(id));
+                self.select_clips(shown.or(Some(primary)), ids.clone(), text);
+                match does {
+                    Does::OpenNotes if primary == under => self.open_clip(under, ids, text),
+                    Does::Clips(action) => self.clip_action(action, text),
+                    Does::Split => {
+                        if let Some(line) = self.split_place(under, at) {
+                            self.cancel_drag(text);
+                            self.split_clips_at(&[under], line);
+                        }
+                    }
+                    Does::Loop if primary == under => self.loop_around(under),
+                    _ => {}
+                }
+            }
+            Subject::Space { track, at } => {
+                let Some(place) = self.place_of_track(track) else {
+                    return;
+                };
+                match does {
+                    Does::AddClip => self.add_clip_at(place, at),
+                    Does::PasteHere => {
+                        let line = self.tracks.list.timeline().grid().nearest(at);
+                        self.paste_clips_at(line, place);
+                    }
+                    _ => {}
+                }
+            }
+            Subject::Below => match does {
+                Does::AddTrack(kind) => {
+                    self.change_tracks(track_list::Request::Add(kind), None, text)
+                }
+                Does::AddSound => self.change_tracks(track_list::Request::AddSound, None, text),
+                _ => {}
+            },
+            Subject::Track(id) => {
+                let Some(place) = self.place_of_track(id) else {
+                    return;
+                };
+                match does {
+                    Does::Rename => self.rename_in_place(place, text),
+                    Does::Mute => {
+                        self.change_tracks(track_list::Request::Mute(place), None, text);
+                    }
+                    Does::Change(choice) => {
+                        self.change_order(id, place, choice, text);
+                    }
+                    _ => {}
+                }
+            }
+            Subject::Effect(id) => {
+                let place = self.effect_ids().iter().position(|other| *other == id);
+                if let (Some(place), Does::Effect(choice)) = (place, does) {
+                    self.change_effects(AskedOfRow::Do(place, choice), None, text);
+                }
+            }
+            Subject::Sound(item) => match does {
+                Does::HearSound => self.use_instruments(AskedOfPanel::Again(item), text),
+                Does::UseSound => self.use_instruments(AskedOfPanel::Use(item), text),
+                Does::AddAsTrack => self.use_instruments(AskedOfPanel::Add(item), text),
+                _ => {}
+            },
+            Subject::Notes {
+                clip,
+                ids,
+                under,
+                tick,
+                ..
+            } => {
+                if self.tracks.clip != Some(clip) || !self.roll().choose_these(&ids) {
+                    return;
+                }
+                match does {
+                    Does::Notes(action) => {
+                        self.run(ActionId::Note(action), false, text);
+                    }
+                    Does::CutInTwo => {
+                        self.roll().cut_at(under, tick);
+                        self.edit_notes();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn open_clip(&mut self, id: ClipId, chosen: Vec<ClipId>, text: &mut TextSystem) {
+        let Some(track) = self.song().track_of(id) else {
+            return;
+        };
+        self.tracks.focus_timeline = false;
+        self.choose_clip(track, Some(id), text);
+        self.tracks.list.timeline().set_others(chosen);
+        self.tracks.reveal = false;
+        self.open_notes(true);
+    }
+
+    /// Puts a new empty clip, a bar long, at the grid line nearest this tick.
+    fn add_clip_at(&mut self, place: usize, at: i64) {
+        let times = self
+            .tracks
+            .list
+            .timeline()
+            .new_clip_at(place, at, bar_start(1));
+        let Some((track, times)) = times else { return };
+        self.place_clip(None, track, times);
+    }
+
+    /// Gives the keyboard to the menu that has just opened, once it has been laid out.
+    pub(super) fn focus_context(&mut self, text: &mut TextSystem) {
+        if std::mem::take(&mut self.context.to_menu) {
+            self.focus(self.ids.context, text);
+        }
+    }
+
+    fn focus(&mut self, id: WidgetId, text: &mut TextSystem) {
+        let mut services = Services {
+            text,
+            clipboard: &mut *self.clipboard,
+        };
+        self.tree.focus(id, &mut services);
+    }
+}
+
+/// Whether `id` is this widget, or is inside it.
+fn holds(tree: &Tree, widget: WidgetId, id: WidgetId) -> bool {
+    widget == id
+        || tree
+            .children(widget)
+            .iter()
+            .any(|child| holds(tree, *child, id))
+}

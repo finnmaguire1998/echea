@@ -1,0 +1,208 @@
+//! Recorded instruments from packs: the window that gets them, and putting one on a track.
+
+use std::path::Path;
+
+use fq_model::{ControlId, Instrument, Sound as Controls, Track, TrackId};
+
+use super::*;
+use crate::{
+    drop,
+    instruments::Item,
+    pack_window::Asked,
+    track_list::{self, short_name},
+};
+
+/// The number that the recorded instrument gives its release.
+const RELEASE: ControlId = ControlId(3);
+
+/// An instrument whose files are being copied into the song.
+pub struct Coming {
+    token: u64,
+    item: Item,
+    /// The track that gets it. `None` makes a new one.
+    on: Option<TrackId>,
+}
+
+impl<O: Output> Studio<O> {
+    /// Where packs are kept.
+    pub fn set_sounds_folder(&mut self, folder: &Path) {
+        self.packs.open(folder);
+        self.show_new_instruments();
+    }
+
+    /// Calls `wake` when there is news about packs.
+    pub fn set_packs_waker(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.packs.set_waker(wake);
+    }
+
+    pub(super) fn open_packs(&mut self, text: &mut TextSystem) {
+        self.packs.ask_for_list();
+        self.shell().set_packs_open(true);
+        self.show_pack_window();
+        self.tracks.to_focus = Some(self.pack_window.first());
+        let Rect { w, h, .. } = self.tree.rect(self.tree.root());
+        self.layout(Size::new(w, h), text);
+    }
+
+    pub(super) fn close_packs(&mut self) {
+        self.shell().set_packs_open(false);
+    }
+
+    pub(super) fn follow_pack_window(&mut self, asked: Asked) {
+        match asked {
+            Asked::Pack(id, act) => self.packs.press(&id, act),
+            Asked::Open => self.files.ask_for_pack(),
+            Asked::Close => self.close_packs(),
+        }
+        self.show_pack_window();
+    }
+
+    /// Returns whether the window changed.
+    fn show_pack_window(&mut self) -> bool {
+        let (rows, note) = (self.packs.rows(), self.packs.note());
+        self.pack_window.show(&mut self.tree, rows, note)
+    }
+
+    fn show_new_instruments(&mut self) {
+        let items = self.packs.items();
+        self.instruments.set_recorded(&mut self.tree, items);
+        self.show_instruments();
+    }
+
+    /// Takes in what has happened to packs and to instruments that are being copied.
+    pub(super) fn follow_packs(&mut self, text_changed: &mut bool) {
+        if let Some(path) = self.files.take_pack() {
+            self.packs.add(path);
+        }
+        if self.packs.poll() {
+            self.show_new_instruments();
+            *text_changed = true;
+        }
+        if self.shell().is_packs_open() {
+            *text_changed |= self.show_pack_window();
+        } else if !self.packs.message.is_empty() {
+            // Such as for a file that was dropped on the window.
+            self.note_message = Some(std::mem::take(&mut self.packs.message));
+            *text_changed = true;
+        }
+        // Not under a drag, which would lose its place.
+        while !self.pressed
+            && let Some((token, result)) = self.loader.take_brought()
+        {
+            let Some(coming) = self.coming.take_if(|coming| coming.token == token) else {
+                continue;
+            };
+            match result {
+                Ok(files) => self.put_on_track(&coming, files),
+                Err(why) => self.note_message = Some(why),
+            }
+            *text_changed = true;
+        }
+        // So that people can browse by ear, once it can be heard.
+        if !self.loader.is_busy()
+            && let Some(id) = self.try_once_read.take()
+            && !self.is_playing()
+            && self
+                .song()
+                .track(self.tracks.chosen)
+                .and_then(panel::lit_sound)
+                == Some(id)
+        {
+            let (pitch, velocity) = TRY_SOUND;
+            self.sound.preview(pitch, velocity, self.history.song());
+        }
+    }
+
+    /// Copies a recorded instrument into the song, and then gives it to the chosen track, or
+    /// to a new one.
+    pub(super) fn bring_recorded(&mut self, item: Item, new: bool) {
+        if !new && !self.may_become(item.kind) {
+            self.note_message = Some(self.kept_instrument(item.kind));
+            return;
+        }
+        let Some(media) = self.files.media() else {
+            self.note_message = Some(drop::NOWHERE.into());
+            return;
+        };
+        let Some(playable) = self.packs.find(item.id) else {
+            return;
+        };
+        let files = playable.files();
+        self.packs_token += 1;
+        self.coming = Some(Coming {
+            token: self.packs_token,
+            item,
+            on: (!new).then_some(self.tracks.chosen),
+        });
+        self.loader.bring(self.packs_token, files, &media);
+        // A large one takes a moment to copy.
+        self.note_message = Some(format!("Reading “{}”…", item.name));
+    }
+
+    fn put_on_track(&mut self, coming: &Coming, files: Vec<String>) {
+        let Some(playable) = self.packs.find(coming.item.id) else {
+            return;
+        };
+        let recorded = std::sync::Arc::new(playable.recorded(files));
+        let mut controls = Controls::default();
+        let release = playable.release_ms;
+        if (release - 350.0).abs() > 0.5 {
+            let set = controls.set_control(RELEASE, Some(release));
+            debug_assert!(set.is_ok(), "one control always fits");
+        }
+        match coming.on {
+            None => {
+                if self.song().tracks().count() >= Song::MOST_TRACKS {
+                    self.note_message = Some(track_list::FULL.into());
+                    return;
+                }
+                let (add, id, clip) = self.track_for(self.history.song(), None, |_, track| {
+                    track
+                        .with_kind(Track::RECORDED)
+                        .with_sound(controls)
+                        .with_recorded(Some(recorded))
+                });
+                self.history.end_step();
+                if let Err(error) = self.history.apply(add) {
+                    self.note_message = Some(format!("It could not be added: {error}."));
+                    return;
+                }
+                self.history.end_step();
+                self.set_chosen(id);
+                self.tracks.clip = Some(clip);
+            }
+            Some(id) => {
+                let Some(track) = self.song().track(id) else {
+                    return;
+                };
+                let name = short_name(track.info());
+                // A rack lets go of its pads first.
+                let mut commands: Vec<_> = track
+                    .pads()
+                    .map(|(pad, _)| Command::RemovePad(pad))
+                    .collect();
+                let instrument = Instrument {
+                    kind: Track::RECORDED.into(),
+                    sound: controls,
+                    zone: None,
+                    recorded: Some(recorded),
+                };
+                let device = self.song().new_device_id();
+                commands.push(Command::SetInstrument(id, device, Box::new(instrument)));
+                self.end_held_now();
+                self.stop_recording();
+                self.follow_playing();
+                self.new_run();
+                self.history.end_step();
+                if let Err(error) = self.history.apply_to(None, &commands) {
+                    self.note_message = Some(format!("{name} could not take it: {error}."));
+                    return;
+                }
+                self.history.end_step();
+            }
+        }
+        self.note_message = None;
+        self.try_once_read = Some(coming.item.id);
+        self.show_song();
+    }
+}

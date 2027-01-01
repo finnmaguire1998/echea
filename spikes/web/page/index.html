@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en-GB">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Freequency in a browser</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+    label { margin-left: 1rem; }
+    #keys { display: flex; gap: 4px; margin: 1.5rem 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+    #keys button { flex: 1; height: 9rem; padding: 0 0 0.5rem; display: flex; flex-direction: column; justify-content: end; align-items: center; font: inherit; border: 1px solid #888; border-radius: 4px; background: #fff; color: #111; }
+    #keys button.sharp { background: #333; color: #fff; }
+    #keys button.down { background: #2a6fdb; color: #fff; }
+    #keys button:disabled { opacity: 0.4; }
+    small { opacity: 0.7; }
+  </style>
+  <h1>Freequency in a browser</h1>
+  <button id="start">Start</button>
+  <label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" value="0.3" /></label>
+  <div id="keys"></div>
+  <p>Click the keys, or use the letters on your keyboard.</p>
+  <p id="comparison" role="status">Comparing with the native engine…</p>
+  <p id="problem" role="alert"></p>
+  <script type="module" src="page.js"></script>
+</html>

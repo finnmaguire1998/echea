@@ -1,0 +1,141 @@
+//! Choosing, adding and changing the effects on the chosen track.
+
+use fq_model::{DeviceId, Effect};
+
+use super::*;
+use crate::effect_row::{Choice, Request as Asked, names, place_of};
+
+impl<O: Output> Studio<O> {
+    /// The effects whose cards show, those of the chosen pad or of the whole track.
+    fn row(&self) -> Vec<(DeviceId, &Effect)> {
+        self.sound_panel.row(self.song())
+    }
+
+    /// The effect at this place in the row.
+    pub(super) fn effect_at(&self, place: usize) -> Option<DeviceId> {
+        self.row().get(place).map(|(id, _)| *id)
+    }
+
+    /// The effects in the row, in its order.
+    pub(super) fn effect_ids(&self) -> Vec<DeviceId> {
+        self.row().iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Whether the song has room for an effect like this one.
+    pub(super) fn room_for_another(&self, id: DeviceId) -> bool {
+        let effect = self.song().effect(id);
+        let kind = effect.map(Effect::kind).unwrap_or_default();
+        self.room_for(kind)
+    }
+
+    /// Whether the song has room for an effect of this type.
+    pub(super) fn room_for(&self, kind: &str) -> bool {
+        !Effect::kind_is_echo_or_reverb(kind)
+            || self.song().echoes_and_reverbs() < Song::MOST_ECHOES_AND_REVERBS
+    }
+
+    pub(super) fn effect_name(&self, id: DeviceId) -> String {
+        let row = self.row();
+        let place = place_of(&row, id).unwrap_or(usize::MAX);
+        names(&row).into_iter().nth(place).unwrap_or_default()
+    }
+
+    /// Where the effect is whose controls show, if it is not the instrument.
+    pub(super) fn chosen_effect(&self) -> Option<usize> {
+        place_of(&self.row(), self.sound_panel.chosen()?)
+    }
+
+    /// Does what the row of devices asks for. Without an `event`, the box that finds actions
+    /// asks, and the keyboard stays where it was.
+    pub(super) fn change_effects(
+        &mut self,
+        asked: Asked,
+        event: Option<&Event>,
+        text: &mut TextSystem,
+    ) {
+        // A widget belongs to a place, so a drag in one would go on with another effect.
+        self.cancel_drag(text);
+        let mut next = None;
+        match asked {
+            Asked::ShowInstrument => self.show_device(None),
+            Asked::Show(place) => self.show_device(self.effect_at(place)),
+            Asked::Add(kind) => {
+                let id = self.song().new_device_id();
+                let effect = Box::new(Effect::new(kind));
+                let last = self.effect_ids().len();
+                let add = Command::AddEffect(self.sound_panel.row_chain(), id, last, effect);
+                if self.change_row(add, Some(id)) && last + 1 == Track::MOST_EFFECTS {
+                    // "Add effect" cannot keep the keyboard now.
+                    next = Some(self.sound_panel.name(Some(last)));
+                }
+            }
+            Asked::Move(from, to) => {
+                if let Some(id) = self.effect_at(from) {
+                    self.change_row(Command::MoveEffect(id, to), Some(id));
+                }
+            }
+            Asked::Do(place, choice) => {
+                let Some(id) = self.effect_at(place) else {
+                    return;
+                };
+                let chosen = self.sound_panel.chosen();
+                match choice {
+                    Choice::Switch => {
+                        let effect = self.song().effect(id);
+                        let on = effect.is_some_and(Effect::is_on);
+                        self.change_row(Command::SwitchEffect(id, !on), chosen);
+                    }
+                    Choice::Duplicate => {
+                        let Some(effect) = self.song().effect(id) else {
+                            return;
+                        };
+                        let copy = Box::new(effect.clone());
+                        let new = self.song().new_device_id();
+                        let chain = self.sound_panel.row_chain();
+                        let add = Command::AddEffect(chain, new, place + 1, copy);
+                        if self.change_row(add, Some(new)) {
+                            next = Some(self.sound_panel.menu(place + 1));
+                        }
+                    }
+                    Choice::Earlier | Choice::Later => {
+                        let to = if choice == Choice::Earlier {
+                            place.saturating_sub(1)
+                        } else {
+                            place + 1
+                        };
+                        if self.change_row(Command::MoveEffect(id, to), chosen) {
+                            next = Some(self.sound_panel.menu(to));
+                        }
+                    }
+                    Choice::Remove => {
+                        let before = place.checked_sub(1);
+                        let device = before.and_then(|place| self.effect_at(place));
+                        self.change_row(Command::RemoveEffect(id), device);
+                        next = Some(self.sound_panel.name(before));
+                    }
+                }
+            }
+        }
+        let Some(event) = event else { return };
+        if matches!(event, Event::KeyDown { .. }) {
+            self.tracks.to_focus = next;
+        }
+        self.free_space(event, text);
+    }
+
+    /// Makes one change to the row, as one undo step, and then shows the controls of this
+    /// effect, or of the instrument. Returns whether anything changed.
+    fn change_row(&mut self, command: Command, shown: Option<DeviceId>) -> bool {
+        self.history.end_step();
+        self.sound_panel.choose(shown);
+        let changed = self.change_sound(vec![command]);
+        self.history.end_step();
+        changed
+    }
+
+    /// Shows the controls of this effect, or of the instrument.
+    pub(super) fn show_device(&mut self, effect: Option<DeviceId>) {
+        self.sound_panel.go_to(effect);
+        self.show_sound();
+    }
+}

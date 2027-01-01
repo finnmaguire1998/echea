@@ -1,0 +1,25 @@
+[package]
+name = "ui-stress"
+description = "Measures timeline scrolling, zooming and idle use"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fq-gfx = { workspace = true }
+fq-ui = { workspace = true }
+winit = { workspace = true }
+
+# Apple's own interfaces, to learn when each frame appears.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFDate"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "MTLDevice", "MTLDrawable"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation", "objc2-metal"] }
+
+[lints]
+workspace = true

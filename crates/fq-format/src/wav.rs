@@ -1,0 +1,129 @@
+//! Sound files that any program can play.
+
+use std::io::{self, Error, ErrorKind, Write};
+
+const CHANNELS: u16 = 2;
+/// Each sample takes three bytes.
+const SAMPLE_BITS: u16 = 24;
+/// The bytes of one sample for the left and one for the right.
+const FRAME: u16 = CHANNELS * SAMPLE_BITS / 8;
+const HEADER: usize = 44;
+/// The largest number that 24 bits can hold.
+const FULL_LEVEL: f32 = 8_388_607.0;
+
+/// Writes a 24-bit stereo WAV. Samples beyond full level are limited to it, and one that is
+/// not a number becomes silence. Fails if the sides differ in length, or if the sound is too
+/// long for a WAV.
+///
+/// It writes a few bytes at a time, so give it something that collects them.
+pub fn write_stereo(
+    out: &mut impl Write,
+    sample_rate: u32,
+    left: &[f32],
+    right: &[f32],
+) -> io::Result<()> {
+    if left.len() != right.len() {
+        return Err(refused("the left and right differ in length"));
+    }
+    out.write_all(&header(sample_rate, left.len())?)?;
+    for (left, right) in left.iter().zip(right) {
+        for sample in [left, right] {
+            // The cast turns what is not a number into 0.
+            let stored = (sample.clamp(-1.0, 1.0) * FULL_LEVEL).round() as i32;
+            out.write_all(&stored.to_le_bytes()[..3])?;
+        }
+    }
+    Ok(())
+}
+
+fn header(sample_rate: u32, frames: usize) -> io::Result<[u8; HEADER]> {
+    let too_long = || refused("the sound is too long for a WAV");
+    let data = frames.checked_mul(FRAME.into()).ok_or_else(too_long)?;
+    let data = u32::try_from(data).map_err(|_| too_long())?;
+    // Everything after these first two fields.
+    let rest = data.checked_add(HEADER as u32 - 8).ok_or_else(too_long)?;
+    let bytes_a_second = sample_rate.checked_mul(FRAME.into());
+    let bytes_a_second = bytes_a_second.ok_or_else(|| refused("the sample rate is too high"))?;
+
+    let mut header = [0; HEADER];
+    let mut at = 0;
+    let mut put = |bytes: &[u8]| {
+        header[at..at + bytes.len()].copy_from_slice(bytes);
+        at += bytes.len();
+    };
+    put(b"RIFF");
+    put(&rest.to_le_bytes());
+    put(b"WAVEfmt ");
+    // How long the description of the format is.
+    put(&16_u32.to_le_bytes());
+    // Plain samples.
+    put(&1_u16.to_le_bytes());
+    put(&CHANNELS.to_le_bytes());
+    put(&sample_rate.to_le_bytes());
+    put(&bytes_a_second.to_le_bytes());
+    put(&FRAME.to_le_bytes());
+    put(&SAMPLE_BITS.to_le_bytes());
+    put(b"data");
+    put(&data.to_le_bytes());
+    Ok(header)
+}
+
+fn refused(why: &str) -> Error {
+    Error::new(ErrorKind::InvalidInput, why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_file_has_exactly_these_bytes() {
+        let mut file = Vec::new();
+        write_stereo(&mut file, 48_000, &[0.5, -0.5], &[0.0, 1.0]).unwrap();
+        #[rustfmt::skip]
+        let expected = [
+            b'R', b'I', b'F', b'F', 48, 0, 0, 0, b'W', b'A', b'V', b'E',
+            // 16 bytes about the format: plain samples, 2 channels, 48,000 frames
+            // and 288,000 bytes a second, 6 bytes in a frame, 24 bits in a sample.
+            b'f', b'm', b't', b' ', 16, 0, 0, 0, 1, 0, 2, 0,
+            0x80, 0xBB, 0, 0, 0x00, 0x65, 0x04, 0, 6, 0, 24, 0,
+            b'd', b'a', b't', b'a', 12, 0, 0, 0,
+            // 4,194,304, 0, -4,194,304 and 8,388,607.
+            0, 0, 0x40, 0, 0, 0, 0, 0, 0xC0, 0xFF, 0xFF, 0x7F,
+        ];
+        assert_eq!(file, expected);
+    }
+
+    #[test]
+    fn samples_are_limited_and_rounded() {
+        let mut file = Vec::new();
+        let left = [0.0, 1.0, -1.0, 2.0, f32::NAN];
+        write_stereo(&mut file, 48_000, &left, &[0.0; 5]).unwrap();
+        assert_eq!(file.len(), 44 + 5 * 6);
+        let stored: Vec<_> = file[44..]
+            .chunks(6)
+            .map(|f| i32::from_le_bytes([0, f[0], f[1], f[2]]) >> 8)
+            .collect();
+        assert_eq!(stored, [0, 8_388_607, -8_388_607, 8_388_607, 0]);
+    }
+
+    #[test]
+    fn what_a_wav_cannot_hold_is_refused() {
+        let mut file = Vec::new();
+        assert!(write_stereo(&mut file, 48_000, &[0.0; 2], &[0.0; 3]).is_err());
+        assert!(file.is_empty());
+        // The lengths in the header have 32 bits.
+        let most = (u32::MAX as usize - 36) / 6;
+        assert!(header(48_000, most).is_ok());
+        assert!(header(48_000, most + 1).is_err());
+        assert!(header(48_000, usize::MAX).is_err());
+        assert!(header(u32::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn no_sound_is_still_a_file() {
+        let mut file = Vec::new();
+        write_stereo(&mut file, 48_000, &[], &[]).unwrap();
+        assert_eq!(file.len(), HEADER);
+    }
+}

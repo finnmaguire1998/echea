@@ -1,0 +1,40 @@
+[package]
+name = "fq-devices"
+description = "Built-in instruments and effects for Echea"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fq-dsp = { workspace = true }
+fq-engine = { workspace = true }
+
+[[bench]]
+name = "synth"
+harness = false
+
+[[bench]]
+name = "drum_kit"
+harness = false
+
+[[bench]]
+name = "echo"
+harness = false
+
+[[bench]]
+name = "effects"
+harness = false
+
+[[bench]]
+name = "sampler"
+harness = false
+
+[[bench]]
+name = "recorded"
+harness = false
+
+[lints]
+workspace = true

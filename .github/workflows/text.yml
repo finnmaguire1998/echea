@@ -112,4 +112,4 @@ jobs:
         if: success() || failure()
         run: |
           scripts/check-text.test.sh
-          .claude/hooks/test.sh
+          .claude/hooks/test-post.sh

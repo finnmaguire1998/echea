@@ -72,7 +72,7 @@ play?.addEventListener('click',async()=>{
   // Back to the tracks, in case the last play left the picture scrolled along.
   if(app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
   const at=await start(play,tracks.map(b=>b.dataset.track),{many:true,ended(){label.textContent='Play this song';head.style.opacity=0;gains.length=0}});
-  if(at===null)return;
+  if(at===null||still.matches)return;
   const mine=token,wide=head.parentNode;
   const move=()=>{
     if(mine!==token)return;

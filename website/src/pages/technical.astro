@@ -42,7 +42,6 @@ const device = `pub trait Device: Send {
   description="How Echea is implemented: its threads, audio engine, renderer, file format and code."
 >
 <div class="in banner"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p><p class="small">Coming soon. There is no download yet.</p></div>
-<nav class="jump" aria-label="On this page"><div class="in"><a href="#shape">Threads</a><a href="#engine">Engine</a><a href="#time">Time</a><a href="#drawing">Drawing</a><a href="#files">Files</a><a href="#code">Code</a></div></nav>
 
 <section id="shape"><div class="in"><div class="head"><h2>One song, two worlds.</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>
 <ol class="flow">
@@ -68,7 +67,7 @@ const device = `pub trait Device: Send {
 <li><p><b>{name}</b> {steps} steps each</p><div class="beat" aria-hidden="true" style={`--c:var(--t${row})`}>{Array.from({ length: parts }, () => <i></i>)}</div></li>
 ))}</ul></div></section>
 
-<section id="drawing"><div class="in"><div class="head"><h2>Drawn from scratch.</h2><p class="lead">There is no web page inside, and no ready-made set of controls.</p></div>
+<section id="drawing"><div class="in"><div class="head"><h2>Drawn from scratch.</h2><p class="lead">There is no web page inside, and no ready-made widget library.</p></div>
 <ol class="flow three">
 <li><b>Widgets</b><span>A tree that is kept from one frame to the next. Large views draw only what is visible.</span></li>
 <li><b>Display list</b><span>Rounded boxes, lines, triangles, arcs, shadows and letters.</span></li>

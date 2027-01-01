@@ -1,0 +1,2665 @@
+//! The whole studio, apart from its window: the song, what is on screen, the
+//! sound and the open project.
+
+use std::{
+    borrow::Cow,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use crate::auto_grid::Auto;
+use fq_devices::{drum_kit, sampler};
+use fq_format::{Settings, SettingsFile};
+use fq_gfx::{Rect, Scene, TextSystem};
+use fq_model::Key as SongKey;
+use fq_model::{
+    Clip, ClipId, ClipTimes, Command, EditError, History, Song, StepId, Timing, Track, TrackId,
+};
+use fq_platform::audio::StreamStats;
+use fq_platform::outputs::OutputList;
+use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, Tempo, bar_start, grid::GridSize};
+use fq_ui::{
+    button::Button,
+    icon::Icon,
+    look::{ICON_BUTTON_WIDTH, Theme},
+    menu::{MenuButton, MenuItem},
+    number::NumberField,
+    tabs::Tabs,
+    text_field::TextField,
+    tree::{
+        Action, Clipboard, Event, Key, Modifiers, Motion, Outcome, PointerShape, Services, Size,
+        Tree, WidgetId,
+    },
+};
+
+use crate::{
+    actions::{ActionId, Shortcuts},
+    click_file::{self, Clicks},
+    crowded::{self, Crowding},
+    export::{Ended, Export},
+    files::{Files, NAME_TAKEN, Reply, Request, edits_between},
+    instruments::Instruments,
+    keys::Keys,
+    label::Label,
+    loader::{Loader, Wait},
+    midi::Keyboards,
+    mixer::Mixer,
+    move_lane::Lane,
+    outputs::Outputs,
+    pack_window::PackWindow,
+    packs::Library,
+    panel_file, part_length,
+    piano_roll::{NoteAction, PianoRoll},
+    rail::Rail,
+    reshape_panel,
+    shell::{
+        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
+        START_EMPTY_WIDTH, Shell, SongMenu,
+    },
+    sound::{Output, Sound, known_instrument},
+    sound_panel::SoundPanel,
+    theme_file,
+    track_list::{self, TrackList},
+    zoom::Zoom,
+};
+
+mod actions;
+mod arrange;
+mod browser;
+#[cfg(test)]
+mod browser_tests;
+mod context;
+mod dropping;
+mod effects;
+#[cfg(test)]
+mod file_preview_tests;
+mod instrument;
+mod live;
+#[cfg(any(target_os = "macos", test))]
+mod menus;
+mod mixing;
+#[cfg(test)]
+mod pack_tests;
+mod packs;
+mod pads;
+mod panel;
+mod reshaping;
+mod shortcuts;
+mod tracks;
+mod typed_length;
+
+use actions::{Finding, key_items, note_items, song_items, timing_items};
+pub use live::KeyChange;
+use live::{FOLLOW_PLAYING, Live};
+use reshaping::Reshaping;
+use shortcuts::Asking;
+use tracks::Tracks;
+use typed_length::LengthSlot;
+
+// Each width is what the widest words need, so that nothing moves when they change.
+const POSITION_WIDTH: f32 = 58.0;
+const TEMPO_WIDTH: f32 = 80.0;
+/// Wide enough for "B♭ harmonic minor".
+const KEY_WIDTH: f32 = 136.0;
+const BUTTON_GAP: f32 = 8.0;
+/// Between the icons at the right of the top bar.
+const ICON_GAP: f32 = 4.0;
+/// All that the smallest window has room for.
+const CLICK_MENU_WIDTH: f32 = 13.0;
+/// After Keep and the position, so that the name of the song keeps its room.
+const KEEP_GAP: f32 = 12.0;
+const GRID_WIDTH: f32 = 108.0;
+/// Wide enough for "Pedal, in use".
+const LANE_WIDTH: f32 = 120.0;
+/// Wide enough for "16 bars".
+const LENGTH_WIDTH: f32 = 92.0;
+const QUANTISE_WIDTH: f32 = 70.0;
+const RESHAPE_WIDTH: f32 = 72.0;
+const STEPS_WIDTH: f32 = 56.0;
+/// The tabs below the song, in the order of [`Parts::panels`].
+const TABS: [&str; 3] = ["Notes", "Sound", "Mixer"];
+const NOTES: usize = 0;
+const SOUND: usize = 1;
+const MIXER: usize = 2;
+/// The pitch and velocity that let a new preset be heard. This is middle C.
+const TRY_SOUND: (u8, u8) = (60, 100);
+/// How often to look for news from the sound device.
+const CHECK_SOUND: Duration = Duration::from_millis(500);
+/// How often to look at an export, so that its progress moves.
+const CHECK_EXPORT: Duration = Duration::from_millis(100);
+/// How often to read levels for the Mixer while the song is stopped.
+const CHECK_LEVELS: Duration = Duration::from_millis(100);
+/// How often to look for sounds that are ready.
+const CHECK_SOUNDS: Duration = Duration::from_millis(30);
+/// How long to say that an export worked.
+const EXPORTED_TIME: Duration = Duration::from_secs(10);
+
+/// When the studio next needs attention, if nothing else happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    Never,
+    /// Call [`Studio::update`] after this long.
+    After(Duration),
+    /// Something is moving, so update and draw with every frame.
+    NextFrame,
+}
+
+struct Ids {
+    /// The strip at the left edge.
+    rail: WidgetId,
+    instruments: WidgetId,
+    /// The song's name, and what to do with its file.
+    song_menu: WidgetId,
+    play: WidgetId,
+    record: WidgetId,
+    keep: WidgetId,
+    position: WidgetId,
+    undo: WidgetId,
+    redo: WidgetId,
+    export: WidgetId,
+    tempo: WidgetId,
+    /// The menu of the key.
+    key: WidgetId,
+    /// Turns the metronome on and off.
+    click: WidgetId,
+    /// The count-in, and how the metronome clicks.
+    click_menu: WidgetId,
+    song: WidgetId,
+    divider: WidgetId,
+    tabs: WidgetId,
+    /// Chooses the grid for notes.
+    length: WidgetId,
+    /// Where the field takes its place, to type any length.
+    length_slot: WidgetId,
+    length_field: WidgetId,
+    grid: WidgetId,
+    /// Only for drums.
+    steps: WidgetId,
+    draw: WidgetId,
+    snap: WidgetId,
+    /// Chooses what shows below the grid.
+    lane: WidgetId,
+    /// Turns the loop on and off, above the list of tracks.
+    turn_loop: WidgetId,
+    quantise: WidgetId,
+    /// Opens the Reshape panel.
+    reshape: WidgetId,
+    /// What can be done with the chosen notes.
+    note_menu: WidgetId,
+    /// The menu of what was right-clicked.
+    context: WidgetId,
+    expand: WidgetId,
+    /// Holds the grid and the keys.
+    notes: WidgetId,
+    roll: WidgetId,
+    keys: WidgetId,
+    /// The button that shows and hides the keys.
+    show_keys: WidgetId,
+    sound: Panel,
+    mixer: Panel,
+    status: WidgetId,
+    start_empty: WidgetId,
+    /// Chooses the sound output.
+    output: WidgetId,
+    /// Opens the box that finds actions.
+    find: WidgetId,
+    finder: WidgetId,
+    /// The window of sound packs.
+    packs: WidgetId,
+}
+
+impl Ids {
+    /// Where each widget goes.
+    fn parts(&self) -> Parts {
+        let item = |id, width, gap| BarItem { id, width, gap };
+        Parts {
+            rail: self.rail,
+            instruments: self.instruments,
+            song_menu: self.song_menu,
+            middle: vec![
+                item(self.play, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.record, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.keep, ICON_BUTTON_WIDTH, KEEP_GAP),
+                item(self.position, POSITION_WIDTH, KEEP_GAP),
+                item(self.tempo, TEMPO_WIDTH, GAP),
+            ],
+            key: item(self.key, KEY_WIDTH, ICON_GAP),
+            right: vec![
+                item(self.click, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.click_menu, CLICK_MENU_WIDTH, ICON_GAP),
+                item(self.undo, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.redo, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.export, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.find, ICON_BUTTON_WIDTH, ICON_GAP),
+            ],
+            song: self.song,
+            divider: self.divider,
+            tabs: self.tabs,
+            expand: self.expand,
+            panels: vec![
+                Panel {
+                    id: self.notes,
+                    focus: self.roll,
+                    tools: vec![
+                        item(self.steps, STEPS_WIDTH, BUTTON_GAP),
+                        item(self.length_slot, LENGTH_WIDTH, BUTTON_GAP),
+                        item(self.grid, GRID_WIDTH, BUTTON_GAP),
+                        item(self.draw, ICON_BUTTON_WIDTH, BUTTON_GAP),
+                        item(self.snap, ICON_BUTTON_WIDTH, BUTTON_GAP),
+                        item(self.lane, LANE_WIDTH, BUTTON_GAP),
+                        item(self.quantise, QUANTISE_WIDTH, BUTTON_GAP),
+                        item(self.reshape, RESHAPE_WIDTH, BUTTON_GAP),
+                        item(self.note_menu, ICON_BUTTON_WIDTH, GAP),
+                    ],
+                },
+                self.sound.clone(),
+                self.mixer.clone(),
+            ],
+            gives_way: self.lane,
+            folding_tools: [self.reshape, self.quantise],
+            show_keys: self.show_keys,
+            status: self.status,
+            context: self.context,
+            start_empty: self.start_empty,
+            output: self.output,
+            finder: self.finder,
+            packs: self.packs,
+        }
+    }
+}
+
+pub struct Studio<O> {
+    tree: Tree,
+    ids: Ids,
+    /// Where the theme is remembered, if anywhere.
+    folder: Option<PathBuf>,
+    /// How large everything in the window is.
+    zoom: Zoom,
+    clipboard: Box<dyn Clipboard>,
+    /// Why copying or pasting last failed, until the next key or click.
+    clipboard_error: Option<String>,
+    /// Why the last edit to the notes did not do all that was asked, until the next key or
+    /// click.
+    note_message: Option<String>,
+    /// The song or the chosen part has changed since low notes were last looked at.
+    crowding_stale: bool,
+    /// Where the pointer is, while it is in the window.
+    pointer_at: Option<[f32; 2]>,
+    /// See [`take_input_method_reset`](Self::take_input_method_reset).
+    resets_input_method: bool,
+    /// The pointer's shape as last told to the window.
+    pointer_shape: PointerShape,
+    /// The chosen clip's times and whether they can change, as the length button last
+    /// showed them.
+    shown_length: Option<(Option<ClipTimes>, bool, Option<&'static str>)>,
+    typing_length: Option<typed_length::Typing>,
+    history: History,
+    /// The undo step for the notes that a held key is changing.
+    note_step: Option<StepId>,
+    /// The same for the clips.
+    clip_step: Option<StepId>,
+    /// The clips that were cut or copied. They stay when another song opens.
+    copied: Vec<arrange::Copied>,
+    /// The pointer's button is down, so there may be a drag.
+    pressed: bool,
+    files: Files,
+    /// The MIDI keyboards. This is dropped before the sound that they play.
+    keyboards: Keyboards,
+    sound: Sound<O>,
+    /// The speakers and headphones, and which of them was chosen.
+    outputs: Outputs,
+    /// Nothing was playing when the screen was last made to agree with the sound.
+    quiet: bool,
+    /// The last event was Escape, and it stopped the phrase of a sound.
+    phrase_escaped: bool,
+    sound_panel: SoundPanel,
+    /// The pad whose name is in the field of its card.
+    named_pad: Option<fq_model::PadId>,
+    /// A control of a pad was turned, so it plays once the turning is over.
+    pad_turned: bool,
+    instruments: Instruments,
+    /// The packs of recorded instruments.
+    packs: Library,
+    pack_window: PackWindow,
+    /// The instrument that is being copied into the song.
+    coming: Option<packs::Coming>,
+    packs_token: u64,
+    /// The instrument to let be heard once it has been read.
+    try_once_read: Option<fq_devices::presets::PresetId>,
+    rail: Rail,
+    browser: browser::Browser,
+    /// The sound that is being dragged from the panel, and where it would land.
+    dragged: Option<panel::Dragged>,
+    /// The Reshape panel's widgets, and what it is doing.
+    reshape: reshape_panel::Widgets,
+    reshaping: Reshaping,
+    tracks: Tracks,
+    mixer: Mixer,
+    /// The tracks to hear instead of all. It is no part of the song.
+    solo: BTreeSet<TrackId>,
+    live: Live,
+    /// Reads sound files, and has every sound that is ready.
+    loader: Loader,
+    /// The files that are over the window.
+    hovering: Option<dropping::Hovering>,
+    /// A song to export once its sounds are ready, and where to.
+    export_wait: Option<(Wait, PathBuf)>,
+    /// What cannot be heard in the export that runs or ended last.
+    export_silent: Vec<dropping::Silent>,
+    /// Present while an export runs.
+    export: Option<Export>,
+    /// How the last export ended, until the user can be told.
+    export_ended: Option<Ended>,
+    /// Says that an export worked, and when to stop saying so.
+    exported: Option<(String, Instant)>,
+    /// What a test says the time is.
+    #[cfg(test)]
+    pretend_time: Option<Instant>,
+    /// Whether the button is Stop.
+    shows_playing: bool,
+    /// Whether the button is red.
+    shows_recording: bool,
+    shows_keep: bool,
+    /// Whether the loop's button is lit.
+    shows_loop: bool,
+    /// Whether the export button is Cancel.
+    shows_exporting: bool,
+    /// Whether there is anything to quantise.
+    can_quantise: bool,
+    /// Whether there is anything to reshape, and whether the panel is open.
+    can_reshape: (bool, bool),
+    /// Whether the roll is for drums, shows steps, draws and snaps, as the tools say.
+    shown_tools: Option<[bool; 4]>,
+    /// The panel gets the keyboard once it has been laid out.
+    to_panel: bool,
+    /// Says which track has an instrument that this version does not have.
+    unknown: Option<String>,
+    shortcuts: Shortcuts,
+    context: context::Context,
+    finding: Finding,
+    /// Whatever the box asks about someone's shortcuts.
+    asking: Asking,
+    /// Where those are kept. `None` if this program has no folder of its own.
+    settings: Option<SettingsFile>,
+    /// What went wrong with that file, until the next key or click outside the box.
+    settings_message: Option<&'static str>,
+}
+
+impl<O: Output> Studio<O> {
+    /// `folder` is where this program keeps its own files, if it may.
+    pub fn new(output: O, clipboard: impl Clipboard + 'static, folder: Option<&Path>) -> Self {
+        let (files, song) = Files::new(folder);
+        let history = History::new(song);
+        let song = history.song();
+        let first = song.tracks().next();
+        let first = first.expect("a song has at least one track").0;
+        let (mut settings, mut chosen, mut damaged) = (None, Settings::default(), false);
+        if let Some(folder) = folder {
+            let file;
+            (file, chosen, damaged) = SettingsFile::open(folder);
+            settings = Some(file);
+        }
+        let shortcuts = Shortcuts::with(&chosen.shortcuts);
+        let clicks = click_file::load(folder);
+        let mut tree = Tree::new(Shell::new());
+        let theme = theme_file::load(folder);
+        tree.set_theme(theme);
+        // Only a key brings it.
+        tree.hide_ring();
+        let root = tree.root();
+        let (mut sound_panel, mut list) = (None, None);
+        let mut mixer = None;
+        let mut instruments = None;
+        let mut rail = None;
+        let mut pack_window = None;
+        let panel_file::Left {
+            open,
+            width: panel_width,
+            files: files_tab,
+            volume: preview_volume,
+            in_time,
+            on_track,
+            folded,
+        } = panel_file::load(folder);
+        let notes;
+        let turn_loop;
+        let show_keys = keys_button(&shortcuts);
+        let reshape_widgets;
+        // This is the order for the Tab key.
+        let length_slot;
+        let ids = Ids {
+            rail: { rail.insert(Rail::add(&mut tree, root)).id() },
+            song_menu: tree.add(root, SongMenu::new()),
+            play: tree.add(root, play_button(false, &shortcuts)),
+            record: tree.add(root, record_button(false, &shortcuts)),
+            keep: tree.add(root, keep_button(false, &shortcuts)),
+            position: tree.add(root, Label::position(position_text(None))),
+            tempo: tree.add(root, tempo_field(song)),
+            key: tree.add(root, key_button()),
+            click: tree.add(root, click_button(false, &shortcuts)),
+            click_menu: tree.add(root, click_menu(clicks)),
+            undo: tree.add(root, undo_button(&shortcuts)),
+            redo: tree.add(root, redo_button(&shortcuts)),
+            export: tree.add(root, export_button(false, &shortcuts)),
+            find: tree.add(root, find_button(&shortcuts)),
+            instruments: { instruments.insert(Instruments::new(&mut tree, root)).id() },
+            song: {
+                let button = loop_button(song.loop_range().on, &shortcuts);
+                let list = list.insert(TrackList::new(&mut tree, root, button));
+                turn_loop = list.turn_loop();
+                list.id()
+            },
+            turn_loop,
+            divider: tree.add(root, Divider::default()),
+            tabs: tree.add(root, Tabs::new("Panel", &TABS).height(shell::TABS)),
+            steps: tree.add(root, steps_button(false, &shortcuts)),
+            length_slot: {
+                length_slot = tree.add(root, LengthSlot::default());
+                length_slot
+            },
+            length: tree.add(length_slot, length_button()),
+            length_field: tree.add(length_slot, TextField::new("Length", "2.3.0").bare()),
+            grid: tree.add(root, grid_button(GridSize::default())),
+            draw: tree.add(root, draw_button(false, &shortcuts)),
+            snap: tree.add(root, snap_button(true, &shortcuts)),
+            lane: tree.add(root, lane_button()),
+            quantise: tree.add(root, quantise_button(false, &shortcuts)),
+            reshape: tree.add(root, reshape_button(false)),
+            note_menu: {
+                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                items.extend(timing_items(None, false, &shortcuts));
+                let menu = more_menu(items);
+                let about = "Copy, paste and other things to do with the chosen notes.";
+                tree.add(root, menu.about(about))
+            },
+            expand: tree.add(root, expand_button(false, &shortcuts)),
+            notes: {
+                notes = tree.add(root, NotesPanel::default());
+                notes
+            },
+            roll: tree.add(notes, PianoRoll::new(song, first, None)),
+            keys: {
+                let keys = tree.add(notes, Keys::new());
+                reshape_widgets = reshape_panel::Widgets::new(&mut tree, notes);
+                keys
+            },
+            sound: {
+                let panel = SoundPanel::new(&mut tree, root, song, first);
+                sound_panel.insert(panel).panel()
+            },
+            mixer: mixer.insert(Mixer::new(&mut tree, root)).panel(),
+            show_keys: tree.add(root, show_keys),
+            context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
+            status: tree.add(root, Label::new("")),
+            start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
+            output: tree.add(root, output_button()),
+            // Last, so that it is on top of everything.
+            finder: tree.add(root, actions::finder()),
+            packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+        };
+        let shell = tree.get_mut::<Shell>(root);
+        let shell = shell.expect("the root is the shell");
+        shell.set_parts(ids.parts());
+        shell.set_instruments_open(open);
+        shell.set_instruments_width(panel_width);
+        let sound_panel = sound_panel.expect("the panel was just added");
+        let mut list = list.expect("the list was just added");
+        list.show(&mut tree, song, first);
+        let tracks = Tracks::new(list, song, first);
+        let mixer = mixer.expect("the mixer was just added");
+        let song_loops = song.loop_range().on;
+        let mut studio = Self {
+            tree,
+            ids,
+            folder: folder.map(Path::to_path_buf),
+            clipboard: Box::new(clipboard),
+            clipboard_error: None,
+            note_message: None,
+            crowding_stale: true,
+            pointer_at: None,
+            zoom: Zoom::load(folder),
+            resets_input_method: false,
+            pointer_shape: PointerShape::Usual,
+            shown_length: None,
+            typing_length: None,
+            history,
+            note_step: None,
+            clip_step: None,
+            copied: Vec::new(),
+            pressed: false,
+            files,
+            keyboards: Keyboards::default(),
+            sound: Sound::new(output),
+            outputs: Outputs::new(folder),
+            quiet: true,
+            phrase_escaped: false,
+            sound_panel,
+            named_pad: None,
+            pad_turned: false,
+            instruments: instruments.expect("the panel was just added"),
+            packs: Library::new(),
+            pack_window: pack_window.expect("the window was just added"),
+            coming: None,
+            packs_token: 0,
+            try_once_read: None,
+            rail: rail.expect("the rail was just added"),
+            browser: browser::Browser::new(folder),
+            dragged: None,
+            reshape: reshape_widgets,
+            reshaping: Reshaping::default(),
+            tracks,
+            mixer,
+            solo: BTreeSet::new(),
+            live: Live::default(),
+            loader: Loader::new(),
+            hovering: None,
+            export_wait: None,
+            export_silent: Vec::new(),
+            export: None,
+            export_ended: None,
+            exported: None,
+            #[cfg(test)]
+            pretend_time: None,
+            shows_playing: false,
+            shows_recording: false,
+            shows_keep: false,
+            shows_loop: song_loops,
+            shows_exporting: false,
+            can_quantise: false,
+            can_reshape: (false, false),
+            shown_tools: None,
+            to_panel: true,
+            unknown: None,
+            shortcuts,
+            context: context::Context::default(),
+            finding: Finding::default(),
+            asking: Asking::default(),
+            settings,
+            settings_message: damaged.then_some(shortcuts::DAMAGED),
+        };
+        if files_tab {
+            let tab = crate::instruments::FILES_TAB;
+            studio.instruments.show_tab(&mut studio.tree, tab);
+        }
+        studio.instruments.set_folded(&mut studio.tree, folded);
+        studio.show_rail_keys();
+        // Before anything can open the device, so that the first sound is right.
+        studio.sound.choose(studio.outputs.chosen());
+        if let Some(db) = preview_volume {
+            studio
+                .sound
+                .set_file_volume(db.clamp(fq_model::TrackInfo::SILENT_DB, 0.0));
+        }
+        let db = studio.sound.file_volume();
+        studio.instruments.set_volume(&mut studio.tree, db);
+        studio.hear_files(in_time, on_track);
+        studio.sound.set_clicks(clicks, studio.history.song());
+        let marks = crowded::load(folder);
+        studio.roll().set_marks_crowded(marks);
+        studio.start_browser();
+        studio.show_song();
+        studio.refresh();
+        studio
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.sound.is_playing()
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.tree.theme()
+    }
+
+    /// Changes every colour, and remembers that. Draw again afterwards.
+    fn choose_theme(&mut self, theme: Theme) {
+        self.tree.set_theme(theme);
+        theme_file::save(self.folder.as_deref(), theme);
+    }
+
+    /// How much to enlarge everything in a window of this many of the system's points.
+    /// The window is then laid out that many times smaller.
+    pub fn zoom_for(&mut self, window: Size) -> f32 {
+        self.zoom.fit(window)
+    }
+
+    /// Makes everything in the window bigger or smaller, and remembers that.
+    fn zoom_window(&mut self, action: ActionId) {
+        let zoomed = match action {
+            ActionId::WindowZoomIn => self.zoom.closer(),
+            ActionId::WindowZoomOut => self.zoom.further(),
+            _ => self.zoom.reset(),
+        };
+        if zoomed {
+            self.zoom.save(self.folder.as_deref());
+        } else if action == ActionId::WindowZoomIn {
+            self.note_message = Some(self.zoom.why_not_closer().into());
+        }
+    }
+
+    pub fn sound_stats(&self) -> StreamStats {
+        self.sound.stats()
+    }
+
+    pub fn set_window_active(&mut self, active: bool) {
+        self.tree.set_window_active(active);
+        self.window_changed(active);
+    }
+
+    /// What may move by itself. Nothing does until this is called.
+    pub fn set_motion(&mut self, motion: Motion) {
+        self.tree.set_motion(motion);
+        let at_once = motion == Motion::Off;
+        self.tracks.list.timeline().set_at_once(at_once);
+        self.roll().set_at_once(at_once);
+    }
+
+    /// The time that the next frame shows.
+    pub fn set_time(&mut self, now: Instant) {
+        self.tree.set_time(now);
+    }
+
+    /// Leaves room for buttons that the system draws over the top left corner.
+    pub fn set_window_buttons(&mut self, width: f32) {
+        self.shell().set_window_buttons(width);
+    }
+
+    /// Whether pressing here should move the window: an empty part of the top
+    /// bar, while nothing else is being dragged.
+    pub fn moves_window(&self, point: [f32; 2]) -> bool {
+        let empty = [self.tree.root(), self.ids.position];
+        let hit = self.tree.hit_test(point);
+        point[1] < BAR_HEIGHT
+            && !self.tree.is_dragging()
+            && hit.is_some_and(|id| empty.contains(&id))
+    }
+
+    pub fn layout(&mut self, size: Size, text: &mut TextSystem) {
+        // Once for each frame, however far a control was turned.
+        self.apply_reshape();
+        self.show_reshape();
+        // A sound that has just come in may have chosen another pad.
+        self.show_pad_name(text);
+        self.tree.layout(size, text);
+        if self.show_note_actions() | self.show_song_menu() | self.show_grid() | self.show_key() {
+            // The menus have to shape their new items.
+            self.tree.layout(size, text);
+        }
+        if self.settle_tracks(text) {
+            // The list may have scrolled.
+            self.tree.layout(size, text);
+        }
+        if self.settle_files(text) {
+            self.tree.layout(size, text);
+        }
+        self.focus_browser(text);
+        self.focus_context(text);
+        self.show_drop(text);
+        // Something with the keyboard may have been hidden, such as a button
+        // that no longer fits.
+        let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
+        if let (true, Some(panel)) = (to_panel, self.shell().panel()) {
+            let mut services = Services {
+                text,
+                clipboard: &mut *self.clipboard,
+            };
+            self.tree.focus(panel.focus, &mut services);
+        }
+    }
+
+    /// Draws everything. Returns where the caret is, if something takes text.
+    pub fn paint(&self, scene: &mut Scene) -> Option<Rect> {
+        let caret = self.tree.paint(scene);
+        self.paint_drop(scene);
+        caret
+    }
+
+    /// Whether the window must tell the input method to forget its text, since
+    /// this was last asked. See [`Outcome::reset_input_method`].
+    pub fn take_input_method_reset(&mut self) -> bool {
+        std::mem::take(&mut self.resets_input_method)
+    }
+
+    /// Handles input. Returns whether to draw again.
+    pub fn event(&mut self, event: &Event, text: &mut TextSystem) -> bool {
+        match *event {
+            Event::PointerMove { point } => self.pointer_at = Some(point),
+            Event::PointerLeave => self.pointer_at = None,
+            _ => {}
+        }
+        // First, so that Undo and Save know about the notes played until now.
+        let added = self.follow_playing();
+        let said = self.finder().question().is_some();
+        if self.answers_question(event) {
+            self.live.note_use(event, true);
+            self.record();
+            self.refresh();
+            return true;
+        }
+        let escaped = matches!(
+            event,
+            Event::KeyDown {
+                key: Key::Escape,
+                repeat: false,
+                ..
+            }
+        );
+        // Whatever else Escape does, except closing the menu of a sound.
+        self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
+        // Escape in the Files tab stops the file that is heard, and does no more.
+        let in_files = [
+            self.instruments.files(),
+            self.instruments.volume(),
+            self.instruments.strip.menu(),
+        ];
+        if escaped
+            && self.is_previewing()
+            && self.tree.focused().is_some_and(|id| in_files.contains(&id))
+        {
+            self.silence();
+            return true;
+        }
+        // A held key carries on with the same undo step. So does a drag,
+        // whatever else arrives before it ends, such as scrolling.
+        let continues = matches!(
+            event,
+            Event::PointerMove { .. }
+                | Event::PointerLeave
+                | Event::ModifiersChanged(_)
+                | Event::KeyDown { repeat: true, .. }
+        );
+        let down = matches!(event, Event::PointerDown { .. });
+        // What comes next must see what was last asked of the panel.
+        if down || matches!(event, Event::KeyDown { .. }) {
+            self.apply_reshape();
+        }
+        if self.is_enter_for_keep(event) {
+            self.follow_reshape(reshape_panel::Asked::Keep);
+            self.record();
+            self.refresh();
+            return true;
+        }
+        if (down || !(continues || self.pressed)) && !self.tracks.joins_volume(event) {
+            self.history.end_step();
+            self.note_step = None;
+            self.clip_step = None;
+            self.tracks.end_volume();
+        }
+        self.pressed |= down;
+        if matches!(event, Event::PointerCancel) && self.roll().is_dragging() {
+            // It is about the drag that this ends.
+            self.note_message = None;
+        }
+        if self.leaves_search(event, text) {
+            return true;
+        }
+        let mut outcome = if self.is_space_for_play(event) {
+            Outcome::default()
+        } else {
+            let mut services = Services {
+                text,
+                clipboard: &mut *self.clipboard,
+            };
+            self.tree.event(event, &mut services)
+        };
+        self.skip_other_tracks(event, &mut outcome, text);
+        // What the box said may be gone, even if nothing else changed.
+        self.respond(event, outcome, text) || added || said
+    }
+
+    /// Whether Space must play or stop, even if what has the keyboard would use it. After
+    /// a click nothing shows what has the keyboard, so Space must not press it.
+    fn is_space_for_play(&mut self, event: &Event) -> bool {
+        let is_space = matches!(
+            event,
+            Event::KeyDown { key: Key::Space, modifiers, .. } if !modifiers.command
+        );
+        is_space
+            && !self.tree.shows_ring()
+            && self.tree.popup().is_none()
+            && !self.tree.takes_text()
+    }
+
+    /// Does what the widgets asked for. Returns whether to draw again.
+    fn respond(&mut self, event: &Event, outcome: Outcome, text: &mut TextSystem) -> bool {
+        if matches!(event, Event::PointerDown { .. } | Event::KeyDown { .. }) {
+            self.sound.stay_ready(self.history.song());
+            self.clipboard_error = None;
+            self.note_message = None;
+            if !self.shell().is_finder_open() {
+                self.settings_message = None;
+            }
+        }
+        if outcome.error.is_some() {
+            self.clipboard_error = outcome.error;
+        }
+        self.resets_input_method |= outcome.reset_input_method;
+        self.live.note_use(event, outcome.used);
+        let mut redraw = outcome.redraw;
+        self.follow_renaming(event);
+        self.follow_typing_length(event);
+        let mut tempo_changed = false;
+        let mut sound_edits = Vec::new();
+        for (id, action) in outcome.actions {
+            if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
+                self.follow_reshape(asked);
+                // So that Space still plays.
+                self.free_space_after_press(&action, event, text);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
+                self.follow_pack_window(asked);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.mixer.respond(id, &action) {
+                self.follow_mixer(asked, event, text);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.tracks.list.respond(id, &action) {
+                self.change_tracks(asked, Some(event), text);
+                continue;
+            }
+            if let Some(asked) = self.sound_panel.asked(id, &action) {
+                self.change_effects(asked, Some(event), text);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.sound_panel.follow_lift(&mut self.tree, id, &action) {
+                if let Some(asked) = asked {
+                    self.change_effects(asked, Some(event), text);
+                }
+                redraw = true;
+                continue;
+            }
+            if self.answer_typed_length(id, &action) {
+                redraw = true;
+                continue;
+            }
+            if let Some(tab) = self.rail.asked(id, &action) {
+                self.use_rail(tab);
+                // For the keys that come next.
+                self.free_space(event, text);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.instruments.asked(&self.tree, id, &action) {
+                if asked == crate::instruments::Request::Files {
+                    self.use_files_tab(id, &action, text);
+                } else {
+                    self.use_instruments(asked, text);
+                }
+                redraw = true;
+                continue;
+            }
+            if self.follow_pads(id, &action, event, text) {
+                redraw = true;
+                continue;
+            }
+            if let Some(meaning) = self.meaning(id, &action) {
+                redraw |= self.press(id, meaning, event, text);
+                if self.sound_panel.is_tool(id) {
+                    self.free_space(event, text);
+                }
+                continue;
+            }
+            if let Some(pitch) = self.sound_panel.heard(id, &action) {
+                self.sound.preview(pitch, TRY_SOUND.1, self.history.song());
+                // A pad also shows its drum's controls.
+                self.show_sound();
+                redraw = true;
+                self.free_space(event, text);
+                continue;
+            }
+            if self.sound_panel.unmark_level(&mut self.tree, id, &action) {
+                // Nothing is left to press, so the keyboard goes back.
+                self.free_space(event, text);
+                redraw = true;
+                continue;
+            }
+            match action {
+                Action::ValueChanged(bpm) if id == self.ids.tempo => {
+                    if let Some(tempo) = Tempo::new(bpm) {
+                        self.apply(Command::SetTempo(tempo));
+                        tempo_changed = true;
+                    }
+                }
+                Action::Chosen(item) if id == self.ids.output => {
+                    self.outputs.choose(item);
+                    self.sound.choose(self.outputs.chosen());
+                    self.free_space(event, text);
+                    redraw = true;
+                }
+                Action::ValueChanged(level) if id == self.ids.click_menu => {
+                    self.change_clicks(Clicks {
+                        level: level as f32,
+                        ..self.sound.clicks()
+                    });
+                    redraw = true;
+                }
+                Action::ValueChanged(by) if id == self.ids.divider => {
+                    self.shell().move_divider(by as f32);
+                }
+                Action::ValueChanged(by) if id == self.instruments.edge() => {
+                    if self.shell().move_instruments_edge(by as f32) {
+                        self.toggle_instruments();
+                    }
+                }
+                Action::Dropped(_) if id == self.instruments.edge() => {
+                    self.save_instruments();
+                }
+                _ if id == self.ids.finder => self.follow_finder(&action, text),
+                _ if id == self.ids.context => self.use_context(&action, text),
+                _ => {
+                    let place = (self.history.song(), self.tracks.chosen);
+                    let edits = self.sound_panel.respond(id, &action, place);
+                    self.pad_turned |= !edits.is_empty()
+                        && self.sound_panel.pad().is_some()
+                        && !matches!(action, Action::Pressed | Action::Chosen(_));
+                    sound_edits.extend(edits);
+                    let is_list = matches!(action, Action::Chosen(_));
+                    if is_list && self.sound_panel.is_in_effect(id) {
+                        // An effect's lists are often clicked while the song plays.
+                        self.free_space(event, text);
+                    }
+                }
+            }
+        }
+        self.play_presses();
+        if tempo_changed && matches!(event, Event::PointerDown { .. }) {
+            // A click elsewhere applied a typed tempo. What the click itself
+            // does, such as dragging a note, is another step.
+            self.history.end_step();
+        }
+        redraw |= self.follow_timeline(text);
+        if let Event::SecondaryDown { point, .. } = *event {
+            redraw |= self.open_context(point, outcome.used, text);
+        }
+        self.edit_notes();
+        self.change_sound(sound_edits);
+        if matches!(event, Event::PointerUp { .. } | Event::PointerCancel) {
+            if !self.tracks.keeps_step() {
+                self.history.end_step();
+            }
+            self.pressed = false;
+        }
+        let space = matches!(
+            event,
+            Event::KeyDown { key: Key::Space, modifiers, repeat: false } if !modifiers.command
+        );
+        if space && !outcome.used {
+            let shift = matches!(event, Event::KeyDown { modifiers, .. } if modifiers.shift);
+            let action = if shift && !self.is_playing() {
+                ActionId::PlayOn
+            } else {
+                ActionId::Play
+            };
+            redraw |= self.run(action, false, text);
+        }
+        // Holding Escape down does no more than pressing it, such as after it closed the box.
+        let escape = matches!(
+            event,
+            Event::KeyDown {
+                key: Key::Escape,
+                repeat: false,
+                ..
+            }
+        );
+        if escape && self.tracks.list.timeline().is_dragging() {
+            // The timeline may not have the keyboard yet.
+            return self.cancel_drag(text);
+        }
+        if escape && !outcome.used && !self.pressed {
+            if self.is_previewing() {
+                self.silence();
+                return true;
+            }
+            if self.phrase_escaped {
+                self.refresh();
+                return true;
+            }
+            if self.shows_notes() && self.reshaping.open {
+                self.cancel_reshape();
+                self.record();
+                self.refresh();
+                return true;
+            }
+            if self.shows_notes() && self.roll().choose_none() {
+                self.refresh();
+                return true;
+            }
+            let shell = self.shell();
+            if shell.is_expanded() && shell.can_expand() {
+                self.set_expanded(false);
+                redraw = true;
+            }
+        }
+        if !outcome.used {
+            redraw |= self.run_shortcut(event, text);
+            redraw |= self.move_finely(event);
+        }
+        redraw |= self.follow_playing();
+        self.follow_reshaped();
+        let done = matches!(event, Event::PointerUp { .. } | Event::KeyDown { .. });
+        if done && std::mem::take(&mut self.pad_turned) && !self.is_playing() {
+            self.hear_pad();
+        }
+        self.show_pad_name(text);
+        self.record();
+        self.refresh() || redraw
+    }
+
+    /// Command with Left or Right moves the chosen notes by less than the grid, unless
+    /// someone gave those keys to something else. Returns whether to draw again.
+    fn move_finely(&mut self, event: &Event) -> bool {
+        let Event::KeyDown { key, modifiers, .. } = *event else {
+            return false;
+        };
+        let taken = crate::actions::Keys::pressed(key, modifiers)
+            .is_none_or(|keys| self.shortcuts.action(keys).is_some());
+        if taken || self.tree.focused() != Some(self.ids.roll) || !self.shows_notes() {
+            return false;
+        }
+        if !self.roll().command_arrow(key, modifiers.shift) {
+            return false;
+        }
+        self.edit_notes();
+        true
+    }
+
+    /// The pointer's shape, if it has changed since this was last asked.
+    pub fn take_pointer_shape(&mut self) -> Option<PointerShape> {
+        let shape = self.tree.pointer_shape();
+        let changed = shape != self.pointer_shape;
+        self.pointer_shape = shape;
+        changed.then_some(shape)
+    }
+
+    /// The next thing for the window to do, such as asking the user something.
+    pub fn next_request(&mut self) -> Option<Request> {
+        let request = self.files.next_request()?;
+        // The window does not hear about keys while a dialog is open.
+        self.release_keys();
+        Some(request)
+    }
+
+    /// Takes in the answer to a request. Returns whether to draw again.
+    pub fn reply(&mut self, reply: Reply, text: &mut TextSystem) -> bool {
+        self.settle_playing(text);
+        let song = self.files.reply(reply, self.history.song());
+        let changed = self.replace_song(song, text);
+        if let Some(place) = self.files.take_export_place() {
+            self.exported = None;
+            self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
+            self.start_export();
+        }
+        if let Some(folder) = self.files.take_sound_folder() {
+            self.add_folder(folder);
+        }
+        if let Some((paths, over)) = self.files.take_chosen_sounds() {
+            self.use_files(&crate::drop::Files::new(paths), over);
+        }
+        self.follow_export();
+        self.refresh() || changed
+    }
+
+    /// The user wants to close the window. If they may,
+    /// [`next_request`](Self::next_request) says so.
+    pub fn ask_to_quit(&mut self, text: &mut TextSystem) {
+        self.settle_playing(text);
+        self.files.quit(self.history.song());
+    }
+
+    /// The app is closing, whatever the user may have wanted to save.
+    pub fn close(&mut self, text: &mut TextSystem) {
+        self.keyboards.stop();
+        self.settle_playing(text);
+        self.files.close(self.history.song());
+        // This cancels it. The song comes first, because it matters more.
+        self.export_wait = None;
+        self.export = None;
+        // Last, so that a slow device cannot delay the files.
+        self.sound.shutdown();
+    }
+
+    /// The open project's name, and whether everything in it has been saved.
+    pub fn title(&self) -> (String, bool) {
+        (self.files.name(), self.files.is_saved(self.song()))
+    }
+
+    /// The Mac's outputs have changed. Returns whether to draw again.
+    pub fn outputs_changed(&mut self, list: OutputList) -> bool {
+        let playing = self.sound.is_playing();
+        if self.outputs.show(list, playing) && playing {
+            self.stop_for_lost_output();
+        }
+        self.take_back_output();
+        self.record();
+        self.refresh()
+    }
+
+    /// Deals with a chosen output that the sound could not use.
+    fn follow_missing_output(&mut self) {
+        let Some(id) = self.sound.take_missing() else {
+            return;
+        };
+        let playing = self.sound.is_playing();
+        if self.outputs.missing(&id, playing) && playing {
+            self.stop_for_lost_output();
+        }
+    }
+
+    /// Does what Stop does, because the output that the song played on has gone.
+    fn stop_for_lost_output(&mut self) {
+        self.toggle_playing();
+        // The list may not know yet, so this is not the moment to try the output again.
+        self.quiet = true;
+    }
+
+    /// Whether the song is stopped, nothing is being recorded and no live note is held.
+    fn is_quiet(&self) -> bool {
+        !self.sound.is_playing() && !self.live.is_busy()
+    }
+
+    /// Goes back to the chosen output, if it is there again and nothing plays.
+    fn take_back_output(&mut self) {
+        if self.is_quiet() && self.outputs.take_return() {
+            self.sound.choose(self.outputs.chosen());
+        }
+    }
+
+    /// Shows the outputs on their button. Returns whether it changed.
+    fn show_outputs(&mut self) -> bool {
+        let items = self.outputs.items();
+        let (ticked, face) = (self.outputs.ticked(), self.outputs.in_use());
+        let button = self.tree.get_mut::<MenuButton>(self.ids.output);
+        let button = button.expect("this widget is a menu button");
+        let mut changed = replace_items(button, items);
+        if button.chosen() != ticked {
+            button.set_chosen(ticked);
+            changed = true;
+        }
+        if button.face() != Some(face) {
+            button.set_face(face);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Follows the sound. Returns whether to draw again. See [`wake`](Self::wake)
+    /// for when to call it.
+    pub fn update(&mut self) -> bool {
+        self.follow_keyboards();
+        let helped = self.tree.update_help(Instant::now());
+        let drifted = self.sound_panel.drift(&mut self.tree, Instant::now());
+        // First, because a MIDI note that was just played keeps the sound device open.
+        let changed = self.follow_playing();
+        if self.live.holds_midi() {
+            self.sound.midi_used();
+        }
+        let was_playing = self.is_playing();
+        self.sound.update(self.history.song());
+        if was_playing && !self.is_playing() {
+            self.song_ended();
+        }
+        self.follow_missing_output();
+        let loaded = self.follow_loader();
+        let listed = self.follow_library();
+        let listed = self.follow_preview() || listed;
+        self.follow_export();
+        let mut packs_changed = false;
+        self.follow_packs(&mut packs_changed);
+        let loaded = loaded || packs_changed;
+        let changed = self.follow_playing() || changed || loaded;
+        if changed {
+            self.record();
+        }
+        let now = self.playing_time();
+        let heard = self.follow_levels(now);
+        let mut scrolled = self.tracks.list.timeline().auto_scroll(Instant::now());
+        let size = self.tree.rect(self.ids.roll);
+        let size = Size::new(size.w, size.h);
+        scrolled |= self.roll().auto_scroll(size, Instant::now());
+        self.refresh() || changed || helped || drifted || heard || scrolled || listed
+    }
+
+    pub fn wake(&self) -> Wake {
+        self.wake_at(Instant::now())
+    }
+
+    /// The same for another time. For that of a frame, this says whether another one must
+    /// follow it, even if whatever moved in it has arrived since.
+    pub fn wake_at(&self, now: Instant) -> Wake {
+        if self.is_playing()
+            || self.tree.is_moving(now)
+            || self.sound_panel.is_drifting(&self.tree)
+            || self.sound_panel.levels_move(&self.tree)
+            || self.shows_mixer_panel() && self.mixer.is_moving(&self.tree)
+            || self.tracks.list.timeline_scrolls()
+            || self.roll_scrolls()
+            || self.is_fading()
+            // Nothing else says that the pointer moved.
+            || self.hovering.is_some()
+        {
+            return Wake::NextFrame;
+        }
+        let follows_sound = self.sound.is_open() || self.sound.is_opening();
+        // Previews and live notes move the meters while the song is stopped.
+        let hears_phrase = self.sound.phrase().is_some_and(|(_, heard)| heard);
+        let often = if hears_phrase {
+            // So that its button changes soon after its end.
+            FOLLOW_PLAYING
+        } else if self.shows_mixer_panel() {
+            CHECK_LEVELS
+        } else {
+            CHECK_SOUND
+        };
+        let sound = follows_sound.then_some(often);
+        let opening = self.sound.opening_shows_in();
+        let export = self.export.as_ref().map(|_| CHECK_EXPORT);
+        let notice = self.exported.as_ref();
+        let notice = notice.map(|(_, until)| until.saturating_duration_since(now));
+        let help = self.tree.help_due(now);
+        let live = self.live.is_busy() || self.sound.owes_an_end();
+        let live = live.then_some(FOLLOW_PLAYING);
+        let midi = self.keyboards.wake(self.live.shows_keys());
+        let loading = self.loader.is_busy() || self.export_wait.is_some() || self.packs.is_busy();
+        let loading = loading.then_some(CHECK_SOUNDS);
+        let reading = self.reading_shows_in();
+        let output = self.outputs.message_ends_in(now);
+        let soonest = [
+            live, midi, sound, opening, export, notice, help, loading, output, reading,
+        ];
+        let soonest = soonest.into_iter().flatten().min();
+        soonest.map_or(Wake::Never, Wake::After)
+    }
+
+    /// Moves the meters of the Sound tab. While it does not show, nothing is measured.
+    /// Returns whether anything changed.
+    fn follow_levels(&mut self, now: Instant) -> bool {
+        let mixed = self.follow_mixer_levels(now);
+        let shown = self.shell().panel().map(|panel| panel.id);
+        let is_shown = shown == Some(self.ids.sound.id);
+        self.sound
+            .watch_levels(is_shown.then_some(self.tracks.chosen));
+        if !is_shown {
+            return self.sound_panel.rest_levels(&mut self.tree) || mixed;
+        }
+        let sound = &mut self.sound;
+        let take = |device| sound.take_device_peak(device);
+        self.sound_panel.follow_levels(&mut self.tree, now, take) || mixed
+    }
+
+    fn song(&self) -> &Song {
+        self.history.song()
+    }
+
+    fn shell(&mut self) -> &mut Shell {
+        let shell = self.tree.get_mut(self.tree.root());
+        shell.expect("the root is the shell")
+    }
+
+    /// Shows a tab's panel. With `focus`, also gives it the keyboard.
+    fn show_panel(&mut self, index: usize, focus: bool) {
+        if index != NOTES {
+            self.keep_reshape();
+        }
+        self.shell().show_panel(index);
+        let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
+        tabs.expect("this widget is the tabs").select(index);
+        self.to_panel |= focus;
+    }
+
+    /// Gives the panel nearly all the height, or shares it with the song again.
+    fn set_expanded(&mut self, expanded: bool) {
+        self.shell().set_expanded(expanded);
+        self.roll().show_lane(expanded);
+        let button = self.tree.get_mut(self.ids.expand);
+        *button.expect("this widget is a button") = expand_button(expanded, &self.shortcuts);
+    }
+
+    /// Whether notes or clips still fade.
+    fn is_fading(&self) -> bool {
+        let roll = self.tree.get::<PianoRoll>(self.ids.roll);
+        self.tracks.list.timeline_is_fading() || roll.is_some_and(PianoRoll::is_fading)
+    }
+
+    /// Looks again at which low notes are too close, after something changed. Returns
+    /// whether it did.
+    fn follow_crowding(&mut self) -> bool {
+        // While notes are dragged, the old marks stay.
+        if !self.crowding_stale || self.roll().is_dragging() {
+            return false;
+        }
+        self.crowding_stale = false;
+        let (track, clip) = (self.tracks.chosen, self.tracks.clip);
+        let crowding = Crowding::of(self.history.song(), track, clip);
+        let changed = self.roll().marked() != crowding.marked();
+        self.roll().set_crowding(crowding);
+        changed
+    }
+
+    /// Why the note under the pointer is marked.
+    fn crowded_text(&self) -> Option<String> {
+        let point = self.pointer_at?;
+        if self.tree.hit_test(point) != Some(self.ids.roll) {
+            return None;
+        }
+        let rect = self.tree.rect(self.ids.roll);
+        let point = [point[0] - rect.x, point[1] - rect.y];
+        let roll = self.tree.get::<PianoRoll>(self.ids.roll)?;
+        roll.crowded_note_at(Size::new(rect.w, rect.h), point)
+    }
+
+    fn roll_scrolls(&self) -> bool {
+        let roll = self.tree.get::<PianoRoll>(self.ids.roll);
+        roll.is_some_and(PianoRoll::is_auto_scrolling)
+    }
+
+    fn roll(&mut self) -> &mut PianoRoll {
+        let roll = self.tree.get_mut(self.ids.roll);
+        roll.expect("this widget is the piano roll")
+    }
+
+    /// Takes the keyboard from a button that was clicked, so that Space plays and stops
+    /// instead of pressing it again. One pressed with a key keeps the keyboard.
+    fn free_space(&mut self, event: &Event, text: &mut TextSystem) {
+        if matches!(event, Event::PointerUp { .. }) {
+            let mut services = Services {
+                text,
+                clipboard: &mut *self.clipboard,
+            };
+            self.tree.clear_focus(&mut services);
+        }
+    }
+
+    /// After a click on a button of the panel, but not on its sliders or menus, which the
+    /// arrows carry on with.
+    fn free_space_after_press(&mut self, action: &Action, event: &Event, text: &mut TextSystem) {
+        if matches!(action, Action::Pressed) {
+            self.free_space(event, text);
+        }
+    }
+
+    fn toggle_playing(&mut self) {
+        let playing = !self.sound.is_playing();
+        if playing {
+            self.take_back_output();
+        } else {
+            self.stop_recording();
+            self.live.song_stops();
+        }
+        self.live.interrupt_memory();
+        let from = playing.then(|| self.start_place());
+        self.sound.set_playing(from, self.history.song());
+        if !playing {
+            // This is also the cure if one ever sticks.
+            self.end_midi();
+        }
+    }
+
+    /// Plays from where the song last stopped, or as Play does if there is no such place.
+    fn play_on(&mut self) {
+        let stopped = self.sound.stopped_at();
+        let stopped = stopped.filter(|at| self.plays_from(*at));
+        let from = stopped.unwrap_or_else(|| self.start_place());
+        self.sound.set_playing(Some(from), self.history.song());
+    }
+
+    fn toggle_metronome(&mut self) {
+        let on = !self.sound.has_metronome();
+        self.sound.set_metronome(on, self.history.song());
+        let button = self.tree.get_mut(self.ids.click);
+        *button.expect("this widget is a button") = click_button(on, &self.shortcuts);
+    }
+
+    /// Changes the count-in or the clicks, and remembers that. The song stays the same.
+    fn change_clicks(&mut self, clicks: Clicks) {
+        self.sound.set_clicks(clicks, self.history.song());
+        click_file::save(self.folder.as_deref(), clicks);
+        self.set_items(self.ids.click_menu, click_items(clicks));
+    }
+
+    fn apply(&mut self, command: Command) {
+        // One that is refused changes nothing.
+        if self.history.apply(command).is_ok() {
+            self.show_song();
+        }
+    }
+
+    /// Gives the part of the shown clip the length that its end was dragged to.
+    fn drag_part_end(&mut self, length: i64) {
+        let Some(clip) = self.tracks.clip else { return };
+        let commands = part_length::drag_length(self.history.song(), clip, length);
+        if commands.is_empty() {
+            return;
+        }
+        if let Err(error) = self.history.apply_to(None, &commands) {
+            self.note_message = Some(format!("That was not done, because {error}."));
+        }
+        self.show_song();
+    }
+
+    /// Makes the changes that the roll asks for, all or none of them, as one undo step.
+    fn edit_notes(&mut self) {
+        if let Some(length) = self.roll().take_length() {
+            self.drag_part_end(length);
+        }
+        let mut commands = self.roll().take_commands();
+        let mut refused = false;
+        if !commands.is_empty() {
+            // An edit to a note keeps the result first.
+            self.keep_reshape();
+            self.song().keep_note_moves(&mut commands);
+            // The roll leaves out what cannot be done, apart from too many movements.
+            match self.history.apply_to(self.note_step, &commands) {
+                Ok(step) => self.note_step = Some(step),
+                Err(EditError::TooManyMoves | EditError::TooManyMovesToPlay) => {
+                    self.note_message = Some(live::NO_ROOM_FOR_MOVES.into());
+                    refused = true;
+                }
+                Err(_) => {}
+            }
+            self.show_song();
+        }
+        for (pitch, velocity) in self.roll().take_heard() {
+            self.sound.preview(pitch, velocity, self.history.song());
+        }
+        if let Some(message) = self.roll().take_message().filter(|_| !refused) {
+            self.note_message = Some(message);
+        }
+        if let Some(result) = self.roll().take_quantised() {
+            let folded = self.folded_tools()[0];
+            let Ids {
+                note_menu,
+                quantise,
+                ..
+            } = self.ids;
+            let button = if folded { note_menu } else { quantise };
+            self.tree.say(button, &*result, Instant::now());
+            self.note_message = Some(result);
+        }
+    }
+
+    fn shows_notes(&mut self) -> bool {
+        let roll = self.ids.roll;
+        self.shell()
+            .panel()
+            .is_some_and(|panel| panel.focus == roll)
+    }
+
+    /// Turns the song into an empty one, as one step to undo.
+    fn start_empty(&mut self, text: &mut TextSystem) {
+        self.settle_playing(text);
+        self.history.end_step();
+        let before = self.song().clone();
+        for edit in edits_between(&before, &Song::default()) {
+            let made = self.history.apply(edit);
+            debug_assert!(made.is_ok(), "{made:?}");
+        }
+        self.history.end_step();
+        self.choose_after(&before);
+        self.show_song();
+    }
+
+    /// Makes edits from the sound panel as one change. Returns whether there was one.
+    fn change_sound(&mut self, edits: Vec<Command>) -> bool {
+        if edits.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for edit in edits {
+            let undo = self.history.apply(edit.clone());
+            changed |= undo.is_ok_and(|undo| undo != edit);
+        }
+        // Even if nothing changed, because a control may show what was refused.
+        self.show_sound();
+        if changed {
+            let song = self.history.song();
+            self.sound.song_changed(song);
+            // It says which preset each track has.
+            let list = &mut self.tracks.list;
+            list.show(&mut self.tree, song, self.tracks.chosen);
+            self.show_instruments();
+        }
+        changed
+    }
+
+    /// Makes the sound panel follow the song.
+    fn show_sound(&mut self) {
+        self.forget_pads();
+        let (song, track) = (self.history.song(), self.tracks.chosen);
+        let loader = &self.loader;
+        let heard = |file: &str| loader.heard(file);
+        self.sound_panel.show(&mut self.tree, song, track, heard);
+        self.show_pad_keys();
+        let panel = self.sound_panel.panel();
+        if panel.focus != self.ids.sound.focus {
+            // Another kind of device has other widgets.
+            self.ids.sound = panel;
+            let parts = self.ids.parts();
+            self.shell().set_parts(parts);
+        }
+    }
+
+    /// Keeps the latest edits safe from a crash.
+    fn record(&mut self) {
+        let edits = self.history.take_changes();
+        self.crowding_stale |= !edits.is_empty();
+        self.files.record(&edits, self.history.song());
+    }
+
+    /// Returns whether to draw again.
+    fn new_song(&mut self, text: &mut TextSystem) -> bool {
+        self.finish_typing_length(false);
+        self.settle_playing(text);
+        let song = self.files.new_song(self.history.song());
+        self.replace_song(song, text)
+    }
+
+    /// Returns whether to draw again.
+    fn open(&mut self, text: &mut TextSystem) -> bool {
+        self.finish_typing_length(false);
+        self.settle_playing(text);
+        let song = self.files.open(self.history.song());
+        self.replace_song(song, text)
+    }
+
+    /// Asks where to put the sound, or cancels the export that is running.
+    fn export_or_cancel(&mut self) {
+        if self.export_wait.take().is_some() {
+            self.loader.end_wait(None);
+        } else if let Some(export) = &self.export {
+            export.cancel();
+        } else if self.files.is_asking() {
+            // One question at a time.
+        } else if self.song().notes().next().is_none() {
+            self.files
+                .tell("There is nothing to export yet", "Add a note first.");
+        } else {
+            self.files.ask_where_to_export();
+        }
+    }
+
+    /// Whether an export runs, or waits for sounds.
+    fn is_exporting(&self) -> bool {
+        self.export.is_some() || self.export_wait.is_some()
+    }
+
+    /// Tells the user how an export ended, once nothing else is being asked.
+    fn follow_export(&mut self) {
+        if let Some(ended) = self.export.as_mut().and_then(Export::take_result) {
+            self.export = None;
+            self.export_ended = Some(ended);
+        }
+        if matches!(self.exported, Some((_, until)) if Instant::now() >= until) {
+            self.exported = None;
+        }
+        if self.files.is_asking() {
+            return;
+        }
+        match self.export_ended.take() {
+            Some(Ended::Done(length)) => {
+                let silent = dropping::exported_text(&self.export_silent);
+                let text = silent.unwrap_or_else(|| exported_text(length));
+                self.exported = Some((text, Instant::now() + EXPORTED_TIME));
+            }
+            Some(Ended::Silent) => {
+                let silent = dropping::silent_text(&self.export_silent);
+                let detail = silent.unwrap_or_else(|| "The song makes no sound.".into());
+                self.files.tell("There is nothing to export", &detail);
+            }
+            Some(Ended::NameTaken) => {
+                let [title, detail] = NAME_TAKEN;
+                self.files.tell(title, detail);
+            }
+            Some(Ended::Failed(why)) => self.files.tell("The song could not be exported", &why),
+            Some(Ended::Cancelled) | None => {}
+        }
+    }
+
+    /// Shows another song, if there is one, with nothing to undo yet. Returns
+    /// whether to draw again.
+    fn replace_song(&mut self, song: Option<Song>, text: &mut TextSystem) -> bool {
+        let Some(song) = song else { return false };
+        self.cancel_drag(text);
+        self.sound.set_playing(None, self.history.song());
+        self.forget_playing();
+        self.history = History::new(song);
+        self.reshaping = Reshaping::default();
+        self.show_reshape_panel(false);
+        self.loader
+            .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
+        self.forget_preview();
+        self.sound.start_another_song();
+        // It may have an effect with the same id.
+        self.sound_panel.choose(None);
+        self.tracks.list.timeline().restart();
+        self.solo.clear();
+        self.mixer.clear_peaks(&mut self.tree);
+        self.choose_first();
+        let (song, track) = (self.song().clone(), self.tracks.chosen);
+        let clip = self.tracks.clip;
+        self.roll().restart(&song, track, clip);
+        self.show_song();
+        true
+    }
+
+    /// Returns whether to draw again.
+    fn undo(&mut self, text: &mut TextSystem) -> bool {
+        if self.cancel_renaming() | self.finish_typing_length(false) {
+            return true;
+        }
+        if self.roll().is_dragging() || self.tracks.list.timeline().is_dragging() {
+            // Nothing has been done yet.
+            return self.cancel_drag(text);
+        }
+        let cancelled = self.cancel_drag(text);
+        let reshaped = self.undo_reshape();
+        let before = self.song().clone();
+        let chosen = self.tracks.list.timeline().selection();
+        let undone = self.history.undo();
+        if undone {
+            self.choose_after(&before);
+            self.show_song();
+            self.choose_again(&before, chosen);
+            if let Some(chosen) = reshaped {
+                self.roll().set_chosen(&chosen);
+            }
+        }
+        undone || cancelled
+    }
+
+    /// Returns whether to draw again.
+    fn redo(&mut self, text: &mut TextSystem) -> bool {
+        if self.cancel_renaming() | self.finish_typing_length(false) {
+            return true;
+        }
+        let cancelled = self.cancel_drag(text);
+        self.keep_reshape();
+        let before = self.song().clone();
+        let chosen = self.tracks.list.timeline().selection();
+        let redone = self.history.redo();
+        if redone {
+            self.choose_after(&before);
+            self.show_song();
+            self.choose_again(&before, chosen);
+        }
+        redone || cancelled
+    }
+
+    /// Lets go of whatever is being dragged, so that it cannot change the song
+    /// again straight away. Returns whether to draw again.
+    fn cancel_drag(&mut self, text: &mut TextSystem) -> bool {
+        self.pressed = false;
+        // The list is told, but what it answers is not heard here.
+        self.dragged = None;
+        self.cancel_file_drag();
+        self.tracks.list.show_drop(&mut self.tree, None);
+        let mut services = Services {
+            text,
+            clipboard: &mut *self.clipboard,
+        };
+        self.tree.event(&Event::PointerCancel, &mut services).redraw
+    }
+
+    /// Makes the sound and the screen follow the changed song.
+    fn show_song(&mut self) {
+        self.show_notes();
+        self.show_sound();
+        let shown = shown_tempo(self.song());
+        let tempo = self.tree.get_mut::<NumberField>(self.ids.tempo);
+        let tempo = tempo.expect("this widget is a number");
+        tempo.set_value(shown);
+    }
+
+    /// As [`show_song`](Self::show_song), but leaves a half-typed tempo alone.
+    fn show_notes(&mut self) {
+        let song = self.history.song().clone();
+        let track = self.tracks.chosen;
+        self.loader.follow(&song, || self.files.media());
+        self.sound.choose_track(track, &song);
+        self.sound.set_sounds(self.loader.sounds().clone(), &song);
+        let clip = self.tracks.clip;
+        self.roll().choose_clip(&song, track, clip);
+        self.roll().show(&song);
+        self.crowding_stale = true;
+        self.show_solo(&song);
+        self.tracks.list.timeline().show(&song, track, clip);
+        self.tracks.list.show(&mut self.tree, &song, track);
+        self.show_strips(&song);
+        self.show_instruments();
+        self.show_instrument();
+    }
+
+    /// Makes the keys and the status line fit the instruments.
+    fn show_instrument(&mut self) {
+        let drums = self.roll().is_drums();
+        self.keys().show_drums(drums);
+        self.show_pad_keys();
+        self.show_tools();
+        self.unknown = unknown_text(self.history.song()).or_else(|| self.missing_text());
+    }
+
+    /// Makes the switches beside the notes agree with the roll. In steps, a click always adds a
+    /// hit on the step, so Draw and Snap mean nothing.
+    fn show_tools(&mut self) {
+        let roll = self.roll();
+        let (is_drums, steps) = (roll.is_drums(), roll.shows_steps());
+        let (draws, snap) = (roll.draws(), roll.snap());
+        let tools = Some([is_drums, steps, draws, snap]);
+        if self.shown_tools == tools {
+            return;
+        }
+        self.shown_tools = tools;
+        let faint_if = |faint, button: Button| if faint { button.disabled() } else { button };
+        for (id, button) in [
+            (self.ids.steps, steps_button(steps, &self.shortcuts)),
+            (
+                self.ids.draw,
+                faint_if(steps, draw_button(draws, &self.shortcuts)),
+            ),
+            (
+                self.ids.snap,
+                faint_if(steps, snap_button(snap, &self.shortcuts)),
+            ),
+        ] {
+            *self.tree.get_mut(id).expect("this widget is a button") = button;
+        }
+    }
+
+    /// Leaves out what this track does not have, and makes the menu of lanes agree with the
+    /// roll. Returns whether that changed.
+    fn show_lanes(&mut self) -> bool {
+        let is_expanded = self.shell().is_expanded();
+        let roll = self.roll();
+        let is_drums = roll.is_drums();
+        let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
+        let items = Lane::ALL.map(|lane| {
+            let in_use = if roll.is_in_use(lane) { ", in use" } else { "" };
+            MenuItem::new(format!("{}{in_use}", lane.name()))
+        });
+        let mut unused = Vec::new();
+        unused.extend((!is_drums).then_some(self.ids.steps));
+        unused.extend((is_drums || !is_expanded).then_some(self.ids.lane));
+        self.shell().leave_out(unused);
+        let changed = self.set_items(self.ids.lane, items.into());
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.lane);
+        let menu = menu.expect("this widget is a menu");
+        let changed = changed || menu.chosen() != lane;
+        if changed {
+            menu.set_chosen(lane);
+        }
+        changed
+    }
+
+    /// Lets the grid follow the zoom, if it is set to, and makes its button show the size in
+    /// use. Returns whether the button changed.
+    fn show_grid(&mut self) -> bool {
+        self.roll().follow_zoom();
+        let (size, auto) = (self.roll().grid_size(), self.roll().auto_grid());
+        let item = match auto {
+            Some(auto) => Auto::ALL
+                .iter()
+                .position(|other| *other == auto)
+                .map(|at| GridSize::ALL.len() + at),
+            None => GridSize::ALL.iter().position(|other| *other == size),
+        };
+        // "1/16 triplet" after "Auto" would not fit.
+        let shows = auto.map(|_| format!("Auto {}", size.name().replace(" triplet", "T")));
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.grid);
+        let menu = menu.expect("this widget is a menu");
+        let moved = menu.chosen() != item;
+        if moved {
+            menu.set_chosen(item);
+        }
+        menu.set_shows(shows) || moved
+    }
+
+    /// The key that the menu of the key is about: the chosen clip's, or the song's.
+    fn shown_key(&self) -> (Option<SongKey>, bool) {
+        let clip = self
+            .tracks
+            .clip
+            .filter(|id| self.song().clip(*id).is_some());
+        let own = clip.and_then(|id| self.song().clip(id)?.own_key());
+        (own.unwrap_or(self.song().key()), own.is_some())
+    }
+
+    /// Makes the key's button and menu agree with the song. Returns whether that changed.
+    fn show_key(&mut self) -> bool {
+        let (key, own) = self.shown_key();
+        let label = key.map_or_else(|| "No key".into(), SongKey::name);
+        let has_clip = self.tracks.clip.is_some();
+        let roll = self.tree.get::<PianoRoll>(self.ids.roll);
+        let roll = roll.expect("this widget is the piano roll");
+        let view = (roll.keeps_in_key(), roll.shows_only_key());
+        let items = key_items(key, own, has_clip, view, &self.shortcuts);
+        let changed = self.set_items(self.ids.key, items);
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.key);
+        let menu = menu.expect("this widget is a menu");
+        if menu.face_text() == label {
+            return changed;
+        }
+        menu.set_label(label);
+        true
+    }
+
+    /// Makes the length button agree with the chosen clip. Returns whether that changed.
+    fn show_length(&mut self) -> bool {
+        let times = self.chosen_times();
+        let usable = self.refusal(ActionId::PartLength(1)).is_none();
+        let no_double = self.refusal(ActionId::DoublePart);
+        if self.shown_length == Some((times, usable, no_double)) {
+            return false;
+        }
+        self.shown_length = Some((times, usable, no_double));
+        let bars = times.map(|times| times.loop_length);
+        let chosen = part_length::BARS
+            .iter()
+            .position(|other| Some(bar_start(*other)) == bars);
+        let label = bars.map_or_else(|| "Bars".into(), part_length::text);
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.length);
+        let menu = menu.expect("this widget is a menu");
+        menu.set_label(label);
+        menu.set_items(length_items(usable, no_double.is_none()));
+        let about = match no_double {
+            Some(why) if usable => format!("{LENGTH_ABOUT} It cannot be doubled: {why}").into(),
+            _ => Cow::Borrowed(LENGTH_ABOUT),
+        };
+        menu.set_about(about);
+        menu.set_chosen(chosen);
+        true
+    }
+
+    fn chosen_times(&self) -> Option<ClipTimes> {
+        let clip = self.tracks.clip.and_then(|id| self.song().clip(id))?;
+        Some(clip.times())
+    }
+
+    /// Makes a clip's part this long, as one step to undo.
+    fn set_part_length(&mut self, id: ClipId, length: i64) {
+        if self.live.is_recording() {
+            self.note_message = Some("Stop recording first.".into());
+            return;
+        }
+        let commands = part_length::set_length(self.song(), id, length);
+        if commands.is_empty() {
+            return;
+        }
+        let before = self.song().clone();
+        self.history.end_step();
+        let made = self.history.apply_to(None, &commands);
+        self.history.end_step();
+        self.note_message = Some(match made {
+            Ok(_) => length_message(&before, self.song(), id),
+            Err(EditError::ClipOverlap) => {
+                "Another clip is in the way, so the length has not changed.".into()
+            }
+            Err(error) => format!("The length has not changed, because {error}."),
+        });
+        self.show_song();
+    }
+
+    /// Makes a clip's part twice as long, with a copy of it in the new half, as one step to
+    /// undo.
+    fn double_part(&mut self, id: ClipId) {
+        let commands = part_length::double(self.song(), id);
+        if commands.is_empty() {
+            return;
+        }
+        self.history.end_step();
+        let made = self.history.apply_to(None, &commands);
+        self.history.end_step();
+        self.note_message = Some(match made {
+            Ok(_) => {
+                let part = self
+                    .song()
+                    .clip(id)
+                    .map_or(0, |clip| clip.times().loop_length);
+                let part = part_length::words(part);
+                format!("This part is now {part} long, and the new half is a copy of the first.")
+            }
+            Err(error) => format!("The part has not been doubled, because {error}."),
+        });
+        self.show_song();
+    }
+
+    /// Plays the chosen clip this much closer to the lines of the grid as it is now, as one
+    /// step to undo. Its notes stay as they were played.
+    fn set_timing(&mut self, strength: Option<u8>) {
+        let Some(id) = self.tracks.clip else { return };
+        self.keep_reshape();
+        let grid = self.roll().grid_size();
+        let timing = strength.map(|strength| Timing { grid, strength });
+        let old = self.song().clip(id).and_then(Clip::timing);
+        if old != timing {
+            self.history.end_step();
+            let made = self
+                .history
+                .apply_to(None, &[Command::SetTiming(id, timing)]);
+            self.history.end_step();
+            if let Err(error) = made {
+                self.note_message = Some(format!("The timing has not changed, because {error}."));
+                return;
+            }
+            self.show_song();
+        }
+        self.note_message = Some(match timing {
+            Some(Timing { grid, strength }) => format!(
+                "Timing: {strength}% to the {} grid. Your notes are kept as you played them.",
+                grid.name()
+            ),
+            None => "You now hear the notes as you played them.".into(),
+        });
+    }
+
+    /// Whether Quantise and Reshape are in "More", for want of room.
+    fn folded_tools(&mut self) -> [bool; 2] {
+        let tools = [self.ids.quantise, self.ids.reshape];
+        tools.map(|tool| self.shell().is_folded(tool))
+    }
+
+    /// Updates what "More" beside the notes has. Returns whether that changed.
+    fn show_note_actions(&mut self) -> bool {
+        let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
+        let timing = clip.map(Clip::timing);
+        let usable = self.refusal(ActionId::Timing(None)).is_none();
+        let folded = self.folded_tools();
+        let roll = self.tree.get::<PianoRoll>(self.ids.roll);
+        let roll = roll.expect("this widget is the piano roll");
+        let marks = roll.marks_crowded();
+        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        items.extend(timing_items(timing, usable, &self.shortcuts));
+        self.set_items(self.ids.note_menu, items)
+    }
+
+    /// Updates what the menu behind the song's name has. Returns whether that changed.
+    fn show_song_menu(&mut self) -> bool {
+        let no_earlier = self.files.why_no_earlier();
+        let items = song_items(self.shows_exporting, no_earlier, &self.shortcuts);
+        replace_items(&mut self.song_menu().menu, items)
+    }
+
+    fn song_menu(&mut self) -> &mut SongMenu {
+        let menu = self.tree.get_mut(self.ids.song_menu);
+        menu.expect("this widget is the song's menu")
+    }
+
+    /// Replaces the items of a menu, if they are different. Returns whether they were.
+    fn set_items(&mut self, menu: WidgetId, items: Vec<MenuItem>) -> bool {
+        let menu = self.tree.get_mut::<MenuButton>(menu);
+        replace_items(menu.expect("this widget is a menu"), items)
+    }
+
+    /// Makes the screen agree with the sound. Returns whether it changed.
+    fn refresh(&mut self) -> bool {
+        let recording = self.live.is_recording();
+        self.sound.set_open_ended(recording, self.history.song());
+        let playing = self.sound.is_playing();
+        let quiet = self.is_quiet();
+        if !std::mem::replace(&mut self.quiet, quiet) && quiet {
+            self.take_back_output();
+        }
+        let mut changed = self.show_outputs();
+        changed |= self.show_phrase();
+        changed |= self.shows_playing != playing;
+        if self.shows_playing != playing {
+            self.shows_playing = playing;
+            let button = self.tree.get_mut(self.ids.play);
+            *button.expect("this widget is a button") = play_button(playing, &self.shortcuts);
+            if playing {
+                // The peak is the highest level since Play.
+                self.mixer.clear_peaks(&mut self.tree);
+                self.tracks.list.timeline().follow();
+                self.roll().follow();
+            }
+        }
+        let recording = self.live.is_recording();
+        if self.shows_recording != recording {
+            self.shows_recording = recording;
+            let button = self.tree.get_mut(self.ids.record);
+            *button.expect("this widget is a button") = record_button(recording, &self.shortcuts);
+            changed = true;
+        }
+        let can_keep = !recording && self.live.can_keep();
+        if self.shows_keep != can_keep {
+            self.shows_keep = can_keep;
+            let button = self.tree.get_mut(self.ids.keep);
+            *button.expect("this widget is a button") = keep_button(can_keep, &self.shortcuts);
+            changed = true;
+        }
+        let loops = self.song().loop_range().on;
+        if self.shows_loop != loops {
+            self.shows_loop = loops;
+            let button = self.tree.get_mut(self.ids.turn_loop);
+            *button.expect("this widget is a button") = loop_button(loops, &self.shortcuts);
+            changed = true;
+        }
+        let lit = self.live.lit();
+        changed |= self.keys().light(lit);
+        changed |= self.roll().light(lit);
+        changed |= self.light_pads();
+        self.live.check_room(self.history.song());
+        let exporting = self.is_exporting();
+        if self.shows_exporting != exporting {
+            changed = true;
+            self.shows_exporting = exporting;
+            let button = self.tree.get_mut(self.ids.export);
+            *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
+        }
+        changed |= self.show_length();
+        changed |= self.show_key();
+        changed |= self.show_lanes();
+        changed |= self.follow_crowding();
+        self.show_note_actions();
+        let can_quantise = self.song().notes().next().is_some();
+        let can_reshape = self.roll().can(NoteAction::Reshape);
+        if self.can_reshape != (can_reshape, self.reshaping.open) {
+            changed = true;
+            self.can_reshape = (can_reshape, self.reshaping.open);
+            let button = self.tree.get_mut(self.ids.reshape);
+            let new = lit_if(self.reshaping.open, reshape_button(can_reshape));
+            *button.expect("this widget is a button") = new;
+        }
+        if self.can_quantise != can_quantise {
+            changed = true;
+            self.can_quantise = can_quantise;
+            let button = self.tree.get_mut(self.ids.quantise);
+            *button.expect("this widget is a button") =
+                quantise_button(can_quantise, &self.shortcuts);
+        }
+        let progress = self.export.as_ref().map(Export::percent);
+        let progress = progress.map(|percent| format!("Exporting: {percent}%"));
+        let exported = self.exported.as_ref().map(|(text, _)| text.clone());
+        let waiting = self.export_wait.is_some();
+        let waiting = waiting.then(|| "Exporting: waiting for the sounds…".to_owned());
+        let export = progress.or(waiting).or(exported);
+        let reading = self.loader.reading();
+        let reading = reading.map(|name| format!("Reading “{}”…", crate::drop::short(&name)));
+        let roll = self.roll();
+        let (drums, hidden) = (roll.is_drums(), roll.hidden());
+        let range = self.keys().range();
+        let (draws, steps) = (self.roll().draws(), self.roll().shows_steps());
+        let chosen = self.shows_notes() && self.roll().has_chosen();
+        let cannot_use = self.sound.is_lost().then(|| self.outputs.cannot_use());
+        let cannot_use = cannot_use.flatten();
+        let sound = self
+            .sound
+            .message_with(self.outputs.message(), cannot_use.as_deref());
+        let message = self
+            .clipboard_error
+            .as_deref()
+            .or(self.note_message.as_deref())
+            .or(sound)
+            .or(self.live.message())
+            .or(self.files.message())
+            // A song that is not safe matters more than a shortcut.
+            .or(self.settings_message)
+            .or(self.keyboards.message());
+        let hidden = hidden_text(hidden);
+        // The hints show for as long as the keys do, so these must come first. What to know
+        // while recording matters more than hits that do not show.
+        let counts = self.sound.count_left().is_some();
+        let hint = self
+            .live
+            .hint(self.sound_panel.is_rack(), drums, range, counts);
+        let hint = hint.as_deref();
+        let unkept = self
+            .is_reshaping()
+            .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
+        let news = message.or(export.as_deref()).or(reading.as_deref());
+        let news = news.or(self.unknown.as_deref());
+        let soloed = self.solo_text();
+        let news = news.or(unkept).or(soloed.as_deref());
+        let crowded = self.crowded_text();
+        let news = news.or(crowded.as_deref());
+        let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
+        let is_starter = text.is_none() && self.files.is_starter();
+        let status = match text {
+            Some(text) => text,
+            None if is_starter => "This is a starter loop. Change anything. It is yours to keep.",
+            None if chosen && drums => "Arrows move the chosen hits.",
+            None if chosen => {
+                "Arrows move the chosen notes. Hold Shift to change their length or octave."
+            }
+            None if self.song().tracks().count() == Song::MOST_TRACKS => track_list::FULL,
+            None if self.song().notes().next().is_none() && steps => {
+                "Click a step to add a hit, then press Space to play."
+            }
+            None if self.song().notes().next().is_none() && !draws => {
+                "Double-click the grid to add a note, then press Space to play."
+            }
+            None if self.song().notes().next().is_none() => {
+                "Click the grid to add a note, then press Space to play."
+            }
+            None if steps => {
+                "Click or drag to add or remove hits. Drag a hit up or down to change how loud it is."
+            }
+            None if !draws => {
+                "Double-click to add or remove a note. Drag across empty space to choose several."
+            }
+            None if drums => "Drag a hit to move it. Right-click for more.",
+            None => {
+                "Drag a note or its edge. Right-click for more, or Option-right-click to cut it."
+            }
+        };
+        let label = self.tree.get_mut::<Label>(self.ids.status);
+        changed |= label.expect("this widget is a label").set(status);
+        self.shell().set_starter(is_starter);
+        let (name, saved) = self.title();
+        changed |= self.song_menu().show(name, !saved);
+        let position = self.sound.position();
+        let cursor = self.tracks.list.timeline().cursor();
+        let label = self.tree.get_mut::<Label>(self.ids.position);
+        let place = match self.sound.count_left() {
+            // Only the beats that are left, so that nobody takes it for a place in the song.
+            Some(left) => (left.max(1) as u64)
+                .div_ceil(TICKS_PER_QUARTER as u64)
+                .to_string(),
+            None => position_text(position.or(Some(cursor))),
+        };
+        changed |= label.expect("this widget is a label").set(&place);
+        self.show_playing(position, self.playing_time()) || changed
+    }
+
+    /// Moves the playheads, and fades what is heard and what is not. Returns whether
+    /// anything changed.
+    fn show_playing(&mut self, position: Option<i64>, now: Instant) -> bool {
+        let changed = self.tracks.list.timeline().set_playhead(position, now);
+        let heard = position.is_some() && self.is_heard(self.tracks.chosen);
+        let quiet = heard.then(|| self.quiet_pitches());
+        let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
+        let position = position.and_then(|at| clip?.times().content_at(at));
+        self.roll().set_playhead(position, quiet, now) || changed
+    }
+
+    /// The pitches of the chosen track's pads that are muted, or left out by a solo.
+    fn quiet_pitches(&self) -> u128 {
+        let Some(track) = self.song().track(self.tracks.chosen) else {
+            return 0;
+        };
+        let solo = &self.sound_panel.solo;
+        let soloed = track.pads().any(|(id, _)| solo.contains(&id));
+        let quiet = track.pads().filter(|(id, pad)| {
+            if soloed {
+                !solo.contains(id)
+            } else {
+                pad.info().muted
+            }
+        });
+        quiet.fold(0, |quiet, (_, pad)| quiet | 1 << pad.info().note)
+    }
+
+    /// The time by which notes and clips fade, and levels fall.
+    fn playing_time(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(time) = self.pretend_time {
+            return time;
+        }
+        Instant::now()
+    }
+}
+
+fn output_button() -> MenuButton {
+    MenuButton::choice("Sound output", Vec::new(), None)
+        .icon(Icon::Speaker)
+        .width(shell::OUTPUT_WIDTH)
+}
+
+fn replace_items(menu: &mut MenuButton, items: Vec<MenuItem>) -> bool {
+    let changed = menu.items() != items;
+    if changed {
+        menu.set_items(items);
+    }
+    changed
+}
+
+/// The keys of an action as text, which is empty if it has none.
+fn shown_keys(action: ActionId, shortcuts: &Shortcuts) -> String {
+    let keys = shortcuts.keys(action);
+    keys.map_or(String::new(), crate::actions::Keys::shown)
+}
+
+/// A button without words. The name and keys of what it does show in its help.
+fn icon_button(icon: Icon, name: &str, action: ActionId, shortcuts: &Shortcuts) -> Button {
+    let mut button = Button::new(name).icon_only(icon);
+    button.set_shortcut(shown_keys(action, shortcuts));
+    button
+}
+
+/// The same, but lit while it is `on`.
+fn lit_if(on: bool, button: Button) -> Button {
+    if on { button.primary() } else { button }
+}
+
+fn play_button(playing: bool, shortcuts: &Shortcuts) -> Button {
+    let (icon, name) = if playing {
+        (Icon::Stop, "Stop")
+    } else {
+        (Icon::Play, "Play")
+    };
+    icon_button(icon, name, ActionId::Play, shortcuts)
+}
+
+/// Faint when there is nothing to keep, and while recording.
+fn keep_button(can: bool, shortcuts: &Shortcuts) -> Button {
+    let name = "Keep what you just played";
+    let button = icon_button(Icon::Keep, name, ActionId::Keep, shortcuts)
+        .about("Adds what you played while Record was off.");
+    if can { button } else { button.disabled() }
+}
+
+/// Red while recording.
+fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if recording {
+        "Stop recording"
+    } else {
+        "Record"
+    };
+    let button = icon_button(Icon::Record, name, ActionId::Record, shortcuts)
+        .about("Records the notes you play, on your computer keyboard or a MIDI keyboard.");
+    lit_if(recording, button)
+}
+
+/// Lit while the metronome is on.
+fn click_button(on: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on {
+        "Turn the metronome off"
+    } else {
+        "Turn the metronome on"
+    };
+    let button = icon_button(Icon::Click, name, ActionId::Metronome, shortcuts)
+        .about("A click on every beat, to help you keep time.");
+    lit_if(on, button)
+}
+
+/// Beside the metronome's button.
+fn click_menu(clicks: Clicks) -> MenuButton {
+    MenuButton::new("Count-in and click", click_items(clicks))
+        .level(
+            "Click level",
+            f64::from(Clicks::MOST_LEVEL),
+            clicks.level.into(),
+        )
+        .arrow_only()
+        .width(CLICK_MENU_WIDTH)
+        .about("Bars of clicks before a recording, and how loud the clicks are.")
+}
+
+fn click_items(clicks: Clicks) -> Vec<MenuItem> {
+    let bars = 0..=Clicks::MOST_BARS;
+    let bars = bars
+        .map(|bars| MenuItem::new(actions::count_in_name(bars)).ticked(bars == clicks.count_in));
+    let only = MenuItem::new("Click only while recording")
+        .ticked(clicks.only_recording)
+        .line_above();
+    bars.chain([only]).collect()
+}
+
+fn undo_button(shortcuts: &Shortcuts) -> Button {
+    icon_button(Icon::Undo, "Undo", ActionId::Undo, shortcuts)
+}
+
+fn redo_button(shortcuts: &Shortcuts) -> Button {
+    icon_button(Icon::Redo, "Redo", ActionId::Redo, shortcuts)
+}
+
+fn find_button(shortcuts: &Shortcuts) -> Button {
+    icon_button(Icon::Find, "Find", ActionId::Find, shortcuts)
+        .about("Search for anything the app can do.")
+}
+
+fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
+    let (icon, name, about) = if expanded {
+        let about = "Shares the window with the song again.";
+        (Icon::Shrink, "Shrink", about)
+    } else {
+        let about = "Gives the notes more room, and shows how loud each one is.";
+        (Icon::Expand, "Expand", about)
+    };
+    icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
+}
+
+/// A menu of what has no button of its own.
+fn more_menu(items: Vec<MenuItem>) -> MenuButton {
+    MenuButton::new("More", items).icon_only(Icon::More)
+}
+
+fn key_button() -> MenuButton {
+    MenuButton::new("No key", Vec::new())
+        .width(KEY_WIDTH)
+        .icon_when_narrow(Icon::Sharp)
+        .about("The key of the song. The notes that fit it are lighter.")
+}
+
+fn tempo_field(song: &Song) -> NumberField {
+    let range = Tempo::MIN as u32..=Tempo::MAX as u32;
+    NumberField::new("Tempo", " bpm", range, shown_tempo(song)).width(TEMPO_WIDTH)
+}
+
+const LENGTH_ABOUT: &str =
+    "How long this part is before it repeats. Choose Other to type any length.";
+
+/// How many bars the chosen clip's part has. [`Studio::show_length`] fills it in.
+fn length_button() -> MenuButton {
+    MenuButton::choice("Bars", length_items(false, false), None)
+        .width(LENGTH_WIDTH)
+        .about(LENGTH_ABOUT)
+}
+
+fn length_items(usable: bool, can_double: bool) -> Vec<MenuItem> {
+    let items = part_length::BARS.iter().map(|bars| {
+        let item = MenuItem::new(part_length::text(bar_start(*bars)));
+        if usable { item } else { item.disabled() }
+    });
+    let double = MenuItem::new("Double").line_above();
+    let double = if can_double {
+        double
+    } else {
+        double.disabled()
+    };
+    let other = MenuItem::new("Other…");
+    let items = items.chain([double, if usable { other } else { other.disabled() }]);
+    items.collect()
+}
+
+fn grid_button(chosen: GridSize) -> MenuButton {
+    let sizes = GridSize::ALL.iter().map(|size| {
+        let item = MenuItem::new(size.name());
+        if *size == GridSize::QuarterTriplet {
+            item.line_above()
+        } else {
+            item
+        }
+    });
+    let automatic = Auto::ALL.iter().map(|auto| {
+        let item = MenuItem::new(auto.name());
+        if *auto == Auto::Straight {
+            item.line_above()
+        } else {
+            item
+        }
+    });
+    let items = sizes.chain(automatic).collect();
+    let chosen = GridSize::ALL.iter().position(|size| *size == chosen);
+    MenuButton::choice("Grid", items, chosen)
+        .width(GRID_WIDTH)
+        .about("How far apart the grid lines are. Snap and Quantise both use them.")
+}
+
+fn lane_button() -> MenuButton {
+    MenuButton::choice("Lane", Vec::new(), None)
+        .width(LANE_WIDTH)
+        .about(
+            "What to show below the notes: how loud they are, or what the pedal or a wheel does.",
+        )
+}
+
+/// What to say after a part's length changed.
+fn length_message(before: &Song, song: &Song, id: ClipId) -> String {
+    let (Some(old), Some(clip)) = (before.clip(id), song.clip(id)) else {
+        return String::new();
+    };
+    let times = clip.times();
+    let part = times.loop_length;
+    let length = part_length::words(part);
+    let hides = part < old.times().loop_length && clip.notes().any(|(_, note)| note.start >= part);
+    if hides {
+        format!("This part is now {length} long. Notes after that are hidden, not deleted.")
+    } else if times.length > part {
+        format!("This part is now {length} long, and repeats to fill the loop.")
+    } else {
+        format!("This part is now {length} long.")
+    }
+}
+
+/// Lit while the track shows steps.
+fn steps_button(on: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on {
+        "Turn steps off"
+    } else {
+        "Turn steps on"
+    };
+    let button = Button::new("Steps")
+        .width(STEPS_WIDTH)
+        .named(name)
+        .shortcut(shown_keys(ActionId::Steps, shortcuts))
+        .about(
+            "Shows a box for every step, to click a beat together. The hits stay the same when \
+             you turn it off.",
+        );
+    lit_if(on, button)
+}
+
+/// Lit while one click adds a note.
+fn draw_button(on: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on { "Turn draw off" } else { "Turn draw on" };
+    let button = icon_button(Icon::Draw, name, ActionId::Draw, shortcuts)
+        .about("While this is lit, one click adds a note. While it is off, a double click does.");
+    lit_if(on, button)
+}
+
+/// Lit while notes line up with the grid.
+fn snap_button(on: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on { "Turn snap off" } else { "Turn snap on" };
+    let button = icon_button(Icon::Snap, name, ActionId::Snap, shortcuts)
+        .about("While this is lit, notes you add or move line up with the grid.");
+    lit_if(on, button)
+}
+
+/// Lit while the loop is on.
+fn loop_button(on: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on {
+        "Turn the loop off"
+    } else {
+        "Turn the loop on"
+    };
+    let button = icon_button(Icon::Loop, name, ActionId::Loop, shortcuts)
+        .about("Repeats the part of the song below the loop's bar.");
+    lit_if(on, button)
+}
+
+fn keys_button(shortcuts: &Shortcuts) -> Button {
+    Button::new("Keys")
+        .width(KEYS_WIDTH)
+        .shortcut(shown_keys(ActionId::ShowKeys, shortcuts))
+        .about("Play notes with the letters on your computer keyboard.")
+}
+
+/// Faint while the part has no notes.
+fn reshape_button(can: bool) -> Button {
+    let button = Button::new("Reshape").width(RESHAPE_WIDTH).about(
+        "Changes the chosen notes all at once, such as backwards or twice as fast. You hear \
+         the result before you keep it.",
+    );
+    if can { button } else { button.disabled() }
+}
+
+/// Faint while there is nothing to quantise.
+fn quantise_button(can: bool, shortcuts: &Shortcuts) -> Button {
+    let action = ActionId::Note(NoteAction::Quantise);
+    let button = Button::new("Quantise")
+        .width(QUANTISE_WIDTH)
+        .shortcut(shown_keys(action, shortcuts))
+        .about(
+            "Tidies timing. Moves each note to its nearest grid line: the chosen notes, or all \
+             of them if none are chosen. It happens once per press, and Undo takes it back.",
+        );
+    if can { button } else { button.disabled() }
+}
+
+fn export_button(exporting: bool, shortcuts: &Shortcuts) -> Button {
+    let icon = if exporting {
+        Icon::Cancel
+    } else {
+        Icon::Export
+    };
+    let name = if exporting { "Cancel" } else { "Export" };
+    icon_button(icon, name, ActionId::Export, shortcuts).about(if exporting {
+        ""
+    } else {
+        "Saves the song as a sound file that you can share."
+    })
+}
+
+/// What to say if this version does not have every instrument in the song.
+fn unknown_text(song: &Song) -> Option<String> {
+    let is_known = |kind: &str| {
+        // Without making one, because this runs after every edit.
+        [
+            Track::SYNTH,
+            drum_kit::ID,
+            Track::RACK,
+            sampler::ID,
+            Track::RECORDED,
+        ]
+        .contains(&kind)
+            || known_instrument(kind).is_some()
+    };
+    let mut tracks = song.tracks().map(|(_, track)| track);
+    let is_silent = |track: &&Track| {
+        !is_known(track.kind()) || track.pads().any(|(_, pad)| !is_known(pad.kind()))
+    };
+    let name = track_list::short_name(tracks.find(is_silent)?.info());
+    Some(format!(
+        "“{name}” has an instrument that this version of Echea does not have, so it is \
+         silent."
+    ))
+}
+
+/// What to say about hits that no row shows.
+fn hidden_text(count: usize) -> Option<String> {
+    Some(match count {
+        0 => return None,
+        1 => "1 note on this track has no drum, so it is not shown.".into(),
+        _ => format!("{count} notes on this track have no drum, so they are not shown."),
+    })
+}
+
+fn exported_text(length: Duration) -> String {
+    let seconds = length.as_secs_f64().round();
+    let plural = if seconds == 1.0 { "" } else { "s" };
+    format!("Exported. The sound lasts {seconds} second{plural}.")
+}
+
+/// The tempo as the top bar shows it, which is always a whole number.
+fn shown_tempo(song: &Song) -> u32 {
+    song.tempo().bpm().round() as u32
+}
+
+/// The bar, beat and step, all counted from 1.
+fn position_text(ticks: Option<i64>) -> String {
+    let step = ticks.unwrap_or(0) / TICKS_PER_SIXTEENTH;
+    format!("{}.{}.{}", step / 16 + 1, step / 4 % 4 + 1, step % 4 + 1)
+}
+
+#[cfg(test)]
+impl<O: Output> Studio<O> {
+    fn playhead(&self) -> Option<i64> {
+        self.tree.get::<PianoRoll>(self.ids.roll)?.playhead()
+    }
+
+    fn status(&self) -> &str {
+        self.tree
+            .get::<Label>(self.ids.status)
+            .map_or("", Label::text)
+    }
+}
+
+#[cfg(test)]
+mod action_tests;
+#[cfg(test)]
+mod auto_grid_tests;
+#[cfg(test)]
+mod card_tests;
+#[cfg(test)]
+mod clip_tests;
+#[cfg(test)]
+mod context_tests;
+#[cfg(test)]
+mod copy_track_tests;
+#[cfg(test)]
+mod count_tests;
+#[cfg(test)]
+mod crowded_tests;
+#[cfg(test)]
+pub mod drop_tests;
+#[cfg(test)]
+mod drum_tests;
+#[cfg(test)]
+mod earlier_tests;
+#[cfg(test)]
+mod effect_tests;
+#[cfg(test)]
+mod end_marker_tests;
+#[cfg(test)]
+mod export_tests;
+#[cfg(test)]
+pub(crate) mod file_tests;
+#[cfg(test)]
+mod group_tests;
+#[cfg(test)]
+mod instrument_tests;
+#[cfg(test)]
+mod keep_tests;
+#[cfg(test)]
+mod key_tests;
+#[cfg(test)]
+mod lane_tests;
+#[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
+mod length_tests;
+#[cfg(test)]
+mod live_tests;
+#[cfg(test)]
+mod loudness_tests;
+#[cfg(test)]
+mod menu_tests;
+#[cfg(test)]
+mod midi_tests;
+#[cfg(test)]
+mod mixer_tests;
+#[cfg(test)]
+mod note_move_tests;
+#[cfg(test)]
+mod note_tests;
+#[cfg(test)]
+mod output_tests;
+#[cfg(test)]
+mod pad_tests;
+#[cfg(test)]
+mod panel_tests;
+#[cfg(test)]
+mod phrase_tests;
+#[cfg(test)]
+mod playing_tests;
+#[cfg(test)]
+mod pointer_tests;
+#[cfg(test)]
+mod recorded_tests;
+#[cfg(test)]
+mod reshape_tests;
+#[cfg(test)]
+mod row_tests;
+#[cfg(test)]
+mod shortcut_tests;
+#[cfg(test)]
+mod sound_tests;
+#[cfg(test)]
+mod starter_tests;
+#[cfg(test)]
+mod step_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod theme_tests;
+#[cfg(test)]
+mod timeline_tests;
+#[cfg(test)]
+mod track_tests;
+#[cfg(test)]
+mod zoom_tests;

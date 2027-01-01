@@ -1,0 +1,1643 @@
+//! Everything the app can do, the keys that do it, and the search that finds it.
+//!
+//! This knows nothing about widgets. Buttons, menus, shortcuts and the box that searches
+//! all mean one of these.
+
+use std::collections::BTreeMap;
+
+use crate::auto_grid::Auto;
+use fq_devices::{
+    drum_kit, echo, filter,
+    presets::{Category, KITS, PRESETS, PresetId},
+    reverb, tone, utility,
+};
+use fq_model::Scale;
+use fq_model::{DeviceId, Track as SongTrack, TrackId};
+use fq_time::grid::GridSize;
+use fq_ui::{
+    look::{self, Theme},
+    tree::{Key, Modifiers},
+};
+
+use crate::{
+    effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
+    reshape::ToolKind, track_list::Choice,
+};
+
+/// How many of the latest actions from the box come first.
+pub const RECENT: usize = 5;
+
+/// What the menu of the key offers, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyChoice {
+    None,
+    /// The first note, in semitones above C.
+    Root(u8),
+    Scale(Scale),
+    /// Whether new and dragged notes land on the key's notes.
+    Keep,
+    /// Whether only the key's rows show.
+    Only,
+    /// Whether the chosen clip has a key of its own.
+    Part,
+}
+
+impl KeyChoice {
+    pub fn all() -> impl Iterator<Item = Self> {
+        let roots = (0..12).map(Self::Root);
+        let scales = Scale::ALL.into_iter().map(Self::Scale);
+        let rest = [Self::Keep, Self::Only, Self::Part];
+        [Self::None]
+            .into_iter()
+            .chain(roots)
+            .chain(scales)
+            .chain(rest)
+    }
+
+    fn id(self) -> String {
+        match self {
+            Self::None => "key.none".into(),
+            Self::Root(root) => format!("key.root.{root}"),
+            Self::Scale(scale) => format!("key.scale.{}", scale.name().to_lowercase()),
+            Self::Keep => "key.keep".into(),
+            Self::Only => "key.only".into(),
+            Self::Part => "key.part".into(),
+        }
+    }
+}
+
+/// Everything the app can do, whether from a button, a menu, a shortcut or the box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionId {
+    Play,
+    /// Play from the place where the song last stopped.
+    PlayOn,
+    Record,
+    /// Add what was played while Record was off.
+    Keep,
+    Undo,
+    Redo,
+    New,
+    Open,
+    Save,
+    SaveAs,
+    /// Open a copy of the song from before an earlier save.
+    EarlierSaves,
+    Export,
+    StartEmpty,
+    Find,
+    ShowNotes,
+    ShowSound,
+    ShowMixer,
+    Expand,
+    ShowKeys,
+    /// Show or hide the Instruments panel.
+    Instruments,
+    /// Show the panel's tab of the user's own files.
+    ShowFiles,
+    /// Show the panel and type in its search box.
+    SearchPanel,
+    /// Zooms the song or the note grid.
+    ZoomIn,
+    ZoomOut,
+    /// Makes everything in the window bigger.
+    WindowZoomIn,
+    WindowZoomOut,
+    /// Back to the screen's own size.
+    WindowZoomReset,
+    MoreSound,
+    /// The colours of the whole window.
+    Theme(Theme),
+    RestoreShortcuts,
+    Louder,
+    Quieter,
+    /// Boxes to click a beat together, on a drum track.
+    Steps,
+    /// Whether one click adds a note.
+    Draw,
+    Snap,
+    /// Shows how loud notes are, the pedal or a wheel below them.
+    ShowLane(Lane),
+    Metronome,
+    /// Click for this many bars before a recording.
+    CountIn(u8),
+    /// Whether the metronome is silent unless something records.
+    ClickOnlyRecording,
+    /// Turn the loop on or off.
+    Loop,
+    /// Put the loop around the chosen clip.
+    LoopClip,
+    DeleteClip,
+    SplitClips,
+    /// With this type of instrument.
+    AddTrack(&'static str),
+    /// Choose sound files, and make a track for each.
+    AddSound,
+    /// Choose another file for the sampler on the chosen track, or for the chosen pad.
+    ReplaceSound,
+    MuteTrack,
+    /// Hear only the tracks that have this on. It is the chosen track here.
+    Solo,
+    /// Forget the highest level in the Mixer.
+    ClearPeak,
+    /// Rename, move up, move down or delete the chosen track.
+    Track(Choice),
+    ChooseTrack(TrackId),
+    /// Including `Fit` and `Quantise`.
+    Note(NoteAction),
+    /// Plays the chosen clip this much closer to the grid than it was played, in percent of
+    /// the way. `None` is as played.
+    Timing(Option<u8>),
+    Grid(GridSize),
+    /// Makes the grid's size go by the zoom.
+    AutoGrid(Auto),
+    FinerGrid,
+    CoarserGrid,
+    /// Something in the menu of the key.
+    Key(KeyChoice),
+    /// Uses a tool of the Reshape panel.
+    Reshape(ToolKind),
+    /// Makes the chosen clip's part this many bars long.
+    PartLength(i64),
+    /// Opens a field to type any length for the chosen clip's part.
+    PartLengthOther,
+    /// Makes the chosen clip's part twice as long, with a copy of it in the new half.
+    DoublePart,
+    /// Of this type, to the chosen track.
+    AddEffect(&'static str),
+    /// Switch, move or remove the effect whose controls show.
+    Effect(effect_row::Choice),
+    /// Show the controls of the instrument, or of an effect.
+    ShowInstrument,
+    /// Open the window of sound packs.
+    MoreInstruments,
+    ShowEffect(DeviceId),
+    Preset(PresetId),
+    /// Put the drum at this place of the kit on an empty pad.
+    AddDrum(u8),
+    /// Do this to the pad that shows.
+    Pad(PadChoice),
+}
+
+/// Every action that is the same in every song, in the order to list them.
+pub fn all() -> Vec<ActionId> {
+    use ActionId::*;
+    let mut all = vec![
+        Play,
+        PlayOn,
+        Record,
+        Keep,
+        Undo,
+        Redo,
+        New,
+        Open,
+        Save,
+        SaveAs,
+        EarlierSaves,
+        Metronome,
+        CountIn(0),
+        CountIn(1),
+        CountIn(2),
+        ClickOnlyRecording,
+        Loop,
+        LoopClip,
+        DeleteClip,
+        SplitClips,
+        Export,
+        StartEmpty,
+        Find,
+        ShowNotes,
+        ShowSound,
+        ShowMixer,
+        ClearPeak,
+        Expand,
+        ShowKeys,
+        Instruments,
+        ShowFiles,
+        SearchPanel,
+        Note(NoteAction::Fit),
+        ZoomIn,
+        ZoomOut,
+        WindowZoomIn,
+        WindowZoomOut,
+        WindowZoomReset,
+        MoreSound,
+        Theme(look::Theme::Charcoal),
+        Theme(look::Theme::Black),
+        Theme(look::Theme::Light),
+        RestoreShortcuts,
+        Note(NoteAction::ChooseAll),
+        Note(NoteAction::Cut),
+        Note(NoteAction::Copy),
+        Note(NoteAction::Paste),
+        Note(NoteAction::Duplicate),
+        Note(NoteAction::Delete),
+        Note(NoteAction::Join),
+        Note(NoteAction::ClearMoves),
+        Note(NoteAction::OctaveUp),
+        Note(NoteAction::OctaveDown),
+        Note(NoteAction::ToKey),
+        Note(NoteAction::OpenUp),
+        Note(NoteAction::MarkCrowded),
+        Louder,
+        Quieter,
+        Note(NoteAction::Quantise),
+        Timing(None),
+        Timing(Some(50)),
+        Timing(Some(75)),
+        Timing(Some(100)),
+        Note(NoteAction::Reshape),
+        Steps,
+        Draw,
+        Snap,
+    ];
+    let after = all.iter().position(|action| *action == Steps);
+    let after = after.unwrap_or(all.len());
+    all.splice(after..after, ToolKind::ALL.map(Reshape));
+    all.extend(Lane::ALL.map(ShowLane));
+    all.extend(GridSize::ALL.map(Grid));
+    all.extend(Auto::ALL.map(AutoGrid));
+    all.extend([FinerGrid, CoarserGrid]);
+    all.extend(KeyChoice::all().map(Key));
+    all.extend(part_length::BARS.map(PartLength));
+    all.push(PartLengthOther);
+    all.push(DoublePart);
+    all.extend([
+        AddTrack(SongTrack::SYNTH),
+        AddTrack(drum_kit::ID),
+        AddSound,
+        ReplaceSound,
+        Track(Choice::Rename),
+        MuteTrack,
+        Solo,
+        Track(Choice::Duplicate),
+        Track(Choice::Up),
+        Track(Choice::Down),
+        Track(Choice::Delete),
+        AddEffect(echo::ID),
+        AddEffect(filter::ID),
+        AddEffect(utility::ID),
+        AddEffect(tone::ID),
+        AddEffect(reverb::ID),
+        ShowInstrument,
+        MoreInstruments,
+    ]);
+    all.extend(effect_row::Choice::ALL.map(Effect));
+    all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
+    all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
+    all.extend([PadChoice::Mute, PadChoice::Solo, PadChoice::Remove].map(Pad));
+    all
+}
+
+impl ActionId {
+    /// Permanent, such as "notes.duplicate". `None` if it belongs to one song. Never change
+    /// or reuse one, because people's own shortcuts are saved with it.
+    pub fn id(self) -> Option<String> {
+        let id = match self {
+            Self::Play => "song.play",
+            Self::PlayOn => "song.play_on",
+            Self::Record => "song.record",
+            Self::Keep => "song.keep",
+            Self::Undo => "song.undo",
+            Self::Redo => "song.redo",
+            Self::New => "song.new",
+            Self::Open => "song.open",
+            Self::Save => "song.save",
+            Self::SaveAs => "song.save_as",
+            Self::EarlierSaves => "song.earlier_saves",
+            Self::Metronome => "song.metronome",
+            Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
+            Self::ClickOnlyRecording => "song.click_only_recording",
+            Self::Loop => "song.loop",
+            Self::LoopClip => "song.loop_clip",
+            Self::DeleteClip => "clip.delete",
+            Self::SplitClips => "clip.split",
+            Self::Export => "song.export",
+            Self::StartEmpty => "song.start_empty",
+            Self::Find => "view.find",
+            Self::ShowNotes => "view.notes",
+            Self::ShowSound => "view.sound",
+            Self::ShowMixer => "view.mixer",
+            Self::ClearPeak => "view.clear_peak",
+            Self::Expand => "view.expand",
+            Self::ShowKeys => "view.keys",
+            Self::Instruments => "view.instruments",
+            Self::ShowFiles => "view.files",
+            Self::SearchPanel => "view.search_panel",
+            Self::ZoomIn => "view.zoom_in",
+            Self::ZoomOut => "view.zoom_out",
+            Self::WindowZoomIn => "view.window_zoom_in",
+            Self::WindowZoomOut => "view.window_zoom_out",
+            Self::WindowZoomReset => "view.window_zoom_reset",
+            Self::MoreSound => "view.more_sound",
+            Self::Theme(Theme::Charcoal) => "theme.charcoal",
+            Self::Theme(Theme::Black) => "theme.black",
+            Self::Theme(Theme::Light) => "theme.light",
+            Self::RestoreShortcuts => "view.restore_shortcuts",
+            Self::Louder => "notes.louder",
+            Self::Quieter => "notes.quieter",
+            Self::Steps => "notes.steps",
+            Self::Draw => "notes.draw",
+            Self::Snap => "notes.snap",
+            Self::ShowLane(lane) => match lane {
+                Lane::Loudness => "notes.show_loudness",
+                Lane::Pedal => "notes.show_pedal",
+                Lane::Bend => "notes.show_bend",
+                Lane::Wheel => "notes.show_wheel",
+            },
+            Self::Note(action) => match action {
+                NoteAction::Fit => "view.fit",
+                NoteAction::ChooseAll => "notes.choose_all",
+                NoteAction::Cut => "notes.cut",
+                NoteAction::Copy => "notes.copy",
+                NoteAction::Paste => "notes.paste",
+                NoteAction::Duplicate => "notes.duplicate",
+                NoteAction::Delete => "notes.delete",
+                NoteAction::Join => "notes.join",
+                NoteAction::ToKey => "notes.to_key",
+                NoteAction::OpenUp => "notes.open_up",
+                NoteAction::MarkCrowded => "notes.mark_crowded",
+                NoteAction::ClearMoves => "notes.clear_movements",
+                NoteAction::OctaveUp => "notes.octave_up",
+                NoteAction::OctaveDown => "notes.octave_down",
+                NoteAction::Quantise => "notes.quantise",
+                NoteAction::Reshape => "notes.reshape",
+            },
+            Self::Timing(None) => "notes.timing_off",
+            Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
+            Self::Reshape(kind) => kind.id(),
+            Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
+            Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
+            // It needs a permanent id of its own here.
+            Self::AddTrack(_) => return None,
+            Self::AddSound => "track.add_sound",
+            Self::ReplaceSound => "track.replace_sound",
+            Self::MuteTrack => "track.mute",
+            Self::Solo => "track.solo",
+            Self::Track(choice) => match choice {
+                Choice::Rename => "track.rename",
+                Choice::Duplicate => "track.duplicate",
+                Choice::Up => "track.up",
+                Choice::Down => "track.down",
+                Choice::Delete => "track.delete",
+            },
+            Self::AddEffect(kind) if kind == echo::ID => "effects.add_echo",
+            Self::AddEffect(kind) if kind == filter::ID => "effects.add_filter",
+            Self::AddEffect(kind) if kind == utility::ID => "effects.add_utility",
+            Self::AddEffect(kind) if kind == tone::ID => "effects.add_tone",
+            Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
+            // It needs a permanent id of its own here.
+            Self::AddEffect(_) => return None,
+            Self::Effect(choice) => match choice {
+                effect_row::Choice::Switch => "effects.switch",
+                effect_row::Choice::Duplicate => "effects.duplicate",
+                effect_row::Choice::Earlier => "effects.earlier",
+                effect_row::Choice::Later => "effects.later",
+                effect_row::Choice::Remove => "effects.remove",
+            },
+            Self::ShowInstrument => "effects.show_instrument",
+            Self::MoreInstruments => "sound.more_instruments",
+            Self::AddDrum(drum) => {
+                let place = drum_kit::PLACES.get(usize::from(drum))?;
+                let name = place.name.to_lowercase().replace(' ', "_");
+                return Some(format!("pads.add.{name}"));
+            }
+            Self::Pad(choice) => match choice {
+                PadChoice::Mute => "pads.mute",
+                PadChoice::Solo => "pads.solo",
+                PadChoice::Remove => "pads.remove",
+                // It is the same as `ReplaceSound`.
+                PadChoice::Rename | PadChoice::Color | PadChoice::Replace => return None,
+            },
+            Self::ChooseTrack(_) | Self::ShowEffect(_) => return None,
+            Self::Grid(size) => return Some(format!("grid.{}", size.name())),
+            Self::AutoGrid(Auto::Straight) => "grid.auto",
+            Self::AutoGrid(Auto::Triplets) => "grid.auto triplets",
+            Self::FinerGrid => "grid.finer",
+            Self::CoarserGrid => "grid.coarser",
+            Self::Key(choice) => return Some(choice.id()),
+            Self::PartLength(bars) => return Some(format!("clip.bars_{bars}")),
+            Self::PartLengthOther => "clip.length",
+            Self::DoublePart => "clip.double",
+            Self::Preset(id) => return Some(format!("sound.{}", id.0)),
+        };
+        Some(id.into())
+    }
+
+    /// The heading that it belongs to.
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::Play
+            | Self::PlayOn
+            | Self::Record
+            | Self::Keep
+            | Self::Undo
+            | Self::Redo
+            | Self::New
+            | Self::Open
+            | Self::Save
+            | Self::SaveAs
+            | Self::EarlierSaves
+            | Self::Metronome
+            | Self::CountIn(_)
+            | Self::ClickOnlyRecording
+            | Self::Loop
+            | Self::LoopClip
+            | Self::DeleteClip
+            | Self::SplitClips
+            | Self::Export
+            | Self::StartEmpty
+            | Self::Key(_) => "Song",
+            Self::Find
+            | Self::ShowNotes
+            | Self::ShowSound
+            | Self::ShowMixer
+            | Self::ClearPeak
+            | Self::Expand
+            | Self::ShowKeys
+            | Self::Instruments
+            | Self::ShowFiles
+            | Self::SearchPanel
+            | Self::Note(NoteAction::Fit)
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::WindowZoomIn
+            | Self::WindowZoomOut
+            | Self::WindowZoomReset
+            | Self::MoreSound
+            | Self::Theme(_)
+            | Self::RestoreShortcuts => "View",
+            Self::Note(_)
+            | Self::Louder
+            | Self::Quieter
+            | Self::Steps
+            | Self::Draw
+            | Self::Snap
+            | Self::ShowLane(_)
+            | Self::Grid(_)
+            | Self::Timing(_)
+            | Self::AutoGrid(_)
+            | Self::FinerGrid
+            | Self::CoarserGrid
+            | Self::PartLength(_)
+            | Self::PartLengthOther
+            | Self::DoublePart
+            | Self::Reshape(_) => "Notes",
+            Self::AddDrum(_) | Self::Pad(_) => "Drum pads",
+            Self::AddTrack(_)
+            | Self::AddSound
+            | Self::ReplaceSound
+            | Self::MuteTrack
+            | Self::Solo
+            | Self::Track(_)
+            | Self::ChooseTrack(_) => "Tracks",
+            Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
+                "Effects"
+            }
+            Self::Preset(_) | Self::MoreInstruments => "Sounds",
+        }
+    }
+
+    /// Whether people may choose its keys.
+    pub fn can_change_keys(self) -> bool {
+        // An instrument from a pack is not in `all()`, so `Shortcuts` could not keep its keys,
+        // and giving it some would only take them from something else.
+        if let Self::Preset(id) = self
+            && !PRESETS.iter().chain(KITS).any(|preset| preset.id == id)
+        {
+            return false;
+        }
+        self.id().is_some() && !matches!(self.default_keys(), Some(Keys::Fixed(_)))
+    }
+
+    /// Other words that find it.
+    pub fn search_words(self) -> &'static str {
+        match self {
+            Self::Play => "start pause",
+            Self::PlayOn => "carry on resume continue",
+            Self::Record => "capture",
+            Self::Keep => "capture before missed retrospective",
+            Self::Undo => "back mistake",
+            Self::Redo => "again",
+            Self::New => "create project",
+            Self::Open => "load project",
+            Self::Save => "keep",
+            Self::SaveAs => "copy rename",
+            Self::EarlierSaves => "versions history backup restore revert previous",
+            Self::Metronome => "click beat count",
+            Self::CountIn(_) => "metronome precount before recording",
+            Self::ClickOnlyRecording => "metronome beat silent",
+            Self::Loop => "repeat cycle",
+            Self::LoopClip => "repeat cycle around",
+            Self::DeleteClip => "remove erase",
+            Self::SplitClips => "cut divide",
+            Self::Export => "wav bounce render mixdown",
+            Self::StartEmpty => "clear blank",
+            Self::Find => "search help shortcuts",
+            Self::ShowNotes => "piano roll grid",
+            Self::ShowSound => "synth instrument",
+            Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::ClearPeak => "meter reset loud clip",
+            Self::Expand => "bigger full",
+            Self::ShowKeys => "piano keyboard",
+            Self::Instruments => "panel browser sounds library presets",
+            Self::ShowFiles => "folders samples browser",
+            Self::SearchPanel => "find sounds samples folders",
+            Self::ZoomIn => "closer",
+            Self::ZoomOut => "further",
+            Self::WindowZoomIn => "bigger larger scale interface text size",
+            Self::WindowZoomOut => "smaller scale interface text size",
+            Self::WindowZoomReset => "usual 100% scale interface text size",
+            Self::MoreSound => "advanced details more fewer",
+            Self::Theme(theme) if theme.is_dark() => "colours colors appearance dark mode",
+            Self::Theme(_) => "colours colors appearance bright mode",
+            Self::RestoreShortcuts => "reset default",
+            Self::Louder | Self::Quieter => "velocity volume",
+            Self::Steps => "step sequencer drums beat pattern boxes",
+            Self::Draw => "pencil click add notes mode",
+            Self::Snap => "grid magnet",
+            Self::ShowLane(lane) => match lane {
+                Lane::Loudness => "velocity volume lane",
+                Lane::Pedal => "sustain hold lane",
+                Lane::Bend => "pitch wheel lane",
+                Lane::Wheel => "modulation vibrato lane",
+            },
+            Self::Note(action) => match action {
+                NoteAction::Fit => "zoom everything",
+                NoteAction::ChooseAll => "select",
+                NoteAction::Cut | NoteAction::Copy | NoteAction::Paste => "",
+                NoteAction::Duplicate => "repeat copy",
+                NoteAction::Delete => "remove erase",
+                NoteAction::Join => "merge glue one",
+                NoteAction::ToKey => "scale fit in tune",
+                NoteAction::ClearMoves => "remove slide wobble vibrato",
+                NoteAction::OctaveUp => "higher transpose",
+                NoteAction::OctaveDown => "lower transpose",
+                NoteAction::Quantise => "quantize timing tidy",
+                NoteAction::Reshape => "transform change tools",
+                NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
+            },
+            Self::Timing(_) => "quantize quantise loose tight groove",
+            Self::Reshape(kind) => kind.other_names(),
+            Self::Grid(_) => "snap step",
+            Self::AutoGrid(_) => "snap step zoom adaptive",
+            Self::FinerGrid => "snap step smaller",
+            Self::CoarserGrid => "snap step bigger wider",
+            Self::Key(_) => "key scale tune notes fit",
+            Self::PartLength(_) | Self::PartLengthOther => "bars part loop longer shorter repeat",
+            Self::DoublePart => "copy repeat twice bars longer",
+            Self::AddTrack(_) => "new instrument",
+            Self::AddSound => "import sample audio wav load new track",
+            Self::ReplaceSound => "change swap sample audio wav load",
+            Self::MuteTrack => "silence quiet",
+            Self::Solo => "hear only alone",
+            Self::Track(choice) => match choice {
+                Choice::Rename => "name",
+                Choice::Duplicate => "copy double clone",
+                Choice::Up | Choice::Down => "order",
+                Choice::Delete => "remove erase",
+            },
+            Self::ChooseTrack(_) => "choose instrument",
+            Self::AddEffect(kind) if kind == filter::ID => "cutoff low pass high pass sweep fx",
+            Self::AddEffect(kind) if kind == utility::ID => "gain volume width stereo mono bass fx",
+            Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
+            Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
+            Self::AddEffect(_) => "new delay fx",
+            Self::Effect(choice) => match choice {
+                effect_row::Choice::Switch => "bypass fx",
+                effect_row::Choice::Duplicate => "copy double clone fx",
+                effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
+                effect_row::Choice::Remove => "delete erase fx",
+            },
+            Self::ShowInstrument => "synth drums",
+            Self::MoreInstruments => "download packs orchestra piano guitar recorded",
+            Self::ShowEffect(_) => "show fx",
+            Self::AddDrum(_) => "new pad sound",
+            Self::Pad(_) => "drum",
+            Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
+            Self::Preset(id) => {
+                let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
+                match preset.map(|preset| preset.category) {
+                    Some(Category::Drums) => "drum kit preset",
+                    Some(Category::Bass) => "bass preset",
+                    Some(Category::Lead) => "lead preset",
+                    Some(Category::Pluck) => "pluck preset",
+                    Some(Category::Keys) => "keys preset",
+                    Some(Category::Pad) => "pad preset",
+                    Some(Category::Organ) => "organ preset",
+                    Some(Category::Strings) => "strings preset",
+                    Some(Category::Brass) => "brass preset",
+                    Some(Category::Bells) => "bells preset",
+                    Some(Category::Effects) => "effects preset",
+                    Some(Category::Guitar) => "guitar preset",
+                    Some(Category::Woodwind) => "woodwind preset",
+                    None => "preset",
+                }
+            }
+        }
+    }
+
+    pub fn default_keys(self) -> Option<Keys> {
+        let command = |key| Keys::Command { key, shift: false };
+        let letter = |letter| command(Key::Character(letter));
+        let shifted = |letter| Keys::Command {
+            key: Key::Character(letter),
+            shift: true,
+        };
+        Some(match self {
+            Self::Play => Keys::Fixed("Space"),
+            Self::PlayOn => Keys::Fixed("⇧ Space"),
+            Self::Record => letter('r'),
+            Self::Keep => shifted('r'),
+            Self::Undo => letter('z'),
+            Self::Redo => shifted('z'),
+            Self::New => letter('n'),
+            Self::Open => letter('o'),
+            Self::Save => letter('s'),
+            Self::SaveAs => shifted('s'),
+            Self::Export => letter('e'),
+            Self::Loop => letter('l'),
+            Self::LoopClip => shifted('l'),
+            Self::SplitClips => letter('t'),
+            Self::Find => letter('k'),
+            Self::SearchPanel => letter('f'),
+            Self::ShowNotes => letter('1'),
+            Self::ShowSound => letter('2'),
+            Self::ShowMixer => letter('3'),
+            Self::ShowKeys => shifted('k'),
+            Self::ZoomIn => letter(']'),
+            Self::ZoomOut => letter('['),
+            // As in a browser.
+            Self::WindowZoomIn => letter('='),
+            Self::WindowZoomOut => letter('-'),
+            Self::WindowZoomReset => letter('0'),
+            Self::Draw => letter('b'),
+            Self::Louder => command(Key::Up),
+            Self::Quieter => command(Key::Down),
+            Self::Note(action) => match action {
+                NoteAction::Fit => letter('9'),
+                NoteAction::ChooseAll => letter('a'),
+                NoteAction::Cut => letter('x'),
+                NoteAction::Copy => letter('c'),
+                NoteAction::Paste => letter('v'),
+                NoteAction::Duplicate => letter('d'),
+                NoteAction::Delete => Keys::Fixed("⌫"),
+                NoteAction::OctaveUp => Keys::Fixed("⇧ ↑"),
+                NoteAction::OctaveDown => Keys::Fixed("⇧ ↓"),
+                NoteAction::Quantise => letter('u'),
+                NoteAction::Join
+                | NoteAction::ToKey
+                | NoteAction::ClearMoves
+                | NoteAction::Reshape
+                | NoteAction::OpenUp
+                | NoteAction::MarkCrowded => {
+                    return None;
+                }
+            },
+            _ => return None,
+        })
+    }
+
+    /// Whether holding its keys down does it again.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::Undo
+                | Self::Redo
+                | Self::ZoomIn
+                | Self::ZoomOut
+                | Self::WindowZoomIn
+                | Self::WindowZoomOut
+                | Self::Louder
+                | Self::Quieter
+        )
+    }
+
+    /// Whether its shortcut is for the grid, so that it needs the Notes tab to be showing
+    /// and means something else while text is being typed.
+    pub fn is_for_grid(self) -> bool {
+        matches!(
+            self,
+            Self::Note(_)
+                | Self::ZoomIn
+                | Self::ZoomOut
+                | Self::Louder
+                | Self::Quieter
+                | Self::Draw
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    /// Held with Command. Shift counts only with letters and named keys,
+    /// because a symbol already says whether Shift was held.
+    Command { key: Key, shift: bool },
+    /// The widgets handle these themselves. This is the text to show.
+    Fixed(&'static str),
+}
+
+/// The keys with a name in the settings file.
+const NAMED: [(&str, Key); 11] = [
+    ("up", Key::Up),
+    ("down", Key::Down),
+    ("left", Key::Left),
+    ("right", Key::Right),
+    ("home", Key::Home),
+    ("end", Key::End),
+    ("pageup", Key::PageUp),
+    ("pagedown", Key::PageDown),
+    ("enter", Key::Enter),
+    ("backspace", Key::Backspace),
+    ("delete", Key::Delete),
+];
+
+pub const NEEDS_COMMAND: &str = "Hold ⌘ as well. Letters on their own play notes.";
+pub const ONLY_COMMAND: &str = "Use only ⌘, or ⇧ and ⌘.";
+pub const FOR_THE_MAC: &str = "Your Mac uses this one.";
+
+impl Keys {
+    /// The keys that someone pressed for an action, or why they cannot be used. There is
+    /// nothing to say about keys that are not meant as an answer.
+    pub fn chosen(key: Key, modifiers: Modifiers) -> Result<Self, Option<&'static str>> {
+        if !modifiers.command {
+            return Err(Some(NEEDS_COMMAND));
+        }
+        if modifiers.word || modifiers.control {
+            return Err(Some(ONLY_COMMAND));
+        }
+        let keys = Self::pressed(key, modifiers).ok_or(None)?;
+        if let Self::Command {
+            key: Key::Character('q' | 'h'),
+            shift: false,
+        } = keys
+        {
+            return Err(Some(FOR_THE_MAC));
+        }
+        // Whatever can be written can be used.
+        keys.write().map(|_| keys).ok_or(None)
+    }
+
+    /// As in the settings file. `None` if it is not allowed.
+    pub fn read(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix("cmd+")?;
+        let (shift, name) = match rest.strip_prefix("shift+") {
+            Some(name) => (true, name),
+            None => (false, rest),
+        };
+        let named = NAMED.iter().find(|(other, _)| *other == name);
+        let mut letters = name.chars();
+        let key = match (named, letters.next(), letters.next()) {
+            (Some((_, key)), ..) => *key,
+            (None, Some(letter), None) => Key::Character(letter),
+            _ => return None,
+        };
+        let keys = Self::Command { key, shift };
+        // There is only one way to write each.
+        (keys.write()? == text).then_some(keys)
+    }
+
+    /// `None` if it is not allowed.
+    pub fn write(self) -> Option<String> {
+        let Self::Command { key, shift } = self else {
+            return None;
+        };
+        let held = Modifiers {
+            command: true,
+            shift,
+            ..Modifiers::default()
+        };
+        // Such as Shift with a symbol, which no press can mean.
+        if Self::pressed(key, held) != Some(self) {
+            return None;
+        }
+        let name = match key {
+            Key::Character('q' | 'h') if !shift => return None,
+            Key::Character(letter) if letter.is_whitespace() || letter.is_control() => return None,
+            Key::Character(letter) => letter.to_string(),
+            _ => NAMED.iter().find(|(_, other)| *other == key)?.0.into(),
+        };
+        Some(format!("cmd+{}{name}", if shift { "shift+" } else { "" }))
+    }
+
+    /// What a key press means, if it could be a shortcut.
+    pub fn pressed(key: Key, modifiers: Modifiers) -> Option<Self> {
+        if !modifiers.command || modifiers.control {
+            return None;
+        }
+        let (key, shift) = match key {
+            // The same key on many keyboards.
+            Key::Character('+') => (Key::Character('='), false),
+            Key::Character(symbol) if !symbol.is_alphabetic() => (key, false),
+            Key::Character(letter) => {
+                let mut small = letter.to_lowercase();
+                // A few letters have no single small one.
+                let small = small.next().filter(|_| small.next().is_none());
+                (Key::Character(small.unwrap_or(letter)), modifiers.shift)
+            }
+            _ => (key, modifiers.shift),
+        };
+        Some(Self::Command { key, shift })
+    }
+
+    /// As menus show it, such as "⇧⌘Z".
+    pub fn shown(self) -> String {
+        let (key, shift) = match self {
+            Self::Fixed(text) => return text.into(),
+            Self::Command { key, shift } => (key, shift),
+        };
+        let name = match key {
+            Key::Left => "←",
+            Key::Right => "→",
+            Key::Up => "↑",
+            Key::Down => "↓",
+            Key::Home => " Home",
+            Key::End => " End",
+            Key::PageUp => " Page Up",
+            Key::PageDown => " Page Down",
+            Key::Tab => " Tab",
+            Key::Enter => " Enter",
+            Key::Space => " Space",
+            Key::Escape => " Esc",
+            Key::Backspace => "⌫",
+            Key::Delete => "⌦",
+            Key::Character(letter) => &letter.to_uppercase().to_string(),
+        };
+        format!("{}⌘{name}", if shift { "⇧" } else { "" })
+    }
+}
+
+/// Which keys do what.
+pub struct Shortcuts {
+    /// Whatever has keys. No two have the same.
+    keys: Vec<(ActionId, Keys)>,
+    /// What the settings file says, by action id, including what cannot be used.
+    changes: BTreeMap<String, Option<String>>,
+}
+
+/// A change to one line of the settings file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Set(Option<String>),
+    Remove,
+}
+
+impl Change {
+    pub fn make(self, id: String, shortcuts: &mut BTreeMap<String, Option<String>>) {
+        match self {
+            Self::Set(keys) => _ = shortcuts.insert(id, keys),
+            Self::Remove => _ = shortcuts.remove(&id),
+        }
+    }
+}
+
+impl Default for Shortcuts {
+    /// The default keys.
+    fn default() -> Self {
+        Self::with(&BTreeMap::new())
+    }
+}
+
+/// What a line of the settings file says about an action, if this version can use it.
+fn change_to(action: ActionId, changes: &BTreeMap<String, Option<String>>) -> Option<Option<Keys>> {
+    if !action.can_change_keys() {
+        return None;
+    }
+    match changes.get(&action.id()?)? {
+        None => Some(None),
+        Some(text) => Keys::read(text).map(Some),
+    }
+}
+
+impl Shortcuts {
+    /// The default keys, apart from these changes. What people chose wins over a default,
+    /// and the first in the list wins if two of their choices are the same.
+    pub fn with(changes: &BTreeMap<String, Option<String>>) -> Self {
+        let all = all();
+        let mut keys: Vec<(ActionId, Keys)> = Vec::new();
+        for chosen in [true, false] {
+            for action in &all {
+                let change = change_to(*action, changes);
+                let wanted = match change {
+                    Some(wanted) if chosen => wanted,
+                    None if !chosen => action.default_keys(),
+                    _ => None,
+                };
+                if let Some(wanted) = wanted
+                    && keys.iter().all(|(_, other)| *other != wanted)
+                {
+                    keys.push((*action, wanted));
+                }
+            }
+        }
+        Self {
+            keys,
+            changes: changes.clone(),
+        }
+    }
+
+    /// Gives an action these keys, and takes them from whatever had them.
+    /// Returns what to write in the file.
+    pub fn set(&mut self, action: ActionId, keys: Option<Keys>) -> Vec<(String, Change)> {
+        if !action.can_change_keys() {
+            return Vec::new();
+        }
+        let line = |action: ActionId, keys: Option<Keys>| {
+            let change = if keys == action.default_keys() {
+                Change::Remove
+            } else {
+                Change::Set(keys.and_then(Keys::write))
+            };
+            Some((action.id()?, change))
+        };
+        let mut lines = Vec::new();
+        for other in all().into_iter().filter(|other| *other != action) {
+            // The file may also have given them to an action that did not get them.
+            let had = self.keys(other).filter(|_| other.can_change_keys());
+            let wanted = change_to(other, &self.changes).flatten();
+            if keys.is_some() && [had, wanted].contains(&keys) {
+                lines.extend(line(other, None));
+            }
+        }
+        lines.extend(line(action, keys));
+        self.make(&lines);
+        lines
+    }
+
+    /// Goes back to the default keys. Returns what to write in the file.
+    pub fn restore(&mut self) -> Vec<(String, Change)> {
+        let ids = all().into_iter().filter_map(ActionId::id);
+        let ids = ids.filter(|id| self.changes.contains_key(id));
+        let lines: Vec<_> = ids.map(|id| (id, Change::Remove)).collect();
+        self.make(&lines);
+        lines
+    }
+
+    /// Makes these changes just as they will be read back the next time.
+    fn make(&mut self, lines: &[(String, Change)]) {
+        for (id, change) in lines {
+            change.clone().make(id.clone(), &mut self.changes);
+        }
+        *self = Self::with(&self.changes);
+    }
+
+    pub fn is_default(&self, action: ActionId) -> bool {
+        self.keys(action) == action.default_keys()
+    }
+
+    pub fn are_default(&self) -> bool {
+        all().into_iter().all(|action| self.is_default(action))
+    }
+
+    pub fn keys(&self, action: ActionId) -> Option<Keys> {
+        let mut keys = self.keys.iter();
+        keys.find(|(other, _)| *other == action)
+            .map(|(_, keys)| *keys)
+    }
+
+    pub fn action(&self, keys: Keys) -> Option<ActionId> {
+        let mut all = self.keys.iter();
+        all.find(|(_, other)| *other == keys)
+            .map(|(action, _)| *action)
+    }
+}
+
+/// Something that can be done now, or the reason why not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub action: ActionId,
+    pub name: String,
+    pub reason: Option<&'static str>,
+}
+
+/// Places in `entries`, best first. `recent` has the latest first.
+pub fn find(typed: &str, entries: &[Entry], recent: &[ActionId]) -> Vec<usize> {
+    let typed = typed.to_lowercase();
+    let typed: Vec<_> = typed.split_whitespace().collect();
+    let recent = &recent[..recent.len().min(RECENT)];
+    let mut found: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(place, entry)| {
+            let starts = |text: &str, typed: &str| {
+                text.split_whitespace().any(|word| word.starts_with(typed))
+            };
+            let name = entry.name.to_lowercase();
+            let mut only_name = true;
+            for word in &typed {
+                if starts(&name, word) {
+                    continue;
+                }
+                only_name = false;
+                let group = entry.action.group().to_lowercase();
+                if !starts(&group, word) && !starts(entry.action.search_words(), word) {
+                    return None;
+                }
+            }
+            let used = recent.iter().position(|action| *action == entry.action);
+            let used = used.unwrap_or(RECENT);
+            Some((!only_name, entry.reason.is_some(), used, place))
+        })
+        .collect();
+    found.sort_unstable();
+    found.into_iter().map(|(.., place)| place).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    const NONE: Modifiers = Modifiers {
+        shift: false,
+        command: false,
+        word: false,
+        control: false,
+    };
+    const COMMAND: Modifiers = Modifiers {
+        command: true,
+        ..NONE
+    };
+
+    fn entry(action: ActionId, name: &str) -> Entry {
+        Entry {
+            action,
+            name: name.into(),
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn a_pack_instrument_takes_no_keys_from_anything() {
+        // A number that no built-in sound has, as the instruments from packs have.
+        let pack = ActionId::Preset(PresetId(3_388_150_939));
+        let mut shortcuts = Shortcuts::default();
+        let export = shortcuts.keys(ActionId::Export);
+        assert!(export.is_some());
+        assert!(!pack.can_change_keys());
+        assert!(shortcuts.set(pack, export).is_empty());
+        assert_eq!(shortcuts.keys(ActionId::Export), export);
+        assert!(ActionId::Preset(PRESETS[0].id).can_change_keys());
+    }
+
+    fn some() -> Vec<Entry> {
+        let mut entries = vec![
+            entry(ActionId::Undo, "Undo"),
+            entry(ActionId::Note(NoteAction::Copy), "Copy"),
+            entry(ActionId::Note(NoteAction::Duplicate), "Duplicate"),
+            entry(ActionId::Note(NoteAction::OctaveUp), "Octave up"),
+            entry(ActionId::Track(Choice::Up), "Move the track up"),
+            entry(ActionId::Louder, "Louder"),
+            entry(ActionId::Grid(GridSize::Sixteenth), "Grid: 1/16"),
+        ];
+        entries[4].reason = Some("This is the first track.");
+        entries
+    }
+
+    fn found(typed: &str, recent: &[ActionId]) -> Vec<String> {
+        let entries = some();
+        let places = find(typed, &entries, recent).into_iter();
+        places.map(|place| entries[place].name.clone()).collect()
+    }
+
+    #[test]
+    fn every_id_is_different_and_only_a_songs_own_tracks_have_none() {
+        let ids: Vec<_> = all().iter().map(|action| action.id().unwrap()).collect();
+        let different: BTreeSet<_> = ids.iter().collect();
+        assert_eq!(different.len(), ids.len());
+        assert_eq!(ActionId::ChooseTrack(TrackId::new(1)).id(), None);
+        for id in ["song.play", "view.fit", "grid.1/16", "sound.2"] {
+            assert!(ids.iter().any(|other| other == id), "{id}");
+        }
+    }
+
+    /// People's own shortcuts are saved with these. Add new ones, but never change one.
+    #[test]
+    fn no_id_ever_changes() {
+        let mut ids: Vec<_> = [
+            "song.play",
+            "song.play_on",
+            "song.record",
+            "song.keep",
+            "song.undo",
+            "song.redo",
+            "song.new",
+            "song.open",
+            "song.save",
+            "song.save_as",
+            "song.earlier_saves",
+            "song.metronome",
+            "song.count_in_0",
+            "song.count_in_1",
+            "song.count_in_2",
+            "song.click_only_recording",
+            "song.loop",
+            "song.loop_clip",
+            "clip.delete",
+            "clip.split",
+            "song.export",
+            "song.start_empty",
+            "view.find",
+            "view.notes",
+            "view.sound",
+            "view.mixer",
+            "view.clear_peak",
+            "view.expand",
+            "view.keys",
+            "view.instruments",
+            "view.files",
+            "view.search_panel",
+            "view.fit",
+            "view.zoom_in",
+            "view.zoom_out",
+            "view.window_zoom_in",
+            "view.window_zoom_out",
+            "view.window_zoom_reset",
+            "view.more_sound",
+            "theme.charcoal",
+            "theme.black",
+            "theme.light",
+            "view.restore_shortcuts",
+            "notes.choose_all",
+            "notes.cut",
+            "notes.copy",
+            "notes.paste",
+            "notes.duplicate",
+            "notes.delete",
+            "notes.join",
+            "notes.clear_movements",
+            "notes.octave_up",
+            "notes.octave_down",
+            "notes.to_key",
+            "notes.open_up",
+            "notes.mark_crowded",
+            "notes.louder",
+            "notes.quieter",
+            "notes.quantise",
+            "notes.timing_off",
+            "notes.timing_50",
+            "notes.timing_75",
+            "notes.timing_100",
+            "notes.reshape",
+            "reshape.line_up",
+            "reshape.lengths",
+            "reshape.loosen",
+            "reshape.speed",
+            "reshape.backwards",
+            "reshape.upside_down",
+            "reshape.strum",
+            "reshape.bend_time",
+            "reshape.shape_loudness",
+            "reshape.pattern",
+            "reshape.split",
+            "reshape.grace_notes",
+            "reshape.fill_gaps",
+            "reshape.swap_round",
+            "reshape.slide",
+            "reshape.wobble",
+            "notes.steps",
+            "notes.draw",
+            "notes.snap",
+            "notes.show_loudness",
+            "notes.show_pedal",
+            "notes.show_bend",
+            "notes.show_wheel",
+            "grid.1 bar",
+            "grid.1/2",
+            "grid.1/4",
+            "grid.1/8",
+            "grid.1/16",
+            "grid.1/32",
+            "grid.1/4 triplet",
+            "grid.1/8 triplet",
+            "grid.1/16 triplet",
+            "grid.auto",
+            "grid.auto triplets",
+            "grid.finer",
+            "grid.coarser",
+            "key.none",
+            "key.root.0",
+            "key.root.1",
+            "key.root.2",
+            "key.root.3",
+            "key.root.4",
+            "key.root.5",
+            "key.root.6",
+            "key.root.7",
+            "key.root.8",
+            "key.root.9",
+            "key.root.10",
+            "key.root.11",
+            "key.scale.major",
+            "key.scale.minor",
+            "key.scale.harmonic minor",
+            "key.scale.dorian",
+            "key.scale.mixolydian",
+            "key.scale.major pentatonic",
+            "key.scale.minor pentatonic",
+            "key.scale.blues",
+            "key.keep",
+            "key.only",
+            "key.part",
+            "clip.bars_1",
+            "clip.bars_2",
+            "clip.bars_3",
+            "clip.bars_4",
+            "clip.bars_6",
+            "clip.bars_8",
+            "clip.bars_12",
+            "clip.bars_16",
+            "clip.length",
+            "clip.double",
+            "track.add_synth",
+            "track.add_drums",
+            "track.add_sound",
+            "track.replace_sound",
+            "track.rename",
+            "track.mute",
+            "track.solo",
+            "track.duplicate",
+            "track.up",
+            "track.down",
+            "track.delete",
+            "effects.add_echo",
+            "effects.add_filter",
+            "effects.add_utility",
+            "effects.add_tone",
+            "effects.add_reverb",
+            "effects.show_instrument",
+            "sound.more_instruments",
+            "effects.switch",
+            "effects.duplicate",
+            "effects.earlier",
+            "effects.later",
+            "effects.remove",
+        ]
+        .map(String::from)
+        .into();
+        // The synth's sounds in the order of its list, and then the kits.
+        let synth = [
+            1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
+            7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12, 74,
+            75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91, 221,
+            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53, 54, 55,
+            56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214, 215, 69,
+            70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
+        ];
+        ids.extend(
+            synth
+                .into_iter()
+                .chain(101..=116)
+                .map(|preset| format!("sound.{preset}")),
+        );
+        ids.extend(
+            [
+                "add.kick",
+                "add.snare",
+                "add.clap",
+                "add.closed_hat",
+                "add.open_hat",
+                "add.tom",
+                "mute",
+                "solo",
+                "remove",
+            ]
+            .map(|pad| format!("pads.{pad}")),
+        );
+        // In the order of the list, so that no two can be swapped either.
+        let now = all().into_iter().map(|action| action.id().unwrap());
+        assert_eq!(now.collect::<Vec<_>>(), ids);
+    }
+
+    #[test]
+    fn no_two_actions_share_keys_and_none_is_a_bare_letter() {
+        let keys = all().into_iter().filter_map(ActionId::default_keys);
+        let keys: Vec<_> = keys.collect();
+        for (i, one) in keys.iter().enumerate() {
+            assert!(!keys[..i].contains(one), "{one:?}");
+            assert!(one.shown().chars().count() > 1 || one.shown() == "⌫");
+            if let Keys::Command { key, shift } = *one {
+                let held = Modifiers { shift, ..COMMAND };
+                assert_eq!(Keys::pressed(key, held), Some(*one), "it can be pressed");
+                assert_eq!(Keys::pressed(key, NONE), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_means_a_shortcut_only_with_command() {
+        let shortcuts = Shortcuts::default();
+        let action = |key, modifiers| shortcuts.action(Keys::pressed(key, modifiers)?);
+        let shift = Modifiers {
+            shift: true,
+            ..COMMAND
+        };
+        let control = Modifiers {
+            control: true,
+            ..COMMAND
+        };
+        let option = Modifiers {
+            word: true,
+            ..COMMAND
+        };
+        let z = Key::Character('z');
+        assert_eq!(action(z, COMMAND), Some(ActionId::Undo));
+        assert_eq!(action(z, option), Some(ActionId::Undo));
+        assert_eq!(action(z, shift), Some(ActionId::Redo));
+        assert_eq!(action(z, NONE), None);
+        assert_eq!(action(z, control), None);
+        assert_eq!(action(Key::Up, COMMAND), Some(ActionId::Louder));
+        assert_eq!(action(Key::Up, shift), None);
+        // Shift is how many keyboards type these.
+        for key in ['=', '+'].map(Key::Character) {
+            for held in [COMMAND, shift] {
+                assert_eq!(action(key, held), Some(ActionId::WindowZoomIn));
+            }
+        }
+        assert_eq!(action(Key::Space, COMMAND), None);
+    }
+
+    #[test]
+    fn keys_are_shown_as_in_a_menu() {
+        let shown = |action: ActionId| action.default_keys().unwrap().shown();
+        assert_eq!(shown(ActionId::Redo), "⇧⌘Z");
+        assert_eq!(shown(ActionId::Find), "⌘K");
+        assert_eq!(shown(ActionId::Louder), "⌘↑");
+        assert_eq!(shown(ActionId::ZoomIn), "⌘]");
+        assert_eq!(shown(ActionId::Play), "Space");
+        assert_eq!(Shortcuts::default().keys(ActionId::Snap), None);
+    }
+
+    #[test]
+    fn with_nothing_typed_everything_is_found() {
+        let all = [
+            "Undo",
+            "Copy",
+            "Duplicate",
+            "Octave up",
+            "Louder",
+            "Grid: 1/16",
+            "Move the track up",
+        ];
+        assert_eq!(found("", &[]), all);
+        assert_eq!(found("  ", &[]), all);
+    }
+
+    #[test]
+    fn the_newer_groups_have_their_words() {
+        let words = |name: &str| {
+            let preset = PRESETS.iter().find(|preset| preset.name == name);
+            ActionId::Preset(preset.expect("there is one").id).search_words()
+        };
+        assert_eq!(words("Stone Chapel"), "organ preset");
+        assert_eq!(words("Thin Air"), "strings preset");
+        assert_eq!(words("Town Band"), "brass preset");
+        assert_eq!(words("Winding Key"), "bells preset");
+        assert_eq!(words("Slow Lift"), "effects preset");
+    }
+
+    #[test]
+    fn words_match_from_their_start_in_any_order() {
+        assert_eq!(found("o", &[]), ["Octave up", "Move the track up"]);
+        assert_eq!(found("up oct", &[]), ["Octave up"]);
+        assert_eq!(found("OCT Up", &[]), ["Octave up"]);
+        assert_eq!(found("1/16", &[]), ["Grid: 1/16"]);
+        assert_eq!(found("velo", &[]), ["Louder"]);
+        assert_eq!(found("ouder", &[]), [""; 0]);
+        assert_eq!(found("octave zebra", &[]), [""; 0]);
+    }
+
+    #[test]
+    fn a_name_comes_before_other_words_and_what_can_run_before_what_cannot() {
+        // "Duplicate" is also found by "copy".
+        assert_eq!(found("copy", &[]), ["Copy", "Duplicate"]);
+        let recent = [ActionId::Note(NoteAction::Duplicate)];
+        assert_eq!(found("copy", &recent), ["Copy", "Duplicate"]);
+        assert_eq!(found("up", &[]), ["Octave up", "Move the track up"]);
+        let recent = [ActionId::Track(Choice::Up)];
+        assert_eq!(found("up", &recent), ["Octave up", "Move the track up"]);
+        // One word in the name is not enough.
+        assert_eq!(found("notes d", &[]), ["Duplicate"]);
+    }
+
+    #[test]
+    fn the_last_five_that_were_used_come_first() {
+        let recent = [ActionId::Louder, ActionId::Note(NoteAction::Copy)];
+        assert_eq!(found("", &recent)[..3], ["Louder", "Copy", "Undo"]);
+        let mut many = vec![ActionId::Play; RECENT];
+        many.push(ActionId::Louder);
+        assert_eq!(found("", &many)[0], "Undo");
+    }
+
+    const SHIFT: Modifiers = Modifiers {
+        shift: true,
+        ..COMMAND
+    };
+
+    /// Everything that may be chosen on an ordinary keyboard.
+    fn allowed() -> Vec<Keys> {
+        let characters = "abcdefghijklmnopqrstuvwxyz0123456789-=[];',./\\`!?é";
+        let keys = characters.chars().map(Key::Character);
+        let keys = keys.chain(NAMED.map(|(_, key)| key));
+        let keys = keys.flat_map(|key| [COMMAND, SHIFT].map(|held| Keys::chosen(key, held)));
+        let mut allowed = Vec::new();
+        for keys in keys.flatten() {
+            // Shift changes nothing for a symbol.
+            if !allowed.contains(&keys) {
+                allowed.push(keys);
+            }
+        }
+        allowed
+    }
+
+    fn keys(text: &str) -> Keys {
+        Keys::read(text).unwrap_or_else(|| panic!("{text} is not allowed"))
+    }
+
+    fn changes(lines: &[(&str, Option<&str>)]) -> BTreeMap<String, Option<String>> {
+        let lines = lines.iter();
+        lines
+            .map(|(id, keys)| (id.to_string(), keys.map(String::from)))
+            .collect()
+    }
+
+    #[test]
+    fn keys_are_read_as_they_were_written() {
+        let allowed = allowed();
+        assert!(allowed.len() > 90, "{}", allowed.len());
+        for keys in allowed {
+            let text = keys.write().unwrap();
+            assert_eq!(Keys::read(&text), Some(keys), "{text}");
+        }
+        for (text, shown) in [
+            ("cmd+e", "⌘E"),
+            ("cmd+shift+e", "⇧⌘E"),
+            ("cmd+=", "⌘="),
+            ("cmd+-", "⌘-"),
+            ("cmd+shift+pageup", "⇧⌘ Page Up"),
+        ] {
+            assert_eq!(keys(text).shown(), shown);
+        }
+        for text in [
+            "",
+            "e",
+            "cmd",
+            "cmd+",
+            "cmd+shift+",
+            "shift+cmd+e",
+            "cmd+E",
+            "cmd+ee",
+            "cmd+shift+1",
+            "cmd++",
+            "cmd+ ",
+            "cmd+space",
+            "cmd+tab",
+            "cmd+escape",
+            "cmd+q",
+            "cmd+h",
+            "alt+cmd+e",
+            "cmd+e ",
+        ] {
+            assert_eq!(Keys::read(text), None, "{text}");
+        }
+        assert_eq!(Keys::Fixed("Space").write(), None);
+    }
+
+    #[test]
+    fn keys_that_cannot_be_used_say_why() {
+        let e = Key::Character('e');
+        let with = |word, control| Modifiers {
+            word,
+            control,
+            ..COMMAND
+        };
+        assert_eq!(Keys::chosen(e, COMMAND), Ok(keys("cmd+e")));
+        assert_eq!(
+            Keys::chosen(Key::Character('É'), SHIFT),
+            Ok(keys("cmd+shift+é"))
+        );
+        for (key, held, reason) in [
+            (e, NONE, Some(NEEDS_COMMAND)),
+            (Key::Space, NONE, Some(NEEDS_COMMAND)),
+            (e, with(true, false), Some(ONLY_COMMAND)),
+            (e, with(false, true), Some(ONLY_COMMAND)),
+            (Key::Character('q'), COMMAND, Some(FOR_THE_MAC)),
+            (Key::Character('h'), COMMAND, Some(FOR_THE_MAC)),
+            (Key::Tab, COMMAND, None),
+            (Key::Space, COMMAND, None),
+        ] {
+            assert_eq!(Keys::chosen(key, held), Err(reason), "{key:?} {held:?}");
+        }
+    }
+
+    #[test]
+    fn what_people_chose_wins_over_a_default() {
+        let duplicate = ActionId::Note(NoteAction::Duplicate);
+        // As if ⌘E became the default of Export after someone chose it.
+        let shortcuts = Shortcuts::with(&changes(&[("notes.duplicate", Some("cmd+e"))]));
+        assert_eq!(shortcuts.action(keys("cmd+e")), Some(duplicate));
+        assert_eq!(shortcuts.keys(ActionId::Export), None);
+        assert_eq!(shortcuts.action(keys("cmd+d")), None);
+        // The first in the list keeps keys that two were given.
+        let same = changes(&[
+            ("notes.duplicate", Some("cmd+j")),
+            ("song.record", Some("cmd+j")),
+        ]);
+        let shortcuts = Shortcuts::with(&same);
+        assert_eq!(shortcuts.action(keys("cmd+j")), Some(ActionId::Record));
+        assert_eq!(shortcuts.keys(duplicate), None);
+    }
+
+    #[test]
+    fn lines_that_cannot_be_used_change_nothing_and_stay() {
+        let odd = changes(&[
+            ("future.action", Some("cmd+j")),
+            ("song.play", Some("cmd+j")),
+            ("song.save", Some("fn+s")),
+        ]);
+        let mut shortcuts = Shortcuts::with(&odd);
+        assert!(shortcuts.are_default());
+        let lines = shortcuts.set(ActionId::Snap, Some(keys("cmd+j")));
+        let set = Change::Set(Some("cmd+j".into()));
+        assert_eq!(lines, [("notes.snap".into(), set)]);
+        assert_eq!(shortcuts.changes.len(), 4);
+    }
+
+    #[test]
+    fn taking_keys_changes_two_lines_and_putting_them_back_removes_them() {
+        let duplicate = ActionId::Note(NoteAction::Duplicate);
+        let mut shortcuts = Shortcuts::default();
+        let line = |id: &str, change| (id.to_owned(), change);
+        assert_eq!(
+            shortcuts.set(duplicate, Some(keys("cmd+e"))),
+            [
+                line("song.export", Change::Set(None)),
+                line("notes.duplicate", Change::Set(Some("cmd+e".into()))),
+            ]
+        );
+        assert_eq!(shortcuts.keys(ActionId::Export), None);
+        assert!(!shortcuts.is_default(duplicate) && !shortcuts.are_default());
+        assert_eq!(
+            shortcuts.set(duplicate, Some(keys("cmd+d"))),
+            [line("notes.duplicate", Change::Remove)]
+        );
+        // It was told that Export has none.
+        assert_eq!(shortcuts.keys(ActionId::Export), None);
+        assert_eq!(shortcuts.restore(), [line("song.export", Change::Remove)]);
+        assert!(shortcuts.are_default());
+        assert_eq!(shortcuts.restore(), []);
+        // Neither has a default, so there is nothing to say about the one that loses them.
+        shortcuts.set(ActionId::Snap, Some(keys("cmd+j")));
+        assert_eq!(
+            shortcuts.set(ActionId::Metronome, Some(keys("cmd+j")))[0],
+            line("notes.snap", Change::Remove)
+        );
+        assert_eq!(shortcuts.set(ActionId::Play, Some(keys("cmd+j"))), []);
+        assert_eq!(shortcuts.keys(ActionId::Play), Some(Keys::Fixed("Space")));
+    }
+
+    #[test]
+    fn after_any_changes_no_two_share_keys_and_the_file_says_the_same() {
+        let mut seed = 7_u64;
+        let mut below = move |limit: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % limit
+        };
+        let can_change = |action: &ActionId| action.can_change_keys();
+        let actions: Vec<_> = all().into_iter().filter(can_change).collect();
+        // Few enough keys that they are often taken.
+        let allowed = &allowed()[..40];
+        // Some things that only a file edited by hand can say.
+        let mut file = changes(&[
+            ("notes.snap", Some("cmd+e")),
+            ("song.new", Some("cmd+e")),
+            ("song.open", Some("not keys")),
+        ]);
+        let mut shortcuts = Shortcuts::with(&file);
+        for step in 0..1_000 {
+            let action = actions[below(actions.len())];
+            let wanted = match below(5) {
+                0 => None,
+                1 => action.default_keys(),
+                _ => Some(allowed[below(allowed.len())]),
+            };
+            let lines = if below(100) == 0 {
+                shortcuts.restore()
+            } else {
+                let lines = shortcuts.set(action, wanted);
+                assert_eq!(shortcuts.keys(action), wanted, "step {step}: {action:?}");
+                lines
+            };
+            for (id, change) in lines {
+                change.make(id, &mut file);
+            }
+            let again = Shortcuts::with(&file);
+            for (i, (action, keys)) in shortcuts.keys.iter().enumerate() {
+                assert!(shortcuts.keys[..i].iter().all(|(_, other)| other != keys));
+                assert_eq!(again.keys(*action), Some(*keys), "step {step}");
+            }
+            assert_eq!(again.keys.len(), shortcuts.keys.len());
+        }
+    }
+}

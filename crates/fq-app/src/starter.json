@@ -1,0 +1,193 @@
+{
+  "format": "freequency",
+  "version": 3,
+  "tempo": 112.0,
+  "next_track_id": 1,
+  "next_clip_id": 1,
+  "next_note_id": 21,
+  "next_device_id": 1,
+  "scenes": [],
+  "tracks": [
+    {
+      "id": 0,
+      "name": "Track 1",
+      "color": 0,
+      "volume_db": 0.0,
+      "muted": false,
+      "instrument": {
+        "id": 0,
+        "type": "freequency.synth",
+        "preset": null,
+        "controls": {}
+      },
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 0,
+              "start": 0,
+              "length": 645120,
+              "offset": 0,
+              "loop_start": 0,
+              "loop_length": 645120,
+              "notes": [
+                {
+                  "id": 0,
+                  "pitch": 48,
+                  "start": 0,
+                  "length": 60480,
+                  "velocity": 92
+                },
+                {
+                  "id": 1,
+                  "pitch": 55,
+                  "start": 120960,
+                  "length": 40320,
+                  "velocity": 70
+                },
+                {
+                  "id": 2,
+                  "pitch": 57,
+                  "start": 161280,
+                  "length": 60480,
+                  "velocity": 88
+                },
+                {
+                  "id": 3,
+                  "pitch": 52,
+                  "start": 282240,
+                  "length": 40320,
+                  "velocity": 68
+                },
+                {
+                  "id": 4,
+                  "pitch": 53,
+                  "start": 322560,
+                  "length": 60480,
+                  "velocity": 92
+                },
+                {
+                  "id": 5,
+                  "pitch": 57,
+                  "start": 443520,
+                  "length": 40320,
+                  "velocity": 70
+                },
+                {
+                  "id": 6,
+                  "pitch": 55,
+                  "start": 483840,
+                  "length": 60480,
+                  "velocity": 88
+                },
+                {
+                  "id": 7,
+                  "pitch": 50,
+                  "start": 604800,
+                  "length": 40320,
+                  "velocity": 70
+                },
+                {
+                  "id": 8,
+                  "pitch": 64,
+                  "start": 0,
+                  "length": 40320,
+                  "velocity": 100
+                },
+                {
+                  "id": 9,
+                  "pitch": 67,
+                  "start": 60480,
+                  "length": 40320,
+                  "velocity": 92
+                },
+                {
+                  "id": 10,
+                  "pitch": 69,
+                  "start": 120960,
+                  "length": 40320,
+                  "velocity": 104
+                },
+                {
+                  "id": 11,
+                  "pitch": 67,
+                  "start": 161280,
+                  "length": 60480,
+                  "velocity": 96
+                },
+                {
+                  "id": 12,
+                  "pitch": 64,
+                  "start": 221760,
+                  "length": 20160,
+                  "velocity": 72
+                },
+                {
+                  "id": 13,
+                  "pitch": 62,
+                  "start": 241920,
+                  "length": 40320,
+                  "velocity": 88
+                },
+                {
+                  "id": 14,
+                  "pitch": 60,
+                  "start": 282240,
+                  "length": 40320,
+                  "velocity": 84
+                },
+                {
+                  "id": 15,
+                  "pitch": 69,
+                  "start": 322560,
+                  "length": 40320,
+                  "velocity": 104
+                },
+                {
+                  "id": 16,
+                  "pitch": 67,
+                  "start": 383040,
+                  "length": 40320,
+                  "velocity": 92
+                },
+                {
+                  "id": 17,
+                  "pitch": 65,
+                  "start": 443520,
+                  "length": 40320,
+                  "velocity": 96
+                },
+                {
+                  "id": 18,
+                  "pitch": 62,
+                  "start": 483840,
+                  "length": 60480,
+                  "velocity": 96
+                },
+                {
+                  "id": 19,
+                  "pitch": 64,
+                  "start": 544320,
+                  "length": 20160,
+                  "velocity": 72
+                },
+                {
+                  "id": 20,
+                  "pitch": 67,
+                  "start": 564480,
+                  "length": 60480,
+                  "velocity": 100
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "slots": []
+    }
+  ]
+}
