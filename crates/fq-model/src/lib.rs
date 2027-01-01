@@ -18,6 +18,7 @@ mod pad;
 mod recorded;
 mod sorted;
 mod sound;
+mod swing;
 mod timing;
 mod track;
 mod zone;
@@ -39,6 +40,7 @@ pub use note_moves::{NoteMoveKind, NoteMoves};
 pub use pad::{Pad, PadId, PadInfo};
 pub use recorded::{Recorded, Recording};
 pub use sound::{ControlId, DeviceId, PresetId, Sound};
+pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
 pub use zone::{SoundFile, Zone};
@@ -128,6 +130,8 @@ pub enum Command {
     /// where they are. `None` is as played.
     SetTiming(ClipId, Option<Timing>),
     SetTempo(Tempo),
+    /// Changes how late every second step of the song sounds. The notes stay where they are.
+    SetSwing(Swing),
     /// The key of the song, or none.
     SetKey(Option<Key>),
     /// Gives a clip a key of its own, which can be none, or has it follow the song again.
@@ -222,6 +226,8 @@ pub enum EditError {
     TooManyNoteMovesToPlay,
     /// A strength outside 1 to 100.
     BadTiming,
+    /// Another grid, or a time outside 0 to half a step.
+    BadSwing,
     /// A control's value is not a finite number.
     NotANumber,
     /// The sound already has [`Sound::MOST_CONTROLS`].
@@ -276,6 +282,7 @@ impl fmt::Display for EditError {
             Self::TooManyNoteMoves => "the song has no room for more movements in its notes",
             Self::TooManyNoteMovesToPlay => "the clips would repeat too many movements in notes",
             Self::BadTiming => "a clip cannot have that timing",
+            Self::BadSwing => "a song cannot have that swing",
             Self::NotANumber => "a control cannot have that value",
             Self::TooManyControls => "the sound has no room for more controls",
             Self::BadZone => "an instrument cannot play that part of a sound",
@@ -296,6 +303,7 @@ impl std::error::Error for EditError {}
 #[derive(Clone, Debug)]
 pub struct Song {
     tempo: Tempo,
+    swing: Swing,
     key: Option<Key>,
     main_volume_db: f32,
     loop_range: LoopRange,
@@ -316,6 +324,7 @@ pub struct Song {
 impl PartialEq for Song {
     fn eq(&self, other: &Self) -> bool {
         self.tempo == other.tempo
+            && self.swing == other.swing
             && self.key == other.key
             && self.main_volume_db == other.main_volume_db
             && self.loop_range == other.loop_range
@@ -332,6 +341,7 @@ impl Default for Song {
         Self {
             key: None,
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
+            swing: Swing::STRAIGHT,
             main_volume_db: 0.0,
             loop_range: LoopRange {
                 start: 0,
@@ -710,6 +720,7 @@ impl Song {
             Command::SetTempo(tempo) => {
                 Command::SetTempo(std::mem::replace(&mut self.tempo, tempo))
             }
+            Command::SetSwing(swing) => self.set_swing(swing)?,
             Command::SetMainVolume(volume_db) => {
                 let new = track::checked_volume(volume_db).ok_or(EditError::BadVolume)?;
                 Command::SetMainVolume(std::mem::replace(&mut self.main_volume_db, new))
@@ -2046,7 +2057,7 @@ pub(crate) mod tests {
         let pads: Vec<_> = track.pads().map(|(id, _)| id).collect();
         let pad = pads.get(below(pads.len() as u64 + 1) as usize).copied();
         let pad = pad.unwrap_or(song.new_pad_id());
-        match below(50) {
+        match below(51) {
             38 | 39 => {
                 // Some are refused: a bad type, an id in use, or pads that would be lost.
                 let kinds = [Track::SYNTH, "freequency.drum-kit", Track::RACK, ""];
@@ -2121,6 +2132,11 @@ pub(crate) mod tests {
                 zone.loop_end -= below(3) * 7_499_999;
                 Command::SetZone(device, (below(3) > 0).then(|| Box::new(zone)))
             }
+            50 => Command::SetSwing(Swing {
+                // Some are refused.
+                grid: GridSize::ALL[2 + below(3) as usize],
+                late: below(4) as i64 * 5_000,
+            }),
             26 => Command::SetMainVolume(below(70) as f32 - 62.0),
             20..=22 => {
                 let new = Box::new(Effect::new("freequency.echo").with_on(below(2) == 0));
