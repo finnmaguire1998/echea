@@ -440,7 +440,10 @@ mod tests {
             times: ClipTimes::new(0, BEAT),
             what: What::Add(Vec::new()),
         };
-        assert_eq!(song.place(&[part.clone()]), Err(EditError::NotesOrSound));
+        assert_eq!(
+            song.place(std::slice::from_ref(&part)),
+            Err(EditError::NotesOrSound)
+        );
         // Both kinds can go in one step, and no id is used twice.
         let part = Placed {
             track: notes,

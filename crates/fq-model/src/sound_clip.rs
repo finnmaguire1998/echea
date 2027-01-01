@@ -140,6 +140,11 @@ impl Song {
         Some(&self.tracks[track].1.sound_clips[place].1)
     }
 
+    /// The file of every clip of sound. A damaged song can say two things about one file.
+    pub fn all_timeline_files(&self) -> impl Iterator<Item = &SoundFile> + '_ {
+        self.all_sound_clips().map(|(_, clip)| &clip.sound)
+    }
+
     /// Every file that is on the timeline, once. They are not those of instruments.
     pub fn timeline_files(&self) -> impl Iterator<Item = &SoundFile> + '_ {
         let mut seen = BTreeSet::new();

@@ -41,7 +41,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `devices` | Built-in instruments and effects | yes, checked |
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
-| `media` | Reads whole sound files into memory, for the sampler and recorded instruments. Planned: waveform peaks, streaming and time-stretch | yes, checked |
+| `media` | Reads whole sound files into memory, for the sampler, recorded instruments and the timeline, and finds where each is loud and quiet, for drawing it. Planned: streaming and time-stretch | yes, checked |
 | `maker` | For the planned instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
@@ -93,6 +93,7 @@ MySong.echea/
 - Structural edits send a new plan through a lock-free queue. Changes to a device's controls send small messages, which take effect at the start of the next block. Notes played live carry the time they were played. Old plans go back to be freed off the audio thread.
 - Device state such as reverb tails and held notes survives plan swaps, so editing during playback does not click.
 - **Drum racks:** a rack is a track whose instrument is a silent **dealer**. It takes the track's notes, whether from the song or played live, and passes each one to the pad for its pitch. Every pad is a node of its own, with its own instrument, effects, volume and pan. The pads are added together, and then go through the track's own effects and volume. A pad's instrument is one of the drums, or a sampler with a sound file of its own; a new file reaches it through a lock-free queue, so the song keeps playing. So pads can run in parallel, and one faulty pad does not silence the others. When a pad is hit, the dealer also tells the pads it cuts off to stop, on the same sample.
+- **Sound tracks:** a track of sound is a player whose device, `sound_track`, plays stretches of files instead of notes. They travel with the pattern, so they change on the same sample as the tempo and the loop. The device works out what to play from the place in the song, so the same place always gives the same samples. The compiler joins clips that carry straight on from each other into one stretch, so a cut that changes nothing is never heard. Where a clip, a jump or an edit cuts into the sound, it fades for 3 ms.
 - Blocks split at loop points and transport jumps. Notes are sample-accurate. Automation is planned to be too.
 - The engine can render independent tracks in parallel. On macOS, `platform` can give the workers real-time scheduling and add them to the audio device's **workgroup**, which Apple provides for coordinating such threads. The soak test uses both. The app does not start any workers yet.
 - 32-bit float audio, with 64-bit internals where filters need the precision.
@@ -112,6 +113,7 @@ pub trait Device: Send {
     fn tail(&self) -> Tail;
     fn set_sample(&mut self, sample: Option<Sample>) {} // real-time safe; only for devices that play one
     fn set_recordings(&mut self, all: Option<Recordings>) {} // the same, for devices that play many
+    fn set_runs(&mut self, runs: Option<Runs>) {} // the same, for a track of sound
     fn readings(&self) -> Option<Arc<Readings>> { None } // what it does to the sound, for the screen; never on the audio thread
 }
 ```
@@ -120,10 +122,9 @@ Parameters declare range, unit, curve and smoothing once. The app's controls rea
 
 ## Media
 
-`media` can read a whole sound file into memory, up to 5 minutes long at 48 kHz. The app does this on a background thread of its own, `fq-loader`, for sounds that someone drops or chooses and for those of a song that opens. A recorded instrument keeps its sounds as 16-bit samples, which take about a quarter of the memory, and is silent until all of them are ready. The rest is planned:
+`media` can read a whole sound file into memory, up to 5 minutes long at 48 kHz, or 10 minutes for the timeline. The app does this on a background thread of its own, `fq-loader`, for sounds that someone drops or chooses and for those of a song that opens. A recorded instrument keeps its sounds as 16-bit samples, which take about a quarter of the memory, and is silent until all of them are ready. Sounds of the timeline stay in memory as long as the song uses them, so that no slow disk can cause a gap. 16-bit files stay 16-bit, which halves the memory and changes no sample. An **overview** holds the lowest and highest sample of each short stretch, at several sizes, for drawing waveforms. The rest is planned:
 
 - Long files stream from disk with read-ahead.
-- Waveforms use precomputed multi-resolution peaks.
 - Time-stretch runs in the background and is cached, with a cheaper live version while dragging.
 
 ## UI

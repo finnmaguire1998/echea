@@ -651,6 +651,106 @@ mod tests {
         assert!(!all.are(&[other]));
     }
 
+    fn long(frames: usize, stereo: bool) -> LongLevel {
+        let silence = || Side::Whole(vec![0; frames].into());
+        LongLevel {
+            left: silence(),
+            right: stereo.then(silence),
+        }
+    }
+
+    #[test]
+    fn a_long_sound_needs_levels_that_fit_together() {
+        let half = LongLevel {
+            left: Side::Decimal(vec![0.0; 3].into()),
+            right: Some(Side::Decimal(vec![0.0; 3].into())),
+        };
+        let good = LongSound::new(96_000, vec![long(5, true), half]).unwrap();
+        assert_eq!((good.sample_rate(), good.frames()), (96_000, 5));
+        assert_eq!(good.bytes(), 2 * (5 * 2 + 3 * 4));
+        let uneven = LongLevel {
+            right: Some(long(4, false).left),
+            ..long(5, false)
+        };
+        for (rate, levels) in [
+            (0, vec![long(5, false)]),
+            (1, vec![]),
+            (1, vec![long(0, false)]),
+            (1, vec![uneven]),
+            (1, vec![long(5, true), long(3, false)]),
+            (1, vec![long(5, false), long(2, false)]),
+        ] {
+            assert!(LongSound::new(rate, levels).is_none());
+        }
+    }
+
+    #[test]
+    fn there_is_silence_around_a_side() {
+        let sides = [
+            Side::Whole([8_192, -32_768].into()),
+            Side::Decimal([0.25, -1.0].into()),
+        ];
+        for side in sides {
+            for (from, expected) in [
+                (-1, [0.0, 0.25, -1.0, 0.0]),
+                (1, [-1.0, 0.0, 0.0, 0.0]),
+                (2, [0.0; 4]),
+                (-4, [0.0; 4]),
+                (i64::MIN, [0.0; 4]),
+                (i64::MAX, [0.0; 4]),
+            ] {
+                let mut read = [9.0; 4];
+                side.read(from, &mut read);
+                assert_eq!(read, expected, "from {from}");
+            }
+        }
+    }
+
+    fn run(sound: &LongSound, start: i64, end: i64) -> Run {
+        Run {
+            sound: sound.clone(),
+            start,
+            end,
+            from: 0,
+            fades_in: false,
+            fades_out: false,
+        }
+    }
+
+    #[test]
+    fn runs_come_one_after_another() {
+        let sound = LongSound::new(1, vec![long(5, false)]).unwrap();
+        let of = |places: &[(i64, i64)]| {
+            Runs::new(places.iter().map(|(a, b)| run(&sound, *a, *b)).collect())
+        };
+        let runs = of(&[(0, 5), (5, 8), (10, 12)]).unwrap();
+        let at = |sample| runs.at(sample).map(|run| run.start);
+        assert_eq!([at(0), at(4), at(5)], [Some(0), Some(0), Some(5)]);
+        assert_eq!([at(8), at(11), at(12)], [Some(10), Some(10), None]);
+        for bad in [&[(0, 5), (4, 8)][..], &[(3, 3)], &[(5, 4)]] {
+            assert!(of(bad).is_none(), "{bad:?}");
+        }
+        let other = LongSound::new(1, vec![long(5, false)]).unwrap();
+        assert!(run(&sound, 0, 5) == run(&sound, 0, 5));
+        assert!(run(&sound, 0, 5) != run(&other, 0, 5));
+        assert!(run(&sound, 0, 5) != run(&sound, 0, 4));
+    }
+
+    #[test]
+    fn only_free_unused_frees_runs_and_their_sounds() {
+        let sound = LongSound::new(1, vec![long(5, false)]).unwrap();
+        let runs = Runs::new(vec![run(&sound, 0, 5)]).unwrap();
+        let (data, list) = (Arc::downgrade(&sound.0), Arc::downgrade(&runs.0));
+        let voice = runs.all()[0].clone();
+        assert_eq!(heap_calls(|| drop((sound, runs))), 0);
+        // What still plays keeps its sound.
+        free_unused();
+        assert_eq!((list.strong_count(), data.strong_count()), (0, 2));
+        assert_eq!(heap_calls(|| drop(voice)), 0);
+        free_unused();
+        assert_eq!(data.strong_count(), 0);
+    }
+
     /// Keeps the latest sound, and a copy for each of its last 8 notes.
     #[derive(Default)]
     struct Holder {

@@ -1668,7 +1668,9 @@ impl<O: Output> Studio<O> {
             export.cancel();
         } else if self.files.is_asking() {
             // One question at a time.
-        } else if self.song().notes().next().is_none() {
+        } else if self.song().notes().next().is_none()
+            && self.song().timeline_files().next().is_none()
+        {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
         } else {
@@ -2619,6 +2621,7 @@ fn unknown_text(song: &Song) -> Option<String> {
             Track::RACK,
             sampler::ID,
             Track::RECORDED,
+            Track::SOUND,
         ]
         .contains(&kind)
             || known_instrument(kind).is_some()
@@ -2775,6 +2778,8 @@ mod step_tests;
 mod tests;
 #[cfg(test)]
 mod theme_tests;
+#[cfg(test)]
+mod timeline_sound_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
