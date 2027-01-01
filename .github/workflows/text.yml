@@ -18,7 +18,11 @@ jobs:
     permissions:
       contents: read
       issues: write # to add or remove a label, and to comment
-    concurrency: ticket-${{ github.event.issue.number }}
+    # One check of a ticket at a time. Every edit waits its turn, because GitHub
+    # cancels a waiting run otherwise, and marks main with a cross.
+    concurrency:
+      group: ticket-${{ github.event.issue.number }}
+      queue: max
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
