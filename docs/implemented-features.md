@@ -181,6 +181,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
 - Right-click an effect's card to turn it off or on, duplicate it, move it or remove it.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
+- Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
 - **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
