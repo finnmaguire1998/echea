@@ -7,7 +7,7 @@ interface Props {
 }
 const { title, description, page } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const pages = [['features/', 'Features'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['help/', 'Help']];
+const pages = [['features/', 'Features'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['roadmap/', 'Roadmap'], ['changelog/', 'Changelog'], ['help/', 'Help']];
 const current = (path: string) => (path === page || (path === 'help/' && page.startsWith(path)) ? 'page' : undefined);
 ---
 
@@ -136,6 +136,23 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 .banner h1{font-size:clamp(52px,10vw,132px);line-height:.98;letter-spacing:-.045em;max-width:9em}
 .banner .lead{font-size:clamp(21px,2.4vw,30px)}
 .banner .btn{margin-top:10px}
+/* An inner page's subject sits beside its title. */
+.aside{grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:18px 56px;align-items:center}
+.say{display:grid;justify-items:start;gap:18px}.aside h1{font-size:clamp(44px,5vw,60px)}.aside .lead{font-size:19px}
+.aside .show{justify-self:stretch;border-radius:18px;overflow:hidden;background:var(--tile)}
+.show.shot{aspect-ratio:7/5}.show.shot img{width:125%;max-width:none;margin:-4.5% 0 0 -25%}
+.show pre{font-size:12.5px;background:none}
+.show.figure{padding:28px}.show .big{font-size:clamp(60px,7vw,92px);font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+.show .budget{margin-top:20px}.show .time{height:72px;background:var(--bg)}.show .ends{font-size:15px}.show .figure-note{margin-top:16px;color:var(--faint)}
+.show h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}.show li{padding-block:11px;border-top:1px solid var(--line)}
+.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.plan>section{--pad:0px;padding:28px;border-radius:18px;background:var(--tile)}
+.plan h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}
+.plan li{padding-block:11px;border-top:1px solid var(--line)}
+.log h3{font-size:20px;margin-top:32px}.log ul{margin-top:8px;max-width:40em}.log li{padding-block:8px;color:var(--faint);border-top:1px solid var(--line)}
+@media(max-width:900px){.plan{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:860px){.aside{grid-template-columns:minmax(0,1fr)}.aside h1{font-size:40px}}
+
 /* A link to a section puts its heading, not its padding, just below the header. */
 section[id]{scroll-margin-top:calc(32px - var(--pad))}
 .head{display:grid;justify-items:start;gap:18px}

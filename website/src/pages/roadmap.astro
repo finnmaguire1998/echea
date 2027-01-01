@@ -1,0 +1,25 @@
+---
+import Base from '../layouts/Base.astro';
+import Next from '../components/Next.astro';
+
+// In the order of docs/roadmap.md and the open tickets. Change it when they change.
+const stages = [
+['Coming next',['A Mac app to download','A compressor','Synth sounds built from two waves, with more added as panels','Distortion and crush effects','The mixer in its own window','Reading and saving MIDI files']],
+['After that',['Sound files on the timeline','Automation: draw how a dial moves over a song','Record a voice','Song sections and tempo changes','Chords you place and name in the note view','Save your own sounds']],
+['Later',['Wavetable and FM synths','Plugins from other makers','Playing live','Windows and Linux','Echea in the browser']]] as const;
+const [next, ...later] = stages;
+---
+
+<Base
+  page="roadmap/"
+  title="Roadmap | Echea"
+  description="What is coming to Echea next, and what comes later."
+>
+<div class="in banner aside"><div class="say"><h1>Where Echea is going.</h1><p class="lead">What we plan to build, in the order we expect to build it.</p><p class="small">There are no dates, and plans can change.</p></div>
+<div class="show figure"><h2>{next[0]}</h2><ul>{next[1].map((item) => <li>{item}</li>)}</ul></div></div>
+
+<section><div class="in plan">{later.map(([name, items]) => (
+<section><h2>{name}</h2><ul>{items.map((item) => <li>{item}</li>)}</ul></section>
+))}</div></section>
+<Next path="changelog/" name="Changelog" about="What has changed in each version." />
+</Base>
