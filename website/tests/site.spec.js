@@ -582,8 +582,14 @@ for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/',
     const size = (heading) => Number.parseFloat(getComputedStyle(heading).fontSize);
     const top = await page.locator('h1').evaluate(size);
     for (const heading of await page.locator('main > section > .in h2, main > section > .in > .head h2, main > section > .in > .mid h2').all()) {
-      if (await heading.evaluate((h) => h.closest('.doors, .plan'))) continue;
-      expect(await heading.evaluate(size)).toBeLessThan(top * 0.75);
+      if (await heading.evaluate((h) => h.closest('.plan'))) continue;
+      // The two figures on the home page are larger than a heading, but not than the top one.
+      const figure = await heading.evaluate((h) => h.closest('.doors') !== null);
+      if (figure) expect(await heading.evaluate(size)).toBeLessThan(top);
+      else expect(await heading.evaluate(size)).toBeLessThan(top * 0.75);
     }
+    // The top strip keeps its contents clear of the grey one below it.
+    const room = await page.locator('main > :is(div.banner, div.hero)').evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingBottom));
+    expect(room).toBeGreaterThanOrEqual(64);
   });
 }

@@ -125,6 +125,7 @@ section{--pad:clamp(88px,10vw,144px);padding-top:var(--pad)}
 /* Every other strip of a page has a ground of its own, so that one can be told from the next.
    What is a tile on the plain ground is lighter than the ground here. */
 main>section{padding-bottom:var(--pad)}
+main>:is(.hero,.banner){padding-bottom:clamp(88px,10vw,144px)}
 main>section:nth-of-type(odd){background:var(--band);--tile:light-dark(#FFF,#222224)}
 main:has(>section)+footer{margin-top:0}
 .more{color:var(--ac);font-weight:500;text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.more:hover{text-decoration:underline}
@@ -178,7 +179,7 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 
 /* The way on from the foot of a page. */
 .index a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 24px;align-items:baseline;padding-block:32px;border-block:1px solid var(--line);text-decoration:none}
-.index h2{font-size:clamp(28px,3.4vw,46px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
+.index h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
 .index p{color:var(--faint);font-size:clamp(17px,1.6vw,21px)}
 
 /* Names on the left, what is true of them on the right. */
@@ -232,7 +233,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @keyframes grow{from{transform:rotateX(16deg) scale(.92)}}
 @keyframes fill{from{transform:scaleX(0)}}
 @media(max-width:640px){
-section{--pad:68px}.banner{padding-top:36px;gap:14px}
+section{--pad:68px}.banner{padding-top:36px;gap:14px}main>:is(.hero,.banner){padding-bottom:68px}
 .hero{padding-top:36px}.hero .lead{font-size:17px}
 .strips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
 .tr{width:auto;padding:10px 7px;font-size:13px;text-align:center}
@@ -240,7 +241,7 @@ section{--pad:68px}.banner{padding-top:36px;gap:14px}
 .app{aspect-ratio:1.93;overflow-y:hidden}.wide{min-width:230%}
 .crop img{width:188%}.crop img[src*="sound-"]{width:214%}.crop img[src*="pads-"]{width:160%}
 .fx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.fx>:first-child{grid-column:1/-1}
-.doors a{padding:24px;gap:10px}.doors h2{font-size:48px}
+.doors a{padding:24px;gap:10px}.doors h2{font-size:38px}
 .never li{font-size:17px;padding-block:9px}
 pre{padding:16px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .crates li{padding-block:10px;font-size:15px}
