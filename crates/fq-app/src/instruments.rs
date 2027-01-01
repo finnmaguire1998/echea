@@ -189,6 +189,12 @@ pub fn search(typed: &str, recorded: &[Item]) -> Vec<Item> {
 
 /// The tabs, in their order.
 pub const INSTRUMENTS_TAB: usize = 0;
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    command: false,
+    word: false,
+    control: false,
+};
 pub const FILES_TAB: usize = 1;
 
 /// What someone asked for.
@@ -331,6 +337,34 @@ impl Instruments {
     #[cfg(test)]
     pub fn heard_words(&self, tree: &Tree) -> Heard {
         self.strip.heard(tree).cloned().unwrap_or_default()
+    }
+
+    /// Marks the sound that new tracks start with, if one was chosen.
+    pub fn show_new_sound(&mut self, tree: &mut Tree, sound: Option<PresetId>) {
+        let list = tree.get_mut::<SoundList>(self.list);
+        list.expect("this widget is the list").new_sound = sound;
+    }
+
+    /// Where the menu of a sound that was asked for by key goes, from the top left of
+    /// the list.
+    pub fn pointed_at(&self, tree: &Tree) -> [f32; 2] {
+        let list = tree.get::<SoundList>(self.list);
+        [
+            NAME_AT,
+            list.expect("this widget is the list").pointed_below,
+        ]
+    }
+
+    /// The name of the sound whose row is marked as the one for new tracks.
+    #[cfg(test)]
+    pub fn marked_new<'a>(&self, tree: &'a Tree) -> Option<&'a str> {
+        let list = tree.get::<SoundList>(self.list);
+        let list = list.expect("this widget is the list");
+        let marked = list
+            .shown
+            .iter()
+            .find(|item| Some(item.id) == list.new_sound);
+        marked.map(|item| item.name)
     }
 
     #[cfg(test)]
@@ -630,7 +664,14 @@ impl Instruments {
         if id == self.keep {
             return (*action == Action::Pressed).then_some(Request::Keep);
         }
-        if [self.kept, self.kept_menu, self.kept_name[0], self.kept_name[1]].contains(&id) {
+        if [
+            self.kept,
+            self.kept_menu,
+            self.kept_name[0],
+            self.kept_name[1],
+        ]
+        .contains(&id)
+        {
             return Some(Request::Kept);
         }
         if id == self.other {
@@ -820,14 +861,17 @@ impl Widget for Panel {
             let mut top = TITLE + size.h + UNDER_BOX;
             if self.keep {
                 let size = ctx.layout_child(keep, Size::new(across, look::CONTROL_HEIGHT));
-                ctx.place_child(keep, BOX_INSET, top);
-                top += size.h + UNDER_BOX;
+                // Clear of the ring around the search box.
+                ctx.place_child(keep, BOX_INSET, top + look::RING_REACH);
+                top += size.h + look::RING_REACH + UNDER_BOX;
             }
             if self.kept > 0 {
                 // The rows scroll once they would take more than a third of what is left.
                 let room = (max.h - top - strip_height - note).max(0.0);
                 let most = (room / 3.0).max(2.0 * ROW);
-                let height = (self.kept as f32 * ROW).min(most);
+                // A scroll area keeps room around its rows for the keyboard's ring.
+                let rows = self.kept as f32 * ROW + 2.0 * look::RING_REACH;
+                let height = rows.min(most);
                 ctx.layout_child(kept, Size::new(max.w - EDGE, height));
                 ctx.place_child(kept, 0.0, top);
                 top += height + UNDER_GROUP;
@@ -1014,6 +1058,10 @@ struct SoundList {
     /// The instruments from packs.
     recorded: Vec<Item>,
     lit: Option<PresetId>,
+    /// The sound that new tracks start with, which has a tick.
+    new_sound: Option<PresetId>,
+    /// The bottom of the row whose menu was asked for by key.
+    pointed_below: f32,
     /// The sound that is being tried.
     trying: Option<PresetId>,
     /// The chosen track's colour, by its place in the palette.
@@ -1044,6 +1092,8 @@ impl SoundList {
             shown,
             recorded: Vec::new(),
             lit: None,
+            new_sound: None,
+            pointed_below: 0.0,
             trying: None,
             mark: 0,
             folded: 0,
@@ -1382,6 +1432,22 @@ impl Widget for SoundList {
                 }
                 ctx.redraw();
             }
+            // The menu of a sound, as the other button opens it.
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                ..
+            } if modifiers == SHIFT => {
+                let Some(place) = self.lit_place().or(self.cursor) else {
+                    return Handled::No;
+                };
+                let Some(Some(top)) = self.places().rows.get(place).copied() else {
+                    return Handled::No;
+                };
+                self.show_row(place, ctx);
+                self.pointed = self.shown.get(place).copied();
+                self.pointed_below = top + ROW;
+            }
             Event::KeyDown { key, modifiers, .. } if modifiers == Modifiers::default() => match key
             {
                 Key::Up | Key::Down => {
@@ -1448,6 +1514,13 @@ impl Widget for SoundList {
             }
             if lit == Some(place) {
                 mark(scene, area, row.y + ROW / 2.0, theme.track(self.mark));
+            }
+            if self.new_sound == Some(self.shown[place].id) {
+                tick(
+                    scene,
+                    [area.x + ARROW_AT, row.y + ROW / 2.0],
+                    theme.faint_text(),
+                );
             }
             let (name, about) = Self::words(shaped, place, area, row.y);
             draw_text(scene, &shaped.names[place], name, theme.text());
@@ -1681,6 +1754,19 @@ impl Widget for PanelEdge {
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::Splitter);
         node.set_label("Width of the instruments");
+    }
+}
+
+/// ✓, beside the sound that new tracks start with.
+fn tick(scene: &mut Scene, [x, y]: [f32; 2], color: Color) {
+    let points = [[x - 4.0, y], [x - 1.0, y + 3.0], [x + 4.5, y - 3.5]];
+    for ends in points.windows(2) {
+        scene.push(Primitive::Line {
+            from: ends[0],
+            to: ends[1],
+            width: 1.5,
+            color,
+        });
     }
 }
 

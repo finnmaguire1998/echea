@@ -41,7 +41,10 @@ impl Test {
 
     /// Each row's name.
     fn kept(&self) -> Vec<String> {
-        let list = self.studio.tree.get::<KeptList>(self.studio.instruments.kept_list());
+        let list = self
+            .studio
+            .tree
+            .get::<KeptList>(self.studio.instruments.kept_list());
         let searches = list.unwrap().searches().iter();
         searches.map(|kept| kept.name.clone()).collect()
     }
@@ -124,7 +127,10 @@ fn a_row_shows_what_matches_now_on_its_own_tab() {
     t.look_for("kick");
     t.click_tab(FILES_TAB);
     t.open_kept(0);
-    assert_eq!((t.tab(), t.box_words().as_str()), (INSTRUMENTS_TAB, "dark pad"));
+    assert_eq!(
+        (t.tab(), t.box_words().as_str()),
+        (INSTRUMENTS_TAB, "dark pad")
+    );
     assert_eq!(t.listed_sounds().len(), found);
 }
 

@@ -255,6 +255,9 @@ impl<O: Output> Studio<O> {
 
     /// Adds a track with this type of instrument, chooses it and shows its notes.
     pub(super) fn add_track(&mut self, kind: &str, text: &mut TextSystem) {
+        if kind == Track::SYNTH && self.add_chosen_sound(text) {
+            return;
+        }
         if self.new_track(kind, fq_model::Sound::default(), text) {
             self.show_panel(NOTES, true);
         }
