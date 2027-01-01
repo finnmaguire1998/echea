@@ -16,6 +16,7 @@ use fq_dsp::noise::Noise;
 use fq_dsp::oscillator::{Oscillator, Waveform};
 
 use crate::level::from_db;
+use crate::percussion::{Kind, Percussion};
 
 /// How long an old sound takes to fade when the drum is hit again.
 const HIT_FADE_SECONDS: f32 = 0.003;
@@ -66,6 +67,12 @@ pub enum DrumKind {
     ClosedHat,
     OpenHat,
     Tom,
+    Rim,
+    Shaker,
+    Cowbell,
+    Crash,
+    Ride,
+    HandDrum,
 }
 
 /// Values that are not finite count as the default, and the rest are limited to what
@@ -152,10 +159,14 @@ enum Own {
     Spread,
     /// More noise, or more metal.
     Metal,
+    /// Something that [`Percussion`] does, with its name and help.
+    Other(&'static str, &'static str),
 }
 
 struct Recipe {
     own: Own,
+    /// Makes the sound in place of the tones and the noise below.
+    percussion: Option<Kind>,
     /// How many seconds the change that Attack makes takes to pass.
     attack: f32,
     /// Where Tone splits the sound, in hertz. Without this, Tone moves the filters.
@@ -191,6 +202,7 @@ const HAT_FILTERS: &[(FilterMode, f32, f32)] = &[
 
 static KICK: Recipe = Recipe {
     own: Own::Drop,
+    percussion: None,
     attack: 0.03,
     split: Some(250.0),
     peak: 1.0,
@@ -215,6 +227,7 @@ static KICK: Recipe = Recipe {
 
 static SNARE: Recipe = Recipe {
     own: Own::Wires,
+    percussion: None,
     attack: 0.025,
     split: Some(1_500.0),
     peak: 1.0,
@@ -251,6 +264,7 @@ static SNARE: Recipe = Recipe {
 /// Several hands, which never land together.
 static CLAP: Recipe = Recipe {
     own: Own::Spread,
+    percussion: None,
     attack: 0.045,
     split: None,
     peak: 0.5,
@@ -290,6 +304,7 @@ static CLAP: Recipe = Recipe {
 
 static CLOSED_HAT: Recipe = Recipe {
     own: Own::Metal,
+    percussion: None,
     attack: 0.012,
     split: None,
     peak: 0.35,
@@ -309,6 +324,7 @@ static CLOSED_HAT: Recipe = Recipe {
 
 static OPEN_HAT: Recipe = Recipe {
     own: Own::Metal,
+    percussion: None,
     attack: 0.012,
     split: None,
     peak: 0.35,
@@ -328,6 +344,7 @@ static OPEN_HAT: Recipe = Recipe {
 
 static TOM: Recipe = Recipe {
     own: Own::Drop,
+    percussion: None,
     attack: 0.035,
     split: Some(250.0),
     peak: 1.0,
@@ -350,6 +367,83 @@ static TOM: Recipe = Recipe {
     gain: 0.251,
 };
 
+/// What every [`Percussion`] starts from.
+const PERCUSSION: Recipe = Recipe {
+    own: Own::Drop,
+    percussion: None,
+    attack: 0.03,
+    split: None,
+    peak: 1.0,
+    back: 5.0,
+    tones: &[],
+    noise: 0.0,
+    metal: 0.0,
+    filters: &[],
+    bursts: &[],
+    drive: 0.0,
+    gain: 1.0,
+};
+
+static RIM: Recipe = Recipe {
+    own: Own::Other("Metal", "Wood, to metal."),
+    percussion: Some(Kind::Rim),
+    attack: 0.012,
+    split: Some(1500.0),
+    peak: 2.0,
+    gain: 0.073,
+    ..PERCUSSION
+};
+
+static SHAKER: Recipe = Recipe {
+    own: Own::Other("Grains", "A tick of a few grains, to a long rattle."),
+    percussion: Some(Kind::Shaker),
+    attack: 0.02,
+    split: Some(6000.0),
+    peak: 0.35,
+    gain: 0.24,
+    ..PERCUSSION
+};
+
+static COWBELL: Recipe = Recipe {
+    own: Own::Other("Apart", "Its two tones close together, to far apart."),
+    percussion: Some(Kind::Cowbell),
+    attack: 0.02,
+    split: Some(1500.0),
+    peak: 1.8,
+    gain: 0.067,
+    ..PERCUSSION
+};
+
+static CRASH: Recipe = Recipe {
+    own: Own::Other("Metal", "A soft wash, to ringing metal."),
+    percussion: Some(Kind::Crash),
+    attack: 0.05,
+    split: Some(4000.0),
+    peak: 2.5,
+    gain: 0.062,
+    ..PERCUSSION
+};
+
+static RIDE: Recipe = Recipe {
+    own: Own::Other("Bell", "Less of its bell, to more."),
+    percussion: Some(Kind::Ride),
+    attack: 0.03,
+    split: Some(3500.0),
+    peak: 1.8,
+    gain: 0.061,
+    ..PERCUSSION
+};
+
+static HAND_DRUM: Recipe = Recipe {
+    own: Own::Other("Middle", "Hit at the edge, to hit in the middle."),
+    percussion: Some(Kind::HandDrum),
+    attack: 0.03,
+    split: Some(450.0),
+    peak: 1.8,
+    gain: 0.1275,
+    ..PERCUSSION
+};
+
 impl DrumKind {
     fn recipe(self) -> &'static Recipe {
         match self {
@@ -359,6 +453,12 @@ impl DrumKind {
             Self::ClosedHat => &CLOSED_HAT,
             Self::OpenHat => &OPEN_HAT,
             Self::Tom => &TOM,
+            Self::Rim => &RIM,
+            Self::Shaker => &SHAKER,
+            Self::Cowbell => &COWBELL,
+            Self::Crash => &CRASH,
+            Self::Ride => &RIDE,
+            Self::HandDrum => &HAND_DRUM,
         }
     }
 
@@ -369,6 +469,7 @@ impl DrumKind {
             Own::Wires => "Wires",
             Own::Spread => "Spread",
             Own::Metal => "Metal",
+            Own::Other(name, _) => name,
         }
     }
 
@@ -379,6 +480,7 @@ impl DrumKind {
             Own::Wires => "More of the drum, to more of the wires.",
             Own::Spread => "Hands close together, to far apart.",
             Own::Metal => "Soft noise, to ringing metal.",
+            Own::Other(_, help) => help,
         }
     }
 }
@@ -449,7 +551,7 @@ impl Drum {
     /// How many samples a hit lasts at this length, with this [`Shape::own`].
     pub(crate) fn lasts(&self, length: f32, own: f32) -> u64 {
         self.recipe
-            .lasts(length, self.recipe.spread(own), self.rate)
+            .lasts(length, own, self.recipe.spread(own), self.rate)
     }
 }
 
@@ -462,7 +564,10 @@ impl Recipe {
         }
     }
 
-    fn lasts(&self, length: f32, spread: f32, rate: f32) -> u64 {
+    fn lasts(&self, length: f32, own: f32, spread: f32, rate: f32) -> u64 {
+        if let Some(kind) = self.percussion {
+            return samples(kind.lasts(length, own), rate);
+        }
         let tones = self.tones.iter();
         let tones = tones.map(|tone| samples(tone.fall.seconds(length), rate));
         let bursts = self.bursts.iter().map(|burst| {
@@ -526,7 +631,7 @@ impl Changes {
             Own::Metal if own > 0.0 => (noise, metal) = (1.0 - own, from_db(METAL_DB * own)),
             Own::Metal => metal = 1.0 + own,
             // This changes when the bursts start.
-            Own::Spread => {}
+            Own::Spread | Own::Other(..) => {}
         }
         let Recipe { drive, peak, .. } = *recipe;
         let squash = if dirt > 0.0 {
@@ -605,6 +710,7 @@ struct Sound {
     after_attack: f32,
     /// The part of the sound below the split.
     low: f32,
+    percussion: Option<Box<Percussion>>,
 }
 
 struct Tone {
@@ -647,6 +753,9 @@ impl Sound {
             attack: Envelope::new(rate),
             after_attack: 1.0,
             low: 0.0,
+            percussion: recipe
+                .percussion
+                .map(|kind| Box::new(Percussion::new(kind, seed, rate))),
         }
     }
 
@@ -663,7 +772,7 @@ impl Sound {
             return;
         }
         let spread = recipe.spread(shape.own);
-        self.remaining = recipe.lasts(length, spread, self.rate);
+        self.remaining = recipe.lasts(length, shape.own, spread, self.rate);
         let softer = 1.0 - f32::from(hit.velocity.min(127)) / 127.0;
         self.gain = recipe.gain * from_db(level - TOUCH_DB * softer);
 
@@ -677,6 +786,10 @@ impl Sound {
         fall(&mut self.attack, recipe.attack);
         self.after_attack = self.changes.attack_gain(0.0);
         self.low = 0.0;
+        if let Some(percussion) = &mut self.percussion {
+            percussion.start(pitch, length, shape.own, self.remaining);
+            return;
+        }
         self.noise.reset();
         for (wave, hertz) in self.metal.iter_mut().zip(METAL_HERTZ) {
             wave.reset(0.0);
@@ -735,15 +848,10 @@ impl Sound {
     }
 
     fn next_sample(&mut self, recipe: &Recipe) -> f32 {
-        let mut sum = 0.0;
-        for (tone, recipe) in self.tones.iter_mut().zip(recipe.tones) {
-            sum += tone.next_sample(recipe, self.changes.drop);
-        }
-        sum *= self.changes.tones;
-        if self.noise_remaining > 0 {
-            self.noise_remaining -= 1;
-            sum += self.next_noise(recipe);
-        }
+        let mut sum = match &mut self.percussion {
+            Some(percussion) => percussion.next_sample(),
+            None => self.next_plain(recipe),
+        };
         if let Some((squash, gain)) = self.changes.squash {
             sum = (squash * sum).tanh() * gain;
         }
@@ -759,6 +867,20 @@ impl Sound {
             sum = low * self.low + high * (sum - self.low);
         }
         sum * self.gain
+    }
+
+    /// The tones and the noise of a drum that has no [`Percussion`].
+    fn next_plain(&mut self, recipe: &Recipe) -> f32 {
+        let mut sum = 0.0;
+        for (tone, recipe) in self.tones.iter_mut().zip(recipe.tones) {
+            sum += tone.next_sample(recipe, self.changes.drop);
+        }
+        sum *= self.changes.tones;
+        if self.noise_remaining > 0 {
+            self.noise_remaining -= 1;
+            sum += self.next_noise(recipe);
+        }
+        sum
     }
 
     fn next_noise(&mut self, recipe: &Recipe) -> f32 {

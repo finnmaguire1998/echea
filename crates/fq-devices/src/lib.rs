@@ -14,6 +14,7 @@ pub mod filter;
 mod level;
 mod lines;
 pub mod one_drum;
+mod percussion;
 pub mod phrases;
 pub mod presets;
 pub mod recorded;
