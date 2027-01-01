@@ -16,7 +16,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, Version};
+use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
 use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track};
 
 use crate::{drop::Over, export, recent_file, starter};
@@ -261,6 +261,11 @@ impl Files {
     pub fn name(&self) -> String {
         let name = self.place.as_ref().and_then(|place| place.file_stem());
         name.map_or("Untitled".into(), |name| name.to_string_lossy().into())
+    }
+
+    /// Which song is open, for remembering how it is viewed.
+    pub fn song_id(&self) -> SongId {
+        self.identity.id
     }
 
     /// Whether the starter loop is open and nobody has done anything to it yet.
