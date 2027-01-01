@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod arrange;
+mod change_key;
 mod clip;
 mod effect;
 mod history;
@@ -28,6 +29,7 @@ use std::ops::Range;
 use fq_time::{TICKS_PER_QUARTER, Tempo};
 
 pub use arrange::{Placed, What};
+pub use change_key::{OutOfRange, change_key, semitones};
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
 pub use history::{History, StepId};
@@ -110,6 +112,9 @@ pub enum Command {
     ChangeNote(NoteId, Note),
     /// Replaces every point of one kind in a note. They must be in order of time.
     SetNoteMoves(NoteId, NoteMoveKind, Vec<(i64, i16)>),
+    /// Switches a note on or off. One that is off is not heard, and is otherwise as any
+    /// other.
+    SwitchNote(NoteId, bool),
     /// Adds a clip under an id from [`Song::new_clip_id`], or puts back one that was
     /// removed, with its notes. [`Song::place`] makes room for it.
     AddClip(TrackId, ClipId, Box<Clip>),
@@ -640,6 +645,7 @@ impl Song {
                 self.add_moving_note(clip, id, note, *moves)?
             }
             Command::SetNoteMoves(id, kind, points) => self.set_note_moves(id, kind, points)?,
+            Command::SwitchNote(id, on) => self.switch_note(id, on)?,
             Command::RemoveNote(id) => {
                 let clip = self.clip_with(id)?;
                 let (old, moves) = self.clip_mut(clip)?.remove(id);
@@ -2067,7 +2073,8 @@ pub(crate) mod tests {
                     .collect();
                 Command::SetMoves(clip, kind, start..start + 1 + below(8) as i64, moves)
             }
-            43..=46 => {
+            46 => Command::SwitchNote(some, below(2) == 0),
+            43..=45 => {
                 let kind = NoteMoveKind::ALL[below(3) as usize];
                 // Some are refused.
                 let points = (0..below(4) as i64).map(|i| (i, below(103) as i16 - 1));

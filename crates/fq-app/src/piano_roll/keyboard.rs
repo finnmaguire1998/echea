@@ -173,7 +173,7 @@ impl PianoRoll {
         self.put(placed, id, false);
         let now = placed.iter().find(|(other, _)| *other == id);
         if let Some((_, now)) = now.filter(|(_, now)| now.pitch != old) {
-            self.hear(*now);
+            self.hear_of(id, *now);
         }
     }
 
@@ -223,7 +223,11 @@ impl PianoRoll {
                 let step = self.tick / self.grid.ticks();
                 let hits = self.hits_in(self.pitch, step).map(|(id, _)| id);
                 let hits: Vec<_> = hits.filter(|_| self.shows_steps()).collect();
-                if !hits.is_empty() {
+                if !hits.is_empty() && hits.iter().all(|id| !self.is_on(*id)) {
+                    // A hollow box comes back on, as it does from a click.
+                    let on = hits.into_iter().map(|id| Command::SwitchNote(id, true));
+                    self.commands.extend(on);
+                } else if !hits.is_empty() {
                     self.commands
                         .extend(hits.into_iter().map(Command::RemoveNote));
                 } else if let Some((id, _)) = self.note_here() {

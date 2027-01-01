@@ -31,7 +31,7 @@ const FILE: [&[ActionId]; 3] = [
     &[ActionId::Save, ActionId::SaveAs],
     &[ActionId::Export, ActionId::ShareLast],
 ];
-const EDIT: [&[ActionId]; 2] = [
+const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
     &[
         ActionId::Note(NoteAction::Cut),
@@ -39,6 +39,7 @@ const EDIT: [&[ActionId]; 2] = [
         ActionId::Note(NoteAction::Paste),
         ActionId::Note(NoteAction::ChooseAll),
     ],
+    &[ActionId::Note(NoteAction::SwitchOff)],
 ];
 const THEMES: [&[ActionId]; 1] = [&[
     ActionId::Theme(Theme::Charcoal),
@@ -182,6 +183,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::Note(NoteAction::Copy) => "Copy",
         ActionId::Note(NoteAction::Paste) => "Paste",
         ActionId::Note(NoteAction::ChooseAll) => "Select all",
+        ActionId::Note(NoteAction::SwitchOff) => "Switch off",
         ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
         ActionId::WindowZoomIn => "Zoom in",
         ActionId::WindowZoomOut => "Zoom out",
@@ -320,6 +322,8 @@ mod tests {
                     "Copy ⌘C",
                     "Paste ⌘V",
                     "Select all ⌘A",
+                    "-",
+                    "Switch off ⇧⌘D",
                 ],
             ),
             (
