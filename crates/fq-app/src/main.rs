@@ -24,6 +24,7 @@ mod file_strip;
 mod files;
 mod filter_panel;
 mod folders_file;
+mod go_to;
 mod instruments;
 mod kept_file;
 mod kept_list;

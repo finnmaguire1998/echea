@@ -279,3 +279,38 @@ fn a_bad_edit_in_the_journal_is_not_made() {
         assert_eq!(opened.problems.len(), 1, "{damage}: {:?}", opened.problems);
     }
 }
+
+#[test]
+fn an_off_note_is_saved_as_off_and_the_journal_keeps_the_switch() {
+    let folder = Folder::new();
+    let path = folder.join("Song.echea");
+    let mut song = song();
+    song.apply(Command::SwitchNote(NoteId::new(1), false))
+        .unwrap();
+    let mut project = create(&path, &song).unwrap();
+    let edits = [
+        Command::SwitchNote(NoteId::new(1), true),
+        Command::SwitchNote(NoteId::new(0), false),
+    ];
+    project.record(&edits).unwrap();
+    drop(project);
+    let opened = Project::open(&path).unwrap();
+    assert_eq!(opened.problems, [""; 0]);
+    assert!(!opened.song.is_on(NoteId::new(1)), "as it was saved");
+    for edit in edits {
+        song.apply(edit).unwrap();
+    }
+    assert_eq!(opened.unsaved, Some(song));
+}
+
+#[test]
+fn a_file_says_nothing_of_notes_that_are_on() {
+    let text = text_of(&song());
+    assert!(!text.contains("\"off\""), "{text}");
+    let mut off = song();
+    off.apply(Command::SwitchNote(NoteId::new(1), false))
+        .unwrap();
+    let text = text_of(&off);
+    assert_eq!(text.matches("\"off\": true").count(), 1, "{text}");
+    assert_eq!(open_text(&text).unwrap().song, off);
+}
