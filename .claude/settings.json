@@ -30,11 +30,10 @@
       "Bash(gh pr view *)",
       "Bash(gh pr list *)",
       "Bash(gh pr diff *)",
-      "Bash(gh pr checks *)"
+      "Bash(gh pr checks *)",
+      "Bash(gh pr merge *)"
     ],
     "ask": [
-      "Bash(gh pr merge *)",
-      "mcp__github__merge_pull_request",
       "Bash(git push *--force*)",
       "Bash(git push -f *)",
       "Bash(git push * -f)",
