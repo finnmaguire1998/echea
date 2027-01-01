@@ -45,7 +45,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 ## Tracks
 
 - Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
-- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and parts.
+- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.

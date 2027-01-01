@@ -632,3 +632,49 @@ fn no_menu_or_find_entry_says_part_for_a_clip() {
     let only = ActionId::Key(crate::actions::KeyChoice::Part);
     assert_eq!(t.studio.name_of(only), "Key only for this clip");
 }
+
+/// What is between quotes in this source, comments aside and without the places that a
+/// `format!` fills in.
+fn said_in(source: &str) -> Vec<String> {
+    let (mut said, mut chars) = (Vec::new(), source.chars().peekable());
+    while let Some(c) = chars.next() {
+        if c == '/' && chars.peek() == Some(&'/') {
+            chars.by_ref().find(|c| *c == '\n');
+        } else if c == '"' {
+            let (mut text, mut filled) = (String::new(), 0);
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => break,
+                    '\\' => _ = chars.next(),
+                    '{' => filled += 1,
+                    '}' => filled -= 1,
+                    c if filled == 0 => text.push(c),
+                    _ => {}
+                }
+            }
+            said.push(text);
+        }
+    }
+    said
+}
+
+/// Many of the messages are hard to bring about, so this reads them where they are written.
+#[test]
+fn no_menu_or_length_message_says_part_for_a_clip() {
+    let sources = [
+        include_str!("../studio.rs"),
+        include_str!("actions.rs"),
+        include_str!("../part_length.rs"),
+    ];
+    for source in sources {
+        // Its own tests quote the messages.
+        let source = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+        for text in said_in(source) {
+            // A stretch of the song, and not a clip.
+            let text = text.replace("the part of the song", "");
+            let mut words = text.split(|c: char| !c.is_alphabetic());
+            let part = words.any(|word| ["part", "parts"].contains(&&*word.to_lowercase()));
+            assert!(!part, "{text:?}");
+        }
+    }
+}
