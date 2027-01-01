@@ -32,8 +32,8 @@ const FORMAT: &str = "freequency";
 /// had no movements of the pedal and the wheels. In version 11 no pad had a sound file. In
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
-/// recordings. Version 16 had no sound tracks.
-const VERSION: u32 = 17;
+/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
+const VERSION: u32 = 18;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -221,7 +221,7 @@ struct LaneData {
     /// In order of their start.
     clips: Vec<ClipData>,
     /// Those of a sound track, in order of their start. Left out for any other track. They are
-    /// there from version 17 on.
+    /// there from version 18 on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sounds: Vec<SoundClipData>,
 }
@@ -468,6 +468,9 @@ type PointsData = Vec<(i64, i16)>;
 pub struct MovingNoteData {
     #[serde(flatten)]
     note: NoteData,
+    /// The note is switched off. Left out when it is not. It is there from version 17 on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pitch_moves: PointsData,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -488,6 +491,7 @@ impl MovingNoteData {
         let points = |kind| moves.map_or(Vec::new(), |moves| moves.points(kind).to_vec());
         Self {
             note: NoteData::new(id, note),
+            off: moves.is_some_and(|moves| !moves.is_on()),
             pitch_moves: points(NoteMoveKind::Pitch),
             brightness_moves: points(NoteMoveKind::Brightness),
             loudness_moves: points(NoteMoveKind::Loudness),
@@ -500,7 +504,8 @@ impl MovingNoteData {
         let moves = NoteMoves::default()
             .with(NoteMoveKind::Pitch, self.pitch_moves)
             .with(NoteMoveKind::Brightness, self.brightness_moves)
-            .with(NoteMoveKind::Loudness, self.loudness_moves);
+            .with(NoteMoveKind::Loudness, self.loudness_moves)
+            .with_on(!self.off);
         Some((id, note, moves))
     }
 }
@@ -1617,6 +1622,7 @@ fn timing_of(value: &Value) -> ReadTiming {
 /// A note, as far as it could be read.
 struct ReadNote {
     note: NoteData,
+    off: bool,
     moves: Vec<(NoteMoveKind, Vec<(i64, i16)>)>,
     /// How many of its points could not be read.
     damaged: usize,
@@ -1627,6 +1633,7 @@ impl ReadNote {
     fn new(value: &Value) -> Option<Self> {
         let mut read = Self {
             note: NoteData::deserialize(value).ok()?,
+            off: value.get("off") == Some(&Value::Bool(true)),
             moves: Vec::new(),
             damaged: 0,
         };
@@ -2780,12 +2787,19 @@ impl Reader {
 
     fn add_note_to(&mut self, clip: ClipId, number: usize, read: Option<ReadNote>) {
         let song = self.song.get_or_insert_default();
-        let parts = read.and_then(|read| Some((read.note.parts()?, read.moves, read.damaged)));
-        let Some(((id, note), moves, damaged)) = parts else {
+        let parts = read.and_then(|read| {
+            let parts = read.note.parts()?;
+            Some((parts, read.off, read.moves, read.damaged))
+        });
+        let Some(((id, note), off, moves, damaged)) = parts else {
             return self.skip_note(number, EditError::OutOfRange);
         };
         if let Err(error) = song.apply(Command::AddNote(clip, id, note)) {
             return self.skip_note(number, error);
+        }
+        if off {
+            // It was just added, so it is there.
+            let _ = song.apply(Command::SwitchNote(id, false));
         }
         let mut refused = None;
         for (kind, points) in moves {

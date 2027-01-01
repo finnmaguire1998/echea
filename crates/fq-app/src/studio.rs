@@ -300,6 +300,9 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// Whether choosing another key moves the notes too. It is not saved, and is off each
+    /// time the app opens.
+    moves_with_key: bool,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
     /// Where the pointer is, while it is in the window.
@@ -546,6 +549,7 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder),
@@ -1934,7 +1938,8 @@ impl<O: Output> Studio<O> {
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
         let view = (roll.keeps_in_key(), roll.shows_only_key());
-        let items = key_items(key, own, has_clip, view, &self.shortcuts);
+        let moves = self.moves_with_key;
+        let items = key_items(key, own, has_clip, view, moves, &self.shortcuts);
         let changed = self.set_items(self.ids.key, items);
         let menu = self.tree.get_mut::<MenuButton>(self.ids.key);
         let menu = menu.expect("this widget is a menu");
@@ -2683,6 +2688,8 @@ mod auto_grid_tests;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
+mod change_key_tests;
+#[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
 mod context_tests;
@@ -2742,6 +2749,8 @@ mod mixer_tests;
 mod new_sound_tests;
 #[cfg(test)]
 mod note_move_tests;
+#[cfg(test)]
+mod note_off_tests;
 #[cfg(test)]
 mod note_tests;
 #[cfg(test)]

@@ -27,10 +27,11 @@ use crate::{
 /// drum pads, version 10 could not give a track another instrument, version 11 had no
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
-/// instruments made of many recordings, and version 17 no clips of sound. Edits that follow
+/// instruments made of many recordings, version 17 no notes that were switched off, and version
+/// 18 no clips of sound. Edits that follow
 /// recovered ones go into the same file, so lines of this version can come after a first line
 /// that says an older one.
-const VERSION: u32 = 18;
+const VERSION: u32 = 19;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -73,6 +74,11 @@ enum Line {
         note: u64,
         control: NoteControlData,
         points: Vec<(i64, i16)>,
+    },
+    /// The note, and whether it is on.
+    SwitchNote {
+        note: u64,
+        on: bool,
     },
     Tempo(f64),
     MainVolume(f32),
@@ -183,6 +189,7 @@ impl Line {
                 points,
             } => Command::SetNoteMoves(NoteId::new(note), control.into(), points),
             Self::Remove(id) => Command::RemoveNote(NoteId::new(id)),
+            Self::SwitchNote { note, on } => Command::SwitchNote(NoteId::new(note), on),
             Self::Change(note) => {
                 let (id, note) = note.parts()?;
                 Command::ChangeNote(id, note)
@@ -356,6 +363,10 @@ fn line(edit: &Command) -> Line {
             points: points.clone(),
         },
         Command::RemoveNote(id) => Line::Remove(id.number()),
+        Command::SwitchNote(id, on) => Line::SwitchNote {
+            note: id.number(),
+            on: *on,
+        },
         Command::ChangeNote(id, note) => Line::Change(NoteData::new(*id, *note)),
         Command::SetTempo(tempo) => Line::Tempo(tempo.bpm()),
         Command::SetMainVolume(volume_db) => Line::MainVolume(*volume_db),
