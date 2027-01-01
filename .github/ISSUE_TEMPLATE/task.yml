@@ -1,0 +1,79 @@
+name: Task
+description: One piece of work that fits one pull request.
+labels: [needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Anyone can read this ticket, including earlier versions of anything you edit.
+        Please read the [writing standard](https://github.com/finnmaguire1998/echea/blob/main/CONTRIBUTING.md#writing) first.
+        **Security faults must not go here.** [Report them privately](https://github.com/finnmaguire1998/echea/security/advisories/new).
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Two or three sentences that a newcomer can follow.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: What it does for someone making music.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current behaviour
+      description: What happens today.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What people will see and hear, including errors.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is included and what is left out.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where to look
+      description: Files, types and parts of the app that matter.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: A checklist that a reviewer can tick, with exact limits where there are any.
+      placeholder: "- [ ] "
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: How to test
+      description: Commands, and anything to try by hand.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions and dependencies
+      description: Choices made, with reasons, and tickets that must come first.
+  - type: checkboxes
+    id: before
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched for an existing ticket
+          required: true

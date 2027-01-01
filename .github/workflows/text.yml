@@ -1,0 +1,115 @@
+# Checks the text of tickets and pull requests with scripts/check-text.sh.
+# Text from other people reaches the script only as data, never inside a command.
+name: Text
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+jobs:
+  ticket:
+    name: Ticket text
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write # to add or remove a label, and to comment
+    concurrency: ticket-${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check the ticket
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+          LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
+          ISSUE: repos/${{ github.repository }}/issues/${{ github.event.issue.number }}
+        run: |
+          options=()
+          while IFS= read -r label; do options+=(--label "$label"); done < <(jq -r '.[]' <<<"$LABELS")
+          status=0
+          report=$(printf '%s' "$BODY" | scripts/check-text.sh ticket --title "$TITLE" "${options[@]}") || status=$?
+          labelled=$(jq 'any(. == "needs-format")' <<<"$LABELS")
+          if [ "$status" -eq 0 ]; then
+            if [ "$labelled" = true ]; then gh api -X DELETE "$ISSUE/labels/needs-format" --silent; fi
+          elif [ "$status" -eq 1 ]; then
+            if [ "$labelled" = false ]; then
+              gh api "$ISSUE/labels" -f 'labels[]=needs-format' --silent
+              gh api "$ISSUE/comments" --silent -f body="This ticket does not yet follow the [writing standard](https://github.com/$GITHUB_REPOSITORY/blob/main/CONTRIBUTING.md#writing), so work on it will not start.
+
+          $(sed 's/^/- /' <<<"$report")
+
+          Edit the ticket to fix this. The label is removed once it passes."
+            fi
+          else
+            exit "$status"
+          fi
+
+  pull-request:
+    name: Pull request text
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read # to read the linked ticket
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the description, ticket, commits and changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Use the rules on the target branch, so that a change to the script is
+          # judged by the old one. Until they are there, use the ones in this change.
+          check=scripts/check-text.sh
+          if git cat-file -e "$BASE:$check" 2>/dev/null; then
+            git show "$BASE:$check" >"$RUNNER_TEMP/check-text.sh"
+            check="$RUNNER_TEMP/check-text.sh"
+            chmod +x "$check"
+          fi
+          failed=0
+          echo "Title and description"
+          draft=()
+          if [ "$DRAFT" = true ]; then draft=(--draft); fi
+          printf '%s' "$BODY" | "$check" pr --title "$TITLE" ${draft[@]+"${draft[@]}"} || failed=1
+          for number in $(printf '%s' "$BODY" | "$check" links); do
+            echo "Ticket #$number"
+            ticket=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number")
+            if [ "$(jq 'has("pull_request")' <<<"$ticket")" = true ]; then
+              echo "#$number is a pull request, not a ticket"
+              failed=1
+              continue
+            fi
+            options=()
+            while IFS= read -r label; do options+=(--label "$label"); done < <(jq -r '.labels[].name' <<<"$ticket")
+            jq -r '.body // ""' <<<"$ticket" | "$check" ticket --title "$(jq -r .title <<<"$ticket")" ${options[@]+"${options[@]}"} || failed=1
+          done
+          commits=$(git rev-list "$BASE..$HEAD")
+          for commit in $commits; do
+            echo "Commit ${commit:0:7}"
+            merge=()
+            if git rev-parse --quiet --verify "$commit^2" >/dev/null; then merge=(--merge); fi
+            git show -s --format=%B "$commit" | "$check" commit ${merge[@]+"${merge[@]}"} || failed=1
+          done
+          echo "Keys and passwords"
+          { git log -p --format= "$BASE..$HEAD"; git diff "$BASE...$HEAD"; } | "$check" keys || failed=1
+          exit $failed
+      - name: Test the checks
+        if: success() || failure()
+        run: |
+          scripts/check-text.test.sh
+          .claude/hooks/test.sh
