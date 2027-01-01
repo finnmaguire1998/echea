@@ -405,6 +405,10 @@ cp "$root/scripts/check.sh" "$repo/scripts/"
 printf '#!/bin/sh\n' >"$repo/.claude/hooks/test.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-board.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-miri.sh"
+for stub in test-version.sh check-version.sh test-licences.sh licences.py; do
+  printf '#!/bin/sh\n' >"$repo/scripts/$stub"
+  chmod +x "$repo/scripts/$stub"
+done
 chmod +x "$repo/scripts/test-board.sh" "$repo/scripts/test-miri.sh"
 echo one >"$repo/file"
 git -C "$repo" add -A

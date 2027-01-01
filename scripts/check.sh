@@ -26,6 +26,10 @@ before=$(fingerprint)
 .claude/hooks/test.sh
 scripts/test-board.sh
 scripts/test-miri.sh
+scripts/test-version.sh
+scripts/check-version.sh
+scripts/test-licences.sh
+scripts/licences.py --check
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 

@@ -28,9 +28,13 @@ cargo run --release
 - [Decisions](docs/decisions/): why we chose what we chose
 - [Contributing](CONTRIBUTING.md)
 
+## Versions
+
+[CHANGELOG.md](CHANGELOG.md) says what changed in each version.
+
 ## Licence
 
-Echea is licensed under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE). The built-in presets are part of the code and under the same licence. Recorded sound packs are downloaded separately and state their own licences.
+Echea is licensed under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE). The libraries in the app have their own licences, listed in [THIRD-PARTY-LICENCES.md](THIRD-PARTY-LICENCES.md). The built-in presets are part of the code and under the same licence. Recorded sound packs are downloaded separately and state their own licences.
 
 ## Security
 
