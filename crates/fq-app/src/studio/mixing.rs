@@ -295,6 +295,13 @@ impl<O: Output> Studio<O> {
         self.to_panel |= self.tree.focused() != Some(id);
     }
 
+    /// Whether something is being asked on the main window while the Mixer's is open. The
+    /// system keeps input from the main window then, but not from the other. An edit there
+    /// could be lost, because the answer may be to open another song.
+    pub(super) fn waits_for_answer(&self) -> bool {
+        self.has_mixer_window() && self.files.is_asking()
+    }
+
     /// Before something in the main window needs to be seen or takes the keyboard.
     pub(super) fn bring_main(&mut self) {
         if self.windows.front == Place::Mixer {

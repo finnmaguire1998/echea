@@ -61,7 +61,7 @@ use crate::{
     sound_panel::SoundPanel,
     theme_file,
     track_list::{self, TrackList},
-    windows::{Place, Windows},
+    windows::{self, Place, Windows},
     zoom::Zoom,
 };
 
@@ -739,6 +739,11 @@ impl<O: Output> Studio<O> {
             Event::PointerMove { point } => self.pointer_at = Some(point),
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
+        }
+        if self.waits_for_answer() && windows::is_new_input(event) {
+            // Whoever clicks or types here may not have seen the question.
+            self.bring_main();
+            return false;
         }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();

@@ -225,6 +225,8 @@ impl<O: Output> Studio<O> {
             }
             // This always counts, whatever used the press.
             self.end_live(Source::Letter(letter), self.live.input_time);
+        } else if self.waits_for_answer() {
+            // Nothing is played into a song that may be about to close.
         } else if self.live.shown && !change.repeat && !change.modified && !used {
             match letter {
                 _ if self.keys().rack_pitch(letter).is_some() => {

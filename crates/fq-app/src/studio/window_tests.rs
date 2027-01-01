@@ -1,7 +1,5 @@
 //! Gives the Mixer a window of its own, and uses both windows as a person would.
 
-use fq_ui::tree::Modifiers;
-
 use super::{tests::Test, *};
 use crate::{
     SMALLEST_WINDOW,
@@ -450,16 +448,40 @@ fn nothing_is_painted_between_the_windows() {
 }
 
 #[test]
-fn a_menu_opened_in_the_mixers_window_stays_inside_it() {
+fn nothing_in_the_mixers_window_changes_the_song_while_something_is_asked() {
     let mut t = Test::with_mixer_window();
-    let (w, h) = FIRST_MIXER;
-    let window = Rect::new(MIXER_CORNER[0], MIXER_CORNER[1], w, h);
-    let point = t.middle(t.strip_of(2).name);
-    t.send(Event::SecondaryDown {
+    t.command_shift_k();
+    t.play('a');
+    assert_eq!(t.held().len(), 1, "the letters play here");
+    t.studio.release_keys();
+    let before = t.studio.song().clone();
+    t.studio.run(ActionId::Export, false, &mut t.text);
+    assert!(t.studio.files.is_asking());
+    // The system keeps people out of the main window only.
+    t.go_to(Place::Mixer);
+    let strip = t.strip_of(0);
+    let point = t.middle(strip.fader);
+    t.click_on(strip.mute);
+    assert_eq!(
+        t.follow_windows(),
+        Some(Place::Main),
+        "the question is there"
+    );
+    t.go_to(Place::Mixer);
+    t.send(Event::Scroll {
         point,
-        modifiers: Modifiers::default(),
+        delta: [0.0, 40.0],
     });
-    if let Some((_, area)) = t.studio.tree.popup() {
-        assert_eq!(area.intersect(window), area);
-    }
+    t.key(Key::Right);
+    t.key(Key::Delete);
+    t.command_z(false);
+    t.play('a');
+    assert_eq!(t.held(), [0; 0]);
+    t.studio.drop_files(vec!["kick.wav".into()], Some(point));
+    t.studio.update();
+    assert_eq!(*t.studio.song(), before);
+
+    t.studio.reply(Reply::Path(None), &mut t.text);
+    t.click_on(strip.mute);
+    assert_ne!(*t.studio.song(), before, "it works again after the answer");
 }

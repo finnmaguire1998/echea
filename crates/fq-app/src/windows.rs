@@ -153,6 +153,21 @@ pub fn closes(event: &Event) -> bool {
     )
 }
 
+/// Whether this starts something, rather than ending or following what was started before.
+pub fn is_new_input(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::PointerDown { .. }
+            | Event::SecondaryDown { .. }
+            | Event::Scroll { .. }
+            | Event::Zoom { .. }
+            | Event::KeyDown { .. }
+            | Event::Text(_)
+            | Event::ReplaceBefore { .. }
+            | Event::Composition { .. }
+    )
+}
+
 /// Where a new window goes, so that it starts at `wanted` but all of it is on the screen if
 /// there is room. Everything is in pixels from the same corner.
 pub fn on_screen(wanted: [f64; 2], size: [f64; 2], screen: [f64; 2], room: [f64; 2]) -> [f64; 2] {

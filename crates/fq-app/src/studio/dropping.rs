@@ -70,6 +70,9 @@ impl<O: Output> Studio<O> {
     /// Does what the label said. The files are all that were dropped together.
     pub fn drop_files(&mut self, paths: Vec<PathBuf>, point: Option<[f32; 2]>) {
         self.hovering = None;
+        if self.waits_for_answer() {
+            return;
+        }
         let over = self.over(point);
         // A pack is added to the instruments, wherever it is dropped.
         let is_pack = |path: &PathBuf| {
