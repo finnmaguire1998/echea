@@ -182,15 +182,6 @@ impl PianoRoll {
         }
     }
 
-    /// Where the notes that are off are drawn.
-    #[cfg(test)]
-    pub fn hollow_in(&self, roll: Rect) -> Vec<Rect> {
-        let grid = self.grid(roll);
-        let off = self.shown().filter(|(id, ..)| !self.is_on(*id));
-        off.filter_map(|(_, note, _)| self.note_area(grid, note))
-            .collect()
-    }
-
     pub(super) fn paint_note(&self, grid: Rect, note: Note, fill: Color, scene: &mut Scene) {
         if let Some(area) = self.note_area(grid, note) {
             scene.fill(area, CORNER.min(area.w / 2.0).min(area.h / 2.0), fill);

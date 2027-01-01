@@ -1,11 +1,15 @@
 //! Switching notes off and on, as a person would.
 
+use fq_gfx::{Primitive, Scene};
 use fq_model::{Note, NoteId};
 use fq_time::TICKS_PER_SIXTEENTH as STEP;
 use fq_ui::tree::Modifiers;
 
 use super::{tests::Test, *};
-use crate::{actions::Keys, piano_roll::NoteAction};
+use crate::{
+    actions::Keys,
+    piano_roll::{NoteAction, OFF_BORDER, OFF_EDGE, OFF_FILL},
+};
 
 const OFF: ActionId = ActionId::Note(NoteAction::SwitchOff);
 
@@ -118,22 +122,40 @@ fn with_no_note_chosen_it_is_faint_and_says_why() {
     assert_eq!(entry.reason, Some("Choose a note first."));
 }
 
-#[test]
-fn an_off_note_is_drawn_hollow() {
-    let mut t = two();
-    let roll = |t: &Test| t.studio.tree.rect(t.studio.ids.roll);
-    let hollow = |t: &mut Test| {
-        let area = roll(t);
-        let piano = t.studio.tree.get::<PianoRoll>(t.studio.ids.roll).unwrap();
-        piano.hollow_in(area).len()
-    };
-    assert_eq!(hollow(&mut t), 0);
-    t.do_now(OFF);
-    assert_eq!(hollow(&mut t), 2);
+/// The boxes on screen with the faint middle and the clearer edge that only something off
+/// has.
+fn hollow(t: &Test) -> usize {
+    let mut scene = Scene::default();
+    t.studio.tree.paint(&mut scene);
+    let boxes = scene.items().filter(|(item, _)| {
+        matches!(item, Primitive::Quad { fill, border, border_color, .. }
+            if *border == OFF_EDGE && fill.0[3] == OFF_FILL && border_color.0[3] == OFF_BORDER)
+    });
+    boxes.count()
 }
 
 #[test]
-fn a_click_on_the_box_of_an_off_step_switches_it_back_on_as_it_was() {
+fn an_off_note_is_drawn_hollow() {
+    let mut t = two();
+    assert_eq!(hollow(&t), 0);
+    t.do_now(OFF);
+    assert_eq!(hollow(&t), 2);
+    t.do_now(OFF);
+    assert_eq!(hollow(&t), 0);
+}
+
+#[test]
+fn a_step_that_is_off_is_drawn_as_a_hollow_box() {
+    let (mut t, id, _) = an_off_step();
+    assert_eq!(hollow(&t), 1);
+    t.studio.apply(Command::SwitchNote(id, true));
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(hollow(&t), 0);
+}
+
+/// The step sequencer with one hit, which is off and lies a little after its step.
+fn an_off_step() -> (Test, NoteId, Note) {
     let mut t = Test::with_steps();
     let clip = t
         .studio
@@ -152,6 +174,27 @@ fn a_click_on_the_box_of_an_off_step_switches_it_back_on_as_it_was() {
     t.studio.apply(Command::SwitchNote(id, false));
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
+    (t, id, hit)
+}
+
+#[test]
+fn enter_on_an_off_step_switches_it_back_on_as_a_click_does() {
+    let (mut t, id, hit) = an_off_step();
+    // The keyboard starts on the kick's first box.
+    t.focus(t.studio.ids.roll);
+    for _ in 0..4 {
+        t.key(Key::Right);
+    }
+    t.key(Key::Enter);
+    assert_eq!(t.studio.song().note(id), Some(hit));
+    assert!(t.studio.song().is_on(id));
+    t.key(Key::Enter);
+    assert_eq!(t.studio.song().note(id), None);
+}
+
+#[test]
+fn a_click_on_the_box_of_an_off_step_switches_it_back_on_as_it_was() {
+    let (mut t, id, hit) = an_off_step();
     let cell = t.cell(36, 4);
     let point = [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0];
     t.drag(point, point);
