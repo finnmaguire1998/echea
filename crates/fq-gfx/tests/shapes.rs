@@ -195,8 +195,9 @@ fn off_screen_primitives_are_not_sent_to_the_gpu() {
 fn gpu_time_is_reported_after_a_few_frames() {
     let mut canvas = Canvas::new();
     if !canvas.can_measure_gpu_time() {
-        // Every Mac we support can, so there it would be a fault.
-        if cfg!(target_os = "macos") {
+        // Every Mac we support can, so there it would be a fault. The virtual Macs
+        // that run the checks on GitHub cannot.
+        if cfg!(target_os = "macos") && std::env::var_os("GITHUB_ACTIONS").is_none() {
             panic!("this Mac's graphics driver cannot measure time");
         }
         eprintln!("skipped: this graphics driver cannot measure time");
