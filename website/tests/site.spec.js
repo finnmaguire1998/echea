@@ -593,3 +593,17 @@ for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/',
     expect(room).toBeGreaterThanOrEqual(64);
   });
 }
+
+for (const path of ['', 'features/', 'help/']) {
+  test(`the logo sits beside the name on /${path} and follows the theme`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const mark = page.locator('header .name svg.mark');
+    await expect(mark).toBeVisible();
+    await expect(page.locator('header .name')).toHaveAccessibleName('Echea');
+    const inner = () => mark.locator('circle').last().evaluate((circle) => getComputedStyle(circle).fill);
+    const first = await inner();
+    await page.locator('#theme').click();
+    await expect.poll(inner).not.toBe(first);
+    expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  });
+}
