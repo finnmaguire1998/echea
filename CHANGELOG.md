@@ -11,6 +11,7 @@ The first version. It runs on macOS.
 - Make, open and save songs, with a starter loop to play the first time.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- After an export, see how loud the song is and how high its highest peak is.
 
 ### Instruments and sounds
 
