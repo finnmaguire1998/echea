@@ -178,11 +178,27 @@ POSTING = {
     ("pr", "comment"): TEXT,
     ("pr", "close"): CLOSING,
     ("pr", "reopen"): CLOSING,
-    ("pr", "review"): {**TEXT, "-ab": "body", "-cb": "body", "-rb": "body"},
+    ("pr", "review"): TEXT,
     ("pr", "merge"): {**TEXT, "--subject": "title"},
     ("release", "create"): {**TEXT, "--notes": "body", "-n": "body", "--notes-file": "file"},
     ("release", "edit"): {**TEXT, "--notes": "body", "-n": "body", "--notes-file": "file"},
 }
+
+
+def split_joined(arguments, names):
+    """`-sb` is `-s` and `-b`. Text may follow the letter of an option that takes it."""
+    words = []
+    for word in arguments:
+        if re.match(r"^-[A-Za-z]{2}", word):
+            for index, letter in enumerate(word[1:], start=1):
+                if f"-{letter}" in names:
+                    words += [f"-{letter}"] + ([word[index + 1 :]] if word[index + 1 :] else [])
+                    break
+                if not letter.isalpha():
+                    break
+        else:
+            words.append(word)
+    return words
 
 
 def porcelain(folder, noun, verb, arguments):
@@ -190,7 +206,8 @@ def porcelain(folder, noun, verb, arguments):
     flags = {"--draft": "draft"}
     if noun == "pr" and verb in ("create", "new"):
         flags["-d"] = "draft"
-    found, _ = options(arguments, POSTING[noun, verb], flags)
+    names = POSTING[noun, verb]
+    found, _ = options(split_joined(arguments, names), names, flags)
     body = last(found, "body")
     if body is not None:
         body = known(body)
@@ -251,7 +268,7 @@ def api(folder, arguments):
             value = pair.partition("=")[2]
             if value.startswith("@"):
                 text += " " + read_file(folder, value[1:])
-        writes = r"(?:create|update|add|submit|close|reopen|merge)\w*(?:Issue|PullRequest|Comment|Review|Discussion)"
+        writes = r"(?:create|update|add|submit|close|reopen|merge|enable|dismiss)\w*(?:Issue|PullRequest|Comment|Review|Discussion)"
         if "input" in found or ("mutation" in text and re.search(writes, text)):
             raise Refused("This was not posted. Use the REST API, whose text can be checked.")
         return

@@ -126,5 +126,12 @@ allows "after a redirected push" "git push -u origin x 2>&1 | tail -3 && gh pr c
 refuses "joined review options" "gh pr review 3 -ab '$url'"
 expect 2 "a merge through a GitHub tool" "$(jq -n --arg m "$url" '{tool_name:"mcp__github__merge_pull_request",tool_input:{owner:"finnmaguire1998",repo:"echea",commit_message:$m}}')"
 
+refuses "merge with -sb" "gh pr merge 3 -sb '$url'"
+refuses "merge with -sdb" "gh pr merge 3 -sdb '$url'"
+refuses "review with -aF" "gh pr review 3 -aF link.md"
+refuses "review with the text joined on" "gh pr review 3 -ab'$url'"
+refuses "auto-merge with a message" "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{commitBody:\"x\"}) {clientMutationId} }'"
+refuses "dismissing a review" "gh api graphql -f query='mutation { dismissPullRequestReview(input:{message:\"x\"}) {clientMutationId} }'"
+
 echo "$((count - failures)) of $count tests passed."
 [ $failures -eq 0 ]
