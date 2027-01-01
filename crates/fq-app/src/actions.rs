@@ -119,6 +119,13 @@ pub enum ActionId {
     SaveAs,
     /// Open a copy of the song from before an earlier save.
     EarlierSaves,
+    /// Keep a copy of this song for New to copy.
+    UseAsStart,
+    /// Give that copy up.
+    StartBlank,
+    ImportMidi,
+    SaveClipMidi,
+    SaveSongMidi,
     Export,
     StartEmpty,
     Find,
@@ -236,6 +243,11 @@ pub fn all() -> Vec<ActionId> {
         Save,
         SaveAs,
         EarlierSaves,
+        UseAsStart,
+        StartBlank,
+        ImportMidi,
+        SaveClipMidi,
+        SaveSongMidi,
         Metronome,
         CountIn(0),
         CountIn(1),
@@ -361,6 +373,11 @@ impl ActionId {
             Self::Save => "song.save",
             Self::SaveAs => "song.save_as",
             Self::EarlierSaves => "song.earlier_saves",
+            Self::UseAsStart => "song.use_as_start",
+            Self::StartBlank => "song.start_blank",
+            Self::ImportMidi => "song.import_midi",
+            Self::SaveClipMidi => "song.save_clip_midi",
+            Self::SaveSongMidi => "song.save_song_midi",
             Self::Metronome => "song.metronome",
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
@@ -511,6 +528,11 @@ impl ActionId {
             | Self::Save
             | Self::SaveAs
             | Self::EarlierSaves
+            | Self::UseAsStart
+            | Self::StartBlank
+            | Self::ImportMidi
+            | Self::SaveClipMidi
+            | Self::SaveSongMidi
             | Self::Metronome
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
@@ -601,6 +623,11 @@ impl ActionId {
             Self::Save => "keep",
             Self::SaveAs => "copy rename",
             Self::EarlierSaves => "versions history backup restore revert previous",
+            Self::UseAsStart => "template default set up new",
+            Self::StartBlank => "template default empty new",
+            Self::ImportMidi => "open bring in mid loop tune",
+            Self::SaveClipMidi => "export mid part",
+            Self::SaveSongMidi => "export mid",
             Self::Metronome => "click beat count",
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
@@ -1220,6 +1247,11 @@ mod tests {
             "song.save",
             "song.save_as",
             "song.earlier_saves",
+            "song.use_as_start",
+            "song.start_blank",
+            "song.import_midi",
+            "song.save_clip_midi",
+            "song.save_song_midi",
             "song.metronome",
             "song.count_in_0",
             "song.count_in_1",

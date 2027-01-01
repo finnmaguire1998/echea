@@ -11,6 +11,8 @@ The first version. It runs on macOS.
 - Make, open and save songs, with a starter loop to play the first time.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- Start new songs from your own starting song.
+- Drop in MIDI files, and save a clip or a whole song as one.
 
 ### Instruments and sounds
 

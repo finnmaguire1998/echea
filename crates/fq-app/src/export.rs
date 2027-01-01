@@ -3,7 +3,7 @@
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{self, BufWriter},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -132,6 +132,17 @@ fn export(
     }
     let result = write(&left, &right, place, replace, carry_on);
     result.unwrap_or_else(|error| Ended::Failed(format!("The file could not be written: {error}.")))
+}
+
+/// Writes a small file, such that one with the chosen name is always whole. A file that is
+/// there is replaced, because the system's window has asked about it.
+pub fn write_whole(place: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (part, mut file) = Part::new(place)?;
+    file.write_all(bytes)?;
+    flushed(file.sync_all())?;
+    // Closed before it is renamed, which Windows requires.
+    drop(file);
+    part.rename(place)
 }
 
 /// Writes beside the chosen place first, so that a file with the chosen name is always whole.

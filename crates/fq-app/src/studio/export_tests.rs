@@ -14,7 +14,7 @@ use super::{
 
 const HINT: &str = "Arrows move the chosen notes.";
 /// The place of Export in "More", while its button does not fit.
-const EXPORT: usize = 4;
+const EXPORT: usize = 8;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {
@@ -77,14 +77,26 @@ fn a_song_is_exported_by_button_and_by_key() {
     assert!(t.status().starts_with("Exporting: "), "{}", t.status());
     assert_eq!(
         t.export_names(),
-        song_items(true, Some(NEVER_SAVED), &Shortcuts::default())
+        song_items(
+            true,
+            Some(NEVER_SAVED),
+            false,
+            [true; 2],
+            &Shortcuts::default()
+        )
     );
     t.finish();
     t.nothing_asked();
     assert_eq!(t.status(), "Exported. The sound lasts 2 seconds.");
     assert_eq!(
         t.export_names(),
-        song_items(false, Some(NEVER_SAVED), &Shortcuts::default())
+        song_items(
+            false,
+            Some(NEVER_SAVED),
+            false,
+            [true; 2],
+            &Shortcuts::default()
+        )
     );
 
     // The name follows the project's.
