@@ -230,7 +230,7 @@ section{--pad:68px}.banner{padding-top:36px;gap:14px}.banner+section{--pad:52px}
 pre{padding:16px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .crates li{padding-block:10px;font-size:15px}
 .index a{padding-block:22px}.next{--pad:48px}
-.list{margin-top:24px}.list section{border-top:1px solid var(--line);padding:0}
+.list{margin-top:24px;columns:auto}.list section{border-top:1px solid var(--line);padding:0}
 }
 summary{list-style:none}summary::-webkit-details-marker{display:none}
 @media(min-width:641px){.list summary{pointer-events:none}}
@@ -279,7 +279,11 @@ name();button.hidden=false;
 // On a phone the page links are behind a button.
 const header=document.querySelector('header'),menu=document.getElementById('menu');
 const open=to=>{header.classList.toggle('open',to);menu.setAttribute('aria-expanded',to)};
-menu.addEventListener('click',()=>open(menu.getAttribute('aria-expanded')!=='true'));
+menu.addEventListener('click',e=>{const to=menu.getAttribute('aria-expanded')!=='true';open(to);
+  // Opened from the keyboard, the next key must be among the links.
+  if(to&&e.detail===0)header.querySelector('nav a').focus()});
+// The menu covers the page, so it shuts when the keyboard goes on to the page.
+header.addEventListener('focusout',e=>{if(e.relatedTarget&&!header.contains(e.relatedTarget))open(false)});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&header.classList.contains('open')){open(false);menu.focus()}});
 header.addEventListener('click',e=>{if(e.target.closest('a'))open(false)});
 // Coming back to a page must not find the menu still open.

@@ -346,6 +346,19 @@ test('on a phone the page links are behind a menu button, and the header is one 
   await expect(menu).toBeFocused();
 });
 
+test('on a phone the menu keeps the keyboard with it, and shuts when the keyboard leaves', async ({ page }) => {
+  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  await page.goto('./');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('header nav a').first()).toBeFocused();
+  // Past the last thing in the header, the page must not be hidden behind the menu.
+  await menu.focus();
+  await page.keyboard.press('Tab');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('on a phone the five tracks sit in one row, under Play', async ({ page }) => {
   test.skip(!phone(page), 'a wide screen has them beside Play');
   await page.goto('./');
