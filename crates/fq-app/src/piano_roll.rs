@@ -398,6 +398,8 @@ pub struct PianoRoll {
     lane_drag: Option<LaneDrag>,
     /// Where the keyboard is in that lane, while it works there.
     lane_place: Option<i64>,
+    /// The step of a wheel's movement that it is inside.
+    lane_step: Option<i64>,
     /// How many ticks a point lasts when a line is drawn.
     move_step: i64,
     /// The instrument, and its control for how far it bends notes.
@@ -597,6 +599,7 @@ impl PianoRoll {
             lane_moves: Default::default(),
             lane_drag: None,
             lane_place: None,
+            lane_step: None,
             move_step: 1,
             kind: String::new(),
             bend_control: None,

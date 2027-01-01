@@ -51,6 +51,8 @@ impl PianoRoll {
         }
         match action {
             NoteAction::ChooseAll => {
+                // The keys are for the notes again, which now look chosen.
+                self.lane_place = None;
                 self.chosen = self.reachable().map(|(id, _)| *id).collect();
             }
             NoteAction::Copy => self.copy(),

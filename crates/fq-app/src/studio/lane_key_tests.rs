@@ -105,6 +105,8 @@ fn a_stretch_stops_at_its_neighbours() {
     t.key(Key::Right);
     assert_eq!(t.stretches(pedal), [(1, 6)]);
     assert!(t.undo());
+    // Over the empty place between them, and on to the second.
+    t.key_with(Key::Right, OPTION);
     t.key_with(Key::Right, OPTION);
     (0..3).for_each(|_| t.key(Key::Left));
     assert_eq!(
@@ -115,23 +117,71 @@ fn a_stretch_stops_at_its_neighbours() {
 }
 
 #[test]
-fn option_goes_from_one_stretch_to_the_next() {
-    let mut t = Test::in_keys(Lane::Pedal);
-    let pedal = MoveKind::Pedal;
-    t.key(Key::Enter);
-    (0..4).for_each(|_| t.key(Key::Right));
-    // It has moved on, so another goes where it was.
-    assert_eq!(t.stretches(pedal), [(4, 5)]);
-    t.key(Key::Escape);
-    t.click(60, 0);
-    t.choose_action(NoteAction::EditLane);
-    assert_eq!(t.lane_place(), Some(4 * STEP));
-    t.key_with(Key::Left, OPTION);
-    assert_eq!(t.lane_place(), Some(4 * STEP), "there is none before it");
+fn a_second_stretch_can_be_added_and_option_goes_between_them() {
+    for (lane, kind) in [
+        (Lane::Pedal, MoveKind::Pedal),
+        (Lane::Wheel, MoveKind::Wheel),
+        (Lane::Bend, MoveKind::Bend),
+    ] {
+        let mut t = Test::in_keys(lane);
+        t.key(Key::Enter);
+        // Off it, to the third step, and along two more.
+        t.key_with(Key::Right, OPTION);
+        assert_eq!(t.lane_place(), Some(2 * STEP));
+        t.key(Key::Right);
+        t.key(Key::Right);
+        t.key(Key::Enter);
+        assert_eq!(t.stretches(kind), [(0, 1), (4, 5)], "{kind:?}");
+        // Back to the empty place before it, then to the first.
+        t.key_with(Key::Left, OPTION);
+        assert_eq!(t.lane_place(), Some(2 * STEP));
+        t.key_with(Key::Left, OPTION);
+        assert_eq!(t.lane_place(), Some(0));
+        t.key_with(Key::Right, OPTION);
+        t.key(Key::Left);
+        assert_eq!(t.lane_place(), Some(STEP));
+        t.key(Key::Left);
+        assert_eq!(t.lane_place(), Some(STEP), "it does not go on to a stretch");
+        assert_eq!(t.stretches(kind), [(0, 1), (4, 5)]);
+    }
 }
 
 #[test]
-fn the_mark_is_in_the_lane_and_fits_the_smallest_window_that_has_one() {
+fn one_step_of_a_wheel_movement_can_have_its_own_value() {
+    let mut t = Test::in_keys(Lane::Wheel);
+    let wheel = MoveKind::Wheel;
+    t.key(Key::Enter);
+    (0..2).for_each(|_| t.key_with(Key::Right, SHIFT));
+    assert_eq!(t.stretches(wheel), [(0, 3)]);
+    // Inside it, and on to its second step.
+    t.key(Key::Enter);
+    t.key(Key::Right);
+    t.key(Key::PageUp);
+    let values = [(0, 16), (STEP, 32), (2 * STEP, 16), (3 * STEP, 0)];
+    assert_eq!(t.lane_moves(wheel), values);
+    // Out again, the whole of it changes.
+    t.key(Key::Escape);
+    assert!(t.lane_place().is_some());
+    t.key(Key::Up);
+    let values = [(0, 17), (STEP, 33), (2 * STEP, 17), (3 * STEP, 0)];
+    assert_eq!(t.lane_moves(wheel), values);
+    t.key(Key::Delete);
+    assert_eq!(t.stretches(wheel), []);
+}
+
+#[test]
+fn choosing_all_notes_gives_the_keys_back_to_them() {
+    let mut t = Test::in_keys(Lane::Pedal);
+    t.key(Key::Enter);
+    t.shortcut('a');
+    assert_eq!(t.lane_place(), None);
+    t.key(Key::Delete);
+    assert_eq!(t.stretches(MoveKind::Pedal), [(0, 1)]);
+    assert_eq!(t.studio.song().notes().count(), 0);
+}
+
+#[test]
+fn the_keys_work_in_the_smallest_window_in_every_theme() {
     for theme in [
         look::Theme::Charcoal,
         look::Theme::Black,
@@ -139,11 +189,11 @@ fn the_mark_is_in_the_lane_and_fits_the_smallest_window_that_has_one() {
     ] {
         let mut t = Test::in_keys(Lane::Pedal);
         t.studio.run(ActionId::Theme(theme), false, &mut t.text);
-        t.studio.refresh();
-        t.studio.layout(t.size, &mut t.text);
+        t.resize(crate::SMALLEST_WINDOW);
         t.key(Key::Enter);
-        assert_eq!(t.stretches(MoveKind::Pedal), [(0, 1)], "{theme:?}");
-        assert!(t.lane_place().is_some());
+        // Where the lane does not fit, neither the keys nor the pointer have it.
+        let shows = t.areas()[1].h > 0.0;
+        assert_eq!(t.lane_place().is_some(), shows, "{theme:?}");
     }
 }
 
