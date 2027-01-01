@@ -107,6 +107,14 @@ pub enum ActionId {
     Redo,
     New,
     Open,
+    /// Open the song at this place of the list of recent ones.
+    OpenRecent(u8),
+    /// Empty that list.
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        expect(dead_code, reason = "only the Mac's menu has it")
+    )]
+    ClearRecent,
     Save,
     SaveAs,
     /// Open a copy of the song from before an earlier save.
@@ -335,6 +343,8 @@ impl ActionId {
             Self::Redo => "song.redo",
             Self::New => "song.new",
             Self::Open => "song.open",
+            // The list changes, and only the menu clears it.
+            Self::OpenRecent(_) | Self::ClearRecent => return None,
             Self::Save => "song.save",
             Self::SaveAs => "song.save_as",
             Self::EarlierSaves => "song.earlier_saves",
@@ -476,6 +486,8 @@ impl ActionId {
             | Self::Redo
             | Self::New
             | Self::Open
+            | Self::OpenRecent(_)
+            | Self::ClearRecent
             | Self::Save
             | Self::SaveAs
             | Self::EarlierSaves
@@ -563,6 +575,8 @@ impl ActionId {
             Self::Redo => "again",
             Self::New => "create project",
             Self::Open => "load project",
+            Self::OpenRecent(_) => "recent song project load",
+            Self::ClearRecent => "forget recent songs",
             Self::Save => "keep",
             Self::SaveAs => "copy rename",
             Self::EarlierSaves => "versions history backup restore revert previous",

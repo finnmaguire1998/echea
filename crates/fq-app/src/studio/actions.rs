@@ -19,6 +19,7 @@ use crate::{
     drop::Over,
     effect_row::{self, Request as AskedOfRow},
     mixer::Request,
+    recent_file,
     reshape::ToolKind,
     track_list::{Choice, Request as Asked, short_name},
 };
@@ -268,6 +269,11 @@ impl<O: Output> Studio<O> {
             .map(|item| ActionId::Preset(item.id));
         actions.splice(place..place, recorded);
         let effects = self.effect_ids().into_iter().map(ActionId::ShowEffect);
+        // The recent songs, after what else is about the song.
+        let last = actions.iter().rposition(|a| a.group() == "Song");
+        let place = last.map_or(actions.len(), |place| place + 1);
+        let recent = (0..self.files.recent().len()).map(|n| ActionId::OpenRecent(n as u8));
+        actions.splice(place..place, recent);
         // Each after the others of its group.
         for (next, more) in [("Sounds", effects.collect()), ("Effects", tracks)] {
             let place = actions.iter().position(|action| action.group() == next);
@@ -299,6 +305,12 @@ impl<O: Output> Studio<O> {
             ActionId::Redo => "Redo",
             ActionId::New => "New song",
             ActionId::Open => "Open a song",
+            ActionId::OpenRecent(place) => {
+                let names = recent_file::names(self.files.recent());
+                let name = names.get(usize::from(place));
+                return format!("Open {}", name.map_or("", String::as_str));
+            }
+            ActionId::ClearRecent => "Clear this list",
             ActionId::Save => "Save",
             ActionId::SaveAs => "Save as",
             ActionId::EarlierSaves => "Earlier saves",
@@ -486,6 +498,11 @@ impl<O: Output> Studio<O> {
         const NO_NOTES: &str = "There are no notes.";
         let (can, reason) = match action {
             ActionId::EarlierSaves => return self.files.why_no_earlier(),
+            ActionId::OpenRecent(place) => (
+                usize::from(place) < self.files.recent().len(),
+                "That song is no longer in the list.",
+            ),
+            ActionId::ClearRecent => (!self.files.recent().is_empty(), "The list is empty."),
             ActionId::PlayOn => (!self.is_playing(), "The song is already playing."),
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
@@ -958,6 +975,8 @@ impl<O: Output> Studio<O> {
             ActionId::Redo => return self.redo(text),
             ActionId::New => return self.new_song(text),
             ActionId::Open => return self.open(text),
+            ActionId::OpenRecent(place) => return self.open_recent(usize::from(place), text),
+            ActionId::ClearRecent => self.files.clear_recent(),
             ActionId::Save => {
                 let renamed = self.finish_renaming(true) | self.finish_typing_length(true);
                 // A recorded note may have just arrived. Saving starts a new journal, which
@@ -1281,6 +1300,14 @@ impl<O: Output> Studio<O> {
         self.replace_song(song, text);
     }
 
+    /// The box must not offer a place in the list that now means another song.
+    pub(super) fn show_recent_in_finder(&mut self) {
+        let lists_actions = self.finding.earlier.is_none() && !self.is_asking();
+        if self.shell().is_finder_open() && lists_actions {
+            self.show_found();
+        }
+    }
+
     /// Lists what matches the text in the box.
     fn show_found(&mut self) {
         let entries = self.entries();
@@ -1354,10 +1381,13 @@ impl<O: Output> Studio<O> {
             return;
         }
         self.close_finder(text);
-        let recent = &mut self.finding.recent;
-        recent.retain(|other| *other != action);
-        recent.insert(0, action);
-        recent.truncate(RECENT);
+        // A place in the list of songs means another song later.
+        if !matches!(action, ActionId::OpenRecent(_)) {
+            let recent = &mut self.finding.recent;
+            recent.retain(|other| *other != action);
+            recent.insert(0, action);
+            recent.truncate(RECENT);
+        }
         // People should see what changes.
         let panel = match action {
             ActionId::Preset(_) | ActionId::MoreSound => Some(SOUND),

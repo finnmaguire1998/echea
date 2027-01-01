@@ -645,6 +645,10 @@ impl<O: Output> Studio<O> {
     pub fn set_window_active(&mut self, active: bool) {
         self.tree.set_window_active(active);
         self.window_changed(active);
+        if active {
+            self.files.look_for_recent();
+            self.show_recent_in_finder();
+        }
     }
 
     /// What may move by itself. Nothing does until this is called.
@@ -1565,6 +1569,17 @@ impl<O: Output> Studio<O> {
         self.finish_typing_length(false);
         self.settle_playing(text);
         let song = self.files.open(self.history.song());
+        self.replace_song(song, text)
+    }
+
+    /// Opens the song at this place of the recent ones. Returns whether to draw again.
+    fn open_recent(&mut self, place: usize, text: &mut TextSystem) -> bool {
+        let Some(path) = self.files.recent().get(place).cloned() else {
+            return false;
+        };
+        self.finish_typing_length(false);
+        self.settle_playing(text);
+        let song = self.files.open_recent(path, self.history.song());
         self.replace_song(song, text)
     }
 
@@ -2642,6 +2657,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod recent_tests;
 #[cfg(test)]
 mod recorded_tests;
 #[cfg(test)]
