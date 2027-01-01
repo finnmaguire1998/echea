@@ -211,17 +211,34 @@ fn a_track_that_becomes_drums_and_back_is_as_it_was() {
 
 #[test]
 fn trying_while_the_song_plays_leaves_no_note_held() {
+    for drums in [false, true] {
+        let mut t = Test::wide();
+        t.command_shift_k();
+        t.key(Key::Space);
+        t.play('a');
+        assert!(t.listen(4_800) > 0.01, "the held key sounds");
+        t.try_ten();
+        assert!(t.listen(4_800) > 0.01, "and on the tried sound");
+        if drums {
+            t.pick_sound(KITS[0].name);
+        }
+        t.key(Key::Escape);
+        t.lift('a');
+        assert!(t.studio.is_playing());
+        assert!(t.held().is_empty(), "{drums}");
+        // The song has no notes, so once the tails have gone there is silence.
+        t.listen(480_000);
+        assert!(t.listen(48_000) < 0.001, "{drums}");
+    }
+}
+
+#[test]
+fn a_window_too_narrow_for_the_panel_keeps_the_sound() {
     let mut t = Test::wide();
-    t.key(Key::Space);
-    t.listen(4_800);
-    t.try_ten();
-    t.pick_sound(KITS[0].name);
-    t.listen(4_800);
+    t.pick_sound("Deep Water");
+    t.resize((800.0, 600.0));
     t.key(Key::Escape);
-    assert!(t.studio.is_playing());
-    // Nothing is in the song, so once the tails have gone there is silence.
-    t.listen(480_000);
-    assert!(t.listen(48_000) < 0.001);
+    assert_eq!(t.sound_of_chosen(), "Deep Water");
 }
 
 #[test]

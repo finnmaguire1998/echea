@@ -241,8 +241,8 @@ impl<O: Output> Studio<O> {
         let Some(trying) = self.trying else {
             return;
         };
-        let open = self.shell().instruments_open();
-        let stale = !open
+        let shown = self.shell().instruments_shown();
+        let stale = !shown
             || self.instruments.tab(&self.tree) != INSTRUMENTS_TAB
             || trying.track != self.tracks.chosen
             || trying
@@ -269,6 +269,8 @@ impl<O: Output> Studio<O> {
     /// Keeps or gives back the sound that is being tried, as this event says. Returns
     /// whether the event is used up by that.
     pub(super) fn follow_try(&mut self, event: &Event) -> bool {
+        // The panel may have gone since the last event, such as in a narrower window.
+        self.drop_stale_try();
         if self.trying.is_none() {
             return false;
         }
