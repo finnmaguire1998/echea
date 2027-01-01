@@ -82,8 +82,79 @@ pub(crate) fn go_through(context: ProcessContext<'_>, mut take: impl FnMut(Step<
     ));
 }
 
+/// Gives an effect `new`, `with_values` and the `Device` code. The effect holds its
+/// `controls` and a `sound` that `prepare` makes, from a `Sound` with `new`, `follow`,
+/// `reset`, `render` and `tail`.
+macro_rules! effect_device {
+    ($effect:ident) => {
+        impl $effect {
+            /// Every control at its default.
+            pub fn new() -> Self {
+                Self::with_values(&[])
+            }
+
+            /// Starts with these values instead. Limits them to what each control allows,
+            /// and ignores controls it does not have.
+            pub fn with_values(values: &[(fq_engine::device::ParameterId, f32)]) -> Self {
+                Self {
+                    controls: $crate::effect::Controls::new(descriptor(), values),
+                    sound: None,
+                }
+            }
+        }
+
+        impl Default for $effect {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl fq_engine::device::Device for $effect {
+            fn descriptor(&self) -> std::sync::Arc<fq_engine::device::DeviceDescriptor> {
+                std::sync::Arc::clone(&self.controls.descriptor)
+            }
+
+            fn prepare(&mut self, config: &fq_engine::device::ProcessConfig) {
+                self.sound = Some(Sound::new(config.sample_rate as f32, self.controls.values));
+            }
+
+            fn process(&mut self, context: fq_engine::device::ProcessContext<'_>) {
+                let Self { controls, sound } = self;
+                $crate::effect::go_through(context, |step| match step {
+                    $crate::effect::Step::Sound(left, right) => {
+                        if let Some(sound) = sound {
+                            sound.render(left, right);
+                        }
+                    }
+                    $crate::effect::Step::Set(id, value) => {
+                        controls.set(id, value);
+                        if let Some(sound) = sound {
+                            sound.follow(controls.values);
+                        }
+                    }
+                });
+            }
+
+            fn reset(&mut self) {
+                if let Some(sound) = &mut self.sound {
+                    sound.reset(self.controls.values);
+                }
+            }
+
+            fn latency_samples(&self) -> u32 {
+                0
+            }
+
+            fn tail(&self) -> fq_engine::device::Tail {
+                fq_engine::device::Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
+            }
+        }
+    };
+}
+pub(crate) use effect_device;
+
 /// Copies the sound, with silence where there is none.
-fn copy(from: &[f32], to: &mut [f32]) {
+pub(crate) fn copy(from: &[f32], to: &mut [f32]) {
     let from = from.iter().copied().chain(iter::repeat(0.0));
     for (to, from) in to.iter_mut().zip(from) {
         *to = from;

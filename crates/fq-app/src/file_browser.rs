@@ -26,26 +26,18 @@ use fq_ui::{
 use crate::{
     file_index::File,
     file_scan::{Lost, Row},
-    instruments::ROW_INSET,
+    instruments::{BUTTON, INSET, Pull, ROW, ROW_INSET},
     song_area::draw_text,
     track_list::shorten,
 };
 
-/// A row of the folders.
-pub const ROW: f32 = 28.0;
 /// A file that was searched for, with its folders below its name.
 pub const FOUND_ROW: f32 = 40.0;
 /// How much further in each level is.
 const LEVEL: f32 = 12.0;
-/// Between the sides of the panel and its words.
-const INSET: f32 = 16.0;
 /// The room for the triangle of a folder.
 const ARROW: f32 = 14.0;
 const RIGHT: f32 = 12.0;
-/// ＋ is clicked anywhere in a square of this size.
-const BUTTON: f32 = 24.0;
-/// The pointer moves this far before a press is a drag.
-const DRAG_AFTER: f32 = 4.0;
 /// How many rows beyond those in view are measured, so that a scroll finds them ready.
 const AHEAD: usize = 8;
 pub const NO_FOLDERS: &str = "Add the folders where you keep sounds. They stay where they are.";
@@ -174,8 +166,7 @@ pub enum Part {
 struct Press {
     place: usize,
     part: Part,
-    at: [f32; 2],
-    dragging: bool,
+    pull: Pull,
     clicks: u32,
     /// The row and its file, which new rows may move while the button is down.
     row: Option<PathBuf>,
@@ -676,8 +667,7 @@ impl Widget for FileList {
                     Press {
                         place,
                         part,
-                        at: point,
-                        dragging: false,
+                        pull: Pull::new(point),
                         clicks,
                         row: row.map(Row::path),
                         file: row.and_then(Row::file).cloned(),
@@ -692,9 +682,7 @@ impl Widget for FileList {
                 let Some(press) = &mut self.press else {
                     return Handled::Yes;
                 };
-                let [x, y] = [point[0] - press.at[0], point[1] - press.at[1]];
-                press.dragging |= press.part == Part::Name && x.hypot(y) > DRAG_AFTER;
-                if press.dragging
+                if press.pull.moved(point, press.part == Part::Name)
                     && let Some(file) = press.file.clone()
                 {
                     self.ask(Asked::Dragged(file, point), ctx);
@@ -706,7 +694,7 @@ impl Widget for FileList {
                 };
                 ctx.redraw();
                 let file = press.file;
-                if press.dragging {
+                if press.pull.dragging {
                     if let Some(file) = file {
                         self.ask(Asked::Dragged(file, point), ctx);
                         self.ask(Asked::Dropped(true), ctx);
@@ -744,7 +732,7 @@ impl Widget for FileList {
                 self.ask(Asked::Menu(path), ctx);
             }
             Event::PointerCancel => {
-                if self.press.take().is_some_and(|press| press.dragging) {
+                if self.press.take().is_some_and(|press| press.pull.dragging) {
                     self.ask(Asked::Dropped(false), ctx);
                 }
                 ctx.redraw();
@@ -752,7 +740,7 @@ impl Widget for FileList {
             Event::KeyDown {
                 key: Key::Escape, ..
             } if self.press.is_some() => {
-                if self.press.take().is_some_and(|press| press.dragging) {
+                if self.press.take().is_some_and(|press| press.pull.dragging) {
                     self.ask(Asked::Dropped(false), ctx);
                 }
                 ctx.redraw();
@@ -868,7 +856,7 @@ impl Widget for FileList {
     }
 
     fn pointer_shape(&self, at: Pointing) -> PointerShape {
-        if self.press.as_ref().is_some_and(|press| press.dragging) {
+        if self.press.as_ref().is_some_and(|press| press.pull.dragging) {
             return PointerShape::Grabbing;
         }
         let [x, y] = at.point;
