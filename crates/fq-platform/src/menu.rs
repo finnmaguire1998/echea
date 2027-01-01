@@ -26,6 +26,12 @@ pub enum Item {
         ticked: bool,
         enabled: bool,
     },
+    /// A menu inside a menu.
+    Submenu {
+        name: String,
+        enabled: bool,
+        items: Vec<Item>,
+    },
     /// Done by macOS itself.
     System(SystemItem),
 }
@@ -215,21 +221,7 @@ mod macos {
             let bar = NSMenu::new(self.main);
             self.shown.clear();
             for menu in menus {
-                let title = NSString::from_str(&menu.title);
-                let is_choice = |item: &Item| matches!(item, Item::Choice { .. });
-                let made = if menu.items.iter().any(is_choice) {
-                    let made = QuietMenu::with_title(self.main, &title);
-                    // We say what is faint. In the other menus, macOS does.
-                    // SAFETY: Setting up a new menu on the main thread has no conditions.
-                    unsafe { made.setAutoenablesItems(false) };
-                    made
-                } else {
-                    // SAFETY: As above.
-                    unsafe { NSMenu::initWithTitle(self.main.alloc(), &title) }
-                };
-                for item in &menu.items {
-                    made.addItem(&self.item(item));
-                }
+                let made = self.menu(&menu.title, &menu.items);
                 let holder = NSMenuItem::new(self.main);
                 holder.setSubmenu(Some(&made));
                 bar.addItem(&holder);
@@ -240,6 +232,25 @@ mod macos {
             // in this one, which nobody sees. The app has its own search.
             unsafe { app.setHelpMenu(Some(&NSMenu::new(self.main))) };
             app.setMainMenu(Some(&bar));
+        }
+
+        fn menu(&self, title: &str, items: &[Item]) -> Retained<NSMenu> {
+            let title = NSString::from_str(title);
+            let is_ours = |item: &Item| matches!(item, Item::Choice { .. } | Item::Submenu { .. });
+            let made = if items.iter().any(is_ours) {
+                let made = QuietMenu::with_title(self.main, &title);
+                // We say what is faint. In the other menus, macOS does.
+                // SAFETY: Setting up a new menu on the main thread has no conditions.
+                unsafe { made.setAutoenablesItems(false) };
+                made
+            } else {
+                // SAFETY: As above.
+                unsafe { NSMenu::initWithTitle(self.main.alloc(), &title) }
+            };
+            for item in items {
+                made.addItem(&self.item(item));
+            }
+            made
         }
 
         fn item(&self, item: &Item) -> Retained<NSMenuItem> {
@@ -266,6 +277,20 @@ mod macos {
                         made.setState(state);
                         made.setEnabled(*enabled);
                     }
+                    made
+                }
+                Item::Submenu {
+                    name,
+                    enabled,
+                    items,
+                } => {
+                    let made = NSMenuItem::new(self.main);
+                    // SAFETY: Changing a new item on the main thread has no conditions.
+                    unsafe {
+                        made.setTitle(&NSString::from_str(name));
+                        made.setEnabled(*enabled);
+                    }
+                    made.setSubmenu(Some(&self.menu(name, items)));
                     made
                 }
                 Item::System(item) => self.system_item(*item),

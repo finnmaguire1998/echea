@@ -36,7 +36,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 |---|---|---|
 | `time` | Ticks, tempo, the grid, and how long a tick lasts in samples. Planned: tempo changes | yes, checked |
 | `model` | Document, commands, undo | yes, checked |
-| `format` | Project files, reading older versions, journal, settings, writing WAV files. Planned: MIDI files and DAWproject | yes, checked |
+| `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files. Planned: DAWproject | yes, checked |
 | `dsp` | Filters, oscillators, envelopes, noise, resampling. Planned: FFT, oversampling and SIMD | yes, checked |
 | `devices` | Built-in instruments and effects | yes, checked |
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
@@ -168,7 +168,7 @@ All of this is planned. So far, a small test in `spikes/web` plays the engine in
 
 **Policy:** we write everything that makes this a DAW. We use a library only for OS bindings, hardware abstraction, or standards where a home-made version would be worse for users. Each addition needs a short written reason, and `scripts/check.sh` rejects incompatible licences.
 
-**We write:** the engine and scheduler, sound processing, all devices, the document and undo, the file format, WAV and AIFF support, the CoreAudio and CoreMIDI layer, and the interface toolkit and renderer. Planned: time-stretch, MIDI files and plugin hosting.
+**We write:** the engine and scheduler, sound processing, all devices, the document and undo, the file format, WAV and AIFF support, MIDI files, the CoreAudio and CoreMIDI layer, and the interface toolkit and renderer. Planned: time-stretch and plugin hosting.
 
 **Listed below but not in use yet:** the CLAP and VST3 bindings, Ableton Link, the ASIO SDK, Signalsmith Stretch and `objc2-audio-toolbox`. `accesskit_winit` is used only by a test window, not by the app.
 

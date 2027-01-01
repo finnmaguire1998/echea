@@ -711,6 +711,13 @@ fn every_dial_can_be_heard() {
             ("Movement", MOVEMENT),
             ("Thickness", THICKNESS),
         ] {
+            // Without the filter there is nothing for the first to turn, and only a slight
+            // waver of the pitch for the other. Neither has a widget.
+            if [BRIGHTNESS, MOVEMENT].contains(&dial)
+                && preset.values.contains(&(FILTER_PANEL, PANEL_REMOVED))
+            {
+                continue;
+            }
             let end = |value| both(held(&with(preset.values, &[(dial, value)])));
             let difference = difference(&end(-100.0), &end(100.0));
             println!("{}, {name}: {difference:.2} dB", preset.name);
@@ -1177,4 +1184,195 @@ fn notes_that_move_by_themselves_do_not_click() {
         }
     }
     assert!(worst <= -40.0, "{worst:.1} dB");
+}
+
+const NEW: [(ParameterId, f32); 7] = [
+    (WAVE_2_ON, 1.0),
+    (FILTER_PANEL, PANEL_AS_CONTROLS),
+    (MOVEMENT_PANEL, PANEL_AS_CONTROLS),
+    (SPREAD_PANEL, PANEL_AS_CONTROLS),
+    (SLIDE_PANEL, PANEL_AS_CONTROLS),
+    (SWEEP_WAVE, 0.0),
+    (SWEEP_SPEED, 5.0),
+];
+
+/// Two notes that overlap, with both wheels.
+fn phrase(values: &[(ParameterId, f32)]) -> (Vec<f32>, Vec<f32>) {
+    let events = [
+        wheel(0, 0.3),
+        on(0, 0, 50, 100),
+        on(5_000, 1, 62, 60),
+        bend(8_000, 0.4),
+        off(14_000, 0),
+        off(16_000, 1),
+    ];
+    play(values, RATE, 512, 20_000, &events)
+}
+
+#[test]
+fn a_panel_that_is_on_changes_no_sound() {
+    for preset in PRESETS.iter().filter(|p| p.name != "Plain waves") {
+        let before = phrase(preset.values);
+        assert!(
+            phrase(&with(preset.values, &NEW)) == before,
+            "{}",
+            preset.name
+        );
+        let on = [FILTER_PANEL, MOVEMENT_PANEL, SPREAD_PANEL, SLIDE_PANEL].map(|id| (id, PANEL_ON));
+        assert!(
+            phrase(&with(preset.values, &on)) == before,
+            "{}",
+            preset.name
+        );
+    }
+}
+
+#[test]
+fn a_panel_that_is_off_or_removed_is_as_if_it_were_not_there() {
+    let loud = [
+        (VIBRATO, 80.0),
+        (MOVEMENT, 40.0),
+        (WOBBLE, 1.0),
+        (THICKNESS, 60.0),
+        (WIDTH, 50.0),
+        (SPREAD, 70.0),
+        (ONE_NOTE, 1.0),
+        (GLIDE, 90.0),
+    ];
+    // The Movement dial also moves the filter, which goes on.
+    let sweep = heard(|id| loud.iter().find(|(other, _)| *other == id).map(|(_, v)| *v)).sweep;
+    for (panel, nothing) in [
+        (
+            MOVEMENT_PANEL,
+            vec![(VIBRATO, 0.0), (MOVEMENT, 0.0), (WOBBLE, sweep)],
+        ),
+        (
+            SPREAD_PANEL,
+            vec![(THICKNESS, 0.0), (WIDTH, 0.0), (SPREAD, 0.0)],
+        ),
+        (SLIDE_PANEL, vec![(ONE_NOTE, 0.0)]),
+    ] {
+        let expected = phrase(&with(&loud, &nothing));
+        assert!(expected != phrase(&loud), "{panel:?}");
+        for choice in [PANEL_OFF, PANEL_REMOVED] {
+            assert!(
+                phrase(&with(&loud, &[(panel, choice)])) == expected,
+                "{panel:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn without_the_filter_the_waves_are_as_they_are() {
+    let off = with(&plain(SAW), &[(FILTER_PANEL, PANEL_OFF)]);
+    let open = with(
+        &off,
+        &[
+            (FILTER_PANEL, PANEL_ON),
+            (CUTOFF, 20_000.0),
+            (RESONANCE, 0.0),
+        ],
+    );
+    let sound = phrase(&off);
+    for (id, value) in [
+        (CUTOFF, 100.0),
+        (RESONANCE, 24.0),
+        (SHAPE_AMOUNT, -5.0),
+        (WOBBLE, 3.0),
+        (BRIGHTNESS, -80.0),
+        (TOUCH_BRIGHTNESS, 4.0),
+        (FILTER_PANEL, PANEL_REMOVED),
+    ] {
+        assert!(phrase(&with(&off, &[(id, value)])) == sound, "{id:?}");
+    }
+    // An open filter leaves the waves nearly as loud.
+    let (a, b) = (power(&sound.0), power(&phrase(&open).0));
+    assert!(decibels((a / b).sqrt()).abs() < 0.5, "{a} and {b}");
+}
+
+#[test]
+fn wave_2_can_go_without_a_change_to_wave_1() {
+    for thickness in [0.0, 70.0] {
+        let values = [
+            (THICKNESS, thickness),
+            (SPREAD, 80.0),
+            (TUNING_2, 7.0),
+            (WAVE_1, SINE),
+            (WAVE_2, SINE),
+            (FILTER_PANEL, PANEL_REMOVED),
+        ];
+        let off = with(&values, &[(WAVE_2_ON, 0.0)]);
+        let (left, right) = held(&off);
+        assert!(left == right, "Wave 1 is in the middle");
+        let loud = |values: &Values| {
+            let find = |id| values.iter().rev().find(|(other, _)| *other == id);
+            heard(|id| find(id).map(|(_, value)| *value)).waves
+        };
+        let ([before, _], [after, silent]) = (loud(&values.to_vec()), loud(&off));
+        assert!((before - after).abs() < 1e-6, "{before} to {after}");
+        assert_eq!(silent, 0.0);
+    }
+}
+
+#[test]
+fn the_filter_can_have_a_sweep_of_its_own() {
+    let follows = [
+        (WOBBLE, 1.5),
+        (LFO_SPEED, 3.0),
+        (LFO_WAVE, 2.0),
+        (VIBRATO, 30.0),
+    ];
+    let own = with(&follows, &[(SWEEP_WAVE, 3.0), (SWEEP_SPEED, 3.0)]);
+    assert!(
+        phrase(&follows) == phrase(&own),
+        "taking over changes nothing"
+    );
+    let faster = with(&own, &[(SWEEP_SPEED, 9.0)]);
+    assert!(phrase(&faster) != phrase(&own));
+    // The speed waits until the sweep has a wave.
+    assert!(phrase(&with(&follows, &[(SWEEP_SPEED, 9.0)])) == phrase(&follows));
+    // It can be taken over while a note sounds.
+    let note = on(0, 0, 50, 100);
+    let sound = play(&follows, RATE, 512, 20_000, &[note]);
+    let taken = [
+        note,
+        set(9_000, SWEEP_WAVE, 3.0),
+        set(9_000, SWEEP_SPEED, 3.0),
+    ];
+    let ready = with(&follows, &[(SWEEP_SPEED, 3.0)]);
+    assert!(play(&ready, RATE, 512, 20_000, &taken) == sound);
+}
+
+#[test]
+fn turning_a_panel_or_wave_2_on_and_off_does_not_click() {
+    let sines = [
+        (WAVE_1, SINE),
+        (WAVE_2, SINE),
+        (CUTOFF, 400.0),
+        (RESONANCE, 9.0),
+        (VIBRATO, 20.0),
+        (SPREAD, 60.0),
+        (SHAPE_AMOUNT, 0.0),
+    ];
+    let chord = [on(0, 0, 45, 100), on(0, 1, 52, 100)];
+    for (id, off) in [
+        (WAVE_2_ON, 0.0),
+        (FILTER_PANEL, PANEL_OFF),
+        (MOVEMENT_PANEL, PANEL_OFF),
+        (SPREAD_PANEL, PANEL_OFF),
+        (SLIDE_PANEL, PANEL_OFF),
+        (SWEEP_WAVE, 4.0),
+    ] {
+        let first = if id == WAVE_2_ON {
+            1.0
+        } else {
+            PANEL_AS_CONTROLS
+        };
+        let turns = [set(24_000, id, off), set(36_007, id, first)];
+        let (sound, _) = play(&sines, RATE, 512, 48_000, &[&chord[..], &turns].concat());
+        let change = click(&sound);
+        println!("{id:?}: {change:.1} dB");
+        assert!(change < -40.0, "{id:?}: {change}");
+    }
 }

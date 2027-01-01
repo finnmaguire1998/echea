@@ -20,6 +20,7 @@ use crate::{
 
 mod boxes;
 pub mod curves;
+pub mod melody;
 pub mod movements;
 pub mod ornaments;
 pub mod patterns;
@@ -76,6 +77,7 @@ pub struct Widgets {
     pub patterns: patterns::Controls,
     pub ornaments: ornaments::Controls,
     pub movements: movements::Controls,
+    pub melody: melody::Controls,
     pub dice: WidgetId,
     pub reset: WidgetId,
     pub cancel: WidgetId,
@@ -97,11 +99,16 @@ pub struct Fits {
     pub apart: bool,
     /// Whether the instrument can change the brightness of one note.
     pub brightens: bool,
+    /// Whether the part has a key.
+    pub keyed: bool,
 }
 
 impl Fits {
     fn takes(self, kind: ToolKind) -> bool {
         match kind {
+            ToolKind::NewMelody => !self.drums,
+            // The others change the notes there are.
+            _ if self.notes == 0 => false,
             ToolKind::Strum => !self.drums && self.chords,
             ToolKind::Slide => !self.drums && self.apart,
             _ => !self.drums || kind.works_on_drums(),
@@ -121,6 +128,7 @@ impl Widgets {
                 notes: 0,
                 apart: true,
                 brightens: true,
+                keyed: true,
             }),
         );
         let scroll = tree.add(panel, ScrollArea::new("Tool settings"));
@@ -143,6 +151,7 @@ impl Widgets {
             patterns: patterns::Controls::new(tree, controls),
             ornaments: ornaments::Controls::new(tree, controls),
             movements: movements::Controls::new(tree, controls),
+            melody: melody::Controls::new(tree, controls),
             dice: tree.add(controls, dice_button()),
             reset: tree.add(panel, button("Reset", false)),
             cancel: tree.add(panel, button("Cancel", true)),
@@ -166,6 +175,7 @@ impl Widgets {
             || self.patterns.is_control(id)
             || self.ornaments.is_control(id)
             || self.movements.is_control(id)
+            || self.melody.is_control(id)
     }
 
     /// Makes them agree with the tool. `pending` is whether there is a result to keep.
@@ -216,9 +226,14 @@ impl Widgets {
             Some(tool @ (Tool::Slide(_) | Tool::Wobble(_))) => {
                 ids.extend(self.movements.show(tree, tool, fits));
             }
+            Some(Tool::Melody(melody)) => {
+                ids.extend(self.melody.show(tree, melody, fits));
+            }
             Some(Tool::Backwards | Tool::UpsideDown) | None => {}
         }
-        ids.extend(tool.filter(|tool| tool.has_chance()).map(|_| self.dice));
+        // New melody has its own, at the top.
+        let throws = |tool: &Tool| tool.has_chance() && tool.kind() != ToolKind::NewMelody;
+        ids.extend(tool.filter(throws).map(|_| self.dice));
         let controls = tree.get_mut::<Controls>(self.controls);
         controls.expect("this widget holds the controls").shown = ids;
         for (id, name, usable) in [
@@ -235,7 +250,8 @@ impl Widgets {
             let curves = self.curves.set(id, action, tool);
             let patterns = curves.or_else(|| self.patterns.set(id, action, tool));
             let ornaments = patterns.or_else(|| self.ornaments.set(id, action, tool));
-            ornaments.or_else(|| self.movements.set(id, action, tool))
+            let movements = ornaments.or_else(|| self.movements.set(id, action, tool));
+            movements.or_else(|| self.melody.set(id, action, tool))
         };
         if let Some(tool) = tool.and_then(set) {
             return Some(Asked::Set(tool));
@@ -243,6 +259,7 @@ impl Widgets {
         match *action {
             Action::Pressed => [
                 (self.dice, Asked::Dice),
+                (self.melody.dice, Asked::Dice),
                 (self.reset, Asked::Reset),
                 (self.cancel, Asked::Cancel),
                 (self.keep, Asked::Keep),

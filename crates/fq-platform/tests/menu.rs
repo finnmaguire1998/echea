@@ -112,6 +112,27 @@ mod macos {
                 ],
             ),
             menu("Help", vec![choice(9, "Find anything…", 'k', true)]),
+            menu(
+                "Songs",
+                vec![
+                    choice(11, "Open…", 'o', true),
+                    Item::Submenu {
+                        name: "Open Recent".into(),
+                        enabled: true,
+                        items: vec![
+                            Item::Choice {
+                                id: 12,
+                                name: "Beat".into(),
+                                keys: None,
+                                ticked: false,
+                                enabled: true,
+                            },
+                            Item::Line,
+                            choice(13, "Clear this list", 'j', true),
+                        ],
+                    },
+                ],
+            ),
         ]
     }
 
@@ -170,6 +191,24 @@ mod macos {
         let expected = ["Theme: Black", "Enter full screen"].map(|name| (name.into(), true));
         assert_eq!(names(&all[2]), expected);
         assert_eq!(names(&all[4]), [("Find anything…".into(), true)]);
+
+        // A menu inside a menu reports its choices, and takes no keys either.
+        // SAFETY: As above.
+        unsafe {
+            let songs = &all[5];
+            let expected = ["Open…", "Open Recent"].map(|name| (name.to_owned(), true));
+            assert_eq!(names(songs), expected);
+            let recent = songs.itemAtIndex(1).expect("Open Recent");
+            let recent = recent.submenu().expect("a menu inside");
+            recent.update();
+            assert_eq!(names(&recent)[0], ("Beat".to_owned(), true));
+            let bar = app.mainMenu().expect("a menu bar");
+            assert!(!bar.performKeyEquivalent(&press("j")));
+            assert_eq!(*chosen.borrow(), []);
+            recent.performActionForItemAtIndex(0);
+            assert_eq!(*chosen.borrow(), [12]);
+            chosen.borrow_mut().clear();
+        }
 
         // The keys show, but the bar leaves them to whatever comes next.
         // SAFETY: As above.

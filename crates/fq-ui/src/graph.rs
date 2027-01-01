@@ -3,6 +3,7 @@
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 
 use crate::{
+    help::Help,
     look,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
@@ -15,6 +16,8 @@ const REACH: f32 = 14.0;
 const POINT: f32 = 12.0;
 const POINT_EDGE: f32 = 2.0;
 const LINE: f32 = 2.0;
+/// The length of a dash, and of the space after it.
+const DASH: f32 = 4.0;
 /// Between a mark and its word.
 const MARK_GAP: f32 = 4.0;
 /// Room for the words below the picture.
@@ -31,6 +34,10 @@ pub enum Drawing {
     Empty,
     /// A line from left to right, filled below.
     Line(Vec<[f32; 2]>),
+    /// The same, with another line that is dashed and not filled.
+    Two(Vec<[f32; 2]>, Vec<[f32; 2]>),
+    /// A line that goes above and below a level height, filled between the two.
+    Around(Vec<[f32; 2]>, f32),
     /// Heights at even steps, the same above and below the middle.
     Wave(Vec<f32>),
     /// Each has its middle and its height.
@@ -106,6 +113,8 @@ impl Widget for PointKeys {
 /// point through [`add_keys`](Self::add_keys), and sends [`Action::PointStepped`].
 pub struct Graph {
     label: String,
+    /// The usual name for what it shows. Can be empty, and then it has no box.
+    also: &'static str,
     /// The place of a track, which gives the colour.
     track: u8,
     drawing: Drawing,
@@ -117,9 +126,13 @@ pub struct Graph {
     shaped_points: Vec<Option<TextLayout>>,
     over: Option<usize>,
     drag: Option<Drag>,
-    /// Where marks of a scale are, from left to right, and their words. A picture that has
-    /// them can be dragged from anywhere, and has no words below it.
+    /// Where marks of a scale are, and their words. A picture that has them has no words below
+    /// it. If it has only one point, it can be dragged from anywhere.
     marks: Option<&'static [(f32, &'static str)]>,
+    /// The scale goes from the bottom to the top, and not from left to right.
+    upright: bool,
+    /// It shows something that is not heard now.
+    faint: bool,
     shaped_marks: Vec<TextLayout>,
     keys: Vec<WidgetId>,
 }
@@ -128,6 +141,7 @@ impl Graph {
     pub fn new(label: impl Into<String>, ends: [&str; 2]) -> Self {
         Self {
             label: label.into(),
+            also: "",
             track: 0,
             drawing: Drawing::Empty,
             points: Vec::new(),
@@ -137,9 +151,17 @@ impl Graph {
             over: None,
             drag: None,
             marks: None,
+            upright: false,
+            faint: false,
             shaped_marks: Vec::new(),
             keys: Vec::new(),
         }
+    }
+
+    /// Says what others usually call it, in a box while the pointer rests on it.
+    pub fn also(mut self, text: &'static str) -> Self {
+        self.also = text;
+        self
     }
 
     /// The picture is the control of its first point: a drag anywhere on it moves that point
@@ -148,6 +170,19 @@ impl Graph {
     pub fn anywhere(mut self, marks: &'static [(f32, &'static str)]) -> Self {
         self.marks = Some(marks);
         self
+    }
+
+    /// Has a scale from the bottom to the top, which takes the place of the words below. With
+    /// one point, it can be dragged from anywhere, as with [`anywhere`](Self::anywhere).
+    pub fn upright(mut self, marks: &'static [(f32, &'static str)]) -> Self {
+        (self.marks, self.upright) = (Some(marks), true);
+        self
+    }
+
+    /// Makes it look faint, because it does nothing at the moment. Returns whether that is a
+    /// change.
+    pub fn set_faint(&mut self, faint: bool) -> bool {
+        std::mem::replace(&mut self.faint, faint) != faint
     }
 
     /// Lets the keyboard reach up to `most` points of the picture `id`, one after the other.
@@ -198,7 +233,7 @@ impl Graph {
         let points = self.points.iter().map(|p| self.on_screen(area, p.at));
         let near = nearest(points, [x, y], REACH);
         let inside = area.contains([x, y]);
-        near.or_else(|| (self.marks.is_some() && inside && !self.points.is_empty()).then_some(0))
+        near.or_else(|| (self.marks.is_some() && inside && self.points.len() == 1).then_some(0))
     }
 
     fn set_over(&mut self, over: Option<usize>, ctx: &mut EventCtx) {
@@ -327,7 +362,11 @@ impl Widget for Graph {
         if picture.w <= 0.0 || picture.h <= 0.0 {
             return;
         }
-        let color = theme.track(self.track);
+        let color = if self.faint {
+            theme.field_edge()
+        } else {
+            theme.track(self.track)
+        };
         let back = if self.marks.is_some() {
             theme.window()
         } else {
@@ -336,20 +375,30 @@ impl Widget for Graph {
         if let Some(marks) = self.marks {
             scene.fill(picture, look::RADIUS, back);
             let room = inner(picture);
-            for ((x, _), word) in marks.iter().zip(&self.shaped_marks) {
-                let x = room.x + x * room.w;
-                scene.fill(
-                    Rect::new(x, picture.y, 1.0, picture.h),
-                    0.0,
-                    theme.bar_line(),
-                );
+            for ((at, _), word) in marks.iter().zip(&self.shaped_marks) {
+                let (line, origin) = if self.upright {
+                    let y = room.y + (1.0 - at) * room.h;
+                    (
+                        Rect::new(picture.x, y, picture.w, 1.0),
+                        [picture.x + MARK_GAP, y - word.height()],
+                    )
+                } else {
+                    let x = room.x + at * room.w;
+                    (
+                        Rect::new(x, picture.y, 1.0, picture.h),
+                        [x + MARK_GAP, picture.y + MARK_GAP],
+                    )
+                };
+                scene.fill(line, 0.0, theme.bar_line());
                 // Only where the word has room.
-                let left = x + MARK_GAP;
-                if left + word.width() <= picture.x + picture.w && picture.h >= 2.0 * word.height()
-                {
+                let lines = if self.upright { marks.len() } else { 1 };
+                let fits = origin[0] + word.width() <= picture.x + picture.w
+                    && origin[1] >= picture.y
+                    && picture.h >= 2.0 * lines as f32 * word.height();
+                if fits {
                     scene.push(Primitive::Text {
                         layout: word.clone(),
-                        origin: [left, picture.y + MARK_GAP],
+                        origin,
                         color: theme.faint_text(),
                     });
                 }
@@ -422,6 +471,14 @@ impl Widget for Graph {
         }
     }
 
+    fn help(&self) -> Option<Help> {
+        (!self.also.is_empty()).then(|| Help {
+            name: self.label.clone(),
+            also: self.also.into(),
+            ..Help::default()
+        })
+    }
+
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::Image);
         node.set_label(self.label.as_str());
@@ -439,6 +496,36 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
             for ends in points.windows(2) {
                 fill_below(scene, ends[0], ends[1], bottom, fill);
             }
+            join(scene, &points, line);
+        }
+        Drawing::Two(points, dashed) => {
+            let below = Drawing::Line(points.clone());
+            draw(scene, &below, area, line, fill);
+            let dashed: Vec<_> = dashed.iter().map(|point| at(*point)).collect();
+            dash(scene, &dashed, line);
+        }
+        Drawing::Around(points, level) => {
+            let base = bottom - level * area.h;
+            let points: Vec<_> = points.iter().map(|point| at(*point)).collect();
+            for ends in points.windows(2) {
+                let [from, to] = [ends[0], ends[1]];
+                if from[1].max(to[1]) <= base {
+                    fill_below(scene, from, to, base, fill);
+                } else if from[1].min(to[1]) >= base {
+                    fill_above(scene, from, to, base, fill);
+                } else {
+                    let part = (base - from[1]) / (to[1] - from[1]);
+                    let middle = [from[0] + (to[0] - from[0]) * part, base];
+                    for (from, to) in [(from, middle), (middle, to)] {
+                        if from[1].min(to[1]) < base {
+                            fill_below(scene, from, to, base, fill);
+                        } else {
+                            fill_above(scene, from, to, base, fill);
+                        }
+                    }
+                }
+            }
+            dash(scene, &[[area.x, base], [area.x + area.w, base]], line);
             join(scene, &points, line);
         }
         Drawing::Wave(heights) => {
@@ -479,6 +566,37 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
                 };
                 scene.fill(bar, 3.0_f32.min(width / 2.0).min(tall / 2.0), color);
             }
+        }
+    }
+}
+
+/// Draws a thin dashed line along these places.
+fn dash(scene: &mut Scene, points: &[[f32; 2]], color: Color) {
+    let mut along = 0.0;
+    for ends in points.windows(2) {
+        let [from, to] = [ends[0], ends[1]];
+        let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        let at = |far: f32| [0, 1].map(|i| from[i] + (to[i] - from[i]) * far / length);
+        let mut done = 0.0;
+        while done < length {
+            let place = along % (2.0 * DASH);
+            let (drawn, left) = if place < DASH {
+                (true, DASH - place)
+            } else {
+                (false, 2.0 * DASH - place)
+            };
+            // At least a little, so that it always gets to the end.
+            let next = (done + left.max(0.01)).min(length);
+            if drawn {
+                scene.push(Primitive::Line {
+                    from: at(done),
+                    to: at(next),
+                    width: 1.0,
+                    color,
+                });
+            }
+            along += next - done;
+            done = next;
         }
     }
 }
@@ -704,5 +822,125 @@ mod tests {
                 assert_finite(&scene);
             }
         }
+    }
+
+    /// A picture with this drawing and one point for each place, in the whole window.
+    fn shown(graph: Graph, drawing: Drawing, points: &[[f32; 2]]) -> Fixture {
+        let mut graph = graph;
+        graph.show(4, drawing, points.iter().map(|at| point(*at)).collect());
+        let mut f = Fixture::new();
+        f.tree = crate::tree::Tree::new(graph);
+        f.layout();
+        f
+    }
+
+    fn scene(f: &Fixture) -> Scene {
+        let mut scene = Scene::default();
+        f.tree.paint(&mut scene);
+        scene
+    }
+
+    #[test]
+    fn an_upright_scale_goes_from_the_bottom_to_the_top() {
+        const MARKS: &[(f32, &str)] = &[(0.25, "100"), (0.75, "1k")];
+        let f = shown(
+            Graph::new("Sweep", ["", ""]).upright(MARKS),
+            Drawing::Empty,
+            &[],
+        );
+        let scene = scene(&f);
+        let words: Vec<_> = scene
+            .items()
+            .filter_map(|(item, _)| match item {
+                Primitive::Text { origin, .. } => Some(*origin),
+                _ => None,
+            })
+            .collect();
+        let [low, high] = words[..] else {
+            panic!("each mark has a word, not {words:?}");
+        };
+        assert_eq!(low[0], high[0]);
+        assert!(low[1] > high[1]);
+    }
+
+    #[test]
+    fn only_a_picture_with_one_point_is_dragged_from_anywhere() {
+        for (points, is_dragged) in [
+            (&[[0.5, 0.5]][..], true),
+            (&[[0.2, 0.5], [0.8, 0.5]], false),
+        ] {
+            let graph = Graph::new("Sweep", ["", ""]).upright(&[]);
+            let mut f = shown(graph, Drawing::Empty, points);
+            let id = f.tree.root();
+            let [x, y] = place(&f, id, [0.5, 0.9]);
+            f.down([x, y], 1, NONE);
+            let moved = actions(f.move_to([x + 20.0, y]));
+            assert_eq!(!moved.is_empty(), is_dragged);
+        }
+    }
+
+    #[test]
+    fn a_line_around_a_level_is_filled_on_both_sides() {
+        let line = vec![[0.0, 1.0], [1.0, 0.0]];
+        let f = shown(
+            Graph::new("Wave", ["", ""]).anywhere(&[]),
+            Drawing::Around(line, 0.5),
+            &[],
+        );
+        let id = f.tree.root();
+        let [_, level] = place(&f, id, [0.0, 0.5]);
+        assert_finite(&scene(&f));
+        let mut ends = [f32::INFINITY, f32::NEG_INFINITY];
+        for (item, _) in scene(&f).items() {
+            if let Primitive::Triangle { corners, .. } = item {
+                for [_, y] in corners {
+                    ends = [ends[0].min(*y), ends[1].max(*y)];
+                }
+            }
+        }
+        assert!(
+            ends[0] < level - 10.0 && ends[1] > level + 10.0,
+            "{ends:?} {level}"
+        );
+    }
+
+    #[test]
+    fn a_dashed_line_has_gaps_and_reaches_its_end() {
+        let mut scene = Scene::default();
+        let color = look::Theme::default().text();
+        dash(
+            &mut scene,
+            &[[0.0, 0.0], [21.0, 0.0], [21.0, 0.0], [21.0, 10.0]],
+            color,
+        );
+        let lines = scene.items().map(|(item, _)| match item {
+            Primitive::Line { from, to, .. } => (*from, *to),
+            other => panic!("only lines, not {other:?}"),
+        });
+        let lines: Vec<_> = lines.collect();
+        let drawn: f32 = lines
+            .iter()
+            .map(|(from, to)| (to[0] - from[0]).hypot(to[1] - from[1]))
+            .sum();
+        assert!((drawn - 31.0 / 2.0).abs() <= DASH, "{drawn}");
+        assert!(lines.iter().any(|(_, to)| to[1] > 5.0));
+    }
+
+    #[test]
+    fn a_faint_picture_loses_the_colour_of_its_track() {
+        let line = Drawing::Line(vec![[0.0, 0.5], [1.0, 0.5]]);
+        let mut f = shown(Graph::new("Wave", ["", ""]).anywhere(&[]), line, &[]);
+        let strong = f.tree.theme().track(4);
+        let has = |f: &Fixture| {
+            scene(f).items().any(|(item, _)| match item {
+                Primitive::Line { color, .. } => *color == strong,
+                _ => false,
+            })
+        };
+        assert!(has(&f));
+        let id = f.tree.root();
+        assert!(f.tree.get_mut::<Graph>(id).unwrap().set_faint(true));
+        assert!(!f.tree.get_mut::<Graph>(id).unwrap().set_faint(true));
+        assert!(!has(&f));
     }
 }

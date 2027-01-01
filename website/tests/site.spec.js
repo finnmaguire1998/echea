@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
@@ -53,6 +54,8 @@ const pages = [
   ['features/', 'Make a whole song.'],
   ['performance/', 'Incredibly fast. Written in Rust.'],
   ['technical/', 'Under the bonnet'],
+  ['roadmap/', 'Where Echea is going.'],
+  ['changelog/', 'What changed.'],
 ];
 
 for (const [path] of pages) {
@@ -241,7 +244,7 @@ test('turning a track off dims it in the picture', async ({ page }) => {
 });
 
 test('each inner page leads on to another', async ({ page }) => {
-  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/']]) {
+  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/'], ['roadmap/', 'changelog/'], ['changelog/', 'roadmap/']]) {
     await page.goto(`./${path}`);
     await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
   }
@@ -310,7 +313,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
   expect(before[0]).toBe('0');
 });
 
-for (const path of ['', 'features/', 'performance/', 'technical/', '404.html']) {
+for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
@@ -532,5 +535,61 @@ for (const path of ['', 'features/', 'help/drum-parts/']) {
     expect(heights.length).toBeGreaterThan(0);
     for (const height of heights) expect(height).toBeGreaterThan(30); // the shortest, the length menu, is 48px
     await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}
+
+for (const path of ['features/', 'performance/', 'technical/', 'roadmap/', 'changelog/']) {
+  test(`the subject of /${path} sits beside the title, or under it on a narrow screen`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const words = await page.locator('.banner .say').boundingBox();
+    const subject = await page.locator('.banner .show').boundingBox();
+    if (page.viewportSize().width > 860) expect(subject.x).toBeGreaterThan(words.x + words.width);
+    else expect(subject.y).toBeGreaterThanOrEqual(words.y + words.height);
+  });
+}
+
+test('what moved to the top of a page is not on it a second time', async ({ page }) => {
+  await page.goto('./performance/');
+  await expect(page.locator('.budget')).toHaveCount(1);
+  await page.goto('./technical/');
+  await expect(page.getByText('pub trait Device')).toHaveCount(1);
+  await page.goto('./roadmap/');
+  await expect(page.getByRole('heading', { name: 'Coming next' })).toHaveCount(1);
+});
+
+test('the header links to the roadmap and the changelog', async ({ page }) => {
+  for (const path of ['roadmap/', 'changelog/']) {
+    await expect(page.locator(`header a[data-page="${path}"]`)).toHaveAttribute('href', `/echea/${path}`);
+  }
+});
+
+test('the changelog page shows every line of CHANGELOG.md, in its order', async ({ page }) => {
+  // Everything under the first version's heading, but the closing pointer to the full list.
+  const log = readFileSync('../CHANGELOG.md', 'utf8');
+  const written = log.slice(log.search(/^## /m)).split('\n').filter((line) => line && !/^(## |\[)/.test(line));
+  expect(written.length).toBeGreaterThan(0);
+  await page.goto('./changelog/');
+  await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
+});
+
+for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
+  test(`neighbouring strips of /${path} have different backgrounds, and smaller headings than the top`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const strips = await page.locator('main > :is(div.banner, div.hero, section)').evaluateAll((all) =>
+      all.map((strip) => getComputedStyle(strip).backgroundColor),
+    );
+    for (let at = 1; at < strips.length; at++) expect(strips[at]).not.toBe(strips[at - 1]);
+    const size = (heading) => Number.parseFloat(getComputedStyle(heading).fontSize);
+    const top = await page.locator('h1').evaluate(size);
+    for (const heading of await page.locator('main > section > .in h2, main > section > .in > .head h2, main > section > .in > .mid h2').all()) {
+      if (await heading.evaluate((h) => h.closest('.plan'))) continue;
+      // The two figures on the home page are larger than a heading, but not than the top one.
+      const figure = await heading.evaluate((h) => h.closest('.doors') !== null);
+      if (figure) expect(await heading.evaluate(size)).toBeLessThan(top);
+      else expect(await heading.evaluate(size)).toBeLessThan(top * 0.75);
+    }
+    // The top strip keeps its contents clear of the grey one below it.
+    const room = await page.locator('main > :is(div.banner, div.hero)').evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingBottom));
+    expect(room).toBeGreaterThanOrEqual(64);
   });
 }
