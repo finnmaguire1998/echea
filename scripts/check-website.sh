@@ -36,6 +36,8 @@ for my $source (@sources) {
     # Apart from the address of a link someone may follow, a page holds no address
     # of another site anywhere: not in an element, a style or the script.
     (my $loaded = $text) =~ s{(<a\b[^<>]*?\shref\s*=\s*)(?:"[^"]*"|'[^']*')}{$1""}gi;
+    # Nor does a command shown to type, as long as it holds only words.
+    $loaded =~ s{<code>[^<]*</code>}{}gi if $name =~ /\.html$/;
     while ($loaded =~ m{((?:\b(?:https?|wss?|ftp):|(?<=["'`(=]))//[\w-][^\s"'`)<>]*|(?<=[0-9][wx], )//[\w-][^\s"'`)<>]*)}gi) {
         $problems{"$name loads from another site: $1"} = 1;
     }

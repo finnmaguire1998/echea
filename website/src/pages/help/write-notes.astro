@@ -1,0 +1,41 @@
+---
+import Base from '../../layouts/Base.astro';
+import Next from '../../components/Next.astro';
+---
+
+<Base
+  page="help/write-notes/"
+  title="Write notes | Echea"
+  description="Add, move, copy and lengthen notes."
+>
+<article class="doc">
+<h1>Write notes</h1>
+<p class="lead">Add, move, copy and lengthen notes.</p>
+<p>Click a synth track, then press ⌘1 to see its notes. Higher rows are higher notes, and time runs from left to right.</p>
+<h2>Add and remove</h2>
+<ul>
+<li>Double-click an empty place to add a note. Double-click a note to remove it.</li>
+<li>To add notes with one click, press ⌘B to turn Draw on. Press it again to turn it off.</li>
+</ul>
+<h2>Move and lengthen</h2>
+<ul>
+<li>Drag a note to move it. Drag its edge to make it longer or shorter.</li>
+<li>With notes chosen, the arrow keys move them. ⇧ with left or right changes their length, and ⇧ with up or down moves them an octave.</li>
+<li>Notes line up with the grid. Hold ⌘ while dragging to place them freely.</li>
+</ul>
+<h2>Choose and copy</h2>
+<ul>
+<li>Drag a box across empty space to choose several notes, or ⇧-click them. ⌘A chooses all.</li>
+<li>⌘C copies, ⌘V pastes and ⌘D duplicates. Hold ⌥ while dragging to move a copy.</li>
+<li>⌫ deletes. Right-click a note for more.</li>
+</ul>
+<h2>Loudness and timing</h2>
+<ul>
+<li>The bars under the grid show how loud each note is. Drag them, or press ⌘ with the up or down arrow.</li>
+<li>⌘U moves the chosen notes on to the grid. This is called quantising.</li>
+</ul>
+<h2>Make a part longer</h2>
+<p>Open the length menu above the notes, which shows how many bars the part has. Choose from 1 to 16 bars, or double the part to copy its notes into the new half.</p>
+</article>
+<Next path="help/drum-parts/" name="Build drum parts" about="Steps, kits, pads and your own sounds." />
+</Base>
