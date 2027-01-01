@@ -8,8 +8,10 @@
 
 mod arrange;
 mod change_key;
+mod chord;
 mod clip;
 mod effect;
+mod find_key;
 mod history;
 mod key;
 mod moves;
@@ -30,8 +32,10 @@ use fq_time::{TICKS_PER_QUARTER, Tempo};
 
 pub use arrange::{Placed, What};
 pub use change_key::{OutOfRange, change_key, semitones};
+pub use chord::{Chord, ChordKind, Spread, Voicing};
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
+pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
 pub use key::{Key, Scale, sharp_name};
 pub use moves::MoveKind;
