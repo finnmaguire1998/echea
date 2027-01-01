@@ -421,3 +421,10 @@ test('the first beat guide keeps its own opening sentence', async ({ page }) => 
   await page.goto('./help/first-beat/');
   await expect(page.locator('article .lead')).toHaveText('You will make a two-bar beat with a bass line, and save it as a sound file.');
 });
+
+test('the help pages call a clip a clip, as the app does', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    expect(await page.locator('main').textContent(), name).not.toMatch(/\b(a|the|this) part\b(?! of)/i);
+  }
+});
