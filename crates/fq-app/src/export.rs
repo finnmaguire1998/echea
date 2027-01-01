@@ -576,6 +576,21 @@ mod tests {
         }
     }
 
+    /// What measuring adds to an export of a 5-minute song. Run it with
+    /// `cargo test --release -p fq-app -- --ignored --nocapture measuring_takes`.
+    #[test]
+    #[ignore = "a measurement, which needs a release build"]
+    fn how_long_measuring_takes() {
+        let frames = 5 * 60 * SAMPLE_RATE as usize;
+        let sound: Vec<f32> = (0..frames).map(|i| 0.5 * (i as f32 * 0.13).sin()).collect();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let level = std::hint::black_box(measure(&sound, &sound));
+            println!("{:?}", started.elapsed());
+            assert!(level.is_some());
+        }
+    }
+
     #[test]
     fn a_fault_counts_as_a_failure() {
         let mut export = Export::run(|_| panic!("on purpose")).unwrap();
