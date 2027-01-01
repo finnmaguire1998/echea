@@ -1024,3 +1024,29 @@ fn a_kit_chosen_while_the_song_plays_is_not_tried_out() {
     let heard = t.device.record(9_600).0;
     assert!(heard.iter().all(|sample| *sample == 0.0));
 }
+
+#[test]
+fn a_kits_pad_plays_as_softly_as_the_keys_and_the_small_button_does_not() {
+    let loudest = |softer: bool, small_button: bool| {
+        let mut t = Test::with_drums();
+        t.size = Size::new(1280.0, 800.0);
+        t.command_shift_k();
+        if softer {
+            t.play('5');
+            t.lift('5');
+        }
+        t.show_sound_tab();
+        // Until the instrument that choosing the track tried has faded.
+        while t.listen(4_800) > 0.0 {}
+        let id = if small_button {
+            t.studio.sound_panel.hear()
+        } else {
+            t.studio.sound_panel.pads()[0]
+        };
+        t.click_on(id);
+        t.listen(9_600)
+    };
+    let (soft, plain) = (loudest(true, false), loudest(false, false));
+    assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
+    assert_eq!(loudest(true, true), loudest(false, true));
+}

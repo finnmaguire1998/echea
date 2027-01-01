@@ -11,7 +11,7 @@ use fq_platform::{
 
 use super::*;
 use crate::{
-    keys::{Keys, Letter, Press, VELOCITY},
+    keys::{Keys, Letter, Press},
     memory::{Kept, Memory},
     midi::{self, Change, MIDI_KEYS},
     piano_roll,
@@ -227,6 +227,10 @@ impl<O: Output> Studio<O> {
             self.end_live(Source::Letter(letter), self.live.input_time);
         } else if self.live.shown && !change.repeat && !change.modified && !used {
             match letter {
+                // These come first, because a rack takes every other key.
+                Letter::Softer | Letter::Harder => {
+                    redraw = self.keys().change_touch(letter == Letter::Harder);
+                }
                 _ if self.keys().rack_pitch(letter).is_some() => {
                     if let Some(pitch) = self.keys().rack_pitch(letter).flatten() {
                         self.start_live(Source::Letter(letter), pitch);
@@ -336,10 +340,8 @@ impl<O: Output> Studio<O> {
         self.end_live(source, self.live.input_time);
         let key = LiveKey(self.live.next_key);
         self.live.next_key = self.live.next_key.wrapping_add(1);
-        let action = LiveAction::Start {
-            pitch,
-            velocity: VELOCITY,
-        };
+        let velocity = self.keys().velocity();
+        let action = LiveAction::Start { pitch, velocity };
         let note = LiveNote {
             key,
             time_nanos: self.live.input_time,

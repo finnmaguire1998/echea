@@ -922,7 +922,13 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if let Some(pitch) = self.sound_panel.heard(id, &action) {
-                self.sound.preview(pitch, TRY_SOUND.1, self.history.song());
+                // A pad is as loud as the keys. The small button only tries the drum.
+                let velocity = if self.sound_panel.is_hear_button(id) {
+                    TRY_SOUND.1
+                } else {
+                    self.keys().velocity()
+                };
+                self.sound.preview(pitch, velocity, self.history.song());
                 // A pad also shows its drum's controls.
                 self.show_sound();
                 redraw = true;
