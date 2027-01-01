@@ -568,7 +568,7 @@ pub struct Name {
     /// Knows when it is pressed.
     button: Button,
     /// Where a press began, and whether it lifted the card.
-    pressed: Option<(f32, bool)>,
+    pressed: Option<([f32; 2], bool)>,
     shaped: Option<TextLayout>,
 }
 
@@ -621,11 +621,11 @@ impl Widget for Name {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match (event, self.pressed) {
             (Event::PointerDown { point, .. }, _) if self.moves => {
-                self.pressed = Some((point[0], false));
+                self.pressed = Some((*point, false));
             }
             (Event::PointerMove { point }, Some((from, lifted))) => {
-                let distance = point[0] - from;
-                if lifted || distance.abs() > LIFT {
+                let far = (point[0] - from[0]).abs() > LIFT || (point[1] - from[1]).abs() > LIFT;
+                if lifted || far {
                     self.pressed = Some((from, true));
                     let _ = self.button.event(ctx, &Event::PointerCancel);
                     ctx.emit(Action::Lifted(point[0]));

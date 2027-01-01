@@ -1,9 +1,11 @@
 //! Choosing, adding and changing the effects on the chosen track.
 
-use fq_model::{DeviceId, Effect};
+use fq_model::{Chain, DeviceId, Effect, TrackId};
 
+use super::context::holds;
 use super::*;
-use crate::effect_row::{Choice, Request as Asked, names, place_of};
+use crate::effect_row::{Choice, FULL, Request as Asked, SONG_FULL, names, place_of};
+use crate::track_list::short_name;
 
 impl<O: Output> Studio<O> {
     /// The effects whose cards show, those of the chosen pad or of the whole track.
@@ -19,6 +21,134 @@ impl<O: Output> Studio<O> {
     /// The effects in the row, in its order.
     pub(super) fn effect_ids(&self) -> Vec<DeviceId> {
         self.row().iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Whether the cards that show are a drum pad's.
+    pub(super) fn on_pad(&self) -> bool {
+        matches!(self.sound_panel.row_chain(), Chain::Pad(_))
+    }
+
+    /// The effect whose card has the keyboard, and what Command and C or V mean then.
+    pub(super) fn effect_with_keys(&mut self, action: ActionId) -> Option<(usize, NoteAction)> {
+        let ActionId::Note(note @ (NoteAction::Copy | NoteAction::Paste)) = action else {
+            return None;
+        };
+        // The effects of a drum pad are not copied.
+        if self.is_in_text() || (note == NoteAction::Copy && self.on_pad()) {
+            return None;
+        }
+        // While the box that finds actions is open, what counts is where the keyboard was.
+        let focused = if self.shell().is_finder_open() {
+            self.finding.back
+        } else {
+            self.tree.focused()
+        }?;
+        let count = self.effect_ids().len();
+        let place =
+            (0..count).find(|place| holds(&self.tree, self.sound_panel.card(*place), focused))?;
+        Some((place, note))
+    }
+
+    /// Why what was copied cannot go on the chosen track, if it cannot.
+    pub(super) fn paste_refusal(&self) -> Option<&'static str> {
+        if self.copied_effects.is_empty() {
+            return Some("Copy an effect first.");
+        }
+        self.no_room_on(self.tracks.chosen, &self.copied_effects)
+    }
+
+    /// Why these effects cannot all be added to a track, if they cannot.
+    fn no_room_on(&self, track: TrackId, effects: &[Effect]) -> Option<&'static str> {
+        let there = self.song().track(track).map_or(0, |t| t.effects().count());
+        if there + effects.len() > Track::MOST_EFFECTS {
+            return Some(FULL);
+        }
+        let more = effects.iter().filter(|e| e.is_echo_or_reverb()).count();
+        let total = self.song().echoes_and_reverbs() + more;
+        (more > 0 && total > Song::MOST_ECHOES_AND_REVERBS).then_some(SONG_FULL)
+    }
+
+    /// Adds what was copied after the other effects of the chosen track, as one undo step.
+    fn paste_effects(&mut self) {
+        if let Some(reason) = self.paste_refusal() {
+            self.note_message = Some(reason.into());
+            return;
+        }
+        let track = self.tracks.chosen;
+        let there = self.song().track(track).map_or(0, |t| t.effects().count());
+        // Each gets its id after the ones before it.
+        let mut song = self.song().clone();
+        let mut edits = Vec::new();
+        let mut last = None;
+        for (place, effect) in self.copied_effects.iter().enumerate() {
+            let id = song.new_device_id();
+            let effect = Box::new(effect.clone());
+            let add = Command::AddEffect(Chain::Track(track), id, there + place, effect);
+            if song.apply(add.clone()).is_ok() {
+                edits.push(add);
+                last = Some(id);
+            }
+        }
+        // The cards of a drum pad give way to those of the whole track, which got them.
+        if self.on_pad() {
+            self.sound_panel.choose_pad(None);
+        }
+        self.history.end_step();
+        self.sound_panel.go_to(last);
+        self.change_sound(edits);
+        self.history.end_step();
+    }
+
+    /// The label for an effect that is dragged on to a track: what would happen, or why not.
+    pub(super) fn drop_label(&self, id: DeviceId, to: TrackId, copy: bool) -> String {
+        let effect = self.song().effect(id);
+        let refusal = effect.and_then(|effect| self.no_room_on(to, std::slice::from_ref(effect)));
+        if let Some(reason) = refusal {
+            return reason.into();
+        }
+        let track = self.song().track(to);
+        let track = track.map(|track| short_name(track.info()));
+        let verb = if copy { "Copy" } else { "Move" };
+        let (name, track) = (self.effect_name(id), track.unwrap_or_default());
+        format!("{verb} {name} to {track}")
+    }
+
+    /// Moves or copies an effect to the end of another track's row, as one undo step. It
+    /// keeps every setting, and whether it is on.
+    pub(super) fn send_effect(&mut self, id: DeviceId, to: TrackId, copy: bool) {
+        let Some(effect) = self.song().effect(id).cloned() else {
+            return;
+        };
+        // A move leaves the song with as many as before.
+        let refusal = match copy {
+            true => self.no_room_on(to, std::slice::from_ref(&effect)),
+            false => {
+                let there = self.song().track(to).map_or(0, |t| t.effects().count());
+                (there >= Track::MOST_EFFECTS).then_some(FULL)
+            }
+        };
+        if let Some(reason) = refusal {
+            self.note_message = Some(reason.into());
+            return;
+        }
+        // A new id, so that nothing that was ringing on the old track goes with it.
+        let new = self.song().new_device_id();
+        let there = self.song().track(to).map_or(0, |t| t.effects().count());
+        let mut edits = Vec::new();
+        if !copy {
+            // Before the add, so that a song full of Echoes has room for it.
+            edits.push(Command::RemoveEffect(id));
+            self.sound_panel.choose(None);
+        }
+        edits.push(Command::AddEffect(
+            Chain::Track(to),
+            new,
+            there,
+            Box::new(effect),
+        ));
+        self.history.end_step();
+        self.change_sound(edits);
+        self.history.end_step();
     }
 
     /// Whether the song has room for an effect like this one.
@@ -60,6 +190,7 @@ impl<O: Output> Studio<O> {
         self.cancel_drag(text);
         let mut next = None;
         match asked {
+            Asked::Paste => self.paste_effects(),
             Asked::ShowInstrument => self.show_device(None),
             Asked::Show(place) => self.show_device(self.effect_at(place)),
             Asked::Add(kind) => {
@@ -98,11 +229,23 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Do(place, choice) => {
+                if choice == Choice::CopyAll {
+                    let row = self.row();
+                    let all = row.iter().map(|(_, effect)| (*effect).clone());
+                    self.copied_effects = all.collect();
+                    self.show_copied();
+                    return;
+                }
                 let Some(id) = self.effect_at(place) else {
                     return;
                 };
                 let chosen = self.sound_panel.chosen();
                 match choice {
+                    Choice::CopyAll => {}
+                    Choice::Copy => {
+                        self.copied_effects = self.song().effect(id).cloned().into_iter().collect();
+                        self.show_copied();
+                    }
                     Choice::Switch => {
                         let effect = self.song().effect(id);
                         let on = effect.is_some_and(Effect::is_on);
@@ -154,6 +297,12 @@ impl<O: Output> Studio<O> {
         let changed = self.change_sound(vec![command]);
         self.history.end_step();
         changed
+    }
+
+    /// Lets "Paste effect" be chosen, now that there is something to paste.
+    fn show_copied(&mut self) {
+        self.sound_panel.can_paste = !self.copied_effects.is_empty();
+        self.show_sound();
     }
 
     /// Shows the controls of this effect, or of the instrument.
