@@ -63,4 +63,12 @@ cc -arch x86_64 -o "$work/intel" "$work/tiny.c"
 if "$script" --program "$work/intel" --out "$work/intel-out" >/dev/null 2>&1; then
   fail "a program for Intel was packed"
 fi
+
+# A program that would show who built it.
+printf '#include <stdio.h>\nint main(void) { puts("%s/secret"); }\n' "$HOME" >"$work/home.c"
+cc -arch arm64 -o "$work/home" "$work/home.c"
+if said=$("$script" --program "$work/home" --out "$work/home-out" 2>&1); then
+  fail "a program containing the home folder was packed"
+fi
+case $said in *"path of your home folder"*) ;; *) fail "refused for another reason: $said" ;; esac
 echo "The Mac app's tests passed."

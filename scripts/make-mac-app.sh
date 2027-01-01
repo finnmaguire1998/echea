@@ -34,12 +34,12 @@ if [ -z "$program" ]; then
   CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home${sep}--remap-path-prefix=$cargo_home=/cargo${sep}--remap-path-prefix=$PWD=/echea" \
     cargo build --release --locked -p fq-app --target aarch64-apple-darwin --target-dir target
   program=target/aarch64-apple-darwin/release/echea
-  # `grep -q` would stop early, and then `strings` would count as failed.
-  if strings - "$program" | grep -F "$HOME" >/dev/null; then
-    fail "The program contains the path of your home folder, so it must not be shared."
-  fi
 fi
 [ "$(lipo -archs "$program")" = arm64 ] || fail "$program is not made for Apple silicon only."
+# `grep -q` would stop early, and then `strings` would count as failed.
+if strings - "$program" | grep -F "$HOME" >/dev/null; then
+  fail "$program contains the path of your home folder, so it must not be shared."
+fi
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
 [ -n "$version" ] || fail "Cargo.toml has no version."
