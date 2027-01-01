@@ -571,3 +571,39 @@ test('the changelog page shows every line of CHANGELOG.md, in its order', async 
   await page.goto('./changelog/');
   await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
 });
+
+for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
+  test(`neighbouring strips of /${path} have different backgrounds, and smaller headings than the top`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const strips = await page.locator('main > :is(div.banner, div.hero, section)').evaluateAll((all) =>
+      all.map((strip) => getComputedStyle(strip).backgroundColor),
+    );
+    for (let at = 1; at < strips.length; at++) expect(strips[at]).not.toBe(strips[at - 1]);
+    const size = (heading) => Number.parseFloat(getComputedStyle(heading).fontSize);
+    const top = await page.locator('h1').evaluate(size);
+    for (const heading of await page.locator('main > section > .in h2, main > section > .in > .head h2, main > section > .in > .mid h2').all()) {
+      if (await heading.evaluate((h) => h.closest('.plan'))) continue;
+      // The two figures on the home page are larger than a heading, but not than the top one.
+      const figure = await heading.evaluate((h) => h.closest('.doors') !== null);
+      if (figure) expect(await heading.evaluate(size)).toBeLessThan(top);
+      else expect(await heading.evaluate(size)).toBeLessThan(top * 0.75);
+    }
+    // The top strip keeps its contents clear of the grey one below it.
+    const room = await page.locator('main > :is(div.banner, div.hero)').evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingBottom));
+    expect(room).toBeGreaterThanOrEqual(64);
+  });
+}
+
+for (const path of ['', 'features/', 'help/']) {
+  test(`the logo sits beside the name on /${path} and follows the theme`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const mark = page.locator('header .name svg.mark');
+    await expect(mark).toBeVisible();
+    await expect(page.locator('header .name')).toHaveAccessibleName('Echea');
+    const inner = () => mark.locator('circle').last().evaluate((circle) => getComputedStyle(circle).fill);
+    const first = await inner();
+    await page.locator('#theme').click();
+    await expect.poll(inner).not.toBe(first);
+    expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  });
+}

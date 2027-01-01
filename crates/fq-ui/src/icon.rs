@@ -55,10 +55,14 @@ pub enum Icon {
     Speaker,
     /// A window with an arrow out of its top right corner, for one of its own.
     OwnWindow,
+    /// A small arrowhead pointing right, for something folded.
+    Folded,
+    /// A small arrowhead pointing down, for something open.
+    Unfolded,
 }
 
 impl Icon {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Play,
         Self::Pause,
         Self::Stop,
@@ -83,6 +87,8 @@ impl Icon {
         Self::Sharp,
         Self::Speaker,
         Self::OwnWindow,
+        Self::Folded,
+        Self::Unfolded,
     ];
 
     /// Draws the icon around a point.
@@ -288,6 +294,8 @@ impl Icon {
                 [-6.75, -3.5],
             ]),
             Self::Back => pen.join(&[[2.5, -5.0], [-2.5, 0.0], [2.5, 5.0]]),
+            Self::Folded => pen.join(&[[-2.5, -4.5], [2.5, 0.0], [-2.5, 4.5]]),
+            Self::Unfolded => pen.join(&[[-4.5, -2.5], [0.0, 2.5], [4.5, -2.5]]),
             Self::Speaker => {
                 const BOX: f32 = 2.0;
                 const BELL: f32 = 5.0;

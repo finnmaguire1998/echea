@@ -13,6 +13,7 @@ use std::{
 
 use fq_devices::{
     controls::{WAVE_1, WAVE_2_ON},
+    crush, drive,
     drum_kit::{self, PLACES},
     echo, filter,
     presets::{self, Preset},
@@ -64,7 +65,15 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 5] = [echo::ID, tone::ID, filter::ID, utility::ID, reverb::ID];
+const PANEL_EFFECTS: [&str; 7] = [
+    echo::ID,
+    tone::ID,
+    filter::ID,
+    utility::ID,
+    reverb::ID,
+    crush::ID,
+    drive::ID,
+];
 const TURN: &str = "Turn into pads";
 
 /// Controls of the sampler. These ids are permanent.
@@ -1146,6 +1155,11 @@ impl SoundPanel {
         Some(PLACES[now.drum].pitch)
     }
 
+    /// Whether this is the small button that tries the drum that shows.
+    pub fn is_hear_button(&self, id: WidgetId) -> bool {
+        self.now().hear == Some(id)
+    }
+
     /// Whether this is a button about the instrument's sounds.
     pub fn is_tool(&self, id: WidgetId) -> bool {
         self.replace() == Some(id)
@@ -2111,7 +2125,9 @@ mod tests {
                     blocks,
                     more,
                 } => {
-                    ids.extend(pictures);
+                    // A low card with many controls in a narrow panel has no picture.
+                    let shows = |id: &&WidgetId| self.tree.rect(**id).w > 0.0;
+                    ids.extend(pictures.iter().filter(shows));
                     ids.extend(cells.iter().flat_map(cell));
                     for block in blocks.iter().filter(|_| *more) {
                         ids.push(block.name);
@@ -2435,6 +2451,12 @@ mod tests {
                             }
                         }
                     }
+                    // The synth hides the pictures of panels that are not in front.
+                    if size == LARGE && kind != Track::SYNTH {
+                        for picture in test.panel.pictures() {
+                            assert!(test.tree.rect(picture).w > 0.0, "{what}");
+                        }
+                    }
                     let add = if kind != Track::SYNTH {
                         test.panel.add()[usize::from(count == 8)]
                     } else if size.h < route_map::LEAST_ROOM {
@@ -2453,7 +2475,7 @@ mod tests {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
             for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1].map(|e| (*k, e))) {
-                let mut test = Test::with(Size::new(12_000.0, size.h), kind).with_echoes(effects);
+                let mut test = Test::with(Size::new(16_000.0, size.h), kind).with_echoes(effects);
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
                     // The longest names and values.
