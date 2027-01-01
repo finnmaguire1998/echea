@@ -405,7 +405,8 @@ cp "$root/scripts/check.sh" "$repo/scripts/"
 printf '#!/bin/sh\n' >"$repo/.claude/hooks/test.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-board.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-miri.sh"
-chmod +x "$repo/scripts/test-board.sh" "$repo/scripts/test-miri.sh"
+printf '#!/bin/sh\n' >"$repo/scripts/make-mac-app.test.sh"
+chmod +x "$repo/scripts/test-board.sh" "$repo/scripts/test-miri.sh" "$repo/scripts/make-mac-app.test.sh"
 echo one >"$repo/file"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=Test -c user.email=test@example.com -c core.hooksPath=/dev/null commit -qm files

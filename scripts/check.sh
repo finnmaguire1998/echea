@@ -26,6 +26,7 @@ before=$(fingerprint)
 .claude/hooks/test.sh
 scripts/test-board.sh
 scripts/test-miri.sh
+scripts/make-mac-app.test.sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
