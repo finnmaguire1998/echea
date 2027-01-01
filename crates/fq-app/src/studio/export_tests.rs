@@ -88,7 +88,7 @@ fn a_song_is_exported_by_button_and_by_key() {
     );
     t.finish();
     t.nothing_asked();
-    assert_exported(&t.status(), 2);
+    assert_exported(t.status(), 2);
     assert_eq!(
         t.export_names(),
         song_items(false, Some(NEVER_SAVED), &Shortcuts::default())
@@ -402,5 +402,5 @@ fn a_typed_tempo_counts() {
     t.finish();
     assert_eq!(t.studio.song().tempo().bpm(), 250.0);
     // Two bars at 250 beats per minute, and the end. At 120, they alone last 4 seconds.
-    assert_exported(&t.status(), 2);
+    assert_exported(t.status(), 2);
 }

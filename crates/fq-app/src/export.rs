@@ -357,8 +357,8 @@ mod tests {
             number as f32 / 8_388_607.0
         };
         [0, 3].map(|at| {
-            let frames = file[44..].chunks_exact(6);
-            frames.map(|frame| sample(&frame[at..])).collect()
+            let (frames, _) = file[44..].as_chunks::<6>();
+            frames.iter().map(|frame| sample(&frame[at..])).collect()
         })
     }
 
