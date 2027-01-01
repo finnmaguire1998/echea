@@ -3,7 +3,7 @@
 //!
 //! It gets everything from a [`Description`], and does not know which device it shows.
 
-use fq_devices::filter;
+use fq_devices::{filter, synth};
 use fq_engine::device::{DeviceDescriptor, ParameterDescriptor, ParameterId, ParameterKind};
 use fq_gfx::{Primitive, Rect, Scene, TextLayout};
 use fq_model::{Command, DeviceId, Sound};
@@ -24,6 +24,7 @@ use crate::{
     pictures::Picture,
     song_area::draw_text,
     sound_panel::Shown,
+    usual_names::also_called,
 };
 
 /// One type of filter, as its icon and the sentence show it.
@@ -149,14 +150,15 @@ impl Parts {
         let sentence = tree.add(card, Sentence::new(names.clone()));
         let picture = shown.add_picture(tree, card, description.picture);
         let keys = shown.keys_of(picture);
+        let also = also_called(&device.id, kind.id).unwrap_or_default();
         let curves = description.types.iter().map(|kind| kind.curve);
         let choices: Vec<_> = names.iter().map(String::as_str).zip(curves).collect();
-        let (row, types) = type_row(tree, card, &choices, false);
+        let (row, types) = type_row(tree, card, &choices, Some(also));
         shown.controls.push(Control::new(row, kind));
         let sentence_widget = tree.get_mut::<Sentence>(sentence);
         sentence_widget.expect("this widget is the sentence").types = types.clone();
         let dials = description.dials.iter().map(|id| {
-            let (cell, control) = Cell::new(tree, card, parameter(*id));
+            let (cell, control) = Cell::new(tree, card, &device.id, parameter(*id));
             shown.controls.push(control);
             match cell {
                 Cell::Dial(id) | Cell::Main(id) => id,
@@ -193,11 +195,11 @@ impl Parts {
         let (row, types) = if choices.is_empty() {
             (None, Vec::new())
         } else {
-            let (row, types) = type_row(tree, card, choices, true);
+            let (row, types) = type_row(tree, card, choices, None);
             (Some(row), types)
         };
         let dials = dials.iter().map(|(name, parameter)| {
-            let (cell, control) = Cell::named(tree, card, parameter, name);
+            let (cell, control) = Cell::named(tree, card, synth::ID, parameter, name);
             shown.controls.push(control);
             cell.id()
         });
@@ -332,18 +334,19 @@ pub const TAB_ROW: f32 = TABS;
 /// Lines from the top left of a field of [`ICON`].
 pub type Curve = &'static [[f32; 2]];
 
-/// Adds a row with a button for each name and curve, which has the name below it if `named`.
-/// Returns the row and its buttons.
+/// Adds a row with a button for each name and curve. The name shows in a box, which also has the
+/// usual name for them all. With `None` for that, the name is below the curve instead. Returns
+/// the row and its buttons.
 pub fn type_row(
     tree: &mut Tree,
     parent: WidgetId,
     choices: &[(&str, Curve)],
-    named: bool,
+    boxes: Option<&'static str>,
 ) -> (WidgetId, Vec<WidgetId>) {
     let row = tree.add(parent, TypeRow);
     let buttons = choices.iter().map(|(name, curve)| {
-        let mut button = TypeButton::new((*name).to_owned(), curve);
-        button.named = named;
+        let mut button = TypeButton::new((*name).to_owned(), curve, boxes.unwrap_or_default());
+        button.named = boxes.is_none();
         tree.add(row, button)
     });
     (row, buttons.collect())
@@ -494,6 +497,8 @@ impl Widget for TypeRow {
 pub struct TypeButton {
     name: String,
     curve: &'static [[f32; 2]],
+    /// The usual name for the types. Can be empty.
+    also: &'static str,
     chosen: bool,
     /// What it belongs to is off.
     faint: bool,
@@ -510,11 +515,12 @@ impl TypeButton {
         self.chosen
     }
 
-    fn new(name: String, curve: &'static [[f32; 2]]) -> Self {
+    fn new(name: String, curve: &'static [[f32; 2]], also: &'static str) -> Self {
         Self {
             button: Button::new(name.clone()),
             name,
             curve,
+            also,
             chosen: false,
             faint: false,
             named: false,
@@ -590,6 +596,7 @@ impl Widget for TypeButton {
         // A name that shows needs no box that says it.
         (!self.named).then(|| Help {
             name: self.name.clone(),
+            also: self.also.into(),
             ..Help::default()
         })
     }

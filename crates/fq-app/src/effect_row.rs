@@ -216,9 +216,9 @@ impl EffectCard {
                 let large = &*device.id == tone::ID;
                 let cells = device.parameters.iter().map(|parameter| {
                     let (cell, control) = if large && parameter.main {
-                        Cell::main(tree, card, parameter, &parameter.name)
+                        Cell::main(tree, card, &device.id, parameter, &parameter.name)
                     } else {
-                        Cell::new(tree, card, parameter)
+                        Cell::new(tree, card, &device.id, parameter)
                     };
                     shown.controls.push(control);
                     cell

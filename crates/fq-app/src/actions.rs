@@ -585,9 +585,12 @@ impl ActionId {
             Self::AutoGrid(_) => "snap step zoom adaptive",
             Self::FinerGrid => "snap step smaller",
             Self::CoarserGrid => "snap step bigger wider",
+            Self::Key(KeyChoice::Part) => "key scale tune notes fit part",
             Self::Key(_) => "key scale tune notes fit",
-            Self::PartLength(_) | Self::PartLengthOther => "bars part loop longer shorter repeat",
-            Self::DoublePart => "copy repeat twice bars longer",
+            Self::PartLength(_) | Self::PartLengthOther => {
+                "bars part clip loop longer shorter repeat"
+            }
+            Self::DoublePart => "copy repeat twice bars longer part",
             Self::AddTrack(_) => "new instrument",
             Self::AddSound => "import sample audio wav load new track",
             Self::ReplaceSound => "change swap sample audio wav load",
@@ -615,7 +618,7 @@ impl ActionId {
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
                 effect_row::Choice::Remove => "delete erase fx",
             },
-            Self::ShowInstrument => "synth drums",
+            Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
             Self::AddDrum(_) => "new pad sound",
@@ -1391,6 +1394,47 @@ mod tests {
         ];
         assert_eq!(found("", &[]), all);
         assert_eq!(found("  ", &[]), all);
+    }
+
+    #[test]
+    fn usual_words_find_the_instrument_and_old_words_still_work() {
+        let actions = all();
+        let entries: Vec<_> = actions.iter().map(|action| entry(*action, "")).collect();
+        let found = |typed| {
+            let places = find(typed, &entries, &[]).into_iter();
+            places
+                .map(|place| entries[place].action)
+                .collect::<Vec<_>>()
+        };
+        let instrument = ActionId::ShowInstrument;
+        for word in ["envelope", "ADSR", "oscillator"] {
+            assert_eq!(found(word).first(), Some(&instrument), "{word}");
+        }
+        // These found a note tool already, which stays first. A panel has them too.
+        for (word, tool, panel) in [
+            ("LFO", ToolKind::Wobble, Panel::Movement),
+            ("portamento", ToolKind::Slide, Panel::Slide),
+        ] {
+            let all = [
+                ActionId::Reshape(tool),
+                instrument,
+                ActionId::AddPanel(panel),
+            ];
+            assert_eq!(found(word), all, "{word}");
+        }
+        for word in ["synth", "drums"] {
+            assert!(found(word).contains(&instrument), "{word}");
+        }
+        // "Part" was in the names of these, so it still finds them.
+        for (word, action) in [
+            ("part", ActionId::DoublePart),
+            ("part", ActionId::Key(KeyChoice::Part)),
+            ("clip", ActionId::PartLengthOther),
+        ] {
+            let found = find(word, &entries, &[]);
+            let found = found.iter().any(|place| entries[*place].action == action);
+            assert!(found, "{word} {action:?}");
+        }
     }
 
     #[test]

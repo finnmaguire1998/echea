@@ -15,13 +15,16 @@ use fq_devices::{
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
     echo, filter, reverb,
-    synth::{EnvelopeSettings, Heard, heard},
+    synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterId, ParameterKind};
 use fq_ui::graph::{Drawing, Graph, Point};
 
-use crate::control::{SILENT_DB, shown};
+use crate::{
+    control::{SILENT_DB, shown},
+    usual_names::also_called,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
@@ -156,7 +159,15 @@ impl Picture {
     /// A new widget for it.
     pub fn graph(self) -> Graph {
         let (label, ends) = self.words();
-        let graph = Graph::new(label, ends);
+        let usual = match self {
+            Self::Wave(_) => Some(WAVE_1),
+            Self::NoteFilter => Some(FILTER_ATTACK),
+            Self::Sweep => Some(SWEEP_WAVE),
+            Self::Note => Some(VOLUME_ATTACK),
+            _ => None,
+        };
+        let also = usual.and_then(|id| also_called(synth::ID, id));
+        let graph = Graph::new(label, ends).also(also.unwrap_or_default());
         match self {
             Self::Filter | Self::Kept => graph.anywhere(MARKS),
             Self::NoteFilter | Self::Sweep => graph.upright(MARKS),

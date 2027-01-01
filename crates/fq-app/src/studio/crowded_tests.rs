@@ -271,7 +271,7 @@ fn a_higher_note_on_another_track_stays() {
     assert_eq!(t.part_pitches(), [36]);
     assert_eq!(
         t.status(),
-        "The higher note is on Keys. Open that part to move it."
+        "The higher note is on Keys. Open that clip to move it."
     );
 }
 

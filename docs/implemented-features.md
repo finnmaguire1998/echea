@@ -45,7 +45,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 ## Tracks
 
 - Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
-- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and parts.
+- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
@@ -90,14 +90,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose all (⌘A), cut (⌘X), copy (⌘C), paste (⌘V), duplicate (⌘D) or delete (⌫).
 - Hold ⌥ while dragging to move copies.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
-- Choose how long a part is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
-- Double a part from the same menu, which copies its notes into the new half.
-- A long part stays wholly in view after its length changes.
+- Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
+- Double a clip from the same menu, which copies its notes into the new half.
+- A long clip stays wholly in view after its length changes.
 - Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, or 1/4, 1/8 and 1/16 triplets.
 - Choose "Automatic" or "Automatic triplets" in the Grid menu and the grid size follows the zoom. "Finer grid" and "Coarser grid" in Find step one size at a time.
-- Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A part can have a key of its own.
+- Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
 - "Keep notes in key" makes new and dragged notes land on the key, and "Show only the key's notes" hides the other rows. "Move to the key" mends notes that are outside it. Reshape then counts in steps of the key too.
-- A thin line marks low notes that sit so close together that they can sound muddy, in one part or on two synth tracks. Resting the pointer on one says which note it is close to, and "Open up low notes" moves the upper one up an octave. The marks can be hidden.
+- A thin line marks low notes that sit so close together that they can sound muddy, in one clip or on two synth tracks. Resting the pointer on one says which note it is close to, and "Open up low notes" moves the upper one up an octave. The marks can be hidden.
 - Turn Snap on or off, or hold ⌘ while dragging to ignore the grid.
 - Quantise notes, which moves them on to the grid (⌘U).
 - Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
@@ -197,6 +197,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Drag a dial up or right to turn it up. Hold ⇧ for finer changes.
 - Double-click a dial to put it back to its usual value.
 - Rest the pointer on a control to see what it does and its shortcut.
+- The same box gives the name that producers usually use where ours is plainer, such as "Also called feedback". Find knows "envelope", "ADSR", "LFO", "oscillator" and "portamento" too.
 - Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.
 - See what you can do before you press: the pointer becomes a hand, a drag arrow, a text cursor or a crosshair over what takes it.
 - Switch between Notes, Sound and Mixer with ⌘1, ⌘2 and ⌘3.

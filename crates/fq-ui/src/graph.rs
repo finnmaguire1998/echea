@@ -3,6 +3,7 @@
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 
 use crate::{
+    help::Help,
     look,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
@@ -112,6 +113,8 @@ impl Widget for PointKeys {
 /// point through [`add_keys`](Self::add_keys), and sends [`Action::PointStepped`].
 pub struct Graph {
     label: String,
+    /// The usual name for what it shows. Can be empty, and then it has no box.
+    also: &'static str,
     /// The place of a track, which gives the colour.
     track: u8,
     drawing: Drawing,
@@ -138,6 +141,7 @@ impl Graph {
     pub fn new(label: impl Into<String>, ends: [&str; 2]) -> Self {
         Self {
             label: label.into(),
+            also: "",
             track: 0,
             drawing: Drawing::Empty,
             points: Vec::new(),
@@ -152,6 +156,12 @@ impl Graph {
             shaped_marks: Vec::new(),
             keys: Vec::new(),
         }
+    }
+
+    /// Says what others usually call it, in a box while the pointer rests on it.
+    pub fn also(mut self, text: &'static str) -> Self {
+        self.also = text;
+        self
     }
 
     /// The picture is the control of its first point: a drag anywhere on it moves that point
@@ -459,6 +469,14 @@ impl Widget for Graph {
         } else {
             PointerShape::Usual
         }
+    }
+
+    fn help(&self) -> Option<Help> {
+        (!self.also.is_empty()).then(|| Help {
+            name: self.label.clone(),
+            also: self.also.into(),
+            ..Help::default()
+        })
     }
 
     fn access(&self, node: &mut accesskit::Node) {

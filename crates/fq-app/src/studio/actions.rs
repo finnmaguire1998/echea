@@ -163,7 +163,7 @@ pub fn key_items(
             }
             KeyChoice::Keep => ("Keep notes in key".into(), view.0),
             KeyChoice::Only => ("Show only the key's notes".into(), view.1),
-            KeyChoice::Part => ("Only for this part".into(), own),
+            KeyChoice::Part => ("Only for this clip".into(), own),
         };
         let item = with_keys(MenuItem::new(name), ActionId::Key(choice), shortcuts).ticked(ticked);
         let starts = matches!(
@@ -392,7 +392,7 @@ impl<O: Output> Studio<O> {
                 return format!("Length: {}", part_length::text(bar_start(bars)));
             }
             ActionId::PartLengthOther => "Length: other…",
-            ActionId::DoublePart => "Double the part",
+            ActionId::DoublePart => "Double the clip",
             ActionId::AddTrack(kind) if kind == drum_kit::ID => "Add a drum track",
             ActionId::AddTrack(kind) if kind == Track::SYNTH => "Add a synth track",
             ActionId::AddTrack(_) => "Add a track",
@@ -513,7 +513,7 @@ impl<O: Output> Studio<O> {
                 _ if self.live.is_recording() => (false, "Stop recording first."),
                 Some(times) => (
                     part_length::can_change(times),
-                    "This clip starts partway through its part.",
+                    "This clip starts partway through its notes.",
                 ),
             },
             ActionId::WindowZoomIn => (self.zoom.can_go_closer(), self.zoom.why_not_closer()),
@@ -627,7 +627,7 @@ impl<O: Output> Studio<O> {
                             Ok(()) => (true, ""),
                             Err(EditError::TooManyTracks) => (false, "A song can have 16 tracks."),
                             Err(EditError::TooManyClips) => {
-                                (false, "The song has no room for more parts.")
+                                (false, "The song has no room for more clips.")
                             }
                             Err(EditError::TooManyPads) => {
                                 (false, "The song has no room for more pads.")
@@ -1374,7 +1374,7 @@ impl<O: Output> Studio<O> {
             KeyChoice::Scale(scale) => format!("Scale: {}", scale.name()),
             KeyChoice::Keep => "Keep notes in key".into(),
             KeyChoice::Only => "Show only the key's notes".into(),
-            KeyChoice::Part => "Key only for this part".into(),
+            KeyChoice::Part => "Key only for this clip".into(),
         }
     }
 

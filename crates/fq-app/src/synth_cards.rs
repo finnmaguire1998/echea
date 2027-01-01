@@ -1,6 +1,6 @@
 //! The cards of the synth: the core, which is always there, and one for each of its panels.
 
-use fq_devices::controls::*;
+use fq_devices::{controls::*, synth};
 use fq_engine::device::ParameterId;
 use fq_gfx::Rect;
 use fq_model::{Command, Sound};
@@ -21,6 +21,7 @@ use crate::{
     pictures::Picture,
     sound_panel::Shown,
     synth_panels::{self, NOTE_SHAPES, Panel, State, parameter, value},
+    usual_names::also_called,
 };
 
 /// The four waves, on a field of 26 by 16.
@@ -165,16 +166,18 @@ impl Wave {
             [WAVE_1, TUNING_1, FINE_1, LEVEL_1],
             [WAVE_2, TUNING_2, FINE_2, LEVEL_2],
         ][place];
-        let (row, types) = type_row(tree, card, &WAVES, true);
+        let (row, types) = type_row(tree, card, &WAVES, None);
         let items = WAVES.map(|(name, _)| MenuItem::new(name));
         let shape = parameter(ids[0]);
         let about = shape.help.clone().unwrap_or_default();
         let list = MenuButton::choice(name, items.into(), Some(0)).about(about);
+        let also = also_called(synth::ID, ids[0]).unwrap_or_default();
+        let list = list.also(also);
         let list = tree.add(card, list);
         shown.controls.push(Control::new(list, shape));
         let dials = [ids[1], ids[2], ids[3]].map(|id| {
             let parameter = parameter(id);
-            let (cell, control) = Cell::named(tree, card, parameter, &parameter.name);
+            let (cell, control) = Cell::named(tree, card, synth::ID, parameter, &parameter.name);
             shown.controls.push(control);
             cell.id()
         });
@@ -236,7 +239,7 @@ impl Core {
             ("Bend range", BEND_RANGE),
         ];
         let dials = dials.map(|(name, id)| {
-            let (cell, control) = Cell::named(tree, card, parameter(id), name);
+            let (cell, control) = Cell::named(tree, card, synth::ID, parameter(id), name);
             shown.controls.push(control);
             cell.id()
         });
@@ -639,7 +642,7 @@ impl SynthCards {
 fn fill_with_dials(tree: &mut Tree, panel: &PanelCard, ids: &[ParameterId], shown: &mut Shown) {
     let cells = ids.iter().map(|id| {
         let parameter = parameter(*id);
-        let (cell, control) = Cell::named(tree, panel.card, parameter, &parameter.name);
+        let (cell, control) = Cell::named(tree, panel.card, synth::ID, parameter, &parameter.name);
         shown.controls.push(control);
         cell
     });
