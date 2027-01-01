@@ -671,6 +671,15 @@ mod tests {
     }
 
     #[test]
+    fn a_word_wider_than_the_box_is_broken() {
+        let address = format!("https://example.com/{}", "a".repeat(400));
+        let t = Area::with(&address);
+        assert!(t.lines() > 2, "{}", t.lines());
+        let widget = t.widget();
+        assert!(widget.shaped.as_ref().unwrap().width() <= widget.width);
+    }
+
+    #[test]
     fn enter_starts_a_new_line_once() {
         let mut t = Area::with("a");
         t.key(Key::Enter, NONE);
