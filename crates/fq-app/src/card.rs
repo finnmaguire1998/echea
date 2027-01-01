@@ -525,10 +525,6 @@ impl Widget for Card {
         Size::new(width, max.h)
     }
 
-    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
-        Handled::No
-    }
-
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
         let area = ctx.rect();
@@ -705,10 +701,6 @@ impl Widget for FileName {
         let size = Size::new(text.width().min(max.w), text.height().min(max.h));
         self.shaped = Some((max.w, text));
         size
-    }
-
-    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
-        Handled::No
     }
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {

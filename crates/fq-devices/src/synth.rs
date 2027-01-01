@@ -21,6 +21,7 @@ use fq_engine::device::{
 };
 
 use crate::controls::{self, *};
+use crate::level::{amplitude, from_db};
 use crate::lines::{self, KeyLines, Line, Lines, towards};
 use crate::voices::{Change, PLACES, Voices};
 
@@ -329,15 +330,6 @@ fn towards_part(from: f32, to: f32, part: f32) -> f32 {
     }
 }
 
-/// The lowest setting is silent.
-fn amplitude(decibels: f32) -> f32 {
-    if decibels <= SILENT_DB {
-        0.0
-    } else {
-        10_f32.powf(decibels / 20.0)
-    }
-}
-
 /// What every voice shares, worked out from the controls and the dials.
 #[derive(Clone)]
 struct Settings {
@@ -421,7 +413,7 @@ impl Settings {
             ],
             tones,
             cutoff: v.get(CUTOFF) + BRIGHTNESS_OCTAVES * brightness.x - softness.x,
-            q: 0.707 * 10_f32.powf(resonance / 20.0),
+            q: 0.707 * from_db(resonance),
             follow_pitch: v.get(FOLLOW_PITCH) / 100.0 / 12.0,
             shape_amount: v.get(SHAPE_AMOUNT),
             filter: shape(FILTER_ATTACK, FILTER_DECAY, FILTER_SUSTAIN, FILTER_RELEASE),
@@ -1297,7 +1289,7 @@ impl Voice {
         let gain = if self.velocity == 0.0 {
             0.0
         } else {
-            VOICE_GAIN * 10_f32.powf(-softer * settings.touch_volume / 20.0)
+            VOICE_GAIN * from_db(-softer * settings.touch_volume)
         };
         self.still.cutoff = cutoff;
         self.still.q = settings.q;

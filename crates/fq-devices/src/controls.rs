@@ -66,9 +66,6 @@ pub const PANEL_ON: f32 = 1.0;
 pub const PANEL_OFF: f32 = 2.0;
 pub const PANEL_REMOVED: f32 = 3.0;
 
-/// The lowest setting of a level, which is silent.
-pub(crate) const SILENT_DB: f32 = -60.0;
-
 const WAVES: [&str; 4] = ["Sine", "Triangle", "Saw", "Square"];
 const LFO_WAVES: [&str; 4] = ["Sine", "Triangle", "Falling", "Square"];
 /// Permanent. Add names only at the end.
