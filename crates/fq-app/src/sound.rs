@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use fq_compiler::{Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback};
-use fq_devices::{compressor, presets::PresetId, silent::Silent};
+use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
     live::{LiveKeeper, LiveSender, live_queue},
@@ -168,6 +168,15 @@ pub enum LiveNews {
     Restarted,
 }
 
+/// Something of an effect that is only for the ear, such as a compressor's Listen. Songs never
+/// store it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Listen {
+    pub effect: DeviceId,
+    pub control: ControlId,
+    pub value: f32,
+}
+
 pub struct Sound<O> {
     output: O,
     /// Present while the sound device is open.
@@ -190,9 +199,8 @@ pub struct Sound<O> {
     count: i64,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
-    /// The compressor of which only what sets it off is heard, and its track. It is no part
-    /// of the song.
-    listen: Option<(TrackId, DeviceId)>,
+    /// What is listened to, and its track. It is no part of the song.
+    listen: Option<(TrackId, Listen)>,
     /// The song plays on past its end.
     open_ended: bool,
     /// The tracks to hear instead of all.
@@ -723,18 +731,16 @@ impl<O: Output> Sound<O> {
         self.link.as_mut()?.band.take_device_reading(device)
     }
 
-    /// The compressor of which only what sets it off is heard.
-    pub fn listening(&self) -> Option<DeviceId> {
-        self.listen.map(|(_, device)| device)
+    /// What is listened to, of an effect of the chosen track.
+    pub fn listening(&self) -> Option<Listen> {
+        self.listen.map(|(_, listen)| listen)
     }
 
-    /// Hears only what sets off this compressor of the chosen track, or all again if that
-    /// was so already. Another track, turning the effect off or removing it, and another song
-    /// end it too.
-    pub fn toggle_listen(&mut self, device: DeviceId, song: &Song) {
+    /// Hears this of an effect of the chosen track, or all as it is again for `None`. Another
+    /// track, turning the effect off or removing it, and another song end it too.
+    pub fn listen_to(&mut self, listen: Option<Listen>, song: &Song) {
         let track = self.chosen_track(song);
-        let was = self.listening() == Some(device);
-        self.listen = track.filter(|_| !was).map(|track| (track, device));
+        self.listen = track.zip(listen);
         if let Some(link) = &mut self.link {
             link.unsent = true;
         }
@@ -744,8 +750,8 @@ impl<O: Output> Sound<O> {
     /// Ends Listen if what it is for has gone.
     fn forget_listen(&mut self, song: &Song) {
         let chosen = self.chosen_track(song);
-        let keeps = |(track, device): (TrackId, DeviceId)| {
-            chosen == Some(track) && song.effect(device).is_some_and(Effect::is_on)
+        let keeps = |(track, listen): (TrackId, Listen)| {
+            chosen == Some(track) && song.effect(listen.effect).is_some_and(Effect::is_on)
         };
         if self.listen.is_some_and(|listen| !keeps(listen)) {
             self.listen = None;
@@ -757,11 +763,14 @@ impl<O: Output> Sound<O> {
 
     /// The song as the engine is to hear it, if Listen makes that another one.
     fn heard_instead(&self, song: &Song) -> Option<Song> {
-        let device = self.listening()?;
+        let Listen {
+            effect,
+            control,
+            value,
+        } = self.listening()?;
         let mut heard = song.clone();
-        let listen = ControlId(compressor::LISTEN.0);
         // A song with no room for another value plays as it is.
-        let _ = heard.apply(Command::SetControl(device, listen, Some(1.0)));
+        let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
         Some(heard)
     }
 

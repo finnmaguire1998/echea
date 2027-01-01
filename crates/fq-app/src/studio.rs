@@ -9,13 +9,13 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
-use fq_devices::{drum_kit, sampler};
+use fq_devices::{compressor, drum_kit, sampler};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, DeviceId, EditError, History, Song, StepId, Timing, Track,
-    TrackId,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, History, Song, StepId,
+    Timing, Track, TrackId,
 };
 use fq_platform::audio::StreamStats;
 use fq_platform::outputs::OutputList;
@@ -60,7 +60,7 @@ use crate::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
-    sound::{Output, Sound, known_instrument},
+    sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
     track_list::{self, TrackList},
@@ -1376,9 +1376,10 @@ impl<O: Output> Studio<O> {
             return self.sound_panel.rest_levels(&mut self.tree) || mixed;
         }
         let playing = self.is_playing();
-        let listens = self
-            .sound_panel
-            .set_listening(&mut self.tree, self.sound.listening());
+        let listens = self.sound_panel.set_listening(
+            &mut self.tree,
+            self.sound.listening().map(|listen| listen.effect),
+        );
         // Each closure needs the sound in turn.
         let sound = std::cell::RefCell::new(&mut self.sound);
         let take = |device| sound.borrow_mut().take_device_peak(device);
@@ -1393,7 +1394,14 @@ impl<O: Output> Studio<O> {
     fn press_compressor(&mut self, effect: DeviceId, press: Press) {
         match press {
             Press::Listen => {
-                self.sound.toggle_listen(effect, self.history.song());
+                let listen = Listen {
+                    effect,
+                    control: ControlId(compressor::LISTEN.0),
+                    value: 1.0,
+                };
+                // Pressed again, it stops.
+                let next = Some(listen).filter(|_| self.sound.listening() != Some(listen));
+                self.sound.listen_to(next, self.history.song());
                 self.show_sound();
             }
             Press::Match(level) => {
@@ -1649,8 +1657,10 @@ impl<O: Output> Studio<O> {
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
         self.sound_panel.show(&mut self.tree, song, track, heard);
-        self.sound_panel
-            .set_listening(&mut self.tree, self.sound.listening());
+        self.sound_panel.set_listening(
+            &mut self.tree,
+            self.sound.listening().map(|listen| listen.effect),
+        );
         self.show_pad_keys();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {

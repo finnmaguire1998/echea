@@ -134,6 +134,11 @@ impl With {
     }
 }
 
+/// The effect that is listened to.
+fn listened(c: &With) -> Option<DeviceId> {
+    c.t.studio.sound.listening().map(|listen| listen.effect)
+}
+
 #[test]
 fn a_drag_anywhere_on_the_picture_moves_the_line_and_is_one_step() {
     let mut c = With::new();
@@ -283,7 +288,7 @@ fn listen_changes_what_is_heard_and_nothing_else() {
     let written = std::fs::read(&journal).unwrap();
     let can_undo = c.t.studio.history.can_undo();
     c.press(c.parts().listen);
-    assert_eq!(c.t.studio.sound.listening(), Some(c.id));
+    assert_eq!(listened(&c), Some(c.id));
     c.frames(10);
     let loud = c.t.listen(4_800);
     assert!(loud > 2.0 * quiet, "{loud} and {quiet}");
@@ -293,7 +298,7 @@ fn listen_changes_what_is_heard_and_nothing_else() {
     assert_eq!(c.t.studio.history.can_undo(), can_undo);
     // Pressed again, it stops.
     c.press(c.parts().listen);
-    assert_eq!(c.t.studio.sound.listening(), None);
+    assert_eq!(listened(&c), None);
     c.frames(10);
     assert!(c.t.listen(4_800) < 1.5 * quiet);
 }
@@ -303,29 +308,29 @@ fn listen_stops_with_another_track_the_effect_off_or_gone_and_another_song() {
     let listening = || {
         let mut c = With::new();
         c.press(c.parts().listen);
-        assert_eq!(c.t.studio.sound.listening(), Some(c.id));
+        assert_eq!(listened(&c), Some(c.id));
         c
     };
     let mut c = listening();
     c.t.studio
         .run(ActionId::AddTrack(drum_kit::ID), false, &mut c.t.text);
     c.frames(1);
-    assert_eq!(c.t.studio.sound.listening(), None);
+    assert_eq!(listened(&c), None);
     let mut c = listening();
     c.t.studio.apply(Command::SwitchEffect(c.id, false));
     c.t.studio.sound.song_changed(c.t.studio.history.song());
-    assert_eq!(c.t.studio.sound.listening(), None);
+    assert_eq!(listened(&c), None);
     let mut c = listening();
     c.t.studio.apply(Command::RemoveEffect(c.id));
     c.t.studio.sound.song_changed(c.t.studio.history.song());
-    assert_eq!(c.t.studio.sound.listening(), None);
+    assert_eq!(listened(&c), None);
     let folder = Folder::new();
     let mut c = With::in_app(folder.start());
     c.t.save_as(folder.join("One.echea"));
     c.look();
     c.press(c.parts().listen);
     c.t.command('n', false);
-    assert_eq!(c.t.studio.sound.listening(), None);
+    assert_eq!(listened(&c), None);
 }
 
 #[test]
