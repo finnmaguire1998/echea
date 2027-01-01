@@ -122,14 +122,10 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 .banner h1{font-size:clamp(52px,10vw,132px);line-height:.98;letter-spacing:-.045em;max-width:9em}
 .banner .lead{font-size:clamp(21px,2.4vw,30px)}
 .banner .btn{margin-top:10px}
-.jump{margin-top:36px;border-block:1px solid var(--line)}
-.jump .in{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}.jump .in::-webkit-scrollbar{display:none}
-.jump a{display:flex;align-items:center;min-height:52px;padding:0 14px;text-decoration:none;font-size:15px;color:var(--faint);white-space:nowrap}.jump a:first-child{padding-left:0}.jump a:hover{color:var(--ink)}
-.jump a:focus-visible{outline-offset:-4px}
 /* A link to a section puts its heading, not its padding, just below the header. */
 section[id]{scroll-margin-top:calc(32px - var(--pad))}
 .head{display:grid;justify-items:start;gap:18px}
-.jump+section{--pad:clamp(64px,8vw,112px)}
+.banner+section{--pad:clamp(64px,8vw,112px)}
 
 .trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 36px;margin-top:clamp(36px,4vw,56px)}
 .trio>div{display:grid;align-content:start;justify-items:start;gap:8px;border-top:2px solid var(--line);padding-top:18px}

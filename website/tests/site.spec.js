@@ -50,7 +50,7 @@ test.afterEach(async ({ page }) => {
 
 const pages = [
   ['', 'The free music studio for your Mac.'],
-  ['features/', 'Features'],
+  ['features/', 'Make a whole song.'],
   ['performance/', 'Incredibly fast. Written in Rust.'],
   ['technical/', 'Under the bonnet'],
 ];
@@ -266,20 +266,16 @@ test('while the song plays, each track shows its level, and a track turned off s
   await expect.poll(() => level('air')).toBe(0);
 });
 
-for (const path of ['features/', 'technical/']) {
-  test(`the links under the title of /${path} put each heading below the header`, async ({ page }) => {
+for (const path of ['features/#beats', 'features/#sound', 'features/#playing', 'technical/#engine']) {
+  test(`a link to /${path} puts the heading below the header`, async ({ page }) => {
     await page.goto(`./${path}`);
-    for (const link of await page.locator('.jump a').all()) {
-      await link.click();
-      const id = (await link.getAttribute('href')).slice(1);
-      const gap = () =>
-        page.evaluate((target) => {
-          const heading = document.getElementById(target).querySelector('h2');
-          return heading.getBoundingClientRect().top - document.querySelector('header').getBoundingClientRect().bottom;
-        }, id);
-      await expect.poll(gap).toBeGreaterThan(16);
-      expect(await gap()).toBeLessThan(96);
-    }
+    const gap = () =>
+      page.evaluate((target) => {
+        const heading = document.getElementById(target).querySelector('h2');
+        return heading.getBoundingClientRect().top - document.querySelector('header').getBoundingClientRect().bottom;
+      }, path.split('#')[1]);
+    await expect.poll(gap).toBeGreaterThan(16);
+    expect(await gap()).toBeLessThan(96);
   });
 }
 
