@@ -1,0 +1,35 @@
+---
+import Base from '../../layouts/Base.astro';
+import Next from '../../components/Next.astro';
+---
+
+<Base
+  page="help/fix-a-problem/"
+  title="Fix a problem | Echea"
+  description="No sound, a sudden close or a song that will not open."
+>
+<article class="doc">
+<h1>Fix a problem</h1>
+<p class="lead">No sound, a sudden close or a song that will not open.</p>
+<h2>I hear nothing</h2>
+<ol>
+<li>Look at the bottom right of the window. It shows where the sound is going. Click it to choose other speakers or headphones, or "Same as the Mac".</li>
+<li>Check your Mac's volume.</li>
+<li>Check the track is not muted, and that its volume is up.</li>
+<li>Press ⌘3 for the mixer. If a track is soloed (the "S" button), you hear only that track.</li>
+<li>Check the song has notes where you are playing it.</li>
+</ol>
+<p>If you unplug the speakers or headphones in use, the song stops. Press ⇧Space to carry on.</p>
+<h2>My MIDI keyboard does nothing</h2>
+<p>Check that it is plugged in and that a track is chosen. If Echea says MIDI keyboards cannot be used, quit and open it again.</p>
+<h2>Echea closed by itself</h2>
+<p>Open it again. It asks whether to restore your unsaved changes. Choose "Restore". "Not Now" keeps them and asks again next time. "Discard Changes" deletes them for good. For a song you have never saved, the button is "Discard Song".</p>
+<h2>A song could not be opened, or part of it is missing</h2>
+<ul>
+<li>If Echea cannot find a song, it may have been moved, renamed or deleted, or its drive may not be connected. Press ⌘O and choose it where it is now.</li>
+<li>If part of a song is damaged, Echea says what it could not use and does not change the original. Save the song under another name to keep what opened.</li>
+<li>To go back to an earlier save, press ⌘K and type "earlier saves".</li>
+</ul>
+</article>
+<Next path="help/save-and-export/" name="Save and export" about="Where your song is, how to go back and how to share the sound." />
+</Base>
