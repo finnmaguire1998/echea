@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    crush, drive, drum_kit, echo, filter,
+    crush, drive, drum_kit, echo, equaliser, filter,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -338,6 +338,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(reverb::ID),
         AddEffect(crush::ID),
         AddEffect(drive::ID),
+        AddEffect(equaliser::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -472,6 +473,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
+            Self::AddEffect(kind) if kind == equaliser::ID => "effects.add_equaliser",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
@@ -724,6 +726,9 @@ impl ActionId {
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
             Self::AddEffect(kind) if kind == crush::ID => "bitcrusher lo-fi crunch grit sampler fx",
+            Self::AddEffect(kind) if kind == equaliser::ID => {
+                "eq bass treble mud harsh air notch bell shelf fx"
+            }
             Self::AddEffect(kind) if kind == drive::ID => {
                 "distortion saturation overdrive fuzz grit warm fx"
             }
@@ -1413,6 +1418,7 @@ mod tests {
             "effects.add_reverb",
             "effects.add_crush",
             "effects.add_drive",
+            "effects.add_equaliser",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",

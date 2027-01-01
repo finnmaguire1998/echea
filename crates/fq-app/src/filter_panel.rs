@@ -102,6 +102,8 @@ const LOW_PICTURE: f32 = 250.0;
 const SIDE: f32 = 16.0;
 const TABS: f32 = 24.0;
 const SENTENCE: f32 = 20.0;
+/// The height of a button beside it, which has as much room above it as below.
+const SIDE_BUTTON: f32 = 24.0;
 const TYPES: f32 = 28.0;
 /// The height of a row of choices that have their names below them.
 pub const NAMED: f32 = 44.0;
@@ -118,6 +120,8 @@ const SPACE: f32 = 8.0;
 pub struct Parts {
     pub tabs: Option<WidgetId>,
     pub sentence: WidgetId,
+    /// A button at the right of the sentence.
+    pub side: Option<WidgetId>,
     pub picture: WidgetId,
     /// For the keyboard, one for each point of the picture.
     pub keys: Vec<WidgetId>,
@@ -155,8 +159,7 @@ impl Parts {
         let choices: Vec<_> = names.iter().map(String::as_str).zip(curves).collect();
         let (row, types) = type_row(tree, card, &choices, Some(also));
         shown.controls.push(Control::new(row, kind));
-        let sentence_widget = tree.get_mut::<Sentence>(sentence);
-        sentence_widget.expect("this widget is the sentence").types = types.clone();
+        sentence_of(tree, sentence).types = types.clone();
         let dials = description.dials.iter().map(|id| {
             let (cell, control) = Cell::new(tree, card, &device.id, parameter(*id));
             shown.controls.push(control);
@@ -169,6 +172,7 @@ impl Parts {
         Self {
             tabs,
             sentence,
+            side: None,
             picture,
             keys,
             row: Some(row),
@@ -207,12 +211,37 @@ impl Parts {
         Self {
             tabs: Some(tabs),
             sentence,
+            side: None,
             picture,
             keys,
             row,
             row_height: NAMED,
             types,
             dials,
+        }
+    }
+
+    /// Adds the row of types of a panel whose sentence and picture are there already. The
+    /// picture has many points. The dials come later.
+    pub fn of_points(
+        tree: &mut Tree,
+        card: WidgetId,
+        sentence: WidgetId,
+        (picture, keys): (WidgetId, Vec<WidgetId>),
+        choices: &[(&str, Curve)],
+    ) -> Self {
+        let (row, types) = type_row(tree, card, choices, Some(""));
+        sentence_of(tree, sentence).types = types.clone();
+        Self {
+            tabs: None,
+            sentence,
+            side: None,
+            picture,
+            keys,
+            row: Some(row),
+            row_height: TYPES,
+            types,
+            dials: Vec::new(),
         }
     }
 
@@ -299,7 +328,14 @@ impl Parts {
             drop_in(ctx, id, Size::new(column, TABS), left, y);
             y += TABS + GAP;
         }
-        drop_in(ctx, self.sentence, Size::new(column, SENTENCE), left, y);
+        let mut words = column;
+        if let Some(side) = self.side {
+            let size = ctx.layout_child(side, Size::new(column, SIDE_BUTTON));
+            words -= size.w + GAP;
+            let down = (SENTENCE - size.h) / 2.0;
+            ctx.place_child(side, left + column - size.w, y + down);
+        }
+        drop_in(ctx, self.sentence, Size::new(words, SENTENCE), left, y);
         y += SENTENCE + GAP;
         if !is_low {
             drop_in(ctx, self.picture, Size::new(column, stacked), left, y);
@@ -352,6 +388,11 @@ pub fn type_row(
     (row, buttons.collect())
 }
 
+fn sentence_of(tree: &mut Tree, id: WidgetId) -> &mut Sentence {
+    let sentence = tree.get_mut::<Sentence>(id);
+    sentence.expect("this widget is the sentence")
+}
+
 fn type_button(tree: &mut Tree, id: WidgetId) -> &mut TypeButton {
     let button = tree.get_mut::<TypeButton>(id);
     button.expect("this widget is a type")
@@ -395,7 +436,7 @@ pub struct Sentence {
 }
 
 impl Sentence {
-    fn new(names: Vec<String>) -> Self {
+    pub fn new(names: Vec<String>) -> Self {
         Self {
             names,
             says: Vec::new(),
@@ -403,6 +444,17 @@ impl Sentence {
             types: Vec::new(),
             shaped: Vec::new(),
         }
+    }
+
+    /// Has other names too, one for each type, or one that is about none of them. Returns
+    /// whether anything changed.
+    pub fn show_all(&mut self, names: Vec<String>, chosen: usize, says: Vec<String>) -> bool {
+        let is_other = self.names != names;
+        if is_other {
+            self.names = names;
+            self.shaped.clear();
+        }
+        self.show(chosen, says) | is_other
     }
 
     fn show(&mut self, chosen: usize, says: Vec<String>) -> bool {
@@ -416,7 +468,9 @@ impl Sentence {
 
     /// Which type it is about, with the pointer on `pointed`.
     fn about(&self, pointed: impl Fn(WidgetId) -> bool) -> usize {
-        let pointed = self.types.iter().position(|id| pointed(*id));
+        // It may be about no type at all.
+        let mut types = self.types.iter().take(self.says.len());
+        let pointed = types.position(|id| pointed(*id));
         pointed.unwrap_or(self.chosen)
     }
 

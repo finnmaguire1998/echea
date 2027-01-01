@@ -15,7 +15,7 @@ use fq_devices::{
     controls::{WAVE_1, WAVE_2_ON},
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, equaliser, filter,
     presets::{self, Preset},
     reverb, sampler, tone, utility,
 };
@@ -39,6 +39,7 @@ use crate::{
     chain::Chain,
     control::{Block, Cell, Control, dial_range},
     effect_row::{self, EFFECTS, EffectCard, Request},
+    equaliser_panel::Followed,
     label::Label,
     level::Level,
     loader::{Trouble, recordings},
@@ -65,7 +66,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 7] = [
+const PANEL_EFFECTS: [&str; 8] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -73,6 +74,7 @@ const PANEL_EFFECTS: [&str; 7] = [
     reverb::ID,
     crush::ID,
     drive::ID,
+    equaliser::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -1261,11 +1263,38 @@ impl SoundPanel {
         edits.find(|edits| !edits.is_empty()).unwrap_or_default()
     }
 
+    /// What an action on the points of an equaliser asks for, and which effect that is. `None`
+    /// if it is about something else. Show the song afterwards, even if there are no edits.
+    pub fn follow_points(
+        &mut self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+        song: &Song,
+    ) -> Option<(DeviceId, Followed)> {
+        self.row.iter().find_map(|place| {
+            let card = &mut self.effects[*place];
+            let effect = card.effect?;
+            let sound = song.effect(effect)?.sound();
+            let followed = card.follow_points(tree, id, action, (sound, effect))?;
+            Some((effect, followed))
+        })
+    }
+
+    /// What has the keyboard after a point of this equaliser was added, chosen or taken away.
+    pub fn point_focus(&self, effect: DeviceId) -> Option<WidgetId> {
+        let mut cards = self.row.iter().map(|place| &self.effects[*place]);
+        let card = cards.find(|card| card.effect == Some(effect))?;
+        // The menu can add another.
+        Some(card.points.as_ref()?.focus().unwrap_or(card.menu))
+    }
+
     /// Whether the widget is in the card of an effect.
     pub fn is_in_effect(&self, id: WidgetId) -> bool {
         let mut cards = self.row.iter().map(|place| &self.effects[*place]);
         cards.any(|card| {
-            let types = card.panel.as_ref();
+            let types = card.points.as_ref().map(|points| &points.parts);
+            let types = types.or(card.panel.as_ref());
             card.list == Some(id)
                 || card.controls().iter().any(|control| control.id == id)
                 || types.is_some_and(|panel| panel.types.contains(&id))

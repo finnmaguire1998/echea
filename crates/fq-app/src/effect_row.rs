@@ -5,7 +5,7 @@
 use fq_devices::{
     crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    filter, reverb, tone, utility,
+    equaliser, filter, reverb, tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
@@ -18,6 +18,7 @@ use fq_ui::{
 use crate::{
     card::{Body, Card, Header, Name, Switch},
     control::{Cell, Control},
+    equaliser_panel::{self, Followed},
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
@@ -34,7 +35,7 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 7] = [
+pub const EFFECTS: [(&str, &str); 8] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -42,6 +43,7 @@ pub const EFFECTS: [(&str, &str); 7] = [
     ("Reverb", reverb::ID),
     ("Crush", crush::ID),
     ("Drive", drive::ID),
+    ("Equaliser", equaliser::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -138,13 +140,22 @@ pub fn place_of(effects: &Row, id: DeviceId) -> Option<usize> {
 
 /// The ready-made settings of a card whose menu has them, with a tick at the chosen one, and
 /// then "Put everything back".
-fn setting_items(presets: &[EffectPreset], chosen: Option<usize>) -> Vec<MenuItem> {
+fn setting_items(
+    presets: &[EffectPreset],
+    chosen: Option<usize>,
+    has_points: bool,
+) -> Vec<MenuItem> {
     let settings = presets
         .iter()
         .enumerate()
         .map(|(place, preset)| MenuItem::new(preset.name).ticked(chosen == Some(place)));
-    let put_back = std::iter::once(MenuItem::new(PUT_BACK).line_above());
-    settings.chain(put_back).collect()
+    let (add, put_back) = (MenuItem::new(equaliser_panel::ADD), MenuItem::new(PUT_BACK));
+    let others = if has_points {
+        vec![add.line_above(), put_back]
+    } else {
+        vec![put_back.line_above()]
+    };
+    settings.chain(others).collect()
 }
 
 /// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
@@ -177,6 +188,8 @@ pub struct EffectCard {
     pub shown: Shown,
     /// The one large panel of a filter, which has no list of its own.
     pub panel: Option<Parts>,
+    /// The panel of an equaliser, which has its settings in the menu too.
+    pub points: Option<equaliser_panel::Panel>,
 }
 
 impl EffectCard {
@@ -190,7 +203,8 @@ impl EffectCard {
             .filter(|device| &*device.id == filter::ID)
             .map(|_| &filter_panel::EFFECT);
         // A panel has its settings in the menu.
-        let list = (!presets.is_empty() && description.is_none()).then(|| {
+        let has_points = device.is_some_and(|device| &*device.id == equaliser::ID);
+        let list = (!presets.is_empty() && description.is_none() && !has_points).then(|| {
             let items = presets.iter().map(|preset| MenuItem::new(preset.name));
             let list = MenuButton::choice(UNKNOWN_SETTING, items.collect(), None);
             tree.add(card, list)
@@ -198,11 +212,17 @@ impl EffectCard {
         let menu = MenuButton::new("Turn on or off, duplicate, move or remove", Vec::new());
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
-        let mut panel = None;
+        let (mut panel, mut points) = (None, None);
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
                 panel = Some(parts.clone());
+                Body::Panel(Box::new(parts))
+            }
+            (Some(device), None) if has_points => {
+                let panel = equaliser_panel::Panel::new(tree, card, device, &mut shown);
+                let parts = panel.parts.clone();
+                points = Some(panel);
                 Body::Panel(Box::new(parts))
             }
             (Some(device), None) => {
@@ -260,6 +280,7 @@ impl EffectCard {
             meter,
             shown,
             panel,
+            points,
         }
     }
 
@@ -292,6 +313,9 @@ impl EffectCard {
                 // What another effect sounded like says nothing about this one.
                 let meter = tree.get_mut::<Level>(cards[place].meter);
                 meter.expect("this widget is a meter").clear();
+                if let Some(points) = &mut cards[place].points {
+                    points.forget();
+                }
             }
             cards[place].effect = Some(id);
             places.push(place);
@@ -318,12 +342,12 @@ impl EffectCard {
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
         let mut items = menu_items(place, count, on, room);
-        if self.panel.is_some() {
+        if self.settings_in_menu() > 0 {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);
             first = first.line_above();
             items.insert(0, first);
-            let settings = setting_items(self.presets, chosen);
+            let settings = setting_items(self.presets, chosen, self.points.is_some());
             items.splice(0..0, settings);
         }
         let menu = tree.get_mut::<MenuButton>(self.menu);
@@ -349,19 +373,33 @@ impl EffectCard {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
         }
+        if let Some(points) = &mut self.points {
+            if !on {
+                points.stop_listening();
+            }
+            changed |= points.show(tree, &self.shown, effect.sound(), color);
+            let card = tree.get_mut::<Card>(self.card);
+            card.expect("this widget is a card").body = Body::Panel(Box::new(points.parts.clone()));
+        }
         changed
     }
 
     /// How many items of the menu come before [`Choice::ALL`].
     fn settings_in_menu(&self) -> usize {
-        self.panel.as_ref().map_or(0, |_| self.presets.len() + 1)
+        let others = match (&self.panel, &self.points) {
+            (Some(_), _) => 1,
+            (None, Some(_)) => 2,
+            (None, None) => return 0,
+        };
+        self.presets.len() + others
     }
 
     /// Where the keyboard starts in this card.
     pub fn first(&self) -> Option<WidgetId> {
-        match &self.panel {
-            Some(panel) => panel.first(),
-            None => self.controls().first().map(|control| control.id),
+        match (&self.panel, &self.points) {
+            (Some(panel), _) => panel.first(),
+            (None, Some(points)) => Some(points.first()),
+            (None, None) => self.controls().first().map(|control| control.id),
         }
     }
 
@@ -390,14 +428,15 @@ impl EffectCard {
         {
             return self.choose(effect, item);
         }
+        if let Action::Chosen(item) = *action
+            && id == self.menu
+            && item < self.settings_in_menu()
+        {
+            // "Put everything back" is the first setting, which has no values.
+            let item = if item < self.presets.len() { item } else { 0 };
+            return self.choose(effect, item);
+        }
         if let Some(panel) = &self.panel {
-            if let Action::Chosen(item) = *action
-                && id == self.menu
-            {
-                // "Put everything back" is the first setting, which has no values.
-                let item = if item < self.presets.len() { item } else { 0 };
-                return self.choose(effect, item);
-            }
             let description = &filter_panel::EFFECT;
             let edit = panel.respond(id, action, description, &self.shown, effect);
             if let Some(edit) = edit {
@@ -412,6 +451,23 @@ impl EffectCard {
             let value = values.find(|(id, _)| *id == parameter.id);
             value.map_or(parameter.default_value(), |(_, value)| *value)
         })
+    }
+
+    /// What an action on the points of an equaliser asks for. `None` if it is about something
+    /// else. Show the song afterwards, even if there are no edits.
+    pub fn follow_points(
+        &mut self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+        (sound, effect): (&Sound, DeviceId),
+    ) -> Option<Followed> {
+        let points = self.points.as_mut()?;
+        let now = (&self.shown, sound);
+        if id == self.menu && *action == Action::Chosen(self.presets.len()) {
+            return Some(points.add_beside(tree, now, effect));
+        }
+        points.follow(id, action, now, effect)
     }
 
     /// Where a setting is in the list, if this version has it. A new effect has the first.

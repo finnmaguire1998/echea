@@ -1,6 +1,6 @@
 //! Choosing, adding and changing the effects on the chosen track.
 
-use fq_model::{DeviceId, Effect};
+use fq_model::Effect;
 
 use super::*;
 use crate::effect_row::{Choice, Request as Asked, names, place_of};
@@ -144,6 +144,34 @@ impl<O: Output> Studio<O> {
             self.tracks.to_focus = next;
         }
         self.free_space(event, text);
+    }
+
+    /// Chooses, adds, changes or takes away a point of an equaliser. Returns the edits, or
+    /// `None` if this is about something else.
+    pub(super) fn follow_points(&mut self, id: WidgetId, action: &Action) -> Option<Vec<Command>> {
+        let song = self.history.song();
+        let (effect, followed) = self
+            .sound_panel
+            .follow_points(&self.tree, id, action, song)?;
+        if let Some(point) = followed.scrolls {
+            let now = Some((effect, point));
+            if self.scrolled_point != now {
+                self.history.end_step();
+            }
+            self.scrolled_point = now;
+        }
+        if followed.moves_focus {
+            self.point_to_focus = Some(effect);
+        }
+        Some(followed.edits)
+    }
+
+    /// Gives the keyboard to the point that is chosen now, if one was just pressed, added or
+    /// taken away.
+    pub(super) fn focus_point(&mut self) {
+        if let Some(effect) = self.point_to_focus.take() {
+            self.tracks.to_focus = self.sound_panel.point_focus(effect);
+        }
     }
 
     /// Makes one change to the row, as one undo step, and then shows the controls of this
