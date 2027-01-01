@@ -30,7 +30,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
 pids=()
-cargo test --workspace --locked & pids+=($!)
+cargo test --workspace --locked --no-fail-fast & pids+=($!)
 cargo deny --locked check licenses bans sources & pids+=($!)
 # A separate target directory avoids waiting on cargo's build lock.
 if [ -d crates/fq-engine ]; then
