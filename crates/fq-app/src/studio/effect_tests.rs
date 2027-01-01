@@ -158,6 +158,8 @@ impl Test {
     fn do_to(&mut self, place: usize, choice: usize, by: By) {
         let [_, _, menu] = self.slot(place);
         self.pick(menu, choice, by);
+        // The cards may have scrolled, which the next frame shows.
+        self.studio.layout(self.size, &mut self.text);
     }
 
     /// Where the effect is whose controls show. `None` is the instrument.
@@ -195,7 +197,7 @@ impl Test {
         // The controls are those of the chosen device, with its values.
         let place = self.shown_place();
         let count = self.studio.sound_panel.controls().count();
-        assert_eq!(count == 5, place.is_some());
+        assert_eq!(count == 9, place.is_some());
         if let Some(place) = place {
             let controls = self.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
@@ -687,14 +689,17 @@ fn an_echo_is_the_same_after_saving_quitting_and_opening() {
     let plain = render(t.studio.song());
     t.show_sound_tab();
     t.add_echo(Mouse);
+    let hold = ControlId(echo::HOLD.0);
     for (widget, is_dial) in t.controls() {
         if is_dial {
             t.turn(widget, 30.0);
-        } else {
+        } else if widget != t.dial(hold) {
             t.pick(widget, 1, Mouse);
         }
     }
+    // One that holds from the start has nothing to play, so only the one that is off does.
     t.add_echo(Mouse);
+    t.pick(t.dial(hold), 1, Mouse);
     t.do_to(1, SWITCH, Mouse);
     let (song, sound) = (t.studio.song().clone(), render(t.studio.song()));
     assert!(sound != plain);
@@ -956,6 +961,41 @@ fn no_words_of_the_other_effects_are_cut_in_the_smallest_window() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn every_control_of_an_echo_works_in_the_smallest_window() {
+    for by in BOTH {
+        let mut t = Test::with_effects(1);
+        t.resize(crate::SMALLEST_WINDOW);
+        for (widget, is_dial) in t.controls() {
+            let before = t.effects();
+            t.reach(widget);
+            assert!(t.is_visible(widget));
+            match (is_dial, by) {
+                (true, Mouse) => {
+                    for up in [-5_000.0, 60.0, 5_000.0] {
+                        t.turn(widget, up);
+                        t.words_fit(widget);
+                    }
+                }
+                (true, Keyboard) => {
+                    t.focus(widget);
+                    t.key(Key::Up);
+                    t.words_fit(widget);
+                }
+                (false, _) => {
+                    let list = t.studio.tree.get::<MenuButton>(widget).unwrap();
+                    for choice in 0..list.items().len() {
+                        t.pick(widget, choice, by);
+                        assert_eq!(t.value_of(widget), choice as f32);
+                        t.words_fit(widget);
+                    }
+                }
+            }
+            assert_ne!(t.effects(), before);
         }
     }
 }

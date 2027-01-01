@@ -569,28 +569,51 @@ fn note(value: Values, find: Find, words: impl Fn(ParameterId) -> String) -> (Dr
     (Drawing::Line(line), points)
 }
 
+/// A bar for each echo of both sides. The points are on the first two that Time sets.
 fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
-    let choice = value(echo::TIME).max(0.0) as usize;
-    let beats = ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
-    let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
+    let beats = |choice: usize| ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
+    let left = beats(value(echo::TIME).max(0.0) as usize);
+    // The first choice is "Same".
+    let right = (value(echo::RIGHT_TIME).max(0.0) as usize).checked_sub(1);
+    let right = right.map_or(left, beats);
+    let in_turn = value(echo::SIDE_TO_SIDE) >= 0.5;
     let again = value(echo::REPEATS) / 100.0;
-    let mut bars = vec![[at(0.0), 1.0]];
-    let mut level = value(echo::AMOUNT) / 100.0;
-    let count = (LAST_BEAT / beats) as usize;
-    for i in 1..=count {
-        bars.push([at(i as f32 * beats), level]);
-        level *= again;
-    }
+    let amount = value(echo::AMOUNT) / 100.0;
+    let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
+    // The beat and the height of each echo, when they wait for these times in turn.
+    let echoes = |waits: [f32; 2]| {
+        let mut echoes = Vec::new();
+        let (mut beat, mut level) = (waits[0], amount);
+        for wait in waits.into_iter().cycle().skip(1) {
+            if beat > LAST_BEAT {
+                break;
+            }
+            echoes.push([beat, level]);
+            beat += wait;
+            level *= again;
+        }
+        echoes
+    };
+    let first = echoes(if in_turn { [left, right] } else { [left; 2] });
     let mut points = vec![Point {
-        at: bars[1],
+        at: [at(first[0][0]), first[0][1]],
         words: words(echo::AMOUNT),
     }];
-    if bars[1][1] > 0.0 {
+    if amount > 0.0 {
         points.push(Point {
-            at: bars[2],
+            at: [at(first[1][0]), first[1][1]],
             words: words(echo::REPEATS),
         });
     }
+    let mut all = first;
+    if !in_turn {
+        all.extend(echoes([right; 2]));
+    }
+    // The louder of two at the same time hides the other.
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(b[1].total_cmp(&a[1])));
+    all.dedup_by_key(|echo| echo[0]);
+    let echoes = all.into_iter().map(|[beat, level]| [at(beat), level]);
+    let bars = std::iter::once([at(0.0), 1.0]).chain(echoes).collect();
     (Drawing::Bars(bars), points)
 }
 
@@ -1028,6 +1051,60 @@ mod tests {
             assert!((bars[1][0] - bars[0][0] - beats * beat).abs() < 0.001);
             assert_eq!(bars.len(), 1 + (LAST_BEAT / beats) as usize);
             assert!((bars[2][1] - bars[1][1] * 0.4).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn echoes_show_the_time_of_each_side() {
+        let mut test = Test::new(Picture::Echo);
+        let choices = test.find(echo::RIGHT_TIME).unwrap();
+        let ParameterKind::Choice { names, .. } = &choices.kind else {
+            panic!("the time is a list");
+        };
+        assert_eq!(names.len(), 1 + ECHO_BEATS.len());
+        let beats = |test: &Test| {
+            let Drawing::Bars(bars) = test.draw().0 else {
+                panic!("echoes are bars");
+            };
+            let beat = (LAST_AT - FIRST_AT) / LAST_BEAT;
+            let bars = bars.iter().map(|[x, level]| {
+                let level = (level * 1_000.0).round() / 1_000.0;
+                ((x - FIRST_AT) / beat, level)
+            });
+            bars.map(|(at, level)| ((at * 4.0).round() / 4.0, level))
+                .collect::<Vec<_>>()
+        };
+        // A quarter on the left, and a dotted one on the right.
+        test.values.insert(echo::TIME.0, 3.0);
+        test.values.insert(echo::RIGHT_TIME.0, 5.0);
+        test.values.insert(echo::AMOUNT.0, 100.0);
+        test.values.insert(echo::REPEATS.0, 50.0);
+        let expected = [
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (1.5, 1.0),
+            (2.0, 0.5),
+            // The left has its third here, which is quieter than the second on the right.
+            (3.0, 0.5),
+            (4.0, 0.125),
+        ];
+        assert_eq!(beats(&test), expected);
+        // In turn, they wait for one and then the other.
+        test.values.insert(echo::SIDE_TO_SIDE.0, 1.0);
+        let expected = [(0.0, 1.0), (1.0, 1.0), (2.5, 0.5), (3.5, 0.25)];
+        assert_eq!(beats(&test), expected);
+        let points = test.draw().1;
+        let Drawing::Bars(bars) = test.draw().0 else {
+            panic!("echoes are bars");
+        };
+        assert_eq!([points[0].at, points[1].at], [bars[1], bars[2]]);
+        // The points stay on the left side, which Time sets.
+        test.values.insert(echo::SIDE_TO_SIDE.0, 0.0);
+        test.values.insert(echo::RIGHT_TIME.0, 1.0);
+        let points = test.draw().1;
+        let beat = (LAST_AT - FIRST_AT) / LAST_BEAT;
+        for (point, at) in points.iter().zip([1.0, 2.0]) {
+            assert!((point.at[0] - FIRST_AT - at * beat).abs() < 0.001);
         }
     }
 

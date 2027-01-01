@@ -1830,7 +1830,9 @@ mod tests {
                     blocks,
                     more,
                 } => {
-                    ids.extend(pictures);
+                    // A low card with many controls in a narrow panel has no picture.
+                    let shows = |id: &&WidgetId| self.tree.rect(**id).w > 0.0;
+                    ids.extend(pictures.iter().filter(shows));
                     ids.extend(cells.iter().flat_map(cell));
                     for block in blocks.iter().filter(|_| *more) {
                         ids.push(block.name);
@@ -2113,6 +2115,11 @@ mod tests {
                     }
                     let add = test.tree.rect(test.panel.add()[usize::from(count == 8)]);
                     assert!(add.x > end, "{what}");
+                    if size == LARGE {
+                        for picture in test.panel.pictures() {
+                            assert!(test.tree.rect(picture).w > 0.0, "{what}");
+                        }
+                    }
                 }
             }
         }
@@ -2123,7 +2130,7 @@ mod tests {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
             for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8].map(|e| (*k, e))) {
-                let mut test = Test::with(Size::new(12_000.0, size.h), kind).with_echoes(effects);
+                let mut test = Test::with(Size::new(16_000.0, size.h), kind).with_echoes(effects);
                 if kind == Track::SYNTH {
                     test.act(test.control(BRIGHTNESS), Action::ValueChanged(30.0));
                     test.more();
