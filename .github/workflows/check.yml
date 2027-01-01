@@ -62,9 +62,10 @@ jobs:
         run: |
           rustup toolchain install
           if [ "$RUNNER_OS" = Linux ]; then
-            # Draws the interface in tests, without a graphics card.
+            # fontconfig finds the fonts, and Mesa draws the interface in tests
+            # without a graphics card.
             sudo apt-get update -q
-            sudo apt-get install -yq mesa-vulkan-drivers
+            sudo apt-get install -yq libfontconfig1-dev mesa-vulkan-drivers
             cargo install cargo-deny --version 0.22.3 --locked
           fi
       - name: Run the checks
