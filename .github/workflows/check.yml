@@ -1,6 +1,7 @@
 # Runs scripts/check.sh on Linux, and on a Mac the part of it that needs one:
-# GitHub runs at most five Mac jobs at a time. The last job, `App`, is the one
-# result that a pull request needs in order to merge. The code runs with a token
+# GitHub runs at most five Mac jobs at a time, so a pull request gets the Mac job
+# only for a change to Mac-specific code, and none at all while it is a draft. The
+# last job, `App`, is the one result that a pull request needs in order to merge. The code runs with a token
 # that can only read, and no secrets.
 name: App
 
@@ -10,6 +11,8 @@ name: App
 # always one that built the app.
 on:
   pull_request:
+    # ready_for_review: a draft gets its checks when it is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     paths-ignore: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml']
@@ -35,6 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.files.outputs.app }}
+      systems: ${{ steps.files.outputs.systems }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -44,29 +48,30 @@ jobs:
       - id: files
         run: |
           app=true
+          mac=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             app=$(scripts/app-changed.sh <<<"$files")
+            mac=$(scripts/app-changed.sh --mac HEAD^1 HEAD)
+          fi
+          systems='{"system":"Linux","runner":"ubuntu-24.04","part":""}'
+          if [ $mac = true ]; then
+            systems+=',{"system":"macOS","runner":"macos-26","part":"mac"}'
           fi
           echo "app=$app" >>"$GITHUB_OUTPUT"
+          echo "systems=[$systems]" >>"$GITHUB_OUTPUT"
 
   check:
     name: Build and test on ${{ matrix.system }}
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && github.event.pull_request.draft != true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       # Let the other part finish, so that one run shows every failure.
       fail-fast: false
       matrix:
-        include:
-          - system: Linux
-            runner: ubuntu-24.04
-            part: ''
-          - system: macOS
-            runner: macos-26
-            part: mac
+        include: ${{ fromJSON(needs.changes.outputs.systems) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -120,7 +125,9 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   app:
-    name: App
+    # A draft is not checked, so it must have no result called `App`: GitHub
+    # counts a skipped job as passed, so this one runs under another name.
+    name: ${{ github.event.pull_request.draft == true && 'App not run on a draft' || 'App' }}
     needs: [changes, check]
     # Always, so that a failure is reported and not left out.
     if: always()
@@ -131,7 +138,12 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           APP: ${{ needs.changes.outputs.app }}
           CHECK: ${{ needs.check.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
+          if [ "$DRAFT" = true ]; then
+            echo "A draft: nothing was built. Mark it ready to run the checks."
+            exit 0
+          fi
           echo "What changed: $CHANGES. The app: $APP. Linux and macOS: $CHECK."
           [ "$CHANGES" = success ] || exit 1
           [ "$CHECK" = success ] || { [ "$APP" = false ] && [ "$CHECK" = skipped ]; }
