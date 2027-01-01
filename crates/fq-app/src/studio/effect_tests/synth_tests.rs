@@ -408,6 +408,7 @@ fn the_choice_of_waves_waits_while_wave_2_is_off() {
         let buttons = wave_buttons(&t, Panel::Filter);
         t.press_it(buttons[2], by);
         let chosen = t.sound().clone();
+        t.studio.layout(t.size, &mut t.text);
         let switch = t.studio.sound_panel.synth().core.waves[1].switch.unwrap();
         let shows = |t: &Test| buttons.map(|id| t.is_visible(id));
         assert_eq!(shows(&t), [true; 3]);
