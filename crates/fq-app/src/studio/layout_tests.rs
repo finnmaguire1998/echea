@@ -250,7 +250,7 @@ fn nothing_in_the_top_bar_moves() {
         let position = t.studio.ids.position;
         let mut width = 0.0;
         for text in ["1.1.1", "128.4.4"] {
-            let label = t.studio.tree.get_mut::<Label>(position).unwrap();
+            let label = t.studio.tree.get_mut::<Position>(position).unwrap();
             label.set(text);
             t.studio.layout(t.size, &mut t.text);
             assert_eq!(bar_rects(&t), before);
@@ -1255,6 +1255,7 @@ fn tab_visits_everything_in_order() {
     let Ids {
         play,
         record,
+        position,
         tempo,
         key,
         click,
@@ -1295,6 +1296,7 @@ fn tab_visits_everything_in_order() {
         song_menu,
         play,
         record,
+        position,
         tempo,
         key,
         click,
@@ -1332,6 +1334,7 @@ fn tab_visits_everything_in_order() {
         song_menu,
         play,
         record,
+        position,
         tempo,
         key,
         click,
