@@ -64,6 +64,7 @@ mod timeline;
 mod tool;
 mod track_list;
 mod velocity;
+mod windows;
 mod zoom;
 
 use std::{
@@ -88,13 +89,13 @@ use fq_ui::{
     look::Theme,
     tree::{Event, Motion, PointerShape, Size},
 };
-use fq_window::{Input, TextInput, WindowClipboard};
+use fq_window::{TextInput, WindowClipboard};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
-    keyboard::PhysicalKey,
+    keyboard::{ModifiersState, PhysicalKey},
     window::{CursorIcon, Window, WindowAttributes, WindowId},
 };
 
@@ -102,6 +103,7 @@ use files::{Reply, Request};
 use keys::Letter;
 use options::Options;
 use studio::{KeyChange, Studio, Wake};
+use windows::{Pane, Place};
 
 /// How often to follow the sound while no frames are drawn, for example because
 /// the window is covered.
@@ -149,21 +151,27 @@ struct App {
     watch: Option<OutputWatch>,
     /// Watching them was started, or could not be.
     watched: bool,
-    input: Input,
     typing: TextInput,
-    /// The window is in front.
+    /// One of the windows is in front.
     active: bool,
     text: TextSystem,
+    /// What every window shows, each from its own corner.
     scene: Scene,
-    // Declared before `window` so the surface is dropped first.
-    gpu: Option<WindowRenderer>,
-    window: Option<Arc<Window>>,
+    /// The time that the scene shows.
+    painted: Option<Instant>,
+    /// Something may have changed since then.
+    changed: bool,
+    /// The main window, once it is open, and then the Mixer's while it has one.
+    panes: Vec<Pane>,
+    /// The window that the pointer was last in.
+    pointer_in: Place,
+    pointer: PointerShape,
     #[cfg(target_os = "macos")]
     menu_bar: Option<fq_platform::menu::MenuBar>,
     /// The theme that the title bar matches.
     theme: Theme,
-    /// How much everything was enlarged when last laid out.
-    zoom: f32,
+    /// The window that files were last held over.
+    files_in: Place,
     /// Files that were dropped and are not with the studio yet. Each comes by itself.
     dropped: Vec<PathBuf>,
     /// Where they were dropped, if the system says.
@@ -177,11 +185,6 @@ struct App {
     /// When to lose the graphics device next, to try recovering from it.
     #[cfg(debug_assertions)]
     lose_graphics: Option<Instant>,
-    /// When to draw the next frame, while the song plays or something moves.
-    next_draw: Option<Instant>,
-    /// How long the window's screen shows each frame, if it says. The outer `None`
-    /// means that it must be asked again.
-    screen_frame: Option<Option<Duration>>,
 }
 
 impl App {
@@ -194,6 +197,11 @@ impl App {
             // The window's view is changed below, which must come first.
             .with_visible(false);
         let attributes = blend_title_bar(attributes);
+        // Each of the app's windows stays a window, whatever the system's settings say.
+        #[cfg(target_os = "macos")]
+        winit::platform::macos::ActiveEventLoopExtMacOS::set_allows_automatic_window_tabbing(
+            event_loop, false,
+        );
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| format!("could not open a window: {e}"))?;
@@ -209,11 +217,8 @@ impl App {
             self.typing.watch(&window, wake);
         }
         let window = Arc::new(window);
-        self.gpu = Some(WindowRenderer::new(
-            window.clone(),
-            window.inner_size().width,
-            window.inner_size().height,
-        )?);
+        let size = window.inner_size();
+        let gpu = WindowRenderer::new(window.clone(), size.width, size.height)?;
         #[cfg(target_os = "macos")]
         if let Some(view) = fq_window::view(&window) {
             let messages = self.messages.clone();
@@ -225,16 +230,95 @@ impl App {
         window.set_visible(true);
         self.studio.set_motion(motion());
         window.request_redraw();
-        self.window = Some(window);
+        let mut pane = Pane::new(Place::Main, window, gpu);
+        // Until the system says otherwise.
+        pane.focused = true;
+        self.panes.push(pane);
         Ok(())
     }
 
-    /// Asks for a frame that shows a change. While the song plays, the next one is soon
-    /// enough. Starting it early would make whatever comes next, such as the other notes
-    /// of a chord, wait for the display.
-    fn show_change(&self) {
-        if let (Some(window), None) = (&self.window, self.next_draw) {
-            window.request_redraw();
+    fn pane(&self, place: Place) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.place == place)
+    }
+
+    /// The main window.
+    fn window(&self) -> Option<&Arc<Window>> {
+        self.pane(Place::Main).map(|pane| &pane.window)
+    }
+
+    /// Opens or closes the Mixer's own window, as the studio wants it.
+    fn follow_mixer_window(&mut self, event_loop: &ActiveEventLoop) {
+        let wanted = self.studio.has_mixer_window();
+        if wanted == self.pane(Place::Mixer).is_some() {
+            return;
+        }
+        if wanted {
+            if let Err(why) = self.open_mixer(event_loop) {
+                self.studio.no_mixer_window(&why, &mut self.text);
+            }
+        } else {
+            let had_keyboard = self.pane(Place::Mixer).is_some_and(|pane| pane.focused);
+            self.panes.retain(|pane| pane.place != Place::Mixer);
+            (self.pointer_in, self.files_in) = (Place::Main, Place::Main);
+            if let Some(main) = self.panes.first_mut() {
+                // The system gives it the keyboard now, but only says so in a moment.
+                main.focused |= had_keyboard;
+            }
+        }
+        self.show_change();
+    }
+
+    fn open_mixer(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let main = self.pane(Place::Main);
+        let Some((main, gpu)) = main.and_then(|main| Some((main, main.gpu.as_ref()?))) else {
+            // The app is closing.
+            return Ok(());
+        };
+        let attributes = Window::default_attributes()
+            .with_title(mixer_title(&self.studio.title().0))
+            .with_inner_size(LogicalSize::<f32>::from(windows::FIRST_MIXER))
+            .with_min_inner_size(LogicalSize::<f32>::from(windows::SMALLEST_MIXER))
+            .with_theme(Some(title_bar_style(self.theme)))
+            // Until it is in its place.
+            .with_visible(false);
+        let window = event_loop
+            .create_window(attributes)
+            .map_err(|e| e.to_string())?;
+        if let Ok(inner) = main.window.inner_position() {
+            let scale = zoom::scale(main.window.scale_factor(), main.zoom);
+            let [x, y] = self.studio.mixer_came_from().map(f64::from);
+            let mut place = [
+                f64::from(inner.x) + x * scale,
+                f64::from(inner.y) + y * scale,
+            ];
+            if let Some(screen) = main.window.current_monitor() {
+                let (at, room) = (screen.position(), screen.size());
+                let size = window.outer_size();
+                place = windows::on_screen(
+                    place,
+                    [size.width.into(), size.height.into()],
+                    [at.x.into(), at.y.into()],
+                    [room.width.into(), room.height.into()],
+                );
+            }
+            window.set_outer_position(PhysicalPosition::new(place[0], place[1]));
+        }
+        let window = Arc::new(window);
+        let size = window.inner_size();
+        let gpu = gpu.beside(Arc::clone(&window), size.width, size.height)?;
+        window.set_visible(true);
+        window.request_redraw();
+        self.panes.push(Pane::new(Place::Mixer, window, gpu));
+        Ok(())
+    }
+
+    /// Asks for a frame that shows a change, in every window. While the song plays, the next
+    /// one is soon enough. Starting it early would make whatever comes next, such as the
+    /// other notes of a chord, wait for the display.
+    fn show_change(&mut self) {
+        self.changed = true;
+        for pane in self.panes.iter().filter(|pane| pane.next_draw.is_none()) {
+            pane.window.request_redraw();
         }
     }
 
@@ -245,11 +329,12 @@ impl App {
 
     /// Does what the window must do after input, which says whether to draw again.
     fn follow(&mut self, redraw: bool) {
-        let Some(window) = &self.window else { return };
+        let Some(window) = self.window() else { return };
+        let window = Arc::clone(window);
         if self.studio.take_input_method_reset() {
-            self.typing.reset(window);
+            self.typing.reset(&window);
         }
-        show_pointer(&mut self.studio, window);
+        self.show_pointer();
         if redraw {
             self.show_change();
             // macOS does not draw a covered window, but it can still be used.
@@ -258,8 +343,7 @@ impl App {
     }
 
     /// Lets a key play a note, after the widgets have had what it types.
-    fn play_key(&mut self, event: &KeyEvent) {
-        let held = self.input.held();
+    fn play_key(&mut self, event: &KeyEvent, held: ModifiersState) {
         let change = KeyChange {
             letter: match event.physical_key {
                 PhysicalKey::Code(place) => Letter::at(place),
@@ -274,13 +358,17 @@ impl App {
         }
     }
 
-    /// Where the pointer is while files are held over the window, in points.
+    /// Where the pointer is while files are held over a window, in the studio's points.
     fn files_at(&self) -> Option<[f32; 2]> {
         #[cfg(target_os = "macos")]
-        if let Some(view) = self.window.as_deref().and_then(fq_window::view) {
+        if let Some(pane) = self.pane(self.files_in)
+            && let Some(view) = fq_window::view(&pane.window)
+        {
             // SAFETY: The view was just taken from a live `winit` window.
-            let point = unsafe { fq_platform::drag::pointer(view) };
-            return point.map(|point| zoom::to_studio(point.map(|side| side as f32), self.zoom));
+            let [x, y] = unsafe { fq_platform::drag::pointer(view) }?;
+            let [x, y] = zoom::to_studio([x as f32, y as f32], pane.zoom);
+            let [left, top] = pane.place.corner();
+            return Some([x + left, y + top]);
         }
         None
     }
@@ -292,9 +380,9 @@ impl App {
         }
         let paths = std::mem::take(&mut self.dropped);
         self.studio.drop_files(paths, self.dropped_at.take());
-        if let Some(window) = &self.window {
+        if let Some(pane) = self.pane(self.files_in) {
             // The other app is still in front, and the letters should play this one.
-            window.focus_window();
+            pane.window.focus_window();
         }
         self.show_change();
     }
@@ -318,7 +406,7 @@ impl App {
         // keep the release to itself.
         self.send(event);
         self.send(&Event::PointerCancel);
-        let Some(window) = &self.window else {
+        let Some(window) = self.window().cloned() else {
             return true;
         };
         if window.fullscreen().is_some() {
@@ -339,29 +427,49 @@ impl App {
 
     /// Prepares the next frame, which shows this time.
     fn arrange(&mut self, now: Instant) {
-        let Some(window) = &self.window else { return };
-        let theme = self.studio.theme();
-        if std::mem::replace(&mut self.theme, theme) != theme {
-            window.set_theme(Some(title_bar_style(theme)));
-        }
-        let size = window.inner_size().to_logical(window.scale_factor());
+        let Some(main) = self.panes.first() else {
+            return;
+        };
         // The system hides its buttons in full screen.
-        let covered = cfg!(target_os = "macos") && window.fullscreen().is_none();
-        let zoom = self.studio.zoom_for(Size::new(size.width, size.height));
-        let before = std::mem::replace(&mut self.zoom, zoom);
-        if before != zoom {
-            self.input.rescale(before / zoom);
+        let covered = cfg!(target_os = "macos") && main.window.fullscreen().is_none();
+        let theme = self.studio.theme();
+        let themed = std::mem::replace(&mut self.theme, theme) != theme;
+        let mut main_size = Size::new(0.0, 0.0);
+        let mut zoomed = false;
+        for pane in &mut self.panes {
+            if themed {
+                pane.window.set_theme(Some(title_bar_style(theme)));
+            }
+            let size = pane.size();
+            let zoom = match pane.place {
+                Place::Main => self.studio.zoom_for(size),
+                Place::Mixer => self.studio.zoom_for_mixer(size),
+            };
+            let before = std::mem::replace(&mut pane.zoom, zoom);
+            if before != zoom {
+                pane.input.rescale(before / zoom);
+                zoomed = true;
+            }
+            let [width, height] = zoom::to_studio([size.w, size.h], zoom);
+            let size = Size::new(width, height);
+            match pane.place {
+                Place::Main => main_size = size,
+                Place::Mixer => self.studio.set_mixer_size(size),
+            }
+        }
+        if zoomed {
             // Whatever is being dragged is somewhere else now.
             self.studio.event(&Event::PointerCancel, &mut self.text);
         }
+        let zoom = self.panes[0].zoom;
         // They stay the same size, so they are fewer of the studio's points.
         let buttons = if covered { WINDOW_BUTTONS } else { 0.0 };
         self.studio.set_window_buttons(buttons / zoom);
         self.studio.set_time(now);
-        let [width, height] = zoom::to_studio([size.width, size.height], zoom);
-        self.studio.layout(Size::new(width, height), &mut self.text);
+        self.studio.layout(main_size, &mut self.text);
         self.scene.clear();
         let caret = self.studio.paint(&mut self.scene);
+        (self.painted, self.changed) = (Some(now), false);
         // Another app may be in front only briefly, so leave typing as it was.
         if self.active {
             let caret = caret.map(|area| Rect {
@@ -370,32 +478,66 @@ impl App {
                 w: zoom::to_system(area.w, zoom),
                 h: zoom::to_system(area.h, zoom),
             });
-            self.typing.place_caret(window, caret);
+            self.typing.place_caret(&self.panes[0].window, caret);
         }
     }
 
-    fn draw(&mut self, event_loop: &ActiveEventLoop) {
-        let began = Instant::now();
-        self.next_draw = None;
-        self.studio.update();
-        if self.studio.has_files_over() {
-            self.studio.move_files(self.files_at());
+    /// Gives the pointer the shape of what is under it, in the window that it is in.
+    fn show_pointer(&mut self) {
+        if let Some(shape) = self.studio.take_pointer_shape() {
+            self.pointer = shape;
         }
-        self.arrange(began);
-        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else {
+        let (place, shape) = (self.pointer_in, self.pointer);
+        let pane = self.panes.iter_mut().find(|pane| pane.place == place);
+        if let Some(pane) = pane.filter(|pane| pane.pointer != shape) {
+            pane.pointer = shape;
+            pane.window.set_cursor(cursor(shape));
+        }
+    }
+
+    /// Draws one of the windows, which may have closed meanwhile.
+    fn draw(&mut self, event_loop: &ActiveEventLoop, place: Place) {
+        let Some(index) = self.panes.iter().position(|pane| pane.place == place) else {
             return;
         };
-        // What is under a still pointer may have changed, such as a button that is now faint.
-        show_pointer(&mut self.studio, window);
-        centre_window_buttons(window, self.zoom);
+        let began = Instant::now();
+        self.panes[index].next_draw = None;
+        // The scene has every window, and another one may just have painted it.
+        let painted = self.painted.filter(|painted| {
+            let age = began.saturating_duration_since(*painted);
+            self.panes.len() > 1 && !self.changed && windows::is_fresh(age)
+        });
+        if painted.is_none() {
+            if self.studio.update() {
+                for other in self.panes.iter().filter(|pane| pane.place != place) {
+                    if other.next_draw.is_none() {
+                        other.window.request_redraw();
+                    }
+                }
+            }
+            if self.studio.has_files_over() {
+                self.studio.move_files(self.files_at());
+            }
+            self.arrange(began);
+            // What is under a still pointer may have changed, such as a button that is now
+            // faint.
+            self.show_pointer();
+        }
+        let shown = painted.unwrap_or(began);
+        let pane = &mut self.panes[index];
+        let Some(gpu) = &mut pane.gpu else { return };
+        if place == Place::Main {
+            centre_window_buttons(&pane.window, pane.zoom);
+        }
         #[cfg(debug_assertions)]
         if let Some(time) = self.lose_graphics.as_mut().filter(|time| **time <= began) {
             *time = began + LOSE_GRAPHICS_EVERY;
             eprintln!("Losing the graphics device");
             gpu.lose_device();
         }
-        let scale = zoom::scale(window.scale_factor(), self.zoom) as f32;
-        match gpu.draw(&self.scene, scale, self.theme.window()) {
+        let scale = zoom::scale(pane.window.scale_factor(), pane.zoom) as f32;
+        let background = self.theme.window();
+        match gpu.draw_from(&self.scene, place.corner(), scale, background) {
             Ok(Frame::Drawn(_)) if self.smoke_test => {
                 let ms = self.started.elapsed().as_millis();
                 println!("first frame after {ms} ms on {}", gpu.adapter_name());
@@ -406,19 +548,20 @@ impl App {
             Ok(Frame::Drawn(_)) => {
                 // By the time of this frame, so that one always follows with everything
                 // where it ends up.
-                if self.studio.wake_at(began) != Wake::NextFrame {
-                    self.screen_frame = None;
+                if self.studio.wake_at(shown) != Wake::NextFrame {
+                    pane.screen_frame = None;
                 } else if let Some(time) = gpu.last_frame() {
-                    let frame = self
+                    let window = &pane.window;
+                    let frame = pane
                         .screen_frame
                         .get_or_insert_with(|| screen_frame(window));
                     let preparing = time.asked.duration_since(began);
-                    self.next_draw = Some(time.ready + pacer::pause(preparing, *frame));
+                    pane.next_draw = Some(time.ready + pacer::pause(preparing, *frame));
                 }
                 self.start_midi();
                 self.watch_outputs();
             }
-            Ok(Frame::Retry) => window.request_redraw(),
+            Ok(Frame::Retry) => pane.window.request_redraw(),
             Ok(Frame::Hidden) => {}
             Err(error) => self.fail(event_loop, error),
         }
@@ -468,8 +611,16 @@ impl App {
         if request == Request::Quit {
             return event_loop.exit();
         }
+        // It is asked on the main window, which may be behind the Mixer's or in the Dock.
+        let another = self.pane(Place::Mixer).is_some();
+        if let Some(main) = self
+            .pane(Place::Main)
+            .filter(|main| another && !main.focused)
+        {
+            main.bring_forward();
+        }
         #[cfg(target_os = "macos")]
-        if let Some(view) = self.window.as_deref().and_then(fq_window::view) {
+        if let Some(view) = self.window().and_then(|window| fq_window::view(window)) {
             let messages = self.messages.clone();
             // This only fails when the app is closing.
             let reply = move |reply| drop(messages.send_event(Message::Reply(reply)));
@@ -522,8 +673,11 @@ impl App {
 
     #[cfg(target_os = "macos")]
     fn show_menus(&mut self) {
-        if let (Some(bar), Some(window)) = (&mut self.menu_bar, &self.window) {
-            bar.show(self.studio.menus(window.fullscreen().is_some()));
+        // Full Screen is about the window in front.
+        let front = self.panes.iter().find(|pane| pane.focused);
+        let front = front.or(self.panes.first());
+        if let (Some(bar), Some(pane)) = (&mut self.menu_bar, front) {
+            bar.show(self.studio.menus(pane.window.fullscreen().is_some()));
         }
     }
 
@@ -532,10 +686,13 @@ impl App {
         if self.title.as_ref() == Some(&title) {
             return;
         }
-        let Some(window) = &self.window else { return };
+        let Some(window) = self.window() else { return };
         window.set_title(&format!("{} – Echea", title.0));
         #[cfg(target_os = "macos")]
         winit::platform::macos::WindowExtMacOS::set_document_edited(&**window, !title.1);
+        if let Some(mixer) = self.pane(Place::Mixer) {
+            mixer.window.set_title(&mixer_title(&title.0));
+        }
         self.title = Some(title);
     }
 
@@ -543,14 +700,20 @@ impl App {
     /// see the terminal.
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: String) {
         // Nothing can be drawn any more.
-        self.gpu = None;
-        self.next_draw = None;
+        for pane in &mut self.panes {
+            (pane.gpu, pane.next_draw) = (None, None);
+        }
         #[cfg(target_os = "macos")]
         if !self.smoke_test {
             let detail = format!(
                 "The reason: {error}.\n\nAny unsaved changes will be offered the next time you open it."
             );
-            if let Some(view) = self.window.as_deref().and_then(fq_window::view) {
+            if let Some(main) = self.pane(Place::Main)
+                && let Some(view) = fq_window::view(&main.window)
+            {
+                if self.panes.len() > 1 {
+                    main.bring_forward();
+                }
                 self.error = Some(error);
                 let messages = self.messages.clone();
                 // Waking only fails when the app is closing.
@@ -568,77 +731,134 @@ impl App {
     }
 }
 
+/// What having more than one window adds.
+impl App {
+    /// Passes on input from one of the windows.
+    fn take_input(&mut self, place: Place, event: Event) {
+        let event = place.to_tree(event);
+        match event {
+            // It may have gone straight to another window, which said so first.
+            Event::PointerLeave if self.pointer_in != place => return,
+            Event::PointerMove { .. } | Event::PointerDown { .. } => self.pointer_in = place,
+            _ => {}
+        }
+        let done = match place {
+            Place::Main => self.move_window(&event),
+            Place::Mixer if windows::closes(&event) => {
+                self.close_mixer();
+                true
+            }
+            Place::Mixer => false,
+        };
+        if !done {
+            self.send(&event);
+        }
+    }
+
+    /// Puts the Mixer back in its tab. Its window closes once this event is dealt with.
+    fn close_mixer(&mut self) {
+        self.studio.put_mixer_back(&mut self.text);
+        self.show_change();
+    }
+
+    /// One of the windows has the keyboard. Going between them changes nothing here.
+    fn come_forward(&mut self) {
+        if std::mem::replace(&mut self.active, true) {
+            return;
+        }
+        self.studio.set_window_active(true);
+        // This setting may have been changed in another app.
+        self.studio.set_motion(motion());
+        if let Some(watch) = &self.watch {
+            watch.look_again();
+        }
+    }
+
+    /// Notices that another app is in front. The window that loses the keyboard says so before
+    /// the one that gets it, so this waits until both have.
+    fn go_behind(&mut self) {
+        if self.active && !self.panes.iter().any(|pane| pane.focused) {
+            self.active = false;
+            self.studio.set_window_active(false);
+            self.show_change();
+        }
+    }
+}
+
 impl ApplicationHandler<Message> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none()
+        if self.panes.is_empty()
             && let Err(error) = self.open(event_loop)
         {
             self.fail(event_loop, error);
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         // First, because anything else could take a while.
         self.studio.set_input_time(clock::input_nanos());
         // A key can overtake the wake-up, but must not overtake the text.
         self.insert_waiting();
-        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else {
+        // One that has just closed can still have news.
+        let pane = self.panes.iter_mut().find(|pane| pane.window.id() == id);
+        let Some(pane) = pane else { return };
+        let (Some(gpu), place) = (&mut pane.gpu, pane.place) else {
             return;
         };
         match &event {
+            WindowEvent::CloseRequested if place == Place::Mixer => self.close_mixer(),
             // Without dialogs, unsaved edits are offered the next time instead.
             WindowEvent::CloseRequested if cfg!(not(target_os = "macos")) => event_loop.exit(),
             WindowEvent::CloseRequested => self.studio.ask_to_quit(&mut self.text),
             WindowEvent::Resized(size) => {
                 gpu.resize(size.width, size.height);
-                window.request_redraw();
+                pane.window.request_redraw();
+                self.changed = true;
             }
             WindowEvent::Focused(active) => {
-                self.active = *active;
+                pane.focused = *active;
                 // Its rate may have been changed in another app.
-                self.screen_frame = None;
-                self.studio.set_window_active(*active);
+                pane.screen_frame = None;
                 if *active {
-                    // So may this setting.
-                    self.studio.set_motion(motion());
-                    if let Some(watch) = &self.watch {
-                        watch.look_again();
-                    }
-                }
-                window.request_redraw();
-                if !active {
-                    // The button may be released over another window.
+                    self.studio.set_front(place, &mut self.text);
+                    self.come_forward();
+                } else {
+                    // The button or the key may be released over another window.
+                    self.studio.release_keys();
                     self.send(&Event::PointerCancel);
                 }
+                self.show_change();
             }
             // It may be on another screen now.
-            WindowEvent::Moved(_) => self.screen_frame = None,
-            WindowEvent::Occluded(false) => window.request_redraw(),
-            WindowEvent::RedrawRequested => self.draw(event_loop),
+            WindowEvent::Moved(_) => pane.screen_frame = None,
+            WindowEvent::Occluded(false) => pane.window.request_redraw(),
+            WindowEvent::RedrawRequested => self.draw(event_loop, place),
             WindowEvent::HoveredFile(path) => {
+                self.files_in = place;
                 self.studio.hover_file(path.clone());
-                window.request_redraw();
+                self.show_change();
             }
             WindowEvent::HoveredFileCancelled => {
                 if self.studio.leave_files() {
-                    window.request_redraw();
+                    self.show_change();
                 }
             }
             WindowEvent::DroppedFile(path) => {
+                self.files_in = place;
                 if self.dropped.is_empty() {
                     self.dropped_at = self.files_at();
                 }
                 self.dropped.push(path.clone());
             }
             event => {
-                let scale = zoom::scale(window.scale_factor(), self.zoom);
-                for event in self.input.translate(event, scale, Instant::now()) {
-                    if !self.move_window(&event) {
-                        self.send(&event);
-                    }
+                let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
+                let events = pane.input.translate(event, scale, Instant::now());
+                let held = pane.input.held();
+                for event in events {
+                    self.take_input(place, event);
                 }
                 match event {
-                    WindowEvent::KeyboardInput { event, .. } => self.play_key(event),
+                    WindowEvent::KeyboardInput { event, .. } => self.play_key(event, held),
                     // macOS does not report keys that come up while Command is down.
                     WindowEvent::ModifiersChanged(held) if held.state().super_key() => {
                         if self.studio.release_keys() {
@@ -687,9 +907,16 @@ impl ApplicationHandler<Message> for App {
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
-        if self.next_draw.is_some_and(|next| next <= Instant::now()) {
-            self.next_draw = None;
-            self.show_change();
+        let now = Instant::now();
+        let mut due = false;
+        for pane in &mut self.panes {
+            if pane.next_draw.take_if(|next| *next <= now).is_some() {
+                pane.window.request_redraw();
+                due = true;
+            }
+        }
+        if due {
+            // That also follows the sound.
         } else if matches!(cause, StartCause::ResumeTimeReached { .. }) && self.studio.update() {
             self.show_change();
         }
@@ -697,14 +924,22 @@ impl ApplicationHandler<Message> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.drop_files();
+        self.follow_mixer_window(event_loop);
+        if let Some(place) = self.studio.take_to_front()
+            && let Some(pane) = self.pane(place)
+        {
+            pane.bring_forward();
+        }
         while let Some(request) = self.studio.next_request() {
             self.handle(request, event_loop);
         }
         self.show_title();
         #[cfg(target_os = "macos")]
         self.show_menus();
+        self.go_behind();
+        let next_draw = windows::soonest(self.panes.iter().map(|pane| pane.next_draw));
         event_loop.set_control_flow(match self.studio.wake() {
-            _ if let Some(next) = self.next_draw => ControlFlow::WaitUntil(next),
+            _ if let Some(next) = next_draw => ControlFlow::WaitUntil(next),
             Wake::Never => ControlFlow::Wait,
             Wake::After(time) => ControlFlow::wait_duration(time),
             // Each frame asks for the next, but covered windows draw no frames.
@@ -713,20 +948,22 @@ impl ApplicationHandler<Message> for App {
     }
 }
 
-/// Gives the pointer the shape of what is under it, if that has changed.
-fn show_pointer(studio: &mut Studio<OutputControl>, window: &Window) {
-    if let Some(shape) = studio.take_pointer_shape() {
-        window.set_cursor(match shape {
-            PointerShape::Usual => CursorIcon::Default,
-            PointerShape::Hand => CursorIcon::Pointer,
-            PointerShape::Grab => CursorIcon::Grab,
-            PointerShape::Grabbing => CursorIcon::Grabbing,
-            PointerShape::Sideways => CursorIcon::EwResize,
-            PointerShape::UpDown => CursorIcon::NsResize,
-            PointerShape::Text => CursorIcon::Text,
-            PointerShape::Cross => CursorIcon::Crosshair,
-        });
+fn cursor(shape: PointerShape) -> CursorIcon {
+    match shape {
+        PointerShape::Usual => CursorIcon::Default,
+        PointerShape::Hand => CursorIcon::Pointer,
+        PointerShape::Grab => CursorIcon::Grab,
+        PointerShape::Grabbing => CursorIcon::Grabbing,
+        PointerShape::Sideways => CursorIcon::EwResize,
+        PointerShape::UpDown => CursorIcon::NsResize,
+        PointerShape::Text => CursorIcon::Text,
+        PointerShape::Cross => CursorIcon::Crosshair,
     }
+}
+
+/// The title of the Mixer's own window, for a song of this name.
+fn mixer_title(song: &str) -> String {
+    format!("Mixer – {song}")
 }
 
 /// What may move, as chosen in the system's settings.
@@ -847,17 +1084,19 @@ fn run() -> Result<(), String> {
         smoke_test: options.smoke_test,
         sound_stats: options.sound_stats,
         theme: studio.theme(),
-        zoom: 1.0,
         studio,
         watch: None,
         watched: false,
-        input: Input::default(),
         typing: TextInput::default(),
         active: true,
         text: TextSystem::default(),
         scene: Scene::default(),
-        gpu: None,
-        window: None,
+        painted: None,
+        changed: true,
+        panes: Vec::new(),
+        pointer_in: Place::Main,
+        pointer: PointerShape::Usual,
+        files_in: Place::Main,
         dropped: Vec::new(),
         dropped_at: None,
         #[cfg(target_os = "macos")]
@@ -868,8 +1107,6 @@ fn run() -> Result<(), String> {
         error: None,
         #[cfg(debug_assertions)]
         lose_graphics: options.lose_graphics.then(|| started + LOSE_GRAPHICS_EVERY),
-        next_draw: None,
-        screen_frame: None,
     };
     // Sleep until something happens, rather than redrawing continuously.
     event_loop.set_control_flow(ControlFlow::Wait);

@@ -341,6 +341,10 @@ pub struct Tree {
     /// Receives pointer events until the button is released.
     captured: Option<WidgetId>,
     window_active: bool,
+    /// What a second window shows, if there is one. The first always shows the root's area.
+    second: Option<Rect>,
+    /// The second window has the keyboard, and not the first.
+    second_in_front: bool,
     /// Whether what has the keyboard shows a ring. It does once it is reached or used
     /// with a key, until the next press.
     ring: bool,
@@ -374,6 +378,8 @@ impl Tree {
             popup: None,
             captured: None,
             window_active: true,
+            second: None,
+            second_in_front: false,
             ring: true,
             asked: false,
             by_key: true,
@@ -585,6 +591,41 @@ impl Tree {
         self.window_active = active;
     }
 
+    /// Lets a second window show an area beside the root's. It must be far enough along that
+    /// nothing in either reaches the other. Lay out again afterwards.
+    pub fn set_second_area(&mut self, area: Option<Rect>) {
+        self.second = area;
+        self.second_in_front &= area.is_some();
+    }
+
+    /// Which window Tab moves around in.
+    pub fn set_second_in_front(&mut self, in_front: bool) {
+        self.second_in_front = in_front && self.second.is_some();
+    }
+
+    /// Whether the second window is where this area is, or would be after scrolling.
+    fn is_second(&self, area: Rect) -> bool {
+        // Nothing is further from its own window than from the other.
+        self.second.is_some_and(|second| area.x > second.x / 2.0)
+    }
+
+    /// Whether the second window shows this widget.
+    pub fn is_in_second(&self, id: WidgetId) -> bool {
+        self.is_second(self.rect(id))
+    }
+
+    /// Finds a place for a popup in the window that shows its owner. `first` is the size of
+    /// the first one.
+    fn place_beside(&self, owner: Rect, size: Size, first: Size) -> Rect {
+        let Some(second) = self.second.filter(|_| self.is_second(owner)) else {
+            return place_popup(owner, size, first);
+        };
+        let Rect { x, y, w, h } = second;
+        let owner = Rect::new(owner.x - x, owner.y - y, owner.w, owner.h);
+        let area = place_popup(owner, size, Size::new(w, h));
+        Rect::new(area.x + x, area.y + y, area.w, area.h)
+    }
+
     /// Changes every colour. Everything must be drawn again afterwards.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
@@ -619,7 +660,7 @@ impl Tree {
         self.node_mut(ROOT).rect = root.area();
         self.resolve(ROOT);
         if let Some((owner, Rect { w, h, .. })) = self.popup {
-            let area = place_popup(self.rect(owner), Size::new(w, h), size);
+            let area = self.place_beside(self.rect(owner), Size::new(w, h), size);
             self.popup = Some((owner, area));
         }
         // Whatever is under a still pointer may have changed.
@@ -818,10 +859,12 @@ impl Tree {
         // Read each time, because what a button does can change.
         let help = self.help.open_for().and_then(|_| self.help());
         let owner = about.map(|id| self.rect(id));
-        self.help.layout(help, text, |size| {
+        let mut box_of_help = std::mem::take(&mut self.help);
+        box_of_help.layout(help, text, |size| {
             let owner = owner.expect("there is only something to say about a widget");
-            place_popup(owner, size, window)
+            self.place_beside(owner, size, window)
         });
+        self.help = box_of_help;
     }
 
     fn paint_help(&self, scene: &mut Scene) {
@@ -854,6 +897,10 @@ impl Tree {
     pub fn hit_test(&self, point: [f32; 2]) -> Option<WidgetId> {
         match self.popup {
             Some((owner, _)) => Some(owner),
+            None if self.second.is_some_and(|area| area.contains(point)) => {
+                // The root's own area does not reach this far.
+                self.hit_test_children(ROOT, point)
+            }
             None => self.hit_test_within(ROOT, point),
         }
     }
@@ -862,6 +909,11 @@ impl Tree {
         if !self.rect(id).contains(point) {
             return None;
         }
+        self.hit_test_children(id, point)
+    }
+
+    /// The topmost of a widget's children at a point, or else the widget itself.
+    fn hit_test_children(&self, id: WidgetId, point: [f32; 2]) -> Option<WidgetId> {
         let mut children = self.shown_children(id).rev();
         children
             .find_map(|child| self.hit_test_within(child, point))
@@ -1006,6 +1058,14 @@ impl Tree {
         outcome
     }
 
+    /// The same, but nothing scrolls. For a window that comes to the front, where the click
+    /// that brought it there must still land on what was clicked.
+    pub fn focus_in_place(&mut self, id: WidgetId, services: &mut Services) -> Outcome {
+        let mut outcome = Outcome::default();
+        self.set_focus(id, services, &mut outcome);
+        outcome
+    }
+
     /// Takes the keyboard away from every widget. The next Tab starts again
     /// from the first one.
     pub fn clear_focus(&mut self, services: &mut Services) -> Outcome {
@@ -1049,7 +1109,9 @@ impl Tree {
             Some(Place::After(id)) => (index(id) + 1, index(id) + 1),
             None => (0, 0),
         };
-        let accepts = |id: &&WidgetId| self.node(**id).focusable;
+        let accepts = |id: &&WidgetId| {
+            self.node(**id).focusable && self.is_in_second(**id) == self.second_in_front
+        };
         let next = if back {
             let (earlier, later) = order.split_at(before);
             earlier.iter().rev().chain(later.iter().rev()).find(accepts)
@@ -2511,6 +2573,118 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Puts each of its children at a point of its own.
+    struct Apart(Vec<[f32; 2]>);
+
+    impl Widget for Apart {
+        fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+            for (child, at) in ctx.children().into_iter().zip(&self.0) {
+                ctx.layout_child(child, max);
+                ctx.place_child(child, at[0], at[1]);
+            }
+            max
+        }
+
+        fn access(&self, _: &mut accesskit::Node) {}
+    }
+
+    /// Where a second window's area starts in these tests.
+    const ALONG: f32 = 16_384.0;
+    const SECOND: Rect = Rect::new(ALONG, 0.0, 200.0, 100.0);
+
+    /// A window of 300 x 200 with a second one of 200 x 100, and a widget at each point.
+    fn two_windows<const N: usize>(
+        places: [[f32; 2]; N],
+        mut widget: impl FnMut() -> Opener,
+    ) -> (Fixture, [WidgetId; N]) {
+        let mut f = Fixture::new();
+        f.size = Size::new(300.0, 200.0);
+        f.tree = Tree::new(Apart(places.to_vec()));
+        f.tree.set_second_area(Some(SECOND));
+        let ids = places.map(|_| f.add(widget()));
+        (f, ids)
+    }
+
+    #[test]
+    fn a_press_in_a_second_window_reaches_what_is_there() {
+        let (mut f, [_, other]) =
+            two_windows([[10.0, 10.0], [ALONG + 20.0, 30.0]], Opener::default);
+        let point = [ALONG + 25.0, 35.0];
+        f.down(point, 1, NONE);
+        let opener = f.tree.get::<Opener>(other).unwrap();
+        let down = Event::PointerDown {
+            // From its own corner, as in the first window.
+            point: [5.0, 5.0],
+            clicks: 1,
+            modifiers: NONE,
+        };
+        assert_eq!(opener.events.last(), Some(&down));
+        // An empty part of it is the root's, and what is in neither window is nobody's.
+        let root = f.tree.root();
+        assert_eq!(f.tree.hit_test([ALONG + 1.0, 1.0]), Some(root));
+        for nowhere in [[400.0, 35.0], [ALONG - 1.0, 35.0], [ALONG + 201.0, 35.0]] {
+            assert_eq!(f.tree.hit_test(nowhere), None);
+        }
+        f.tree.set_second_area(None);
+        assert_eq!(f.tree.hit_test(point), None);
+    }
+
+    #[test]
+    fn a_menu_and_help_stay_inside_their_own_window() {
+        // Near the right edge and the bottom of the second window.
+        let at = [ALONG + 150.0, 70.0];
+        let (f, [_, _]) = {
+            let mut first = true;
+            two_windows([[10.0, 10.0], at], || {
+                if std::mem::take(&mut first) {
+                    Opener::default()
+                } else {
+                    Opener::open()
+                }
+            })
+        };
+        let (_, area) = f.tree.popup().expect("the popup is open");
+        // Moved left and above, by the edges of a window of 200 x 100.
+        assert_eq!(area, Rect::new(ALONG + 92.0, 16.0, 100.0, 50.0));
+
+        let (mut f, [first, other]) = two_windows([[250.0, 170.0], at], Opener::default);
+        for (id, window) in [(first, Rect::new(0.0, 0.0, 300.0, 200.0)), (other, SECOND)] {
+            f.tree.say(id, "Done.", Instant::now());
+            f.layout();
+            let area = f.tree.help_area().expect("it says something");
+            assert_eq!(area.intersect(window), area, "{area:?}");
+            assert!(area.intersect(f.tree.rect(id)).is_empty());
+        }
+    }
+
+    #[test]
+    fn tab_stays_in_the_window_in_front() {
+        let places = [
+            [10.0, 10.0],
+            [ALONG + 10.0, 10.0],
+            [60.0, 10.0],
+            [ALONG + 60.0, 10.0],
+        ];
+        let mut f = Fixture::new();
+        f.tree = Tree::new(Apart(places.to_vec()));
+        f.tree.set_second_area(Some(SECOND));
+        let [a, b, c, d] = places.map(|_| f.add(Button::new("A")));
+        let order = |f: &mut Fixture, modifiers| {
+            let mut next = || {
+                f.key(Key::Tab, modifiers);
+                f.tree.focused().unwrap()
+            };
+            [next(), next(), next()]
+        };
+        assert_eq!(order(&mut f, NONE), [a, c, a]);
+        f.tree.set_second_in_front(true);
+        assert_eq!(order(&mut f, NONE), [b, d, b]);
+        assert_eq!(order(&mut f, SHIFT), [d, b, d]);
+        // Once it has closed, everything is in the first window.
+        f.tree.set_second_area(None);
+        assert_eq!(order(&mut f, SHIFT), [c, b, a]);
     }
 
     #[test]
