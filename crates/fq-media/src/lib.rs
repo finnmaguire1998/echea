@@ -6,6 +6,7 @@
 mod aiff;
 mod compressed;
 mod parts;
+pub mod peaks;
 mod refused;
 mod samples;
 mod wav;
