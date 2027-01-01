@@ -342,11 +342,70 @@ for (const path of help.map((name) => `help/${name}`)) {
   });
 }
 
-test('the help page leads to all six guides', async ({ page }) => {
+const guides = help.slice(1);
+const order = ['install/', 'first-beat/', 'drum-parts/', 'write-notes/', 'save-and-export/', 'fix-a-problem/'];
+const wide = (page) => page.viewportSize().width > 860;
+
+test('the help page leads to all six guides and to every one of their sections', async ({ page }) => {
   await page.goto('./help/');
-  const links = await page.locator('main .index a').all();
-  expect(links.length).toBe(help.length - 1);
-  for (const [at, link] of links.entries()) await expect(link).toHaveAttribute('href', `/echea/help/${help[at + 1]}`);
+  const hrefs = await page.locator('main a').evaluateAll((all) => all.map((one) => one.getAttribute('href')));
+  for (const name of guides) expect(hrefs).toContain(`/echea/help/${name}`);
+  const sections = hrefs.filter((href) => href.includes('#'));
+  let headings = 0;
+  for (const name of guides) {
+    await page.goto(`./help/${name}`);
+    for (const heading of await page.locator('article > h2').all()) {
+      headings += 1;
+      expect(sections).toContain(`/echea/help/${name}#${await heading.getAttribute('id')}`);
+    }
+  }
+  expect(sections.length).toBe(headings);
+});
+
+test('each guide has the list of guides beside it, or behind a button on a narrow screen', async ({ page }) => {
+  for (const name of guides) {
+    await page.goto(`./help/${name}`);
+    const list = page.locator(wide(page) ? '.side' : '.topics nav');
+    if (!wide(page)) {
+      await expect(page.locator('.side')).toBeHidden();
+      await expect(list).toBeHidden();
+      await page.getByText('Help topics', { exact: true }).click();
+    }
+    await expect(list).toBeVisible();
+    await expect(list.locator('a[aria-current="page"]')).toHaveAttribute('href', `/echea/help/${name}`);
+    const inPage = await page.locator('article > h2').evaluateAll((all) => all.map((one) => `#${one.id}`));
+    const listed = await list.locator('.secs a').evaluateAll((all) => all.map((one) => one.getAttribute('href').replace(/^[^#]*/, '')));
+    expect(listed).toEqual(inPage);
+  }
+});
+
+test('each guide links to the one before it and the one after', async ({ page }) => {
+  for (const [at, name] of order.entries()) {
+    await page.goto(`./help/${name}`);
+    const links = page.getByRole('navigation', { name: 'Previous and next' }).getByRole('link');
+    const expected = [order[at - 1], order[at + 1]].filter(Boolean).map((one) => `/echea/help/${one}`);
+    expect(await links.evaluateAll((all) => all.map((one) => one.getAttribute('href')))).toEqual(expected);
+  }
+});
+
+test('no help page is wider than a small phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    const wider = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(wider, name).toBeLessThanOrEqual(0);
+  }
+});
+
+test.describe('help without scripts', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the list of guides still opens', async ({ page }) => {
+    test.skip(wide(page), 'the list is always shown on a wide screen');
+    await page.goto('./help/write-notes/');
+    await page.getByText('Help topics', { exact: true }).click();
+    await expect(page.locator('.topics nav')).toBeVisible();
+  });
 });
 
 test('the header links to Help, and marks it on every help page', async ({ page }) => {

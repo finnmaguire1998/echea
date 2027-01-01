@@ -17,5 +17,6 @@ npm test         # after a build
 `npm test` checks that the HTML is valid, that the built site is no larger than 3.5 MB, and then opens it in two browser engines, at phone and desktop sizes, in light and dark. The browser tests are in `tests/`.
 
 - `src/pages/` holds one file for each page.
-- `src/layouts/Base.astro` holds what every page shares.
+- `src/layouts/Base.astro` holds what every page shares, and `src/layouts/Help.astro` what the help guides share.
+- `src/components/help.js` lists the help guides and their sections, in reading order.
 - `public/` holds pictures and sounds, which are copied as they are. [CREDITS.md](CREDITS.md) says where they came from.
