@@ -52,6 +52,12 @@ pub fn folders(root: &Path, library: Option<&Path>) -> Folders {
 
 /// Where the packs are, after moving them into the library if they can be.
 fn carry_packs(old: &[PathBuf], new: &Path, open: bool) -> PathBuf {
+    // A folder with no whole pack in it is left behind, so what a crash left there is
+    // cleared now.
+    if !open {
+        let without = old.iter().filter(|old| !pack::holds_packs(old));
+        without.for_each(|old| pack::clear_leftovers(old));
+    }
     let Some(old) = old.iter().find(|old| pack::holds_packs(old)) else {
         return new.to_owned();
     };
@@ -223,6 +229,21 @@ mod tests {
         fs::create_dir_all(root.0.join("Echea Sounds/.adding-half")).unwrap();
         assert_eq!(carried(&root), root.named("Echea", PACKS));
         assert!(!root.0.join("Music").exists());
+        // What was half added is cleared, as at any start.
+        assert!(!root.0.join("Echea Sounds/.adding-half").exists());
+    }
+
+    #[test]
+    fn a_half_added_first_pack_under_the_old_name_is_cleared_when_nothing_is_open() {
+        let root = Root::new("first");
+        let half = "Freequency Sounds/.download-orchestra.zip";
+        root.write(half, "half");
+        let lock = locked(&root, "Echea/Unsaved/1/lock");
+        carried(&root);
+        assert!(root.0.join(half).exists());
+        drop(lock);
+        carried(&root);
+        assert!(!root.0.join(half).exists() && !root.0.join("Music").exists());
     }
 
     #[test]
