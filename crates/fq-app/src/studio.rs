@@ -60,6 +60,7 @@ use crate::{
     sound::{Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
+    touch::Touch,
     track_list::{self, TrackList},
     usual_names,
     windows::{self, Place, Windows},
@@ -78,6 +79,7 @@ mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
+mod knobs;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
@@ -95,7 +97,7 @@ mod tracks;
 mod try_tests;
 mod typed_length;
 
-use actions::{Finding, key_items, note_items, song_items, timing_items};
+use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
 use reshaping::Reshaping;
@@ -321,6 +323,8 @@ pub struct Studio<O> {
     files: Files,
     /// The MIDI keyboards. This is dropped before the sound that they play.
     keyboards: Keyboards,
+    /// The touch of MIDI keyboards, and the knobs on them.
+    from_keyboard: knobs::FromKeyboard,
     sound: Sound<O>,
     /// The speakers and headphones, and which of them was chosen.
     outputs: Outputs,
@@ -490,6 +494,7 @@ impl<O: Output> Studio<O> {
             note_menu: {
                 let mut items = note_items([false; 2], true, |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
+                items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
@@ -554,6 +559,7 @@ impl<O: Output> Studio<O> {
             pressed: false,
             files,
             keyboards: Keyboards::default(),
+            from_keyboard: knobs::FromKeyboard::load(folder),
             sound: Sound::new(output),
             outputs: Outputs::new(folder),
             quiet: true,
@@ -785,6 +791,12 @@ impl<O: Output> Studio<O> {
                 ..
             }
         );
+        if escaped && self.from_keyboard.is_waiting() {
+            // Only the wait for a knob ends.
+            self.from_keyboard.stop_waiting();
+            self.refresh();
+            return true;
+        }
         // Whatever else Escape does, except closing the menu of a sound.
         self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
         if self.follow_try(event) {
@@ -833,6 +845,7 @@ impl<O: Output> Studio<O> {
             self.tracks.end_volume();
         }
         self.pressed |= down;
+        self.follow_knob_wait(event);
         if matches!(event, Event::PointerCancel) && self.roll().is_dragging() {
             // It is about the drag that this ends.
             self.note_message = None;
@@ -1258,6 +1271,7 @@ impl<O: Output> Studio<O> {
     /// for when to call it.
     pub fn update(&mut self) -> bool {
         self.follow_keyboards();
+        let turned = self.follow_knobs();
         let helped = self.tree.update_help(Instant::now());
         let drifted = self.sound_panel.drift(&mut self.tree, Instant::now());
         // First, because a MIDI note that was just played keeps the sound device open.
@@ -1288,7 +1302,7 @@ impl<O: Output> Studio<O> {
         let size = self.tree.rect(self.ids.roll);
         let size = Size::new(size.w, size.h);
         scrolled |= self.roll().auto_scroll(size, Instant::now());
-        self.refresh() || changed || helped || drifted || heard || scrolled || listed
+        self.refresh() || turned || changed || helped || drifted || heard || scrolled || listed
     }
 
     pub fn wake(&self) -> Wake {
@@ -1330,7 +1344,9 @@ impl<O: Output> Studio<O> {
         let help = self.tree.help_due(now);
         let live = self.live.is_busy() || self.sound.owes_an_end();
         let live = live.then_some(FOLLOW_PLAYING);
-        let midi = self.keyboards.wake(self.live.shows_keys());
+        // Knobs move dials, which should keep up with the hand.
+        let follows_closely = self.live.shows_keys() || self.from_keyboard.wants_turns();
+        let midi = self.keyboards.wake(follows_closely);
         let loading = self.loader.is_busy() || self.export_wait.is_some() || self.packs.is_busy();
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
@@ -2056,6 +2072,7 @@ impl<O: Output> Studio<O> {
         let marks = roll.marks_crowded();
         let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
+        items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
 
@@ -2134,6 +2151,7 @@ impl<O: Output> Studio<O> {
             let button = self.tree.get_mut(self.ids.export);
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
+        changed |= self.show_knob_marks();
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
@@ -2182,6 +2200,7 @@ impl<O: Output> Studio<O> {
             .or(self.files.message())
             // A song that is not safe matters more than a shortcut.
             .or(self.settings_message)
+            .or(self.from_keyboard.prompt())
             .or(self.keyboards.message());
         let hidden = hidden_text(hidden);
         // The hints show for as long as the keys do, so these must come first. What to know
@@ -2702,6 +2721,8 @@ mod instrument_tests;
 mod keep_tests;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod knob_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]

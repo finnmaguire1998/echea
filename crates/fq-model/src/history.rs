@@ -165,6 +165,15 @@ impl History {
         !self.open && self.joinable == Some((step, self.undo.len()))
     }
 
+    /// Lets the next changes join `step` again, if it is still the latest one. This is for
+    /// changes that belong together but arrive apart, with others in between, such as the
+    /// turning of a knob.
+    pub fn reopen(&mut self, step: StepId) {
+        if self.is_latest(step) {
+            self.open = true;
+        }
+    }
+
     /// Makes the next change start a new step.
     pub fn end_step(&mut self) {
         if self.ends_in_nothing() {
@@ -456,6 +465,38 @@ mod tests {
         assert!(history.apply(Command::RemoveNote(id)).is_err());
         assert!(history.redo());
         assert_eq!(history.song().note(id), Some(note(62, 0, 1)));
+    }
+
+    #[test]
+    fn a_step_can_be_reopened_while_it_is_the_latest() {
+        let mut history = History::default();
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.reopen(step);
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        assert!(history.is_latest(step), "it is still the same one");
+        assert!(history.undo());
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.undo());
+        // Once another step follows it, it stays shut.
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        history.reopen(step);
+        history.apply(tempo(80.0)).unwrap();
+        assert!(history.undo());
+        assert_eq!(history.song().tempo(), Tempo::new(90.0).unwrap());
+        // One that comes back to where it began is not kept.
+        let mut history = History::default();
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.reopen(step);
+        history.apply(tempo(120.0)).unwrap();
+        history.end_step();
+        assert!(!history.is_latest(step));
+        assert!(!history.can_undo());
     }
 
     #[test]

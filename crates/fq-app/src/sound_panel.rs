@@ -39,6 +39,7 @@ use crate::{
     chain::Chain,
     control::{Block, Cell, Control, dial_range},
     effect_row::{self, EFFECTS, EffectCard, Request},
+    knobs::Target,
     label::Label,
     level::Level,
     loader::{Trouble, recordings},
@@ -1194,6 +1195,42 @@ impl SoundPanel {
         let mut places = self.now().order.iter();
         let place = places.find(|place| self.now().presets[**place].id == id);
         place.map_or(Vec::new(), |place| self.now().choose_preset(device, *place))
+    }
+
+    /// The dials that a knob can be linked to, and what each means. Those of the chosen
+    /// effect come before those of others.
+    pub fn knob_targets(&self, song: &Song) -> Vec<(WidgetId, Target)> {
+        let mut targets = Vec::new();
+        if self.pad.is_some() {
+            targets.push((self.pad_card.volume, Target::PadVolume));
+            targets.push((self.pad_card.pan, Target::PadPan));
+        }
+        let mut add = |controls: &[Control], device: &dyn Fn(u32) -> Target| {
+            let found = controls
+                .iter()
+                .map(|control| (control.id, device(control.parameter.id.0)));
+            targets.extend(found);
+        };
+        let instrument = self.now();
+        if let Some(kind) = instrument.kind.as_ref().filter(|_| self.has_instrument()) {
+            add(&instrument.shown.controls, &|control| Target::Instrument {
+                kind: kind.clone(),
+                control,
+            });
+        }
+        let cards = self.row.iter().map(|place| &self.effects[*place]);
+        let chosen = |card: &&EffectCard| card.effect == self.chosen;
+        let (first, others): (Vec<_>, Vec<_>) = cards.partition(chosen);
+        for card in first.into_iter().chain(others) {
+            let effect = card.effect.and_then(|id| song.effect(id));
+            if let Some(effect) = effect {
+                add(card.controls(), &|control| Target::Effect {
+                    kind: effect.kind().to_owned(),
+                    control,
+                });
+            }
+        }
+        targets
     }
 
     /// The edits that an action asks for, in the order to make them. Empty if

@@ -12,6 +12,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
+    turn::{self, Turn},
 };
 
 const TEXT_HEIGHT: f32 = 22.0;
@@ -38,6 +39,8 @@ pub struct Slider {
     /// Only the track shows.
     bare: bool,
     disabled: bool,
+    /// A knob is linked to it.
+    linked: bool,
     /// Its name and value show while the pointer rests on it.
     tells: bool,
     /// Filled from the middle instead of from the left.
@@ -84,6 +87,7 @@ impl Slider {
             one_line: false,
             bare: false,
             disabled: false,
+            linked: false,
             tells: false,
             centered: false,
             value_width: None,
@@ -121,6 +125,11 @@ impl Slider {
     pub fn shown_as(mut self, write: fn(f64) -> String) -> Self {
         self.shown_as = Some(write);
         self
+    }
+
+    /// Its name.
+    pub fn label(&self) -> &str {
+        &self.label
     }
 
     pub fn value(&self) -> f64 {
@@ -259,7 +268,35 @@ impl Slider {
     }
 }
 
+impl Turn for Slider {
+    fn place(&self) -> f64 {
+        let (min, max) = (*self.range.start(), *self.range.end());
+        // A range of a single value has no length to divide by.
+        if max <= min {
+            return 0.0;
+        }
+        (self.value - min) / (max - min)
+    }
+
+    fn turn_to(&mut self, place: f64) -> Option<Action> {
+        if self.disabled {
+            return None;
+        }
+        let (min, max) = (*self.range.start(), *self.range.end());
+        self.set_value(min + place * (max - min))
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn set_linked(&mut self, linked: bool) -> bool {
+        std::mem::replace(&mut self.linked, linked) != linked
+    }
+}
+
 impl Widget for Slider {
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        Some(self)
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         if !self.disabled {
             ctx.accept_focus();
@@ -364,6 +401,9 @@ impl Widget for Slider {
         } else {
             0.0
         };
+        if self.linked {
+            turn::mark(scene, theme, rect);
+        }
         let track = self.track(rect);
         let x = track.x + along * (track.w - KNOB).max(0.0);
         scene.fill(track, TRACK / 2.0, theme.slider_track());

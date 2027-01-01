@@ -2,18 +2,28 @@
 
 use std::{
     ops::RangeInclusive,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use fq_engine::{
     live::LiveSender,
     player::{LiveAction, LiveKey, LiveNote, Movement},
+    spsc::Producer,
 };
 use fq_platform::{
     clock,
     midi::{
         MidiError, MidiEvent, MidiFn, MidiInput, MidiMessage, MidiNews, MidiSource, MidiSourceId,
     },
+};
+
+use crate::{
+    knobs::{self, Turned},
+    touch::Touch,
 };
 
 /// Every key that a MIDI note can have. Letters and the pointer count up from 0.
@@ -85,10 +95,23 @@ pub fn live_note(event: MidiEvent) -> Option<LiveNote> {
     })
 }
 
-/// What to give to `MidiInput::start`. It is real-time safe.
-pub fn receiver(mut sender: LiveSender) -> MidiFn {
+/// What to give to `MidiInput::start`. It is real-time safe. Notes go to the engine with the
+/// loudness that `touch` gives them, which is a place in [`Touch::ALL`]. Knobs go to `turns`.
+pub fn receiver(
+    mut sender: LiveSender,
+    touch: Arc<AtomicU8>,
+    mut turns: Producer<Turned>,
+) -> MidiFn {
     Box::new(move |event| {
-        if let Some(note) = live_note(event) {
+        if let Some(turned) = knobs::turned(event) {
+            // If there is no room, the window is far behind, and a later turn will tell it.
+            let _ = turns.push(turned);
+        }
+        if let Some(mut note) = live_note(event) {
+            if let LiveAction::Start { velocity, .. } = &mut note.action {
+                let touch = Touch::ALL.get(usize::from(touch.load(Ordering::Relaxed)));
+                *velocity = touch.copied().unwrap_or_default().velocity(*velocity);
+            }
             sender.send(LiveNote {
                 // Another program can send any time it likes.
                 time_nanos: clock::recent(note.time_nanos),
@@ -203,7 +226,7 @@ fn shortened(name: &str) -> String {
 mod tests {
     use std::collections::HashSet;
 
-    use fq_engine::live::live_queue;
+    use fq_engine::{live::live_queue, spsc};
 
     use super::*;
 
@@ -349,11 +372,15 @@ mod tests {
         let counted = heap_calls(|| drop(std::hint::black_box(Box::new([1_u8; 100]))));
         assert_eq!(counted, 2, "the counter works");
         let (sender, mut keeper) = live_queue();
-        let mut receive = receiver(sender);
+        // Every curve, and knobs that fill their queue.
+        let touch = Arc::new(AtomicU8::new(0));
+        let (turns, mut turned) = spsc::channel(8);
+        let mut receive = receiver(sender, Arc::clone(&touch), turns);
         let now = clock::now_nanos();
         let calls = heap_calls(|| {
             // More than fit, with every kind of message and time.
             for i in 0..1_000 {
+                touch.store((i % 4) as u8, Ordering::Relaxed);
                 receive(on(i, [now, 0, u64::MAX][i as usize % 3], 100));
                 let channel = 0;
                 for message in [
@@ -369,6 +396,11 @@ mod tests {
                         controller: 64,
                         value: 0,
                     },
+                    MidiMessage::ControlChange {
+                        channel,
+                        controller: 74,
+                        value: 1,
+                    },
                 ] {
                     receive(MidiEvent {
                         message,
@@ -378,6 +410,7 @@ mod tests {
             }
         });
         assert_eq!(calls, 0);
+        assert_eq!(std::iter::from_fn(|| turned.pop()).count(), 8);
         assert!(keeper.lost_an_end() && keeper.discard());
     }
 
@@ -395,7 +428,8 @@ mod tests {
         use fq_platform::midi::SystemMidi;
 
         let (sender, _keeper) = live_queue();
-        let mut receive = receiver(sender);
+        let (turns, _turned) = spsc::channel(8);
+        let mut receive = receiver(sender, Arc::default(), turns);
         let (tell, times) = channel();
         let mut input = SystemMidi::new();
         let started = input.start(Box::new(move |event| {

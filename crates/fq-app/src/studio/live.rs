@@ -273,7 +273,8 @@ impl<O: Output> Studio<O> {
 
     /// What the MIDI thread should call. `None` after the first time.
     pub fn take_midi_receiver(&mut self) -> Option<MidiFn> {
-        self.sound.take_midi_sender().map(midi::receiver)
+        let sender = self.sound.take_midi_sender()?;
+        Some(self.from_keyboard.receiver(sender))
     }
 
     /// MIDI input has started, or could not. Returns whether to draw again.

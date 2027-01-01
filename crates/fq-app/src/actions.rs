@@ -21,7 +21,7 @@ use fq_ui::{
 
 use crate::{
     effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, row_height::Height, synth_panels::Panel, track_list::Choice,
+    reshape::ToolKind, row_height::Height, synth_panels::Panel, touch::Touch, track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -192,6 +192,11 @@ pub enum ActionId {
     /// Plays the chosen clip this much closer to the grid than it was played, in percent of
     /// the way. `None` is as played.
     Timing(Option<u8>),
+    /// How hard a MIDI keyboard's keys have to be hit.
+    Touch(Touch),
+    /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
+    ConnectKnob,
+    DisconnectKnob,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -341,6 +346,8 @@ pub fn all() -> Vec<ActionId> {
         ShowInstrument,
         MoreInstruments,
     ]);
+    all.extend(crate::touch::Touch::ALL.map(Touch));
+    all.extend([ConnectKnob, DisconnectKnob]);
     all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
@@ -444,6 +451,9 @@ impl ActionId {
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
             Self::Reshape(kind) => kind.id(),
+            Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
+            Self::ConnectKnob => "keyboard.connect_knob",
+            Self::DisconnectKnob => "keyboard.disconnect_knob",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -593,6 +603,7 @@ impl ActionId {
                 "Effects"
             }
             Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
+            Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
         }
     }
 
@@ -687,6 +698,9 @@ impl ActionId {
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
+            Self::Touch(_) => "velocity sensitivity curve loudness",
+            Self::ConnectKnob => "midi learn map controller link",
+            Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
@@ -1413,6 +1427,12 @@ mod tests {
             "effects.add_drive",
             "effects.show_instrument",
             "sound.more_instruments",
+            "keyboard.as_played",
+            "keyboard.light",
+            "keyboard.heavy",
+            "keyboard.same",
+            "keyboard.connect_knob",
+            "keyboard.disconnect_knob",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",
