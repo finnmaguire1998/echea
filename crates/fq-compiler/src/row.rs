@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use fq_engine::device::{Device, ParameterDescriptor, ParameterId};
 use fq_engine::effect::{EffectControls, EffectNode, EffectState};
-use fq_engine::meter::Peak;
+use fq_engine::meter::{Peak, Reading};
 use fq_engine::plan::{Node, NodeId};
 use fq_engine::song_time::SongTime;
 use fq_model::{ControlId, DeviceId, Effect, Sound, Track};
@@ -158,7 +158,7 @@ impl Row {
         Arc::clone(&self.time)
     }
 
-    /// Whether to measure the sound after each effect.
+    /// Whether to measure the sound after each effect, and what each does to it.
     pub fn watch(&self, on: bool) {
         let places = self.places.iter().chain(&self.arriving);
         places.for_each(|place| place.effect.watch(on));
@@ -170,6 +170,14 @@ impl Row {
         places.fold(Peak::default(), |highest, place| {
             highest.max(place.effect.take_peak())
         })
+    }
+
+    /// What this effect heard and did since the last call, while watched. `None` if it never
+    /// says, or is not here.
+    pub fn take_reading(&self, id: DeviceId) -> Option<Reading> {
+        let places = self.places.iter().filter(|place| place.id == id);
+        let readings = places.filter_map(|place| place.effect.take_reading());
+        readings.reduce(Reading::and)
     }
 
     /// Effects that this version cannot play, so the sound goes past them.
