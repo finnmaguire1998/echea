@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
@@ -53,6 +54,8 @@ const pages = [
   ['features/', 'Make a whole song.'],
   ['performance/', 'Incredibly fast. Written in Rust.'],
   ['technical/', 'Under the bonnet'],
+  ['roadmap/', 'Where Echea is going.'],
+  ['changelog/', 'What changed.'],
 ];
 
 for (const [path] of pages) {
@@ -241,7 +244,7 @@ test('turning a track off dims it in the picture', async ({ page }) => {
 });
 
 test('each inner page leads on to another', async ({ page }) => {
-  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/']]) {
+  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/'], ['roadmap/', 'changelog/'], ['changelog/', 'roadmap/']]) {
     await page.goto(`./${path}`);
     await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
   }
@@ -310,7 +313,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
   expect(before[0]).toBe('0');
 });
 
-for (const path of ['', 'features/', 'performance/', 'technical/', '404.html']) {
+for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
@@ -534,3 +537,35 @@ for (const path of ['', 'features/', 'help/drum-parts/']) {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 }
+
+for (const path of ['features/', 'performance/', 'technical/', 'roadmap/', 'changelog/']) {
+  test(`the subject of /${path} sits beside the title, or under it on a narrow screen`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const words = await page.locator('.banner .say').boundingBox();
+    const subject = await page.locator('.banner .show').boundingBox();
+    if (page.viewportSize().width > 860) expect(subject.x).toBeGreaterThan(words.x + words.width);
+    else expect(subject.y).toBeGreaterThanOrEqual(words.y + words.height);
+  });
+}
+
+test('what moved to the top of a page is not on it a second time', async ({ page }) => {
+  await page.goto('./performance/');
+  await expect(page.locator('.budget')).toHaveCount(1);
+  await page.goto('./technical/');
+  await expect(page.getByText('pub trait Device')).toHaveCount(1);
+  await page.goto('./roadmap/');
+  await expect(page.getByRole('heading', { name: 'Coming next' })).toHaveCount(1);
+});
+
+test('the header links to the roadmap and the changelog', async ({ page }) => {
+  for (const path of ['roadmap/', 'changelog/']) {
+    await expect(page.locator(`header a[data-page="${path}"]`)).toHaveAttribute('href', `/echea/${path}`);
+  }
+});
+
+test('the changelog page shows every line of CHANGELOG.md, in its order', async ({ page }) => {
+  const written = readFileSync('../CHANGELOG.md', 'utf8').split('\n').filter((line) => line.startsWith('- '));
+  expect(written.length).toBeGreaterThan(0);
+  await page.goto('./changelog/');
+  await expect(page.locator('.log li')).toHaveText(written.map((line) => line.slice(2)));
+});
