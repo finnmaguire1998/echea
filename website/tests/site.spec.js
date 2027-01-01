@@ -378,3 +378,14 @@ test('on a phone the open menu shows a cross whose lines share a centre', async 
   expect(one.x + one.width / 2).toBeCloseTo(two.x + two.width / 2, 0);
   expect(one.y + one.height / 2).toBeCloseTo(two.y + two.height / 2, 0);
 });
+
+test.describe('without scripts', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the page links are still in the header', async ({ page }) => {
+    await page.goto('./');
+    for (const name of ['Features', 'Performance', 'Technical']) {
+      await expect(page.locator('header').getByRole('link', { name })).toBeVisible();
+    }
+  });
+});
