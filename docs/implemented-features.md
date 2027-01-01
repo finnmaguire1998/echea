@@ -57,7 +57,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Fold the groups of sounds you don't need. While you scroll, the name of the group you are in stays at the top.
 - When a search finds something only in the other tab, a button takes you there.
 - Hear what any sound in the panel can do with its play button (▸), without putting it on a track. It plays two bars at the song's tempo: a beat for drums, a riff for a bass, two slow chords for pads, strings, brass and effects, and an arpeggio and a chord for the rest. Click ‖ to pause, and ▸ to carry on from the next note. Escape stops it.
-- Right-click a sound to hear it, use it on the chosen track or add it as a new track.
+- Right-click a sound, or press Shift and Return, to hear it, use it on the chosen track or add it as a new track.
+- Choose the sound that new synth tracks start with, from a sound's menu. A tick marks it, and "Use the usual sound again" goes back. If the sound has gone, such as with a removed pack, a new track has the usual one and a message says why.
+- Keep a search you use often. It becomes a row above the list, which you can rename, move and remove. Kept searches are remembered on this Mac.
 - Choose instruments or your files on the rail at the left edge. Click the lit button, or the arrow in the panel, to put the panel away, and drag the panel's edge to make it wider or thinner, or right out of the way.
 - Give a track another instrument, and keep its notes, effects and volume. An empty track can also change to drums, or back. One with notes stays a drum track, or stays another instrument.
 - Add the folders where you keep sounds to the panel's Files section, and find a file by typing a few letters (⌘F). Use it with Return, ＋ or by dragging it onto the song.
@@ -113,6 +115,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
 - Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.
 - Write a new melody in the part's key, on an empty part or over the chosen notes. Set how high and low, how short and long, how loud and how full it is, and press Dice for another.
+- On a drum track, Spread writes one drum's hits as evenly as the grid allows (1 to 32 hits over 2 to 32 steps, which you can turn), even on an empty clip.
+- Vary makes another version of a beat. Hits on the main beats stay where they are, How much goes from a little to a lot, and Dice gives another.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
 - Hear a note as you add or move it.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
@@ -139,6 +143,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Two waves (sine, triangle, saw or square) and how each note starts and ends. Turn the second wave off for a single one.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
+- Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from the two waves alone.
