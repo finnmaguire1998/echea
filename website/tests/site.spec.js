@@ -444,27 +444,16 @@ test('on a phone a help page shows each picture large enough to read', async ({ 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
 
-// Temporary: repeats the failing step to find its cause.
-for (let run = 0; run < 25; run++) {
-  test(`fold probe ${run}`, async ({ page }) => {
-    test.skip(!phone(page), 'phone only');
-    await page.goto('./features/');
-    await page.evaluate(() => {
-      window.log = [];
-      for (const type of ['pointerdown', 'click', 'toggle', 'resize'])
-        addEventListener(type, (e) => {
-          const t = e.target;
-          log.push(`${type} ${t.tagName ?? 'window'} ${(t.textContent ?? '').slice(0, 24)} y=${Math.round(scrollY)}`);
-        }, true);
-    });
-    await page.getByText('Keep your work safe').click();
-    await page.waitForTimeout(600);
-    const state = await page.evaluate(() => ({
-      log: window.log,
-      open: [...document.querySelectorAll('.list details')].map((d) => +d.open).join(''),
-      top: Math.round([...document.querySelectorAll('.list h3')][6].getBoundingClientRect().top),
-      scrollY: Math.round(scrollY),
-    }));
-    expect(state.open, JSON.stringify(state)).toBe('00000010');
+for (const path of ['', 'features/', 'help/drum-parts/']) {
+  test(`/${path} keeps room for each picture before it has loaded`, async ({ page }) => {
+    // A picture that takes its room only once it arrives moves what is below it from under a tap.
+    await page.route('**/*.webp', () => {});
+    await page.goto(`./${path}`, { waitUntil: 'domcontentloaded' });
+    const heights = await page.locator('main img:visible, .pair img').evaluateAll((all) =>
+      all.filter((i) => getComputedStyle(i).display !== 'none').map((i) => i.getBoundingClientRect().height),
+    );
+    expect(heights.length).toBeGreaterThan(0);
+    for (const height of heights) expect(height).toBeGreaterThan(50);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 }
