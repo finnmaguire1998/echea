@@ -72,8 +72,11 @@ pub(super) fn spread(chosen: &Chosen, spread: Spread) -> Change {
     let Some(row) = spread.row else {
         return change;
     };
+    // Hits past the end of the part are hidden, and stay.
     let old = chosen.notes.iter().chain(chosen.others);
-    let old: Vec<_> = old.filter(|(_, note)| note.pitch == row).collect();
+    let old: Vec<_> = old
+        .filter(|(_, note)| note.pitch == row && note.start < chosen.end)
+        .collect();
     change.removed = old.iter().map(|(id, _)| *id).collect();
     let velocity = mean_loudness(old.iter().map(|(_, note)| note), NEW_LOUDNESS);
     let places = places(spread);

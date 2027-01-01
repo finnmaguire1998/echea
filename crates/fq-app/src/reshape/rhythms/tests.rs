@@ -97,6 +97,22 @@ fn spread_works_on_a_drum_that_has_no_hits_and_on_an_empty_part() {
 }
 
 #[test]
+fn spread_leaves_the_hits_past_the_end_of_the_part() {
+    let mut hidden = note(HAT, END + S, END + 2 * S);
+    hidden.velocity = 7;
+    let given = Given::new(&[hidden]).drums().none_picked().only(&[]);
+    let after = given.notes(spread_of(HAT, 4, 16, 0));
+    assert!(after.contains(&hidden));
+    // Nor does its loudness count.
+    assert!(
+        after
+            .iter()
+            .filter(|n| n.start < END)
+            .all(|n| n.velocity == 100)
+    );
+}
+
+#[test]
 fn spread_without_a_drum_makes_nothing() {
     let given = Given::new(&[hit(KICK, 0)]).drums();
     let outcome = given.outcome(Tool::Spread(Spread::default()));

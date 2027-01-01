@@ -167,7 +167,13 @@ impl<O: Output> Studio<O> {
         let (ids, drums, end) = (roll.chosen_ids().clone(), roll.is_drums(), roll.part_end());
         let (all, moves) = (roll.notes().to_vec(), roll.moving().clone());
         let reachable = roll.reachable_ids();
+        // A drum that was kept in the tool may be of another track.
+        let listed = roll.drums();
         let drum = roll.meant_drum();
+        if let Some(Tool::Spread(spread)) = &mut self.reshaping.tool {
+            let has = |row| listed.iter().any(|(pitch, _)| *pitch == row);
+            spread.row = spread.row.filter(|row| has(*row));
+        }
         if all.is_empty() && !writes {
             return;
         }
@@ -303,7 +309,15 @@ impl<O: Output> Studio<O> {
     /// Keeps the result, if there is one, as one step to undo.
     pub(super) fn keep_reshape(&mut self) {
         self.apply_reshape();
+        // The next turn of a control must not move Spread to another drum.
+        let drum = match self.reshaping.pending {
+            Some(_) => self.spread_drum(),
+            None => None,
+        };
         self.forget_result();
+        if let Some(Tool::Spread(spread)) = &mut self.reshaping.tool {
+            spread.row = drum;
+        }
     }
 
     /// The tool has not been used on the notes as they are now.

@@ -1332,12 +1332,35 @@ fn spread_writes_five_hats_on_an_empty_part_as_one_undo_step() {
 #[test]
 fn spread_starts_on_the_drum_of_the_chosen_hits() {
     let mut t = drummed();
-    t.tool(ToolKind::Spread);
+    // The keyboard is then on the snare, while a kick is what is chosen.
+    t.click(38, 2);
+    let (kick, _) = t
+        .studio
+        .song()
+        .notes()
+        .find(|(_, n)| n.pitch == 36)
+        .unwrap();
+    t.studio.roll().set_chosen(&[kick].into());
+    t.studio.choose_tool(ToolKind::Spread);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.drum_menu().1, Some(36));
     assert_eq!(t.drum_steps(36), [0, 4, 8, 12]);
     t.choose_drum("Closed hat");
     t.set_hits(2);
     assert_eq!(t.drum_steps(HAT), [0, 8]);
+    assert_eq!(t.drum_steps(36), [0, 4, 8, 12]);
+}
+
+#[test]
+fn the_drum_stays_after_keep() {
+    let mut t = drummed();
+    t.tool(ToolKind::Spread);
+    t.choose_drum("Closed hat");
+    t.set_hits(2);
+    t.click_on(t.studio.reshape.keep);
+    t.set_hits(4);
+    assert_eq!(t.drum_steps(HAT), [0, 4, 8, 12]);
     assert_eq!(t.drum_steps(36), [0, 4, 8, 12]);
 }
 
@@ -1399,7 +1422,14 @@ fn the_controls_of_both_fit_in_the_smallest_window_and_work_by_keyboard() {
                 "{kind:?} {rect:?}"
             );
         }
-        t.focus(t.studio.ids.roll);
+        let rhythms = &t.studio.reshape.rhythms;
+        let turned = match kind {
+            ToolKind::Spread => rhythms.hits,
+            _ => rhythms.amount,
+        };
+        let before = t.studio.reshaping.tool;
+        t.turn_dial(turned, Key::Right);
+        assert!(t.studio.reshaping.tool != before, "{kind:?}");
         t.key(Key::Enter);
         assert!(!t.studio.is_reshaping(), "{kind:?}");
     }
