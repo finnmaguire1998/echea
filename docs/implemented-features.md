@@ -137,6 +137,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Two waves (sine, triangle, saw or square) and how each note starts and ends. Turn the second wave off for a single one.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
+- Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from the two waves alone.
