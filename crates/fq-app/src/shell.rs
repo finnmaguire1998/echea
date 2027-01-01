@@ -115,6 +115,8 @@ pub struct Parts {
     pub output: WidgetId,
     /// Covers the whole window, while it is open.
     pub finder: WidgetId,
+    /// The box of Send feedback, which covers everything too.
+    pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
 }
@@ -140,6 +142,7 @@ pub struct Shell {
     folded: Vec<WidgetId>,
     finder_open: bool,
     packs_open: bool,
+    feedback_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The width the user chose for it. What is shown can be less.
@@ -148,6 +151,8 @@ pub struct Shell {
     edge: [f32; 2],
     /// The last layout was wide enough for the panel and its rail.
     wide: bool,
+    /// The panel that has a window of its own, and the area of the tree that shows there.
+    elsewhere: Option<(usize, Rect)>,
     /// The top of each line across the window, apart from the divider's, and where it
     /// starts.
     lines: Vec<(f32, f32)>,
@@ -168,10 +173,12 @@ impl Shell {
             folded: Vec::new(),
             finder_open: false,
             packs_open: false,
+            feedback_open: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
             wide: false,
+            elsewhere: None,
             lines: Vec::new(),
         }
     }
@@ -209,6 +216,15 @@ impl Shell {
         self.finder_open = open;
     }
 
+    /// Whether `Parts::feedback` covers everything.
+    pub fn is_feedback_open(&self) -> bool {
+        self.feedback_open
+    }
+
+    pub fn set_feedback_open(&mut self, open: bool) {
+        self.feedback_open = open;
+    }
+
     /// Which panel to show.
     pub fn show_panel(&mut self, index: usize) {
         self.panel = index;
@@ -222,6 +238,12 @@ impl Shell {
     /// The panel being shown.
     pub fn panel(&self) -> Option<Panel> {
         self.parts.as_ref()?.panels.get(self.panel).cloned()
+    }
+
+    /// Lays this panel out in the area of a window of its own, and not below the song. It must
+    /// not be the one that shows there.
+    pub fn set_elsewhere(&mut self, panel: Option<(usize, Rect)>) {
+        self.elsewhere = panel;
     }
 
     pub fn is_expanded(&self) -> bool {
@@ -480,6 +502,14 @@ impl Widget for Shell {
             self.lay_out_bar(&parts, ctx, max.w);
             self.lay_out_middle(&parts, ctx, max.w, height);
             self.lay_out_status(&parts, ctx, max);
+            if let Some((index, area)) = self.elsewhere
+                && let Some(panel) = parts.panels.get(index)
+            {
+                // Below the line under the window's title bar.
+                let size = Size::new(area.w, (area.h - LINE).max(0.0));
+                ctx.layout_child(panel.id, size);
+                ctx.place_child(panel.id, area.x, area.y + LINE);
+            }
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
             ctx.place_child(parts.context, x, y);
@@ -491,6 +521,10 @@ impl Widget for Shell {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
             }
+            if self.feedback_open {
+                ctx.layout_child(parts.feedback, max);
+                ctx.place_child(parts.feedback, 0.0, 0.0);
+            }
             self.parts = Some(parts);
         }
         max
@@ -500,6 +534,10 @@ impl Widget for Shell {
         let window = ctx.rect();
         for (top, left) in &self.lines {
             let line = Rect::new(window.x + left, window.y + top, window.w - left, LINE);
+            scene.fill(line, 0.0, ctx.theme().field_edge());
+        }
+        if let Some((_, area)) = self.elsewhere {
+            let line = Rect { h: LINE, ..area };
             scene.fill(line, 0.0, ctx.theme().field_edge());
         }
     }

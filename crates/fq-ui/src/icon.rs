@@ -53,10 +53,12 @@ pub enum Icon {
     Sharp,
     /// A loudspeaker with a sound wave coming out of it.
     Speaker,
+    /// A window with an arrow out of its top right corner, for one of its own.
+    OwnWindow,
 }
 
 impl Icon {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Play,
         Self::Pause,
         Self::Stop,
@@ -80,6 +82,7 @@ impl Icon {
         Self::Back,
         Self::Sharp,
         Self::Speaker,
+        Self::OwnWindow,
     ];
 
     /// Draws the icon around a point.
@@ -298,6 +301,18 @@ impl Icon {
                     [-5.0, -BOX],
                 ]);
                 pen.arc([0.75, 0.0], 4.25, -FRAC_PI_4, FRAC_PI_2);
+            }
+            Self::OwnWindow => {
+                const TIP: [f32; 2] = [5.75, -5.75];
+                pen.join(&[
+                    [-0.25, -4.5],
+                    [-5.75, -4.5],
+                    [-5.75, 5.75],
+                    [4.5, 5.75],
+                    [4.5, 0.25],
+                ]);
+                pen.join(&[[-0.75, 0.75], TIP]);
+                pen.join(&[[1.5, -5.75], TIP, [5.75, -1.5]]);
             }
             Self::More => {
                 for x in [-5.0, 0.0, 5.0] {

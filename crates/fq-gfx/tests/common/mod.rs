@@ -96,6 +96,18 @@ impl Canvas {
 
     /// Draws a scene over black.
     pub fn draw(&mut self, scene: &Scene, width: u32, height: u32, scale: f32) -> Image {
+        self.draw_from(scene, [0.0; 2], width, height, scale)
+    }
+
+    /// The same, with this point of the scene in the top left corner.
+    pub fn draw_from(
+        &mut self,
+        scene: &Scene,
+        corner: [f32; 2],
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Image {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -112,7 +124,9 @@ impl Canvas {
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
-        let stats = self.renderer.render(scene, scale, BLACK, &view);
+        let stats = self
+            .renderer
+            .render_from(scene, corner, scale, BLACK, &view);
 
         let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {

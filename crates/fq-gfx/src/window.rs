@@ -1,6 +1,8 @@
 //! Connects a window to the GPU.
 
 use std::{
+    cell::RefCell,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -163,14 +165,16 @@ impl Gpu {
 
 type SharedWindow = Arc<dyn wgpu::DisplayAndWindowHandle>;
 
-/// Everything that is lost with the graphics device.
+/// Everything that is lost with the graphics device. Several windows can share it.
 struct Graphics {
     instance: wgpu::Instance,
-    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
     gpu: Gpu,
     renderer: Renderer,
-    config: wgpu::SurfaceConfiguration,
-    adapter_name: String,
+    /// The colour format that the renderer draws in.
+    format: wgpu::TextureFormat,
+    /// Goes up each time everything is made again. Surfaces made before that are of no use.
+    generation: u32,
 }
 
 impl Graphics {
@@ -180,7 +184,7 @@ impl Graphics {
         target: wgpu::SurfaceTarget<'static>,
         size: [u32; 2],
         times_gpu: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Surface), String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance
             .create_surface(target)
@@ -195,18 +199,44 @@ impl Graphics {
         let config = surface
             .get_default_config(&adapter, width, height)
             .ok_or("the graphics device cannot draw to this window")?;
-        Ok(Self {
+        let graphics = Self {
             renderer: Renderer::new(&gpu.device, &gpu.queue, config.format),
             instance,
-            surface,
+            adapter,
             gpu,
+            format: config.format,
+            generation: 0,
+        };
+        let surface = Surface {
+            surface,
             config,
-            adapter_name: adapter.get_info().name,
+            generation: 0,
+        };
+        Ok((graphics, surface))
+    }
+
+    /// Makes a surface for another window, or a new one for the same. It must be
+    /// configured as after [`connect`](Self::connect).
+    fn surface(&self, window: SharedWindow, size: [u32; 2]) -> Result<Surface, String> {
+        let surface = self
+            .instance
+            .create_surface(window)
+            .map_err(|e| format!("could not draw to the window: {e}"))?;
+        let [width, height] = surface_size(size, self.gpu.limit);
+        let mut config = surface
+            .get_default_config(&self.adapter, width, height)
+            .ok_or("the graphics device cannot draw to this window")?;
+        // One renderer draws for every window, and it knows only this format.
+        config.format = self.format;
+        Ok(Surface {
+            surface,
+            config,
+            generation: self.generation,
         })
     }
 
     /// Prepares a new surface. A window can only have one configured surface.
-    fn configure_new(&self) -> Result<(), String> {
+    fn configure_new(&self, surface: &Surface) -> Result<(), String> {
         // By default `wgpu` panics if this fails, so catch the error instead. It
         // does not report a lost device here.
         let invalid = self
@@ -217,7 +247,7 @@ impl Graphics {
             .gpu
             .device
             .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        self.surface.configure(&self.gpu.device, &self.config);
+        surface.configure(&self.gpu);
         // The last one added must be removed first.
         let no_memory = block_on(no_memory.pop());
         if let Some(error) = no_memory.or(block_on(invalid.pop())) {
@@ -227,9 +257,24 @@ impl Graphics {
     }
 }
 
+/// What one window shows its frames on.
+struct Surface {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    /// The [`Graphics::generation`] that it was made with.
+    generation: u32,
+}
+
+impl Surface {
+    fn configure(&self, gpu: &Gpu) {
+        self.surface.configure(&gpu.device, &self.config);
+    }
+}
+
 /// Draws scenes to a window.
 pub struct WindowRenderer {
-    graphics: Graphics,
+    surface: Surface,
+    graphics: Rc<RefCell<Graphics>>,
     /// Kept so that lost graphics can be made again. `None` if the window came
     /// in a form that cannot be shared.
     window: Option<SharedWindow>,
@@ -274,10 +319,11 @@ impl WindowRenderer {
             }
             other => (other, None),
         };
-        let graphics = Graphics::connect(target, size, times_gpu)?;
-        graphics.configure_new()?;
+        let (graphics, surface) = Graphics::connect(target, size, times_gpu)?;
+        graphics.configure_new(&surface)?;
         Ok(Self {
-            graphics,
+            surface,
+            graphics: Rc::new(RefCell::new(graphics)),
             window,
             size,
             times_gpu,
@@ -287,8 +333,33 @@ impl WindowRenderer {
         })
     }
 
-    pub fn adapter_name(&self) -> &str {
-        &self.graphics.adapter_name
+    /// Draws to another window too, with the same graphics device, renderer and letters.
+    /// Only the surface is its own. Either can be dropped first.
+    pub fn beside(
+        &self,
+        window: impl wgpu::DisplayAndWindowHandle + 'static,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, String> {
+        let window: SharedWindow = Arc::new(window);
+        let size = [width, height];
+        let graphics = self.graphics.borrow();
+        let surface = graphics.surface(Arc::clone(&window), size)?;
+        graphics.configure_new(&surface)?;
+        Ok(Self {
+            surface,
+            graphics: Rc::clone(&self.graphics),
+            window: Some(window),
+            size,
+            times_gpu: self.times_gpu,
+            recovery: Recovery::default(),
+            rebuild_error: None,
+            last_frame: None,
+        })
+    }
+
+    pub fn adapter_name(&self) -> String {
+        self.graphics.borrow().adapter.get_info().name
     }
 
     /// When the latest frame was drawn. `None` until there has been one.
@@ -298,47 +369,54 @@ impl WindowRenderer {
 
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = [width, height];
-        let graphics = &mut self.graphics;
+        let graphics = self.graphics.borrow();
         let [width, height] = surface_size(self.size, graphics.gpu.limit);
-        graphics.config.width = width;
-        graphics.config.height = height;
-        graphics
-            .surface
-            .configure(&graphics.gpu.device, &graphics.config);
+        self.surface.config.width = width;
+        self.surface.config.height = height;
+        // One of an earlier device is replaced before the next frame, at this size.
+        if self.surface.generation == graphics.generation {
+            self.surface.configure(&graphics.gpu);
+        }
     }
 
     /// Breaks the connection to the graphics device, to try recovering from it.
     #[cfg(debug_assertions)]
     pub fn lose_device(&self) {
-        self.graphics.gpu.device.destroy();
+        let graphics = self.graphics.borrow();
+        graphics.gpu.device.destroy();
         // The loss is only reported once all earlier work is done.
-        let _ = self
-            .graphics
+        let _ = graphics
             .gpu
             .device
             .poll(wgpu::PollType::wait_indefinitely());
     }
 
+    fn is_lost(&self) -> bool {
+        self.graphics.borrow().gpu.is_lost()
+    }
+
     /// Makes a new surface for the same window.
     fn replace_surface(&mut self) -> Result<(), String> {
         let window = self.window.clone().ok_or("the window cannot be reused")?;
+        let graphics = self.graphics.borrow();
         // Assigning drops the old surface before the new one is configured.
-        self.graphics.surface = self
-            .graphics
-            .instance
-            .create_surface(window)
-            .map_err(|e| format!("could not draw to the window again: {e}"))?;
-        self.graphics.configure_new()
+        self.surface = graphics.surface(window, self.size)?;
+        graphics.configure_new(&self.surface)
     }
 
-    /// Connects to the graphics device again, or to another one. If that fails, the
-    /// device still counts as lost.
+    /// Connects to the graphics device again, or to another one, for every window that
+    /// shares it. If that fails, the device still counts as lost.
     fn rebuild(&mut self) -> Result<(), String> {
         let window = self.window.clone().ok_or("the window cannot be reused")?;
+        let (mut new, mut surface) = Graphics::connect(window.into(), self.size, self.times_gpu)?;
+        let mut graphics = self.graphics.borrow_mut();
+        new.generation = graphics.generation + 1;
+        surface.generation = new.generation;
         // Assigning drops the old surface before the new one is configured.
-        self.graphics = Graphics::connect(window.into(), self.size, self.times_gpu)?;
-        self.graphics.configure_new().inspect_err(|_| {
-            self.graphics.gpu.lost.store(true, Ordering::Release);
+        self.surface = surface;
+        *graphics = new;
+        graphics.configure_new(&self.surface).inspect_err(|_| {
+            graphics.gpu.lost.store(true, Ordering::Release);
         })
     }
 
@@ -347,20 +425,26 @@ impl WindowRenderer {
     /// Recovers from lost graphics, and then asks for another frame. An error means
     /// that it could not, so do not draw again.
     pub fn draw(&mut self, scene: &Scene, scale: f32, background: Color) -> Result<Frame, String> {
-        let (outcome, frame) = self.try_draw(scene, scale, background)?;
+        self.draw_from(scene, [0.0; 2], scale, background)
+    }
+
+    /// The same, but with this point of the scene in the window's top left corner.
+    pub fn draw_from(
+        &mut self,
+        scene: &Scene,
+        corner: [f32; 2],
+        scale: f32,
+        background: Color,
+    ) -> Result<Frame, String> {
+        // Another window found the device lost, and made everything but this again.
+        if self.surface.generation != self.graphics.borrow().generation {
+            self.replace_surface_unless_lost()?;
+        }
+        let (outcome, frame) = self.try_draw(scene, corner, scale, background)?;
         match self.recovery.after(outcome) {
             Action::Nothing => {}
-            Action::Configure => {
-                let graphics = &self.graphics;
-                graphics
-                    .surface
-                    .configure(&graphics.gpu.device, &graphics.config);
-            }
-            Action::ReplaceSurface => match self.replace_surface() {
-                // The next frame finds this out, and replaces everything.
-                Err(_) if self.graphics.gpu.is_lost() => {}
-                result => result?,
-            },
+            Action::Configure => self.surface.configure(&self.graphics.borrow().gpu),
+            Action::ReplaceSurface => self.replace_surface_unless_lost()?,
             Action::Rebuild => self.rebuild_error = self.rebuild().err(),
             Action::GiveUp => {
                 return Err(match self.rebuild_error.take() {
@@ -375,20 +459,30 @@ impl WindowRenderer {
         Ok(frame)
     }
 
+    /// Only fails if the device still works. Else the next attempt to draw finds out that it
+    /// is lost, and replaces everything.
+    fn replace_surface_unless_lost(&mut self) -> Result<(), String> {
+        match self.replace_surface() {
+            Err(_) if self.is_lost() => Ok(()),
+            result => result,
+        }
+    }
+
     fn try_draw(
         &mut self,
         scene: &Scene,
+        corner: [f32; 2],
         scale: f32,
         background: Color,
     ) -> Result<(Outcome, Frame), String> {
         use wgpu::CurrentSurfaceTexture as Current;
-        let graphics = &mut self.graphics;
+        let graphics = &mut *self.graphics.borrow_mut();
         // Asking a surface that could not be configured for a frame would panic.
         if graphics.gpu.is_lost() {
             return Ok((Outcome::DeviceLost, Frame::Retry));
         }
         let asked = Instant::now();
-        let texture = match graphics.surface.get_current_texture() {
+        let texture = match self.surface.surface.get_current_texture() {
             Current::Success(texture) | Current::Suboptimal(texture) => texture,
             Current::Occluded => return Ok((Outcome::Waiting, Frame::Hidden)),
             Current::Timeout => return Ok((Outcome::Waiting, Frame::Retry)),
@@ -401,10 +495,11 @@ impl WindowRenderer {
         let ready = Instant::now();
         // Smaller than the window if that is too large, so that everything still
         // appears where it can be clicked.
-        let surface = [graphics.config.width, graphics.config.height];
+        let surface = [self.surface.config.width, self.surface.config.height];
         let scale = surface_scale(scale, self.size, surface);
         let view = texture.texture.create_view(&Default::default());
-        let stats = graphics.renderer.render(scene, scale, background, &view);
+        let renderer = &mut graphics.renderer;
+        let stats = renderer.render_from(scene, corner, scale, background, &view);
         graphics.gpu.queue.present(texture);
         if graphics.gpu.is_lost() {
             return Ok((Outcome::DeviceLost, Frame::Retry));

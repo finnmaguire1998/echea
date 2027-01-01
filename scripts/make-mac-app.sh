@@ -58,7 +58,7 @@ app=$disk/Echea.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$program" "$app/Contents/MacOS/echea"
 chmod 755 "$app/Contents/MacOS/echea"
-cp "$parts/Echea.icns" LICENSE "$app/Contents/Resources/"
+cp "$parts/Echea.icns" LICENSE THIRD-PARTY-LICENCES.md "$app/Contents/Resources/"
 plist=$app/Contents/Info.plist
 cp "$parts/Info.plist" "$plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"

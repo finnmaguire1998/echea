@@ -54,6 +54,8 @@ else
   echo "Skipped the light and dark icons: they need Xcode."
 fi
 [ -s "$app/Contents/Resources/LICENSE" ] || fail "no licence"
+cmp -s "${script%/*}/../THIRD-PARTY-LICENCES.md" "$app/Contents/Resources/THIRD-PARTY-LICENCES.md" \
+  || fail "no list of the libraries' licences"
 
 # Changing anything in the app has to break its signature.
 echo changed >>"$app/Contents/Resources/LICENSE"

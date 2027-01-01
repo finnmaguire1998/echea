@@ -1,0 +1,37 @@
+# Changelog
+
+What changed in each version of Echea, newest first. [How versions are numbered](CONTRIBUTING.md#versions).
+
+## 0.1.0 (not yet released)
+
+The first version. It runs on macOS.
+
+### Songs
+
+- Make, open and save songs, with a starter loop to play the first time.
+- Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
+- Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+
+### Instruments and sounds
+
+- 121 synth sounds, and a synth with simple dials or every control.
+- Drum tracks with sixteen pads, six built-in drums and sixteen kits.
+- Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
+- Open packs of recorded instruments from a pack file.
+- Echo, filter, tone, reverb and utility effects.
+
+### Writing and recording
+
+- Up to 16 synth and drum tracks, with clips on a timeline and a loop.
+- A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
+- Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- A mixer with volume, pan, mute, solo and level meters.
+- Open the Mixer in a window of its own, beside the notes or on another screen.
+
+### The app
+
+- A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
+- Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- Send feedback from the app, as a ready-filled email.
+
+[What you can do today](docs/implemented-features.md) has the whole list.

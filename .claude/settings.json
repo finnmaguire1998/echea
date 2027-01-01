@@ -31,7 +31,8 @@
       "Bash(gh pr list *)",
       "Bash(gh pr diff *)",
       "Bash(gh pr checks *)",
-      "Bash(gh pr merge *)"
+      "Bash(gh pr merge *)",
+      "Bash(gh api -X PUT repos/finnmaguire1998/echea/pulls/*/merge *)"
     ],
     "ask": [
       "Bash(git push *--force*)",

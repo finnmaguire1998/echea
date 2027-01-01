@@ -4,7 +4,7 @@ members = ["crates/*", "spikes/*"]
 default-members = ["crates/fq-app"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
 license = "GPL-3.0-or-later"
@@ -73,6 +73,8 @@ opt-level = 2
 [profile.dev.package.fq-dsp]
 opt-level = 2
 [profile.dev.package.fq-engine]
+opt-level = 2
+[profile.dev.package.fq-maker]
 opt-level = 2
 [profile.dev.package.fq-media]
 opt-level = 2
