@@ -250,6 +250,8 @@ pub struct MenuButton {
     narrow: bool,
     /// Explains it. Can be empty.
     about: Cow<'static, str>,
+    /// The usual name for it. Can be empty.
+    also: Cow<'static, str>,
     faint: bool,
     /// What the button itself shows, unless it is an icon.
     face: Option<TextLayout>,
@@ -294,6 +296,7 @@ impl MenuButton {
             text: None,
             narrow: false,
             about: Cow::Borrowed(""),
+            also: Cow::Borrowed(""),
             faint: false,
             face: None,
             note: String::new(),
@@ -405,6 +408,12 @@ impl MenuButton {
     /// Explains what it is for, while the pointer rests on it.
     pub fn about(mut self, text: impl Into<Cow<'static, str>>) -> Self {
         self.about = text.into();
+        self
+    }
+
+    /// Says what others usually call it, in a line of its own in the box.
+    pub fn also(mut self, text: impl Into<Cow<'static, str>>) -> Self {
+        self.also = text.into();
         self
     }
 
@@ -1121,11 +1130,13 @@ impl Widget for MenuButton {
     }
 
     fn help(&self) -> Option<Help> {
-        let says_more = self.icon.is_some() || self.narrow || !self.about.is_empty();
+        let says_more =
+            self.icon.is_some() || self.narrow || !self.about.is_empty() || !self.also.is_empty();
         says_more.then(|| Help {
             name: self.label.clone(),
             shortcut: String::new(),
             about: self.about.clone(),
+            also: self.also.clone(),
         })
     }
 

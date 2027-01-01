@@ -49,7 +49,7 @@ fn the_button_shows_the_length_and_its_menu_changes_it_as_one_step() {
     assert_eq!(t.length_menu().chosen(), Some(1));
     t.choose_length(4);
     assert_eq!(t.lengths(), (4, vec![(4, 4)]));
-    assert_eq!(t.status(), "This part is now 4 bars long.");
+    assert_eq!(t.status(), "This clip is now 4 bars long.");
     assert_eq!(t.length_shown(), ("4 bars".into(), true));
     assert!(t.undo());
     assert_eq!(t.lengths(), (2, vec![(2, 2)]));
@@ -61,7 +61,7 @@ fn hidden_notes_and_repeating_parts_are_said() {
     let mut t = Test::new();
     t.click(60, 20);
     t.choose_length(1);
-    let hidden = "This part is now 1 bar long. Notes after that are hidden, not deleted.";
+    let hidden = "This clip is now 1 bar long. Notes after that are hidden, not deleted.";
     assert_eq!(t.status(), hidden);
     assert_eq!(t.studio.song().notes().count(), 1);
     t.choose_length(4);
@@ -70,7 +70,7 @@ fn hidden_notes_and_repeating_parts_are_said() {
     t.choose_length(1);
     assert_eq!(
         t.status(),
-        "This part is now 1 bar long, and repeats to fill the loop."
+        "This clip is now 1 bar long, and repeats to fill the loop."
     );
     assert_eq!(t.lengths(), (4, vec![(4, 4), (1, 4)]));
 }
@@ -335,7 +335,7 @@ fn any_length_can_be_typed_as_bars_beats_and_sixteenths() {
         assert_eq!(song.loop_length(), length, "{typed}");
         let times = song.tracks().next().unwrap().1.clips().next().unwrap().1;
         assert_eq!(times.times(), ClipTimes::new(0, length), "{typed}");
-        assert_eq!(t.status(), format!("This part is now {said} long."));
+        assert_eq!(t.status(), format!("This clip is now {said} long."));
         assert_eq!(t.length_shown().0, label);
         assert_eq!(t.focused(), Some(t.studio.ids.roll));
         assert!(t.undo());
@@ -440,7 +440,7 @@ fn find_opens_the_field_too() {
     assert_eq!(t.focused(), Some(t.studio.ids.length_field));
     t.type_text("2.1");
     t.key(Key::Enter);
-    assert_eq!(t.status(), "This part is now 2 bars 1 beat long.");
+    assert_eq!(t.status(), "This clip is now 2 bars 1 beat long.");
 }
 
 impl Test {
@@ -500,7 +500,7 @@ fn double_copies_the_part_into_a_new_half_as_one_step() {
     );
     assert_eq!(
         t.status(),
-        "This part is now 2 bars long, and the new half is a copy of the first."
+        "This clip is now 2 bars long, and the new half is a copy of the first."
     );
     assert!(t.undo());
     assert_eq!(*t.studio.song(), before);
@@ -613,5 +613,22 @@ fn find_can_double_the_part() {
     t.studio.run(ActionId::DoublePart, false, &mut t.text);
     t.studio.refresh();
     assert_eq!(t.lengths(), (4, vec![(4, 4)]));
-    assert_eq!(t.studio.name_of(ActionId::DoublePart), "Double the part");
+    assert_eq!(t.studio.name_of(ActionId::DoublePart), "Double the clip");
+}
+
+#[test]
+fn no_menu_or_find_entry_says_part_for_a_clip() {
+    let mut t = Test::new();
+    // Every name in Find and the menus, and why one cannot be used now.
+    for entry in t.studio.entries() {
+        let said = format!("{} {}", entry.name, entry.reason.unwrap_or_default());
+        let words = said.split(|c: char| !c.is_alphabetic());
+        let part = words
+            .into_iter()
+            .any(|word| ["part", "parts"].contains(&word.to_lowercase().as_str()));
+        assert!(!part, "{said}");
+    }
+    assert_eq!(t.studio.name_of(ActionId::DoublePart), "Double the clip");
+    let only = ActionId::Key(crate::actions::KeyChoice::Part);
+    assert_eq!(t.studio.name_of(only), "Key only for this clip");
 }
