@@ -10,8 +10,22 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Keys, Shortcuts},
     piano_roll::NoteAction,
+    recent_file,
 };
 
+/// The places of the list of recent songs, and what empties it.
+const RECENT: [&[ActionId]; 2] = [
+    &{
+        let mut places = [ActionId::ClearRecent; recent_file::MOST];
+        let mut n = 0;
+        while n < places.len() {
+            places[n] = ActionId::OpenRecent(n as u8);
+            n += 1;
+        }
+        places
+    },
+    &[ActionId::ClearRecent],
+];
 const FILE: [&[ActionId]; 3] = [
     &[ActionId::New, ActionId::Open],
     &[ActionId::Save, ActionId::SaveAs],
@@ -46,7 +60,8 @@ pub fn choices() -> impl Iterator<Item = ActionId> {
         .chain(&EDIT)
         .chain(&THEMES)
         .chain(&ZOOM)
-        .chain(&HELP);
+        .chain(&HELP)
+        .chain(&RECENT);
     groups.flat_map(|group| group.iter().copied())
 }
 
@@ -65,6 +80,8 @@ pub struct Now<'a> {
     pub busy: bool,
     /// Someone is choosing a shortcut, so macOS must take no keys that it could be.
     pub asks_for_keys: bool,
+    /// The names of the recent songs, newest first.
+    pub recent: &'a [String],
 }
 
 /// The whole menu bar. `can` says whether an action would do anything now.
@@ -73,7 +90,10 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
         id: choices()
             .position(|other| other == action)
             .expect("every choice is in the list"),
-        name: name(action, now.exporting),
+        name: match action {
+            ActionId::OpenRecent(place) => now.recent[usize::from(place)].clone(),
+            _ => name(action, now.exporting),
+        },
         keys: now.shortcuts.keys(action).and_then(shown_keys),
         ticked: action == ActionId::Theme(now.theme),
         enabled: !now.busy && can(action),
@@ -92,6 +112,21 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
         title: title.into(),
         items,
     };
+    let mut file = groups(&FILE);
+    let places = &RECENT[0][..now.recent.len().min(recent_file::MOST)];
+    let mut songs = groups(&[places]);
+    songs.push(Item::Line);
+    songs.extend(groups(&RECENT[1..]));
+    // After New and Open.
+    let after_open = FILE[0].len();
+    file.insert(
+        after_open,
+        Item::Submenu {
+            name: "Open Recent".into(),
+            enabled: !now.busy && !now.recent.is_empty(),
+            items: songs,
+        },
+    );
     let mut view = groups(&THEMES);
     view.push(Item::Line);
     view.extend(groups(&ZOOM));
@@ -118,7 +153,7 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
                 Item::System(SystemItem::Quit),
             ],
         ),
-        menu("File", groups(&FILE)),
+        menu("File", file),
         menu("Edit", groups(&EDIT)),
         menu("View", view),
         menu(
@@ -136,6 +171,7 @@ fn name(action: ActionId, exporting: bool) -> String {
     let name = match action {
         ActionId::New => "New",
         ActionId::Open => "Open…",
+        ActionId::ClearRecent => "Clear this list",
         ActionId::Save => "Save",
         ActionId::SaveAs => "Save as…",
         ActionId::Export if exporting => "Cancel export",
@@ -217,6 +253,7 @@ mod tests {
             full_screen: false,
             busy: false,
             asks_for_keys: false,
+            recent: &[],
         }
     }
 
@@ -241,6 +278,13 @@ mod tests {
                 if *enabled { text } else { format!("({text})") }
             }
             Item::System(item) => format!("{item:?}"),
+            Item::Submenu { name, enabled, .. } => {
+                if *enabled {
+                    format!("{name} ▸")
+                } else {
+                    format!("({name} ▸)")
+                }
+            }
         };
         let menus = menus.iter();
         menus
@@ -258,6 +302,7 @@ mod tests {
                 &[
                     "New ⌘N",
                     "Open… ⌘O",
+                    "(Open Recent ▸)",
                     "-",
                     "Save ⌘S",
                     "Save as… ⇧⌘S",
@@ -350,6 +395,7 @@ mod tests {
                         assert!(!enabled, "{item:?}");
                     }
                     Item::Line => {}
+                    Item::Submenu { enabled, .. } => assert!(!enabled, "{item:?}"),
                     Item::System(_) => panic!("{item:?} is always black"),
                 }
             }
@@ -421,6 +467,6 @@ mod tests {
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }
-        assert_eq!(chosen(20), None);
+        assert_eq!(chosen(choices().count()), None);
     }
 }

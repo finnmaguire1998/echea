@@ -3,18 +3,19 @@
 use std::collections::BTreeSet;
 
 use fq_devices::drum_kit::PLACES;
-use fq_model::{PadId, PadInfo};
+use fq_model::{EditError, PadId, PadInfo};
 use fq_ui::text_field::TextField;
 
 use super::*;
 use crate::{
     drop::Over,
-    effect_row::{EFFECTS, Request as Asked},
+    effect_row::{self, EFFECTS, Request as Asked},
     keys::RackKeys,
     pad_card::pad_name,
     pads::{ACROSS, Asked as PadAsked, Choice, DrumPad},
     piano_roll,
     rack::{self, BANK, move_pad, step_bank},
+    studio::tracks::free_name,
     track_list::{FULL, typed_name},
 };
 
@@ -243,6 +244,8 @@ impl<O: Output> Studio<O> {
             Choice::Color => new.color = (info.color + 1) % fq_model::TrackInfo::COLORS,
             Choice::Mute => new.muted = !info.muted,
             Choice::Solo => return self.toggle_pad_solo(pad),
+            Choice::MoveOut => return self.pad_to_own_track(pad, false, text),
+            Choice::CopyOut => return self.pad_to_own_track(pad, true, text),
             Choice::Remove => return self.remove_pad(pad),
         }
         self.one_step(vec![Command::ChangePad(pad, new)]);
@@ -264,6 +267,80 @@ impl<O: Output> Studio<O> {
             let name = pad_name(&info);
             self.note_message = Some(format!("{kept} {notes} kept for {name}."));
         }
+    }
+
+    /// Moves or copies a pad of the chosen track into a new track below, and chooses that.
+    fn pad_to_own_track(&mut self, pad: PadId, keep: bool, text: &mut TextSystem) {
+        let old = self.tracks.chosen;
+        let song = self.song();
+        let (Some(track), Some(found)) = (song.track(old), song.pad(pad)) else {
+            return;
+        };
+        let info = found.info();
+        let linked =
+            !info.cut_by.is_empty() || track.pads().any(|(_, o)| o.info().cut_by.contains(&pad));
+        let has_effects = track.effects().next().is_some();
+        let name = free_name(song, &info.name);
+        let commands = match song.pad_to_track(pad, keep, name) {
+            Ok(commands) => commands,
+            Err(error) => return self.not_split(error),
+        };
+        // The part that shows goes on showing, on the new track.
+        let part = track
+            .clips()
+            .position(|(clip, _)| Some(clip) == self.tracks.clip);
+        self.cancel_drag(text);
+        self.end_held_now();
+        self.history.end_step();
+        if let Err(error) = self.history.apply_to(None, &commands) {
+            return self.not_split(error);
+        }
+        self.history.end_step();
+
+        let tracks = self.song().tracks().map(|(id, _)| id);
+        let Some(new) = tracks.skip_while(|id| *id != old).nth(1) else {
+            return;
+        };
+        // A soloed track would otherwise leave the pad unheard.
+        if self.solo.contains(&old) {
+            self.solo.insert(new);
+        }
+        self.set_chosen(new);
+        let clip = part.and_then(|part| self.song().track(new)?.clips().nth(part));
+        let clip = clip.map(|(id, _)| id);
+        self.tracks.clip = clip.or(self.tracks.clip);
+        self.show_song();
+        let moved = self.song().track(new).and_then(|track| track.pads().next());
+        let moved = moved.map(|(id, _)| id);
+        if let Some(moved) = moved {
+            // Solo wins over mute, so the old pad must not keep it.
+            if self.sound_panel.solo.remove(&pad) {
+                self.sound_panel.solo.insert(moved);
+                self.sound.set_solo_pads(&self.sound_panel.solo);
+            }
+            self.sound_panel.choose_pad(Some(moved));
+            self.show_sound();
+        }
+        let said = [
+            (linked, "The new pad has no cut-off links."),
+            (has_effects, "Track effects were copied."),
+        ];
+        let said: Vec<_> = said.into_iter().filter(|(say, _)| *say).collect();
+        if !said.is_empty() {
+            let said: Vec<_> = said.into_iter().map(|(_, text)| text).collect();
+            self.note_message = Some(said.join(" "));
+        }
+    }
+
+    /// Says why a pad did not get a track of its own.
+    fn not_split(&mut self, error: EditError) {
+        self.note_message = Some(match error {
+            EditError::TooManyTracks => FULL.into(),
+            EditError::TooManyClips => "The song has no room for more clips.".into(),
+            EditError::TooManyPads => "The song has no room for more pads.".into(),
+            EditError::TooManyEchoesAndReverbs => effect_row::SONG_FULL.into(),
+            error => format!("That was not done, because {error}."),
+        });
     }
 
     fn pad_asked(&mut self, place: usize, asked: PadAsked, event: &Event, text: &mut TextSystem) {

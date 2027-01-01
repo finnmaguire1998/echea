@@ -7,14 +7,10 @@ use fq_ui::graph::Graph;
 use super::*;
 use crate::{effect_row::Choice, filter_panel::Parts};
 
-/// The place of "Filter" in "+ Effect".
-const FILTER: usize = 1;
-
 fn with_filter(size: (f32, f32), by: By) -> Test {
     let mut t = Test::with_effects(0);
     t.resize(size);
-    let [add, _] = t.studio.sound_panel.add();
-    t.pick(add, FILTER, by);
+    t.add_kind(filter::ID, by);
     t.studio.history.end_step();
     t
 }
@@ -280,12 +276,10 @@ fn the_filter_card_shows_all_of_itself() {
 
 #[test]
 fn tab_reaches_every_point_of_every_picture() {
-    let others = OTHERS.map(|(item, _, _, kind)| (item, kind));
-    for (item, kind) in [(ECHO, echo::ID)].into_iter().chain(others) {
+    for (_, kind) in EFFECTS {
         let mut t = Test::with_effects(0);
         t.resize((1280.0, 800.0));
-        let [add, _] = t.studio.sound_panel.add();
-        t.pick(add, item, Mouse);
+        t.add_kind(kind, Mouse);
         let pictures = t.studio.sound_panel.point_keys(0);
         for (graph, keys) in pictures {
             let points = t.studio.tree.get::<Graph>(graph).unwrap().points().len();

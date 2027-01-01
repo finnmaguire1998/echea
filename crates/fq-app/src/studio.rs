@@ -79,6 +79,7 @@ mod feedback;
 mod file_preview_tests;
 mod instrument;
 mod live;
+mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod mixing;
@@ -90,6 +91,8 @@ mod panel;
 mod reshaping;
 mod shortcuts;
 mod tracks;
+#[cfg(test)]
+mod try_tests;
 mod typed_length;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items};
@@ -346,6 +349,8 @@ pub struct Studio<O> {
     browser: browser::Browser,
     /// The sound that is being dragged from the panel, and where it would land.
     dragged: Option<panel::Dragged>,
+    /// The sounds that are being tried on a track.
+    trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
     reshaping: Reshaping,
@@ -569,6 +574,7 @@ impl<O: Output> Studio<O> {
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
             dragged: None,
+            trying: None,
             reshape: reshape_widgets,
             reshaping: Reshaping::default(),
             tracks,
@@ -669,6 +675,10 @@ impl<O: Output> Studio<O> {
     pub fn set_window_active(&mut self, active: bool) {
         self.tree.set_window_active(active);
         self.window_changed(active);
+        if active {
+            self.files.look_for_recent();
+            self.show_recent_in_finder();
+        }
     }
 
     /// What may move by itself. Nothing does until this is called.
@@ -780,6 +790,12 @@ impl<O: Output> Studio<O> {
         );
         // Whatever else Escape does, except closing the menu of a sound.
         self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
+        if self.follow_try(event) {
+            self.live.note_use(event, true);
+            self.record();
+            self.refresh();
+            return true;
+        }
         // Escape in the Files tab stops the file that is heard, and does no more.
         let in_files = [
             self.instruments.files(),
@@ -896,7 +912,7 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(asked, Some(event), text);
                 continue;
             }
-            if let Some(asked) = self.sound_panel.asked(id, &action) {
+            if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
                 self.change_effects(asked, Some(event), text);
                 redraw = true;
                 continue;
@@ -945,6 +961,12 @@ impl<O: Output> Studio<O> {
                 self.show_sound();
                 redraw = true;
                 self.free_space(event, text);
+                continue;
+            }
+            if self.sound_panel.follow_tab(&mut self.tree, id, &action) {
+                // The keyboard may have been on a widget of the other tab.
+                self.show_sound();
+                redraw = true;
                 continue;
             }
             if self.sound_panel.unmark_level(&mut self.tree, id, &action) {
@@ -998,6 +1020,10 @@ impl<O: Output> Studio<O> {
                     if is_list && self.sound_panel.is_in_effect(id) {
                         // An effect's lists are often clicked while the song plays.
                         self.free_space(event, text);
+                    }
+                    if self.sound_panel.is_synth() {
+                        // So are the shapes of a wave, and its dot.
+                        self.free_space_after_press(&action, event, text);
                     }
                 }
             }
@@ -1606,6 +1632,17 @@ impl<O: Output> Studio<O> {
         self.replace_song(song, text)
     }
 
+    /// Opens the song at this place of the recent ones. Returns whether to draw again.
+    fn open_recent(&mut self, place: usize, text: &mut TextSystem) -> bool {
+        let Some(path) = self.files.recent().get(place).cloned() else {
+            return false;
+        };
+        self.finish_typing_length(false);
+        self.settle_playing(text);
+        let song = self.files.open_recent(path, self.history.song());
+        self.replace_song(song, text)
+    }
+
     /// Asks where to put the sound, or cancels the export that is running.
     fn export_or_cancel(&mut self) {
         if self.export_wait.take().is_some() {
@@ -1664,6 +1701,8 @@ impl<O: Output> Studio<O> {
     fn replace_song(&mut self, song: Option<Song>, text: &mut TextSystem) -> bool {
         let Some(song) = song else { return false };
         self.cancel_drag(text);
+        self.trying = None;
+        self.coming = None;
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
@@ -2044,6 +2083,7 @@ impl<O: Output> Studio<O> {
             self.take_back_output();
         }
         let mut changed = self.show_outputs();
+        self.drop_stale_try();
         changed |= self.show_phrase();
         changed |= self.shows_playing != playing;
         if self.shows_playing != playing {
@@ -2667,6 +2707,8 @@ mod length_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
+mod loop_tests;
+#[cfg(test)]
 mod loudness_tests;
 #[cfg(test)]
 mod menu_tests;
@@ -2685,6 +2727,8 @@ mod output_tests;
 #[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
+mod pad_track_tests;
+#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
@@ -2692,6 +2736,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod recent_tests;
 #[cfg(test)]
 mod recorded_tests;
 #[cfg(test)]

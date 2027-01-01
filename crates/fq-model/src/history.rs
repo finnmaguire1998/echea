@@ -143,6 +143,23 @@ impl History {
         made
     }
 
+    /// Ends any open step, and returns the latest one, however it was made.
+    pub fn latest_step(&mut self) -> Option<StepId> {
+        self.end_step();
+        if self.undo.is_empty() {
+            return None;
+        }
+        if let Some((id, steps)) = self.joinable
+            && steps == self.undo.len()
+        {
+            return Some(id);
+        }
+        let id = StepId(self.next_step);
+        self.next_step += 1;
+        self.joinable = Some((id, self.undo.len()));
+        Some(id)
+    }
+
     /// Whether `step` is the latest one, so that more changes can join it.
     pub fn is_latest(&self, step: StepId) -> bool {
         !self.open && self.joinable == Some((step, self.undo.len()))
@@ -362,6 +379,19 @@ mod tests {
 
     fn tempo(bpm: f64) -> Command {
         Command::SetTempo(Tempo::new(bpm).unwrap())
+    }
+
+    #[test]
+    fn the_latest_step_can_be_replaced_however_it_was_made() {
+        let mut history = History::default();
+        assert_eq!(history.latest_step(), None);
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        assert!(history.is_latest(step));
+        assert_eq!(history.latest_step(), Some(step));
+        history.replace_step(Some(step), &[]).unwrap();
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.can_undo());
     }
 
     #[test]

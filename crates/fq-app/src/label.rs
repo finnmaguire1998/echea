@@ -11,6 +11,7 @@ pub struct Label {
     text: String,
     style: TextStyle,
     color: fn(Theme) -> Color,
+    faint: bool,
     shaped: Option<TextLayout>,
 }
 
@@ -21,6 +22,7 @@ impl Label {
             text: text.into(),
             style: look::SMALL_TEXT,
             color: Theme::faint_text,
+            faint: false,
             shaped: None,
         }
     }
@@ -55,6 +57,11 @@ impl Label {
         &self.text
     }
 
+    /// Makes a name look faint, because what it names is off. Returns whether that is a change.
+    pub fn set_faint(&mut self, faint: bool) -> bool {
+        std::mem::replace(&mut self.faint, faint) != faint
+    }
+
     /// Returns whether the text is different.
     pub fn set(&mut self, text: &str) -> bool {
         let changed = self.text != text;
@@ -86,7 +93,11 @@ impl Widget for Label {
             scene.push(Primitive::Text {
                 layout: layout.clone(),
                 origin: [ctx.rect().x, ctx.rect().y],
-                color: (self.color)(ctx.theme()),
+                color: if self.faint {
+                    ctx.theme().faint_text()
+                } else {
+                    (self.color)(ctx.theme())
+                },
             });
             scene.pop_clip();
         }
