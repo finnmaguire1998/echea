@@ -1,0 +1,99 @@
+---
+// What every page shares: the head, the styles, the header and the footer.
+const { title, description, isHome = false } = Astro.props;
+// On the home page the header's links stay on the page, so that a song carries on.
+const home = isHome ? '' : `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
+---
+
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<meta name="description" content={description}>
+<link rel="icon" href="data:,">
+<style is:global>
+/* Blue and the track colours are the app's own, from its Charcoal and Light themes. */
+:root{color-scheme:light dark;
+--bg:light-dark(#FFF,#000);--tile:light-dark(#F5F5F6,#161617);--card:light-dark(#FFF,#242426);--ink:light-dark(#1D1D1F,#F2F2F3);--faint:light-dark(#67676C,#A0A0A5);
+--line:light-dark(#DCDCDF,#323235);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
+--t0:light-dark(#9A5A35,#CF8A7E);--t1:light-dark(#06726E,#89D3B3);--t2:light-dark(#6E4373,#A792CD);--t3:light-dark(#7D7125,#E3B980);--t4:light-dark(#0A5F84,#54ADBD)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}li{list-style:none}
+h1,h2,h3{font-weight:600;text-wrap:balance}
+h1{font-size:clamp(42px,7.4vw,88px);line-height:1.03;letter-spacing:-.035em}
+h2{font-size:clamp(34px,5.2vw,62px);line-height:1.06;letter-spacing:-.03em}
+h3{font-size:clamp(22px,2.1vw,27px);line-height:1.16;letter-spacing:-.018em}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--ac);outline-offset:3px;border-radius:8px}
+.in{max-width:1180px;margin:auto;padding-inline:max(5vw,18px)}@media(min-width:1310px){.in{padding-inline:0}}
+.mid{text-align:center;display:grid;justify-items:center;gap:18px}
+.lead{font-size:clamp(18px,1.9vw,23px);line-height:1.42;letter-spacing:-.01em;color:var(--faint);max-width:32em;text-wrap:pretty}
+.small{font-size:15px;color:var(--faint)}
+.row{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;justify-content:center}
+button,.btn{font-family:inherit;font-size:17px;font-weight:500;line-height:1.2;color:var(--ink);background:var(--tile);border:0;border-radius:99px;min-height:46px;padding:12px 22px;display:inline-flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;text-decoration:none;transition:background .2s,color .2s,opacity .2s}
+button:focus-visible,.btn:focus-visible{border-radius:99px}
+button:hover,.btn:hover{background:var(--line)}
+.main{background:var(--ac);color:var(--onac)}.main:hover{background:var(--ac2)}
+svg{width:15px;height:15px;flex:none;fill:currentColor}
+button .s,button[aria-pressed=true] .p{display:none}button[aria-pressed=true] .s{display:block}
+img{display:block;width:100%;height:auto}
+/* One picture for each theme. */
+img.l{display:none}@media(prefers-color-scheme:light){img.l{display:block}img.d{display:none}}
+
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.6) blur(18px);-webkit-backdrop-filter:saturate(1.6) blur(18px)}
+header .in{display:flex;align-items:center;gap:clamp(4px,1.6vw,18px);height:56px}
+header a{text-decoration:none;font-size:14px;color:var(--faint);padding:12px 8px}header a:hover{color:var(--ink)}
+header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-right:auto;padding-left:0}
+
+
+.hero{padding-top:clamp(48px,7vw,96px)}
+.hero .row{margin-top:10px}
+.win{border-radius:clamp(10px,1.2vw,16px);overflow:hidden;box-shadow:0 0 0 1px var(--line),0 30px 80px -20px light-dark(rgb(0 0 0/.28),rgb(0 0 0/.9))}
+.stage{max-width:1280px;margin:clamp(36px,5vw,64px) auto 0;padding-inline:max(2.4vw,18px)}
+.app{overflow-x:auto;scrollbar-width:none}.app::-webkit-scrollbar{display:none}.wide{position:relative;min-width:860px}
+#head{position:absolute;left:37.222%;top:5.9%;height:28.3%;width:2px;margin-left:-1px;background:var(--ph);opacity:0;will-change:transform}
+.tracks{padding-top:34px}
+.tr{min-height:44px;padding:10px 18px;font-size:16px}.tr::before{content:"";width:16px;height:9px;border-radius:2.5px;background:var(--c)}
+.tr[aria-pressed=false]{color:var(--faint);text-decoration:line-through;text-decoration-thickness:1px}.tr[aria-pressed=false]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--faint)}
+
+section{padding-top:clamp(96px,13vw,184px)}
+.plate{margin-top:clamp(32px,4.5vw,60px)}
+.fx button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+
+.tiles{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;margin-top:clamp(32px,4.5vw,60px)}
+.tile{background:var(--tile);border-radius:clamp(20px,2.2vw,30px);padding:clamp(24px,2.8vw,38px);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.tile p{color:var(--faint);max-width:30em}
+.w8{grid-column:span 8}.w4{grid-column:span 4}
+.shot{margin:auto calc(clamp(24px,2.8vw,38px)*-1) calc(clamp(24px,2.8vw,38px)*-1) 0;padding-top:28px}
+.shot div{border-radius:14px 0 0 0;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 20px 50px -18px rgb(0 0 0/.4)}
+.shot.both{margin-right:0}.shot.both div{border-radius:14px 14px 0 0}
+.big{font-size:clamp(38px,4.4vw,54px);font-weight:600;letter-spacing:-.035em;line-height:1.1;margin-bottom:18px}
+
+.list{columns:4 230px;column-gap:36px;margin-top:clamp(36px,5vw,68px)}
+.list section{padding:0 0 36px;break-inside:avoid}.list h3{font-size:19px;padding-bottom:10px}
+.list li{font-size:15.5px;line-height:1.42;color:var(--faint);padding-block:5px}
+.soon{background:var(--tile);border-radius:clamp(20px,2.2vw,30px);padding:clamp(40px,6vw,84px) max(5vw,20px)}
+.badge{font-size:15px;font-weight:600;color:var(--ac);background:var(--tile);border-radius:99px;padding:8px 18px}
+footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-size:13px;color:var(--faint)}footer .in{padding-block:22px 34px;display:flex;flex-wrap:wrap;align-items:center;gap:0 22px}footer span:first-child{margin-right:auto;padding-block:12px}footer a{text-decoration:none;padding-block:12px}footer a:hover{text-decoration:underline}
+
+@media(max-width:900px){.w8,.w4{grid-column:1/-1}}
+@media(max-width:640px){.crop{overflow-x:auto;scrollbar-width:none}.crop img{width:680px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="in">
+<a class="name" href={isHome ? '#top' : home}>Echea</a>
+<a href={`${home}#features`}>Features</a>
+</div></header>
+
+<main id="top">
+<slot />
+</main>
+<footer><div class="in"><span>Echea, a free and open source music studio for the Mac</span><a href="https://github.com/finnmaguire1998/echea">Source code</a></div></footer>
+</body>
+</html>
