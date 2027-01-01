@@ -164,6 +164,8 @@ pub enum ActionId {
     CountIn(u8),
     /// Whether the metronome is silent unless something records.
     ClickOnlyRecording,
+    /// Opens a field in the top bar to type where to go.
+    GoToBar,
     /// Turn the loop on or off.
     Loop,
     /// Put the loop around the chosen clip.
@@ -249,6 +251,7 @@ pub fn all() -> Vec<ActionId> {
         CountIn(1),
         CountIn(2),
         ClickOnlyRecording,
+        GoToBar,
         Loop,
         LoopClip,
         DeleteClip,
@@ -384,6 +387,7 @@ impl ActionId {
             Self::Metronome => "song.metronome",
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
+            Self::GoToBar => "song.go_to",
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
             Self::LoopEdit(edit) => match edit {
@@ -546,6 +550,7 @@ impl ActionId {
             | Self::Metronome
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
+            | Self::GoToBar
             | Self::Loop
             | Self::LoopClip
             | Self::LoopEdit(_)
@@ -638,6 +643,7 @@ impl ActionId {
             Self::Metronome => "click beat count",
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
+            Self::GoToBar => "jump position time seek minutes seconds",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
             Self::LoopEdit(edit) => match edit {
@@ -1281,6 +1287,7 @@ mod tests {
             "song.count_in_1",
             "song.count_in_2",
             "song.click_only_recording",
+            "song.go_to",
             "song.loop",
             "song.loop_clip",
             "song.loop_later",
