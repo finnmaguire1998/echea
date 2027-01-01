@@ -47,9 +47,6 @@ pub const TOUCH_BRIGHTNESS: ParameterId = ParameterId(81);
 pub const SPREAD: ParameterId = ParameterId(90);
 pub const OUTPUT_LEVEL: ParameterId = ParameterId(91);
 
-/// The lowest setting of a level, which is silent.
-pub(crate) const SILENT_DB: f32 = -60.0;
-
 const WAVES: [&str; 4] = ["Sine", "Triangle", "Saw", "Square"];
 const LFO_WAVES: [&str; 4] = ["Sine", "Triangle", "Falling", "Square"];
 

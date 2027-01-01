@@ -22,6 +22,7 @@ use fq_engine::device::{
 use fq_engine::sample::{Level, Sample, SoundData};
 
 use crate::controls::BEND_RANGE_HELP;
+use crate::level::{SILENT_DB, amplitude};
 use crate::lines::{self, Line, Lines, towards};
 use crate::synth::{STEP, WHEEL_SECONDS};
 use crate::voices::{Change, PLACES, Voices};
@@ -69,8 +70,6 @@ pub fn prepare(sample_rate: u32, left: Vec<f32>, right: Option<Vec<f32>>) -> Opt
     SoundData::new(sample_rate, levels)
 }
 
-/// The lowest volume, which is silent.
-const SILENT_DB: f32 = -60.0;
 /// For moving to another place, a new volume, and a sound that goes away.
 const FADE_SECONDS: f64 = 0.005;
 /// To fade a voice that is needed for another note.
@@ -121,11 +120,7 @@ impl Values {
     }
 
     fn gain(&self) -> f32 {
-        if self.volume <= SILENT_DB {
-            0.0
-        } else {
-            10_f32.powf(self.volume / 20.0)
-        }
+        amplitude(self.volume)
     }
 
     /// How many times faster than its own pitch a key plays the sound, without a bend.

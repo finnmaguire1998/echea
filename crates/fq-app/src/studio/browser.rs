@@ -465,9 +465,7 @@ impl<O: Output> Studio<O> {
             .drop_at(&self.tree, point, &below)
             .is_some();
         let sound = self.tree.rect(self.ids.sound.id);
-        let on_sound = !self.shows_notes()
-            && (sound.x..sound.x + sound.w).contains(&point[0])
-            && (sound.y..sound.y + sound.h).contains(&point[1]);
+        let on_sound = !self.shows_notes() && sound.contains(point);
         let point = (on_song || on_sound).then_some(point);
         match point {
             Some(point) => {
