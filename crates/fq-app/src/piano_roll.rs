@@ -15,6 +15,7 @@ use std::{
 
 use crate::auto_grid::Auto;
 use crate::crowded::Crowding;
+use crate::edge_scroll;
 use crate::playing::{Head, Playing};
 use crate::track_list::shorten;
 use fq_devices::drum_kit::{self, PLACES};
@@ -75,12 +76,6 @@ const END_GRAB: f32 = 4.0;
 /// scroll bar is further out.
 const SIDE_INSIDE: f32 = 8.0;
 const SIDE_OUTSIDE: f32 = 1.0;
-/// The view scrolls when the end is dragged this close to a side, faster the closer it is.
-const SCROLL_ZONE: f32 = 24.0;
-const SCROLL_SPEED: f32 = 12.0;
-const SCROLL_FASTEST: f32 = 2_400.0;
-/// The longest that one step of scrolling counts, after a pause.
-const SCROLL_STEP: f32 = 0.05;
 /// The longest that a hit on a drum is made. It sounds the same however long it is.
 pub const HIT: i64 = TICKS_PER_SIXTEENTH;
 /// The shortest that a note can be made without the grid, which is 1/128.
@@ -2177,14 +2172,13 @@ impl PianoRoll {
             return 0.0;
         };
         let x = drag.point - self.rows.names();
-        let left = SCROLL_ZONE - x;
-        let right = x - (drag.width - SCROLL_ZONE);
+        let [left, right] = edge_scroll::speeds(x, drag.width);
         // Only towards where it is being taken. The end is often already near a side when it
         // is picked up.
         if left > 0.0 && drag.point < drag.from && self.across.visible().start > 0.0 {
-            -(left * SCROLL_SPEED).min(SCROLL_FASTEST)
+            -left
         } else if right > 0.0 && drag.point > drag.from {
-            (right * SCROLL_SPEED).min(SCROLL_FASTEST)
+            right
         } else {
             0.0
         }
@@ -2205,12 +2199,7 @@ impl PianoRoll {
             drag.scrolled_at = None;
             return false;
         }
-        let since = drag.scrolled_at.replace(now);
-        let seconds = since.map_or(0.0, |then| {
-            now.saturating_duration_since(then)
-                .as_secs_f32()
-                .min(SCROLL_STEP)
-        });
+        let seconds = edge_scroll::step(&mut drag.scrolled_at, now);
         let x = drag.point;
         if !self.across.scroll_by(speed * seconds) {
             return false;
