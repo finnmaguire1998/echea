@@ -121,7 +121,6 @@ fn main() {
             (crush::MIX, 50.0),
         ]);
         measure(&format!("Crush, {name}"), &mut device, crush_values, moving);
-    ];
         let mut device = drive::Drive::with_values(&[(drive::SHAPE, 2.0), (drive::DRIVE, 100.0)]);
         measure(&format!("Drive, {name}"), &mut device, drive_values, moving);
     }

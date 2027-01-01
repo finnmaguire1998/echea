@@ -10,7 +10,7 @@ use common::{RATE, noise, prepare, run, sine};
 use fq_devices::effect_presets::{EffectPreset, effect_presets};
 use fq_devices::{create, crush, drive, echo, equaliser, filter, reverb, tone, utility};
 
-const EFFECTS: [&str; 7] = [
+const EFFECTS: [&str; 8] = [
     echo::ID,
     filter::ID,
     utility::ID,
