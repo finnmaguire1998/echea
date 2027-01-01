@@ -434,3 +434,12 @@ test('the header links to Help, and marks it on every help page', async ({ page 
     await expect(link).toHaveAttribute('aria-current', 'page');
   }
 });
+
+test('on a phone a help page shows each picture large enough to read', async ({ page }) => {
+  test.skip(!phone(page), 'a wide screen shows the whole picture');
+  await page.goto('./help/drum-parts/');
+  for (const picture of await page.locator('main img:visible').all()) {
+    expect((await picture.boundingBox()).width).toBeGreaterThan(page.viewportSize().width * 1.4);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
