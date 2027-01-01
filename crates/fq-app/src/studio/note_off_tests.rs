@@ -99,6 +99,14 @@ fn an_off_note_is_not_heard() {
 }
 
 #[test]
+fn making_an_off_note_louder_does_not_play_it() {
+    let mut t = two();
+    t.do_now(OFF);
+    t.do_now(ActionId::Louder);
+    assert_eq!(t.listen(96_000), 0.0);
+}
+
+#[test]
 fn find_and_the_edit_menu_have_it() {
     let mut t = two();
     assert!(t.can(OFF));

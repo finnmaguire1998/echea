@@ -82,7 +82,7 @@ impl PianoRoll {
         }
         let by = if louder { LOUDER } else { -LOUDER };
         let group = self.targets();
-        let Some((_, first)) = earliest(&group) else {
+        let Some((id, first)) = earliest(&group) else {
             return;
         };
         self.anchor = None;
@@ -99,7 +99,7 @@ impl PianoRoll {
         self.message = Some(loudness_text(first.velocity));
         self.last.1 = first.velocity;
         if heard && !commands.is_empty() {
-            self.hear(first);
+            self.hear_of(id, first);
         }
         self.commands.extend(commands);
     }
