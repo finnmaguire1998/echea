@@ -1168,7 +1168,7 @@ impl Instrument {
         let (first, rest): (Vec<_>, Vec<_>) = used.partition(|p| p.main || one_drum);
         let mut cells = Vec::new();
         for parameter in first {
-            let (cell, control) = Cell::main(tree, id, parameter, &parameter.name);
+            let (cell, control) = Cell::main(tree, id, &device.id, parameter, &parameter.name);
             self.shown.controls.push(control);
             cells.push(cell);
         }
@@ -1181,7 +1181,7 @@ impl Instrument {
                 let cells = Vec::new();
                 blocks.push(Block { name, cells });
             }
-            let (cell, control) = Cell::new(tree, id, parameter);
+            let (cell, control) = Cell::new(tree, id, &device.id, parameter);
             self.shown.controls.push(control);
             let block = blocks.last_mut().expect("a block was just added");
             block.cells.push(cell);
@@ -1215,12 +1215,12 @@ impl Instrument {
             for main in all.clone().filter(|p| p.main && p.name == place.name) {
                 // Its part of the card has its name already. "Levels" holds each drum's level.
                 let label = main.group.strip_suffix('s').unwrap_or(&main.group);
-                let (cell, control) = Cell::main(tree, id, main, label);
+                let (cell, control) = Cell::main(tree, id, &device.id, main, label);
                 self.shown.controls.push(control);
                 own.push(cell);
             }
             for parameter in all.filter(|p| !p.main && p.group == place.name) {
-                let (cell, control) = Cell::new(tree, id, parameter);
+                let (cell, control) = Cell::new(tree, id, &device.id, parameter);
                 self.shown.controls.push(control);
                 own.push(cell);
             }

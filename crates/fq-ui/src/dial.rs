@@ -132,6 +132,8 @@ pub struct Dial {
     label: String,
     /// What it does to the sound. Empty if nothing says.
     about: Cow<'static, str>,
+    /// The usual name for it. Can be empty.
+    also: Cow<'static, str>,
     range: DialRange,
     show: Box<dyn Fn(f64) -> String>,
     value: f64,
@@ -172,6 +174,7 @@ impl Dial {
         let mut dial = Self {
             label: label.into(),
             about: Cow::Borrowed(""),
+            also: Cow::Borrowed(""),
             range,
             show: Box::new(show),
             value: range.nearest(range.default),
@@ -194,6 +197,12 @@ impl Dial {
     /// Explains what it does, while the pointer rests on it.
     pub fn about(mut self, text: impl Into<Cow<'static, str>>) -> Self {
         self.about = text.into();
+        self
+    }
+
+    /// Says what others usually call it, in a line of its own in the box.
+    pub fn also(mut self, text: impl Into<Cow<'static, str>>) -> Self {
+        self.also = text.into();
         self
     }
 
@@ -391,10 +400,11 @@ impl Widget for Dial {
 
     fn help(&self) -> Option<Help> {
         // Without a sentence there is nothing to add to the name on screen.
-        (!self.about.is_empty()).then(|| Help {
+        (!self.about.is_empty() || !self.also.is_empty()).then(|| Help {
             name: self.label.clone(),
             shortcut: String::new(),
             about: self.about.clone(),
+            also: self.also.clone(),
         })
     }
 

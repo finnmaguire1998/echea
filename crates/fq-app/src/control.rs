@@ -11,7 +11,7 @@ use fq_ui::{
     tree::{Action, LayoutCtx, Size, Tree, WidgetId},
 };
 
-use crate::{label::Label, piano_roll};
+use crate::{label::Label, piano_roll, usual_names::also_called};
 
 /// Between lines of controls.
 pub const ROW_GAP: f32 = 8.0;
@@ -118,16 +118,18 @@ impl Cell {
     pub fn new(
         tree: &mut Tree,
         parent: WidgetId,
+        device: &str,
         parameter: &ParameterDescriptor,
     ) -> (Self, Control) {
+        let also = also_called(device, parameter.id).unwrap_or_default();
         let (cell, id) = match small_dial(parameter) {
             Some(dial) => {
-                let id = tree.add(parent, dial);
+                let id = tree.add(parent, dial.also(also));
                 (Self::Dial(id), id)
             }
             None => {
                 let name = tree.add(parent, Label::new(parameter.name.clone()));
-                let id = tree.add(parent, choice(parameter));
+                let id = tree.add(parent, choice(parameter).also(also));
                 (Self::Menu { name, id }, id)
             }
         };
@@ -138,13 +140,15 @@ impl Cell {
     pub fn main(
         tree: &mut Tree,
         parent: WidgetId,
+        device: &str,
         parameter: &ParameterDescriptor,
         name: &str,
     ) -> (Self, Control) {
         let Some(dial) = main_control(parameter, name) else {
-            return Self::new(tree, parent, parameter);
+            return Self::new(tree, parent, device, parameter);
         };
-        let id = tree.add(parent, dial);
+        let also = also_called(device, parameter.id).unwrap_or_default();
+        let id = tree.add(parent, dial.also(also));
         (Self::Main(id), Control::new(id, parameter))
     }
 
