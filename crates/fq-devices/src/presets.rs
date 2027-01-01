@@ -1983,6 +1983,7 @@ pub const PRESETS: &[Preset] = &[
             (FILTER_PANEL, PANEL_REMOVED),
             (VOLUME_DECAY, 600.0),
             (VOLUME_SUSTAIN, 40.0),
+            (OUTPUT_LEVEL, 3.0),
         ],
     },
     Preset {
