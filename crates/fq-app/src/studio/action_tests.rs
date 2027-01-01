@@ -302,6 +302,7 @@ fn check_every_button(t: &mut Test) {
     if row.is_synth() {
         let synth = row.synth();
         left_out.extend(synth.panels.iter().map(|panel| panel.menu));
+        left_out.extend(synth.core.waves.iter().filter_map(|wave| wave.menu));
         // The two titles in this list do nothing.
         titles.extend(row.add_panel().iter().flat_map(|id| [(*id, 0), (*id, 5)]));
     }
@@ -591,6 +592,8 @@ fn every_reason_comes_and_goes() {
     let panel = AddPanel(Panel::Slide);
     let only = Some("Only the synth has panels.");
     assert_eq!((t.reason(panel), busy.reason(panel)), (only, None));
+    let only = Some("Only the synth has waves.");
+    assert_eq!((t.reason(AddWave), busy.reason(AddWave)), (only, None));
     let there = Some("It is already added.");
     assert_eq!(busy.reason(AddPanel(Panel::Filter)), there);
     // Effects.

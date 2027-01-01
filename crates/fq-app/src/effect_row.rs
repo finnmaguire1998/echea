@@ -97,6 +97,13 @@ pub enum Request {
     /// Turns it off or on.
     SwitchPanel(Panel),
     RemovePanel(Panel),
+    /// The first wave of the synth that is missing.
+    AddWave,
+    /// Bring the wave at this place into view.
+    ShowWave(usize),
+    /// Turns it off or on.
+    SwitchWave(usize),
+    RemoveWave(usize),
 }
 
 /// An effect of this type, or `None` if this version has none.

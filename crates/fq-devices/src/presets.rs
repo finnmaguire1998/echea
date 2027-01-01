@@ -608,6 +608,34 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        id: PresetId(224),
+        name: "Three Storeys",
+        category: Category::Bass,
+        about: "Layered, solid",
+        also: "sub stack analogue",
+        values: &[
+            (TUNING_2, 12.0),
+            (FINE_2, 5.0),
+            (LEVEL_2, -11.0),
+            (WAVE_3_STATE, WAVE_ON),
+            (LEVEL_3, -3.0),
+            // The deep wave goes past the filter, so that it stays steady.
+            (FILTER_WAVES, 3.0),
+            (CUTOFF, 600.0),
+            (RESONANCE, 3.0),
+            (SHAPE_AMOUNT, 2.2),
+            (FILTER_ATTACK, 1.0),
+            (FILTER_DECAY, 240.0),
+            (FILTER_SUSTAIN, 20.0),
+            (VOLUME_ATTACK, 2.0),
+            (VOLUME_DECAY, 900.0),
+            (VOLUME_SUSTAIN, 70.0),
+            (VOLUME_RELEASE, 90.0),
+            (TOUCH_BRIGHTNESS, 1.5),
+            (OUTPUT_LEVEL, 4.0),
+        ],
+    },
+    Preset {
         id: PresetId(7),
         name: "Paper Kite",
         category: Category::Lead,
@@ -2586,6 +2614,39 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        id: PresetId(225),
+        name: "Four Winds",
+        category: Category::Pad,
+        about: "Wide, layered",
+        also: "analogue lush stack",
+        values: &[
+            (FINE_1, -6.0),
+            (LEVEL_2, -2.0),
+            (FINE_2, 8.0),
+            (WAVE_3, 1.0),
+            (WAVE_3_STATE, WAVE_ON),
+            (FINE_3, 4.0),
+            (WAVE_4_STATE, WAVE_ON),
+            (FINE_4, -9.0),
+            (LEVEL_4, -14.0),
+            (CUTOFF, 1_100.0),
+            (RESONANCE, 1.0),
+            (SHAPE_AMOUNT, 1.0),
+            (FILTER_ATTACK, 1_200.0),
+            (FILTER_DECAY, 2_000.0),
+            (FILTER_SUSTAIN, 60.0),
+            (FILTER_RELEASE, 1_500.0),
+            (VOLUME_ATTACK, 600.0),
+            (VOLUME_DECAY, 1_500.0),
+            (VOLUME_SUSTAIN, 85.0),
+            (VOLUME_RELEASE, 1_500.0),
+            (LFO_SPEED, 0.2),
+            (WOBBLE, 0.3),
+            (SPREAD, 90.0),
+            (OUTPUT_LEVEL, -4.0),
+        ],
+    },
+    Preset {
         id: PresetId(63),
         name: "Paper Orchestra",
         category: Category::Strings,
@@ -3942,8 +4003,8 @@ mod tests {
         let groups = [
             Bass, Lead, Pluck, Bells, Keys, Organ, Pad, Strings, Brass, Effects,
         ];
-        assert_eq!(groups.map(count), [21, 18, 14, 10, 12, 6, 17, 8, 8, 8]);
-        assert_eq!(PRESETS.len(), 122);
+        assert_eq!(groups.map(count), [22, 18, 14, 10, 12, 6, 18, 8, 8, 8]);
+        assert_eq!(PRESETS.len(), 124);
     }
 
     #[test]

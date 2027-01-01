@@ -8,9 +8,9 @@ use std::f32::consts::TAU;
 
 use fq_devices::{
     controls::{
-        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, LEVEL_1, LEVEL_2,
-        RESONANCE, SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, TUNING_1, TUNING_2, VOLUME_ATTACK,
-        VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN, WAVE_1, WAVE_2, WOBBLE,
+        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, RESONANCE,
+        SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
+        VOLUME_SUSTAIN, WAVE_1, WOBBLE,
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
@@ -23,12 +23,13 @@ use fq_ui::graph::{Drawing, Graph, Point};
 
 use crate::{
     control::{SILENT_DB, shown},
+    synth_panels::{WAVE_CONTROLS, WAVE_NAMES},
     usual_names::also_called,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
-    /// One of the synth's two waves.
+    /// One of the synth's waves.
     Wave(usize),
     /// What the synth's filter lets through.
     Kept,
@@ -142,8 +143,7 @@ impl Picture {
     /// Words for people who cannot see it, and what is written below it.
     pub fn words(self) -> (&'static str, [&'static str; 2]) {
         match self {
-            Self::Wave(0) => ("Wave 1", ["", ""]),
-            Self::Wave(_) => ("Wave 2", ["", ""]),
+            Self::Wave(place) => (WAVE_NAMES[place], ["", ""]),
             Self::Kept => ("What the filter keeps", ["", ""]),
             Self::NoteFilter => ("The filter during each note", ["", ""]),
             Self::Sweep => ("The sweep of the filter", ["", ""]),
@@ -598,7 +598,7 @@ fn solve(parameter: &ParameterDescriptor, target: f32, heard: impl Fn(f32) -> f3
 
 /// Two or so turns of a wave, as high as it is loud.
 fn wave(place: usize, value: Values) -> Drawing {
-    let [shape, tuning, level] = [[WAVE_1, TUNING_1, LEVEL_1], [WAVE_2, TUNING_2, LEVEL_2]][place];
+    let [shape, tuning, _, level] = WAVE_CONTROLS[place];
     let count = WAVE_COUNT * (value(tuning) / 12.0).exp2();
     let level = value(level);
     let height = if level <= SILENT_DB {
@@ -1079,12 +1079,14 @@ mod tests {
         }
     }
 
-    const ALL: [Picture; 16] = [
+    const ALL: [Picture; 18] = [
         Picture::Filter,
         Picture::Bands,
         Picture::Room,
         Picture::Wave(0),
         Picture::Wave(1),
+        Picture::Wave(2),
+        Picture::Wave(3),
         Picture::Kept,
         Picture::NoteFilter,
         Picture::Sweep,

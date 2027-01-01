@@ -211,6 +211,8 @@ pub enum ActionId {
     AddEffect(&'static str),
     /// To the synth of the chosen track.
     AddPanel(Panel),
+    /// To the synth of the chosen track.
+    AddWave,
     /// Switch, move or remove the effect whose controls show.
     Effect(effect_row::Choice),
     /// Show the controls of the instrument, or of an effect.
@@ -342,6 +344,7 @@ pub fn all() -> Vec<ActionId> {
         MoreInstruments,
     ]);
     all.extend(Panel::ALL.map(AddPanel));
+    all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
@@ -478,6 +481,7 @@ impl ActionId {
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
             Self::AddPanel(Panel::Spread) => "sound.add_spread",
             Self::AddPanel(Panel::Slide) => "sound.add_slide",
+            Self::AddWave => "sound.add_wave",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
@@ -592,7 +596,7 @@ impl ActionId {
             Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
                 "Effects"
             }
-            Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
+            Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
         }
     }
 
@@ -732,6 +736,7 @@ impl ActionId {
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
             Self::AddPanel(Panel::Spread) => "wide stereo thick unison synth",
             Self::AddPanel(Panel::Slide) => "glide portamento mono legato synth",
+            Self::AddWave => "new oscillator layer thicker synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
@@ -1417,6 +1422,7 @@ mod tests {
             "sound.add_filter",
             "sound.add_spread",
             "sound.add_slide",
+            "sound.add_wave",
             "effects.switch",
             "effects.duplicate",
             "effects.earlier",
@@ -1428,11 +1434,11 @@ mod tests {
         // The synth's sounds in the order of its list, and then the kits.
         let synth = [
             1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
-            7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12, 74,
-            75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91, 221,
-            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53,
-            54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214,
-            215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
+            224, 7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12,
+            74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91,
+            221, 14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16,
+            53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 225, 63, 64, 65, 66, 67,
+            68, 214, 215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
         ];
         ids.extend(
             synth
