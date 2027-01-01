@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Tests what check.sh runs in full and as `check.sh mac`. It runs a copy in a small
+# repository with a pretend `cargo`, so it builds and tests nothing.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/repo/scripts" "$tmp/repo/.claude/hooks" "$tmp/repo/crates/fq-engine"
+export PATH="$tmp/bin:$PATH" FAKE_LOG=$tmp/log
+# Records what it is asked to do, and fails when the request holds $FAKE_FAIL.
+cat >"$tmp/bin/cargo" <<'FAKE'
+#!/bin/sh
+echo "cargo $*" >>"$FAKE_LOG"
+case "$*" in *"${FAKE_FAIL:-nothing fails}"*) exit 1 ;; esac
+FAKE
+chmod +x "$tmp/bin/cargo"
+cp "$here/check.sh" "$tmp/repo/scripts/"
+for stub in .claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh; do
+  printf '#!/bin/sh\necho "%s" >>"$FAKE_LOG"\n' "$stub" >"$tmp/repo/$stub"
+  chmod +x "$tmp/repo/$stub"
+done
+git -C "$tmp/repo" init -q
+git -C "$tmp/repo" add --all
+git -C "$tmp/repo" -c user.name=test -c user.email=test@example.com commit -qm start
+record=$tmp/repo/.git/fq-checked-tree
+
+failures=0
+fail() { failures=$((failures + 1)); echo "FAILED: $1" >&2; }
+# Runs the copy, leaving what it ran in $ran and its exit status in $status.
+run() {
+  : >"$FAKE_LOG"
+  rm -f "$record"
+  "$tmp/repo/scripts/check.sh" "$@" >"$tmp/out" 2>&1
+  status=$?
+  ran=$(cat "$FAKE_LOG")
+}
+has() { grep -qF -- "$1" <<<"$ran" || fail "$2 did not run: $1"; }
+lacks() { if grep -qF -- "$1" <<<"$ran"; then fail "$2 ran: $1"; fi; }
+
+everything='cargo test --workspace --locked --no-fail-fast'
+others='cargo test --workspace --exclude fq-app --locked --no-fail-fast'
+layout='cargo test -p fq-app --locked --no-fail-fast layout_tests'
+both=(.claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh
+  'cargo fmt' 'cargo clippy')
+linux_only=('cargo deny' 'cargo build')
+
+run
+[ $status -eq 0 ] || fail "a full run failed"
+has "$everything" "a full run"
+for step in "${both[@]}" "${linux_only[@]}"; do has "$step" "a full run"; done
+[ -f "$record" ] || fail "a full run did not record that the checks passed"
+
+run mac
+[ $status -eq 0 ] || fail "the Mac checks failed"
+has "$others" "mac"
+has "$layout" "mac"
+lacks "$everything" "mac"
+for step in "${both[@]}"; do has "$step" "mac"; done
+for step in "${linux_only[@]}"; do lacks "$step" "mac"; done
+[ ! -f "$record" ] || fail "the Mac checks alone recorded that the checks passed"
+
+FAKE_FAIL='--exclude fq-app' run mac
+[ $status -ne 0 ] || fail "a failing test outside the app passed on a Mac"
+FAKE_FAIL='layout_tests' run mac
+[ $status -ne 0 ] || fail "a failing layout test passed on a Mac"
+
+run everything
+[ $status -eq 2 ] || fail "an unknown part was not refused"
+[ -z "$ran" ] || fail "an unknown part ran something"
+
+if [ $failures -ne 0 ]; then
+  echo "$failures checks of check.sh failed." >&2
+  exit 1
+fi
+echo "check.sh runs what it should."
