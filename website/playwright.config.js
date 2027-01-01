@@ -25,6 +25,8 @@ export default defineConfig({
           ...devices[browser === 'webkit' ? 'Desktop Safari' : 'Desktop Chrome'],
           viewport,
           colorScheme,
+          // Most tests look at the page with its movement off. The movement has its own.
+          contextOptions: { reducedMotion: 'reduce' },
           // A browser already on the computer can be named, in place of the one
           // Playwright downloads.
           ...(browser === 'chromium' && process.env.CHROMIUM_PATH
