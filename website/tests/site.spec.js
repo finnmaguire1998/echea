@@ -366,6 +366,12 @@ test('on a phone the open menu shows a cross whose lines share a centre', async 
   test.skip(!phone(page), 'there is no menu button on a wide screen');
   await page.goto('./');
   await page.getByRole('button', { name: 'Menu' }).click();
+  // The icon sits level with its neighbours.
+  const middle = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return box.y + box.height / 2;
+  };
+  expect(await middle('#menu svg')).toBeCloseTo(await middle('header .code svg'), 0);
   const [one, two] = await page
     .locator('#menu .one, #menu .two')
     .evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().toJSON()));
