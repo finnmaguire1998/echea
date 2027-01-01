@@ -16,14 +16,14 @@ const technical = [
   title="How Echea is built"
   description="How Echea works: its own audio engine, exact timing and recovery after a crash."
 >
-<div class="in head"><h1>Under the bonnet</h1><p class="lead">How Echea keeps time, makes sound and looks after your songs.</p></div>
+<div class="in head"><h1>Under the bonnet</h1><p class="lead">How Echea keeps time, makes sound and looks after your songs.</p><p class="small">Coming soon. There is no download yet.</p></div>
 
-<section><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Echea counts 80,640 steps to a beat. That divides evenly by 3, 4, 5 and 7, so every note below starts exactly on a step.</p></div>
+<section><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Echea counts 80,640 steps to a beat. That divides evenly by 3, 4, 5 and 7, so each part below starts exactly on a step. This shows how finely time is counted, not the grids you can choose.</p></div>
 <ul class="beats">{beats.map(([parts, name, steps], row) => (
 <li><p><b>{name}</b> {steps} steps each</p><div class="beat" aria-hidden="true" style={`--c:var(--t${row})`}>{Array.from({ length: parts }, () => <i></i>)}</div></li>
 ))}</ul></div></section>
 
-<section><div class="in"><div class="head"><h2>The rest of it.</h2></div>
+<section><div class="in"><div class="head"><h2>How it’s put together.</h2></div>
 <dl class="spec">{technical.map(([heading, text]) => (
 <div><dt>{heading}</dt><dd><span>{text}</span></dd></div>
 ))}</dl></div></section>
