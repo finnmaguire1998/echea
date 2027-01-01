@@ -20,6 +20,7 @@ use fq_ui::{
     },
 };
 
+use crate::edge_scroll;
 use crate::loudness::{Line, Loudness, STEP};
 use crate::playing::{Head, Playing};
 use crate::{
@@ -53,13 +54,6 @@ const EDGE: f64 = 8.0;
 const LEAST_EDGE: f64 = 6.0;
 /// How far the pointer moves before it drags. Less is a click.
 const SLACK: f32 = 4.0;
-/// How close to a side of the view a clip can be dragged before the view scrolls, and how fast,
-/// in points a second for each point further out.
-const SCROLL_ZONE: f32 = 24.0;
-const SCROLL_SPEED: f32 = 12.0;
-const SCROLL_FASTEST: f32 = 2_400.0;
-/// The longest that one step of scrolling counts, after a pause.
-const SCROLL_STEP: f32 = 0.05;
 /// How much of a clip that would be trimmed shows through.
 const COVERED: f32 = 0.65;
 /// How much of its colour a clip keeps while the song plays and it is not playing.
@@ -1161,16 +1155,14 @@ impl Timeline {
         };
         let x = drag.point[0];
         let seen = self.across.visible();
-        let left = SCROLL_ZONE - x;
-        let right = x - (self.width - SCROLL_ZONE);
-        let speed = if left > 0.0 && seen.start > 0.0 {
-            -left * SCROLL_SPEED
+        let [left, right] = edge_scroll::speeds(x, self.width);
+        if left > 0.0 && seen.start > 0.0 {
+            -left
         } else if right > 0.0 && seen.end < self.content() as f64 {
-            right * SCROLL_SPEED
+            right
         } else {
             0.0
-        };
-        speed.clamp(-SCROLL_FASTEST, SCROLL_FASTEST)
+        }
     }
 
     /// Whether the view is scrolling under a drag, so another frame must follow.
@@ -1185,12 +1177,7 @@ impl Timeline {
             self.scrolled_at = None;
             return false;
         }
-        let since = self.scrolled_at.replace(now);
-        let seconds = since.map_or(0.0, |then| {
-            now.saturating_duration_since(then)
-                .as_secs_f32()
-                .min(SCROLL_STEP)
-        });
+        let seconds = edge_scroll::step(&mut self.scrolled_at, now);
         if !self.scroll(speed * seconds) {
             return false;
         }

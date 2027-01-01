@@ -1,15 +1,13 @@
 //! An effect that sets how loud and how wide a sound is.
 
-use std::sync::Arc;
-
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
-    Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
-    ProcessConfig, ProcessContext, Tail,
+    Curve, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
 };
 
-use crate::effect::{Controls, GLIDE_MS, Step, go_through};
+use crate::effect::{Controls, GLIDE_MS, effect_device};
+use crate::level::{SILENT_DB, amplitude, narrowed};
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.utility";
@@ -18,8 +16,6 @@ pub const LEVEL: ParameterId = ParameterId(1);
 pub const WIDTH: ParameterId = ParameterId(2);
 pub const BASS_IN_MIDDLE: ParameterId = ParameterId(3);
 
-/// The lowest Level, which is silent.
-const SILENT_DB: f32 = -60.0;
 /// Below this, Bass in middle makes both sides the same.
 const BASS_HERTZ: f32 = 120.0;
 /// How long the filter for Bass in middle rings.
@@ -32,68 +28,7 @@ pub struct Utility {
     sound: Option<Sound>,
 }
 
-impl Utility {
-    /// Every control at its default.
-    pub fn new() -> Self {
-        Self::with_values(&[])
-    }
-
-    /// Starts with these values instead. Limits them to what each control allows, and
-    /// ignores controls it does not have.
-    pub fn with_values(values: &[(ParameterId, f32)]) -> Self {
-        Self {
-            controls: Controls::new(descriptor(), values),
-            sound: None,
-        }
-    }
-}
-
-impl Default for Utility {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Device for Utility {
-    fn descriptor(&self) -> Arc<DeviceDescriptor> {
-        Arc::clone(&self.controls.descriptor)
-    }
-
-    fn prepare(&mut self, config: &ProcessConfig) {
-        self.sound = Some(Sound::new(config.sample_rate as f32, self.controls.values));
-    }
-
-    fn process(&mut self, context: ProcessContext<'_>) {
-        let Self { controls, sound } = self;
-        go_through(context, |step| match step {
-            Step::Sound(left, right) => {
-                if let Some(sound) = sound {
-                    sound.render(left, right);
-                }
-            }
-            Step::Set(id, value) => {
-                controls.set(id, value);
-                if let Some(sound) = sound {
-                    sound.follow(controls.values);
-                }
-            }
-        });
-    }
-
-    fn reset(&mut self) {
-        if let Some(sound) = &mut self.sound {
-            sound.reset(self.controls.values);
-        }
-    }
-
-    fn latency_samples(&self) -> u32 {
-        0
-    }
-
-    fn tail(&self) -> Tail {
-        Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
-    }
-}
+effect_device!(Utility);
 
 /// Everything that `prepare` makes.
 struct Sound {
@@ -136,11 +71,7 @@ impl Sound {
     }
 
     fn follow(&mut self, [level, width, bass]: [f32; 3]) {
-        let level = if level <= SILENT_DB {
-            0.0
-        } else {
-            10_f32.powf(level / 20.0)
-        };
+        let level = amplitude(level);
         let width = width / 100.0;
         self.bass_on = bass > 0.0;
         self.at_defaults = level == 1.0 && width == 1.0 && !self.bass_on;
@@ -202,11 +133,6 @@ impl Sound {
             0
         }
     }
-}
-
-/// Limits the sample to what fits.
-fn narrowed(sample: f64) -> f32 {
-    sample.max(f64::from(f32::MIN)).min(f64::from(f32::MAX)) as f32
 }
 
 fn descriptor() -> DeviceDescriptor {

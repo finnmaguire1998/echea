@@ -1151,8 +1151,6 @@ impl Widget for Rename {
         Handled::Yes
     }
 
-    fn paint(&self, _: &mut PaintCtx, _: &mut Scene) {}
-
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::GenericContainer);
     }
