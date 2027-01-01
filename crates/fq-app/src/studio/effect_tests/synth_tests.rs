@@ -4,6 +4,7 @@ use fq_devices::{
     controls::{CUTOFF, SHAPE_AMOUNT, SPREAD, SWEEP_WAVE, WAVE_1, WAVE_2_ON, WOBBLE},
     presets::PRESETS,
 };
+use fq_model::PadId;
 use fq_ui::graph::Graph;
 
 use super::{Mouse, *};
@@ -188,6 +189,91 @@ fn the_shapes_and_the_dot_change_a_wave() {
         t.one_step(|t| t.press_it(waves[1].switch.unwrap(), by));
         assert_eq!(value(&t, WAVE_2_ON), None);
     }
+}
+
+#[test]
+fn space_plays_after_a_click_on_a_shape_or_the_dot() {
+    let mut t = with_sound("Clear Morning", LARGE);
+    let waves = t.studio.sound_panel.synth().core.waves.clone();
+    for id in [waves[0].types[0], waves[1].switch.unwrap()] {
+        t.press_it(id, Mouse);
+        let song = t.studio.song().clone();
+        t.key(Key::Space);
+        assert!(t.studio.is_playing());
+        assert_eq!(*t.studio.song(), song);
+        t.key(Key::Space);
+    }
+}
+
+#[test]
+fn another_track_starts_at_its_list_of_sounds() {
+    let mut t = with_sound("Clear Morning", LARGE);
+    let list = t.studio.sound_panel.presets();
+    t.studio
+        .run(ActionId::AddPanel(Panel::Slide), false, &mut t.text);
+    assert_ne!(t.studio.sound_panel.panel().focus, list);
+    t.add_with(0);
+    assert_eq!(t.studio.sound_panel.panel().focus, list);
+}
+
+/// A chosen rack with a synth on its only pad.
+fn on_a_pad() -> (Test, PadId) {
+    let mut t = with_sound("Clear Morning", (2_000.0, 800.0));
+    let song = t.studio.song();
+    let (rack, pad) = (song.new_track_id(), song.new_pad_id());
+    let track = Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::RACK);
+    t.studio.apply(Command::AddTrack(rack, 1, Box::new(track)));
+    let info = PadInfo {
+        note: 36,
+        name: "Pad".into(),
+        color: 1,
+        volume_db: 0.0,
+        pan: 0.0,
+        muted: false,
+        cut_by: Default::default(),
+    };
+    let new = Box::new(Pad::new(info, t.studio.song().new_device_id()));
+    t.studio.apply(Command::AddPad(rack, pad, new));
+    t.studio.choose_place(1, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    (t, pad)
+}
+
+#[test]
+fn a_synth_on_a_pad_has_its_own_panels() {
+    let (mut t, pad) = on_a_pad();
+    assert_eq!(t.studio.sound_panel.pad(), Some(pad));
+    assert_eq!(t.panels(), [Panel::Filter]);
+    let map = t.studio.tree.rect(t.studio.sound_panel.map());
+    let board = t.studio.tree.rect(t.studio.sound_panel.board.all);
+    let pads = t.studio.tree.rect(t.pad(36));
+    assert!(map.w > 0.0 && map.x >= board.x + board.w && map.x >= pads.x + pads.w);
+    let rack = t.studio.tracks.chosen;
+    let sounds = |t: &Test| {
+        let track = t.studio.song().track(rack).unwrap();
+        let on_pad = track.pads().next().unwrap().1.instrument().1.clone();
+        (track.instrument().1.clone(), on_pad)
+    };
+    let before = sounds(&t);
+    let switch = t.studio.sound_panel.synth().panel(Panel::Filter).switch;
+    t.one_step(|t| t.click_on(switch));
+    let after = sounds(&t);
+    assert_eq!(after.0, before.0, "the track's own sound is not heard");
+    assert_ne!(after.1, before.1);
+}
+
+#[test]
+fn a_rack_without_pads_shows_no_panel() {
+    let (mut t, pad) = on_a_pad();
+    t.studio.apply(Command::RemovePad(pad));
+    t.studio.choose_place(0, &mut t.text);
+    t.studio.refresh();
+    t.studio.choose_place(1, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert!(t.studio.sound_panel.is_rack());
+    assert_eq!(t.panels(), []);
 }
 
 #[test]

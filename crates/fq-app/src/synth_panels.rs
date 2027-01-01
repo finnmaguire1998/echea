@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 
 use fq_devices::{
     controls::*,
-    synth::{Synth, heard},
+    synth::{BRIGHTNESS_OCTAVES, Synth, heard},
 };
 use fq_engine::device::{Device, DeviceDescriptor, ParameterDescriptor, ParameterId};
 use fq_model::{Command, ControlId, DeviceId, Sound};
@@ -189,8 +189,12 @@ pub fn turn(sound: &mut Sound, id: ParameterId, to: f32) {
     match id {
         CUTOFF => {
             // Softness closes the filter by up to an octave.
-            set(sound, CUTOFF, to * (value(sound, SOFTNESS) / 100.0).exp2());
-            reset(sound, &[BRIGHTNESS]);
+            let cutoff = to * (value(sound, SOFTNESS) / 100.0).exp2();
+            set(sound, CUTOFF, cutoff);
+            // The old Brightness dial keeps what does not fit, such as 40 kHz.
+            let rest = (cutoff / value(sound, CUTOFF)).log2();
+            let rest = if rest.abs() < 1e-4 { 0.0 } else { rest };
+            set(sound, BRIGHTNESS, 100.0 * rest / BRIGHTNESS_OCTAVES);
         }
         VIBRATO | WOBBLE => {
             take_over_movement(sound);
@@ -653,6 +657,19 @@ mod tests {
                     let [a, b] = [&shown, &view(&now)].map(|s| value(s, other.id));
                     assert!((a - b).abs() <= 1e-4 * a.abs(), "{}", other.name);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn softness_leaves_the_whole_range_of_the_cutoff() {
+        for softness in [-100.0, -30.0, 0.0, 30.0, 100.0] {
+            let old = sound(&[(CUTOFF, 10_000.0), (BRIGHTNESS, 50.0), (SOFTNESS, softness)]);
+            for to in [20.0, 30.0, 1_000.0, 15_000.0, 20_000.0] {
+                let mut now = old.clone();
+                turn(&mut now, CUTOFF, to);
+                let shown = value(&view(&now), CUTOFF);
+                assert!((shown - to).abs() < 1e-3 * to, "{softness}: {to}, {shown}");
             }
         }
     }

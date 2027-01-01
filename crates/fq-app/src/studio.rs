@@ -970,6 +970,10 @@ impl<O: Output> Studio<O> {
                         // An effect's lists are often clicked while the song plays.
                         self.free_space(event, text);
                     }
+                    if self.sound_panel.is_synth() {
+                        // So are the shapes of a wave, and its dot.
+                        self.free_space_after_press(&action, event, text);
+                    }
                 }
             }
         }

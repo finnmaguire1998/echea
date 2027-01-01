@@ -38,7 +38,7 @@ pub(crate) const WHEEL_SECONDS: f32 = 0.01;
 /// How much vibrato the modulation wheel adds at its end, in semitones.
 const WHEEL_VIBRATO: f32 = 0.5;
 /// How far a note can open or close the filter by itself, in octaves. As the Brightness dial.
-const BRIGHTNESS_OCTAVES: f32 = 4.0;
+pub const BRIGHTNESS_OCTAVES: f32 = 4.0;
 /// Leaves room for several notes below the ceiling.
 const VOICE_GAIN: f32 = 0.15;
 /// `Envelope` allows no longer time.

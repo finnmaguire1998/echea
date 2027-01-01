@@ -518,7 +518,7 @@ impl SoundPanel {
         let shown = song.track(track).expect("the chosen track is in the song");
         let is_other = std::mem::replace(&mut self.track, track) != track;
         if is_other {
-            self.chosen = None;
+            self.choose(None);
             (self.pad, self.all_drums, self.bank) = (None, false, rack::BANKS[3]);
             for meter in self.meters() {
                 meter_of(tree, meter).clear();
@@ -548,13 +548,10 @@ impl SoundPanel {
         };
         changed |= shown_changed;
         self.item = item;
-        self.panels = match &self.now().synth {
-            Some(_) => synth_panels::Panel::ALL
-                .into_iter()
-                .filter(|panel| synth_panels::state(*panel, sound) != State::Hidden)
-                .collect(),
-            None => Vec::new(),
-        };
+        self.panels = synth_panels::Panel::ALL.into();
+        let is_synth = self.is_synth();
+        self.panels
+            .retain(|panel| is_synth && synth_panels::state(*panel, sound) != State::Hidden);
         if let (Some(id), Some(pad)) = (self.pad, pad) {
             let solo = self.solo.contains(&id);
             changed |= self.pad_card.show(tree, shown, (id, pad), solo);
@@ -732,7 +729,9 @@ impl SoundPanel {
 
     /// The edits that a request about a panel leads to. Empty if nothing changes.
     pub fn panel_edits(&self, asked: Request, (song, track): (&Song, TrackId)) -> Vec<Command> {
-        let (device, sound) = instrument(song, track);
+        let shown = song.track(track).expect("the chosen track is in the song");
+        let pad = self.pad.and_then(|id| pad_of(shown, id));
+        let (device, sound) = pad.map_or_else(|| shown.instrument(), |pad| pad.instrument());
         let mut after = sound.clone();
         match asked {
             _ if !self.is_synth() => {}
@@ -849,8 +848,7 @@ impl SoundPanel {
     /// Shows a pad's cards, or with `None` those of "All drums". Show the song afterwards.
     pub fn choose_pad(&mut self, pad: Option<PadId>) {
         if (self.pad, self.all_drums) != (pad, pad.is_none()) {
-            self.chosen = None;
-            self.reveal = true;
+            self.go_to(None);
         }
         (self.pad, self.all_drums) = (pad, pad.is_none());
     }
@@ -1708,8 +1706,8 @@ impl Widget for SoundArea {
         self.map_shows.set(map_shows);
         if map_shows {
             top = route_map::HEIGHT;
-            ctx.layout_child(map, Size::new(max.w, top));
-            ctx.place_child(map, 0.0, 0.0);
+            ctx.layout_child(map, Size::new(max.w - left, top));
+            ctx.place_child(map, left, 0.0);
         }
         ctx.layout_child(chain, Size::new(max.w - left, max.h - top));
         ctx.place_child(chain, left, top);
