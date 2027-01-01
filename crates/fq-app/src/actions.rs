@@ -66,6 +66,34 @@ impl KeyChoice {
     }
 }
 
+/// How the loop moves or changes length, without the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopEdit {
+    /// On by its own length.
+    Later,
+    /// Back by its own length.
+    Earlier,
+    /// Twice as long, from its start.
+    Longer,
+    /// Half as long, from its start.
+    Shorter,
+    /// Start at the place that is playing, or at the cursor.
+    StartHere,
+    /// End there.
+    EndHere,
+}
+
+impl LoopEdit {
+    pub const ALL: [Self; 6] = [
+        Self::Later,
+        Self::Earlier,
+        Self::Longer,
+        Self::Shorter,
+        Self::StartHere,
+        Self::EndHere,
+    ];
+}
+
 /// Everything the app can do, whether from a button, a menu, a shortcut or the box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionId {
@@ -79,6 +107,14 @@ pub enum ActionId {
     Redo,
     New,
     Open,
+    /// Open the song at this place of the list of recent ones.
+    OpenRecent(u8),
+    /// Empty that list.
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        expect(dead_code, reason = "only the Mac's menu has it")
+    )]
+    ClearRecent,
     Save,
     SaveAs,
     /// Open a copy of the song from before an earlier save.
@@ -130,6 +166,8 @@ pub enum ActionId {
     Loop,
     /// Put the loop around the chosen clip.
     LoopClip,
+    /// Move or resize the loop.
+    LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
     /// With this type of instrument.
@@ -256,6 +294,9 @@ pub fn all() -> Vec<ActionId> {
         Draw,
         Snap,
     ];
+    let after = all.iter().position(|action| *action == LoopClip);
+    let after = after.map_or(all.len(), |place| place + 1);
+    all.splice(after..after, self::LoopEdit::ALL.map(ActionId::LoopEdit));
     let after = all.iter().position(|action| *action == Steps);
     let after = after.unwrap_or(all.len());
     all.splice(after..after, ToolKind::ALL.map(Reshape));
@@ -290,7 +331,14 @@ pub fn all() -> Vec<ActionId> {
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
-    all.extend([PadChoice::Mute, PadChoice::Solo, PadChoice::Remove].map(Pad));
+    let pad = [
+        PadChoice::Mute,
+        PadChoice::Solo,
+        PadChoice::MoveOut,
+        PadChoice::CopyOut,
+        PadChoice::Remove,
+    ];
+    all.extend(pad.map(Pad));
     all
 }
 
@@ -307,6 +355,8 @@ impl ActionId {
             Self::Redo => "song.redo",
             Self::New => "song.new",
             Self::Open => "song.open",
+            // The list changes, and only the menu clears it.
+            Self::OpenRecent(_) | Self::ClearRecent => return None,
             Self::Save => "song.save",
             Self::SaveAs => "song.save_as",
             Self::EarlierSaves => "song.earlier_saves",
@@ -315,6 +365,14 @@ impl ActionId {
             Self::ClickOnlyRecording => "song.click_only_recording",
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
+            Self::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "song.loop_later",
+                LoopEdit::Earlier => "song.loop_earlier",
+                LoopEdit::Longer => "song.loop_longer",
+                LoopEdit::Shorter => "song.loop_shorter",
+                LoopEdit::StartHere => "song.loop_start",
+                LoopEdit::EndHere => "song.loop_end",
+            },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
@@ -412,6 +470,8 @@ impl ActionId {
             Self::Pad(choice) => match choice {
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
+                PadChoice::MoveOut => "pads.to_track",
+                PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
                 // It is the same as `ReplaceSound`.
                 PadChoice::Rename | PadChoice::Color | PadChoice::Replace => return None,
@@ -442,6 +502,8 @@ impl ActionId {
             | Self::Redo
             | Self::New
             | Self::Open
+            | Self::OpenRecent(_)
+            | Self::ClearRecent
             | Self::Save
             | Self::SaveAs
             | Self::EarlierSaves
@@ -450,6 +512,7 @@ impl ActionId {
             | Self::ClickOnlyRecording
             | Self::Loop
             | Self::LoopClip
+            | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
@@ -530,6 +593,8 @@ impl ActionId {
             Self::Redo => "again",
             Self::New => "create project",
             Self::Open => "load project",
+            Self::OpenRecent(_) => "recent song project load",
+            Self::ClearRecent => "forget recent songs",
             Self::Save => "keep",
             Self::SaveAs => "copy rename",
             Self::EarlierSaves => "versions history backup restore revert previous",
@@ -538,6 +603,14 @@ impl ActionId {
             Self::ClickOnlyRecording => "metronome beat silent",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
+            Self::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "repeat cycle forward next later",
+                LoopEdit::Earlier => "repeat cycle previous earlier",
+                LoopEdit::Longer => "repeat cycle double longer",
+                LoopEdit::Shorter => "repeat cycle halve shorter",
+                LoopEdit::StartHere => "repeat cycle set in point",
+                LoopEdit::EndHere => "repeat cycle set out point",
+            },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
@@ -1148,6 +1221,12 @@ mod tests {
             "song.click_only_recording",
             "song.loop",
             "song.loop_clip",
+            "song.loop_later",
+            "song.loop_earlier",
+            "song.loop_longer",
+            "song.loop_shorter",
+            "song.loop_start",
+            "song.loop_end",
             "clip.delete",
             "clip.split",
             "song.export",
@@ -1212,6 +1291,7 @@ mod tests {
             "reshape.swap_round",
             "reshape.slide",
             "reshape.wobble",
+            "reshape.new_melody",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1317,6 +1397,8 @@ mod tests {
                 "add.tom",
                 "mute",
                 "solo",
+                "to_track",
+                "copy_to_track",
                 "remove",
             ]
             .map(|pad| format!("pads.{pad}")),

@@ -38,6 +38,7 @@ scripts/test-board.sh
 scripts/test-miri.sh
 scripts/test-check.sh
 scripts/test-app-changed.sh
+scripts/test-make-mac-app.sh
 scripts/test-version.sh
 scripts/check-version.sh
 scripts/test-licences.sh
@@ -53,7 +54,7 @@ if [ "$part" = mac ]; then
   # Of the app's many tests, only some need a Mac. scripts/test-check.sh fails if
   # a file with such a test is left out here.
   cargo test --workspace --exclude fq-app --locked --no-fail-fast & pids+=($!)
-  cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests windows::tests & pids+=($!)
+  cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests actions::tests windows::tests & pids+=($!)
 else
   cargo test --workspace --locked --no-fail-fast & pids+=($!)
   cargo deny --locked check licenses bans sources & pids+=($!)

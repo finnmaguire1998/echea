@@ -17,7 +17,7 @@ FAKE
 chmod +x "$tmp/bin/cargo"
 cp "$here/check.sh" "$tmp/repo/scripts/"
 for stub in .claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh \
-  scripts/test-app-changed.sh scripts/test-version.sh scripts/check-version.sh \
+  scripts/test-app-changed.sh scripts/test-make-mac-app.sh scripts/test-version.sh scripts/check-version.sh \
   scripts/test-licences.sh scripts/licences.py; do
   printf '#!/bin/sh\necho "%s" >>"$FAKE_LOG"\n' "$stub" >"$tmp/repo/$stub"
   chmod +x "$tmp/repo/$stub"
@@ -42,10 +42,10 @@ lacks() { if grep -qF -- "$1" <<<"$ran"; then fail "$2 ran: $1"; fi; }
 
 everything='cargo test --workspace --locked --no-fail-fast'
 others='cargo test --workspace --exclude fq-app --locked --no-fail-fast'
-layout='cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests windows::tests'
+layout='cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests actions::tests windows::tests'
 fetch='cargo fetch --locked'
 both=(.claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh
-  scripts/test-app-changed.sh scripts/test-version.sh scripts/check-version.sh
+  scripts/test-app-changed.sh scripts/test-make-mac-app.sh scripts/test-version.sh scripts/check-version.sh
   scripts/test-licences.sh scripts/licences.py 'cargo fmt' "$fetch" 'cargo clippy')
 linux_only=('cargo deny' 'cargo build')
 

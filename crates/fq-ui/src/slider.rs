@@ -44,6 +44,8 @@ pub struct Slider {
     centered: bool,
     /// Room for the widest value, when it shares a line with the track.
     value_width: Option<f32>,
+    /// Writes a value in place of the number and unit.
+    shown_as: Option<fn(f64) -> String>,
 }
 
 impl Slider {
@@ -85,6 +87,7 @@ impl Slider {
             tells: false,
             centered: false,
             value_width: None,
+            shown_as: None,
         };
         slider.set_value(value);
         slider
@@ -111,6 +114,12 @@ impl Slider {
     /// Fills the track from its middle to the knob, for what goes both ways.
     pub fn centered(mut self) -> Self {
         self.centered = true;
+        self
+    }
+
+    /// Writes values in its own way, such as a note's name for its number.
+    pub fn shown_as(mut self, write: fn(f64) -> String) -> Self {
+        self.shown_as = Some(write);
         self
     }
 
@@ -189,6 +198,9 @@ impl Slider {
     }
 
     fn text_for(&self, value: f64) -> String {
+        if let Some(write) = self.shown_as {
+            return write(value);
+        }
         let numbers = [self.step, *self.range.start(), *self.range.end()];
         let decimals = (0..6)
             .find(|d| {
@@ -672,5 +684,11 @@ mod tests {
             f.up(point);
         }
         assert_eq!(f.tree.focused(), Some(id));
+    }
+
+    #[test]
+    fn a_value_can_be_written_in_its_own_way() {
+        let slider = volume().shown_as(|value| format!("number {value}"));
+        assert_eq!(slider.value_text(), "number 0");
     }
 }
