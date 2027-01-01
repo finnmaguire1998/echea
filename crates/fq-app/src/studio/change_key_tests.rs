@@ -240,9 +240,11 @@ fn the_menu_has_it_after_the_rows_and_fits_the_smallest_window() {
         menu.x + menu.w <= 640.0 && menu.y + menu.h <= 420.0,
         "{menu:?}"
     );
-    // The last but one, by the keys.
+    // Third from the last that can be chosen, by the keys.
     t.key(Key::End);
-    t.key(Key::Up);
+    for _ in 0..3 {
+        t.key(Key::Up);
+    }
     t.key(Key::Enter);
     assert!(t.studio.moves_with_key);
     let names: Vec<_> = KeyChoice::all().collect();

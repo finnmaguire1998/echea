@@ -297,7 +297,9 @@ mod tests {
         let pairs = (0..to.len()).map(|place| {
             let mut rest = to.to_vec();
             let taken = rest.remove(place);
-            from[0].abs_diff(taken).max(best_of_every_order(&from[1..], &rest))
+            from[0]
+                .abs_diff(taken)
+                .max(best_of_every_order(&from[1..], &rest))
         });
         pairs.min().unwrap()
     }

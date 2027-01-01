@@ -173,6 +173,11 @@ pub struct Keys {
     names: Vec<TextLayout>,
     /// The name of each C, from the lowest.
     octaves: Vec<TextLayout>,
+    /// While one key plays a chord: for each pitch, the chord's name if the key is white,
+    /// and whether it often comes next.
+    chords: Option<Vec<(Option<String>, bool)>>,
+    /// Those names, shaped, for the keys that show now.
+    chord_words: Vec<(u8, TextLayout)>,
 }
 
 impl Keys {
@@ -193,7 +198,27 @@ impl Keys {
             rack_words: Vec::new(),
             names: Vec::new(),
             octaves: Vec::new(),
+            chords: None,
+            chord_words: Vec::new(),
         }
+    }
+
+    /// Names the chord on each white key, and marks those that often come next. `None`
+    /// takes the names off. Returns whether that changed.
+    pub fn show_chords(&mut self, chords: Option<Vec<(Option<String>, bool)>>) -> bool {
+        if self.chords == chords {
+            return false;
+        }
+        self.chords = chords;
+        self.chord_words.clear();
+        true
+    }
+
+    /// What the key with this pitch is marked with, if anything.
+    #[cfg(test)]
+    pub fn chord_shown(&self, pitch: u8) -> Option<(&str, bool)> {
+        let (name, next) = self.chords.as_ref()?.get(usize::from(pitch))?;
+        Some((name.as_deref()?, *next))
     }
 
     /// How hard letters and the pointer play.
@@ -513,6 +538,21 @@ impl Widget for Keys {
             self.touch_words = Some(ctx.text.layout(&words, look::SMALL_TEXT, None));
         }
         let width = self.body(Rect::new(0.0, 0.0, max.w, 0.0)).w;
+        let first = self.chord_words.first().map(|(pitch, _)| *pitch);
+        // The keys may have moved by an octave since these were shaped.
+        if first != self.chords.as_ref().map(|_| self.first) {
+            let (first, last) = self.range();
+            let room = ((width - 2.0 * (ARROW + ARROW_GAP)) / WHITE_KEYS - GAP).max(0.0);
+            let chords = self.chords.as_ref();
+            self.chord_words = chords.map_or_else(Vec::new, |chords| {
+                let named = (first..=last).filter_map(|pitch| {
+                    let (name, _) = chords.get(usize::from(pitch))?;
+                    let name = name.as_deref()?;
+                    Some((pitch, shorten(name, look::TINY_TEXT, room, ctx.text).1))
+                });
+                named.collect()
+            });
+        }
         if let Some(rack) = self.rack.as_ref().filter(|_| self.rack_words.is_empty()) {
             let width = (width / 4.0 - 12.0).max(0.0);
             self.rack_words = rack
@@ -592,6 +632,9 @@ impl Widget for Keys {
                 key.w = (key.w - GAP).max(0.0);
             }
             let lit = self.lit & (1 << pitch) != 0;
+            let next = self.chords.as_ref();
+            let next =
+                next.is_some_and(|chords| chords.get(usize::from(pitch)).is_some_and(|c| c.1));
             let (fill, ink) = match (lit, black) {
                 (true, _) => (theme.accent(), theme.on_accent()),
                 (false, true) => (theme.black_key(), theme.white_key()),
@@ -606,6 +649,25 @@ impl Widget for Keys {
                 border: if edge.is_some() { 1.0 } else { 0.0 },
                 border_color: edge.unwrap_or(Color::TRANSPARENT),
             });
+            // The chords that often come next have a bar at the top.
+            if next {
+                let bar = Rect::new(
+                    key.x + 3.0,
+                    key.y + key.h * BLACK_HEIGHT + 3.0,
+                    key.w - 6.0,
+                    4.0,
+                );
+                scene.fill(bar, 2.0, theme.accent());
+            }
+            let chord = self.chord_words.iter().find(|(named, _)| *named == pitch);
+            if let Some((_, name)) = chord {
+                let y = key.y + key.h * BLACK_HEIGHT + 10.0;
+                scene.push(Primitive::Text {
+                    layout: name.clone(),
+                    origin: [key.x + (key.w - name.width()) / 2.0, y],
+                    color: ink,
+                });
+            }
             let letter = pitch.checked_sub(self.first);
             if let Some(letter) = letter.and_then(|i| self.letters.get(usize::from(i))) {
                 let x = key.x + (key.w - letter.width()) / 2.0;
@@ -617,6 +679,7 @@ impl Widget for Keys {
                 });
                 // Every C that is shown has a letter.
                 if pitch % 12 == 0
+                    && chord.is_none()
                     && let Some(name) = self.octaves.get(usize::from(pitch / 12))
                 {
                     scene.push(Primitive::Text {

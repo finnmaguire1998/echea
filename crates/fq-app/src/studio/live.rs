@@ -3,7 +3,7 @@
 use std::{collections::VecDeque, ops::Range, time::Duration};
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Played};
-use fq_model::{ClipId, StepId, TrackId};
+use fq_model::{ClipId, Player, StepId, TrackId};
 use fq_platform::{
     clock::now_nanos,
     midi::{MidiError, MidiFn, MidiInput},
@@ -76,6 +76,8 @@ pub struct Live {
     midi_held: Vec<(LiveKey, u8)>,
     /// For the next note.
     next_key: u64,
+    /// Turns keys into notes, for letters and the pointer.
+    player: Player,
     recorder: Recorder,
     /// What was played while nothing recorded it.
     memory: Memory,
@@ -273,7 +275,9 @@ impl<O: Output> Studio<O> {
 
     /// What the MIDI thread should call. `None` after the first time.
     pub fn take_midi_receiver(&mut self) -> Option<MidiFn> {
-        self.sound.take_midi_sender().map(midi::receiver)
+        let plays = self.plays();
+        let sender = self.sound.take_midi_sender();
+        sender.map(|sender| midi::receiver(sender, plays))
     }
 
     /// MIDI input has started, or could not. Returns whether to draw again.
@@ -337,22 +341,27 @@ impl<O: Output> Studio<O> {
         self.sound.set_ready(ready, self.history.song());
     }
 
-    fn start_live(&mut self, source: Source, pitch: u8) {
+    /// Starts what a pressed key plays: its note, or with playing in key a note or a chord.
+    fn start_live(&mut self, source: Source, pressed: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
-        let key = LiveKey(self.live.next_key);
-        self.live.next_key = self.live.next_key.wrapping_add(1);
+        let play = self.play();
         let velocity = self.keys().velocity();
-        let action = LiveAction::Start { pitch, velocity };
-        let note = LiveNote {
-            key,
-            time_nanos: self.live.input_time,
-            action,
-        };
-        if self.sound.play_live(note, self.history.song()) {
-            self.live.held.push(Held { source, key, pitch });
-            self.show_played(pitch);
+        for &pitch in self.live.player.press(play, pressed).pitches() {
+            let key = LiveKey(self.live.next_key);
+            self.live.next_key = self.live.next_key.wrapping_add(1);
+            let action = LiveAction::Start { pitch, velocity };
+            let note = LiveNote {
+                key,
+                time_nanos: self.live.input_time,
+                action,
+            };
+            if self.sound.play_live(note, self.history.song()) {
+                self.live.held.push(Held { source, key, pitch });
+                self.show_played(pitch);
+            }
         }
+        self.played(play, pressed);
     }
 
     /// Whether something is being dragged. Playing the on-screen keys does not count.
@@ -367,17 +376,16 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Ends every note that a key started, whatever keys play now.
     fn end_live(&mut self, source: Source, time_nanos: u64) {
-        let mut held = self.live.held.iter();
-        let Some(index) = held.position(|held| held.source == source) else {
-            return;
-        };
-        let note = LiveNote {
-            key: self.live.held.remove(index).key,
-            time_nanos,
-            action: LiveAction::End,
-        };
-        self.sound.play_live(note, self.history.song());
+        while let Some(index) = self.live.held.iter().position(|held| held.source == source) {
+            let note = LiveNote {
+                key: self.live.held.remove(index).key,
+                time_nanos,
+                action: LiveAction::End,
+            };
+            self.sound.play_live(note, self.history.song());
+        }
     }
 
     /// Plays what the pointer did to the on-screen keys.

@@ -292,7 +292,10 @@ mod tests {
 
     #[test]
     fn only_a_note_of_the_seven_has_a_chord_of_the_key() {
-        assert_eq!(Chord::in_key(c(), 62, 3), Some(Chord::new(2, ChordKind::Minor)));
+        assert_eq!(
+            Chord::in_key(c(), 62, 3),
+            Some(Chord::new(2, ChordKind::Minor))
+        );
         assert_eq!(Chord::in_key(c(), 61, 3), None);
     }
 

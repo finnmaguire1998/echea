@@ -34,6 +34,8 @@ pub enum KeyChoice {
     /// The first note, in semitones above C.
     Root(u8),
     Scale(Scale),
+    /// Suggests keys from the notes of the song.
+    Find,
     /// Whether new and dragged notes land on the key's notes.
     Keep,
     /// Whether only the key's rows show.
@@ -42,13 +44,39 @@ pub enum KeyChoice {
     Move,
     /// Whether the chosen clip has a key of its own.
     Part,
+    /// Whether every key that is played gives a note of the key.
+    InKey,
+    /// Whether every key that is played gives a chord.
+    Chords,
+    /// How many notes those chords have.
+    Size(u8),
+    /// Whether they are spread out.
+    Spread,
+    /// Whether each moves as little as it can from the one before.
+    Smooth,
+    /// Whether the keys of the chords that often come next are marked.
+    Next,
 }
 
 impl KeyChoice {
     pub fn all() -> impl Iterator<Item = Self> {
         let roots = (0..12).map(Self::Root);
         let scales = Scale::ALL.into_iter().map(Self::Scale);
-        let rest = [Self::Keep, Self::Only, Self::Move, Self::Part];
+        let rest = [
+            Self::Find,
+            Self::Keep,
+            Self::Only,
+            Self::Move,
+            Self::Part,
+            Self::InKey,
+            Self::Chords,
+            Self::Size(3),
+            Self::Size(4),
+            Self::Size(5),
+            Self::Spread,
+            Self::Smooth,
+            Self::Next,
+        ];
         [Self::None]
             .into_iter()
             .chain(roots)
@@ -65,6 +93,13 @@ impl KeyChoice {
             Self::Only => "key.only".into(),
             Self::Move => "key.move".into(),
             Self::Part => "key.part".into(),
+            Self::Find => "key.find".into(),
+            Self::InKey => "key.play".into(),
+            Self::Chords => "key.chords".into(),
+            Self::Size(size) => format!("key.chords.{size}"),
+            Self::Spread => "key.chords.spread".into(),
+            Self::Smooth => "key.chords.smooth".into(),
+            Self::Next => "key.chords.next".into(),
         }
     }
 }
@@ -699,6 +734,9 @@ impl ActionId {
             Self::FinerGrid => "snap step smaller",
             Self::CoarserGrid => "snap step bigger wider",
             Self::Key(KeyChoice::Part) => "key scale tune notes fit part",
+            Self::Key(KeyChoice::Find) => "guess detect work out which key scale",
+            Self::Key(KeyChoice::InKey) => "play in key scale no wrong notes letters",
+            Self::Key(KeyChoice::Chords) => "chords one finger key play harmony",
             Self::Key(KeyChoice::Move) => "key scale transpose shift capo",
             Self::Key(_) => "key scale tune notes fit",
             Self::PartLength(_) | Self::PartLengthOther => {
@@ -1385,10 +1423,19 @@ mod tests {
             "key.scale.major pentatonic",
             "key.scale.minor pentatonic",
             "key.scale.blues",
+            "key.find",
             "key.keep",
             "key.only",
             "key.move",
             "key.part",
+            "key.play",
+            "key.chords",
+            "key.chords.3",
+            "key.chords.4",
+            "key.chords.5",
+            "key.chords.spread",
+            "key.chords.smooth",
+            "key.chords.next",
             "clip.bars_1",
             "clip.bars_2",
             "clip.bars_3",

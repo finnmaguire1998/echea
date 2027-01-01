@@ -2,8 +2,14 @@
 
 use std::{
     ops::RangeInclusive,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
+
+use fq_model::{Play, Player};
 
 use fq_engine::{
     live::LiveSender,
@@ -33,15 +39,20 @@ const LONGEST_NAME: usize = 32;
 /// The key of a note. It is always the same for this keyboard, channel and note, so nobody
 /// has to remember which notes are held.
 pub fn live_key(source: MidiSourceId, channel: u8, note: u8) -> LiveKey {
-    // Bit 63, then 32 bits of source, 4 of channel and 7 of note.
+    voice_key(source, channel, note, 0)
+}
+
+/// The key of one voice of the chord that a note plays. The first voice is the note's own.
+fn voice_key(source: MidiSourceId, channel: u8, note: u8, voice: u8) -> LiveKey {
+    // Bit 63, then 32 bits of source, 4 of channel, 7 of note and 3 of voice.
     let source = u64::from(source.0.cast_unsigned());
     let (channel, note) = (u64::from(channel & 0x0F), u64::from(note & 0x7F));
-    LiveKey(1 << 63 | source << 11 | channel << 7 | note)
+    LiveKey(1 << 63 | source << 14 | channel << 10 | note << 3 | u64::from(voice & 7))
 }
 
 /// Every key of one keyboard.
 pub fn keys_of(source: MidiSourceId) -> RangeInclusive<u64> {
-    live_key(source, 0, 0).0..=live_key(source, 15, 127).0
+    live_key(source, 0, 0).0..=voice_key(source, 15, 127, 7).0
 }
 
 /// The controller numbers that MIDI gives to the modulation wheel and the sustain pedal.
@@ -85,16 +96,74 @@ pub fn live_note(event: MidiEvent) -> Option<LiveNote> {
     })
 }
 
+/// Turns what a keyboard plays into live notes, as the song's key and the choices for
+/// playing in it say. It remembers what each held key started, so that letting go ends
+/// that, even after the choices have changed. It does not allocate once made.
+pub struct Translator {
+    /// See [`Play::pack`].
+    plays: Arc<AtomicU32>,
+    player: Player,
+    /// How many voices each held note has, by channel and note. 0 while it is up.
+    voices: Box<[u8; 16 * 128]>,
+}
+
+impl Translator {
+    pub fn new(plays: Arc<AtomicU32>) -> Self {
+        Self {
+            plays,
+            player: Player::default(),
+            voices: Box::new([0; 16 * 128]),
+        }
+    }
+
+    /// Passes on each live note that a message stands for. Real-time safe.
+    pub fn translate(&mut self, event: MidiEvent, mut send: impl FnMut(LiveNote)) {
+        let Some(note) = live_note(event) else {
+            return;
+        };
+        let (channel, pressed) = match event.message {
+            MidiMessage::NoteOn { channel, note, .. } | MidiMessage::NoteOff { channel, note } => {
+                (channel & 0x0F, note & 0x7F)
+            }
+            _ => return send(note),
+        };
+        let held = &mut self.voices[usize::from(channel) * 128 + usize::from(pressed)];
+        let key = |voice| voice_key(event.source, channel, pressed, voice);
+        // A key that is pressed again without coming up lets go first.
+        for voice in 0..std::mem::take(held) {
+            send(LiveNote {
+                key: key(voice),
+                action: LiveAction::End,
+                ..note
+            });
+        }
+        let LiveAction::Start { velocity, .. } = note.action else {
+            return;
+        };
+        let play = Play::unpack(self.plays.load(Ordering::Relaxed));
+        let voicing = self.player.press(play, pressed);
+        for (voice, &pitch) in (0..).zip(voicing.pitches()) {
+            send(LiveNote {
+                key: key(voice),
+                action: LiveAction::Start { pitch, velocity },
+                ..note
+            });
+            *held = voice + 1;
+        }
+    }
+}
+
 /// What to give to `MidiInput::start`. It is real-time safe.
-pub fn receiver(mut sender: LiveSender) -> MidiFn {
+pub fn receiver(mut sender: LiveSender, plays: Arc<AtomicU32>) -> MidiFn {
+    let mut translator = Translator::new(plays);
     Box::new(move |event| {
-        if let Some(note) = live_note(event) {
+        translator.translate(event, |note| {
             sender.send(LiveNote {
                 // Another program can send any time it likes.
                 time_nanos: clock::recent(note.time_nanos),
                 ..note
             });
-        }
+        });
     })
 }
 
@@ -231,7 +300,7 @@ mod tests {
                 assert!(keys.insert(key));
             }
         }
-        let expected = 1 << 63 | 0xFFFF_FFFE << 11 | 2 << 7 | 5;
+        let expected = 1 << 63 | 0xFFFF_FFFE << 14 | 2 << 10 | 5 << 3;
         assert_eq!(live_key(MidiSourceId(-2), 2, 5), LiveKey(expected));
         assert!(!MIDI_KEYS.contains(&0) && !MIDI_KEYS.contains(&((1 << 63) - 1)));
     }
@@ -240,7 +309,8 @@ mod tests {
     fn the_keys_of_a_keyboard_are_its_own() {
         for source in SOURCES {
             let keys = keys_of(MidiSourceId(source));
-            assert_eq!(keys.end() - keys.start() + 1, 2_048);
+            // Room for the voices of a chord on each note.
+            assert_eq!(keys.end() - keys.start() + 1, 16_384);
             for (channel, note) in (0..16).flat_map(|c| (0..128).map(move |n| (c, n))) {
                 let own = live_key(MidiSourceId(source), channel, note).0;
                 assert!(keys.contains(&own));
@@ -349,7 +419,7 @@ mod tests {
         let counted = heap_calls(|| drop(std::hint::black_box(Box::new([1_u8; 100]))));
         assert_eq!(counted, 2, "the counter works");
         let (sender, mut keeper) = live_queue();
-        let mut receive = receiver(sender);
+        let mut receive = receiver(sender, Default::default());
         let now = clock::now_nanos();
         let calls = heap_calls(|| {
             // More than fit, with every kind of message and time.
@@ -395,7 +465,7 @@ mod tests {
         use fq_platform::midi::SystemMidi;
 
         let (sender, _keeper) = live_queue();
-        let mut receive = receiver(sender);
+        let mut receive = receiver(sender, Default::default());
         let (tell, times) = channel();
         let mut input = SystemMidi::new();
         let started = input.start(Box::new(move |event| {

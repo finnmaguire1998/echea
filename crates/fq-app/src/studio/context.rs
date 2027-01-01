@@ -2,11 +2,15 @@
 //! effect or a sound. Opening it never changes the song. Each item does what its button or
 //! shortcut does.
 
+use std::borrow::Cow;
+
 use fq_devices::drum_kit;
-use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
+use fq_model::Key as SongKey;
+use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Scale, Song, Track, TrackId};
 use fq_time::bar_start;
 use fq_ui::menu::{MenuButton, MenuItem};
 
+use super::in_key::PlayMode;
 use super::*;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
@@ -35,6 +39,8 @@ pub(super) enum Subject {
     Effect(DeviceId),
     /// A sound in the Instruments panel.
     Sound(Sound),
+    /// Keys suggested for the song. With a way to play, that starts once one is chosen.
+    Keys(Option<PlayMode>),
     /// Notes, or with `steps` the hits of the step grid.
     Notes {
         clip: ClipId,
@@ -67,6 +73,10 @@ enum Does {
     AddAsTrack,
     ForNewTracks,
     UsualForNewTracks,
+    /// Sets the song's key, and then perhaps plays in it.
+    SetKey(SongKey, Option<PlayMode>),
+    /// Only says something.
+    Nothing,
 }
 
 #[derive(Default)]
@@ -89,7 +99,7 @@ struct Items {
 }
 
 struct Item {
-    name: &'static str,
+    name: Cow<'static, str>,
     does: Does,
     /// Its shortcut is shown, if it has one.
     action: Option<ActionId>,
@@ -104,9 +114,15 @@ impl Items {
         self.line = true;
     }
 
-    fn add(&mut self, name: &'static str, does: Does, action: Option<ActionId>, can: bool) {
+    fn add(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        does: Does,
+        action: Option<ActionId>,
+        can: bool,
+    ) {
         self.items.push(Item {
-            name,
+            name: name.into(),
             does,
             action,
             can,
@@ -210,6 +226,11 @@ impl<O: Output> Studio<O> {
             return false;
         };
         self.choose_for_context(&subject, text);
+        self.show_context(subject, point)
+    }
+
+    /// Opens the menu about something at a point. Returns whether there was anything to show.
+    pub(super) fn show_context(&mut self, subject: Subject, point: [f32; 2]) -> bool {
         let (items, does) = self.context_items(&subject);
         if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
             shell.context_at = point;
@@ -371,6 +392,27 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::Keys(then) => {
+                for (key, outside) in self.likely_keys() {
+                    let s = if outside == 1 { "note" } else { "notes" };
+                    let fits = match outside {
+                        0 => "every note fits".into(),
+                        outside => format!("{outside} {s} outside"),
+                    };
+                    let name = format!("{}, {fits}", key.name());
+                    menu.add(name, Does::SetKey(key, then), None, true);
+                }
+                if then.is_some() {
+                    menu.line();
+                    menu.add("Or choose a key:", Does::Nothing, None, false);
+                    for scale in [Scale::Major, Scale::Minor] {
+                        for root in 0..12 {
+                            let key = SongKey::new(root, scale);
+                            menu.add(key.name(), Does::SetKey(key, then), None, true);
+                        }
+                    }
+                }
+            }
             Subject::Notes { under, steps, .. } => {
                 let roll = self.roll();
                 let can = |action| roll.can(action);
@@ -423,7 +465,7 @@ impl<O: Output> Studio<O> {
             _ if self.tree.focused().is_some_and(|id| id != self.ids.context) => return,
             _ => None,
         };
-        if matches!(subject, Subject::Notes { .. }) {
+        if matches!(subject, Subject::Notes { .. } | Subject::Keys(_)) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
@@ -501,6 +543,11 @@ impl<O: Output> Studio<O> {
                 let place = self.effect_ids().iter().position(|other| *other == id);
                 if let (Some(place), Does::Effect(choice)) = (place, does) {
                     self.change_effects(AskedOfRow::Do(place, choice), None, text);
+                }
+            }
+            Subject::Keys(_) => {
+                if let Does::SetKey(key, then) = does {
+                    self.use_key(key, then);
                 }
             }
             Subject::Sound(item) => match does {

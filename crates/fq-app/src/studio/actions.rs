@@ -8,11 +8,12 @@ use fq_devices::{
     sampler,
 };
 use fq_format::Version;
-use fq_model::{Key, OutOfRange, Scale, change_key, semitones};
+use fq_model::{Key, OutOfRange, Scale, Spread, change_key, semitones};
 use fq_model::{Timing, Track};
 use fq_time::bar_start;
 use fq_ui::finder::{Finder, Row};
 
+use super::in_key::{KeyPlaying, PlayMode};
 use super::*;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
@@ -150,6 +151,7 @@ pub fn key_items(
     has_clip: bool,
     view: (bool, bool),
     moves: bool,
+    playing: &KeyPlaying,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
     let scale = key.map_or(Scale::Major, |key| key.scale);
@@ -168,14 +170,40 @@ pub fn key_items(
             KeyChoice::Only => ("Show only the key's notes".into(), view.1),
             KeyChoice::Move => ("Move notes with the key".into(), moves),
             KeyChoice::Part => ("Only for this clip".into(), own),
+            KeyChoice::Find => ("Find the key from my notes".into(), false),
+            KeyChoice::InKey => ("Play in key".into(), playing.mode == Some(PlayMode::Notes)),
+            KeyChoice::Chords => (
+                "One key plays a chord".into(),
+                playing.mode == Some(PlayMode::Chords),
+            ),
+            KeyChoice::Size(size) => (
+                format!("Chords of {size} notes"),
+                playing.chords.size == size,
+            ),
+            KeyChoice::Spread => (
+                "Spread chords out".into(),
+                playing.chords.spread == Spread::Open,
+            ),
+            KeyChoice::Smooth => ("Move smoothly between chords".into(), playing.chords.smooth),
+            KeyChoice::Next => ("Show what fits next".into(), playing.next),
         };
         let item = with_keys(MenuItem::new(name), ActionId::Key(choice), shortcuts).ticked(ticked);
         let starts = matches!(
             choice,
-            KeyChoice::Root(0) | KeyChoice::Scale(Scale::Major) | KeyChoice::Keep
+            KeyChoice::Root(0)
+                | KeyChoice::Scale(Scale::Major)
+                | KeyChoice::Find
+                | KeyChoice::Keep
+                | KeyChoice::InKey
         );
         let item = if starts { item.line_above() } else { item };
-        if choice == KeyChoice::Part && !has_clip {
+        let only_for_chords = matches!(
+            choice,
+            KeyChoice::Size(_) | KeyChoice::Spread | KeyChoice::Smooth | KeyChoice::Next
+        );
+        if choice == KeyChoice::Part && !has_clip
+            || only_for_chords && playing.mode != Some(PlayMode::Chords)
+        {
             item.disabled()
         } else {
             item
@@ -192,7 +220,7 @@ fn capital(name: &str) -> String {
 
 /// Whether a track's notes stay where they are when the key changes: drums, and a sound
 /// from a file that is only ever played on one pitch, which is most likely a loop or a hit.
-fn stays_put(track: &Track) -> bool {
+pub(super) fn stays_put(track: &Track) -> bool {
     let notes = track.clips().flat_map(|(_, clip)| clip.notes());
     let mut pitches = notes.map(|(_, note)| note.pitch);
     let first = pitches.next();
@@ -1527,11 +1555,18 @@ impl<O: Output> Studio<O> {
             KeyChoice::Only => "Show only the key's notes".into(),
             KeyChoice::Move => "Move notes with the key".into(),
             KeyChoice::Part => "Key only for this clip".into(),
+            KeyChoice::Find => "Find the key from my notes".into(),
+            KeyChoice::InKey => "Play in key".into(),
+            KeyChoice::Chords => "One key plays a chord".into(),
+            KeyChoice::Size(size) => format!("Chords of {size} notes"),
+            KeyChoice::Spread => "Spread chords out".into(),
+            KeyChoice::Smooth => "Move smoothly between chords".into(),
+            KeyChoice::Next => "Show what fits next".into(),
         }
     }
 
     /// Each change of key is one step.
-    fn change_key(&mut self, command: &Command) {
+    pub(super) fn change_key(&mut self, command: &Command) {
         // One that is refused changes nothing.
         let commands = std::slice::from_ref(command);
         if self.history.apply_to(None, commands).is_ok() {
@@ -1573,6 +1608,22 @@ impl<O: Output> Studio<O> {
                 }
                 return;
             }
+            KeyChoice::Find => return self.find_the_key(),
+            KeyChoice::InKey => return self.choose_play(PlayMode::Notes),
+            KeyChoice::Chords => return self.choose_play(PlayMode::Chords),
+            KeyChoice::Size(size) => return self.change_playing(|p| p.chords.size = size),
+            KeyChoice::Spread => {
+                return self.change_playing(|playing| {
+                    playing.chords.spread = match playing.chords.spread {
+                        Spread::Close => Spread::Open,
+                        Spread::Open => Spread::Close,
+                    };
+                });
+            }
+            KeyChoice::Smooth => {
+                return self.change_playing(|p| p.chords.smooth = !p.chords.smooth);
+            }
+            KeyChoice::Next => return self.change_playing(|p| p.next = !p.next),
         };
         let only = self.tracks.clip.filter(|_| own);
         if self.moves_with_key {
