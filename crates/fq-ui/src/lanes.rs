@@ -451,6 +451,20 @@ mod tests {
     }
 
     #[test]
+    fn marks_are_thicker_in_a_tall_clip() {
+        let thickness = |tall: f32| {
+            let view = View {
+                area: Rect { h: tall, ..AREA },
+                ..view(0.0, 1.0)
+            };
+            let [_, marks, _] = painted(vec![once(100, 400, vec![mark(0, 10, 0.5)])], view);
+            marks.iter().map(|mark| mark.h).collect::<Vec<_>>()
+        };
+        assert_eq!(thickness(42.0), [2.0]);
+        assert_eq!(thickness(88.0), [4.0]);
+    }
+
+    #[test]
     fn a_shade_lies_between_the_clip_and_its_notes_and_rises_from_the_bottom() {
         let scene = shaded(&[255, 255, 51, 0, 255], 1.0);
         let order: Vec<_> = scene

@@ -168,6 +168,56 @@ fn clips_are_chosen_and_moved_between_rows_of_different_heights() {
 }
 
 #[test]
+fn clips_move_to_and_from_tall_rows_with_the_list_scrolled() {
+    let mut t = with_tracks(5);
+    for (place, height) in [(0, Height::Tall), (1, Height::Folded), (2, Height::Tall)] {
+        set(&mut t, place, height);
+    }
+    let count = |t: &Test, place: usize| {
+        let track = t.studio.song().track(ids(t)[place]).unwrap();
+        track.clips().count()
+    };
+    t.scroll_list(-10_000.0);
+    t.scroll_list(40.0);
+    // A press on a part in a tall row chooses it.
+    let from = part(&t, 2, 0);
+    press(&mut t, from, Modifiers::default());
+    assert_eq!(t.studio.tracks.chosen, ids(&t)[2]);
+    assert!(t.studio.tracks.clip.is_some());
+    // From a tall row up into a folded one, and from there down into a tall one.
+    let to = part(&t, 1, 4);
+    t.drag(from, to);
+    assert_eq!([count(&t, 1), count(&t, 2)], [2, 0]);
+    let from = part(&t, 1, 4);
+    let area = clips(&t, 2);
+    // Low in the tall row, which a row of the usual height would not reach.
+    t.drag(from, [part(&t, 2, 4)[0], area.y + area.h - 4.0]);
+    assert_eq!([count(&t, 1), count(&t, 2)], [1, 1]);
+}
+
+#[test]
+fn a_file_is_dropped_on_a_tall_row_and_on_a_normal_one() {
+    let folder = Folder::new();
+    let sound = write(&folder.join("Kick.wav"), &kick());
+    let mut t = with_tracks(3);
+    set(&mut t, 0, Height::Tall);
+    t.scroll_list(-10_000.0);
+    // The bottom of the tall row, and the row below it.
+    for place in [0, 1] {
+        let area = clips(&t, place);
+        let point = [name(&t, place).x + 60.0, area.y + area.h - 3.0];
+        let landing = t.studio.tracks.list.drop_at(&t.studio.tree, point, &[]);
+        assert_eq!(landing, Some(Landing::Track(place)));
+        let tracks = ids(&t).len();
+        t.drop_at(std::slice::from_ref(&sound), Some(point));
+        t.wait_for_sounds();
+        assert_eq!(ids(&t).len(), tracks, "no new track");
+        let track = t.studio.song().track(ids(&t)[place]).unwrap();
+        assert!(track.clips().count() >= 1);
+    }
+}
+
+#[test]
 fn a_file_is_dropped_on_the_row_under_it_also_when_scrolled() {
     let folder = Folder::new();
     let sound = write(&folder.join("Kick.wav"), &kick());
@@ -195,9 +245,10 @@ fn a_file_is_dropped_on_the_row_under_it_also_when_scrolled() {
                 .list
                 .landing_area(&t.studio.tree, Landing::Track(place));
             // A row that is partly out of sight is lit from the ruler down.
-            let top = name(&t, place).y.max(song.y + crate::timeline::RULER);
-            assert!((lit.y - top).abs() < 0.01 || lit.y < name(&t, place).y);
-            assert_eq!(lit.h, name(&t, place).h);
+            let row = name(&t, place);
+            let first = song.y + crate::timeline::RULER;
+            let top = row.y.min(song.y + song.h - row.h).max(first);
+            assert_eq!((lit.y, lit.h), (top, row.h));
         }
     }
     // A real drop goes to that track too.
@@ -224,6 +275,38 @@ fn the_row_that_was_clicked_stays_under_the_pointer() {
     click_arrow(&mut t, 15, OPTION);
     assert_eq!(name(&t, 15).y, top);
     assert_eq!(heights(&t, 16), [NORMAL; 16]);
+}
+
+#[test]
+fn the_clicked_row_stays_when_rows_above_it_shrink_near_the_top() {
+    let mut t = with_tracks(6);
+    for place in 0..6 {
+        set(&mut t, place, Height::Tall);
+    }
+    for scroll in [0.0, 60.0] {
+        click_arrow_of_all(&mut t, Height::Tall);
+        t.scroll_list(-10_000.0);
+        t.scroll_list(scroll);
+        let top = name(&t, 1).y;
+        click_arrow(&mut t, 1, OPTION);
+        assert_eq!(heights(&t, 6), [FOLDED; 6]);
+        assert_eq!(name(&t, 1).y, top, "{scroll}");
+    }
+    // Scrolling down closes the room that was left above the first row.
+    let first = name(&t, 0).y;
+    t.scroll_list(10_000.0);
+    t.scroll_list(-10_000.0);
+    assert!(name(&t, 0).y < first);
+    assert_eq!(name(&t, 0).y, clips(&t, 0).y);
+    let ruler = t.studio.tree.rect(t.studio.ids.song).y + crate::timeline::RULER;
+    assert_eq!(name(&t, 0).y, ruler + fq_ui::look::RING_REACH);
+}
+
+fn click_arrow_of_all(t: &mut Test, height: Height) {
+    t.studio
+        .run(ActionId::AllHeights(height), false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
 }
 
 #[test]
@@ -259,7 +342,26 @@ fn nothing_is_cut_off_in_the_smallest_window() {
             .run(ActionId::AllHeights(height), false, &mut t.text);
         t.studio.refresh();
         t.studio.layout(t.size, &mut t.text);
+        // At this size the list is a strip, which rows of any height leave as it is.
+        assert!(!t.studio.tracks.list.is_shown(&t.studio.tree));
     }
+}
+
+#[test]
+fn a_height_of_a_track_that_is_gone_is_not_given_to_another() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.resize((1000.0, 700.0));
+    t.save_as(folder.join("Song"));
+    t.studio.add_track(Track::SYNTH, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    set(&mut t, 1, Height::Folded);
+    t.command('n', false);
+    t.press("save the changes to “Song”?", "Don’t Save");
+    t.open(folder.join("Song.echea"));
+    t.studio.add_track(Track::SYNTH, &mut t.text);
+    t.resize((1000.0, 700.0));
+    assert_eq!(heights(&t, 2), [NORMAL; 2]);
 }
 
 impl Test {

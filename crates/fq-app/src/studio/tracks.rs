@@ -155,7 +155,14 @@ impl<O: Output> Studio<O> {
     pub(super) fn load_heights(&mut self) {
         let song = self.files.song_id();
         self.tracks.heights_song = song;
-        let heights = row_height::load(self.folder.as_deref(), song);
+        let mut heights = row_height::load(self.folder.as_deref(), song);
+        // A track that was never saved leaves its number to the next one.
+        let tracks = self.history.song();
+        let all = heights.len();
+        heights.retain(|id, _| tracks.track(*id).is_some());
+        if heights.len() < all {
+            row_height::save(self.folder.as_deref(), song, &heights);
+        }
         self.tracks.list.timeline().set_heights(heights);
     }
 

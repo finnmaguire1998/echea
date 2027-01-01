@@ -166,6 +166,10 @@ pub struct Timeline {
     pub height: f32,
     /// The tracks whose rows are folded or tall.
     heights: Heights,
+    /// Room above the first row and below the last, which is left when rows change height
+    /// so that the one that was clicked does not move.
+    above: f32,
+    below: f32,
 }
 
 /// The clips of one track.
@@ -264,6 +268,8 @@ impl Timeline {
             numbers: Vec::new(),
             height: 0.0,
             heights: Heights::new(),
+            above: 0.0,
+            below: 0.0,
         };
         timeline.set_content();
         timeline
@@ -288,11 +294,37 @@ impl Timeline {
         }
     }
 
-    /// The top of a track's row, measured from the top of the first, and its height. Past
+    /// Which rows are folded or tall, keeping the top of the row at `anchor` where it is
+    /// in a list that is scrolled this far. Returns how far to scroll it.
+    pub fn change_heights(&mut self, heights: Heights, anchor: usize, scroll: f32) -> f32 {
+        let seen = self.span(anchor).0 - scroll;
+        self.above = 0.0;
+        self.set_heights(heights);
+        let scroll = self.span(anchor).0 - seen;
+        self.above = (-scroll).max(0.0);
+        self.below = scroll.max(0.0);
+        self.below
+    }
+
+    /// The room below the last row, if any was left.
+    pub fn below(&self) -> f32 {
+        self.below
+    }
+
+    /// Gives up room that was left, as the list is scrolled this far down. Returns whether
+    /// scrolling down closed some above the first row, which has then used the scroll.
+    pub fn close_room(&mut self, down: f32) -> bool {
+        self.below = (self.below + down.min(0.0)).max(0.0);
+        let closed = down.clamp(0.0, self.above);
+        self.above -= closed;
+        closed > 0.0
+    }
+
+    /// The top of a track's row, measured from where the first one usually is, and its height. Past
     /// the last track is where a new one would go.
     pub fn span(&self, place: usize) -> (f32, f32) {
         let above = self.rows.iter().take(place);
-        let top = above.map(|row| row.height).sum();
+        let top = self.above + above.map(|row| row.height).sum::<f32>();
         let row = self.rows.get(place);
         (top, row.map_or(Height::Normal.points(), |row| row.height))
     }
@@ -300,7 +332,7 @@ impl Timeline {
     /// The place of the row at this height, measured from the top of the first, or the
     /// number of tracks below them all.
     pub fn place_at(&self, y: f32) -> usize {
-        let mut bottom = 0.0;
+        let mut bottom = self.above;
         let place = self.rows.iter().position(|row| {
             bottom += row.height;
             y < bottom
@@ -310,6 +342,9 @@ impl Timeline {
 
     /// Shows the song as it is now.
     pub fn show(&mut self, song: &Song, track: TrackId, clip: Option<ClipId>) {
+        if self.rows.len() != song.tracks().count() {
+            (self.above, self.below) = (0.0, 0.0);
+        }
         self.loudness.show(song);
         if self.loop_range != song.loop_range() {
             // What a drag would do may no longer be right.
@@ -352,6 +387,7 @@ impl Timeline {
     /// Starts again at the beginning of another song. Show it afterwards.
     pub fn restart(&mut self) {
         self.loudness.clear();
+        (self.above, self.below) = (0.0, 0.0);
         self.cursor = 0;
         self.drag = None;
         self.clip_drag = None;

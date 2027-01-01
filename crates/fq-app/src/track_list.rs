@@ -295,17 +295,12 @@ impl TrackList {
     /// Folds rows or makes them tall. The top of the row at `anchor` stays where it is
     /// in the window, if the list can scroll that far. Lay out afterwards.
     pub fn set_heights(&self, tree: &mut Tree, heights: Heights, anchor: usize) {
-        let mut timeline = self.timeline.borrow_mut();
-        let old = timeline.span(anchor).0;
-        timeline.set_heights(heights);
-        let moved = timeline.span(anchor).0 - old;
-        drop(timeline);
         let scroll = tree.get_mut::<ScrollArea>(self.scroll);
         let scroll = scroll.expect("this widget scrolls");
-        let to = (scroll.scroll() + moved).max(0.0);
+        let mut timeline = self.timeline.borrow_mut();
+        let to = timeline.change_heights(heights, anchor, scroll.scroll());
+        drop(timeline);
         scroll.set_scroll(to);
-        let rows = tree.get_mut::<Rows>(self.rows_area);
-        rows.expect("this widget holds the rows").hold = to;
         self.show_arrows(tree);
     }
 
@@ -370,9 +365,6 @@ impl TrackList {
         menu.show(names, self.chosen);
         let rows = tree.get_mut::<Rows>(self.rows_area);
         let rows = rows.expect("this widget holds the rows");
-        if rows.colors.len() != count {
-            rows.hold = 0.0;
-        }
         rows.colors = self.infos.iter().map(|info| info.color).collect();
         rows.chosen = self.chosen;
         self.show_arrows(tree);
@@ -428,7 +420,8 @@ impl TrackList {
         }
         let top = tree.rect(self.rows_area).y;
         // The ruler is above the rows.
-        if y < tree.rect(self.song).y + RULER || y < top {
+        // Nor is any room that was left above the first row.
+        if y < tree.rect(self.song).y + RULER || y < top + self.timeline.borrow().span(0).0 {
             return None;
         }
         let place = self.timeline.borrow().place_at(y - top);
@@ -709,9 +702,6 @@ struct Rows {
     renaming: Option<usize>,
     /// See [`TrackList::show_drop`].
     drop: Option<Landing>,
-    /// How far down the list was left when rows changed height. It stays that long, so
-    /// that the row that was clicked does not move.
-    hold: f32,
 }
 
 impl Rows {
@@ -723,7 +713,6 @@ impl Rows {
             chosen: 0,
             renaming: None,
             drop: None,
-            hold: 0.0,
         }
     }
 }
@@ -748,7 +737,7 @@ impl Widget for Rows {
         let timeline = self.timeline.borrow();
         let count = self.colors.len();
         let spans: Vec<_> = (0..=count).map(|place| timeline.span(place)).collect();
-        let least = timeline.height - 2.0 * look::RING_REACH;
+        let least = timeline.height - 2.0 * look::RING_REACH + timeline.below();
         drop(timeline);
         for (place, (row, clips)) in rows {
             let (top, height) = spans[place];
@@ -776,16 +765,21 @@ impl Widget for Rows {
         }
         let top = spans[count].0;
         put(*add, MARGIN, top + LOW_INSET, LEFT, SQUARE);
-        Size::new(max.w, (top + LOW_ROW).max(least + self.hold))
+        Size::new(max.w, (top + LOW_ROW).max(least))
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         if self.still && matches!(event, Event::ShowArea { .. }) {
             return Handled::Yes;
         }
-        if let Event::Scroll { delta, .. } = event {
-            // Scrolling back up gives up the room that was held.
-            self.hold = (self.hold + delta[1].min(0.0)).max(0.0);
+        if let Event::Scroll { delta, .. } = event
+            && self.timeline.borrow_mut().close_room(delta[1])
+        {
+            let mut timeline = self.timeline.borrow_mut();
+            // It may go across too.
+            let _ = timeline.use_empty(event, LEFT - SHIFT, ctx);
+            ctx.redraw();
+            return Handled::Yes;
         }
         let Event::KeyDown { key, modifiers, .. } = event else {
             // Below the last track.
