@@ -86,4 +86,4 @@ footer{margin-top:clamp(56px,7vw,88px)}
 .steps>li{padding-left:44px}.steps>li::before{width:28px;height:28px;font-size:14px}.steps h2{line-height:28px}.steps>li:not(:last-child)::after{left:13.5px;top:36px}
 .steps .bar{margin-left:-44px}.steps>li:not(:last-child)::after{display:none}
 .nums,.lane{grid-template-columns:68px repeat(16,minmax(0,1fr));gap:2px}.bar>div{padding:12px}.lane i{height:26px;border-radius:3px}.nums i:not(.q){visibility:hidden}
-.shot .pic{overflow-x:auto;scrollbar-width:thin}.art .shot:not(.narrow) img{width:auto;max-width:none;height:210px}}
+.shot .pic{overflow-x:auto;scrollbar-width:thin}.art .shot:not(.narrow):not(.whole) img{width:auto;max-width:none;height:210px}}

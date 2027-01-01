@@ -428,3 +428,9 @@ test('the help pages call a clip a clip, as the app does', async ({ page }) => {
     expect(await page.locator('main').textContent(), name).not.toMatch(/\b(a|the|this) part\b(?! of)/i);
   }
 });
+
+test('the first beat guide shows the new track menu and the bass line', async ({ page }) => {
+  await page.goto('./help/first-beat/');
+  await expect(page.locator('main img[src*="add-track-"]:visible')).toBeVisible();
+  await expect(page.locator('main img[src*="bass-line-"]:visible')).toBeVisible();
+});
