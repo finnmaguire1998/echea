@@ -48,8 +48,8 @@ const KEY_STEP: f32 = 10.0;
 const EDGE: f32 = 5.0;
 /// In a narrower window, the panel and its rail are hidden.
 pub const LEAST_WINDOW: f32 = 960.0;
-/// A sound.
-const ROW: f32 = 28.0;
+/// A sound, and a row of the folders.
+pub(crate) const ROW: f32 = 28.0;
 /// The name of a group, with the room above it.
 const GROUP: f32 = 32.0;
 /// Under the name of a group.
@@ -85,7 +85,7 @@ const NOTE_GAP: f32 = 6.0;
 /// Between the search box and the list.
 const UNDER_BOX: f32 = 2.0;
 /// ＋, ▸ and ‖ are clicked anywhere in a square of this size.
-const BUTTON: f32 = 24.0;
+pub(crate) const BUTTON: f32 = 24.0;
 /// What lights behind the one under the pointer.
 const BUTTON_FILL: f32 = 22.0;
 /// The space to the right of the buttons.
@@ -698,10 +698,6 @@ impl Widget for Panel {
         max
     }
 
-    fn event(&mut self, _: &mut EventCtx, _: &Event) -> Handled {
-        Handled::No
-    }
-
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
         let Rect { x, y, w, h } = ctx.rect();
@@ -771,10 +767,32 @@ impl Widget for SearchBox {
         Handled::Yes
     }
 
-    fn paint(&self, _: &mut PaintCtx, _: &mut Scene) {}
-
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::GenericContainer);
+    }
+}
+
+/// A button held down on a row of a list, which becomes a drag once it has moved.
+#[derive(Clone, Copy)]
+pub(crate) struct Pull {
+    from: [f32; 2],
+    pub(crate) dragging: bool,
+}
+
+impl Pull {
+    pub(crate) fn new(from: [f32; 2]) -> Self {
+        Self {
+            from,
+            dragging: false,
+        }
+    }
+
+    /// The pointer is now at `point`. Only a press that `can_drag` becomes a drag. Returns
+    /// whether it is one.
+    pub(crate) fn moved(&mut self, point: [f32; 2], can_drag: bool) -> bool {
+        let [x, y] = [point[0] - self.from[0], point[1] - self.from[1]];
+        self.dragging |= can_drag && x.hypot(y) > DRAG_AFTER;
+        self.dragging
     }
 }
 
@@ -801,8 +819,7 @@ enum Hit {
 
 struct Press {
     hit: Hit,
-    at: [f32; 2],
-    dragging: bool,
+    pull: Pull,
 }
 
 /// Every name in the list, as measured for this width.
@@ -1129,8 +1146,7 @@ impl Widget for SoundList {
                 let hit = self.at(inside(point), Self::full(ctx.size().w));
                 self.press = hit.map(|hit| Press {
                     hit,
-                    at: point,
-                    dragging: false,
+                    pull: Pull::new(point),
                 });
                 ctx.redraw();
             }
@@ -1148,12 +1164,9 @@ impl Widget for SoundList {
                 }
                 if let Some(press) = &mut self.press
                     && let Hit::Sound(place, part) = press.hit
+                    && press.pull.moved(point, part == Part::Name)
                 {
-                    let [x, y] = [point[0] - press.at[0], point[1] - press.at[1]];
-                    press.dragging |= part == Part::Name && x.hypot(y) > DRAG_AFTER;
-                    if press.dragging {
-                        ctx.emit(Action::PointMoved(place, point));
-                    }
+                    ctx.emit(Action::PointMoved(place, point));
                 }
             }
             Event::PointerUp { point } => {
@@ -1161,7 +1174,7 @@ impl Widget for SoundList {
                     return Handled::No;
                 };
                 ctx.redraw();
-                if press.dragging {
+                if press.pull.dragging {
                     if let Hit::Sound(place, _) = press.hit {
                         ctx.emit(Action::PointMoved(place, point));
                         ctx.emit(Action::Dropped(true));
@@ -1192,7 +1205,7 @@ impl Widget for SoundList {
                 }
             }
             Event::PointerCancel => {
-                if self.press.take().is_some_and(|press| press.dragging) {
+                if self.press.take().is_some_and(|press| press.pull.dragging) {
                     ctx.emit(Action::Dropped(false));
                 }
                 ctx.redraw();
@@ -1200,7 +1213,7 @@ impl Widget for SoundList {
             Event::KeyDown {
                 key: Key::Escape, ..
             } if self.press.is_some() => {
-                if self.press.take().is_some_and(|press| press.dragging) {
+                if self.press.take().is_some_and(|press| press.pull.dragging) {
                     ctx.emit(Action::Dropped(false));
                 }
                 ctx.redraw();
@@ -1370,7 +1383,7 @@ impl Widget for SoundList {
     }
 
     fn pointer_shape(&self, at: Pointing) -> PointerShape {
-        if self.press.as_ref().is_some_and(|press| press.dragging) {
+        if self.press.as_ref().is_some_and(|press| press.pull.dragging) {
             return PointerShape::Grabbing;
         }
         let [x, y] = at.point;
