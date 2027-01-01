@@ -170,6 +170,14 @@ It repeats the tests with the threads taking turns in different orders. If one f
 
 A whole run takes hours. To finish sooner, share it between up to eight machines: run `scripts/miri.sh --part 1/4` on the first, `--part 2/4` on the second and so on, all on the same commit. It has passed only when every part has.
 
+### Checking the audio code with RealtimeSanitizer
+
+If you change anything in `crates/fq-engine`, also run `scripts/rtsan.sh`. It renders with the engine under **RealtimeSanitizer**, which reports a call that could make an audio thread wait, such as asking for memory or taking a lock. It needs Linux or a Mac, and takes a few minutes.
+
+### Checks that GitHub runs weekly
+
+The "Safety checks" workflow runs `scripts/advisories.sh`, `scripts/rtsan.sh` and all of `scripts/miri.sh` every week, and can be started by hand. The first two also run on a pull request that changes the libraries or the engine. None of them is needed to merge, so look at the result.
+
 ### Changes that need discussion first
 
 Open a ticket before changing the project file format, the `Device` interface or crate boundaries. Changes to an accepted decision need a new record in [docs/decisions](docs/decisions/). The project owner decides on new dependencies, and on changes to the architecture, decision records or pass limits.
