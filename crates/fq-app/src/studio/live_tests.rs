@@ -43,6 +43,8 @@ fn place(letter: char) -> KeyCode {
         'q' => KeyCode::KeyQ,
         'r' => KeyCode::KeyR,
         'v' => KeyCode::KeyV,
+        '5' => KeyCode::Digit5,
+        '6' => KeyCode::Digit6,
         '1' => KeyCode::Digit1,
         '2' => KeyCode::Digit2,
         '3' => KeyCode::Digit3,
@@ -1945,4 +1947,111 @@ fn recording_from_past_the_end_of_the_song_starts_at_the_cursor() {
     assert_eq!(new, ClipTimes::new(bar_start(6), bar_start(1)));
     assert!(t.undo());
     assert_eq!(*t.studio.song(), before);
+}
+
+/// How loud each note of a recording is, in the order they were played.
+fn recorded_velocities(t: &Test) -> Vec<u8> {
+    let mut notes = t.all_notes();
+    notes.sort_by_key(|note| note.start);
+    notes.iter().map(|note| note.velocity).collect()
+}
+
+/// Presses 5 or 6 as many times as there are letters.
+fn touch(t: &mut Test, keys: &str) {
+    for key in keys.chars() {
+        t.play(key);
+        t.lift(key);
+    }
+}
+
+#[test]
+fn five_and_six_change_how_hard_the_letters_play() {
+    let mut t = Test::with_keys();
+    t.shortcut('r');
+    for keys in ["", "5", "55555", "6", "66666", "66", "5"] {
+        touch(&mut t, keys);
+        t.tap('a');
+    }
+    t.shortcut('r');
+    t.wait(STEP);
+    assert_eq!(recorded_velocities(&t), [100, 80, 20, 40, 127, 127, 107]);
+}
+
+#[test]
+fn a_held_note_keeps_its_loudness() {
+    let mut t = Test::with_keys();
+    t.shortcut('r');
+    t.play('a');
+    t.wait(STEP);
+    touch(&mut t, "5");
+    t.play('s');
+    t.wait(STEP);
+    t.lift('a');
+    t.lift('s');
+    t.wait(STEP);
+    t.shortcut('r');
+    t.wait(STEP);
+    assert_eq!(recorded_velocities(&t), [100, 80]);
+}
+
+#[test]
+fn a_softer_note_is_quieter_when_played_back() {
+    let loudest = |keys: &str| {
+        let mut t = Test::with_keys();
+        touch(&mut t, keys);
+        t.shortcut('r');
+        t.tap('a');
+        t.shortcut('r');
+        t.wait(STEP);
+        let (left, right) = offline(t.studio.song());
+        let samples = left.iter().chain(&right);
+        samples.fold(0.0_f32, |peak, s| peak.max(s.abs()))
+    };
+    let (soft, plain) = (loudest("5"), loudest(""));
+    assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
+}
+
+#[test]
+fn changing_the_touch_does_not_change_the_song() {
+    let mut t = Test::with_keys();
+    let before = t.studio.song().clone();
+    touch(&mut t, "556");
+    assert_eq!(*t.studio.song(), before);
+    assert!(!t.undo());
+}
+
+#[test]
+fn five_and_six_do_nothing_while_text_is_typed_or_the_keys_are_hidden() {
+    let mut t = Test::new();
+    touch(&mut t, "5");
+    t.command_shift_k();
+    t.click_on(t.studio.ids.tempo);
+    touch(&mut t, "565");
+    assert_eq!(t.studio.keys().velocity(), 100);
+}
+
+#[test]
+fn the_pointer_and_the_pads_of_a_rack_play_at_the_same_touch() {
+    let mut t = Test::with_keys();
+    touch(&mut t, "5");
+    t.shortcut('r');
+    t.down(t.white_key(0));
+    t.wait(STEP);
+    let point = t.white_key(0);
+    t.send(Event::PointerUp { point });
+    t.wait(STEP);
+    t.shortcut('r');
+    t.wait(STEP);
+    assert_eq!(recorded_velocities(&t), [80]);
+
+    let mut t = Test::with_keys();
+    // A drum rack.
+    t.add_with(1);
+    touch(&mut t, "5");
+    t.shortcut('r');
+    t.tap('z');
+    t.tap('c');
+    t.shortcut('r');
+    t.wait(STEP);
+    assert_eq!(recorded_velocities(&t), [80, 80]);
 }

@@ -119,7 +119,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Playing and recording
 
-- Play notes with the letters on your computer keyboard. Z and X change the octave.
+- Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.

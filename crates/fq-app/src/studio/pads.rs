@@ -49,14 +49,19 @@ impl<O: Output> Studio<O> {
     fn choose_pad(&mut self, id: PadId) {
         self.sound_panel.choose_pad(Some(id));
         self.show_sound();
-        self.hear_pad();
+        // It was played by hand, so it is as loud as the keys.
+        let velocity = self.keys().velocity();
+        self.hear_pad_at(velocity);
     }
 
     /// Plays the chosen pad once.
     pub(super) fn hear_pad(&mut self) {
+        self.hear_pad_at(TRY_SOUND.1);
+    }
+
+    fn hear_pad_at(&mut self, velocity: u8) {
         if let Some((_, info)) = self.chosen_pad() {
-            self.sound
-                .preview(info.note, TRY_SOUND.1, self.history.song());
+            self.sound.preview(info.note, velocity, self.history.song());
         }
     }
 
@@ -277,7 +282,8 @@ impl<O: Output> Studio<O> {
                 self.free_space(event, text);
             }
             PadAsked::Play => {
-                self.sound.preview(note, TRY_SOUND.1, self.history.song());
+                let velocity = self.keys().velocity();
+                self.sound.preview(note, velocity, self.history.song());
             }
             PadAsked::Step(right, up) => {
                 let column = (place % ACROSS).saturating_add_signed(right);
