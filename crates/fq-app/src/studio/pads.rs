@@ -336,7 +336,7 @@ impl<O: Output> Studio<O> {
     fn not_split(&mut self, error: EditError) {
         self.note_message = Some(match error {
             EditError::TooManyTracks => FULL.into(),
-            EditError::TooManyClips => "The song has no room for more parts.".into(),
+            EditError::TooManyClips => "The song has no room for more clips.".into(),
             EditError::TooManyPads => "The song has no room for more pads.".into(),
             EditError::TooManyEchoesAndReverbs => effect_row::SONG_FULL.into(),
             error => format!("That was not done, because {error}."),

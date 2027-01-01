@@ -347,7 +347,7 @@ pub fn write(midi: &Midi) -> io::Result<Vec<u8>> {
     }
     // The tempo has a track of its own.
     let tracks = u16::try_from(midi.parts.len() + 1)
-        .map_err(|_| unwritable("there are too many parts for one MIDI file"))?;
+        .map_err(|_| unwritable("there are too many clips for one MIDI file"))?;
 
     let mut file = b"MThd".to_vec();
     file.extend(6_u32.to_be_bytes());
