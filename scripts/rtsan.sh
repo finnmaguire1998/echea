@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Renders with the audio engine under RealtimeSanitizer, which reports calls that
-# could make an audio thread wait, such as asking for memory or taking a lock.
-# Such a wait is heard as a dropout. Run it when crates/fq-engine changes.
+# could make an audio thread wait, such as asking for memory or waiting for a
+# lock. Such a wait is heard as a dropout. Run it when crates/fq-engine changes.
+# It does not catch everything: on Linux, a lock that happens to be free and a
+# short sleep pass.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Apps started before Rust was installed may not have it on their PATH.

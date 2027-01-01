@@ -172,7 +172,7 @@ A whole run takes hours. To finish sooner, share it between up to eight machines
 
 ### Checking the audio code with RealtimeSanitizer
 
-If you change anything in `crates/fq-engine`, also run `scripts/rtsan.sh`. It renders with the engine under **RealtimeSanitizer**, which reports a call that could make an audio thread wait, such as asking for memory or taking a lock. It needs Linux or a Mac, and takes a few minutes.
+If you change anything in `crates/fq-engine`, also run `scripts/rtsan.sh`. It renders with the engine under **RealtimeSanitizer**, which reports calls that could make an audio thread wait, such as asking for memory or waiting for a lock. It does not catch them all: on Linux it says nothing about a lock that happens to be free, or a short sleep. So a pass does not replace the review for real-time safety. It needs Linux or a Mac, and takes a few minutes.
 
 ### Checks that GitHub runs weekly
 

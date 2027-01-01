@@ -1,6 +1,6 @@
 //! Renders a song's worth of blocks for RealtimeSanitizer to watch. It reports
-//! any call that could make an audio thread wait, on the callback thread and on
-//! the workers. Without the sanitizer this only shows that the engine renders:
+//! calls that could make an audio thread wait, on the callback thread and on the
+//! workers, though not every one: see `scripts/rtsan.sh`. Without the sanitizer this only shows that the engine renders:
 //! run `scripts/rtsan.sh`, which turns it on.
 //!
 //! The engine's own tests are not used for this, because their stand-in nodes
