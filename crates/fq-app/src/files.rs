@@ -19,7 +19,7 @@ use std::{
 use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, Version};
 use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track};
 
-use crate::{drop::Over, export, starter};
+use crate::{drop::Over, export, recent_file, starter};
 
 /// How long to wait before the journal is forced to the disk again.
 const DISK_REST: Duration = Duration::from_millis(200);
@@ -92,6 +92,8 @@ enum Next {
     Quit,
     /// Open [`Files::chosen`].
     Earlier,
+    /// Open [`Files::chosen_recent`].
+    Recent,
 }
 
 /// What the user is being asked.
@@ -156,6 +158,14 @@ pub struct Files {
     found: VecDeque<Found>,
     /// See [`LAST_SONG`]. `None` if this program may not keep files.
     last_song: Option<PathBuf>,
+    /// This program's own folder, for the list of recent songs. Unlike `folder`, it stays
+    /// when the app is about to close.
+    own_folder: Option<PathBuf>,
+    /// The songs that were opened or saved lately, newest first. Kept here so that the
+    /// menus do not read the disk each time.
+    recent: Vec<PathBuf>,
+    /// The recent song to open.
+    chosen_recent: Option<PathBuf>,
     /// The last song, until the questions from the start have been answered.
     reopen: Option<PathBuf>,
     /// There is no [`LAST_SONG`], so the starter loop is the song to show.
@@ -197,6 +207,9 @@ impl Files {
             identity: Identity::new(SystemTime::now()),
             found: VecDeque::new(),
             last_song: folder.map(|folder| folder.join(LAST_SONG)),
+            own_folder: folder.map(Path::to_owned),
+            recent: recent_file::load(folder),
+            chosen_recent: None,
             reopen: None,
             first_time: false,
             is_starter: false,
@@ -275,6 +288,65 @@ impl Files {
     /// Lets the user open a project. See [`new_song`](Self::new_song).
     pub fn open(&mut self, song: &Song) -> Option<Song> {
         self.leave(Next::Open, song)
+    }
+
+    /// The recent songs, newest first, as of the latest look.
+    pub fn recent(&self) -> &[PathBuf] {
+        &self.recent
+    }
+
+    /// Reads the list again, because another window may have changed it.
+    pub fn look_for_recent(&mut self) {
+        self.recent = recent_file::load(self.own_folder.as_deref());
+    }
+
+    /// Empties the list of recent songs. No song is touched.
+    pub fn clear_recent(&mut self) {
+        recent_file::save(self.own_folder.as_deref(), &[]);
+        self.recent.clear();
+    }
+
+    /// Opens a song from the list. See [`new_song`](Self::new_song).
+    pub fn open_recent(&mut self, place: PathBuf, song: &Song) -> Option<Song> {
+        // Looked at before anything is asked, so that nobody saves for nothing.
+        if self.waiting.is_some() || self.is_already_open(&place) || self.is_gone(&place) {
+            return None;
+        }
+        self.chosen_recent = Some(place);
+        self.leave(Next::Recent, song)
+    }
+
+    /// Whether this is the song in this window. If so, the user has been told.
+    fn is_already_open(&mut self, path: &Path) -> bool {
+        let open = self.place.as_ref().is_some_and(|place| same(place, path)) && self.is_in_place();
+        if open {
+            self.tell(
+                "This project is already open",
+                "It is the one in this window.",
+            );
+        }
+        open
+    }
+
+    /// Whether a recent song cannot be found. If so, the user has been told, and it has
+    /// left the list, unless its disk is only not connected.
+    fn is_gone(&mut self, place: &Path) -> bool {
+        let reason = if let Some(disk) = unconnected_disk(place) {
+            format!("The disk “{disk}” is not connected. Connect it and try again. It is here:")
+        } else if matches!(place.try_exists(), Ok(false)) {
+            self.recent = recent_file::remove(self.own_folder.as_deref(), place);
+            "It may have been moved, renamed or deleted, so it has been taken off the list. \
+             It was here:"
+                .into()
+        } else {
+            return false;
+        };
+        let name = place.file_stem().unwrap_or_default().to_string_lossy();
+        self.tell(
+            &format!("“{name}” could not be opened"),
+            &format!("{reason}\n\n{}", place.display()),
+        );
+        true
     }
 
     /// The earlier saves of this song, newest first, as of the latest look.
@@ -621,6 +693,14 @@ impl Files {
                 None
             }
             Next::Earlier => self.show_chosen(),
+            Next::Recent => {
+                let place = self.chosen_recent.take()?;
+                // It may have gone while the user was answering.
+                if self.is_gone(&place) {
+                    return None;
+                }
+                self.open_project(&place)
+            }
             Next::Quit => {
                 self.forget_current();
                 if let Some(private) = self.private.take() {
@@ -698,6 +778,7 @@ impl Files {
             private.write(EARLIER_OF, None);
         }
         self.remember(Some(&place));
+        self.recent = recent_file::add(self.own_folder.as_deref(), &place);
         self.end_first_time();
         self.place = Some(place);
         self.original = None;
@@ -712,11 +793,7 @@ impl Files {
     }
 
     fn open_project(&mut self, path: &Path) -> Option<Song> {
-        if self.place.as_ref().is_some_and(|place| same(place, path)) && self.is_in_place() {
-            self.tell(
-                "This project is already open",
-                "It is the one in this window.",
-            );
+        if self.is_already_open(path) {
             return None;
         }
         if is_from_before(path) {
@@ -807,6 +884,9 @@ impl Files {
         }
         self.end_first_time();
         self.forget_current();
+        if let Some(place) = &place {
+            self.recent = recent_file::add(self.own_folder.as_deref(), place);
+        }
         self.identity = opened.identity;
         let unsaved = opened.unsaved.filter(|_| restore);
         let song = unsaved.unwrap_or_else(|| opened.song.clone());
@@ -1037,6 +1117,15 @@ impl Files {
             "Changes are not safe from a crash until you save: {error}."
         ));
     }
+}
+
+/// The name of the disk that a path is on, if that disk is not connected. The Mac puts
+/// other disks under `/Volumes`.
+fn unconnected_disk(place: &Path) -> Option<String> {
+    let volumes = Path::new("/Volumes");
+    let disk = place.strip_prefix(volumes).ok()?.components().next()?;
+    let there = volumes.join(disk).is_dir();
+    (!there).then(|| disk.as_os_str().to_string_lossy().into_owned())
 }
 
 /// Edits that turn one song into another. No step on the way breaks a limit, such

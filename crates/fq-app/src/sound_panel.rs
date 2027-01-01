@@ -554,7 +554,8 @@ impl SoundPanel {
                 .reveal(place.map_or(0, |place| place + lead));
             changed = true;
         }
-        changed |= self.show_board(tree, shown);
+        let no_room = song.tracks().count() >= Song::MOST_TRACKS;
+        changed |= self.show_board(tree, shown, no_room);
         changed
     }
 
@@ -580,7 +581,7 @@ impl SoundPanel {
     }
 
     /// Makes the pads agree with the track. Returns whether anything changed.
-    fn show_board(&mut self, tree: &mut Tree, track: &Track) -> bool {
+    fn show_board(&mut self, tree: &mut Tree, track: &Track, no_room: bool) -> bool {
         let area = tree.get_mut::<SoundArea>(self.area);
         let area = area.expect("this widget is the area");
         let mut changed = std::mem::replace(&mut area.pads, self.is_rack) != self.is_rack;
@@ -599,6 +600,7 @@ impl SoundPanel {
                     solo: self.solo.contains(&id),
                     chosen: self.pad == Some(id),
                     cut: !info.cut_by.is_empty(),
+                    no_room,
                 }
             });
             let widget = tree.get_mut::<crate::pads::DrumPad>(id);

@@ -51,6 +51,7 @@ mod pictures;
 mod playing;
 mod rack;
 mod rail;
+mod recent_file;
 mod recorder;
 mod reshape;
 mod reshape_panel;
