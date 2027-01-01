@@ -30,6 +30,8 @@ pub const FOLLOW_PITCH: ParameterId = ParameterId(32);
 pub const SHAPE_AMOUNT: ParameterId = ParameterId(33);
 /// One of [`PANEL_CHOICES`], as for each of the other three panels.
 pub const FILTER_PANEL: ParameterId = ParameterId(34);
+/// Which waves go through the filter. One of [`WAVE_CHOICES`]. While Wave 2 is off, both count.
+pub const FILTER_WAVES: ParameterId = ParameterId(35);
 pub const FILTER_ATTACK: ParameterId = ParameterId(40);
 pub const FILTER_DECAY: ParameterId = ParameterId(41);
 pub const FILTER_SUSTAIN: ParameterId = ParameterId(42);
@@ -48,6 +50,8 @@ pub const LFO_SPEED: ParameterId = ParameterId(61);
 pub const VIBRATO: ParameterId = ParameterId(62);
 pub const WOBBLE: ParameterId = ParameterId(63);
 pub const MOVEMENT_PANEL: ParameterId = ParameterId(64);
+/// Which waves Movement bends. One of [`WAVE_CHOICES`], as for the filter.
+pub const MOVEMENT_WAVES: ParameterId = ParameterId(65);
 pub const ONE_NOTE: ParameterId = ParameterId(70);
 pub const GLIDE: ParameterId = ParameterId(71);
 pub const ALWAYS_GLIDE: ParameterId = ParameterId(72);
@@ -66,6 +70,11 @@ pub const PANEL_ON: f32 = 1.0;
 pub const PANEL_OFF: f32 = 2.0;
 pub const PANEL_REMOVED: f32 = 3.0;
 
+/// Values of which waves a panel changes.
+pub const BOTH_WAVES: f32 = 0.0;
+pub const ONLY_WAVE_1: f32 = 1.0;
+pub const ONLY_WAVE_2: f32 = 2.0;
+
 const WAVES: [&str; 4] = ["Sine", "Triangle", "Saw", "Square"];
 const LFO_WAVES: [&str; 4] = ["Sine", "Triangle", "Falling", "Square"];
 /// Permanent. Add names only at the end.
@@ -73,13 +82,16 @@ const SWEEP_WAVES: [&str; 5] = ["As Movement", "Sine", "Triangle", "Falling", "S
 /// Permanent.
 const PANEL_CHOICES: [&str; 4] = ["As the controls say", "On", "Off", "Removed"];
 
+/// Permanent.
+const WAVE_CHOICES: [&str; 3] = ["Both waves", "Wave 1", "Wave 2"];
+
 const PANEL_HELP: &str = "Whether this part of the synth shapes the sound.";
 
 /// The sampler has this control too.
 pub(crate) const BEND_RANGE_HELP: &str = "How far the pitch wheel bends notes, up and down.";
 
 /// How many controls there are.
-pub(crate) const COUNT: usize = 45;
+pub(crate) const COUNT: usize = 47;
 
 pub(crate) struct Control {
     pub(crate) id: ParameterId,
@@ -179,6 +191,8 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
     control(SHAPE_AMOUNT, "Filter", "Shape amount", number("octaves", -6.0, 6.0, 1.0, Linear, 20.0),
         "How far the filter shape moves the cutoff during each note."),
     control(FILTER_PANEL, "Filter", "Filter panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
+    control(FILTER_WAVES, "Filter", "Waves", Kind::Choice(&WAVE_CHOICES, 0),
+        "Which waves go through the filter. The other goes past it."),
     control(FILTER_ATTACK, "Filter shape", "Attack", number("ms", 1.0, 10000.0, 2.0, Exponential, 0.0),
         "How long the filter takes to rise when a note starts."),
     control(FILTER_DECAY, "Filter shape", "Decay", number("ms", 5.0, 10000.0, 400.0, Exponential, 0.0),
@@ -208,6 +222,8 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
     control(WOBBLE, "Movement", "Filter wobble", number("octaves", 0.0, 4.0, 0.0, Linear, 20.0),
         "How far the brightness moves up and down."),
     control(MOVEMENT_PANEL, "Movement", "Movement panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
+    control(MOVEMENT_WAVES, "Movement", "Waves", Kind::Choice(&WAVE_CHOICES, 0),
+        "Which waves the vibrato of Movement bends."),
     control(ONE_NOTE, "Playing", "One note at a time", Kind::Switch(false),
         "For bass lines and leads. Overlapping notes slide into each other."),
     control(GLIDE, "Playing", "Glide", number("ms", 0.0, 1000.0, 60.0, Linear, 0.0),
@@ -395,6 +411,7 @@ mod tests {
                 "Filter: Filter panel",
                 "As the controls say On Off Removed, 0",
             ),
+            (35, "Filter: Waves", "Both waves Wave 1 Wave 2, 0"),
             (
                 40,
                 "Filter shape: Attack",
@@ -466,6 +483,7 @@ mod tests {
                 "Movement: Movement panel",
                 "As the controls say On Off Removed, 0",
             ),
+            (65, "Movement: Waves", "Both waves Wave 1 Wave 2, 0"),
             (70, "Playing: One note at a time", "switch, off"),
             (71, "Playing: Glide", "0.0 to 1000.0 ms, 60.0, Linear, 0.0"),
             (72, "Playing: Always glide", "switch, off"),

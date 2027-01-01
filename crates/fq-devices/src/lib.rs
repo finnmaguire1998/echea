@@ -2,6 +2,7 @@
 
 pub mod arpeggiator;
 pub mod click;
+pub mod compressor;
 pub mod controls;
 pub mod crush;
 pub mod drive;
@@ -41,6 +42,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         tone::ID => Box::new(tone::Tone::new()),
         equaliser::ID => Box::new(equaliser::Equaliser::new()),
         drive::ID => Box::new(drive::Drive::new()),
+        compressor::ID => Box::new(compressor::Compressor::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
@@ -65,6 +67,7 @@ mod tests {
             tone::ID,
             equaliser::ID,
             drive::ID,
+            compressor::ID,
             reverb::ID,
             crush::ID,
             arpeggiator::ID,

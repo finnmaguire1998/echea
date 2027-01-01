@@ -5,7 +5,8 @@
 //! ```
 //!
 //! The limit is 25 ms for the fastest run, on this one thread. Everything moves: the
-//! spread, the LFO and both envelopes. Then it does so again while both wheels move too.
+//! spread, the LFO and both envelopes. Then it does so again while both wheels move too,
+//! and both again with the filter on one wave and the vibrato on the other.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -54,11 +55,14 @@ fn main() {
         })
         .collect();
     for (name, wheels) in [("wheels at rest", false), ("both wheels moving", true)] {
-        measure(name, &notes, wheels);
+        measure(name, &notes, wheels, [BOTH_WAVES; 2]);
+        let name = format!("{name}, one wave each");
+        measure(&name, &notes, wheels, [ONLY_WAVE_1, ONLY_WAVE_2]);
     }
 }
 
-fn measure(name: &str, notes: &[TimedEvent], wheels: bool) {
+/// `waves` are those of the filter and of Movement.
+fn measure(name: &str, notes: &[TimedEvent], wheels: bool, waves: [f32; 2]) {
     let mut sent = EventBuffer::new(16);
     let mut times: Vec<f64> = (0..RUNS)
         .map(|_| {
@@ -66,6 +70,8 @@ fn measure(name: &str, notes: &[TimedEvent], wheels: bool) {
                 (SPREAD, 50.0),
                 (VIBRATO, 20.0),
                 (WOBBLE, 1.0),
+                (FILTER_WAVES, waves[0]),
+                (MOVEMENT_WAVES, waves[1]),
                 // Longer than the measurement, so that both keep moving.
                 (FILTER_DECAY, 5_000.0),
                 (VOLUME_DECAY, 5_000.0),
