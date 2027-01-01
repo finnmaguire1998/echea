@@ -504,11 +504,13 @@ impl Widget for Sentence {
         };
         let theme = ctx.theme();
         let area = ctx.rect();
-        draw_text(scene, name, area, theme.text());
-        let x = if name.width() > 0.0 {
-            area.x + name.width() + SPACE
-        } else {
+        let both = name.width() + SPACE + says.width();
+        // Beside Listen the longest have no room for the name, which the marked icon has too.
+        let x = if says.width() > 0.0 && both > area.w {
             area.x
+        } else {
+            draw_text(scene, name, area, theme.text());
+            area.x + name.width() + SPACE
         };
         let rest = Rect::new(x, area.y, (area.x + area.w - x).max(0.0), area.h);
         draw_text(scene, says, rest, theme.faint_text());
@@ -518,8 +520,8 @@ impl Widget for Sentence {
         node.set_role(accesskit::Role::Label);
         if let (Some(name), Some(says)) = (self.names.get(self.chosen), self.says.get(self.chosen))
         {
-            node.set_value(if name.is_empty() {
-                says.clone()
+            node.set_value(if says.is_empty() {
+                name.clone()
             } else {
                 format!("{name}. {says}")
             });

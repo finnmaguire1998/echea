@@ -2,7 +2,7 @@
 //! dials that are about the chosen one.
 //!
 //! It is laid out as the [filter's panel](crate::filter_panel) is. Which point is chosen and
-//! whether it is listened to belong to the panel, and are never part of the song.
+//! whether it is listened to are never part of the song.
 
 use fq_devices::equaliser::{
     ID, LEVEL, POINTS, Point, frequency, gain, on, response, shape, width,
@@ -218,6 +218,8 @@ pub struct Followed {
     pub edits: Vec<Command>,
     /// The keyboard goes to what [`Panel::focus`] says, once the song shows.
     pub moves_focus: bool,
+    /// Listen was pressed.
+    pub listens: bool,
     /// The point whose width is scrolled. Scrolling goes on with one undo step.
     pub scrolls: Option<usize>,
 }
@@ -234,9 +236,8 @@ pub struct Panel {
     at: [f32; 2],
     /// Someone just tried to add a ninth point.
     full: bool,
+    /// Listen is on.
     listening: bool,
-    /// Whether Listen was blue when it was last shown.
-    looks_on: bool,
 }
 
 impl Panel {
@@ -308,24 +309,27 @@ impl Panel {
             at: [0.0, MIDDLE],
             full: false,
             listening: false,
-            looks_on: false,
         }
     }
 
     /// Forgets the effect that had this card.
     pub fn forget(&mut self) {
-        (self.chosen, self.full, self.listening) = (None, false, false);
+        (self.chosen, self.full) = (None, false);
     }
 
-    /// The point that is heard alone, as [`LISTEN`](fq_devices::equaliser::LISTEN) numbers them.
-    pub fn listens_to(&self) -> Option<f32> {
-        let chosen = self.chosen.filter(|_| self.listening)?;
-        Some((chosen + 1) as f32)
+    /// The chosen point, counted from 0.
+    pub fn chosen(&self) -> Option<usize> {
+        self.chosen
     }
 
-    /// Returns whether that is a change.
-    pub fn stop_listening(&mut self) -> bool {
-        std::mem::take(&mut self.listening)
+    /// Makes Listen blue while it is on. Returns whether that is a change.
+    pub fn set_listening(&mut self, tree: &mut Tree, on: bool) -> bool {
+        if std::mem::replace(&mut self.listening, on) == on {
+            return false;
+        }
+        let button = tree.get_mut::<Button>(self.listen);
+        *button.expect("this widget is a button") = listen_button(on);
+        true
     }
 
     /// What has the keyboard after a change: the chosen point, if there is one.
@@ -351,7 +355,6 @@ impl Panel {
         let chosen = self.chosen.and_then(|i| points[i]);
         self.at = chosen.map_or(self.at, place_in);
         self.full &= points.iter().all(Option::is_some);
-        self.listening &= chosen.is_some();
 
         let there: Vec<_> = points.iter().flatten().copied().collect();
         let wide = (0..POINTS).filter(|i| points[*i].is_some_and(|p| type_of(p).has_width));
@@ -412,11 +415,6 @@ impl Panel {
         changed |= dim_types(tree, &self.parts.types, chosen.is_none());
         let side = chosen.map(|_| self.listen);
         changed |= std::mem::replace(&mut self.parts.side, side) != side;
-        if std::mem::replace(&mut self.looks_on, self.listening) != self.listening {
-            let button = tree.get_mut::<Button>(self.listen);
-            *button.expect("this widget is a button") = listen_button(self.listening);
-            changed = true;
-        }
         changed
     }
 
@@ -480,7 +478,7 @@ impl Panel {
                 followed.edits.extend(set(id, value as f32));
                 (self.chosen, followed.scrolls) = (Some(point), Some(point));
             }
-            Action::Pressed if id == self.listen => self.listening = !self.listening,
+            Action::Pressed if id == self.listen => followed.listens = true,
             Action::Pressed => {
                 let mut types = self.parts.types.iter();
                 let kind = types.position(|other| *other == id)?;
@@ -508,7 +506,7 @@ impl Panel {
         Followed {
             edits: self.add(at, shown, sound, device),
             moves_focus: true,
-            scrolls: None,
+            ..Followed::default()
         }
     }
 

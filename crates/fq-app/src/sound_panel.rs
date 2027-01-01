@@ -12,6 +12,7 @@ use std::{
 };
 
 use fq_devices::{
+    compressor,
     controls::{WAVE_1, WAVE_2_ON},
     crush, drive,
     drum_kit::{self, PLACES},
@@ -21,7 +22,7 @@ use fq_devices::{
 };
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
-    meter::Peak,
+    meter::{Peak, Reading},
 };
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
 use fq_model::{Effect, Pad as ModelPad, PadId, Recorded};
@@ -37,6 +38,7 @@ use fq_ui::{
 use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
+    compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
     effect_row::{self, EFFECTS, EffectCard, Request},
     equaliser_panel::Followed,
@@ -51,6 +53,7 @@ use crate::{
     route_map::{self, RouteMap, Stop},
     shell::Panel,
     sound::known_instrument,
+    sound_history::HistoryPicture,
     synth_cards::SynthCards,
     synth_panels::{self, State},
     tool::{Face, Tool},
@@ -66,7 +69,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 8] = [
+const PANEL_EFFECTS: [&str; 9] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -74,6 +77,7 @@ const PANEL_EFFECTS: [&str; 8] = [
     reverb::ID,
     crush::ID,
     drive::ID,
+    compressor::ID,
     equaliser::ID,
 ];
 const TURN: &str = "Turn into pads";
@@ -534,6 +538,9 @@ impl SoundPanel {
             for meter in self.meters() {
                 meter_of(tree, meter).clear();
             }
+            for card in &mut self.effects {
+                card.forget_picture(tree);
+            }
         }
         let old_place = self.chosen_place();
         let mut changed = self.follow_pads(shown);
@@ -925,25 +932,68 @@ impl SoundPanel {
         instruments.chain(effects).collect()
     }
 
-    /// Moves the meters that show. `take` gives the highest level of a device since it was
-    /// last asked, where `None` is the track's instrument. Returns whether anything changed.
+    /// Moves the meters that show, and the pictures of what was heard. `take` gives the
+    /// highest level of a device since it was last asked, where `None` is the track's
+    /// instrument. `read` gives what an effect heard and did since then. Returns whether
+    /// anything changed.
     pub fn follow_levels(
         &mut self,
         tree: &mut Tree,
-        now: Instant,
+        (now, playing): (Instant, bool),
         mut take: impl FnMut(Option<DeviceId>) -> Peak,
+        mut read: impl FnMut(DeviceId) -> Option<Reading>,
     ) -> bool {
         let mut changed = false;
         if self.has_instrument() {
             changed |= meter_of(tree, self.now().meter).hear(take(self.pad_device), now);
         }
         for place in &self.row {
-            let card = &self.effects[*place];
-            if let Some(effect) = card.effect {
-                changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
+            let card = &mut self.effects[*place];
+            let Some(effect) = card.effect else { continue };
+            changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
+            let Some(parts) = &mut card.compressor else {
+                continue;
+            };
+            // Asked for even while the picture stands still, so that nothing old is left.
+            let reading = read(effect);
+            let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
+            let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+            let picture = picture.expect("this widget is the picture");
+            match reading.filter(|_| is_heard) {
+                Some(reading) => changed |= picture.hear(reading, now),
+                None => picture.history.pause(),
             }
+            changed |= parts.follow_picture(tree);
         }
         changed
+    }
+
+    /// Makes Listen blue on the card of this effect, and on no other. Returns whether that is
+    /// a change.
+    pub fn set_listening(&mut self, tree: &mut Tree, listening: Option<DeviceId>) -> bool {
+        self.effects.iter_mut().fold(false, |changed, card| {
+            let on = card.effect.is_some() && card.effect == listening;
+            let parts = card.compressor.as_mut();
+            let points = card.points.as_mut();
+            changed
+                | parts.is_some_and(|parts| parts.set_listening(tree, on))
+                | points.is_some_and(|points| points.set_listening(tree, on))
+        })
+    }
+
+    /// What a press on a button of a compressor's card asks for, and of which effect.
+    pub fn compressor_press(
+        &self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+    ) -> Option<(DeviceId, Press)> {
+        let mut cards = self.row.iter().map(|place| &self.effects[*place]);
+        cards.find_map(|card| {
+            let (parts, effect) = (card.compressor.as_ref()?, card.effect?);
+            let press = parts.press(tree, id, action, &card.shown, effect)?;
+            Some((effect, press))
+        })
     }
 
     /// Whether a meter is still falling.
@@ -957,7 +1007,10 @@ impl SoundPanel {
     /// change.
     pub fn rest_levels(&mut self, tree: &mut Tree) -> bool {
         let meters = self.meters().into_iter();
-        meters.fold(false, |changed, id| changed | meter_of(tree, id).rest())
+        let rested = meters.fold(false, |changed, id| changed | meter_of(tree, id).rest());
+        self.effects
+            .iter_mut()
+            .fold(rested, |changed, card| changed | card.forget_picture(tree))
     }
 
     /// Removes the mark from a meter that was pressed. Returns whether it was one.
@@ -1279,6 +1332,14 @@ impl SoundPanel {
             let followed = card.follow_points(tree, id, action, (sound, effect))?;
             Some((effect, followed))
         })
+    }
+
+    /// Which point of this effect is chosen, counted from 0. `None` if it is no equaliser that
+    /// shows.
+    pub fn chosen_point(&self, effect: DeviceId) -> Option<Option<usize>> {
+        let mut cards = self.row.iter().map(|place| &self.effects[*place]);
+        let card = cards.find(|card| card.effect == Some(effect))?;
+        Some(card.points.as_ref()?.chosen())
     }
 
     /// What has the keyboard after a point of this equaliser was added, chosen or taken away.
@@ -1829,7 +1890,14 @@ impl SoundPanel {
     /// The widgets of the panel of the effect at this place, if it has one.
     #[cfg(test)]
     pub fn filter(&self, place: usize) -> Option<crate::filter_panel::Parts> {
-        self.effects[*self.row.get(place)?].panel.clone()
+        let card = &self.effects[*self.row.get(place)?];
+        let points = card.points.as_ref().map(|points| points.parts.clone());
+        card.panel.clone().or(points)
+    }
+
+    /// The widgets of the compressor at this place.
+    pub fn compressor(&self, place: usize) -> crate::compressor_panel::Parts {
+        self.effects[self.row[place]].compressor.clone().unwrap()
     }
 
     /// Each picture of the effect at this place, and what the keyboard moves in it.
@@ -1904,7 +1972,10 @@ impl SoundPanel {
         let controls = effect.unwrap_or(&self.now().shown.controls);
         // The card itself stands for what has no dial or list.
         let card = self.now().card;
-        let controls = controls.iter().filter(move |c| c.id != card);
+        // Only the chosen point of an equaliser has dials.
+        let points = self.chosen_card().and_then(|card| card.points.as_ref());
+        let shows = move |id| points.is_none_or(|points| points.parts.dials.contains(&id));
+        let controls = controls.iter().filter(move |c| c.id != card && shows(c.id));
         controls.map(|c| (c.id, &c.parameter))
     }
 
@@ -2098,6 +2169,40 @@ mod tests {
             self
         }
 
+        fn with_compressor(mut self) -> Self {
+            let effect = Box::new(Effect::new(compressor::ID));
+            let add =
+                Command::AddEffect(Chain::Track(TrackId::new(0)), DeviceId::new(99), 0, effect);
+            self.song.apply(add).unwrap();
+            self.panel.choose(Some(DeviceId::new(99)));
+            self.show();
+            self
+        }
+
+        /// Adds an equaliser with this many points, and the longest words.
+        fn with_equaliser(mut self, points: usize) -> Self {
+            use fq_devices::equaliser::{ID, frequency, gain, on, shape};
+            let id = DeviceId::new(98);
+            let effect = Box::new(Effect::new(ID));
+            let add = Command::AddEffect(Chain::Track(TrackId::new(0)), id, 0, effect);
+            self.song.apply(add).unwrap();
+            for place in 0..points {
+                for (control, value) in [
+                    (on(place), 1.0),
+                    // A high shelf.
+                    (shape(place), 2.0),
+                    (frequency(place), 12_500.0),
+                    (gain(place), -17.5),
+                ] {
+                    let set = Command::SetControl(id, ControlId(control.0), Some(value));
+                    self.song.apply(set).unwrap();
+                }
+            }
+            self.panel.choose(Some(id));
+            self.show();
+            self
+        }
+
         fn tab(&mut self) -> WidgetId {
             let mut services = Services {
                 text: &mut self.text,
@@ -2128,9 +2233,16 @@ mod tests {
                 Body::Message(id) => ids.push(*id),
                 Body::Panel(panel) => {
                     ids.extend(panel.tabs);
-                    ids.extend([panel.sentence, panel.picture]);
+                    ids.push(panel.sentence);
+                    ids.extend(panel.side);
+                    ids.push(panel.picture);
                     ids.extend(panel.row);
                     ids.extend(&panel.dials);
+                }
+                Body::Compressor(parts) => {
+                    ids.extend([parts.words, parts.picture, parts.listen, parts.matching]);
+                    let cells = parts.cells.iter();
+                    ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
                 }
                 Body::Core(core) => {
                     let is_low = self.tree.rect(core.waves[0].list).h > 0.0;
@@ -2398,8 +2510,10 @@ mod tests {
 
     #[test]
     fn tab_visits_everything_shown_in_order() {
-        for (size, page) in [(LARGE, 0), (LARGE, 1), (LARGE, 2), (SMALL, 0)] {
+        let pages = [(LARGE, 0), (LARGE, 1), (LARGE, 2), (SMALL, 0)];
+        for ((size, page), points) in pages.iter().flat_map(|p| [0, 8].map(|n| (*p, n))) {
             let mut test = Test::new(size).with_panels().with_echoes(2);
+            test = test.with_equaliser(points);
             test.show_tab(page);
             let mut order = Vec::new();
             if size == LARGE {
@@ -2412,7 +2526,8 @@ mod tests {
                 for id in widgets {
                     let children = test.tree.children(id);
                     if let Some(graph) = test.tree.get::<Graph>(id) {
-                        order.extend(children.iter().take(graph.points().len()));
+                        let points = children.iter().enumerate();
+                        order.extend(points.filter(|(i, _)| graph.is_there(*i)).map(|(_, id)| id));
                     } else if !children.is_empty() {
                         order.extend(children);
                     } else if test.tree.get::<Label>(id).is_none()
@@ -2438,8 +2553,23 @@ mod tests {
         let short = Size::new(400.0, 150.0);
         for size in [SMALL, LARGE, Size::new(400.0, 900.0), short] {
             for kind in [Track::SYNTH, drum_kit::ID, "org.example.other"] {
-                for (count, page) in [(0, None), (2, Some(0)), (2, Some(1)), (8, Some(2))] {
-                    let mut test = Test::with(size, kind).with_echoes(count);
+                for (count, page) in [
+                    (0, None),
+                    (2, Some(0)),
+                    (2, Some(1)),
+                    (8, Some(2)),
+                    (1, None),
+                    (3, None),
+                    (4, None),
+                ] {
+                    // One is a compressor. 3 and 4 are an equaliser, without points and full.
+                    let mut test = Test::with(size, kind);
+                    test = match count {
+                        1 => test.with_compressor(),
+                        3 => test.with_equaliser(0),
+                        4 => test.with_equaliser(8),
+                        _ => test.with_echoes(count),
+                    };
                     let what = format!("{count} on {kind} in {size:?}, {page:?}");
                     if kind == drum_kit::ID {
                         // "Put back" shows.
@@ -2503,8 +2633,18 @@ mod tests {
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
-            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1].map(|e| (*k, e))) {
-                let mut test = Test::with(Size::new(16_000.0, size.h), kind).with_echoes(effects);
+            for (kind, effects) in kinds
+                .iter()
+                .flat_map(|k| [0, 2, 8, 1, 3, 4, 5].map(|e| (*k, e)))
+            {
+                let mut test = Test::with(Size::new(16_000.0, size.h), kind);
+                // 3 is a compressor. 4 and 5 are an equaliser, without points and full.
+                test = match effects {
+                    3 => test.with_compressor(),
+                    4 => test.with_equaliser(0),
+                    5 => test.with_equaliser(8),
+                    _ => test.with_echoes(effects),
+                };
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
                     // The longest names and values.
@@ -2530,7 +2670,16 @@ mod tests {
                         count += 1;
                     }
                 }
-                assert!(count > 2 + 10 * effects);
+                // From 3 to 5, it is one effect.
+                assert!(
+                    count
+                        > 2 + 10
+                            * if (3..6).contains(&effects) {
+                                1
+                            } else {
+                                effects
+                            }
+                );
             }
         }
     }

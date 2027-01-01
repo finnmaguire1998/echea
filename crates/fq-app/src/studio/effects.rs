@@ -1,5 +1,6 @@
 //! Choosing, adding and changing the effects on the chosen track.
 
+use fq_devices::equaliser;
 use fq_model::Effect;
 
 use super::*;
@@ -160,6 +161,16 @@ impl<O: Output> Studio<O> {
             }
             self.scrolled_point = now;
         }
+        if followed.listens {
+            let is_on = self.sound.listening().is_some_and(|l| l.effect == effect);
+            let chosen = self.sound_panel.chosen_point(effect).flatten();
+            let next = chosen.filter(|_| !is_on).map(|place| Listen {
+                effect,
+                control: ControlId(equaliser::LISTEN.0),
+                value: (place + 1) as f32,
+            });
+            self.sound.listen_to(next, self.history.song());
+        }
         if followed.moves_focus {
             self.point_to_focus = Some(effect);
         }
@@ -171,6 +182,22 @@ impl<O: Output> Studio<O> {
     pub(super) fn focus_point(&mut self) {
         if let Some(effect) = self.point_to_focus.take() {
             self.tracks.to_focus = self.sound_panel.point_focus(effect);
+        }
+    }
+
+    /// Makes Listen of an equaliser follow the chosen point, and end without one.
+    pub(super) fn listen_to_point(&mut self) {
+        let Some(listen) = self.sound.listening() else {
+            return;
+        };
+        let Some(chosen) = self.sound_panel.chosen_point(listen.effect) else {
+            // It is another kind of effect.
+            return;
+        };
+        let value = chosen.map(|place| (place + 1) as f32);
+        let next = value.map(|value| Listen { value, ..listen });
+        if next != Some(listen) {
+            self.sound.listen_to(next, self.history.song());
         }
     }
 
