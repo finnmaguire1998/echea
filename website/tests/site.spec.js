@@ -348,3 +348,12 @@ test('the help page leads to all six guides', async ({ page }) => {
   expect(links.length).toBe(help.length - 1);
   for (const [at, link] of links.entries()) await expect(link).toHaveAttribute('href', `/echea/help/${help[at + 1]}`);
 });
+
+test('the header links to Help, and marks it on every help page', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    const link = page.locator('header a[data-page="help/"]');
+    await expect(link).toHaveAttribute('href', '/echea/help/');
+    await expect(link).toHaveAttribute('aria-current', 'page');
+  }
+});
