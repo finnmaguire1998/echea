@@ -68,7 +68,7 @@ impl Test {
     }
 
     /// Chooses from a menu with the keyboard, which passes over what is faint.
-    fn pick_item(&mut self, menu: WidgetId, item: usize) {
+    pub(super) fn pick_item(&mut self, menu: WidgetId, item: usize) {
         self.click_on(menu);
         self.key(Key::Home);
         let items = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
@@ -437,6 +437,7 @@ fn every_tool_is_found_by_both_names() {
             ToolKind::NewMelody => Some("Choose a key first."),
             ToolKind::Spread => Some("Only drum tracks have rows to spread."),
             ToolKind::Vary => Some("Only drum tracks have beats to vary."),
+            ToolKind::DrumFill => Some("Only drum tracks have fills."),
             _ => None,
         };
         assert_eq!(entry.reason, reason);
@@ -467,7 +468,7 @@ fn drums_have_no_lengths_or_opposites() {
     let faint: Vec<_> = items.items().iter().map(is_faint).collect();
     let expected = [
         false, true, false, false, false, true, true, false, false, true, false, false, false,
-        false, true, true, true, false, false, true,
+        false, true, true, true, false, false, true, false,
     ];
     assert_eq!(faint, expected);
     t.tool(ToolKind::LineUp);

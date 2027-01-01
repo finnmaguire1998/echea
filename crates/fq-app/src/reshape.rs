@@ -21,7 +21,7 @@ use melody::Melody;
 use movements::{Slide, Wobble};
 use ornaments::{Fill, Grace, Swap};
 use patterns::{Pattern, Split};
-use rhythms::{Spread, Vary};
+use rhythms::{DrumFill, Spread, Vary};
 
 /// No tool makes a note shorter than 1/128, unless it was shorter already.
 const SHORTEST: i64 = TICKS_PER_SIXTEENTH / 8;
@@ -53,10 +53,11 @@ pub enum ToolKind {
     Spread,
     Vary,
     AddNotes,
+    DrumFill,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::LineUp,
         Self::Lengths,
         Self::Loosen,
@@ -77,6 +78,7 @@ impl ToolKind {
         Self::Spread,
         Self::Vary,
         Self::AddNotes,
+        Self::DrumFill,
     ];
 
     pub fn name(self) -> &'static str {
@@ -101,6 +103,7 @@ impl ToolKind {
             Self::Spread => "Spread",
             Self::Vary => "Vary",
             Self::AddNotes => "Add notes",
+            Self::DrumFill => "Fill",
         }
     }
 
@@ -127,6 +130,7 @@ impl ToolKind {
             Self::Spread => "euclidean rhythm even hits",
             Self::Vary => "variation mutate beat",
             Self::AddNotes => "add interval octave harmony",
+            Self::DrumFill => "drum fill roll break turnaround",
         }
     }
 
@@ -153,6 +157,7 @@ impl ToolKind {
             Self::Spread => "reshape.spread",
             Self::Vary => "reshape.vary",
             Self::AddNotes => "reshape.add_notes",
+            Self::DrumFill => "reshape.drum_fill",
         }
     }
 
@@ -173,7 +178,7 @@ impl ToolKind {
 
     /// Only drums have rows to spread hits over, and beats to vary.
     pub fn has_to_have_drums(self) -> bool {
-        matches!(self, Self::Spread | Self::Vary)
+        matches!(self, Self::Spread | Self::Vary | Self::DrumFill)
     }
 
     /// Why it could do nothing to these notes, if it could not. There must be some.
@@ -193,6 +198,7 @@ impl ToolKind {
         match self {
             Self::Spread if !drums => Some("Only drum tracks have rows to spread."),
             Self::Vary if !drums => Some("Only drum tracks have beats to vary."),
+            Self::DrumFill if !drums => Some("Only drum tracks have fills."),
             Self::Strum if !curves::has_chord(notes) => Some("No chosen notes start together."),
             Self::Slide if !movements::has_next(notes) => {
                 Some("Slide needs notes that come in turn.")
@@ -234,6 +240,7 @@ impl ToolKind {
             Self::Spread => Tool::Spread(Spread::default()),
             Self::Vary => Tool::Vary(Vary::default()),
             Self::AddNotes => Tool::AddNotes(AddNotes::default()),
+            Self::DrumFill => Tool::DrumFill(DrumFill::default()),
         }
     }
 }
@@ -350,6 +357,7 @@ pub enum Tool {
     Spread(Spread),
     Vary(Vary),
     AddNotes(AddNotes),
+    DrumFill(DrumFill),
 }
 
 impl Tool {
@@ -375,6 +383,7 @@ impl Tool {
             Self::Spread(_) => ToolKind::Spread,
             Self::Vary(_) => ToolKind::Vary,
             Self::AddNotes(_) => ToolKind::AddNotes,
+            Self::DrumFill(_) => ToolKind::DrumFill,
         }
     }
 
@@ -390,6 +399,7 @@ impl Tool {
                 | Self::Fill(_)
                 | Self::Melody(_)
                 | Self::Vary(_)
+                | Self::DrumFill(_)
                 | Self::Swap(Swap { shuffle: true, .. })
                 | Self::Wobble(Wobble {
                     shape: movements::Waveform::Random,
@@ -605,6 +615,7 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
         Tool::Spread(spread) => rhythms::spread(chosen, spread),
         Tool::Vary(vary) => rhythms::vary(&notes, chosen, vary, &mut random),
         Tool::AddNotes(add) => intervals::add_notes(&notes, chosen, add),
+        Tool::DrumFill(fill) => rhythms::drum_fill(&notes, chosen, fill, &mut random),
     };
     settle(chosen.notes, change)
 }

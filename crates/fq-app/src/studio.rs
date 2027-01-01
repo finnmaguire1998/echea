@@ -78,6 +78,8 @@ mod effects;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
+#[cfg(test)]
+mod fill_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;

@@ -118,7 +118,7 @@ impl Fits {
             _ if self.notes == 0 => false,
             ToolKind::Strum => !self.drums && self.chords,
             ToolKind::Slide => !self.drums && self.apart,
-            ToolKind::Vary => self.drums,
+            ToolKind::Vary | ToolKind::DrumFill => self.drums,
             _ => !self.drums || kind.works_on_drums(),
         }
     }
@@ -250,7 +250,7 @@ impl Widgets {
             Some(Tool::Melody(melody)) => {
                 ids.extend(self.melody.show(tree, melody, fits));
             }
-            Some(tool @ (Tool::Spread(_) | Tool::Vary(_))) => {
+            Some(tool @ (Tool::Spread(_) | Tool::Vary(_) | Tool::DrumFill(_))) => {
                 ids.extend(self.rhythms.show(tree, tool));
             }
             Some(tool @ Tool::AddNotes(_)) => {

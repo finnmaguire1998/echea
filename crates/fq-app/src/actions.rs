@@ -1336,6 +1336,7 @@ mod tests {
             "reshape.spread",
             "reshape.vary",
             "reshape.add_notes",
+            "reshape.drum_fill",
             "notes.steps",
             "notes.draw",
             "notes.snap",
