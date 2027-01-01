@@ -311,26 +311,13 @@ fn the_name_and_the_sound_decide_together() {
 }
 
 #[test]
-fn names_that_count_octaves_from_another_number_are_understood() {
-    // Middle C is C3 here.
-    let mut all = vec![
-        (heard(60, 0.0, true, -20.0), "C3.wav"),
-        (heard(64, 0.0, true, -20.0), "E3.wav"),
-        (heard(67, 0.0, true, -20.0), "G3.wav"),
-        (heard(20, 0.0, false, -20.0), "C4.wav"),
-    ];
-    let found: Vec<_> = put(&all).iter().map(|p| (p.key, p.sure)).collect();
-    assert_eq!(found, [(60, true), (64, true), (67, true), (72, true)]);
-    // Two are not enough to tell, nor are three of six.
-    let found: Vec<_> = put(&all[1..]).iter().map(|p| (p.key, p.sure)).collect();
-    assert_eq!(found, [(64, false), (67, false), (60, true)]);
-    all.extend([
-        (heard(48, 0.0, true, -20.0), "C3 b.wav"),
-        (heard(52, 0.0, true, -20.0), "E3 b.wav"),
-        (heard(55, 0.0, true, -20.0), "G3 b.wav"),
-    ]);
-    let sure = put(&all).iter().filter(|placed| placed.sure).count();
-    assert_eq!(sure, 4);
+fn a_whole_instrument_an_octave_away_from_its_names_is_not_sure() {
+    // An organ can sound an octave below its keys, so the names may well be right.
+    let all = ["C4.wav", "E4.wav", "G4.wav", "C5.wav"].map(|name| {
+        let key = Named::read(name).key.unwrap();
+        (heard(key - 12, 0.0, true, -20.0), name)
+    });
+    assert!(put(&all).iter().all(|placed| !placed.sure));
 }
 
 #[test]

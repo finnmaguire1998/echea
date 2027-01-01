@@ -69,23 +69,17 @@ pub fn hear(audio: &Audio) -> Result<Heard, Refused> {
 const AGREE: f32 = 60.0;
 /// Recordings of the same key that are closer in loudness than this, in dB, are all loud.
 const EQUALLY_LOUD: f32 = 1.0;
-/// This many names must be off by the same octaves before it counts as a habit.
-const HABIT: usize = 3;
 
 /// Puts the recordings of one instrument in their places, in the same order.
 ///
 /// A name decides the key if the sound agrees or is not clear. If a clear sound disagrees, the
-/// sound decides and the place is not sure. Some people count octaves from another number, so
-/// if most names are off by the same octaves, all of them are read that way.
+/// sound decides and the place is not sure. That includes names that count octaves from another
+/// number, because an organ can also sound an octave away from its key.
 pub fn place(recordings: &[(Heard, Named)]) -> Vec<Placed> {
-    let octaves = octaves_off(recordings);
     let mut placed: Vec<Placed> = recordings
         .iter()
         .map(|(heard, named)| {
-            let named = named.key.map(|key| i32::from(key) + octaves);
-            let named = named.and_then(|key| u8::try_from(key).ok());
-            let named = named.filter(|key| *key <= 127);
-            let (key, cents, sure) = match named {
+            let (key, cents, sure) = match named.key {
                 Some(key) => {
                     let off = f32::from(heard.key) - f32::from(key);
                     let off = off * 100.0 + heard.cents;
@@ -125,21 +119,6 @@ pub fn place(recordings: &[(Heard, Named)]) -> Vec<Placed> {
         }
     }
     placed
-}
-
-/// By how many keys the names are off, if most of those with a clear sound are off by the same
-/// whole octaves. Otherwise 0.
-fn octaves_off(recordings: &[(Heard, Named)]) -> i32 {
-    let clear = recordings.iter().filter(|(heard, _)| heard.clear);
-    let off: Vec<i32> = clear
-        .filter_map(|(heard, named)| Some(i32::from(heard.key) - i32::from(named.key?)))
-        .collect();
-    let same = |octaves: i32| off.iter().filter(|off| **off == octaves).count();
-    let habit = [-24, -12, 12, 24].into_iter().find(|&octaves| {
-        let same = same(octaves);
-        same >= HABIT && same * 2 > off.len()
-    });
-    habit.unwrap_or(0)
 }
 
 /// From keys to hundredths of a semitone.
