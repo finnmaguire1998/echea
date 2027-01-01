@@ -25,28 +25,28 @@ TARGET = "aarch64-apple-darwin"
 NOTICES = re.compile(r"(?i)^(licen[cs]e|copying|copyright|notice|unlicense)")
 
 
+def cargo(manifest, *command):
+    # Cargo reads the settings of the folder it is started in, so start beside the manifest.
+    command = ["cargo", *command, "--locked", "--manifest-path", str(manifest)]
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE,
+                          cwd=manifest.parent, encoding="utf-8").stdout
+
+
 def shipped(manifest):
     """The other people's libraries that are built into the app."""
-    command = ["cargo", "metadata", "--format-version", "1", "--locked",
-               "--filter-platform", TARGET, "--manifest-path", str(manifest)]
-    # Cargo reads the settings of the folder it is started in, so start beside the manifest.
-    found = json.loads(subprocess.run(
-        command, check=True, stdout=subprocess.PIPE, cwd=manifest.parent).stdout)
-    packages = {package["id"]: package for package in found["packages"]}
-    uses = {node["id"]: node["deps"] for node in found["resolve"]["nodes"]}
-    todo = [id for id, package in packages.items() if package["name"] == APP]
-    seen = set()
-    while todo:
-        id = todo.pop()
-        # A library that only writes code while the app is built is not in the app.
-        if id in seen or any("proc-macro" in t["kind"] for t in packages[id]["targets"]):
-            continue
-        seen.add(id)
-        # A kind of None is an ordinary dependency, not one for tests or build scripts.
-        todo += [use["pkg"] for use in uses[id]
-                 if any(kind["kind"] is None for kind in use["dep_kinds"])]
+    found = json.loads(cargo(manifest, "metadata", "--format-version", "1",
+                             "--filter-platform", TARGET))
+    # `cargo tree` says which libraries a build of the app uses, which `metadata` does not:
+    # it also counts what tests and other systems switch on. Libraries that only write code
+    # while the app is built are left out, as are those for tests and build scripts.
+    tree = cargo(manifest, "tree", "--package", APP, "--target", TARGET,
+                 "--edges", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}")
+    used = {(line.split()[0], line.split()[1].lstrip("v"))
+            for line in tree.splitlines() if line.strip()}
     ours = set(found["workspace_members"])
-    return sorted((packages[id] for id in seen - ours),
+    return sorted((package for package in found["packages"]
+                   if package["id"] not in ours
+                   and (package["name"], package["version"]) in used),
                   key=lambda package: (package["name"], package["version"]))
 
 

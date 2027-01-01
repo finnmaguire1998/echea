@@ -2,7 +2,7 @@
 
 ### The Rust standard library, version {rust}
 
-Copyright the Rust Project Developers (see https://thanks.rust-lang.org). It is licensed under the Apache License 2.0 or the MIT licence, and Echea takes it under the Apache License 2.0, printed below. The smaller libraries built into it are offered under the same licence. Its tables of characters come from Unicode, under the Unicode License 3, also below. Rust publishes the full notices with each release, in `share/doc/rust/COPYRIGHT-library.html`.
+Copyright the Rust Project Developers (see https://thanks.rust-lang.org). It is licensed under the Apache License 2.0 or the MIT licence, and Echea takes it under the Apache License 2.0, printed below. The smaller libraries built into it are offered under the same licence, except `libm`, whose MIT licence is printed in full with the libraries above. Its tables of characters come from Unicode, under the Unicode License 3, also below. Rust publishes the full notices with each release, in `share/doc/rust/COPYRIGHT-library.html`.
 
 ### Code inside accesskit
 

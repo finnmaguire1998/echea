@@ -15,10 +15,12 @@ package() {
   touch "$work/$1/src/lib.rs"
 }
 package app fq-app GPL-3.0-or-later '[dependencies]\nwith-file = { path = "../with-file" }\n\n[dev-dependencies]\nonly-tests = { path = "../only-tests" }\n\n[workspace]\n'
-package with-file with-file MIT '[dependencies]\nno-file = { path = "../no-file" }\nmakes-code = { path = "../makes-code" }\n'
+package with-file with-file MIT '[features]\nextra = ["dep:switched-off"]\n\n[dependencies]\nswitched-off = { path = "../switched-off", optional = true }\nno-file = { path = "../no-file" }\nmakes-code = { path = "../makes-code" }\n'
 package no-file no-file 'MIT OR Apache-2.0' ''
 package makes-code makes-code MIT '[lib]\nproc-macro = true\n'
-package only-tests only-tests MIT ''
+# A test's own settings must not add a library to the list.
+package only-tests only-tests MIT '[dependencies]\nwith-file = { path = "../with-file", features = ["extra"] }\n'
+package switched-off switched-off MIT ''
 echo "Copyright (c) The with-file author" >"$work/with-file/LICENSE-MIT"
 
 (cd "$work/app" && cargo generate-lockfile --offline --quiet)
@@ -31,7 +33,7 @@ for wanted in '| with-file | 1.0.0 | MIT |' '| no-file | 1.0.0 | MIT OR Apache-2
   'Copyright (c) The with-file author' 'Apache License'; do
   grep -qF -- "$wanted" <<<"$list" || fail "the list lacks: $wanted"
 done
-for unwanted in only-tests makes-code fq-app; do
+for unwanted in only-tests makes-code switched-off fq-app; do
   if grep -qF -- "$unwanted" <<<"$list"; then fail "$unwanted does not ship, but is listed"; fi
 done
 run --check >/dev/null || fail "a list just made does not pass"
