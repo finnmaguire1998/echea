@@ -51,6 +51,17 @@ site; add '<style>body{background:url("https://example.com/a.png")}</style>'; ru
 site; add '<style>@import "https://example.com/a.css";</style>'; run "an imported style sheet" 1 "another site"
 site; add '<script>fetch("https://example.com/")</script>'; run "a request from the script" 1 "another site"
 site; sed -i.bak '/const TRACKS/d' "$tmp/site/index.html"; run "no list of tracks" 1 "TRACKS"
+site; add '<img src=https://example.com/a.png>'; run "an unquoted address elsewhere" 1 "another site"
+site; add '<img src=img/missing.png>'; run "an unquoted missing picture" 1 "img/missing.png"
+site; add '<img alt="a>b" src="https://example.com/a.png">'; run "a bracket in an attribute" 1 "another site"
+site; add '<style>body{background:url(img/missing.png)}</style>'; run "a missing background" 1 "img/missing.png"
+site; add '<script>new Audio("https://example.com/a.mp3")</script>'; run "a sound made by the script" 1 "another site"
+site; add '<script>navigator.sendBeacon("https://example.com/")</script>'; run "a beacon" 1 "another site"
+site; add '<script>import "https://example.com/a.js"</script>'; run "an import" 1 "another site"
+site; add '<meta http-equiv="refresh" content="0;url=https://example.com/">'; run "a redirect" 1 "another site"
+site; add '<img src="https://example.com/${a}.png">'; run "a made-up address elsewhere" 1 "another site"
+site; add '<img src="../outside.png">'; touch "$tmp/outside.png"; run "a file outside the site" 1 "outside"
+site; sed -i.bak "s/TRACKS=\['Drums'\]/TRACKS=[\"Drums\"]/" "$tmp/site/index.html"; rm "$tmp/site/audio/drums.mp3"; run "a track in double quotes" 1 "audio/drums.mp3"
 site; rm "$tmp/site/index.html"; run "no page" 1 "index.html"
 
 count=$((count + 1))

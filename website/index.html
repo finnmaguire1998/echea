@@ -177,6 +177,8 @@ const LENGTH=8*4*60/84,FROM=536/1440,TO=1428/1440,head=$('head'),app=$('app'),pl
 play.addEventListener('click',async()=>{
   const label=play.querySelector('span');
   label.textContent='Stop';
+  // Back to the tracks, in case the last play left the picture scrolled along.
+  if(app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
   const at=await start(play,TRACKS.map(t=>t.toLowerCase()),{many:true,ended(){label.textContent='Play this song';head.style.opacity=0;gains.length=0}});
   if(at===null)return;
   const mine=token,wide=head.parentNode;

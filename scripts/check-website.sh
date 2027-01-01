@@ -19,46 +19,42 @@ open my $in, '<', $page or die "cannot read $page\n";
 my $text = do { local $/; <$in> };
 my (%problems, @files);
 
-my $OUTSIDE = qr{^(?:[a-z][a-z0-9+.-]*:)?//}i;
-
-# What an element names. Only a link (<a>) may point at another site.
-while ($text =~ /<([a-zA-Z][\w-]*)\b([^<>]*)>/g) {
-    my ($element, $inside) = (lc $1, $2);
-    while ($inside =~ /(?<![\w-])(src|srcset|href|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi) {
-        my ($name, $value) = (lc $1, $2 // $3);
-        for my $url (lc $name eq 'srcset' ? map { (split ' ')[0] // () } split /,/, $value : $value) {
-            next if $url =~ /\$\{/ || $url =~ /^(?:#|data:|mailto:)/;
-            if ($url =~ $OUTSIDE) {
-                $problems{"<$element> loads from another site: $url"} = 1 unless $element eq 'a';
-            } else {
-                push @files, $url;
-            }
-        }
-    }
-}
-
-# What the styles and the script ask for.
-while ($text =~ /(?:url\(|\@import\s+|\bfetch\(|\bimport\(|\bfrom\s+|new\s+(?:WebSocket|EventSource|Worker)\()\s*["'`]?((?:[a-z]+:)?\/\/[^\s"'`)]+)/gi) {
+# Apart from the address of a link someone may follow, the page holds no address
+# of another site anywhere: not in an element, a style or the script.
+(my $loaded = $text) =~ s{(<a\b[^<>]*?\shref\s*=\s*)(?:"[^"]*"|'[^']*')}{$1""}gi;
+while ($loaded =~ m{((?:\b(?:https?|wss?|ftp):|(?<=["'`(=]))//[\w-][^\s"'`)<>]*)}gi) {
     $problems{"the page loads from another site: $1"} = 1;
 }
 
+sub named {
+    my ($url) = @_;
+    push @files, $url unless $url =~ m{^(?:#|data:|mailto:|//|[a-z][a-z0-9+.-]*:)}i || $url =~ /\$\{/;
+}
+
+# What elements name. The script is left out, as its `<` is not always a tag.
+(my $markup = $text) =~ s{(<script\b[^>]*>).*?</script>}{$1}gsi;
+while ($markup =~ /<[a-zA-Z][\w-]*((?:"[^"]*"|'[^']*'|[^'"<>])*)>/g) {
+    my $inside = $1;
+    while ($inside =~ /(?<![\w-])(src|srcset|href|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi) {
+        my ($name, $value) = (lc $1, $2 // $3 // $4);
+        named($_) for $name eq 'srcset' ? map { (split ' ')[0] // () } split /,/, $value : $value;
+    }
+}
+
+# What the styles name.
+named($1) while $text =~ /\burl\(\s*["']?([^"')\s]+)/gi;
+
 # The sounds are named by two lists in the script.
-if ($text =~ /const TRACKS=\[([^\]]*)\]/) {
-    my $list = $1;
-    push @files, map { 'audio/' . lc($_) . '.mp3' } $list =~ /'([^']+)'/g;
-} else {
-    $problems{'the list of tracks (const TRACKS) was not found'} = 1;
-}
-if ($text =~ /const FX=\[(.*?)\]\];/) {
-    my $list = "$1]";
-    push @files, map { "audio/fx-$_.mp3" } $list =~ /\['([^']+)'/g;
-} else {
-    $problems{'the list of effects (const FX) was not found'} = 1;
-}
+my @tracks = $text =~ /const TRACKS=\[([^\]]*)\]/ ? $1 =~ /["']([^"']+)["']/g : ();
+my @effects = $text =~ /const FX=\[(.*?)\]\];/ ? "$1]" =~ /\[\s*["']([^"']+)["']/g : ();
+$problems{'the list of tracks (const TRACKS) was not found'} = 1 unless @tracks;
+$problems{'the list of effects (const FX) was not found'} = 1 unless @effects;
+push @files, (map { 'audio/' . lc($_) . '.mp3' } @tracks), (map { "audio/fx-$_.mp3" } @effects);
 
 for my $file (@files) {
     (my $path = $file) =~ s/[?#].*//s;
     if    ($path =~ m{^/})      { $problems{"this path is not relative: $file"} = 1 }
+    elsif ($path =~ m{(?:^|/)\.\.(?:/|$)}) { $problems{"this path leads outside the site: $file"} = 1 }
     elsif (!-f "$site/$path")   { $problems{"a file the page names is missing: $file"} = 1 }
 }
 
