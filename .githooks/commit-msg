@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Refuses commits without a Developer Certificate of Origin sign-off.
+set -euo pipefail
+
+# Merge commits add no work of their own.
+if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then exit 0; fi
+
+if ! git interpret-trailers --parse --no-divider "$1" | grep -qi '^Signed-off-by: .*<.*@.*>'; then
+  echo "Commit refused: no Signed-off-by line. Use 'git commit -s'. See CONTRIBUTING.md." >&2
+  exit 1
+fi

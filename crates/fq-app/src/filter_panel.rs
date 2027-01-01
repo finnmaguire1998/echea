@@ -1,0 +1,482 @@
+//! The panel of a filter: a sentence that says what it does, one large picture that is
+//! dragged, a row of types and two dials.
+//!
+//! It gets everything from a [`Description`], and does not know which device it shows.
+
+use fq_devices::filter;
+use fq_engine::device::{DeviceDescriptor, ParameterDescriptor, ParameterId, ParameterKind};
+use fq_gfx::{Primitive, Rect, Scene, TextLayout};
+use fq_model::{Command, DeviceId, Sound};
+use fq_ui::{
+    accesskit,
+    button::Button,
+    help::Help,
+    look,
+    tabs::Tabs,
+    tree::{
+        Action, Event, EventCtx, Handled, LayoutCtx, PaintCtx, PointerShape, Pointing, Size, Tree,
+        Widget, WidgetId,
+    },
+};
+
+use crate::{
+    control::{CELL, CONTROL_GAP, Cell, Control, drop_in, with_unit},
+    pictures::Picture,
+    song_area::draw_text,
+    sound_panel::Shown,
+};
+
+/// One type of filter, as its icon and the sentence show it.
+pub struct Type {
+    /// What it does, before the cutoff, such as "Removes above".
+    pub says: &'static str,
+    /// The shape of its curve, on a field of [`ICON`], from the top left.
+    pub curve: &'static [[f32; 2]],
+}
+
+/// What a panel shows of its device.
+pub struct Description {
+    pub picture: Picture,
+    /// The choice of type, whose names are the types'.
+    pub kind: ParameterId,
+    /// In the order of the choice.
+    pub types: &'static [Type],
+    pub cutoff: ParameterId,
+    pub dials: &'static [ParameterId],
+    /// A row of these goes above the sentence, if there is more than one.
+    pub tabs: &'static [&'static str],
+}
+
+/// The Filter effect.
+pub const EFFECT: Description = Description {
+    picture: Picture::Filter,
+    kind: filter::TYPE,
+    types: &[
+        Type {
+            says: "Removes above",
+            curve: &[
+                [0.0, 5.0],
+                [13.0, 5.0],
+                [17.0, 4.0],
+                [20.0, 6.0],
+                [22.0, 10.0],
+                [24.0, 16.0],
+            ],
+        },
+        Type {
+            says: "Removes below",
+            curve: &[
+                [2.0, 16.0],
+                [4.0, 10.0],
+                [6.0, 6.0],
+                [9.0, 4.0],
+                [13.0, 5.0],
+                [26.0, 5.0],
+            ],
+        },
+        Type {
+            says: "Keeps around",
+            curve: &[
+                [1.0, 15.0],
+                [7.0, 13.0],
+                [10.0, 9.0],
+                [13.0, 2.0],
+                [16.0, 9.0],
+                [19.0, 13.0],
+                [25.0, 15.0],
+            ],
+        },
+    ],
+    cutoff: filter::CUTOFF,
+    dials: &[filter::CUTOFF, filter::RESONANCE],
+    tabs: &[],
+};
+
+/// The width of the card, and of the card of a low panel.
+const WIDTH: f32 = 340.0;
+const LOW_WIDTH: f32 = 600.0;
+/// Of the picture in a low panel.
+const LOW_PICTURE: f32 = 250.0;
+/// Between the card's edge and what it holds.
+const SIDE: f32 = 16.0;
+const TABS: f32 = 24.0;
+const SENTENCE: f32 = 20.0;
+const TYPES: f32 = 28.0;
+const GAP: f32 = 8.0;
+/// The lowest picture that is still worth having above everything else.
+const LEAST_PICTURE: f32 = 76.0;
+/// The size of a type's curve.
+const ICON: [f32; 2] = [26.0, 16.0];
+/// Between a type's name and what it says.
+const SPACE: f32 = 8.0;
+
+/// The widgets of a panel, in the order that Tab follows.
+#[derive(Clone)]
+pub struct Parts {
+    pub tabs: Option<WidgetId>,
+    pub sentence: WidgetId,
+    pub picture: WidgetId,
+    /// For the keyboard, one for each point of the picture.
+    pub keys: Vec<WidgetId>,
+    /// Holds the types, and stands for their control.
+    pub row: WidgetId,
+    pub types: Vec<WidgetId>,
+    pub dials: Vec<WidgetId>,
+}
+
+impl Parts {
+    /// Adds the widgets below `card`, and their controls to `shown`.
+    pub fn new(
+        tree: &mut Tree,
+        card: WidgetId,
+        device: &DeviceDescriptor,
+        description: &Description,
+        shown: &mut Shown,
+    ) -> Self {
+        let parameter = |id| {
+            let mut all = device.parameters.iter();
+            all.find(|p| p.id == id)
+                .expect("the device has this control")
+        };
+        let tabs = (description.tabs.len() > 1)
+            .then(|| tree.add(card, Tabs::new("What shows", description.tabs).height(TABS)));
+        let kind = parameter(description.kind);
+        let names = type_names(kind);
+        let sentence = tree.add(card, Sentence::new(names.clone()));
+        let picture = shown.add_picture(tree, card, description.picture);
+        let keys = shown.keys_of(picture);
+        let row = tree.add(card, TypeRow);
+        shown.controls.push(Control::new(row, kind));
+        let types = names.into_iter().zip(description.types);
+        let types: Vec<_> = types
+            .map(|(name, kind)| tree.add(row, TypeButton::new(name, kind.curve)))
+            .collect();
+        let sentence_widget = tree.get_mut::<Sentence>(sentence);
+        sentence_widget.expect("this widget is the sentence").types = types.clone();
+        let dials = description.dials.iter().map(|id| {
+            let (cell, control) = Cell::new(tree, card, parameter(*id));
+            shown.controls.push(control);
+            match cell {
+                Cell::Dial(id) | Cell::Main(id) => id,
+                Cell::Menu { .. } => unreachable!("a panel's dials are numbers"),
+            }
+        });
+        let dials = dials.collect();
+        Self {
+            tabs,
+            sentence,
+            picture,
+            keys,
+            row,
+            types,
+            dials,
+        }
+    }
+
+    /// Makes the sentence and the icons agree with the sound. Returns whether anything
+    /// changed. The controls and the picture are shown with the device's others.
+    pub fn show(
+        &self,
+        tree: &mut Tree,
+        description: &Description,
+        shown: &Shown,
+        sound: &Sound,
+    ) -> bool {
+        let chosen = shown.value(sound, description.kind) as usize;
+        let cutoff = shown.value(sound, description.cutoff);
+        let parameter = shown.parameter(description.cutoff);
+        let cutoff = parameter.map_or_else(String::new, |p| with_unit(p)(cutoff.into()));
+        let says = description.types.iter();
+        let says = says.map(|kind| format!("{} {cutoff}", kind.says));
+        let widget = tree.get_mut::<Sentence>(self.sentence);
+        let widget = widget.expect("this widget is the sentence");
+        let mut changed = widget.show(chosen, says.collect());
+        for (place, id) in self.types.iter().enumerate() {
+            let button = tree.get_mut::<TypeButton>(*id);
+            let button = button.expect("this widget is a type");
+            changed |= std::mem::replace(&mut button.chosen, place == chosen) != (place == chosen);
+        }
+        changed
+    }
+
+    /// The edit that a press on a type asks for.
+    pub fn respond(
+        &self,
+        id: WidgetId,
+        action: &Action,
+        description: &Description,
+        shown: &Shown,
+        effect: DeviceId,
+    ) -> Option<Command> {
+        let place = self.types.iter().position(|other| *other == id)?;
+        (*action == Action::Pressed).then_some(())?;
+        shown.set(description.kind, place as f32, effect)
+    }
+
+    /// Where the keyboard starts.
+    pub fn first(&self) -> Option<WidgetId> {
+        self.keys.first().copied()
+    }
+
+    /// Puts everything in place, in a card with this much room below its top line. Returns
+    /// the width of the card.
+    pub fn lay_out(&self, ctx: &mut LayoutCtx, top: f32, inside: f32) -> f32 {
+        let tabs = if self.tabs.is_some() { TABS + GAP } else { 0.0 };
+        let fixed = tabs + SENTENCE + GAP + TYPES + GAP + CELL;
+        let stacked = inside - fixed - GAP;
+        let is_low = stacked < LEAST_PICTURE;
+        let (width, left, column) = if is_low {
+            let left = SIDE + LOW_PICTURE + SIDE;
+            (LOW_WIDTH, left, LOW_WIDTH - left - SIDE)
+        } else {
+            (WIDTH, SIDE, WIDTH - 2.0 * SIDE)
+        };
+        if is_low {
+            drop_in(ctx, self.picture, Size::new(LOW_PICTURE, inside), SIDE, top);
+        }
+        let mut y = top;
+        if let Some(id) = self.tabs {
+            drop_in(ctx, id, Size::new(column, TABS), left, y);
+            y += TABS + GAP;
+        }
+        drop_in(ctx, self.sentence, Size::new(column, SENTENCE), left, y);
+        y += SENTENCE + GAP;
+        if !is_low {
+            drop_in(ctx, self.picture, Size::new(column, stacked), left, y);
+            y += stacked + GAP;
+        }
+        drop_in(ctx, self.row, Size::new(column, TYPES), left, y);
+        y += TYPES + GAP;
+        // The dials share the width, with equal room around each.
+        let dial = column / self.dials.len().max(1) as f32;
+        for (i, id) in self.dials.iter().enumerate() {
+            let x = left + i as f32 * dial;
+            drop_in(
+                ctx,
+                *id,
+                Size::new(dial - CONTROL_GAP, CELL),
+                x + CONTROL_GAP / 2.0,
+                y,
+            );
+        }
+        width
+    }
+}
+
+/// The names of the types.
+fn type_names(parameter: &ParameterDescriptor) -> Vec<String> {
+    match &parameter.kind {
+        ParameterKind::Choice { names, .. } => names.iter().map(ToString::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The chosen type's name and what it does. While the pointer is on another type's icon, what
+/// that one would do.
+pub struct Sentence {
+    names: Vec<String>,
+    says: Vec<String>,
+    chosen: usize,
+    /// The icons of the types, in their order.
+    types: Vec<WidgetId>,
+    shaped: Vec<[TextLayout; 2]>,
+}
+
+impl Sentence {
+    fn new(names: Vec<String>) -> Self {
+        Self {
+            names,
+            says: Vec::new(),
+            chosen: 0,
+            types: Vec::new(),
+            shaped: Vec::new(),
+        }
+    }
+
+    fn show(&mut self, chosen: usize, says: Vec<String>) -> bool {
+        if (self.chosen, &self.says) == (chosen, &says) {
+            return false;
+        }
+        (self.chosen, self.says) = (chosen, says);
+        self.shaped.clear();
+        true
+    }
+
+    /// Which type it is about, with the pointer on `pointed`.
+    fn about(&self, pointed: impl Fn(WidgetId) -> bool) -> usize {
+        let pointed = self.types.iter().position(|id| pointed(*id));
+        pointed.unwrap_or(self.chosen)
+    }
+
+    /// The name and what it does, with the pointer on `pointed`.
+    #[cfg(test)]
+    pub fn says(&self, pointed: Option<WidgetId>) -> [String; 2] {
+        let place = self.about(|id| pointed == Some(id));
+        [self.names[place].clone(), self.says[place].clone()]
+    }
+}
+
+impl Widget for Sentence {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        if self.shaped.len() != self.says.len() {
+            let both = self.names.iter().zip(&self.says);
+            let shaped = both.map(|(name, says)| {
+                [
+                    ctx.text.layout(name, look::STRONG_TEXT, None),
+                    ctx.text.layout(says, look::SMALL_TEXT, None),
+                ]
+            });
+            self.shaped = shaped.collect();
+        }
+        max
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let place = self.about(|id| ctx.is_hovered(id));
+        let Some([name, says]) = self.shaped.get(place) else {
+            return;
+        };
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        draw_text(scene, name, area, theme.text());
+        let x = area.x + name.width() + SPACE;
+        let rest = Rect::new(x, area.y, (area.x + area.w - x).max(0.0), area.h);
+        draw_text(scene, says, rest, theme.faint_text());
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::Label);
+        if let (Some(name), Some(says)) = (self.names.get(self.chosen), self.says.get(self.chosen))
+        {
+            node.set_value(format!("{name}. {says}"));
+        }
+    }
+}
+
+/// Lays the icons of the types side by side.
+struct TypeRow;
+
+impl Widget for TypeRow {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        let types = ctx.children();
+        let count = types.len().max(1) as f32;
+        let each = (max.w - GAP * (count - 1.0)) / count;
+        for (i, id) in types.into_iter().enumerate() {
+            let x = i as f32 * (each + GAP);
+            drop_in(ctx, id, Size::new(each, max.h), x, 0.0);
+        }
+        max
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+    }
+}
+
+/// A drawing of one type's curve, which a press chooses.
+pub struct TypeButton {
+    name: String,
+    curve: &'static [[f32; 2]],
+    chosen: bool,
+    /// Knows when it is pressed.
+    button: Button,
+}
+
+impl TypeButton {
+    #[cfg(test)]
+    pub fn is_chosen(&self) -> bool {
+        self.chosen
+    }
+
+    fn new(name: String, curve: &'static [[f32; 2]]) -> Self {
+        Self {
+            button: Button::new(name.clone()),
+            name,
+            curve,
+            chosen: false,
+        }
+    }
+}
+
+impl Widget for TypeButton {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        ctx.accept_focus();
+        max
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        self.button.event(ctx, event)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let fill = if self.chosen {
+            Some(theme.control())
+        } else if ctx.hovered() {
+            Some(theme.control_hovered())
+        } else {
+            None
+        };
+        if let Some(fill) = fill {
+            scene.fill(area, look::RADIUS, fill);
+        }
+        let color = if self.chosen {
+            theme.text()
+        } else {
+            theme.faint_text()
+        };
+        let [left, top] = [
+            area.x + (area.w - ICON[0]) / 2.0,
+            area.y + (area.h - ICON[1]) / 2.0,
+        ];
+        for ends in self.curve.windows(2) {
+            let place = |[x, y]: [f32; 2]| [left + x, top + y];
+            scene.push(Primitive::Line {
+                from: place(ends[0]),
+                to: place(ends[1]),
+                width: 1.5,
+                color,
+            });
+        }
+        if ctx.shows_ring() {
+            look::ring(scene, theme, area, look::RADIUS);
+        }
+    }
+
+    fn pointer_shape(&self, _: Pointing) -> PointerShape {
+        PointerShape::Hand
+    }
+
+    fn help(&self) -> Option<Help> {
+        Some(Help {
+            name: self.name.clone(),
+            ..Help::default()
+        })
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        self.button.access(node);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_of_tabs_shows_only_if_there_is_more_than_one() {
+        let device = fq_devices::create(filter::ID).unwrap().descriptor();
+        for (tabs, shows) in [
+            (&[][..], false),
+            (&["Shape"], false),
+            (&["Shape", "Character"], true),
+        ] {
+            let mut tree = Tree::new(TypeRow);
+            let (root, mut shown) = (tree.root(), Shown::default());
+            let description = Description { tabs, ..EFFECT };
+            let parts = Parts::new(&mut tree, root, &device, &description, &mut shown);
+            assert_eq!(parts.tabs.is_some(), shows);
+        }
+    }
+}

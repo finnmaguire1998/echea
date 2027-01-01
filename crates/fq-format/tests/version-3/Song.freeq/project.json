@@ -1,0 +1,104 @@
+{
+  "format": "freequency",
+  "version": 3,
+  "tempo": 90.0,
+  "next_track_id": 2,
+  "next_clip_id": 2,
+  "next_note_id": 3,
+  "next_device_id": 2,
+  "scenes": [],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "Track 2",
+      "color": 1,
+      "volume_db": 0.0,
+      "muted": false,
+      "instrument": {
+        "id": 1,
+        "type": "freequency.synth",
+        "preset": 2,
+        "controls": {
+          "30": 800.0
+        }
+      },
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 1,
+              "start": 0,
+              "length": 645120,
+              "offset": 0,
+              "loop_start": 0,
+              "loop_length": 645120,
+              "notes": []
+            }
+          ]
+        }
+      ],
+      "slots": []
+    },
+    {
+      "id": 0,
+      "name": "Track 1",
+      "color": 0,
+      "volume_db": 0.0,
+      "muted": false,
+      "instrument": {
+        "id": 0,
+        "type": "freequency.synth",
+        "preset": null,
+        "controls": {
+          "13": -3.1
+        }
+      },
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 0,
+              "start": 0,
+              "length": 645120,
+              "offset": 0,
+              "loop_start": 0,
+              "loop_length": 645120,
+              "notes": [
+                {
+                  "id": 0,
+                  "pitch": 60,
+                  "start": 0,
+                  "length": 20160,
+                  "velocity": 100
+                },
+                {
+                  "id": 1,
+                  "pitch": 62,
+                  "start": 20160,
+                  "length": 20160,
+                  "velocity": 100
+                },
+                {
+                  "id": 2,
+                  "pitch": 64,
+                  "start": 40320,
+                  "length": 20160,
+                  "velocity": 100
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "slots": []
+    }
+  ]
+}

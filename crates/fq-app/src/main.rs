@@ -1,0 +1,890 @@
+//! The Echea desktop app.
+
+mod actions;
+mod auto_grid;
+mod card;
+mod carry_over;
+mod chain;
+mod click_file;
+mod clip_drag;
+mod control;
+mod crowded;
+mod drop;
+mod effect_row;
+mod export;
+mod file_browser;
+mod file_index;
+mod file_preview;
+mod file_scan;
+mod file_strip;
+mod files;
+mod filter_panel;
+mod folders_file;
+mod instruments;
+mod keys;
+mod label;
+mod level;
+mod loader;
+mod loop_name;
+mod loudness;
+mod memory;
+#[cfg(any(target_os = "macos", test))]
+mod menu_bar;
+mod midi;
+mod mixer;
+mod move_lane;
+mod note_edits;
+mod options;
+mod outputs;
+mod pacer;
+mod pack_window;
+mod packs;
+mod pad;
+mod pad_card;
+mod pads;
+mod panel_file;
+mod part_length;
+mod piano_roll;
+mod pictures;
+mod playing;
+mod rack;
+mod rail;
+mod recorder;
+mod reshape;
+mod reshape_panel;
+mod shell;
+mod song_area;
+mod sound;
+mod sound_panel;
+mod starter;
+mod steps;
+mod studio;
+mod theme_file;
+mod timeline;
+mod tool;
+mod track_list;
+mod velocity;
+mod zoom;
+
+use std::{
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use fq_gfx::{Frame, Rect, Scene, TextSystem, WindowRenderer};
+use fq_platform::{
+    audio::SystemOutput,
+    clock,
+    control::OutputControl,
+    dialogs,
+    midi::{MidiError, MidiInput, SystemMidi},
+    outputs::{OutputList, OutputWatch, watch_outputs},
+    reduces_motion,
+};
+use fq_ui::{
+    look::Theme,
+    tree::{Event, Motion, PointerShape, Size},
+};
+use fq_window::{Input, TextInput, WindowClipboard};
+use winit::{
+    application::ApplicationHandler,
+    dpi::{LogicalSize, PhysicalPosition},
+    event::{ElementState, KeyEvent, StartCause, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    keyboard::PhysicalKey,
+    window::{CursorIcon, Window, WindowAttributes, WindowId},
+};
+
+use files::{Reply, Request};
+use keys::Letter;
+use options::Options;
+use studio::{KeyChange, Studio, Wake};
+
+/// How often to follow the sound while no frames are drawn, for example because
+/// the window is covered.
+const HIDDEN_UPDATE: Duration = Duration::from_millis(100);
+
+/// How often `--lose-graphics` does so. Long enough to start the song first.
+#[cfg(debug_assertions)]
+const LOSE_GRAPHICS_EVERY: Duration = Duration::from_secs(5);
+
+/// Any smaller, and the top bar or the grid would not fit.
+const SMALLEST_WINDOW: (f32, f32) = (640.0, 420.0);
+/// Room for the three buttons that macOS draws over the top left corner.
+const WINDOW_BUTTONS: f32 = 84.0;
+
+/// Wakes the app from outside its window's own events.
+enum Message {
+    /// The user's answer to a request.
+    Reply(Reply),
+    /// There is typed text to collect.
+    #[cfg(target_os = "macos")]
+    Text,
+    /// Someone chose this from the menu bar.
+    #[cfg(target_os = "macos")]
+    Menu(usize),
+    /// There is news of the sound device.
+    Sound,
+    /// The speakers and headphones that are there.
+    Outputs(OutputList),
+    /// There is news of the user's files.
+    Files,
+    /// The user has seen why the app has to close.
+    #[cfg(target_os = "macos")]
+    Close,
+    /// Listening to MIDI keyboards has started, or could not.
+    Midi(Result<Box<dyn MidiInput + Send>, MidiError>),
+}
+
+struct App {
+    started: Instant,
+    smoke_test: bool,
+    /// Print how punctual the sound was, once the app closes.
+    sound_stats: bool,
+    studio: Studio<OutputControl>,
+    /// Present once the outputs are watched.
+    watch: Option<OutputWatch>,
+    /// Watching them was started, or could not be.
+    watched: bool,
+    input: Input,
+    typing: TextInput,
+    /// The window is in front.
+    active: bool,
+    text: TextSystem,
+    scene: Scene,
+    // Declared before `window` so the surface is dropped first.
+    gpu: Option<WindowRenderer>,
+    window: Option<Arc<Window>>,
+    #[cfg(target_os = "macos")]
+    menu_bar: Option<fq_platform::menu::MenuBar>,
+    /// The theme that the title bar matches.
+    theme: Theme,
+    /// How much everything was enlarged when last laid out.
+    zoom: f32,
+    /// Files that were dropped and are not with the studio yet. Each comes by itself.
+    dropped: Vec<PathBuf>,
+    /// Where they were dropped, if the system says.
+    dropped_at: Option<[f32; 2]>,
+    /// Where the window was when its top bar was last pressed.
+    pressed_at: Option<PhysicalPosition<i32>>,
+    /// The open project's name, and whether it is all saved, as last shown.
+    title: Option<(String, bool)>,
+    messages: EventLoopProxy<Message>,
+    error: Option<String>,
+    /// When to lose the graphics device next, to try recovering from it.
+    #[cfg(debug_assertions)]
+    lose_graphics: Option<Instant>,
+    /// When to draw the next frame, while the song plays or something moves.
+    next_draw: Option<Instant>,
+    /// How long the window's screen shows each frame, if it says. The outer `None`
+    /// means that it must be asked again.
+    screen_frame: Option<Option<Duration>>,
+}
+
+impl App {
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let attributes = Window::default_attributes()
+            .with_title("Echea")
+            .with_inner_size(LogicalSize::new(1280.0, 800.0))
+            .with_min_inner_size(LogicalSize::<f32>::from(SMALLEST_WINDOW))
+            .with_theme(Some(title_bar_style(self.theme)))
+            // The window's view is changed below, which must come first.
+            .with_visible(false);
+        let attributes = blend_title_bar(attributes);
+        let window = event_loop
+            .create_window(attributes)
+            .map_err(|e| format!("could not open a window: {e}"))?;
+        // Both extend the class of the window's view. This one must find it
+        // unchanged, and the other builds on whatever it finds.
+        stop_system_drags(&window);
+        keep_window_buttons_centred(&window);
+        #[cfg(target_os = "macos")]
+        {
+            let messages = self.messages.clone();
+            // Waking only fails when the app is closing.
+            let wake = move || drop(messages.send_event(Message::Text));
+            self.typing.watch(&window, wake);
+        }
+        let window = Arc::new(window);
+        self.gpu = Some(WindowRenderer::new(
+            window.clone(),
+            window.inner_size().width,
+            window.inner_size().height,
+        )?);
+        #[cfg(target_os = "macos")]
+        if let Some(view) = fq_window::view(&window) {
+            let messages = self.messages.clone();
+            // This only fails when the app is closing.
+            let chosen = move |id| drop(messages.send_event(Message::Menu(id)));
+            // SAFETY: The view was just taken from a live `winit` window.
+            self.menu_bar = unsafe { fq_platform::menu::MenuBar::new(view, chosen) };
+        }
+        window.set_visible(true);
+        self.studio.set_motion(motion());
+        window.request_redraw();
+        self.window = Some(window);
+        Ok(())
+    }
+
+    /// Asks for a frame that shows a change. While the song plays, the next one is soon
+    /// enough. Starting it early would make whatever comes next, such as the other notes
+    /// of a chord, wait for the display.
+    fn show_change(&self) {
+        if let (Some(window), None) = (&self.window, self.next_draw) {
+            window.request_redraw();
+        }
+    }
+
+    fn send(&mut self, event: &Event) {
+        let redraw = self.studio.event(event, &mut self.text);
+        self.follow(redraw);
+    }
+
+    /// Does what the window must do after input, which says whether to draw again.
+    fn follow(&mut self, redraw: bool) {
+        let Some(window) = &self.window else { return };
+        if self.studio.take_input_method_reset() {
+            self.typing.reset(window);
+        }
+        show_pointer(&mut self.studio, window);
+        if redraw {
+            self.show_change();
+            // macOS does not draw a covered window, but it can still be used.
+            self.arrange(Instant::now());
+        }
+    }
+
+    /// Lets a key play a note, after the widgets have had what it types.
+    fn play_key(&mut self, event: &KeyEvent) {
+        let held = self.input.held();
+        let change = KeyChange {
+            letter: match event.physical_key {
+                PhysicalKey::Code(place) => Letter::at(place),
+                PhysicalKey::Unidentified(_) => None,
+            },
+            down: event.state == ElementState::Pressed,
+            repeat: event.repeat,
+            modified: held.super_key() || held.control_key() || held.alt_key(),
+        };
+        if self.studio.key_changed(change) {
+            self.show_change();
+        }
+    }
+
+    /// Where the pointer is while files are held over the window, in points.
+    fn files_at(&self) -> Option<[f32; 2]> {
+        #[cfg(target_os = "macos")]
+        if let Some(view) = self.window.as_deref().and_then(fq_window::view) {
+            // SAFETY: The view was just taken from a live `winit` window.
+            let point = unsafe { fq_platform::drag::pointer(view) };
+            return point.map(|point| zoom::to_studio(point.map(|side| side as f32), self.zoom));
+        }
+        None
+    }
+
+    /// Passes on files that were dropped together.
+    fn drop_files(&mut self) {
+        if self.dropped.is_empty() {
+            return;
+        }
+        let paths = std::mem::take(&mut self.dropped);
+        self.studio.drop_files(paths, self.dropped_at.take());
+        if let Some(window) = &self.window {
+            // The other app is still in front, and the letters should play this one.
+            window.focus_window();
+        }
+        self.show_change();
+    }
+
+    /// Passes on text that did not come with a window event.
+    fn insert_waiting(&mut self) {
+        while let Some(event) = self.typing.next() {
+            self.send(&event);
+        }
+    }
+
+    /// Lets the top bar act as the window's title bar. Returns whether it did.
+    fn move_window(&mut self, event: &Event) -> bool {
+        let Event::PointerDown { point, clicks, .. } = event else {
+            return false;
+        };
+        if !cfg!(target_os = "macos") || !self.studio.moves_window(*point) {
+            return false;
+        }
+        // It is still a click elsewhere for whatever has the keyboard. The system may
+        // keep the release to itself.
+        self.send(event);
+        self.send(&Event::PointerCancel);
+        let Some(window) = &self.window else {
+            return true;
+        };
+        if window.fullscreen().is_some() {
+            return true;
+        }
+        // Clicks are counted by their place in the window, which stays the same
+        // when the window moves. Two quick moves are not a double click.
+        let place = window.outer_position().ok();
+        let moved = std::mem::replace(&mut self.pressed_at, place) != place;
+        if clicks % 2 == 0 && !moved {
+            window.set_maximized(!window.is_maximized());
+        } else {
+            // Not every system can do this. Then the window stays where it is.
+            let _ = window.drag_window();
+        }
+        true
+    }
+
+    /// Prepares the next frame, which shows this time.
+    fn arrange(&mut self, now: Instant) {
+        let Some(window) = &self.window else { return };
+        let theme = self.studio.theme();
+        if std::mem::replace(&mut self.theme, theme) != theme {
+            window.set_theme(Some(title_bar_style(theme)));
+        }
+        let size = window.inner_size().to_logical(window.scale_factor());
+        // The system hides its buttons in full screen.
+        let covered = cfg!(target_os = "macos") && window.fullscreen().is_none();
+        let zoom = self.studio.zoom_for(Size::new(size.width, size.height));
+        let before = std::mem::replace(&mut self.zoom, zoom);
+        if before != zoom {
+            self.input.rescale(before / zoom);
+            // Whatever is being dragged is somewhere else now.
+            self.studio.event(&Event::PointerCancel, &mut self.text);
+        }
+        // They stay the same size, so they are fewer of the studio's points.
+        let buttons = if covered { WINDOW_BUTTONS } else { 0.0 };
+        self.studio.set_window_buttons(buttons / zoom);
+        self.studio.set_time(now);
+        let [width, height] = zoom::to_studio([size.width, size.height], zoom);
+        self.studio.layout(Size::new(width, height), &mut self.text);
+        self.scene.clear();
+        let caret = self.studio.paint(&mut self.scene);
+        // Another app may be in front only briefly, so leave typing as it was.
+        if self.active {
+            let caret = caret.map(|area| Rect {
+                x: zoom::to_system(area.x, zoom),
+                y: zoom::to_system(area.y, zoom),
+                w: zoom::to_system(area.w, zoom),
+                h: zoom::to_system(area.h, zoom),
+            });
+            self.typing.place_caret(window, caret);
+        }
+    }
+
+    fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        let began = Instant::now();
+        self.next_draw = None;
+        self.studio.update();
+        if self.studio.has_files_over() {
+            self.studio.move_files(self.files_at());
+        }
+        self.arrange(began);
+        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else {
+            return;
+        };
+        // What is under a still pointer may have changed, such as a button that is now faint.
+        show_pointer(&mut self.studio, window);
+        centre_window_buttons(window, self.zoom);
+        #[cfg(debug_assertions)]
+        if let Some(time) = self.lose_graphics.as_mut().filter(|time| **time <= began) {
+            *time = began + LOSE_GRAPHICS_EVERY;
+            eprintln!("Losing the graphics device");
+            gpu.lose_device();
+        }
+        let scale = zoom::scale(window.scale_factor(), self.zoom) as f32;
+        match gpu.draw(&self.scene, scale, self.theme.window()) {
+            Ok(Frame::Drawn(_)) if self.smoke_test => {
+                let ms = self.started.elapsed().as_millis();
+                println!("first frame after {ms} ms on {}", gpu.adapter_name());
+                // Another redraw may already be queued, so report only once.
+                self.smoke_test = false;
+                event_loop.exit();
+            }
+            Ok(Frame::Drawn(_)) => {
+                // By the time of this frame, so that one always follows with everything
+                // where it ends up.
+                if self.studio.wake_at(began) != Wake::NextFrame {
+                    self.screen_frame = None;
+                } else if let Some(time) = gpu.last_frame() {
+                    let frame = self
+                        .screen_frame
+                        .get_or_insert_with(|| screen_frame(window));
+                    let preparing = time.asked.duration_since(began);
+                    self.next_draw = Some(time.ready + pacer::pause(preparing, *frame));
+                }
+                self.start_midi();
+                self.watch_outputs();
+            }
+            Ok(Frame::Retry) => window.request_redraw(),
+            Ok(Frame::Hidden) => {}
+            Err(error) => self.fail(event_loop, error),
+        }
+    }
+
+    /// Starts to hear which speakers and headphones there are, the first time that this
+    /// is called.
+    fn watch_outputs(&mut self) {
+        if std::mem::replace(&mut self.watched, true) {
+            return;
+        }
+        let messages = self.messages.clone();
+        // Waking only fails when the app is closing.
+        let changed = move |list| drop(messages.send_event(Message::Outputs(list)));
+        // If it cannot, the list only offers the Mac's own output.
+        self.watch = watch_outputs(changed).ok();
+    }
+
+    /// Starts listening to MIDI keyboards, the first time that this is called.
+    fn start_midi(&mut self) {
+        let Some(receive) = self.studio.take_midi_receiver() else {
+            return;
+        };
+        let messages = self.messages.clone();
+        // Waking only fails when the app is closing.
+        let done = move |input| drop(messages.send_event(Message::Midi(input)));
+        let failed = done.clone();
+        // On its own thread, because the first connection to the system's MIDI service
+        // can be slow.
+        let started = thread::Builder::new()
+            .name("fq-midi-start".into())
+            .spawn(move || {
+                let mut input = SystemMidi::new();
+                let started = input.start(receive);
+                done(started.map(|()| Box::new(input) as Box<dyn MidiInput + Send>));
+            });
+        if let Err(error) = started {
+            failed(Err(MidiError::System {
+                operation: "start a thread",
+                status: error.raw_os_error().unwrap_or(-1),
+            }));
+        }
+    }
+
+    /// Does what the studio asked the window for.
+    fn handle(&mut self, request: Request, event_loop: &ActiveEventLoop) {
+        if request == Request::Quit {
+            return event_loop.exit();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(view) = self.window.as_deref().and_then(fq_window::view) {
+            let messages = self.messages.clone();
+            // This only fails when the app is closing.
+            let reply = move |reply| drop(messages.send_event(Message::Reply(reply)));
+            // SAFETY: The view was just taken from a live `winit` window.
+            unsafe {
+                match request {
+                    Request::ChooseProject => dialogs::choose_folder(view, "Open", move |path| {
+                        reply(Reply::Path(path));
+                    }),
+                    Request::ChoosePlace { name, extension } => {
+                        dialogs::choose_new_file(view, &name, extension, move |path| {
+                            reply(Reply::Path(path));
+                        });
+                    }
+                    Request::ChooseSoundFolder => {
+                        dialogs::choose_folder(view, "Add", move |path| {
+                            reply(Reply::Path(path));
+                        });
+                    }
+                    Request::ChoosePack => {
+                        dialogs::choose_files(view, &["zip"], false, move |paths| {
+                            reply(Reply::Path(paths.into_iter().next()));
+                        });
+                    }
+                    Request::ChooseSounds { several } => {
+                        let endings = fq_media::EXTENSIONS;
+                        dialogs::choose_files(view, endings, several, move |paths| {
+                            reply(Reply::Paths(paths));
+                        });
+                    }
+                    Request::Ask {
+                        title,
+                        detail,
+                        buttons,
+                    } => dialogs::ask(view, &title, &detail, buttons, move |button| {
+                        reply(Reply::Button(button));
+                    }),
+                    Request::Quit => {}
+                }
+            }
+            return;
+        }
+        // Other systems have no dialogs yet, so every answer is to cancel.
+        let _ = self.messages.send_event(Message::Reply(match request {
+            Request::Ask { .. } => Reply::Button(usize::MAX),
+            Request::ChooseSounds { .. } => Reply::Paths(Vec::new()),
+            _ => Reply::Path(None),
+        }));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_menus(&mut self) {
+        if let (Some(bar), Some(window)) = (&mut self.menu_bar, &self.window) {
+            bar.show(self.studio.menus(window.fullscreen().is_some()));
+        }
+    }
+
+    fn show_title(&mut self) {
+        let title = self.studio.title();
+        if self.title.as_ref() == Some(&title) {
+            return;
+        }
+        let Some(window) = &self.window else { return };
+        window.set_title(&format!("{} – Echea", title.0));
+        #[cfg(target_os = "macos")]
+        winit::platform::macos::WindowExtMacOS::set_document_edited(&**window, !title.1);
+        self.title = Some(title);
+    }
+
+    /// Closes the app, after showing why. Someone who opened it from Finder would not
+    /// see the terminal.
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: String) {
+        // Nothing can be drawn any more.
+        self.gpu = None;
+        self.next_draw = None;
+        #[cfg(target_os = "macos")]
+        if !self.smoke_test {
+            let detail = format!(
+                "The reason: {error}.\n\nAny unsaved changes will be offered the next time you open it."
+            );
+            if let Some(view) = self.window.as_deref().and_then(fq_window::view) {
+                self.error = Some(error);
+                let messages = self.messages.clone();
+                // Waking only fails when the app is closing.
+                let close = move |_| drop(messages.send_event(Message::Close));
+                // SAFETY: The view was just taken from a live `winit` window.
+                unsafe {
+                    dialogs::ask(view, "Echea has to close", &detail, &["Close"], close);
+                }
+                return;
+            }
+            dialogs::tell("Echea could not start", &detail);
+        }
+        self.error = Some(error);
+        event_loop.exit();
+    }
+}
+
+impl ApplicationHandler<Message> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_none()
+            && let Err(error) = self.open(event_loop)
+        {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        // First, because anything else could take a while.
+        self.studio.set_input_time(clock::input_nanos());
+        // A key can overtake the wake-up, but must not overtake the text.
+        self.insert_waiting();
+        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else {
+            return;
+        };
+        match &event {
+            // Without dialogs, unsaved edits are offered the next time instead.
+            WindowEvent::CloseRequested if cfg!(not(target_os = "macos")) => event_loop.exit(),
+            WindowEvent::CloseRequested => self.studio.ask_to_quit(&mut self.text),
+            WindowEvent::Resized(size) => {
+                gpu.resize(size.width, size.height);
+                window.request_redraw();
+            }
+            WindowEvent::Focused(active) => {
+                self.active = *active;
+                // Its rate may have been changed in another app.
+                self.screen_frame = None;
+                self.studio.set_window_active(*active);
+                if *active {
+                    // So may this setting.
+                    self.studio.set_motion(motion());
+                    if let Some(watch) = &self.watch {
+                        watch.look_again();
+                    }
+                }
+                window.request_redraw();
+                if !active {
+                    // The button may be released over another window.
+                    self.send(&Event::PointerCancel);
+                }
+            }
+            // It may be on another screen now.
+            WindowEvent::Moved(_) => self.screen_frame = None,
+            WindowEvent::Occluded(false) => window.request_redraw(),
+            WindowEvent::RedrawRequested => self.draw(event_loop),
+            WindowEvent::HoveredFile(path) => {
+                self.studio.hover_file(path.clone());
+                window.request_redraw();
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if self.studio.leave_files() {
+                    window.request_redraw();
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                if self.dropped.is_empty() {
+                    self.dropped_at = self.files_at();
+                }
+                self.dropped.push(path.clone());
+            }
+            event => {
+                let scale = zoom::scale(window.scale_factor(), self.zoom);
+                for event in self.input.translate(event, scale, Instant::now()) {
+                    if !self.move_window(&event) {
+                        self.send(&event);
+                    }
+                }
+                match event {
+                    WindowEvent::KeyboardInput { event, .. } => self.play_key(event),
+                    // macOS does not report keys that come up while Command is down.
+                    WindowEvent::ModifiersChanged(held) if held.state().super_key() => {
+                        if self.studio.release_keys() {
+                            self.show_change();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
+        self.insert_waiting();
+        let redraw = match message {
+            Message::Reply(reply) => self.studio.reply(reply, &mut self.text),
+            #[cfg(target_os = "macos")]
+            Message::Text => return,
+            #[cfg(target_os = "macos")]
+            Message::Menu(id) => {
+                let redraw = self.studio.choose_from_menu(id, &mut self.text);
+                return self.follow(redraw);
+            }
+            Message::Sound | Message::Files => self.studio.update(),
+            Message::Outputs(list) => self.studio.outputs_changed(list),
+            #[cfg(target_os = "macos")]
+            Message::Close => return event_loop.exit(),
+            Message::Midi(input) => {
+                let input = input.map(|input| input as Box<dyn MidiInput>);
+                self.studio.midi_started(input)
+            }
+        };
+        if redraw {
+            self.show_change();
+        }
+    }
+
+    /// This is also how the app hears about Quit in the Dock and logging out. The program
+    /// then ends without dropping anything, so whatever must happen has to happen here.
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.studio.close(&mut self.text);
+        if std::mem::take(&mut self.sound_stats) {
+            println!("{:?}", self.studio.sound_stats());
+        }
+    }
+
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        if self.next_draw.is_some_and(|next| next <= Instant::now()) {
+            self.next_draw = None;
+            self.show_change();
+        } else if matches!(cause, StartCause::ResumeTimeReached { .. }) && self.studio.update() {
+            self.show_change();
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.drop_files();
+        while let Some(request) = self.studio.next_request() {
+            self.handle(request, event_loop);
+        }
+        self.show_title();
+        #[cfg(target_os = "macos")]
+        self.show_menus();
+        event_loop.set_control_flow(match self.studio.wake() {
+            _ if let Some(next) = self.next_draw => ControlFlow::WaitUntil(next),
+            Wake::Never => ControlFlow::Wait,
+            Wake::After(time) => ControlFlow::wait_duration(time),
+            // Each frame asks for the next, but covered windows draw no frames.
+            Wake::NextFrame => ControlFlow::wait_duration(HIDDEN_UPDATE),
+        });
+    }
+}
+
+/// Gives the pointer the shape of what is under it, if that has changed.
+fn show_pointer(studio: &mut Studio<OutputControl>, window: &Window) {
+    if let Some(shape) = studio.take_pointer_shape() {
+        window.set_cursor(match shape {
+            PointerShape::Usual => CursorIcon::Default,
+            PointerShape::Hand => CursorIcon::Pointer,
+            PointerShape::Grab => CursorIcon::Grab,
+            PointerShape::Grabbing => CursorIcon::Grabbing,
+            PointerShape::Sideways => CursorIcon::EwResize,
+            PointerShape::UpDown => CursorIcon::NsResize,
+            PointerShape::Text => CursorIcon::Text,
+            PointerShape::Cross => CursorIcon::Crosshair,
+        });
+    }
+}
+
+/// What may move, as chosen in the system's settings.
+fn motion() -> Motion {
+    if reduces_motion() {
+        Motion::FadesOnly
+    } else {
+        Motion::Full
+    }
+}
+
+/// Matches the window's own buttons to the studio's colours.
+fn title_bar_style(theme: Theme) -> winit::window::Theme {
+    if theme.is_dark() {
+        winit::window::Theme::Dark
+    } else {
+        winit::window::Theme::Light
+    }
+}
+
+/// How long the window's screen shows each frame, if it says.
+fn screen_frame(window: &Window) -> Option<Duration> {
+    let rate = window.current_monitor()?.refresh_rate_millihertz()?;
+    (rate > 0).then(|| Duration::from_secs_f64(1_000.0 / f64::from(rate)))
+}
+
+/// Draws the studio right up to the top of the window, under its buttons.
+#[cfg(target_os = "macos")]
+fn blend_title_bar(attributes: WindowAttributes) -> WindowAttributes {
+    use winit::platform::macos::WindowAttributesExtMacOS;
+    attributes
+        .with_titlebar_transparent(true)
+        .with_title_hidden(true)
+        .with_fullsize_content_view(true)
+}
+
+#[cfg(target_os = "macos")]
+fn stop_system_drags(window: &Window) {
+    if let Some(view) = fq_window::view(window) {
+        // SAFETY: `window` is alive, and this is its view. `App::open` calls
+        // this straight after making the window, before anything else uses it
+        // and while it is still hidden.
+        unsafe { fq_platform::title_bar::stop_system_drags(view) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stop_system_drags(_: &Window) {}
+
+#[cfg(target_os = "macos")]
+fn keep_window_buttons_centred(window: &Window) {
+    if let Some(view) = fq_window::view(window) {
+        // SAFETY: `window` is alive, and this is its view.
+        unsafe { fq_platform::title_bar::keep_buttons_centred(view, shell::BAR_HEIGHT.into()) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_window_buttons_centred(_: &Window) {}
+
+#[cfg(target_os = "macos")]
+fn centre_window_buttons(window: &Window, zoom: f32) {
+    if let Some(view) = fq_window::view(window) {
+        let height = f64::from(shell::BAR_HEIGHT * zoom);
+        // SAFETY: `window` is alive, and this is its view.
+        unsafe { fq_platform::title_bar::centre_buttons(view, height) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn centre_window_buttons(_: &Window, _: f32) {}
+
+#[cfg(not(target_os = "macos"))]
+fn blend_title_bar(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
+}
+
+fn run() -> Result<(), String> {
+    let started = Instant::now();
+    // Only a run that uses the user's own folder looks for it, or moves anything.
+    let mut users = None;
+    let real = || {
+        let found = carry_over::folders(&dialogs::data_folder()?);
+        let data = found.data.clone();
+        users = Some(found);
+        Some(data)
+    };
+    let options = Options::read(std::env::args_os().skip(1), real)?;
+    let event_loop = EventLoop::with_user_event()
+        .build()
+        .map_err(|e| format!("could not start the app: {e}"))?;
+    let messages = event_loop.create_proxy();
+    // Waking only fails when the app is closing.
+    let wake = move || drop(messages.send_event(Message::Sound));
+    let mut studio = Studio::new(
+        OutputControl::with_wake(SystemOutput::new(), wake),
+        WindowClipboard::default(),
+        options.folder.as_deref(),
+    );
+    let messages = event_loop.create_proxy();
+    // As above.
+    studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
+    // Beside the app's own folder, so that other apps of the suite find the packs. A trial
+    // run keeps them in its own folder.
+    let sounds = match users {
+        Some(users) => Some(users.sounds),
+        None => options.folder.as_ref().map(|folder| folder.join("Sounds")),
+    };
+    if let Some(sounds) = sounds {
+        studio.set_sounds_folder(&sounds);
+    }
+    let messages = event_loop.create_proxy();
+    studio.set_packs_waker(std::sync::Arc::new(move || {
+        drop(messages.send_event(Message::Files));
+    }));
+    let mut app = App {
+        started,
+        smoke_test: options.smoke_test,
+        sound_stats: options.sound_stats,
+        theme: studio.theme(),
+        zoom: 1.0,
+        studio,
+        watch: None,
+        watched: false,
+        input: Input::default(),
+        typing: TextInput::default(),
+        active: true,
+        text: TextSystem::default(),
+        scene: Scene::default(),
+        gpu: None,
+        window: None,
+        dropped: Vec::new(),
+        dropped_at: None,
+        #[cfg(target_os = "macos")]
+        menu_bar: None,
+        pressed_at: None,
+        title: None,
+        messages: event_loop.create_proxy(),
+        error: None,
+        #[cfg(debug_assertions)]
+        lose_graphics: options.lose_graphics.then(|| started + LOSE_GRAPHICS_EVERY),
+        next_draw: None,
+        screen_frame: None,
+    };
+    // Sleep until something happens, rather than redrawing continuously.
+    event_loop.set_control_flow(ControlFlow::Wait);
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("the app stopped unexpectedly: {e}"))?;
+    app.error.map_or(Ok(()), Err)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Echea: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

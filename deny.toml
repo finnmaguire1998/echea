@@ -1,0 +1,46 @@
+# Rules for third-party code. See docs/decisions/0006-dependency-policy.md.
+
+[graph]
+# The systems we ship on. Libraries used only elsewhere are ignored.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "wasm32-unknown-unknown",
+]
+
+[licenses]
+# Every licence here is compatible with GPL-3.0-or-later.
+# Check compatibility before adding one.
+allow = [
+  "GPL-3.0-or-later",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+# Compatible too, but only for the packages of symphonia, which docs/architecture.md approves.
+exceptions = [
+  { allow = ["MPL-2.0"], crate = "symphonia" },
+  { allow = ["MPL-2.0"], crate = "symphonia-bundle-flac" },
+  { allow = ["MPL-2.0"], crate = "symphonia-bundle-mp3" },
+  { allow = ["MPL-2.0"], crate = "symphonia-codec-aac" },
+  { allow = ["MPL-2.0"], crate = "symphonia-codec-vorbis" },
+  { allow = ["MPL-2.0"], crate = "symphonia-common" },
+  { allow = ["MPL-2.0"], crate = "symphonia-core" },
+  { allow = ["MPL-2.0"], crate = "symphonia-format-isomp4" },
+  { allow = ["MPL-2.0"], crate = "symphonia-format-ogg" },
+  { allow = ["MPL-2.0"], crate = "symphonia-metadata" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true # our own crates, which are never published
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

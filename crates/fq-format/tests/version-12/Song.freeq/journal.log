@@ -1,0 +1,3 @@
+{"journal":13,"follows":"374d1bbda1cff92c","song_id":"3325beb946a9a164a379ec1728a2bc10","created":1798733564,"made_from":null}
+{"edits":[{"add_pad":{"track":7,"pad":{"id":2,"note":41,"name":"Own","color":1,"volume_db":0.0,"pan":0.0,"muted":false,"cut_by":[],"instrument":{"id":19,"type":"freequency.sampler","preset":null,"controls":{},"zones":[]},"effects":[]},"cuts":[]}},{"zone":[19,{"file":"f2bef514389110bb.wav","name":"Kick 04.wav","sample_rate":44100,"frames":1000,"start":0,"end":1000,"loop_start":0,"loop_end":1000}]}]}
+{"edits":[{"zone":[18,null]}]}

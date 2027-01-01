@@ -1,0 +1,2750 @@
+//! The contents of `project.json`.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use fq_model::{
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
+    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
+    Recording, Scale, Song, Sound, SoundFile, Timing, Track, TrackId, TrackInfo, Zone,
+};
+use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    identity::{Identity, IdentityData},
+    layout,
+};
+
+const FORMAT: &str = "freequency";
+/// Raise this when older versions of the app could not read a file without
+/// losing something, and convert older files after reading them.
+///
+/// Version 1 had one list of notes instead of tracks. Version 2 did not store how a
+/// track sounds. In version 3 every instrument was a synth, and the app replaced any
+/// other with one. In version 4 every track had one clip of two bars, and the app left out
+/// any others. Version 5 had no effects. Version 6 had no pan or main volume. Version 7 had
+/// no song IDs. Version 8 had no sound files. Version 9 had no drum pads. Version 10
+/// had no movements of the pedal and the wheels. In version 11 no pad had a sound file. In
+/// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
+/// played. In version 14 songs had no key. Version 15 had no instruments made of many
+/// recordings.
+const VERSION: u32 = 16;
+/// Ids stay below this, because every JSON reader keeps such numbers exact.
+pub const LARGEST_ID: u64 = 1 << 53;
+/// A song whose ids have come this far must get new ones before anyone adds to
+/// it. Real songs never do, and this leaves plenty until [`LARGEST_ID`].
+const HIGH_ID: u64 = 1 << 52;
+/// The only place that a track's sound can go in this version.
+const MAIN_OUTPUT: &str = "main";
+
+/// Times are in ticks, with 80,640 to a quarter note. A song is always in 4/4 in this
+/// version, so the file does not say so.
+///
+/// Some parts have a place here before the app can use them, so that songs keep
+/// their shape: groups, takes and live performance.
+#[derive(Serialize)]
+struct SongData {
+    format: &'static str,
+    version: u32,
+    /// These come first, so that a file cut short is most likely to have them.
+    #[serde(flatten)]
+    identity: IdentityData,
+    tempo: f64,
+    /// This comes before the tracks, so that a file cut short is more likely to have it.
+    main_volume_db: f32,
+    next_track_id: u64,
+    next_clip_id: u64,
+    next_note_id: u64,
+    next_device_id: u64,
+    /// Left out until the song has had a pad.
+    #[serde(skip_serializing_if = "is_zero")]
+    next_pad_id: u64,
+    /// This comes before the tracks, so that a file cut short is more likely to have it.
+    #[serde(rename = "loop")]
+    loop_range: LoopData,
+    /// The key of the song, if it has one. A list, so that it can one day change on the way.
+    /// It is there from version 14 on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keys: Vec<String>,
+    /// The rows of the live grid. Always empty for now.
+    scenes: [(); 0],
+    tracks: Vec<TrackData>,
+}
+
+fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
+/// The part of the song that repeats.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LoopData {
+    start: i64,
+    length: i64,
+    on: bool,
+}
+
+/// What a person can change about a track.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InfoData {
+    id: u64,
+    name: String,
+    color: u8,
+    volume_db: f32,
+    /// Always there from version 7 on.
+    #[serde(default)]
+    pan: f32,
+    muted: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TrackData {
+    #[serde(flatten)]
+    info: InfoData,
+    /// Always there from version 3 on.
+    instrument: Option<InstrumentData>,
+    /// In the order that the sound travels. Always there from version 6 on. Together with
+    /// the instrument, this is a chain. Anything that holds a chain later on, such as a
+    /// drum pad, can use the same two names.
+    #[serde(default)]
+    effects: Vec<EffectData>,
+    /// The pads of a drum rack. Left out if there are none, and always before the lanes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pads: Vec<PadData>,
+    /// The group it belongs to. Always `null` for now.
+    parent: Option<u64>,
+    output: String,
+    active_lane: u64,
+    /// Takes. There is always one for now.
+    lanes: Vec<LaneData>,
+    /// Clips for live performance. Always empty for now.
+    slots: Vec<Value>,
+}
+
+/// This comes before the notes, so that a file cut short is more likely to have it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InstrumentData {
+    id: u64,
+    /// This can be an instrument that only a later version knows.
+    #[serde(rename = "type")]
+    kind: String,
+    preset: Option<u32>,
+    /// What an instrument made of many recordings is called. Left out for any other. This comes
+    /// before the controls, so that a file cut short is more likely to have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recorded: Option<String>,
+    /// Every control that has been set, by its number. This and the preset can have
+    /// numbers that only a later version knows.
+    controls: BTreeMap<u32, f32>,
+    /// The sounds that it plays. A list, so that an instrument can have several later on. This
+    /// version knows none or one. Always there from version 9 on.
+    #[serde(default)]
+    zones: Vec<ZoneData>,
+    /// The recordings that it is made of. Left out for any other instrument, and never in a
+    /// pad.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recordings: Vec<RecordingData>,
+}
+
+/// One of the many recordings of an instrument. None of these names is that of something else
+/// in the file, so that a damaged file can still be read.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RecordingData {
+    /// Its file in `media/`.
+    recording: String,
+    name: String,
+    sample_rate: u32,
+    frames: u64,
+    recorded_key: u8,
+    lowest_key: u8,
+    highest_key: u8,
+    soft: bool,
+    cents: f32,
+    gain_db: f32,
+    repeat: Option<(u64, u64)>,
+    plays_on: bool,
+}
+
+/// A sound file in `media/`, and which part of it plays.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ZoneData {
+    file: String,
+    name: String,
+    sample_rate: u32,
+    frames: u64,
+    start: u64,
+    end: u64,
+    loop_start: u64,
+    loop_end: u64,
+}
+
+/// What a person can change about a pad, apart from its sound.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PadInfoData {
+    id: u64,
+    note: u8,
+    name: String,
+    color: u8,
+    volume_db: f32,
+    pan: f32,
+    muted: bool,
+    cut_by: Vec<u64>,
+}
+
+/// A pad of a drum rack, with the same two names for its sound as a track.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PadData {
+    #[serde(flatten)]
+    info: PadInfoData,
+    instrument: InstrumentData,
+    effects: Vec<EffectData>,
+}
+
+/// The same as an instrument, and whether it is switched on.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct EffectData {
+    id: u64,
+    #[serde(rename = "type")]
+    kind: String,
+    on: bool,
+    preset: Option<u32>,
+    controls: BTreeMap<u32, f32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct LaneData {
+    id: u64,
+    /// In order of their start.
+    clips: Vec<ClipData>,
+}
+
+/// Where a clip is, and which part of its content it plays.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PlaceData {
+    id: u64,
+    start: i64,
+    length: i64,
+    offset: i64,
+    loop_start: i64,
+    loop_length: i64,
+}
+
+/// What a control does in a clip, as one list: time, value, time, value.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MovesData(Vec<i64>);
+
+impl MovesData {
+    pub fn new(moves: impl Iterator<Item = (i64, i16)>) -> Self {
+        Self(
+            moves
+                .flat_map(|(tick, value)| [tick, value.into()])
+                .collect(),
+        )
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `None` if these cannot be times in order, each with a value.
+    pub fn points(&self) -> Option<Vec<(i64, i16)>> {
+        let (pairs, []) = self.0.as_chunks() else {
+            return None;
+        };
+        let point = |[tick, value]: &[i64; 2]| Some((*tick, i16::try_from(*value).ok()?));
+        let points: Vec<_> = pairs.iter().map(point).collect::<Option<_>>()?;
+        points.is_sorted_by(|a, b| a.0 < b.0).then_some(points)
+    }
+}
+
+/// Which control it is.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlData {
+    Pedal,
+    Bend,
+    Wheel,
+}
+
+impl From<MoveKind> for ControlData {
+    fn from(kind: MoveKind) -> Self {
+        match kind {
+            MoveKind::Pedal => Self::Pedal,
+            MoveKind::Bend => Self::Bend,
+            MoveKind::Wheel => Self::Wheel,
+        }
+    }
+}
+
+impl From<ControlData> for MoveKind {
+    fn from(control: ControlData) -> Self {
+        match control {
+            ControlData::Pedal => Self::Pedal,
+            ControlData::Bend => Self::Bend,
+            ControlData::Wheel => Self::Wheel,
+        }
+    }
+}
+
+/// The names of the lists of movements in a clip, and what the user reads about each.
+const MOVES: [(MoveKind, &str, &str); 3] = [
+    (MoveKind::Pedal, "pedal", "sustain pedal"),
+    (MoveKind::Bend, "bend", "pitch wheel"),
+    (MoveKind::Wheel, "wheel", "modulation wheel"),
+];
+
+/// A key as it is written: "5 major" is F major, and "none" is no key.
+pub fn key_text(key: Option<Key>) -> String {
+    key.map_or_else(
+        || "none".into(),
+        |key| format!("{} {}", key.root(), key.scale.name().to_lowercase()),
+    )
+}
+
+/// `None` if the text is no key that this version knows.
+pub fn key_of_text(text: &str) -> Option<Option<Key>> {
+    if text == "none" {
+        return Some(None);
+    }
+    let (root, scale) = text.split_once(' ')?;
+    let root: u8 = root.parse().ok().filter(|root| *root < 12)?;
+    let mut scales = Scale::ALL.into_iter();
+    let scale = scales.find(|other| other.name().to_lowercase() == scale)?;
+    Some(Some(Key::new(root, scale)))
+}
+
+/// What the file has for a clip's own key. `Err` if it cannot be read.
+type ReadKey = Result<Option<Option<Key>>, ()>;
+
+/// A clip is a window onto its notes, so trimming it can hide some.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ClipData {
+    #[serde(flatten)]
+    place: PlaceData,
+    /// The clip's own key, if it does not follow the song's: see [`key_text`]. It is there
+    /// from version 14 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    /// This and the wheels come before the notes, so that a damaged file still gives up its
+    /// notes. Each is left out if it never moves. They are there from version 11 on.
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    pedal: MovesData,
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    bend: MovesData,
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    wheel: MovesData,
+    /// It is `null` if the clip is heard as it was played. It is there from version 13 on.
+    #[serde(default)]
+    timing: Option<TimingData>,
+    notes: Vec<MovingNoteData>,
+}
+
+/// How much closer to the grid a clip is heard than it was played.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct TimingData {
+    /// The length of a step in ticks, so that a new name for it never changes a file.
+    grid: i64,
+    /// In percent.
+    strength: u8,
+}
+
+impl TimingData {
+    pub fn new(timing: Timing) -> Self {
+        Self {
+            grid: timing.grid.ticks(),
+            strength: timing.strength,
+        }
+    }
+
+    /// `None` if this version cannot use it.
+    pub fn timing(self) -> Option<Timing> {
+        let grid = (GridSize::ALL.into_iter()).find(|size| size.ticks() == self.grid)?;
+        let strength = self.strength;
+        let is_allowed = (1..=100).contains(&strength);
+        is_allowed.then_some(Timing { grid, strength })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoteData {
+    id: u64,
+    pitch: u8,
+    start: i64,
+    length: i64,
+    velocity: u8,
+}
+
+impl NoteData {
+    pub fn new(id: NoteId, note: Note) -> Self {
+        Self {
+            id: id.number(),
+            pitch: note.pitch,
+            start: note.start,
+            length: note.length,
+            velocity: note.velocity,
+        }
+    }
+
+    /// `None` if the id is too large.
+    pub fn parts(self) -> Option<(NoteId, Note)> {
+        let note = Note {
+            pitch: self.pitch,
+            start: self.start,
+            length: self.length,
+            velocity: self.velocity,
+        };
+        (self.id < LARGEST_ID).then_some((NoteId::new(self.id), note))
+    }
+}
+
+/// Points in a note: each is a time from its start, and a value.
+type PointsData = Vec<(i64, i16)>;
+
+/// A note, and how it moves by itself. Each list comes after the rest of the note, so that a
+/// damaged one still gives up its note, and is left out if it is empty. They are there from
+/// version 12 on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MovingNoteData {
+    #[serde(flatten)]
+    note: NoteData,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pitch_moves: PointsData,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    brightness_moves: PointsData,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loudness_moves: PointsData,
+}
+
+/// The names of those lists.
+const NOTE_MOVES: [(NoteMoveKind, &str); 3] = [
+    (NoteMoveKind::Pitch, "pitch_moves"),
+    (NoteMoveKind::Brightness, "brightness_moves"),
+    (NoteMoveKind::Loudness, "loudness_moves"),
+];
+
+impl MovingNoteData {
+    pub fn new(id: NoteId, note: Note, moves: Option<&NoteMoves>) -> Self {
+        let points = |kind| moves.map_or(Vec::new(), |moves| moves.points(kind).to_vec());
+        Self {
+            note: NoteData::new(id, note),
+            pitch_moves: points(NoteMoveKind::Pitch),
+            brightness_moves: points(NoteMoveKind::Brightness),
+            loudness_moves: points(NoteMoveKind::Loudness),
+        }
+    }
+
+    /// `None` if the id is too large. The movements are checked when the note joins a song.
+    pub fn parts(self) -> Option<(NoteId, Note, NoteMoves)> {
+        let (id, note) = self.note.parts()?;
+        let moves = NoteMoves::default()
+            .with(NoteMoveKind::Pitch, self.pitch_moves)
+            .with(NoteMoveKind::Brightness, self.brightness_moves)
+            .with(NoteMoveKind::Loudness, self.loudness_moves);
+        Some((id, note, moves))
+    }
+}
+
+/// Which list of points in a note it is.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteControlData {
+    Pitch,
+    Brightness,
+    Loudness,
+}
+
+impl From<NoteMoveKind> for NoteControlData {
+    fn from(kind: NoteMoveKind) -> Self {
+        match kind {
+            NoteMoveKind::Pitch => Self::Pitch,
+            NoteMoveKind::Brightness => Self::Brightness,
+            NoteMoveKind::Loudness => Self::Loudness,
+        }
+    }
+}
+
+impl From<NoteControlData> for NoteMoveKind {
+    fn from(control: NoteControlData) -> Self {
+        match control {
+            NoteControlData::Pitch => Self::Pitch,
+            NoteControlData::Brightness => Self::Brightness,
+            NoteControlData::Loudness => Self::Loudness,
+        }
+    }
+}
+
+impl InfoData {
+    pub fn new(id: TrackId, info: &TrackInfo) -> Self {
+        Self {
+            id: id.number(),
+            name: info.name.clone(),
+            color: info.color,
+            volume_db: info.volume_db,
+            pan: info.pan,
+            muted: info.muted,
+        }
+    }
+
+    /// `None` if the id is too large.
+    pub fn parts(self) -> Option<(TrackId, TrackInfo)> {
+        let info = TrackInfo {
+            name: self.name,
+            color: self.color,
+            volume_db: self.volume_db,
+            pan: self.pan,
+            muted: self.muted,
+        };
+        (self.id < LARGEST_ID).then_some((TrackId::new(self.id), info))
+    }
+}
+
+impl PadInfoData {
+    pub fn new(id: PadId, info: &PadInfo) -> Self {
+        Self {
+            id: id.number(),
+            note: info.note,
+            name: info.name.clone(),
+            color: info.color,
+            volume_db: info.volume_db,
+            pan: info.pan,
+            muted: info.muted,
+            cut_by: info.cut_by.iter().map(|id| id.number()).collect(),
+        }
+    }
+
+    /// `None` if an id is too large.
+    pub fn parts(self) -> Option<(PadId, PadInfo)> {
+        let info = PadInfo {
+            note: self.note,
+            name: self.name,
+            color: self.color,
+            volume_db: self.volume_db,
+            pan: self.pan,
+            muted: self.muted,
+            cut_by: pad_ids(self.cut_by)?,
+        };
+        (self.id < LARGEST_ID).then_some((PadId::new(self.id), info))
+    }
+}
+
+/// `None` if one is too large.
+pub fn pad_ids(numbers: Vec<u64>) -> Option<BTreeSet<PadId>> {
+    let id = |number| (number < LARGEST_ID).then_some(PadId::new(number));
+    numbers.into_iter().map(id).collect()
+}
+
+impl PadData {
+    pub fn new(id: PadId, pad: &Pad) -> Self {
+        let (instrument, sound) = pad.instrument();
+        Self {
+            info: PadInfoData::new(id, pad.info()),
+            instrument: InstrumentData::new(instrument, pad.kind(), sound, pad.zone(), None),
+            effects: (pad.effects())
+                .map(|(id, effect)| EffectData::new(id, effect))
+                .collect(),
+        }
+    }
+
+    /// `None` if this version cannot use all of it. The rest is checked when it joins a
+    /// song.
+    pub fn parts(self) -> Option<(PadId, Pad)> {
+        let (id, info) = self.info.parts()?;
+        let instrument = self.instrument.parts()?;
+        if instrument.recorded.is_some() {
+            return None;
+        }
+        let mut pad = Pad::new(info, instrument.id?)
+            .with_kind(instrument.kind)
+            .with_sound(instrument.sound)
+            .with_zone(instrument.zone);
+        for effect in self.effects {
+            let (id, effect) = effect.parts()?;
+            pad = pad.with_effect(id, effect);
+        }
+        Some((id, pad))
+    }
+}
+
+impl InstrumentData {
+    pub fn new(
+        id: DeviceId,
+        kind: &str,
+        sound: &Sound,
+        zone: Option<&Zone>,
+        recorded: Option<&Arc<Recorded>>,
+    ) -> Self {
+        let recordings = recorded.map_or(&[][..], |recorded| &recorded.recordings);
+        Self {
+            id: id.number(),
+            kind: kind.into(),
+            preset: sound.preset().map(|preset| preset.0),
+            controls: controls(sound),
+            recorded: recorded.map(|recorded| recorded.name.clone()),
+            zones: zone.map(ZoneData::new).into_iter().collect(),
+            recordings: recordings.iter().map(RecordingData::new).collect(),
+        }
+    }
+
+    /// As [`parts`](Self::parts), for giving a track that is in the song this instrument.
+    pub fn set(self) -> Option<(DeviceId, fq_model::Instrument)> {
+        let Instrument {
+            id,
+            kind,
+            sound,
+            zone,
+            recorded,
+        } = self.parts()?;
+        let instrument = fq_model::Instrument {
+            kind,
+            sound,
+            zone,
+            recorded,
+        };
+        Some((id?, instrument))
+    }
+
+    /// `None` if this version cannot use all of it. Its type and its sound file are checked
+    /// when the track joins a song.
+    fn parts(self) -> Option<Instrument> {
+        let sound = sound(self.preset, self.controls)?;
+        let mut zones = self.zones.into_iter().map(ZoneData::zone);
+        let zone = zones.next();
+        let recordings = self.recordings.into_iter().map(RecordingData::recording);
+        let recordings: Vec<_> = recordings.collect();
+        let recorded = match self.recorded {
+            Some(name) => Some(Arc::new(Recorded { name, recordings })),
+            None if recordings.is_empty() => None,
+            None => return None,
+        };
+        (self.id < LARGEST_ID && zones.next().is_none()).then_some(Instrument {
+            id: Some(DeviceId::new(self.id)),
+            kind: self.kind,
+            sound,
+            zone,
+            recorded,
+        })
+    }
+}
+
+impl RecordingData {
+    fn new(recording: &Recording) -> Self {
+        let (lowest_key, highest_key) = recording.keys;
+        Self {
+            recording: recording.sound.file.clone(),
+            name: recording.sound.name.clone(),
+            sample_rate: recording.sound.sample_rate,
+            frames: recording.sound.frames,
+            recorded_key: recording.key,
+            lowest_key,
+            highest_key,
+            soft: recording.soft,
+            cents: recording.cents,
+            gain_db: recording.gain_db,
+            repeat: recording.repeat,
+            plays_on: recording.plays_on,
+        }
+    }
+
+    /// Checked when it joins a song.
+    fn recording(self) -> Recording {
+        Recording {
+            sound: SoundFile {
+                file: self.recording,
+                name: self.name,
+                sample_rate: self.sample_rate,
+                frames: self.frames,
+            },
+            key: self.recorded_key,
+            keys: (self.lowest_key, self.highest_key),
+            soft: self.soft,
+            cents: self.cents,
+            gain_db: self.gain_db,
+            repeat: self.repeat,
+            plays_on: self.plays_on,
+        }
+    }
+}
+
+impl ZoneData {
+    pub fn new(zone: &Zone) -> Self {
+        Self {
+            file: zone.sound.file.clone(),
+            name: zone.sound.name.clone(),
+            sample_rate: zone.sound.sample_rate,
+            frames: zone.sound.frames,
+            start: zone.start,
+            end: zone.end,
+            loop_start: zone.loop_start,
+            loop_end: zone.loop_end,
+        }
+    }
+
+    /// Checked when it joins a song.
+    pub fn zone(self) -> Zone {
+        Zone {
+            sound: SoundFile {
+                file: self.file,
+                name: self.name,
+                sample_rate: self.sample_rate,
+                frames: self.frames,
+            },
+            start: self.start,
+            end: self.end,
+            loop_start: self.loop_start,
+            loop_end: self.loop_end,
+        }
+    }
+}
+
+impl EffectData {
+    pub fn new(id: DeviceId, effect: &Effect) -> Self {
+        let sound = effect.sound();
+        Self {
+            id: id.number(),
+            kind: effect.kind().into(),
+            on: effect.is_on(),
+            preset: sound.preset().map(|preset| preset.0),
+            controls: controls(sound),
+        }
+    }
+
+    /// `None` if this version cannot use all of it. Its type is checked when it joins a
+    /// song.
+    pub fn parts(self) -> Option<(DeviceId, Effect)> {
+        let effect = Effect::new(self.kind)
+            .with_sound(sound(self.preset, self.controls)?)
+            .with_on(self.on);
+        (self.id < LARGEST_ID).then_some((DeviceId::new(self.id), effect))
+    }
+}
+
+fn controls(sound: &Sound) -> BTreeMap<u32, f32> {
+    sound.controls().map(|(id, value)| (id.0, value)).collect()
+}
+
+/// `None` if a control has a value that is not allowed, or there are too many.
+fn sound(preset: Option<u32>, controls: BTreeMap<u32, f32>) -> Option<Sound> {
+    let mut sound = Sound::default();
+    sound.set_preset(preset.map(PresetId));
+    for (id, value) in controls {
+        sound.set_control(ControlId(id), Some(value)).ok()?;
+    }
+    Some(sound)
+}
+
+impl LoopData {
+    pub fn new(range: LoopRange) -> Self {
+        let LoopRange { start, length, on } = range;
+        Self { start, length, on }
+    }
+
+    pub fn range(self) -> LoopRange {
+        let Self { start, length, on } = self;
+        LoopRange { start, length, on }
+    }
+}
+
+impl PlaceData {
+    pub fn new(id: ClipId, times: ClipTimes) -> Self {
+        Self {
+            id: id.number(),
+            start: times.start,
+            length: times.length,
+            offset: times.offset,
+            loop_start: times.loop_start,
+            loop_length: times.loop_length,
+        }
+    }
+
+    /// `None` if the id is too large.
+    pub fn parts(self) -> Option<(ClipId, ClipTimes)> {
+        let times = ClipTimes {
+            start: self.start,
+            length: self.length,
+            offset: self.offset,
+            loop_start: self.loop_start,
+            loop_length: self.loop_length,
+        };
+        (self.id < LARGEST_ID).then_some((ClipId::new(self.id), times))
+    }
+}
+
+impl ClipData {
+    pub fn new(id: ClipId, clip: &Clip) -> Self {
+        Self {
+            place: PlaceData::new(id, clip.times()),
+            pedal: MovesData::new(clip.moves(MoveKind::Pedal)),
+            bend: MovesData::new(clip.moves(MoveKind::Bend)),
+            wheel: MovesData::new(clip.moves(MoveKind::Wheel)),
+            timing: clip.timing().map(TimingData::new),
+            key: clip.own_key().map(key_text),
+            notes: (clip.notes())
+                .map(|(id, note)| MovingNoteData::new(id, note, clip.note_moves(id)))
+                .collect(),
+        }
+    }
+
+    /// `None` if this version cannot use all of it. Its times are checked when it joins a
+    /// song.
+    pub fn parts(self) -> Option<(ClipId, Clip)> {
+        let (id, times) = self.place.parts()?;
+        let timing = match self.timing {
+            Some(timing) => Some(timing.timing()?),
+            None => None,
+        };
+        let own_key = match &self.key {
+            Some(text) => Some(key_of_text(text)?),
+            None => None,
+        };
+        let count = self.notes.len();
+        let mut moving = Vec::new();
+        let notes = self.notes.into_iter().filter_map(MovingNoteData::parts);
+        let notes = notes.map(|(id, note, moves)| {
+            if !moves.is_empty() {
+                moving.push((id, moves));
+            }
+            (id, note)
+        });
+        let mut clip = Clip::new(times)
+            .with_moves(MoveKind::Pedal, self.pedal.points()?)
+            .with_moves(MoveKind::Bend, self.bend.points()?)
+            .with_moves(MoveKind::Wheel, self.wheel.points()?)
+            .with_timing(timing)
+            .with_key(own_key)
+            .with_notes(notes);
+        for (id, moves) in moving {
+            clip = clip.with_note_moves(id, moves);
+        }
+        // Fewer if an id was too large, or was there twice.
+        (clip.notes().count() == count).then_some((id, clip))
+    }
+}
+
+impl TrackData {
+    pub fn new(id: TrackId, track: &Track) -> Self {
+        let clips = track.clips();
+        Self {
+            info: InfoData::new(id, track.info()),
+            instrument: Some(InstrumentData::new(
+                track.instrument().0,
+                track.kind(),
+                track.instrument().1,
+                track.zone(),
+                track.recorded(),
+            )),
+            effects: (track.effects())
+                .map(|(id, effect)| EffectData::new(id, effect))
+                .collect(),
+            pads: track
+                .pads()
+                .map(|(id, pad)| PadData::new(id, pad))
+                .collect(),
+            parent: None,
+            output: MAIN_OUTPUT.into(),
+            active_lane: 0,
+            lanes: vec![LaneData {
+                id: 0,
+                clips: clips.map(|(id, clip)| ClipData::new(id, clip)).collect(),
+            }],
+            slots: Vec::new(),
+        }
+    }
+
+    /// `None` if this version cannot use all of it. A track from before version 3
+    /// gets a synth with the default sound and the id `new`.
+    pub fn parts(self, new: DeviceId) -> Option<(TrackId, Track)> {
+        let (id, info) = self.info.parts()?;
+        let instrument = match self.instrument {
+            Some(instrument) => instrument.parts()?,
+            None => Instrument::default(),
+        };
+        let [lane] = <[LaneData; 1]>::try_from(self.lanes).ok()?;
+        let known = self.parent.is_none()
+            && self.output == MAIN_OUTPUT
+            && self.slots.is_empty()
+            && self.active_lane == lane.id;
+        let mut track = instrument.track(info, new);
+        for effect in self.effects {
+            let (id, effect) = effect.parts()?;
+            track = track.with_effect(id, effect);
+        }
+        for pad in self.pads {
+            let (id, pad) = pad.parts()?;
+            track = track.with_pad(id, pad);
+        }
+        for clip in lane.clips {
+            let (id, clip) = clip.parts()?;
+            track = track.with_clip(id, clip);
+        }
+        known.then_some((id, track))
+    }
+}
+
+/// The text of a file that holds this song.
+pub fn write(song: &Song, identity: &Identity) -> String {
+    let data = SongData {
+        format: FORMAT,
+        version: VERSION,
+        identity: IdentityData::new(identity),
+        tempo: song.tempo().bpm(),
+        main_volume_db: song.main_volume_db(),
+        next_track_id: song.new_track_id().number(),
+        next_clip_id: song.new_clip_id().number(),
+        next_note_id: song.new_note_id().number(),
+        next_device_id: song.new_device_id().number(),
+        next_pad_id: song.new_pad_id().number(),
+        loop_range: LoopData::new(song.loop_range()),
+        keys: song
+            .key()
+            .map(|key| key_text(Some(key)))
+            .into_iter()
+            .collect(),
+        scenes: [],
+        tracks: song
+            .tracks()
+            .map(|(id, track)| TrackData::new(id, track))
+            .collect(),
+    };
+    let mut text = layout::to_string(&data).expect("plain data always has a JSON form");
+    text.push('\n');
+    text
+}
+
+#[derive(Debug)]
+pub struct Loaded {
+    pub song: Song,
+    pub identity: Identity,
+    /// What was wrong with the file, for the user to read. The song has
+    /// everything else.
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    NotAProject,
+    Newer,
+}
+
+/// Reads as much as possible of a file.
+pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return salvage(&String::from_utf8_lossy(bytes));
+    };
+    if value.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        return Err(Unreadable::NotAProject);
+    }
+    let mut reader = Reader::default();
+    let version = value.get("version").and_then(Value::as_f64);
+    reader.check_version(version)?;
+    reader.loop_range = value.get("loop").map(LoopData::deserialize);
+    reader.keys = value.get("keys").cloned();
+    let list = |name| value.get(name).and_then(Value::as_array);
+    let tracks = list("tracks").filter(|_| version != Some(1.0));
+    match (tracks, list("notes")) {
+        (Some(tracks), _) => {
+            if tracks.is_empty() {
+                reader.problems.push("The list of tracks is empty.".into());
+            }
+            if value.get("scenes") != Some(&json!([])) {
+                let unknown = "Some of the song is not known to this version of Echea, so \
+                               it was left out.";
+                reader.problems.push(unknown.into());
+            }
+            for track in tracks {
+                reader.add_track(track);
+            }
+        }
+        (None, Some(notes)) => {
+            if version.is_some_and(|version| version > 1.0) {
+                reader
+                    .problems
+                    .push("The list of tracks is missing.".into());
+            }
+            for note in notes {
+                reader.add_note(ReadNote::new(note));
+            }
+        }
+        (None, None) => {
+            let missing = "The list of tracks and notes is missing.";
+            reader.problems.push(missing.into());
+        }
+    }
+    let number = |name| value.get(name).and_then(Value::as_f64);
+    let identity = Identity::read(|name| value.get(name).cloned());
+    let mut loaded = reader.finish(identity, number("tempo"), number("main_volume_db"));
+    let next = |name| value.get(name).and_then(Value::as_u64).unwrap_or(0);
+    loaded.song.start_ids_at(
+        TrackId::new(next("next_track_id")),
+        ClipId::new(next("next_clip_id")),
+        NoteId::new(next("next_note_id")),
+        DeviceId::new(next("next_device_id")),
+    );
+    loaded
+        .song
+        .start_pad_ids_at(PadId::new(next("next_pad_id")));
+    Ok(loaded)
+}
+
+/// Finds what it can in a file that is not valid JSON, such as one that was cut
+/// short.
+fn salvage(text: &str) -> Result<Loaded, Unreadable> {
+    if !text.contains("\"format\"") || !text.contains("\"freequency\"") {
+        return Err(Unreadable::NotAProject);
+    }
+    let mut reader = Reader::default();
+    reader.problems.push(
+        "Part of the project file could not be read, so some of the song may be missing.".into(),
+    );
+    reader.check_version(number_after(text, "\"version\""))?;
+    // Each piece starts at a bracket and is read once, whatever is inside it.
+    // Otherwise a file could be made to take hours.
+    let (mut waits_for_instrument, mut waits_for_lane) = (false, false);
+    let mut waits_for_pad_instrument = false;
+    // An instrument or effect whose controls come next.
+    let mut device: Option<(Device, Value)> = None;
+    // The timing of a clip comes between its other fields and its notes, unless it has none.
+    let (mut waits_for_timing, mut waits_for_notes) = (false, false);
+    for piece in pieces(text) {
+        let is_timing = std::mem::take(&mut waits_for_timing);
+        let has_clip = std::mem::take(&mut waits_for_notes);
+        let (Piece::Whole(object) | Piece::Start(object)) = piece else {
+            // A clip whose bracket is damaged. Its notes are not for the one before, unless
+            // they come straight after its timing.
+            if let Piece::Loose(text) = piece
+                && text.contains("\"notes\":")
+                && !(has_clip && starts_with_notes(text))
+                && reader.tracks > 0
+            {
+                reader.start_clip(&json!({}));
+            }
+            continue;
+        };
+        // Without its last bracket, it goes on until the first note.
+        if is_timing && !object.contains("\"pitch\":") {
+            reader.add_timing(&serde_json::from_str(object).unwrap_or(json!(false)));
+            waits_for_notes = !object.contains("\"notes\":");
+            continue;
+        }
+        if let Some((kind, mut fields)) = device.take() {
+            let is_whole = matches!(piece, Piece::Whole(_));
+            if is_whole {
+                fields["controls"] = serde_json::from_str(object).unwrap_or_default();
+            }
+            reader.add_device(kind, &fields);
+            if is_whole {
+                continue;
+            }
+        }
+        // A pad starts like a track, but has a note and what it is cut by. No name of anything
+        // else in the file is like these.
+        if object.contains("\"cut_by\":") || object.contains("\"note\":") {
+            // If the start of its track is damaged, it is not for the one before.
+            if !waits_for_lane {
+                reader.start_track(&json!({}));
+                waits_for_lane = true;
+            }
+            waits_for_instrument = false;
+            reader.start_pad(&before(object, "\"instrument\":").unwrap_or_default());
+            waits_for_pad_instrument = true;
+            continue;
+        }
+        // A track starts with what a person can change about it. Then come its
+        // instrument, effects, lane and clips. Before version 3, the lane is first.
+        // If a bracket is damaged, two of these can be in one piece.
+        // With its colon, a name is not mistaken for what a track is called.
+        let track = before(object, "\"instrument\":").or(before(object, "\"lanes\":"));
+        let lane = object.contains("\"clips\":");
+        // Sound files come after the controls of the instrument. No name of anything else in
+        // the file is like these. One of them can be damaged, but hardly both.
+        let is_zone = object.contains("\"file\":") || object.contains("\"loop_end\":");
+        if is_zone && track.is_none() && !lane {
+            // If the start of its track is damaged, it is not for the one before.
+            if waits_for_lane {
+                reader.add_zone(&serde_json::from_str(object).unwrap_or_default());
+            }
+            continue;
+        }
+        // So do recordings.
+        let is_recording =
+            object.contains("\"recording\":") || object.contains("\"recorded_key\":");
+        if is_recording && track.is_none() && !lane {
+            if waits_for_lane {
+                reader.add_recording(&serde_json::from_str(object).unwrap_or_default());
+            }
+            continue;
+        }
+        // The names of the notes or of the times can be damaged, but hardly both.
+        let clip = clip_before_notes(object)
+            .or(object.contains("\"loop_length\":").then(|| json!({})))
+            // Version 1 had notes without a clip.
+            .filter(|clip| reader.tracks > 0 || clip.get("loop_length").is_some());
+        let is_known = track.is_some() || lane || clip.is_some();
+        if let Some(track) = track {
+            reader.start_track(&track);
+            (waits_for_instrument, waits_for_lane) = (true, true);
+        }
+        if lane {
+            // Each track has one lane. If this is another, the start of its track is
+            // damaged, and its clips are not for the one before.
+            if !std::mem::take(&mut waits_for_lane) {
+                reader.start_track(&json!({}));
+            }
+            waits_for_instrument = false;
+            reader.start_lane();
+        }
+        if let Some(clip) = clip {
+            reader.start_clip(&clip);
+            let has_timing = reader.has_timing || object.contains("\"timing\":");
+            if has_timing && !object.contains("\"notes\":") {
+                // Without its first bracket, the timing is in this piece.
+                let is_whole = matches!(piece, Piece::Whole(_));
+                (waits_for_timing, waits_for_notes) = (!is_whole, is_whole);
+            }
+        }
+        if is_known {
+            continue;
+        }
+        if let Some(fields) = before(object, "\"controls\":")
+            && reader.in_pad
+        {
+            let is_instrument = std::mem::take(&mut waits_for_pad_instrument);
+            let kind = if is_instrument && !object.contains("\"on\":") {
+                Device::Instrument
+            } else {
+                Device::Effect
+            };
+            device = Some((kind, fields));
+        } else if let Some(fields) = before(object, "\"controls\":") {
+            // Effects come between the instrument and the lane, and only they can be off.
+            let is_effect = object.contains("\"on\":") || (waits_for_lane && !waits_for_instrument);
+            // Each track has one instrument, so this one's track has a damaged start. So
+            // does an effect that comes after a lane.
+            let is_lost = if is_effect {
+                !waits_for_lane
+            } else {
+                !waits_for_instrument
+            };
+            if is_lost {
+                reader.start_track(&json!({}));
+                waits_for_lane = true;
+            }
+            waits_for_instrument = false;
+            let kind = if is_effect {
+                Device::Effect
+            } else {
+                Device::Instrument
+            };
+            device = Some((kind, fields));
+        } else if matches!(piece, Piece::Whole(_))
+            && let Some(note) = ReadNote::salvage(object)
+        {
+            reader.add_note(Some(note));
+        } else if let Ok(range) = serde_json::from_str(object) {
+            reader.loop_range = Some(Ok(range));
+        }
+    }
+    if let Some((kind, fields)) = device {
+        reader.add_device(kind, &fields);
+    }
+    // If the file ends within the points of a note, the note itself is still whole.
+    if let Some(start) = text.rfind('{').map(|start| &text[start..])
+        && !start.contains('}')
+        && let Some(note) = ReadNote::salvage(start)
+    {
+        reader.add_note(Some(note));
+    }
+    let number = |name| number_after(text, name);
+    let identity = Identity::read(|name| whole_value_after(text, name));
+    reader.keys = text.split_once("\"keys\":").map(|(_, list)| {
+        let end = list.find(']').map_or(0, |end| end + 1);
+        serde_json::from_str(&list[..end]).unwrap_or_default()
+    });
+    let volume = number("\"main_volume_db\"");
+    Ok(reader.finish(identity, number("\"tempo\""), volume))
+}
+
+/// What a track can have for its sound.
+#[derive(Clone, Copy)]
+enum Device {
+    Instrument,
+    Effect,
+}
+
+fn starts_with_notes(text: &str) -> bool {
+    let text = text.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+    text.starts_with("\"notes\":")
+}
+
+/// Part of a damaged file.
+#[derive(Clone, Copy)]
+enum Piece<'a> {
+    /// An object with no others inside it.
+    Whole(&'a str),
+    /// An object, as far as the first one inside it.
+    Start(&'a str),
+    /// What is between the end of an object and the start of the next.
+    Loose(&'a str),
+}
+
+/// Splits a text at its curly brackets, except those inside names.
+fn pieces(text: &str) -> impl Iterator<Item = Piece<'_>> {
+    let mut start = None;
+    let mut end = 0;
+    let (mut in_string, mut escaped) = (false, false);
+    text.bytes().enumerate().filter_map(move |(at, byte)| {
+        let is_escaped = std::mem::take(&mut escaped);
+        match byte {
+            // A string never goes on to the next line. So if a quote is lost, only
+            // the rest of its line is misread.
+            b'\n' => in_string = false,
+            _ if is_escaped => {}
+            b'\\' if in_string => escaped = true,
+            b'"' => in_string = !in_string,
+            b'{' if !in_string => {
+                return Some(match start.replace(at) {
+                    Some(from) => Piece::Start(&text[from..at]),
+                    None => Piece::Loose(&text[end..at]),
+                });
+            }
+            b'}' if !in_string => {
+                end = at + 1;
+                let from = start.take()?;
+                return Some(Piece::Whole(&text[from..=at]));
+            }
+            _ => {}
+        }
+        None
+    })
+}
+
+/// The fields of an object that come before this one, if it is there. They are
+/// empty if they are damaged.
+fn before(start: &str, name: &str) -> Option<Value> {
+    let (fields, _) = start.rsplit_once(name)?;
+    let fields = fields.trim_end().trim_end_matches(',');
+    Some(serde_json::from_str(&format!("{fields}}}")).unwrap_or(json!({})))
+}
+
+/// The fields of a clip that come before its notes. If they cannot be read together, its lists
+/// of movements and its timing are read one by one, so that damage to one leaves the rest as it
+/// was. A list that cannot be read is `null`, and such a timing is `false`. If the timing is in
+/// the next piece of the file, it is `null` here.
+fn clip_before_notes(start: &str) -> Option<Value> {
+    // A track has lanes too, and names a clip's fields only inside them.
+    let names = MOVES.map(|(_, name, _)| format!("\"{name}\":"));
+    let timing = start.split_once("\"timing\":");
+    let first = names.iter().filter_map(|name| start.find(name));
+    let first = first.chain(timing.map(|(before, _)| before.len())).min();
+    let fields = before(start, "\"notes\":");
+    let (Some(first), None | Some(Value::Object(_))) = (first, &fields) else {
+        return fields;
+    };
+    if let Some(Value::Object(whole)) = &fields
+        && !whole.is_empty()
+    {
+        return fields;
+    }
+    let place = start[..first].trim_end().trim_end_matches(',');
+    let mut clip: Value = serde_json::from_str(&format!("{place}}}")).unwrap_or(json!({}));
+    for ((_, name, _), quoted) in MOVES.iter().zip(&names) {
+        if let Some((_, list)) = start.split_once(quoted) {
+            let end = list.find(']').map_or(0, |end| end + 1);
+            clip[*name] = serde_json::from_str(&list[..end]).unwrap_or_default();
+        }
+    }
+    if let Some((_, timing)) = timing {
+        let timing = timing.trim_start();
+        let is_good = timing.is_empty() || timing.starts_with("null");
+        clip["timing"] = if is_good { json!(null) } else { json!(false) };
+    }
+    Some(clip)
+}
+
+pub fn has_high_ids(song: &Song) -> bool {
+    let (track, clip) = (song.new_track_id().number(), song.new_clip_id().number());
+    let (note, device) = (song.new_note_id().number(), song.new_device_id().number());
+    let pad = song.new_pad_id().number();
+    track.max(clip).max(note).max(device).max(pad) >= HIGH_ID
+}
+
+/// The same song with ids from 0. Journals for the original do not match it.
+pub fn with_low_ids(song: &Song) -> Song {
+    let (mut clips, mut notes) = ((0..).map(ClipId::new), (0..).map(NoteId::new));
+    let mut devices = (0..).map(DeviceId::new);
+    let mut device = || devices.next().expect("there are more numbers than devices");
+    // Every pad's new id comes first, because pads name one another.
+    let pad_ids: BTreeMap<PadId, PadId> = (song.tracks())
+        .flat_map(|(_, track)| track.pads().map(|(id, _)| id))
+        .zip((0..).map(PadId::new))
+        .collect();
+    let mut tracks = (0..).zip(song.tracks()).map(|(number, (_, track))| {
+        let mut new = Track::new(track.info().clone(), device())
+            .with_kind(track.kind())
+            .with_sound(track.instrument().1.clone())
+            .with_zone(track.zone().cloned())
+            .with_recorded(track.recorded().cloned());
+        for (_, effect) in track.effects() {
+            new = new.with_effect(device(), effect.clone());
+        }
+        for (id, pad) in track.pads() {
+            let mut info = pad.info().clone();
+            info.cut_by = info.cut_by.iter().map(|id| pad_ids[id]).collect();
+            let mut low = Pad::new(info, device())
+                .with_kind(pad.kind())
+                .with_sound(pad.instrument().1.clone())
+                .with_zone(pad.zone().cloned());
+            for (_, effect) in pad.effects() {
+                low = low.with_effect(device(), effect.clone());
+            }
+            new = new.with_pad(pad_ids[&id], low);
+        }
+        for ((_, clip), id) in track.clips().zip(clips.by_ref()) {
+            // In this order, `zip` takes no id that it does not use.
+            let ids: Vec<_> = clip.notes().zip(notes.by_ref()).collect();
+            let notes = ids.iter().map(|((_, note), id)| (*id, *note));
+            let mut low = Clip::new(clip.times())
+                .with_moves_of(clip)
+                .with_timing(clip.timing())
+                .with_key(clip.own_key())
+                .with_notes(notes);
+            for ((old, _), id) in &ids {
+                if let Some(moves) = clip.note_moves(*old) {
+                    low = low.with_note_moves(*id, moves.clone());
+                }
+            }
+            new = new.with_clip(id, low);
+        }
+        (TrackId::new(number), new)
+    });
+    let (id, first) = tracks.next().expect("a song has at least one track");
+    let mut low = Song::with_track(id, first).expect("only the ids are different");
+    let whole = [
+        Command::SetTempo(song.tempo()),
+        Command::SetMainVolume(song.main_volume_db()),
+        Command::SetLoop(song.loop_range()),
+        Command::SetKey(song.key()),
+    ];
+    let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
+    for command in whole.into_iter().chain(rest) {
+        low.apply(command).expect("only the ids are different");
+    }
+    low
+}
+
+fn number_after(text: &str, name: &str) -> Option<f64> {
+    let (_, rest) = text.split_once(name)?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !"+-.".contains(c));
+    rest[..end.unwrap_or(rest.len())].parse().ok()
+}
+
+/// A value on a line of its own. `None` if it might have been cut short.
+fn whole_value_after(text: &str, name: &str) -> Option<Value> {
+    let (_, rest) = text.split_once(&format!("\"{name}\""))?;
+    let (value, _) = rest.trim_start().strip_prefix(':')?.split_once(',')?;
+    serde_json::from_str(value).ok()
+}
+
+/// What a file says about a track's instrument.
+struct Instrument {
+    /// `None` if the file has no number that can be used.
+    id: Option<DeviceId>,
+    kind: String,
+    sound: Sound,
+    zone: Option<Zone>,
+    recorded: Option<Arc<Recorded>>,
+}
+
+impl Default for Instrument {
+    fn default() -> Self {
+        Self {
+            id: None,
+            kind: Track::SYNTH.into(),
+            sound: Sound::default(),
+            zone: None,
+            recorded: None,
+        }
+    }
+}
+
+impl Instrument {
+    /// A track with this instrument. `new` is its number if it has none.
+    fn track(self, info: TrackInfo, new: DeviceId) -> Track {
+        Track::new(info, self.id.unwrap_or(new))
+            .with_kind(self.kind)
+            .with_sound(self.sound)
+            .with_zone(self.zone)
+            .with_recorded(self.recorded)
+    }
+}
+
+/// The sound file of an instrument, if a song can have it.
+fn zone_of(value: &Value) -> Option<Zone> {
+    let zone = ZoneData::deserialize(value).ok()?.zone();
+    let song = Song::default();
+    let (_, track) = song.tracks().next().expect("a song has at least one track");
+    let track = track.clone().with_zone(Some(zone.clone()));
+    Song::with_track(TrackId::new(0), track)
+        .is_ok()
+        .then_some(zone)
+}
+
+/// What to say about more sound files than this version can play. `name` is that of a track or
+/// pad, in quotes.
+fn several_files(name: &str) -> String {
+    format!(
+        "{name} has several sound files, which this version of Echea cannot play together, \
+         so only the first was kept."
+    )
+}
+
+/// What to say about a sound file that the song has no room for.
+fn no_room(name: &str, error: EditError) -> String {
+    format!(
+        "The sound file of {name} was left out, because the song has {}.",
+        too_much(error)
+    )
+}
+
+fn too_much(error: EditError) -> &'static str {
+    match error {
+        EditError::TooManySounds => "too many sound files",
+        _ => "too much sound",
+    }
+}
+
+/// Whether a track may have an instrument of this type, even an unknown one.
+fn is_allowed(kind: &str) -> bool {
+    let song = Song::default();
+    let (_, track) = song.tracks().next().expect("a song has at least one track");
+    Song::with_track(TrackId::new(0), track.clone().with_kind(kind)).is_ok()
+}
+
+/// The type of an instrument or effect, if it can have it.
+fn kind_of(value: &Value) -> Option<&str> {
+    let kind = value.get("type").and_then(Value::as_str);
+    kind.filter(|kind| is_allowed(kind))
+}
+
+/// Reads the settings of a track or a pad. Gives `usual` for each one that is missing or
+/// not allowed, with the names of those that should have been there.
+fn read_info(value: &Value, usual: TrackInfo, has_pan: bool) -> (TrackInfo, Vec<&'static str>) {
+    let (mut info, mut bad) = (usual, Vec::new());
+    let good = |info: &TrackInfo| {
+        let track = Track::new(info.clone(), DeviceId::new(0));
+        Song::with_track(TrackId::new(0), track).is_ok()
+    };
+    let mut set = |what, change: &dyn Fn(&mut TrackInfo) -> Option<()>| {
+        let mut changed = info.clone();
+        if change(&mut changed).is_some() && good(&changed) {
+            info = changed;
+        } else {
+            bad.push(what);
+        }
+    };
+    set("name", &|info| {
+        info.name = value.get("name")?.as_str()?.into();
+        Some(())
+    });
+    set("colour", &|info| {
+        info.color = value.get("color")?.as_u64()?.try_into().ok()?;
+        Some(())
+    });
+    set("volume", &|info| {
+        info.volume_db = value.get("volume_db")?.as_f64()? as f32;
+        Some(())
+    });
+    if has_pan {
+        set("pan", &|info| {
+            info.pan = value.get("pan")?.as_f64()? as f32;
+            Some(())
+        });
+    }
+    set("mute", &|info| {
+        info.muted = value.get("muted")?.as_bool()?;
+        Some(())
+    });
+    (info, bad)
+}
+
+/// The preset and controls of an instrument or effect. Says what could not be read, which
+/// gets its usual value.
+fn sound_of(value: &Value, bad: &mut Vec<String>) -> Sound {
+    let mut sound = Sound::default();
+    let number = |value: &Value| value.as_u64()?.try_into().ok();
+    match value.get("preset") {
+        Some(Value::Null) => {}
+        preset => match preset.and_then(number) {
+            Some(preset) => drop(sound.set_preset(Some(PresetId(preset)))),
+            None => bad.push("preset".into()),
+        },
+    }
+    match value.get("controls").and_then(Value::as_object) {
+        Some(controls) => {
+            let mut set = |id: &str, value: &Value| {
+                let (id, value) = (id.parse().ok()?, value.as_f64()?);
+                sound.set_control(ControlId(id), Some(value as f32)).ok()
+            };
+            let skipped = controls
+                .iter()
+                .filter(|(id, value)| set(id, value).is_none());
+            match skipped.count() {
+                0 => {}
+                1 => bad.push("1 control".into()),
+                count => bad.push(format!("{count} controls")),
+            }
+        }
+        None => bad.push("controls".into()),
+    }
+    sound
+}
+
+/// The number of an instrument or effect, if it can be used.
+fn device_id(value: &Value) -> Option<DeviceId> {
+    let id = value.get("id").and_then(Value::as_u64);
+    id.filter(|id| *id < LARGEST_ID).map(DeviceId::new)
+}
+
+/// Where the notes that come next go.
+#[derive(Clone, Copy, Default)]
+enum Into {
+    /// The start of their clip is missing.
+    #[default]
+    Unknown,
+    /// Their clip was skipped.
+    Nowhere,
+    Clip(ClipId),
+    /// The last of [`Reader::lost`].
+    Lost,
+}
+
+/// The lists of movements that the file has for a clip. `None` for one that cannot be read.
+type ReadMoves = Vec<(MoveKind, Option<Vec<(i64, i16)>>)>;
+
+fn moves_of(clip: &Value) -> ReadMoves {
+    let lists = MOVES.iter().filter_map(|(kind, name, _)| {
+        let list = MovesData::deserialize(clip.get(name)?).ok();
+        Some((*kind, list.and_then(|list| list.points())))
+    });
+    lists.collect()
+}
+
+/// What the file has for the timing of a clip. `Err` if it cannot be read.
+type ReadTiming = Result<Option<Timing>, ()>;
+
+fn timing_of(value: &Value) -> ReadTiming {
+    let data = Option::<TimingData>::deserialize(value).map_err(drop)?;
+    data.map(|data| data.timing().ok_or(())).transpose()
+}
+
+/// A note, as far as it could be read.
+struct ReadNote {
+    note: NoteData,
+    moves: Vec<(NoteMoveKind, Vec<(i64, i16)>)>,
+    /// How many of its points could not be read.
+    damaged: usize,
+}
+
+impl ReadNote {
+    /// `None` if the note itself is damaged.
+    fn new(value: &Value) -> Option<Self> {
+        let mut read = Self {
+            note: NoteData::deserialize(value).ok()?,
+            moves: Vec::new(),
+            damaged: 0,
+        };
+        for (kind, name) in NOTE_MOVES {
+            let Some(list) = value.get(name) else {
+                continue;
+            };
+            let Some(list) = list.as_array() else {
+                read.damaged += 1;
+                continue;
+            };
+            let mut points: Vec<(i64, i16)> = Vec::new();
+            for point in list {
+                let fits = |(tick, value): &(i64, i16)| {
+                    let is_later = points.last().is_none_or(|(last, _)| last < tick);
+                    is_later && (0..Song::LONGEST).contains(tick) && kind.values().contains(value)
+                };
+                match Deserialize::deserialize(point).ok().filter(fits) {
+                    Some(point) => points.push(point),
+                    None => read.damaged += 1,
+                }
+            }
+            read.moves.push((kind, points));
+        }
+        Some(read)
+    }
+
+    /// Reads the text of a note. If it is damaged after the note itself, its points are read
+    /// one by one.
+    fn salvage(object: &str) -> Option<Self> {
+        if let Ok(value) = serde_json::from_str(object) {
+            return Self::new(&value);
+        }
+        let mut lists: Vec<_> = NOTE_MOVES
+            .iter()
+            .filter_map(|(_, name)| Some((object.find(&format!("\"{name}\""))?, *name)))
+            .collect();
+        lists.sort_unstable();
+        let (first, _) = lists.first()?;
+        let fields = object[..*first].trim_end().trim_end_matches(',');
+        let mut value: Value = serde_json::from_str(&format!("{fields}}}")).ok()?;
+        for (i, (start, name)) in lists.iter().enumerate() {
+            let end = lists.get(i + 1).map_or(object.len(), |(next, _)| *next);
+            let points = object[*start..end].split('[').skip(1);
+            // Nothing is between the bracket of the whole list and that of its first point.
+            let points = points.filter(|point| !point.trim().is_empty());
+            let point = |text: &str| {
+                let (point, _) = text.split_once(']')?;
+                serde_json::from_str(&format!("[{point}]")).ok()
+            };
+            value[*name] = points
+                .map(|text| point(text).unwrap_or(Value::Null))
+                .collect();
+        }
+        Self::new(&value)
+    }
+}
+
+/// A clip that cannot be where the file says, or whose place is damaged.
+struct LostClip {
+    /// `None` if the file has no number that can be used.
+    id: Option<ClipId>,
+    why: &'static str,
+    moves: ReadMoves,
+    timing: ReadTiming,
+    own_key: ReadKey,
+    /// Each with its place in the file.
+    notes: Vec<(usize, ReadNote)>,
+}
+
+/// A pad that was read, but is not in the song yet.
+struct ReadPad {
+    /// `None` if the file has no number that can be used.
+    id: Option<PadId>,
+    info: PadInfo,
+    /// The numbers that the file has, which may name pads that are not there.
+    cut_by: Vec<u64>,
+    /// Without one, nobody knows what the pad plays, so it is skipped.
+    instrument: Option<(Option<DeviceId>, String, Sound)>,
+    zone: Option<Zone>,
+    /// How many sound files the file had so far.
+    zones: usize,
+    effects: Vec<(Option<DeviceId>, Effect)>,
+    /// How many effects the file had so far.
+    effect_count: usize,
+    /// Which pad of its track it is in the file.
+    number: usize,
+}
+
+/// Builds a song from a file, and remembers what was wrong with it.
+#[derive(Default)]
+struct Reader {
+    /// `None` until there is a track.
+    song: Option<Song>,
+    problems: Vec<String>,
+    /// What the file says about the loop, if it is there.
+    loop_range: Option<serde_json::Result<LoopData>>,
+    /// What the file says about the key, if it is there.
+    keys: Option<Value>,
+    /// The file is new enough to have one.
+    has_loop: bool,
+    /// A track that is not in the song yet, because its instrument comes later.
+    started: Option<(TrackId, TrackInfo)>,
+    /// The instrument of that track.
+    instrument: Option<Instrument>,
+    /// The sound file of that instrument.
+    zone: Option<Zone>,
+    /// How many sound files that instrument had in the file so far.
+    zones: usize,
+    /// What that instrument is called, if it is made of recordings.
+    recorded: Option<String>,
+    /// Those recordings.
+    recordings: Vec<Recording>,
+    /// How many of them were damaged, or had no place.
+    bad_recordings: usize,
+    /// The effects of that track. `None` if the file has no number that can be used.
+    effects: Vec<(Option<DeviceId>, Effect)>,
+    /// How many effects that track had in the file so far.
+    effect_count: usize,
+    /// The pads of that track.
+    pads: Vec<ReadPad>,
+    /// How many pads that track had in the file so far.
+    pad_count: usize,
+    /// How many of them came after it was full.
+    skipped_pads: usize,
+    /// What is read next belongs to the latest pad.
+    in_pad: bool,
+    /// The latest pad was skipped, and so is what belongs to it.
+    pad_skipped: bool,
+    /// The type of the instrument of that track could not be read.
+    kind_lost: bool,
+    /// The file is new enough to say how each track sounds.
+    has_sounds: bool,
+    /// The file is new enough to have effects.
+    has_effects: bool,
+    /// The file is new enough to have a pan for each track, and a main volume.
+    has_pan: bool,
+    /// The file is new enough to have the timing of each clip.
+    has_timing: bool,
+    /// The track that clips go to. `None` before the first one, or if there is no
+    /// room for it.
+    track: Option<TrackId>,
+    /// How many tracks the file had so far.
+    tracks: usize,
+    /// How many clips the tracks that were not skipped had so far.
+    clips: usize,
+    into: Into,
+    /// The file has this track's list of clips, and they were all where it says.
+    has_clips: bool,
+    /// Clips of this track that go after the others, once those are known.
+    lost: Vec<LostClip>,
+    /// How many notes this track had in the file so far.
+    notes: usize,
+    /// How many notes of the whole file were looked at.
+    looked_at: usize,
+    skipped_clips: usize,
+    skipped_notes: usize,
+}
+
+impl Reader {
+    fn check_version(&mut self, version: Option<f64>) -> Result<(), Unreadable> {
+        match version {
+            Some(version) if version > f64::from(VERSION) => return Err(Unreadable::Newer),
+            Some(version) if (1..=VERSION).any(|known| version == f64::from(known)) => {
+                self.has_sounds = version >= 3.0;
+                self.has_loop = version >= 5.0;
+                self.has_effects = version >= 6.0;
+                self.has_pan = version >= 7.0;
+                self.has_timing = version >= 14.0;
+            }
+            _ => self.problems.push("The version number is missing.".into()),
+        }
+        Ok(())
+    }
+
+    /// Adds a track with everything in it.
+    fn add_track(&mut self, value: &Value) {
+        self.start_track(value);
+        if let Some(instrument) = value.get("instrument") {
+            self.set_instrument(instrument);
+        }
+        let effects = value.get("effects").and_then(Value::as_array);
+        for effect in effects.into_iter().flatten() {
+            self.add_effect(effect);
+        }
+        if effects.is_none()
+            && self.has_effects
+            && let Some((_, info)) = &self.started
+        {
+            self.problems
+                .push(format!("The effects of “{}” are missing.", info.name));
+        }
+        match value.get("pads") {
+            None => {}
+            Some(Value::Array(pads)) => pads.iter().for_each(|pad| {
+                self.start_pad(pad);
+                if let Some(instrument) = pad.get("instrument") {
+                    self.set_instrument(instrument);
+                }
+                let effects = pad.get("effects").and_then(Value::as_array);
+                if effects.is_none()
+                    && let Some((_, info)) = &self.started
+                {
+                    let problem = format!("The effects of a pad of “{}” are missing.", info.name);
+                    self.problems.push(problem);
+                }
+                for effect in effects.into_iter().flatten() {
+                    self.add_effect(effect);
+                }
+            }),
+            Some(_) => {
+                if let Some((_, info)) = &self.started {
+                    let problem = format!(
+                        "The pads of “{}” could not be read, so they were left out.",
+                        info.name
+                    );
+                    self.problems.push(problem);
+                }
+            }
+        }
+        self.finish_track();
+        fn list<'a>(value: Option<&'a Value>, name: &str) -> Option<&'a Vec<Value>> {
+            value?.get(name)?.as_array()
+        }
+        let lanes = list(Some(value), "lanes").map_or(&[][..], Vec::as_slice);
+        let active = value.get("active_lane");
+        let lane = lanes.iter().find(|lane| lane.get("id") == active);
+        let lane = lane.or(lanes.first());
+        let clips = list(lane, "clips");
+        if clips.is_some() {
+            self.start_lane();
+        }
+        let mut has_notes = true;
+        for clip in clips.into_iter().flatten() {
+            self.start_clip(clip);
+            let notes = list(Some(clip), "notes");
+            has_notes &= notes.is_some();
+            for note in notes.into_iter().flatten() {
+                self.add_note(ReadNote::new(note));
+            }
+        }
+        // Everything that has a place in the file but no use yet.
+        let known = lanes.len() == 1
+            && clips.is_some()
+            && has_notes
+            && value.get("parent") == Some(&Value::Null)
+            && value.get("output") == Some(&json!(MAIN_OUTPUT))
+            && value.get("slots") == Some(&json!([]))
+            && active.is_some_and(|id| lane.and_then(|lane| lane.get("id")) == Some(id));
+        if !known && let Some(name) = self.name() {
+            self.problems.push(format!(
+                "Some of “{name}” is damaged, or not known to this version of Echea, so it \
+                 was left out."
+            ));
+        }
+    }
+
+    /// Reads everything about a track except its instrument, effects and clips. What cannot be
+    /// read gets its usual value.
+    fn start_track(&mut self, value: &Value) {
+        self.end_track();
+        self.tracks += 1;
+        self.effects.clear();
+        self.effect_count = 0;
+        self.pads.clear();
+        (self.pad_count, self.skipped_pads) = (0, 0);
+        (self.in_pad, self.pad_skipped, self.kind_lost) = (false, false, false);
+        (self.zone, self.zones) = (None, 0);
+        self.recorded = None;
+        self.recordings.clear();
+        self.bad_recordings = 0;
+        self.notes = 0;
+        self.track = None;
+        if self.tracks > Song::MOST_TRACKS {
+            return;
+        }
+        let usual = match &self.song {
+            Some(song) => song.new_track_info(),
+            None => {
+                let song = Song::default();
+                let first = song.tracks().next().map(|(_, track)| track.info().clone());
+                first.expect("a song has at least one track")
+            }
+        };
+        let has_pan = self.has_pan || value.get("pan").is_some();
+        let (info, bad) = read_info(value, usual, has_pan);
+        if !bad.is_empty() {
+            self.problems.push(format!(
+                "“{}” is missing its {}, so it has the usual one.",
+                info.name,
+                bad.join(", ")
+            ));
+        }
+        let id = value.get("id").and_then(Value::as_u64);
+        let id = id.filter(|id| *id < LARGEST_ID).map(TrackId::new);
+        let taken = |id| {
+            let song = self.song.as_ref();
+            song.is_some_and(|song| song.track(id).is_some())
+        };
+        let id = match id.filter(|id| !taken(*id)) {
+            Some(id) => id,
+            None => {
+                let problem = format!("“{}” had a damaged number, so it has a new one.", info.name);
+                self.problems.push(problem);
+                self.song
+                    .as_ref()
+                    .map_or(TrackId::new(0), Song::new_track_id)
+            }
+        };
+        self.started = Some((id, info));
+    }
+
+    /// Reads the instrument of the track that was started. What cannot be read gets
+    /// its usual value.
+    fn set_instrument(&mut self, value: &Value) {
+        if self.in_pad {
+            self.set_pad_instrument(value);
+            return;
+        }
+        let Some((_, info)) = &self.started else {
+            return;
+        };
+        let mut bad = Vec::new();
+        let kind = kind_of(value);
+        // Without a type, nobody knows what the numbers mean.
+        let sound = if kind.is_some() {
+            sound_of(value, &mut bad)
+        } else {
+            bad.push("instrument".into());
+            self.kind_lost = true;
+            Sound::default()
+        };
+        if !bad.is_empty() {
+            self.problems.push(format!(
+                "Part of the sound of “{}” could not be read, so it has the usual one there: {}.",
+                info.name,
+                bad.join(", ")
+            ));
+        }
+        let id = device_id(value).filter(|id| !self.is_used(*id));
+        if id.is_none() {
+            self.problems.push(format!(
+                "The instrument of “{}” had a damaged number, so it has a new one.",
+                info.name
+            ));
+        }
+        let kind = kind.unwrap_or(Track::SYNTH).into();
+        self.instrument = Some(Instrument {
+            id,
+            kind,
+            sound,
+            zone: None,
+            recorded: None,
+        });
+        let name = value.get("recorded").and_then(Value::as_str);
+        self.recorded = name.map(str::to_owned);
+        self.add_zones(value);
+        self.add_recordings(value);
+    }
+
+    /// Reads the sound files of an instrument.
+    fn add_zones(&mut self, instrument: &Value) {
+        match instrument.get("zones") {
+            None => {}
+            Some(Value::Array(zones)) => zones.iter().for_each(|zone| self.add_zone(zone)),
+            // This says that it cannot be read.
+            Some(damaged) => self.add_zone(damaged),
+        }
+    }
+
+    /// Reads the recordings of an instrument.
+    fn add_recordings(&mut self, instrument: &Value) {
+        match instrument.get("recordings") {
+            None => {}
+            Some(Value::Array(all)) => all.iter().for_each(|one| self.add_recording(one)),
+            Some(_) => self.bad_recordings += 1,
+        }
+    }
+
+    /// Reads the next recording of the track that was started. Pads have none.
+    fn add_recording(&mut self, value: &Value) {
+        let data = RecordingData::deserialize(value).ok();
+        let recording = data
+            .map(RecordingData::recording)
+            .filter(Recording::is_good);
+        match recording.filter(|_| !self.in_pad && self.recordings.len() < Recorded::MOST) {
+            Some(recording) => self.recordings.push(recording),
+            None => self.bad_recordings += 1,
+        }
+    }
+
+    /// The recorded instrument of the track that was started, if it has one.
+    fn finish_recordings(&mut self, track: &str) -> Option<Arc<Recorded>> {
+        let name = self.recorded.take();
+        let recordings = std::mem::take(&mut self.recordings);
+        let bad = std::mem::take(&mut self.bad_recordings);
+        // Without any, it would say that it has all of them.
+        if bad > 0 || (name.is_some() && recordings.is_empty()) {
+            self.problems.push(format!(
+                "Some of the recordings of “{track}” could not be read, so they were left out."
+            ));
+        }
+        let name = name.filter(|name| SoundFile::is_good_name(name));
+        let name = name.unwrap_or_else(|| track.to_owned());
+        (!recordings.is_empty()).then(|| Arc::new(Recorded { name, recordings }))
+    }
+
+    /// Reads the next sound file of the track that was started, or of its latest pad. There
+    /// can be only one, so this skips the others.
+    fn add_zone(&mut self, value: &Value) {
+        let Some((_, info)) = &self.started else {
+            return;
+        };
+        if self.in_pad && self.pad_skipped {
+            return;
+        }
+        let (zone, zones, name) = match self.pads.last_mut().filter(|_| self.in_pad) {
+            Some(pad) => {
+                let name = format!("the pad “{}” of “{}”", pad.info.name, info.name);
+                (&mut pad.zone, &mut pad.zones, name)
+            }
+            None => (&mut self.zone, &mut self.zones, format!("“{}”", info.name)),
+        };
+        *zones += 1;
+        if *zones > 1 {
+            // The end of the track says how many there were.
+            return;
+        }
+        *zone = zone_of(value);
+        if zone.is_none() {
+            self.problems.push(format!(
+                "The sound file of {name} could not be read, so it was left out."
+            ));
+        }
+    }
+
+    /// Whether something in the song, or in the track that was started, has this number.
+    fn is_used(&self, id: DeviceId) -> bool {
+        let song = self.song.as_ref();
+        let taken = |effects: &[(Option<DeviceId>, Effect)]| {
+            effects.iter().any(|(effect, _)| *effect == Some(id))
+        };
+        let in_pad = |pad: &ReadPad| {
+            let instrument = pad.instrument.as_ref();
+            instrument.is_some_and(|(used, ..)| *used == Some(id)) || taken(&pad.effects)
+        };
+        song.is_some_and(|song| song.sound(id).is_some())
+            || self.pads.iter().any(in_pad)
+            || self.instrument.as_ref().is_some_and(|i| i.id == Some(id))
+            || taken(&self.effects)
+    }
+
+    fn add_device(&mut self, kind: Device, value: &Value) {
+        match kind {
+            Device::Instrument => self.set_instrument(value),
+            Device::Effect => self.add_effect(value),
+        }
+    }
+
+    /// Reads the next effect of the track that was started. Without a type, it is skipped.
+    fn add_effect(&mut self, value: &Value) {
+        let Some((_, info)) = &self.started else {
+            return;
+        };
+        if self.in_pad && self.pad_skipped {
+            return;
+        }
+        let pad = self.pads.last_mut().filter(|_| self.in_pad);
+        let (name, number) = match pad {
+            Some(pad) => {
+                pad.effect_count += 1;
+                let name = format!("the pad “{}” of “{}”", pad.info.name, info.name);
+                (name, pad.effect_count)
+            }
+            None => {
+                self.effect_count += 1;
+                (format!("“{}”", info.name), self.effect_count)
+            }
+        };
+        if number > Track::MOST_EFFECTS {
+            // The end of the track says how many there were.
+            return;
+        }
+        let Some(kind) = kind_of(value) else {
+            self.problems.push(format!(
+                "Effect {number} of {name} could not be read, so it was skipped."
+            ));
+            return;
+        };
+        let mut bad = Vec::new();
+        let on = value.get("on").and_then(Value::as_bool);
+        if on.is_none() {
+            bad.push("switch".into());
+        }
+        let effect = Effect::new(kind)
+            .with_sound(sound_of(value, &mut bad))
+            .with_on(on.unwrap_or(true));
+        if !bad.is_empty() {
+            self.problems.push(format!(
+                "Part of effect {number} of {name} could not be read, so it has the usual \
+                 one there: {}.",
+                bad.join(", ")
+            ));
+        }
+        let id = device_id(value).filter(|id| !self.is_used(*id));
+        if id.is_none() {
+            self.problems.push(format!(
+                "Effect {number} of {name} had a damaged number, so it has a new one."
+            ));
+        }
+        match self.pads.last_mut().filter(|_| self.in_pad) {
+            Some(pad) => pad.effects.push((id, effect)),
+            None => self.effects.push((id, effect)),
+        }
+    }
+
+    /// Reads what a person can change about the next pad of the track that was started. Its
+    /// instrument and effects come next. Without a note of its own, it is skipped.
+    fn start_pad(&mut self, value: &Value) {
+        let Some((_, track)) = &self.started else {
+            return;
+        };
+        let track = track.name.clone();
+        self.in_pad = true;
+        self.pad_skipped = true;
+        self.pad_count += 1;
+        let number = self.pad_count;
+        if self.pads.len() >= Track::MOST_PADS {
+            self.skipped_pads += 1;
+            return;
+        }
+        let note = value.get("note").and_then(Value::as_u64);
+        let note = note.and_then(|note| u8::try_from(note).ok());
+        let Some(note) = note.filter(|note| *note <= fq_model::MIDI_MAX) else {
+            self.problems.push(format!(
+                "Pad {number} of “{track}” could not be read, so it was skipped."
+            ));
+            return;
+        };
+        if self.pads.iter().any(|pad| pad.info.note == note) {
+            self.problems.push(format!(
+                "Pad {number} of “{track}” has the same note as another, so it was skipped."
+            ));
+            return;
+        }
+        let usual = TrackInfo {
+            name: format!("Pad {number}"),
+            color: 0,
+            volume_db: 0.0,
+            pan: 0.0,
+            muted: false,
+        };
+        // The limits are those of a track.
+        let (info, mut bad) = read_info(value, usual, true);
+        let cut_by = value.get("cut_by").and_then(Value::as_array);
+        let cut_by: Option<Vec<_>> = cut_by.and_then(|ids| ids.iter().map(Value::as_u64).collect());
+        if cut_by.is_none() {
+            bad.push("list of pads that stop it");
+        }
+        if !bad.is_empty() {
+            self.problems.push(format!(
+                "The pad “{}” of “{track}” is missing its {}, so it has the usual one.",
+                info.name,
+                bad.join(", ")
+            ));
+        }
+        let info = PadInfo {
+            note,
+            name: info.name,
+            color: info.color,
+            volume_db: info.volume_db,
+            pan: info.pan,
+            muted: info.muted,
+            cut_by: BTreeSet::new(),
+        };
+        let id = value.get("id").and_then(Value::as_u64);
+        let id = id.filter(|id| *id < LARGEST_ID).map(PadId::new);
+        let taken = |id: &PadId| {
+            let song = self.song.as_ref();
+            song.is_some_and(|song| song.pad(*id).is_some())
+                || self.pads.iter().any(|pad| pad.id == Some(*id))
+        };
+        let id = id.filter(|id| !taken(id));
+        if id.is_none() {
+            self.problems.push(format!(
+                "The pad “{}” of “{track}” had a damaged number, so it has a new one.",
+                info.name
+            ));
+        }
+        self.pad_skipped = false;
+        self.pads.push(ReadPad {
+            id,
+            info,
+            cut_by: cut_by.unwrap_or_default(),
+            instrument: None,
+            zone: None,
+            zones: 0,
+            effects: Vec::new(),
+            effect_count: 0,
+            number,
+        });
+    }
+
+    fn set_pad_instrument(&mut self, value: &Value) {
+        let (Some((_, track)), false) = (&self.started, self.pad_skipped) else {
+            return;
+        };
+        let track = track.name.clone();
+        let Some(kind) = kind_of(value).filter(|kind| *kind != Track::RACK) else {
+            return;
+        };
+        let mut bad = Vec::new();
+        let sound = sound_of(value, &mut bad);
+        let Some(name) = self.pads.last().map(|pad| pad.info.name.clone()) else {
+            return;
+        };
+        if !bad.is_empty() {
+            self.problems.push(format!(
+                "Part of the sound of the pad “{name}” of “{track}” could not be read, so it \
+                 has the usual one there: {}.",
+                bad.join(", ")
+            ));
+        }
+        let id = device_id(value).filter(|id| !self.is_used(*id));
+        if id.is_none() {
+            self.problems.push(format!(
+                "The instrument of the pad “{name}” of “{track}” had a damaged number, so it \
+                 has a new one."
+            ));
+        }
+        if let Some(pad) = self.pads.last_mut() {
+            pad.instrument = Some((id, kind.into(), sound));
+        }
+        self.add_zones(value);
+        self.add_recordings(value);
+    }
+
+    /// Gives a rack its pads, once all of them have been read. New numbers for devices
+    /// start at `next`. Also returns the sound file of each pad that has one, with its
+    /// instrument and the name of the pad. They join the song last, because it may not have
+    /// room for all of them.
+    fn add_pads(
+        &mut self,
+        mut track: Track,
+        mut next: u64,
+    ) -> (Track, Vec<(DeviceId, Zone, String)>) {
+        let mut zones = Vec::new();
+        let mut pads = std::mem::take(&mut self.pads);
+        let name = track.info().name.clone();
+        pads.retain(|pad| {
+            let whole = pad.instrument.is_some();
+            if !whole {
+                self.problems.push(format!(
+                    "Pad {} of “{name}” could not be read, so it was skipped.",
+                    pad.number
+                ));
+            }
+            whole
+        });
+        if !pads.is_empty() && track.kind() != Track::RACK {
+            self.problems.push(format!(
+                "“{name}” is not a drum rack, so its pads were left out."
+            ));
+            return (track, zones);
+        }
+        let song = self.song.as_ref();
+        let others: usize = song.map_or(0, |song| {
+            song.tracks().map(|(_, track)| track.pads().count()).sum()
+        });
+        let room = Song::MOST_PADS.saturating_sub(others);
+        let skipped = std::mem::take(&mut self.skipped_pads) + pads.len().saturating_sub(room);
+        pads.truncate(room);
+        if skipped > 0 {
+            self.problems.push(format!(
+                "“{name}” has too many pads, so the last {skipped} were skipped."
+            ));
+        }
+        // New numbers come after all of those in the song and in this track.
+        let new_pad = song.map_or(0, |song| song.new_pad_id().number());
+        let after = pads.iter().filter_map(|pad| pad.id);
+        let after = after.map(|id| id.number() + 1).max().unwrap_or(0);
+        let mut new_pads = (after.max(new_pad)..).map(PadId::new);
+        let ids: Vec<_> = pads
+            .iter()
+            .map(|pad| {
+                pad.id
+                    .or_else(|| new_pads.next())
+                    .unwrap_or(PadId::new(after))
+            })
+            .collect();
+        let kept: BTreeSet<_> = ids.iter().copied().collect();
+        for (mut pad, id) in pads.into_iter().zip(ids) {
+            let links = pad.cut_by.len();
+            pad.info.cut_by = (pad.cut_by.into_iter())
+                .filter(|cut| *cut < LARGEST_ID)
+                .map(PadId::new)
+                .filter(|cut| *cut != id && kept.contains(cut))
+                .collect();
+            if pad.info.cut_by.len() < links {
+                self.problems.push(format!(
+                    "The pad “{}” of “{name}” was stopped by a pad that is not there.",
+                    pad.info.name
+                ));
+            }
+            let Some((instrument, kind, sound)) = pad.instrument else {
+                continue;
+            };
+            let mut or_new = |id: Option<DeviceId>| {
+                id.unwrap_or_else(|| {
+                    next += 1;
+                    DeviceId::new(next - 1)
+                })
+            };
+            let instrument = or_new(instrument);
+            let pad_name = format!("the pad “{}” of “{name}”", pad.info.name);
+            if pad.zones > 1 {
+                self.problems.push(several_files(&pad_name));
+            }
+            if let Some(zone) = pad.zone {
+                zones.push((instrument, zone, pad_name));
+            }
+            let mut new = Pad::new(pad.info, instrument)
+                .with_kind(kind)
+                .with_sound(sound);
+            for (id, effect) in pad.effects {
+                new = new.with_effect(or_new(id), effect);
+            }
+            track = track.with_pad(id, new);
+        }
+        (track, zones)
+    }
+
+    /// Adds the track that was started to the song, without clips. Does nothing if
+    /// there is none.
+    fn finish_track(&mut self) {
+        let Some((id, info)) = self.started.take() else {
+            return;
+        };
+        let instrument = self.instrument.take();
+        if instrument.is_none() && self.has_sounds {
+            self.problems.push(format!(
+                "The sound of “{}” is missing, so it has the usual one.",
+                info.name
+            ));
+        }
+        let lost_kind = instrument.is_none() || std::mem::take(&mut self.kind_lost);
+        let mut instrument = instrument.unwrap_or_default();
+        instrument.recorded = self.finish_recordings(&info.name);
+        // Only a rack has pads, so one that lost its type is still a rack. The same goes for
+        // recordings.
+        if lost_kind && !self.pads.is_empty() {
+            instrument.kind = Track::RACK.into();
+        } else if lost_kind && instrument.recorded.is_some() {
+            instrument.kind = Track::RECORDED.into();
+        }
+        self.in_pad = false;
+        // The sound file may still be there if the rest of the instrument is damaged.
+        instrument.zone = self.zone.take();
+        if std::mem::take(&mut self.zones) > 1 {
+            self.problems
+                .push(several_files(&format!("“{}”", info.name)));
+        }
+        let effects = std::mem::take(&mut self.effects);
+        let skipped = std::mem::take(&mut self.effect_count).saturating_sub(Track::MOST_EFFECTS);
+        if skipped > 0 {
+            self.problems.push(format!(
+                "“{}” has too many effects, so the last {skipped} were skipped.",
+                info.name
+            ));
+        }
+        // New numbers come after all of those that the song and this track have.
+        let song = self.song.as_ref().map(Song::new_device_id);
+        let in_pads = self.pads.iter().flat_map(|pad| {
+            let instrument = pad.instrument.as_ref().and_then(|(id, ..)| *id);
+            let effects = pad.effects.iter().filter_map(|(id, _)| *id);
+            effects.chain(instrument)
+        });
+        let ids = effects
+            .iter()
+            .filter_map(|(id, _)| *id)
+            .chain(instrument.id)
+            .chain(in_pads);
+        let after = ids.map(|id| id.number() + 1);
+        let next = after.chain(song.map(DeviceId::number)).max().unwrap_or(0);
+        let mut new = (next..).map(DeviceId::new);
+        let mut or_new =
+            |id: Option<DeviceId>| id.or_else(|| new.next()).unwrap_or(DeviceId::new(next));
+        instrument.id = Some(or_new(instrument.id));
+        let name = info.name.clone();
+        let mut track = instrument.track(info, DeviceId::new(next));
+        for (id, effect) in effects {
+            track = track.with_effect(or_new(id), effect);
+        }
+        // Those of the pads that have none come after these.
+        let next = new.next().map_or(next, DeviceId::number);
+        let (track, zones) = self.add_pads(track, next);
+        let mut add = |track: Track| match &mut self.song {
+            Some(song) => {
+                let add = Command::AddTrack(id, usize::MAX, Box::new(track));
+                song.apply(add).map(drop)
+            }
+            None => Song::with_track(id, track).map(|song| self.song = Some(song)),
+        };
+        let result = match add(track.clone()) {
+            Err(error @ (EditError::TooMuchSound | EditError::TooManySounds)) => {
+                self.problems.push(match track.recorded() {
+                    Some(_) => format!(
+                        "The recordings of “{name}” were left out, because the song has {}.",
+                        too_much(error)
+                    ),
+                    None => no_room(&format!("“{name}”"), error),
+                });
+                add(track.with_zone(None).with_recorded(None))
+            }
+            result => result,
+        };
+        match result {
+            Ok(()) => self.track = Some(id),
+            Err(error) => {
+                let problem = format!("Track {} was skipped: {error}.", self.tracks);
+                self.problems.push(problem);
+                return;
+            }
+        }
+        for (instrument, zone, name) in zones {
+            let set = Command::SetZone(instrument, Some(Box::new(zone)));
+            let song = self.song.as_mut();
+            if let Some(Err(error)) = song.map(|song| song.apply(set)) {
+                self.problems.push(no_room(&name, error));
+            }
+        }
+    }
+
+    /// The clips of the latest track come next. There may be none.
+    fn start_lane(&mut self) {
+        self.in_pad = false;
+        self.has_clips = true;
+    }
+
+    /// Adds a clip without notes to the latest track. If it cannot be where the file says,
+    /// its notes are kept until the end of the track.
+    fn start_clip(&mut self, value: &Value) {
+        self.finish_track();
+        self.into = Into::Nowhere;
+        let (Some(track), Some(song)) = (self.track, &mut self.song) else {
+            return;
+        };
+        self.clips += 1;
+        if self.clips > Song::MOST_CLIPS {
+            self.skipped_clips += 1;
+            return;
+        }
+        let number = value.get("id").and_then(Value::as_u64);
+        let id = number.filter(|id| *id < LARGEST_ID).map(ClipId::new);
+        let is_free = |id: &ClipId| {
+            song.clip(*id).is_none() && self.lost.iter().all(|lost| lost.id != Some(*id))
+        };
+        let id = id.filter(is_free);
+        let time = |name| value.get(name).and_then(Value::as_i64);
+        let times = || {
+            Some(ClipTimes {
+                start: time("start")?,
+                length: time("length")?,
+                offset: time("offset")?,
+                loop_start: time("loop_start")?,
+                loop_length: time("loop_length")?,
+            })
+        };
+        let timing = match value.get("timing") {
+            Some(timing) => timing_of(timing),
+            // Of some, nothing could be read.
+            None if self.has_timing && *value != json!({}) => Err(()),
+            None => Ok(None),
+        };
+        let own_key = value
+            .get("key")
+            .map(|key| key.as_str().and_then(key_of_text).ok_or(()));
+        let own_key = own_key.transpose();
+        let why = match times() {
+            Some(times) => {
+                let new = id.unwrap_or(song.new_clip_id());
+                let add = Command::AddClip(track, new, Box::new(Clip::new(times)));
+                match song.apply(add) {
+                    Ok(_) => {
+                        self.into = Into::Clip(new);
+                        if id.is_none()
+                            && let Some(name) = self.name()
+                        {
+                            self.problems.push(format!(
+                                "A clip in “{name}” had a damaged number, so it has a new one."
+                            ));
+                        }
+                        self.add_moves(new, moves_of(value));
+                        self.set_timing(new, timing);
+                        self.set_part_key(new, own_key);
+                        return;
+                    }
+                    Err(EditError::ClipOverlap) => "was in the way of another",
+                    Err(_) => "had damaged times",
+                }
+            }
+            None => "had damaged times",
+        };
+        self.has_clips = false;
+        self.into = Into::Lost;
+        self.lost.push(LostClip {
+            id,
+            why,
+            moves: moves_of(value),
+            timing,
+            own_key,
+            notes: Vec::new(),
+        });
+    }
+
+    /// Gives a new clip of the latest track its movements. Says which could not be used.
+    fn add_moves(&mut self, clip: ClipId, moves: ReadMoves) {
+        for (kind, points) in moves {
+            let Some(song) = &mut self.song else { return };
+            let result = match points {
+                Some(points) => {
+                    let all = 0..Song::LONGEST;
+                    song.apply(Command::SetMoves(clip, kind, all, points))
+                }
+                None => Err(EditError::BadMoves),
+            };
+            let why = match result {
+                Ok(_) => continue,
+                Err(EditError::BadMoves) => "could not be read, so they were left out".to_owned(),
+                Err(error) => format!("were left out: {error}"),
+            };
+            let what = MOVES.iter().find(|(other, ..)| *other == kind);
+            if let (Some(name), Some((.., what))) = (self.name(), what) {
+                let problem = format!("The movements of the {what} in a clip of “{name}” {why}.");
+                self.problems.push(problem);
+            }
+        }
+    }
+
+    /// Gives the latest clip the timing that the file has after its other fields.
+    fn add_timing(&mut self, value: &Value) {
+        let timing = timing_of(value);
+        match (self.into, self.lost.last_mut()) {
+            (Into::Clip(clip), _) => self.set_timing(clip, timing),
+            (Into::Lost, Some(lost)) => lost.timing = timing,
+            _ => {}
+        }
+    }
+
+    /// Gives a new clip of the latest track its timing, or says that it could not be read.
+    fn set_timing(&mut self, clip: ClipId, timing: ReadTiming) {
+        let Some(song) = &mut self.song else { return };
+        let set = timing.map(|timing| song.apply(Command::SetTiming(clip, timing)));
+        if !matches!(set, Ok(Ok(_)))
+            && let Some(name) = self.name()
+        {
+            self.problems.push(format!(
+                "The timing of a clip in “{name}” could not be read, so you now hear its notes \
+                 as they were played."
+            ));
+        }
+    }
+
+    /// Gives a new clip the key that the file has for it, or says that it could not be read.
+    fn set_part_key(&mut self, clip: ClipId, key: ReadKey) {
+        let Some(song) = &mut self.song else { return };
+        if let Ok(key) = key {
+            // The clip was just added.
+            let _ = song.apply(Command::SetPartKey(clip, key));
+        } else if let Some(name) = self.name() {
+            self.problems.push(format!(
+                "The key of a clip in “{name}” could not be read, so it follows the song's."
+            ));
+        }
+    }
+
+    /// Adds the latest track, and puts its lost clips after the others.
+    fn end_track(&mut self) {
+        self.finish_track();
+        self.place_lost();
+        self.into = Into::Unknown;
+        if !std::mem::take(&mut self.has_clips)
+            && let (Some(track), Some(song)) = (self.track, &mut self.song)
+            && song
+                .track(track)
+                .is_some_and(|track| track.clips().next().is_none())
+        {
+            // Without a clip, there would be nowhere to draw. It is only refused if there
+            // is no room for another.
+            let clip = Clip::new(ClipTimes::new(0, bar_start(2)));
+            let _ = song.apply(Command::AddClip(track, song.new_clip_id(), Box::new(clip)));
+        }
+    }
+
+    fn place_lost(&mut self) {
+        for lost in std::mem::take(&mut self.lost) {
+            let LostClip {
+                id,
+                why,
+                moves,
+                timing,
+                own_key,
+                notes,
+            } = lost;
+            let (Some(track), Some(song)) = (self.track, &mut self.song) else {
+                return;
+            };
+            // Only as long as the notes that can be used.
+            let ends = notes.iter().filter_map(|(_, read)| {
+                let (_, note) = read.note.parts()?;
+                (note.start >= 0 && note.end() <= Song::LONGEST).then_some(note.end())
+            });
+            let bars = ends.max().map_or(0, |end| bar_at(end - 1) + 1);
+            let mut what = "it was left out";
+            let mut placed = None;
+            if bars > 0 {
+                let last = song.track(track).and_then(|track| track.clips().last());
+                let end = last.map_or(0, |(_, clip)| clip.times().end());
+                let times = ClipTimes::new(bar_start(bar_at(end - 1) + 1), bar_start(bars));
+                let id = id.filter(|id| song.clip(*id).is_none());
+                let id = id.unwrap_or(song.new_clip_id());
+                let add = Command::AddClip(track, id, Box::new(Clip::new(times)));
+                (what, placed) = match song.apply(add) {
+                    Ok(_) => ("its notes are now in a clip after the others", Some(id)),
+                    Err(_) => ("it was left out, because there is no room after them", None),
+                };
+            }
+            if let Some(name) = self.name() {
+                let problem = format!("A clip in “{name}” {why}, so {what}.");
+                self.problems.push(problem);
+            }
+            if let Some(clip) = placed {
+                self.add_moves(clip, moves);
+                self.set_timing(clip, timing);
+                self.set_part_key(clip, own_key);
+                for (number, note) in notes {
+                    self.add_note_to(clip, number, Some(note));
+                }
+            }
+        }
+    }
+
+    /// Adds a note to the latest clip, or says why not.
+    fn add_note(&mut self, note: Option<ReadNote>) {
+        self.finish_track();
+        self.notes += 1;
+        if self.tracks > 0 && self.track.is_none() {
+            // Its track was skipped.
+            return;
+        }
+        if self.tracks > 0 && matches!(self.into, Into::Unknown) {
+            self.start_clip(&json!({}));
+        }
+        self.looked_at += 1;
+        if self.looked_at > Song::MOST_NOTES {
+            self.skipped_notes += 1;
+            return;
+        }
+        let number = self.notes;
+        if self.tracks == 0 {
+            // The file has no tracks, so they go to the clip of a new song.
+            let song = self.song.get_or_insert_default();
+            let clips = song.tracks().flat_map(|(_, track)| track.clips());
+            let first = clips.map(|(id, _)| id).next();
+            self.into = first.map_or(Into::Nowhere, Into::Clip);
+        }
+        match (self.into, note, self.lost.last_mut()) {
+            (Into::Clip(clip), note, _) => self.add_note_to(clip, number, note),
+            (Into::Lost, Some(note), Some(lost)) => lost.notes.push((number, note)),
+            (Into::Lost, None, _) => self.skip_note(number, EditError::OutOfRange),
+            _ => {}
+        }
+    }
+
+    fn add_note_to(&mut self, clip: ClipId, number: usize, read: Option<ReadNote>) {
+        let song = self.song.get_or_insert_default();
+        let parts = read.and_then(|read| Some((read.note.parts()?, read.moves, read.damaged)));
+        let Some(((id, note), moves, damaged)) = parts else {
+            return self.skip_note(number, EditError::OutOfRange);
+        };
+        if let Err(error) = song.apply(Command::AddNote(clip, id, note)) {
+            return self.skip_note(number, error);
+        }
+        let mut refused = None;
+        for (kind, points) in moves {
+            let set = song.apply(Command::SetNoteMoves(id, kind, points));
+            refused = refused.or(set.err());
+        }
+        let of = self.of_track();
+        if damaged > 0 {
+            let (points, were) = match damaged {
+                1 => ("1 point".to_owned(), "it was"),
+                _ => (format!("{damaged} points"), "they were"),
+            };
+            self.problems.push(format!(
+                "{points} in the movements of note {number}{of} could not be read, so {were} \
+                 left out."
+            ));
+        }
+        if let Some(error) = refused {
+            self.problems.push(format!(
+                "Some movements of note {number}{of} were left out: {error}."
+            ));
+        }
+    }
+
+    fn skip_note(&mut self, number: usize, error: EditError) {
+        let of = self.of_track();
+        self.problems.push(format!(
+            "Note {number}{of} in the file was skipped: {error}."
+        ));
+    }
+
+    /// Which track a note is of, for a message.
+    fn of_track(&self) -> String {
+        match self.name() {
+            Some(name) if self.tracks > 0 => format!(" of “{name}”"),
+            _ => String::new(),
+        }
+    }
+
+    /// The name of the latest track, unless it was skipped.
+    fn name(&self) -> Option<&str> {
+        let track = self.song.as_ref()?.track(self.track?)?;
+        Some(&track.info().name)
+    }
+
+    fn finish(
+        mut self,
+        identity: Identity,
+        bpm: Option<f64>,
+        main_volume_db: Option<f64>,
+    ) -> Loaded {
+        self.end_track();
+        let mut loaded = Loaded {
+            song: self.song.unwrap_or_default(),
+            identity,
+            problems: self.problems,
+        };
+        let song = &mut loaded.song;
+        let tempo = bpm.and_then(Tempo::new);
+        match tempo.map(|tempo| song.apply(Command::SetTempo(tempo))) {
+            Some(Ok(_)) => {}
+            _ => loaded.problems.push(format!(
+                "The tempo could not be read, so it is now {} bpm.",
+                song.tempo().bpm()
+            )),
+        }
+        let volume = main_volume_db.map(|volume_db| volume_db as f32);
+        let good = match volume {
+            Some(volume_db) => song.apply(Command::SetMainVolume(volume_db)).is_ok(),
+            None => !self.has_pan,
+        };
+        if !good {
+            let problem = "The main volume could not be read, so it is now 0 dB.";
+            loaded.problems.push(problem.into());
+        }
+        if let Some(keys) = self.keys {
+            let first = keys.as_array().and_then(|keys| keys.first());
+            match first.and_then(Value::as_str).and_then(key_of_text) {
+                Some(key) => {
+                    // A key is always allowed.
+                    let _ = song.apply(Command::SetKey(key));
+                }
+                None => {
+                    let problem = "The key could not be read, so the song has none.";
+                    loaded.problems.push(problem.into());
+                }
+            }
+        }
+        let range = match self.loop_range {
+            Some(Ok(range)) => song.apply(Command::SetLoop(range.range())).is_ok(),
+            Some(Err(_)) => false,
+            None => !self.has_loop,
+        };
+        if !range {
+            let problem = "The loop could not be read, so it is now the first two bars.";
+            loaded.problems.push(problem.into());
+        }
+        let skipped_tracks = self.tracks.saturating_sub(Song::MOST_TRACKS);
+        for (what, skipped) in [
+            ("tracks", skipped_tracks),
+            ("clips", self.skipped_clips),
+            ("notes", self.skipped_notes),
+        ] {
+            if skipped > 0 {
+                loaded.problems.push(format!(
+                    "The song has too many {what}, so the last {skipped} were skipped."
+                ));
+            }
+        }
+        loaded
+    }
+}

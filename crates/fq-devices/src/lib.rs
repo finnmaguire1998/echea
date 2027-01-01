@@ -1,0 +1,76 @@
+//! Built-in instruments and effects. They also build for WebAssembly.
+
+pub mod click;
+pub mod controls;
+pub mod drum;
+pub mod drum_kit;
+pub mod echo;
+mod effect;
+pub mod effect_presets;
+pub mod equaliser;
+pub mod filter;
+mod lines;
+pub mod one_drum;
+pub mod phrases;
+pub mod presets;
+pub mod recorded;
+pub mod reverb;
+pub mod sampler;
+pub mod silent;
+pub mod synth;
+pub mod tone;
+pub mod utility;
+pub mod voices;
+
+use fq_engine::device::Device;
+
+/// A device of this type, or `None` if this version has none. Not for the audio thread.
+pub fn create(kind: &str) -> Option<Box<dyn Device>> {
+    Some(match kind {
+        synth::ID => Box::new(synth::Synth::new()),
+        drum_kit::ID => Box::new(drum_kit::DrumKit::new()),
+        sampler::ID => Box::new(sampler::Sampler::new()),
+        recorded::ID => Box::new(recorded::Recorded::new()),
+        echo::ID => Box::new(echo::Echo::new()),
+        filter::ID => Box::new(filter::Filter::new()),
+        utility::ID => Box::new(utility::Utility::new()),
+        tone::ID => Box::new(tone::Tone::new()),
+        equaliser::ID => Box::new(equaliser::Equaliser::new()),
+        reverb::ID => Box::new(reverb::Reverb::new()),
+        _ => Box::new(one_drum::OneDrum::with_id(kind)?),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_id_makes_its_own_device() {
+        for id in [
+            synth::ID,
+            drum_kit::ID,
+            sampler::ID,
+            recorded::ID,
+            echo::ID,
+            filter::ID,
+            utility::ID,
+            tone::ID,
+            equaliser::ID,
+            reverb::ID,
+        ] {
+            let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
+            assert_eq!(device.descriptor().id, id);
+        }
+        for (_, id) in one_drum::IDS {
+            assert_eq!(create(id).unwrap().descriptor().id, id);
+        }
+    }
+
+    #[test]
+    fn an_unknown_id_makes_nothing() {
+        for id in ["", "freequency.organ", "freequency.synth ", "Echea.Synth"] {
+            assert!(create(id).is_none(), "{id:?}");
+        }
+    }
+}

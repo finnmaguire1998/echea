@@ -1,0 +1,21 @@
+[package]
+name = "audio-soak"
+description = "Plays 64 tracks while they are edited, and reports every dropout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Reports calls that could block an audio thread. See the top of src/main.rs.
+rtsan = ["dep:rtsan-standalone", "fq-engine/rtsan"]
+
+[dependencies]
+fq-engine = { workspace = true }
+fq-platform = { workspace = true }
+rtsan-standalone = { workspace = true, optional = true }
+
+[lints]
+workspace = true
