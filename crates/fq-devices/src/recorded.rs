@@ -22,6 +22,7 @@ use fq_engine::device::{
 };
 use fq_engine::sample::{Recording, Recordings, SmallLevel, SmallSound};
 
+use crate::level::{SILENT_DB, amplitude, from_db};
 use crate::lines::{self, Line, Lines, towards};
 use crate::synth::{STEP, WHEEL_SECONDS};
 use crate::voices::{Change, PLACES, Voices};
@@ -144,8 +145,6 @@ fn pack(sides: &[Vec<f32>]) -> SmallLevel {
     }
 }
 
-/// The lowest volume, which is silent.
-const SILENT_DB: f32 = -60.0;
 /// Where the tone control is open and changes nothing, in hertz.
 const OPEN: f32 = 20_000.0;
 /// From this velocity on, a note takes a loud recording.
@@ -198,11 +197,7 @@ impl Values {
     }
 
     fn gain(&self) -> f32 {
-        if self.volume <= SILENT_DB {
-            0.0
-        } else {
-            decibels(self.volume)
-        }
+        amplitude(self.volume)
     }
 
     /// How far the sound goes towards the next sample each time. 1 changes nothing.
@@ -354,9 +349,9 @@ fn choose(all: &[Recording], pitch: u8, velocity: u8) -> Option<(usize, f32)> {
                 // Recordings are never equally loud, so make the soft one fit. Then nothing jumps
                 // where the loud one takes over.
                 let level = |place: usize| gain(place) * all[place].sound.loudness();
-                let usual = decibels(SOFT_DB);
+                let usual = from_db(SOFT_DB);
                 let match_up = level(loud) / (level(soft) * usual);
-                let most = decibels(MOST_MATCH_DB);
+                let most = from_db(MOST_MATCH_DB);
                 // One of them may be silent.
                 let match_up = if match_up.is_finite() {
                     match_up.clamp(1.0 / most, most)
@@ -367,7 +362,7 @@ fn choose(all: &[Recording], pitch: u8, velocity: u8) -> Option<(usize, f32)> {
             }
             // With only one strength near the key, it is always that.
             (_, Some(loud)) => (loud, gain(loud)),
-            (Some(soft), None) => (soft, gain(soft) * decibels(SOFT_DB)),
+            (Some(soft), None) => (soft, gain(soft) * from_db(SOFT_DB)),
             (None, None) => return None,
         },
     )
@@ -382,10 +377,6 @@ fn nearest(all: &[Recording], pitch: u8, soft: bool) -> Option<usize> {
     });
     let nearest = fits.min_by_key(|(_, r)| (r.key.abs_diff(pitch), r.key < pitch));
     nearest.map(|(place, _)| place)
-}
-
-fn decibels(decibels: f32) -> f32 {
-    10_f32.powf(decibels / 20.0)
 }
 
 impl Device for Recorded {

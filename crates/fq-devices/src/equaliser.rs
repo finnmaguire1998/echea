@@ -12,6 +12,7 @@ use fq_engine::device::{
 };
 
 use crate::effect::{Controls, GLIDE_MS, Step, go_through};
+use crate::level::{from_db, narrowed};
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.equaliser";
@@ -222,7 +223,7 @@ impl Sound {
         let [level, listen, points @ ..] = values;
         if *level != self.level_db || self.fresh {
             self.level_db = *level;
-            glide(&mut self.level, 10_f32.powf(level / 20.0), self.fresh);
+            glide(&mut self.level, from_db(*level), self.fresh);
         }
         let mut listened = None;
         let places = self.points.iter_mut().zip(points.as_chunks::<EACH>().0);
@@ -326,11 +327,6 @@ fn later(control: &mut Smoother) -> f32 {
         control.next_sample();
     }
     control.next_sample()
-}
-
-/// Limits the sample to what fits.
-fn narrowed(sample: f64) -> f32 {
-    sample.max(f64::from(f32::MIN)).min(f64::from(f32::MAX)) as f32
 }
 
 /// One sample of the left and right, on its way through the points.

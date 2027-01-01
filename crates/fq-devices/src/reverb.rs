@@ -16,6 +16,7 @@ use fq_engine::device::{
 
 use crate::echo::{Distance, FASTEST_BPM, Memory, SLOWEST_BPM};
 use crate::effect::{Controls, GLIDE_MS, Step, go_through};
+use crate::level::narrowed;
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.reverb";
@@ -363,8 +364,8 @@ impl Sound {
                 input
             } else {
                 [
-                    narrowed(input[0], dry, (middle + side) * wet),
-                    narrowed(input[1], dry, (middle - side) * wet),
+                    mixed(input[0], dry, (middle + side) * wet),
+                    mixed(input[1], dry, (middle - side) * wet),
                 ]
             };
         }
@@ -386,10 +387,9 @@ impl Sound {
     }
 }
 
-/// Limits the sample to what fits. Wide enough in between that nothing becomes infinite.
-fn narrowed(input: f32, dry: f32, room: f32) -> f32 {
-    let sample = f64::from(input) * f64::from(dry) + f64::from(room);
-    sample.max(f64::from(f32::MIN)).min(f64::from(f32::MAX)) as f32
+/// The dry sound and the room together. Wide enough in between that nothing becomes infinite.
+fn mixed(input: f32, dry: f32, room: f32) -> f32 {
+    narrowed(f64::from(input) * f64::from(dry) + f64::from(room))
 }
 
 fn without_tiny(sample: f32) -> f32 {
