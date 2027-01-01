@@ -222,17 +222,6 @@ test('the technical page draws one beat divided into equal parts', async ({ page
   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
 });
 
-test('the home page lists the other pages one under another', async ({ page }) => {
-  const rows = await page.locator('.index a').all();
-  expect(rows.length).toBe(3);
-  let bottom = 0;
-  for (const row of rows) {
-    const box = await row.boundingBox();
-    expect(box.y).toBeGreaterThanOrEqual(bottom);
-    bottom = box.y + box.height;
-  }
-});
-
 test('play and the tracks sit together, above the picture they change', async ({ page }) => {
   const picture = await page.locator('.stage .win').boundingBox();
   for (const control of [page.locator('#play'), ...(await page.locator('[data-track]').all())]) {
@@ -264,3 +253,32 @@ test('there is an icon, and a page for addresses that do not exist', async ({ pa
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('There’s no page here');
   await expect(page.locator('main a')).toHaveAttribute('href', '/echea/');
 });
+
+test('while the song plays, each track shows its level, and a track turned off shows none', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const level = (name) =>
+    page.locator(`[data-track="${name}"]`).evaluate((b) => Number(b.style.getPropertyValue('--level')));
+  await page.locator('#play').click();
+  await expect.poll(() => level('keys'), { timeout: 20_000 }).toBeGreaterThan(0);
+  await page.locator('[data-track="keys"]').click();
+  await expect.poll(() => level('keys')).toBe(0);
+  await page.locator('#play').click();
+  await expect.poll(() => level('air')).toBe(0);
+});
+
+for (const path of ['features/', 'technical/']) {
+  test(`the links under the title of /${path} put each heading below the header`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    for (const link of await page.locator('.jump a').all()) {
+      await link.click();
+      const id = (await link.getAttribute('href')).slice(1);
+      const gap = () =>
+        page.evaluate((target) => {
+          const heading = document.getElementById(target).querySelector('h2');
+          return heading.getBoundingClientRect().top - document.querySelector('header').getBoundingClientRect().bottom;
+        }, id);
+      await expect.poll(gap).toBeGreaterThan(16);
+      expect(await gap()).toBeLessThan(96);
+    }
+  });
+}

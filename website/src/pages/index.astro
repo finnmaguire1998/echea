@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import Shot from '../components/Shot.astro';
 import Soon from '../components/Soon.astro';
 import Player from '../components/Player.astro';
 
@@ -16,23 +17,33 @@ const tracks = ['Drums','Bass','Keys','Melody','Air'];
 <h1>The free music studio for your Mac.</h1>
 <p class="lead">Make beats, write melodies, shape sounds and mix a whole song. Free and open source, written in Rust, with no account to create.</p>
 <p class="small">Coming soon. There is no download yet.</p>
-<div class="row transport"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button>
-<div class="row" id="tracks" role="group" aria-label="Tracks in the song">{tracks.map((name, i) => (
-<button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}>{name}</button>
+<div class="transport"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button>
+<div class="strips" id="tracks" role="group" aria-label="Tracks in the song">{tracks.map((name, i) => (
+<button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}><span>{name}</span><i class="meter" aria-hidden="true"></i></button>
 ))}</div></div>
 </div>
-<div class="stage"><div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
-<img class="d" src={`${base}img/app-dark.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below."><img class="l" src={`${base}img/app-light.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below.">
+<div class="stage">
+<div class="glow" aria-hidden="true">{tracks.map((name, i) => <i data-glow={i} style={`--c:var(--t${i});--x:${i}`}></i>)}</div>
+<div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
+<Shot name="app" width="2880" height="1800" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below." />
 {tracks.map((name, i) => <div class="muted" data-row={name.toLowerCase()} style={`--row:${i}`}></div>)}
 <div id="head"></div></div></div></div>
 <p class="in small caption">Everything you hear was made in the app. Turn a track off to hear the song without it.</p>
 </div>
 
-<section><nav class="in index" aria-label="More about Echea">
-<a href={`${base}features/`}><h2>Features</h2><p>Write, record, shape sounds and mix a whole song.</p></a>
-<a href={`${base}performance/`}><h2>Performance</h2><p>Written in Rust, with figures measured on a Mac.</p></a>
-<a href={`${base}technical/`}><h2>Technical</h2><p>Its own audio engine, and how the rest is built.</p></a>
-</nav></section>
+<section class="chapter"><div class="in"><div class="mid"><h2>Build the beat.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it to change how loud it is.</p><a class="more" href={`${base}features/#beats`}>Drums and notes</a></div></div>
+<div class="bleed"><div class="win crop" role="group" aria-label="Picture of the drum steps"><Shot name="steps" width="2304" height="660" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom." /></div></div></section>
+
+<section class="chapter"><div class="in"><div class="mid"><h2>Shape the sound.</h2><p class="lead">The synth and its effects draw what they do. Drag the points, and hear the change.</p><a class="more" href={`${base}features/#sound`}>Synths and effects</a></div></div>
+<div class="bleed"><div class="win crop" role="group" aria-label="Picture of a sound being shaped"><Shot name="sound" width="2304" height="1100" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb." /></div></div></section>
+
+<section class="chapter"><div class="in"><div class="mid"><h2>Play it, then mix it.</h2><p class="lead">Sixteen drum pads, your computer's keys or a MIDI keyboard, then a mixer for the balance.</p><a class="more" href={`${base}features/#playing`}>Playing and mixing</a></div>
+<div class="pair"><div class="win crop"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="896" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div></div></section>
+
+<section class="chapter"><div class="in doors">
+<a href={`${base}performance/`}><h2>2.1 ms</h2><p>The slowest it took to make 5.3 ms of sound, over three hours of a busy song.</p><span class="more">How fast it is</span></a>
+<a href={`${base}technical/`}><h2>220,000</h2><p>Lines of Rust, with an audio engine written for Echea and no web page inside.</p><span class="more">How it's built</span></a>
+</div></section>
 
 <Soon />
 <Player />

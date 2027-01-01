@@ -2,31 +2,92 @@
 import Base from '../layouts/Base.astro';
 import Next from '../components/Next.astro';
 
+// Figures for the code as it stood on 1 January 2027.
 // Echea counts 80,640 steps to a beat.
 const beats = [[3,'Triplets','26,880'],[4,'Sixteenths','20,160'],[5,'Quintuplets','16,128'],[7,'Septuplets','11,520']] as const;
-const technical = [
-['Its own audio engine','The engine, synth and effects are written for Echea in Rust, with no outside code.'],
-['Sound comes first','Sound is made on a thread of its own, which never waits for a file, a lock or new memory.'],
-['Drawn by the graphics chip','Echea draws its own interface on the graphics chip. There’s no web page inside.'],
-['A song is a folder','The song itself is a text file you can read, with your sound files beside it.'],
-['Recovers from crashes','Every edit is written to a journal at once. If the app stops unexpectedly, it offers your changes back.']];
+// Name, what it does, lines of Rust to the nearest hundred.
+const crates = [
+['fq-app','The studio itself: tracks, notes, sound controls and panels','99,900'],
+['fq-devices','The built-in instruments and effects','23,300'],
+['fq-ui','Widgets, layout, input and focus','19,100'],
+['fq-engine','Render plans, scheduling, transport and note playback','18,400'],
+['fq-format','Project files, older versions, the journal and WAV export','13,800'],
+['fq-compiler','Turns the song into data the engine can play','13,600'],
+['fq-platform','Sound output, MIDI input, menus and dialogs on the Mac','11,500'],
+['fq-model','The song itself, its commands and undo','9,200'],
+['fq-gfx','The renderer that runs on the graphics chip','3,700'],
+['fq-media','Reads sound files into memory','3,400'],
+['fq-dsp','Filters, oscillators, envelopes, noise and resampling','2,900'],
+['fq-window','Passes the window’s input to the widgets','800'],
+['fq-time','Ticks, tempo and the grid','200']];
+const device = `pub trait Device: Send {
+    fn descriptor(&self) -> Arc<DeviceDescriptor>; // its controls
+    fn prepare(&mut self, config: &ProcessConfig); // may allocate
+    fn process(&mut self, context: ProcessContext<'_>); // real-time safe
+    fn reset(&mut self); // silence, keeping the settings
+    fn latency_samples(&self) -> u32;
+    fn tail(&self) -> Tail;
+    // and two more, for devices that play sound files
+}`;
 ---
 
 <Base
   page="technical/"
-  title="How Echea is built"
-  description="How Echea works: its own audio engine, exact timing and recovery after a crash."
+  title="Technical | Echea"
+  description="How Echea is implemented: its threads, audio engine, renderer, file format and code."
 >
-<div class="in head"><h1>Under the bonnet</h1><p class="lead">How Echea keeps time, makes sound and looks after your songs.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="in banner"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<nav class="jump" aria-label="On this page"><div class="in"><a href="#shape">Threads</a><a href="#engine">Engine</a><a href="#time">Time</a><a href="#drawing">Drawing</a><a href="#files">Files</a><a href="#code">Code</a></div></nav>
 
-<section><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Echea counts 80,640 steps to a beat. That divides evenly by 3, 4, 5 and 7, so each part below starts exactly on a step. This shows how finely time is counted, not the grids you can choose.</p></div>
+<section id="shape"><div class="in"><div class="head"><h2>One song, two worlds.</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>
+<ol class="flow">
+<li><b>Views</b><span>Every click and key becomes a command.</span></li>
+<li><b>Document</b><span>The one source of truth, with undo and a journal.</span></li>
+<li><b>Plan compiler</b><span>Builds an unchangeable render plan from the document.</span></li>
+<li class="rt"><b>Audio callback</b><span>Swaps in the new plan through a lock-free queue, runs it and writes the output.</span></li>
+</ol>
+<p class="back">Meter readings and old plans travel back the other way, so old plans are freed away from the audio thread.</p></div></section>
+
+<section id="engine"><div class="in"><div class="head"><h2>The audio engine.</h2><p class="lead">A render plan is a list of nodes in order, with their buffers made in advance. Reverb tails and held notes survive when a plan is swapped, so editing while a song plays does not click.</p></div>
+<div class="split"><div><h3>What real-time code never does</h3><ul class="never"><li>Allocate or free memory</li><li>Wait for a lock</li><li>Read or write a file</li><li>Log a message</li><li>Panic</li></ul><p>Some tests count memory use, and fail if code for the audio thread allocates or frees any.</p></div>
+<div><h3>One interface for every instrument and effect</h3><pre tabindex="0" aria-label="The Device trait in Rust"><code>{device}</code></pre></div></div>
+<dl class="spec">
+<div><dt>Samples</dt><dd><span>32-bit floating point, with 64-bit inside filters where they need the precision.</span></dd></div>
+<div><dt>Timing</dt><dd><span>Blocks split at loop points and jumps. Notes start on their exact sample.</span></dd></div>
+<div><dt>Drum racks</dt><dd><span>Each pad is its own node, with its own instrument, effects, volume and pan. One faulty pad does not silence the others.</span></dd></div>
+<div><dt>Several cores</dt><dd><span>The engine can render independent tracks in parallel. The app does not do this yet: it renders on one audio thread.</span></dd></div>
+</dl></div></section>
+
+<section id="time"><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Musical time is a whole number: 80,640 steps to a quarter note. That divides evenly by 3, 4, 5 and 7, so nothing drifts from rounding. This shows how finely time is counted, not the grids you can choose.</p></div>
 <ul class="beats">{beats.map(([parts, name, steps], row) => (
 <li><p><b>{name}</b> {steps} steps each</p><div class="beat" aria-hidden="true" style={`--c:var(--t${row})`}>{Array.from({ length: parts }, () => <i></i>)}</div></li>
 ))}</ul></div></section>
 
-<section><div class="in"><div class="head"><h2>How it’s put together.</h2></div>
-<dl class="spec">{technical.map(([heading, text]) => (
-<div><dt>{heading}</dt><dd><span>{text}</span></dd></div>
-))}</dl></div></section>
+<section id="drawing"><div class="in"><div class="head"><h2>Drawn from scratch.</h2><p class="lead">There is no web page inside, and no ready-made set of controls.</p></div>
+<ol class="flow three">
+<li><b>Widgets</b><span>A tree that is kept from one frame to the next. Large views draw only what is visible.</span></li>
+<li><b>Display list</b><span>Rounded boxes, lines, triangles, arcs, shadows and letters.</span></li>
+<li><b>Graphics chip</b><span>The whole list goes to it in one draw.</span></li>
+</ol>
+<p class="back">When nothing changes, nothing is drawn.</p></div></section>
+
+<section id="files"><div class="in"><div class="head"><h2>A song is a folder.</h2><p class="lead">You can look inside it, and nothing in it is a database.</p></div>
+<div class="split"><pre tabindex="0" aria-label="What a song’s folder holds"><code>{`MySong.echea/
+  project.json   the song, as readable text
+  media/         its sound files
+  versions/      the last 10 saves
+  journal.log    edits since the last save`}</code></pre>
+<dl class="spec">
+<div><dt>Saving</dt><dd><span>A new file is written, then renamed over the old one, so a crash never leaves half of each.</span></dd></div>
+<div><dt>The journal</dt><dd><span>Each edit is written at once, and forced to the disk about five times a second in case the power fails.</span></dd></div>
+<div><dt>Other people’s songs</dt><dd><span>Links and special files inside a project are refused, and sizes have limits.</span></dd></div>
+</dl></div></div></section>
+
+<section id="code"><div class="in"><div class="head"><h2>The code.</h2><p class="lead">About 220,000 lines of Rust and more than 3,700 tests, in 13 parts. The engine uses no outside libraries. Other parts use a few, for jobs such as windows, fonts and reading MP3 files.</p></div>
+<ul class="crates">{crates.map(([name, does, lines]) => (
+<li><code>{name}</code><span>{does}</span><span class="lines">{lines} lines</span></li>
+))}</ul>
+<p class="small note">Counted on 1 January 2027, including tests.</p></div></section>
+
 <Next path="features/" name="Features" about="What you can make with it today." />
 </Base>

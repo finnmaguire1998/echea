@@ -5,6 +5,29 @@ const $=i=>document.getElementById(i);
 let ctx,stopNow=null,token=0;
 const tracks=[...document.querySelectorAll('[data-track]')];
 const files={},gains=[],on=tracks.map(()=>true);
+// What is heard is drawn: a level for each track, its light behind the app, and on the
+// features page a line of the sound. Nothing moves where the computer asks for less.
+const still=matchMedia('(prefers-reduced-motion: reduce)'),scope=document.querySelector('.scope');
+const glows=[...document.querySelectorAll('[data-glow]')];
+const level=(i,v)=>{tracks[i]?.style.setProperty('--level',v.toFixed(3));glows[i]?.style.setProperty('--level',v.toFixed(3))};
+function trace(wave){
+  if(!scope)return;
+  const w=scope.width=scope.clientWidth*devicePixelRatio,h=scope.height=scope.clientHeight*devicePixelRatio,c=scope.getContext('2d');
+  c.strokeStyle=getComputedStyle(scope).color;c.lineWidth=2*devicePixelRatio;c.beginPath();
+  for(let x=0;x<w;x++){const v=wave?wave[Math.floor(x/w*wave.length)]:0;c[x?'lineTo':'moveTo'](x,h/2-Math.max(-1,Math.min(1,v*2.2))*h*.45)}
+  c.stroke();
+}
+function watch(ears,many,mine){
+  const wave=new Float32Array(1024);
+  const draw=()=>{
+    if(mine!==token){if(many)tracks.forEach((_,i)=>level(i,0));trace();return}
+    if(!still.matches)ears.forEach((ear,i)=>{
+      ear.getFloatTimeDomainData(wave);
+      if(many)level(i,Math.min(1,Math.pow(Math.sqrt(wave.reduce((sum,v)=>sum+v*v,0)/wave.length)*6,.6)));else trace(wave)});
+    requestAnimationFrame(draw)};
+  draw();
+}
+trace();addEventListener('resize',()=>trace());
 const load=f=>files[f]??=fetch(`${document.documentElement.dataset.base}audio/${f}.mp3`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).catch(e=>{delete files[f];throw e});
 const wake=()=>{ctx??=new AudioContext();return ctx.resume()};
 const stop=()=>{token++;stopNow?.();stopNow=null};
@@ -19,9 +42,11 @@ async function start(button,names,{many=false,ended=()=>{}}={}){
     const ready=wake(),bufs=await Promise.all(names.map(load)); await ready;
     if(mine!==token)return null;
     const at=ctx.currentTime+.06;
-    nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain();s.buffer=b;
+    const ears=[];
+    nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain(),ear=ctx.createAnalyser();s.buffer=b;ear.fftSize=1024;ears[i]=ear;
       if(many){gains[i]=g;g.gain.value=on[i]?1:0}
-      s.connect(g).connect(ctx.destination);s.start(at);return s});
+      s.connect(g).connect(ear).connect(ctx.destination);s.start(at);return s});
+    watch(ears,many,mine);
     const last=nodes[bufs.reduce((m,b,i)=>b.duration>bufs[m].duration?i:m,0)];
     last.onended=()=>{if(mine===token)stop()};
     return at;
