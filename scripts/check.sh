@@ -37,6 +37,7 @@ fi
 scripts/test-board.sh
 scripts/test-miri.sh
 scripts/test-check.sh
+scripts/test-app-changed.sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 

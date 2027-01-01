@@ -1,15 +1,18 @@
 # Runs scripts/check.sh on Linux, and on a Mac the part of it that needs one:
-# GitHub runs at most five Mac jobs at a time. It is not required to merge. The
-# code runs with a token that can only read, and no secrets.
+# GitHub runs at most five Mac jobs at a time. The last job, `App`, is the one
+# result that a pull request needs in order to merge. The code runs with a token
+# that can only read, and no secrets.
 name: App
 
-# A change that only touches the website has its own check, in website.yml.
+# A change that only touches the website has its own check, in website.yml. A
+# pull request still gets an `App` result, so that it can merge. A push to main
+# that only touches the website does not run, so that the latest run on main is
+# always one that built the app.
 on:
   pull_request:
-    paths-ignore: &website ['website/**', 'scripts/check-website*', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths-ignore: *website
+    paths-ignore: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml']
 
 permissions:
   contents: read
@@ -26,8 +29,30 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      app: ${{ steps.files.outputs.app }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # A pull request is checked as merged, so its first parent is main.
+          fetch-depth: 2
+      - id: files
+        run: |
+          app=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            app=$(scripts/app-changed.sh <<<"$files")
+          fi
+          echo "app=$app" >>"$GITHUB_OUTPUT"
+
   check:
     name: Build and test on ${{ matrix.system }}
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -85,3 +110,20 @@ jobs:
         with:
           path: *cached
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  app:
+    name: App
+    needs: [changes, check]
+    # Always, so that a failure is reported and not left out.
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          APP: ${{ needs.changes.outputs.app }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "What changed: $CHANGES. The app: $APP. Linux and macOS: $CHECK."
+          [ "$CHANGES" = success ] || exit 1
+          [ "$CHECK" = success ] || { [ "$APP" = false ] && [ "$CHECK" = skipped ]; }

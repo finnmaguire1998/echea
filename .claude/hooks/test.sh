@@ -181,16 +181,16 @@ allows "a damaged reservation" quiet-mac.sh "$other" "cargo test"
 rm -f "$reservation"
 
 fi
-# --- Merge check ---
-if [ "$section" = merge ]; then
-
+# Answers `gh api <path>` from files in $FAKE_GH, and fails for anything it was not given.
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# Answers `gh api <path>` from files, and fails for anything it was not given.
 [ "$1" = api ] || exit 1
 shift
 for arg in "$@"; do
   case $arg in
+    */rules/branches/main) file=rules ;;
+    */check-runs*) file=checks ;;
+    */workflows/check.yml/runs*) file=mainruns ;;
     */pulls/7) file=pull ;;
     */pulls/7/files*) file=files ;;
     */issues/7/comments*) file=comments ;;
@@ -202,6 +202,17 @@ done
 EOF
 chmod +x "$tmp/bin/gh"
 export FAKE_GH=$tmp/gh
+# What GitHub says the rules for main are, with and without the app's check.
+requires_app() {
+  echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Pull request text"},{"context":"App","integration_id":15368}]}}]' >"$FAKE_GH/rules"
+}
+not_required() {
+  echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Pull request text"}]}}]' >"$FAKE_GH/rules"
+}
+
+# --- Merge check ---
+if [ "$section" = merge ]; then
+
 sha=1111111111111111111111111111111111111111
 old=2222222222222222222222222222222222222222
 tree=3333333333333333333333333333333333333333
@@ -211,6 +222,7 @@ comments() { # writes one comment by the owner for each argument
   jq -n '[$ARGS.positional[] | {body: ., author_association: "OWNER"}]' --args "$@" >"$FAKE_GH/comments"
 }
 good() {
+  not_required
   echo "{\"state\":\"open\",\"head\":{\"sha\":\"$sha\"},\"base\":{\"ref\":\"main\"}}" >"$FAKE_GH/pull"
   echo '[{"filename":"crates/fq-ui/src/lib.rs"}]' >"$FAKE_GH/files"
   echo "{\"commit\":{\"tree\":{\"sha\":\"$tree\"}}}" >"$FAKE_GH/commit"
@@ -307,6 +319,56 @@ for file in pull files commit compare comments; do
   rm "$FAKE_GH/$file"
   refuses "GitHub gives no $file" require-review.sh "$repo" "$merge" "GitHub"
 done
+good
+rm "$FAKE_GH/rules"
+refuses "GitHub gives no rules" require-review.sh "$repo" "$merge" "GitHub"
+
+# Once main requires the app's check, GitHub's run counts instead of one on a Mac.
+checks() { # <status> <conclusion> [commit] [app]
+  jq -n --arg status "$1" --argjson conclusion "$2" --arg sha "${3:-$sha}" --arg app "${4:-github-actions}" \
+    '{check_runs: [{name: "App", head_sha: $sha, status: $status, conclusion: $conclusion, started_at: "2027-01-01T10:00:00Z", app: {slug: $app}}]}' >"$FAKE_GH/checks"
+}
+main_runs() { # <conclusions, newest first>
+  jq -n '{workflow_runs: [$ARGS.positional[] | {conclusion: .}]}' --args "$@" >"$FAKE_GH/mainruns"
+}
+passed() {
+  good
+  requires_app
+  rm "$repo/.git/fq-checked-trees"
+  echo '{"behind_by":3}' >"$FAKE_GH/compare"
+  checks completed '"success"'
+  main_runs success
+}
+passed
+allows "GitHub's check passed, behind main, with no run on a Mac" require-review.sh "$repo" "$merge"
+passed; echo '{"check_runs":[]}' >"$FAKE_GH/checks"
+refuses "no app check" require-review.sh "$repo" "$merge" "has not run"
+passed; checks in_progress null
+refuses "app check running" require-review.sh "$repo" "$merge" "still running"
+passed; checks completed '"failure"'
+refuses "app check failed" require-review.sh "$repo" "$merge" "did not pass"
+passed; checks completed '"skipped"'
+refuses "app check skipped" require-review.sh "$repo" "$merge" "did not pass"
+passed; checks completed '"success"' "$old"
+refuses "app check of another commit" require-review.sh "$repo" "$merge" "has not run"
+passed; checks completed '"success"' "$sha" other-app
+refuses "app check from something else" require-review.sh "$repo" "$merge" "has not run"
+passed; comments
+refuses "no review, with a passing app check" require-review.sh "$repo" "$merge" "$fit"
+passed; main_runs failure success
+refuses "main is failing" require-review.sh "$repo" "$merge" "main has failed"
+passed; main_runs cancelled failure
+refuses "main failed before a cancelled run" require-review.sh "$repo" "$merge" "main has failed"
+passed; main_runs cancelled success failure
+allows "main has been mended" require-review.sh "$repo" "$merge"
+passed; main_runs failure
+jq --arg body $'Closes #3\r\nMends main\r\n' '.body = $body' "$FAKE_GH/pull" >"$tmp/pull" && cp "$tmp/pull" "$FAKE_GH/pull"
+allows "a change that mends main" require-review.sh "$repo" "$merge"
+for file in checks mainruns; do
+  passed
+  rm "$FAKE_GH/$file"
+  refuses "GitHub gives no $file" require-review.sh "$repo" "$merge" "GitHub"
+done
 
 fi
 # --- Asking before a merge ---
@@ -333,6 +395,7 @@ tool() { # <expected: ask|quiet> <tool name>
   else fail "tool $2: expected $1, got $status: $(cat "$tmp/out")"; fi
 }
 pull=repos/a/b/pulls/7
+not_required
 for command in "gh pr merge 7" "gh pr merge" "gh pr -R a/b merge 7" "gh -R a/b pr merge 7 --auto" \
   "git fetch && gh pr merge 7 --squash" "sh -c 'gh pr merge 7'" "GH_TOKEN=x timeout 60 gh pr merge 7" \
   'url=$(gh pr merge 7)' "gh api -X PUT $pull/merge" "gh api -XPUT $pull/merge" "gh api --method=put $pull/merge" \
@@ -363,6 +426,27 @@ for name in mcp__github__merge_pull_request mcp__github__enable_pr_auto_merge mc
   tool ask "$name"
 done
 for name in mcp__github__get_pull_request mcp__Linear__MergeIssueLabels; do tool quiet "$name"; done
+rm "$FAKE_GH/rules"
+asks "the rules for main cannot be read" "gh pr merge 7"
+# Once main requires the app's check there is no prompt, and only a merge that
+# require-review.sh can check is let through.
+requires_app
+for command in "gh pr merge 7" "gh -R a/b pr merge 7 --squash" "sh -c 'gh pr merge 7'" \
+  "gh api -X PUT $pull/merge" "gh api -XPUT $pull/merge -f sha=abc" "gh api --method=PUT $pull/merge"; do
+  quiet "checked elsewhere: $command" "$command"
+done
+for command in "gh pr merge 7 --auto" "gh api -iXPUT $pull/merge" "gh api $pull/merge -f merge_method=squash" \
+  "gh api -X PUT $pull/merge/" "gh api repos/a/b/merges -f base=main -f head=x" "gh api -X PUT $pull/ccr/auto_merge" \
+  "gh api graphql -F query=@m.graphql" "curl -X PUT https://api.github.com/$pull/merge" \
+  $'bash <<E\ngh pr merge 7\nE' "find . -maxdepth 0 -exec gh pr merge 7 \\;" '$(which gh) pr merge 7' \
+  "echo 7 | xargs gh pr merge" "gh pr merge 7 && echo 8 | xargs gh pr merge"; do
+  refuses "cannot be checked: $command" ask-merge.sh "$repo" "$command" "cannot be checked"
+done
+jq -n '{cwd: "/", tool_name: "mcp__github__merge_pull_request", tool_input: {}}' \
+  | "$repo/.claude/hooks/ask-merge.sh" >"$tmp/out" 2>&1
+if [ $? -eq 2 ]; then pass; else fail "a merge tool must be refused once the check is required"; fi
+for command in "gh pr view 7" "git merge origin/main"; do quiet "$command" "$command"; done
+not_required
 jq -n '{cwd: "/", tool_input: {command: "gh pr merge 7"}}' >"$tmp/input"
 mkdir -p "$tmp/no-jq"
 printf '#!/bin/sh\nexit 127\n' >"$tmp/no-jq/jq"
@@ -406,7 +490,8 @@ printf '#!/bin/sh\n' >"$repo/.claude/hooks/test.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-board.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-miri.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-check.sh"
-chmod +x "$repo/scripts/test-board.sh" "$repo/scripts/test-miri.sh" "$repo/scripts/test-check.sh"
+printf '#!/bin/sh\n' >"$repo/scripts/test-app-changed.sh"
+chmod +x "$repo/scripts"/test-*.sh
 echo one >"$repo/file"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=Test -c user.email=test@example.com -c core.hooksPath=/dev/null commit -qm files

@@ -16,7 +16,8 @@ case "$*" in *"${FAKE_FAIL:-nothing fails}"*) exit 1 ;; esac
 FAKE
 chmod +x "$tmp/bin/cargo"
 cp "$here/check.sh" "$tmp/repo/scripts/"
-for stub in .claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh; do
+for stub in .claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh \
+  scripts/test-app-changed.sh; do
   printf '#!/bin/sh\necho "%s" >>"$FAKE_LOG"\n' "$stub" >"$tmp/repo/$stub"
   chmod +x "$tmp/repo/$stub"
 done
@@ -42,7 +43,7 @@ everything='cargo test --workspace --locked --no-fail-fast'
 others='cargo test --workspace --exclude fq-app --locked --no-fail-fast'
 layout='cargo test -p fq-app --locked --no-fail-fast layout_tests'
 both=(.claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh
-  'cargo fmt' 'cargo clippy')
+  scripts/test-app-changed.sh 'cargo fmt' 'cargo clippy')
 linux_only=('cargo deny' 'cargo build')
 
 run

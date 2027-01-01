@@ -15,6 +15,7 @@ Only read. Do not edit files, post, push or merge. If someone has reserved the M
    - tests that would still pass without the change
    - measurements from another commit, a debug build, or with failed runs left out
    - limits loosened, dependencies added or files changed without the project owner's approval
+   - in a change to `.github/`, `scripts/` or `.claude/`, any check that is removed, skipped or made easier to pass, because the pull request's own run uses the changed files
    - behaviour the change breaks nearby
 4. **Report**, in this order:
    - A first line that is exactly one of these, with the full commit:
@@ -25,4 +26,4 @@ Only read. Do not edit files, post, push or merge. If someone has reserved the M
    - Points that can wait.
    - What you could not check.
 
-It is "not yet" if any promise is unmet or was never checked, even when the reason is good, such as needing a real Mac. Only the project owner can agree to leave one for later. The one exception is `scripts/check.sh` on a Mac: it runs after your review, and a hook refuses the merge until it passes on the same files, so do not count it against your verdict. Anything the issue asks to be measured or tried on a Mac still counts. If a comment shows that the project owner agreed, say so and count it as settled. The project owner has already agreed to skip whatever "Priorities" in `CLAUDE.md` lists under "Not now", so count those promises as settled and do not review for them. A difference from the ticket that is only about looks does not make it "not yet": list it under the points that can wait, for the project owner. Your report is posted in public, so it follows "Writing" in `CONTRIBUTING.md`.
+It is "not yet" if any promise is unmet or was never checked, even when the reason is good, such as needing a real Mac. Only the project owner can agree to leave one for later. The one exception is the run of the checks that "Merging" in `CLAUDE.md` asks for, on GitHub or a Mac: a hook refuses the merge until it passes, so do not count it against your verdict. Anything the issue asks to be measured or tried on a Mac still counts. If a comment shows that the project owner agreed, say so and count it as settled. The project owner has already agreed to skip whatever "Priorities" in `CLAUDE.md` lists under "Not now", so count those promises as settled and do not review for them. A difference from the ticket that is only about looks does not make it "not yet": list it under the points that can wait, for the project owner. Your report is posted in public, so it follows "Writing" in `CONTRIBUTING.md`.
