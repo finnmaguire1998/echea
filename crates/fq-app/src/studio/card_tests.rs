@@ -1,12 +1,17 @@
 //! Uses the cards of the Sound tab as a person would.
 
-use fq_devices::{controls::CUTOFF, drum_kit, echo};
+use fq_devices::{controls::CUTOFF, drum_kit, echo, filter, one_drum, synth};
 use fq_engine::device::ParameterDescriptor;
 use fq_model::{ControlId, DeviceId, Track};
 use fq_ui::graph::Graph;
 
 use super::{tests::Test, *};
-use crate::{chain::Chain, effect_row::EFFECTS, track_list::INSTRUMENTS};
+use crate::{
+    chain::Chain,
+    effect_row::EFFECTS,
+    track_list::INSTRUMENTS,
+    usual_names::{self, also_called},
+};
 
 fn with_echoes(count: usize, size: (f32, f32)) -> Test {
     let mut t = Test::new();
@@ -441,7 +446,13 @@ fn every_dial_and_list_says_what_it_does() {
             };
             let about = parameter.help.as_deref().expect("it has a sentence");
             t.rest_on(id);
-            assert_eq!(t.help(), Some(format!("{name} {about}")));
+            let said = t.help().expect("a box shows");
+            // Some controls have a usual name too, which has a test of its own.
+            let said = said.strip_prefix(&format!("{name} {about}"));
+            assert!(
+                said.is_some_and(|rest| rest.is_empty() || rest.starts_with(" Also called")),
+                "{name}"
+            );
         });
     }
 }
@@ -470,6 +481,93 @@ fn the_box_of_a_control_stays_in_the_window() {
                 assert!(area.y + area.h <= size.1, "{size:?} {area:?}");
                 assert!(area.intersect(t.studio.tree.rect(id)).is_empty());
             }
+        }
+    }
+}
+
+impl Test {
+    /// Rests on something that has a usual name, and checks what the box says and where it is.
+    pub(super) fn check_usual_name(&mut self, id: WidgetId, line: &str) {
+        self.rest_on(id);
+        if self.help().is_none() {
+            // Beside a rack's pads, the cards scroll under their own end of the panel.
+            let panel = self.studio.tree.rect(self.studio.ids.sound.id);
+            let point = [panel.x + panel.w - 2.0, panel.y + 2.0];
+            let delta = [self.middle(id)[0] - panel.x - panel.w / 2.0, 0.0];
+            self.send(Event::Scroll { point, delta });
+            self.studio.layout(self.size, &mut self.text);
+            self.leave();
+            self.move_to(self.middle(id));
+            self.rest();
+        }
+        let said = self.help();
+        let said = said.unwrap_or_else(|| panic!("no box for {line:?} at {:?}", self.size));
+        assert!(said.ends_with(line), "{said:?} {line:?}");
+        let size = self.size;
+        let area = self.studio.tree.help_area().expect("a box shows");
+        assert!(area.x >= 0.0 && area.y >= 0.0, "{size:?} {area:?}");
+        assert!(area.x + area.w <= size.w, "{size:?} {area:?}");
+        assert!(area.y + area.h <= size.h, "{size:?} {area:?}");
+        assert!(area.intersect(self.studio.tree.rect(id)).is_empty());
+    }
+}
+
+#[test]
+fn every_usual_name_shows_in_a_box_inside_the_window() {
+    for size in [crate::SMALLEST_WINDOW, LARGE] {
+        // Each card, with the ID of the device that it is for.
+        let mut cards: Vec<(&str, Test)> = vec![
+            (synth::ID, with_instrument(Track::SYNTH, size)),
+            (drum_kit::ID, with_instrument(drum_kit::ID, size)),
+        ];
+        let mut pads = Test::new();
+        pads.resize(size);
+        let add = ActionId::AddTrack(drum_kit::ID);
+        pads.studio.run(add, false, &mut pads.text);
+        pads.show_sound_tab();
+        cards.push((one_drum::IDS[0].1, pads));
+        for (_, kind) in EFFECTS {
+            let mut t = with_instrument(Track::SYNTH, size);
+            t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
+            t.studio.layout(t.size, &mut t.text);
+            cards.push((kind, t));
+        }
+        let mut checked = std::collections::BTreeSet::new();
+        for (kind, mut t) in cards {
+            // A card of an effect comes after the synth's, whose controls are in the list too.
+            let is_effect = EFFECTS.iter().any(|(_, effect)| *effect == kind);
+            let card = is_effect.then(|| *t.studio.sound_panel.cards().last().expect("a card"));
+            t.for_each_control(|t, id, parameter, _| {
+                let elsewhere =
+                    card.is_some_and(|card| !t.studio.tree.children(card).contains(&id));
+                let Some(line) = also_called(kind, parameter.id).filter(|_| !elsewhere) else {
+                    return;
+                };
+                // A filter's types are icons, each with a box.
+                let types = if kind == filter::ID && parameter.name == "Type" {
+                    t.studio.tree.children(id).to_vec()
+                } else {
+                    vec![id]
+                };
+                for id in types {
+                    t.check_usual_name(id, line);
+                }
+                checked.insert((kind, parameter.id.0));
+            });
+        }
+        // 14 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb and 1 of Filter.
+        assert_eq!(checked.len(), 28, "{size:?} {checked:?}");
+
+        let mut t = Test::new();
+        t.resize(size);
+        t.studio.run(ActionId::Expand, false, &mut t.text);
+        t.studio.layout(t.size, &mut t.text);
+        t.studio.update();
+        t.studio.layout(t.size, &mut t.text);
+        // The list gives way to the buttons in a narrow window, and then has no box.
+        assert_eq!(t.is_visible(t.studio.ids.lane), size == LARGE, "{size:?}");
+        if size == LARGE {
+            t.check_usual_name(t.studio.ids.lane, usual_names::LANE);
         }
     }
 }

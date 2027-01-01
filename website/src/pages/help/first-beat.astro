@@ -1,27 +1,32 @@
 ---
-import Base from '../../layouts/Base.astro';
-import Next from '../../components/Next.astro';
+import Help from '../../layouts/Help.astro';
+import DrumGrid from '../../components/DrumGrid.astro';
+import Shot from '../../components/Shot.astro';
 ---
 
-<Base
-  page="help/first-beat/"
-  title="Make your first beat | Echea"
-  description="A two-bar beat with a bass line, saved as a sound file."
->
-<article class="doc">
-<h1>Make your first beat</h1>
-<p class="lead">You will make a two-bar beat with a bass line, and save it as a sound file.</p>
-<ol>
-<li><b>Start an empty song.</b> Press ⌘N. (The first time you open Echea there is a short loop to play with. "Start empty" clears it.)</li>
-<li><b>Add drums.</b> Choose "+ Add track", then "Drums". You will see a row of boxes for each drum. Each box is a sixteenth of a bar, so one beat is four boxes.</li>
-<li><b>Add the kick.</b> On the Kick row, click boxes 1 and 9 in each bar.</li>
-<li><b>Add the snare.</b> On the Snare row, click boxes 5 and 13 in each bar.</li>
-<li><b>Add the hats.</b> Drag along the Closed hat row to fill several boxes at once.</li>
-<li><b>Press Space.</b> The two bars go round while you change them. Drag a hit up to make it louder, or down to make it softer.</li>
-<li><b>Choose a bass.</b> Click the first track, "Track 1". In the Instruments list on the left, press ▸ beside a bass to hear it. Click the one you like.</li>
-<li><b>Write the bass line.</b> Press ⌘1 to see the track's notes. Double-click in the grid to add a few low notes, at the same moments as the kick.</li>
-<li><b>Keep it.</b> Press ⌘S to save the song, or ⌘E to make a WAV file that you can send to anyone.</li>
+<Help slug="first-beat" lead="You will make a two-bar beat with a bass line, and save it as a sound file.">
+<ol class="steps">
+<li><h2>Start an empty song</h2>
+<p>Press <kbd>⌘N</kbd>. (The first time you open Echea there is a short loop to play with. "Start empty" clears it.)</p></li>
+<li><h2>Add drums</h2>
+<p>Choose "+ Add track", then "Drums". You will see a row of boxes for each drum. Each box is a sixteenth of a bar, so one beat is four boxes.</p></li>
+<li><h2>Add the kick</h2>
+<p>On the Kick row, click boxes 1 and 9 in each bar.</p>
+<DrumGrid add="Kick" caption="One bar. Both bars are the same." /></li>
+<li><h2>Add the snare</h2>
+<p>On the Snare row, click boxes 5 and 13 in each bar.</p>
+<DrumGrid add="Snare" caption="The snare added to the kick." /></li>
+<li><h2>Add the hats</h2>
+<p>Drag along the Closed hat row to fill several boxes at once.</p>
+<DrumGrid add="Closed hat" caption="An example: every box on the Closed hat row filled." /></li>
+<li><h2>Press <kbd>Space</kbd></h2>
+<p>The two bars go round while you change them. Drag a hit up to make it louder, or down to make it softer.</p></li>
+<li><h2>Choose a bass</h2>
+<p>Click the first track, "Track 1". In the Instruments list on the left, press ▸ beside a bass to hear it. Click the one you like.</p>
+<figure class="shot narrow"><div class="pic"><Shot name="bass" width={440} height={501} alt="The Bass group in the Instruments list, with names such as Deep Water and Loose Wire." /></div><figcaption>Point at a bass to see its ▸.</figcaption></figure></li>
+<li><h2>Write the bass line</h2>
+<p>Press <kbd>⌘1</kbd> to see the track's notes. Double-click in the grid to add a few low notes, at the same moments as the kick.</p></li>
+<li><h2>Keep it</h2>
+<p>Press <kbd>⌘S</kbd> to save the song, or <kbd>⌘E</kbd> to make a WAV file that you can send to anyone.</p></li>
 </ol>
-</article>
-<Next path="help/drum-parts/" name="Build drum parts" about="Steps, kits, pads and your own sounds." />
-</Base>
+</Help>

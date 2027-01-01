@@ -991,8 +991,8 @@ fn hints_and_messages_fit_the_smallest_window() {
         "Arrows move the chosen notes. Hold Shift to change their length or octave.",
         "Arrows move the chosen hits.",
         "Another clip is in the way, so the length has not changed.",
-        "This part is now 12 bars long, and repeats to fill the loop.",
-        "This part is now 12 bars long. Notes after that are hidden, not deleted.",
+        "This clip is now 12 bars long, and repeats to fill the loop.",
+        "This clip is now 12 bars long. Notes after that are hidden, not deleted.",
     ]
     .map(&mut width);
     let empty = width(t.studio.status());

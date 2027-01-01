@@ -1,14 +1,14 @@
 ---
 import Base from '../../layouts/Base.astro';
+import Shot from '../../components/Shot.astro';
+import { groups } from '../../components/help.js';
+import '../../styles/help.css';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const pages = [
-['install', 'Install and open Echea', 'There is no download yet. Here is how to build it yourself.'],
-['first-beat', 'Make your first beat', 'A two-bar beat with a bass line, saved as a sound file.'],
-['save-and-export', 'Save and export', 'Where your song is, how to go back and how to share the sound.'],
-['write-notes', 'Write notes', 'Add, move, copy and lengthen notes.'],
-['drum-parts', 'Build drum parts', 'Steps, kits, pads and your own sounds.'],
-['fix-a-problem', 'Fix a problem', 'No sound, a sudden close or a song that will not open.']];
+const [[startName, start], ...others] = groups;
+const [install, beat] = start;
+// The other groups of guides, in columns of their own.
+const url = (guide) => `${base}help/${guide.slug}/`;
 ---
 
 <Base
@@ -16,8 +16,18 @@ const pages = [
   title="Help | Echea"
   description="Short guides to installing Echea, making a first beat and fixing common problems."
 >
-<div class="in banner"><h1>Help</h1><p class="lead">Short guides to the things you will want to do first.</p></div>
-<nav class="in index" aria-label="Help pages">
-{pages.map(([path, name, about]) => <a href={`${base}help/${path}/`}><h2>{name}</h2><p>{about}</p></a>)}
-</nav>
+<div class="view in landing">
+<div class="top"><h1>Help</h1><p class="lead">Short guides to the things you will want to do first.</p></div>
+<section class="start" aria-labelledby="start"><h2 id="start">{startName}</h2><div class="two">
+<a class="card" href={url(install)}><h3>{install.name}</h3><p>{install.about}</p></a>
+<a class="card beat1" href={url(beat)}><div><h3>{beat.name}</h3><p>{beat.about}</p></div><figure class="shot"><div class="pic"><Shot name="steps" width={2304} height={660} alt="" /></div></figure></a>
+</div></section>
+<div class="cols">
+{others.map(([group, list], at) => <section aria-labelledby={`group-${at}`}><h2 id={`group-${at}`}>{group}</h2><div>
+{list.map((guide) => <div class="topic"><h3><a href={url(guide)}>{guide.name}</a></h3><p>{guide.about}</p><ul>
+{guide.sections.map(([id, name]) => <li><a href={`${url(guide)}#${id}`}>{name}</a></li>)}
+</ul></div>)}
+</div></section>)}
+</div>
+</div>
 </Base>

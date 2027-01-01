@@ -223,6 +223,7 @@ impl Widget for RailButton {
             name: self.name.into(),
             shortcut: self.shortcut.clone(),
             about: self.about.into(),
+            ..Help::default()
         })
     }
 

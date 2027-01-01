@@ -123,7 +123,7 @@ impl Widget for Tool {
         (!self.has_words()).then(|| Help {
             name: self.label.clone(),
             shortcut: String::new(),
-            about: "".into(),
+            ..Help::default()
         })
     }
 

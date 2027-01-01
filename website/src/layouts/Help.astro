@@ -1,0 +1,39 @@
+---
+// One help guide: the list of guides down the side, the reading beside it.
+import Base from './Base.astro';
+import HelpList from '../components/HelpList.astro';
+import { guides } from '../components/help.js';
+import '../styles/help.css';
+
+const { slug, lead } = Astro.props;
+const at = guides.findIndex((guide) => guide.slug === slug);
+const { name, about } = guides[at];
+const before = guides[at - 1];
+const after = guides[at + 1];
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+<Base page={`help/${slug}/`} title={`${name} | Echea`} description={about}>
+<div class="view in help">
+<nav class="side" aria-label="Help"><HelpList slug={slug} /></nav>
+<details class="topics"><summary>Help topics</summary><nav aria-label="Help topics"><HelpList slug={slug} /></nav></details>
+<article class="art">
+<div class="top"><h1>{name}</h1><p class="lead">{lead ?? about}</p></div>
+<slot />
+<nav class="pn" aria-label="Previous and next">
+{before && <a class="prev" href={`${base}help/${before.slug}/`}><small>Previous</small><b>{before.name}</b></a>}
+{after && <a class="nx" href={`${base}help/${after.slug}/`}><small>Next</small><b>{after.name}</b></a>}
+</nav>
+</article>
+</div>
+<script is:inline>{
+// The section being read is marked at the side.
+const links=[...document.querySelectorAll('.side .secs a')],heads=[...document.querySelectorAll('.art>h2')];
+const spy=()=>{let n=-1;heads.forEach((h,i)=>{if(h.getBoundingClientRect().top<innerHeight*.35)n=i});
+links.forEach((a,i)=>a.classList.toggle('here',i===n))};
+addEventListener('scroll',spy,{passive:true});spy();
+// On a narrow screen, choosing a section closes the list that was covering it.
+const topics=document.querySelector('.topics');
+topics.addEventListener('click',e=>{if(e.target.closest('a'))topics.open=false});
+}</script>
+</Base>
