@@ -5,7 +5,7 @@
 //! cargo bench -p fq-compiler --bench tracks
 //! ```
 //!
-//! Each block has 256 samples at 48 kHz, so there are 5,333 µs for it. Issue 151 allows
+//! Each block has 256 samples at 48 kHz, so there are 5,333 µs for it. The target allows
 //! half of that without effects. With effects, there is no limit yet.
 //!
 //! The system may interrupt any block, which makes the worst run look slow. Every run plays

@@ -342,13 +342,20 @@ for command in "gh pr merge 7" "gh pr merge" "gh pr -R a/b merge 7" "gh -R a/b p
   "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" \
   "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'" \
   "gh api graphql -F query=@m.graphql" \
-  "curl -X PUT https://api.github.com/$pull/merge"; do
+  "curl -X PUT https://api.github.com/$pull/merge" \
+  "gh api -X PUT '$pull/merge?merge_method=squash'" "gh api -X PUT $pull/merge/" \
+  "gh api graphql -fquery='mutation { mergePullRequest(input: {}) { clientMutationId } }'" \
+  "gh api -iXPUT $pull/merge" $'bash <<E\ngh pr merge 7\nE' $'sh -s <<\'E\'\ngh api -X PUT repos/a/b/pulls/7/merge\nE' \
+  'curl -X PUT "$url"' "curl -XPUT 'https://api.github.com/$pull/merge?x=1'" 'curl -X PUT "$api/pulls/7/merge"' \
+  "curl https://api.github.com/graphql -d '{\"query\":\"mutation { mergePullRequest }\"}'" \
+  "find . -maxdepth 0 -exec gh pr merge 7 \\;" '$(which gh) pr merge 7' "echo 7 | xargs gh pr merge"; do
   asks "$command" "$command"
 done
 for command in "gh pr view 7" "gh pr view 7 --json mergeable" "git merge origin/main" "git commit -m 'explain gh pr merge'" \
   "gh api $pull/merge" "gh api $pull" "gh api -X POST repos/a/b/issues/7/comments -f body=merge" \
   "gh api graphql -f query='{ viewer { login } }'" "echo gh pr merge" "gh pr merge --help" \
-  $'git commit -m "x\n\ngh pr merge now asks"'; do
+  $'git commit -m "x\n\ngh pr merge now asks"' "gh api '$pull/files?per_page=100'" "curl -s https://api.github.com/$pull" \
+  $'cat > notes <<E\ngh pr merge 7\nE' "find . -name merge"; do
   quiet "$command" "$command"
 done
 for name in mcp__github__merge_pull_request mcp__github__enable_pr_auto_merge mcp__Linear__MergePullRequest \

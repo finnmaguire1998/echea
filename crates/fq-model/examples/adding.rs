@@ -1,4 +1,4 @@
-//! Times adding 1,000 and 10,000 notes, one at a time, to one clip. Issue 161 says that
+//! Times adding 1,000 and 10,000 notes, one at a time, to one clip. The target is that
 //! the second takes less than 10 times as long as the first, within 20%.
 //!
 //! Needs a release build, and a quiet Mac for a final result:

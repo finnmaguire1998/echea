@@ -35,13 +35,21 @@ gh_merges() {
   local method='' sends='' endpoint='' file='' word
   while [ $# -gt 0 ]; do
     case $1 in
-      -X | --method) method=${2:-}; shift ;;
-      -X* | --method=*) method=${1#-X}; method=${method#--method=} ;;
-      -f | -F | --field | --raw-field) sends=1; [[ ${2:-} == *=@* ]] && file=1 ;;
+      --method) method=${2:-}; shift ;;
+      --method=*) method=${1#*=} ;;
+      --field | --raw-field) sends=1; [[ ${2:-} == *=@* ]] && file=1; shift ;;
+      --field=* | --raw-field=*) sends=1; [[ $1 == *=*=@* ]] && file=1 ;;
       --input) sends=1; file=1; shift ;;
-      -H | --header | -q | --jq | -t | --template) shift ;;
+      --input=*) sends=1; file=1 ;;
+      --header | --jq | --template | --hostname | --cache | --preview) shift ;;
+      --*) ;;
+      # Short options may be written together, with a value joined on, as in `-iXPUT`.
+      -f | -F) sends=1; [[ ${2:-} == *=@* ]] && file=1; shift ;;
+      -[fF]?*) sends=1; [[ $1 == *=@* ]] && file=1 ;;
+      -H | -q | -t | -p) shift ;;
+      -[Hqtp]?*) ;;
+      -*X*) method=${1#*X}; method=${method#=}; if [ -z "$method" ]; then method=${2:-}; shift; fi ;;
       -*) ;;
-      *=*) ;;
       *) if [ -z "$endpoint" ]; then endpoint=$1; fi ;;
     esac
     [ $# -eq 0 ] || shift
@@ -49,12 +57,14 @@ gh_merges() {
   [ -n "$method" ] || method=${sends:+POST}
   method=$(tr '[:lower:]' '[:upper:]' <<<"${method:-GET}")
   if [ "$method" = GET ]; then return 1; fi
+  endpoint=${endpoint%%\?*}
+  endpoint=${endpoint%/}
   case $endpoint in
     *graphql*)
       # A query kept in a file can't be read here.
       [ -n "$file" ] && return 0
       for word in "${all[@]}"; do
-        [[ $word =~ (mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|updateRef) ]] && return 0
+        [[ $word =~ $mutations ]] && return 0
       done
       return 1 ;;
     */pulls/*/merge | */merges | */auto_merge | */git/refs/heads/main) return 0 ;;
@@ -63,21 +73,40 @@ gh_merges() {
     *) return 1 ;;
   esac
 }
+mutations='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|updateRef'
+merging="/pulls/[^/]*/merge|/merges($|\\?)|auto_merge|$mutations"
 
-commands=$(jq -r '.tool_input.command // empty' <<<"$input" \
-  | perl "$hooks/commands.pl" "$(jq -r '.cwd' <<<"$input")")
+# Succeeds for arguments of `curl` that may merge something.
+curl_merges() {
+  local word writes='' unknown=''
+  for word in "$@"; do
+    [[ $word =~ /pulls/[^/]*/merge|/merges($|\?)|auto_merge|$mutations ]] && return 0
+    [[ $word =~ ^(-[a-zA-Z]*X|--request=)?(PUT|PATCH|POST)$ ]] && writes=1
+    [[ $word == *$'\x01'* ]] && unknown=1
+  done
+  [ -n "$writes" ] && [ -n "$unknown" ]
+}
+
+command=$(jq -r '.tool_input.command // empty' <<<"$input")
+# commands.pl leaves out heredocs, which hold commands when a shell reads them.
+if grep -Eq '(^|[;&|({[:space:]/])(ba|z|da)?sh([[:space:]]+-[A-Za-z]+)*[[:space:]]*<<' <<<"$command" \
+  && grep -Eq "pr[[:space:]]+merge|/merge|$mutations" <<<"$command"; then
+  ask
+fi
+
+commands=$(perl "$hooks/commands.pl" "$(jq -r '.cwd' <<<"$input")" <<<"$command")
 while IFS=$'\t' read -r -a words; do
   if [ ${#words[@]} -lt 2 ]; then continue; fi
   all=("${words[@]:1}")
   case ${all[0]} in
     gh) if gh_merges "${all[@]:1}"; then ask; fi ;;
-    xargs)
+    # These run a command given among their arguments.
+    xargs | find | parallel)
       for i in "${!all[@]}"; do
         if [ "${all[$i]##*/}" = gh ] && gh_merges "${all[@]:$((i + 1))}"; then ask; fi
       done ;;
-    curl)
-      for word in "${all[@]}"; do
-        case $word in *api.github.com*/pulls/*/merge | *api.github.com*/merges | *api.github.com*/auto_merge) ask ;; esac
-      done ;;
+    curl) if curl_merges "${all[@]:1}"; then ask; fi ;;
+    # A command named only when it runs, such as `$(which gh)`.
+    *$'\x01'*) if gh_merges "${all[@]:1}"; then ask; fi ;;
   esac
 done <<<"$commands"

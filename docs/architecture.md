@@ -114,7 +114,7 @@ pub trait Device: Send {
 }
 ```
 
-Parameters declare range, unit, curve and smoothing once. The app's controls read that declaration, and saved songs refer to parameters by its permanent IDs. Automation, modulation (#107) and MIDI learn are planned to read it too.
+Parameters declare range, unit, curve and smoothing once. The app's controls read that declaration, and saved songs refer to parameters by its permanent IDs. Automation, modulation and MIDI learn are planned to read it too.
 
 ## Media
 

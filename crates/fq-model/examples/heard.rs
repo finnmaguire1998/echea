@@ -1,4 +1,4 @@
-//! Times working out where 16,384 notes are heard, for the timing of a clip. Issue 191 asks
+//! Times working out where 16,384 notes are heard, for the timing of a clip. The target asks
 //! for this number, and sets no limit.
 //!
 //! Needs a release build, and a quiet Mac for a final result:
