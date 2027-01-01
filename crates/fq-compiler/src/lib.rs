@@ -259,9 +259,9 @@ mod tests {
     use fq_engine::nodes::Synth;
     use fq_model::{
         Chain, Clip, ClipId, ClipTimes, Command, ControlId, Effect, Instrument, MoveKind, Note,
-        NoteId, NoteMoveKind, Sound, Track,
+        NoteId, NoteMoveKind, Sound, Swing, Track,
     };
-    use fq_time::{TICKS_PER_SIXTEENTH, Tempo};
+    use fq_time::{TICKS_PER_SIXTEENTH, Tempo, grid::GridSize};
 
     use super::*;
     use crate::band::check;
@@ -799,6 +799,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_exported_song_swings_as_it_does_when_played() {
+        let own =
+            |_: TrackId, _: &Track| Box::new(fq_devices::synth::Synth::new()) as Box<dyn Device>;
+        let straight = moving_melody();
+        let mut song = straight.clone();
+        let swing = Swing {
+            grid: GridSize::Eighth,
+            late: 13_440,
+        };
+        song.apply(Command::SetSwing(swing)).unwrap();
+        let end = end(&song);
+        let sounds = Sounds::default();
+        let export = |song: &Song| {
+            let file = render_to_end(song, &sounds, own, RATE, &mut |_| true);
+            file.unwrap().unwrap().0
+        };
+        let file = export(&song);
+        let (left, _) = render_offline(&song, &sounds, 0, own, RATE, 256, end).unwrap();
+        assert!(file[..end] == left);
+        assert!(export(&straight)[..end] != left);
+    }
+
     /// Writes down the pitch of each note that ends.
     struct Ends {
         ended: Arc<Mutex<Vec<u8>>>,
@@ -1089,8 +1112,13 @@ mod tests {
                 let tracks: Vec<_> = song.tracks().collect();
                 let place = below(tracks.len() as u64) as usize;
                 let (track, clip) = (tracks[place].0, tracks[place].1.clips().next().unwrap().0);
-                let command = match below(11) {
+                let command = match below(12) {
                     0 => Command::RemoveNote(some),
+                    11 => {
+                        let grid = [GridSize::Eighth, GridSize::Sixteenth][below(2) as usize];
+                        let late = below(grid.ticks() as u64 / 2 + 1) as i64;
+                        Command::SetSwing(Swing { grid, late })
+                    }
                     10 => {
                         let kind = MoveKind::ALL[below(3) as usize];
                         let (least, most) = kind.values().into_inner();
