@@ -42,6 +42,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
 | `media` | Reads whole sound files into memory, for the sampler and recorded instruments. Planned: waveform peaks, streaming and time-stretch | yes, checked |
+| `maker` | For the planned instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |

@@ -74,6 +74,8 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.fq-engine]
 opt-level = 2
+[profile.dev.package.fq-maker]
+opt-level = 2
 [profile.dev.package.fq-media]
 opt-level = 2
 
