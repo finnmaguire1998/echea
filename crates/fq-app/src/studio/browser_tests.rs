@@ -890,3 +890,28 @@ fn long_names_that_differ_near_their_end_can_be_told_apart() {
         assert!(shown.contains('…') && shown.ends_with(end), "{drawn:?}");
     }
 }
+
+#[test]
+fn a_sound_file_s_usual_names_show_in_a_box_inside_the_window() {
+    for size in [crate::SMALLEST_WINDOW, (1280.0, 800.0)] {
+        let sounds = Sounds::new();
+        let mut t = sounds.with_folder();
+        t.open_folders();
+        t.click_name("Kick 2.wav");
+        t.press_key_and_wait(Key::Enter);
+        t.wait_for_sounds();
+        t.resize(size);
+        t.show_sound_tab();
+        if let Some(more) = t.studio.sound_panel.more_button() {
+            t.click_on(more);
+        }
+        let controls = t.studio.sound_panel.controls();
+        let named: Vec<_> = controls
+            .filter_map(|(id, p)| Some((id, crate::usual_names::also_called(sampler::ID, p.id)?)))
+            .collect();
+        assert_eq!(named.len(), 2, "{size:?}");
+        for (id, line) in named {
+            t.check_usual_name(id, line);
+        }
+    }
+}

@@ -270,6 +270,7 @@ impl Widget for Button {
             name: self.name.unwrap_or(&self.label).into(),
             shortcut: self.shortcut.clone(),
             about: self.about.clone(),
+            ..Help::default()
         })
     }
 

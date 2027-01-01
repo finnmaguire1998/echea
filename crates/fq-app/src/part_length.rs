@@ -134,7 +134,7 @@ pub fn cannot_double(song: &Song, clip: ClipId) -> Option<&'static str> {
     let found = song.clip(clip)?;
     let times = found.times();
     if !can_change(times) {
-        return Some("This clip starts partway through its part.");
+        return Some("This clip starts partway through its notes.");
     }
     let part = times.loop_length;
     if times.start + 2 * part > Song::LONGEST {
