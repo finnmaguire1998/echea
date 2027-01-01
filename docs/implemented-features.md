@@ -173,6 +173,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 ## Drum pads
 
 - A new drum track has sixteen pads, with a drum on six of them. Add more drums to the empty ones, and use the arrows to reach further pads.
+- Twelve drums to choose from: the six of the drum kit, and a rim, shaker, cowbell, crash, ride and hand drum. Each has a control of its own, such as how metallic the crash is.
 - Give each pad its own effects, volume and pan. Mute it, or hear it alone.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
 - Drag a pad to move it, or to swap it with another. Its notes go with it.
