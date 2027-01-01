@@ -42,7 +42,7 @@ The synth and its effects draw what they do. Drag the points, and hear the chang
 
 | | |
 |---|---|
-| **Write** | A piano roll with keys and scales, quantise, and tools that strum, reverse and fill |
+| **Write** | A piano roll with keys and scales, quantise (snapping notes to the beat), and tools that strum, reverse and fill |
 | **Play and record** | Your computer's keys or a MIDI keyboard, with the sustain pedal and both wheels |
 | **Drums** | Sixteen ready-made kits and sixteen pads, each with its own effects |
 | **Sounds** | 121 ready-made synth sounds, and your own sound files |
@@ -61,7 +61,7 @@ Echea has its own audio engine and draws its own interface on the graphics chip.
 |---|---|
 | Opening | 0.16 s (0.68 s the first time) |
 | At rest, with the starter loop or a 16-track song open | 0.1% of the processor or less |
-| A busy song looping for 3 hours, with no window on screen | No dropouts |
+| A busy song looping for 3 hours, with no window on screen | No gaps in the sound |
 | Slowest time to make 5.3 ms of sound, in those 3 hours | 2.1 ms |
 
 Measured on 1 January 2027 on a MacBook Air with an M3 chip and 16 GB of memory, with its screen locked. Your Mac and your songs may differ.
@@ -92,7 +92,7 @@ To change the code, start with [Contributing](CONTRIBUTING.md#working-on-the-cod
 
 ## What comes next
 
-Echea is for macOS first. Windows, Linux and the web are planned, and later, playing live. See the [roadmap](docs/roadmap.md) and the [planned features](docs/features.md).
+Echea is for macOS first. Playing live is planned, and so are Windows, Linux and the web. See the [roadmap](docs/roadmap.md) and the [planned features](docs/features.md).
 
 ## Report a fault or suggest an idea
 
