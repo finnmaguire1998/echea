@@ -135,7 +135,7 @@ Before you open a pull request, run every check with one command. It needs `carg
 scripts/check.sh
 ```
 
-Nothing tests Windows or Linux automatically. If your change could behave differently there, such as file paths or open files, say so in the pull request.
+GitHub runs these checks on Linux and a smaller set on a Mac. Nothing tests Windows. If your change could behave differently there, such as file paths or open files, say so in the pull request.
 
 `scripts/check.sh` leaves these two out. Run both as well:
 

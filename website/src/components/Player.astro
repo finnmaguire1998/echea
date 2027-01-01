@@ -86,6 +86,10 @@ const narrow=matchMedia('(max-width: 640px)');
 const focusable=()=>document.querySelectorAll('.crop').forEach(c=>narrow.matches?c.tabIndex=0:c.removeAttribute('tabindex'));
 narrow.addEventListener('change',focusable);
 focusable();
+// On a phone the full list of features is folded by kind.
+const fold=()=>document.querySelectorAll('.list details').forEach(d=>{d.open=!narrow.matches;d.firstElementChild.tabIndex=narrow.matches?0:-1});
+narrow.addEventListener('change',fold);
+fold();
 // On a phone, start the picture at the tracks.
 if(app&&app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
 }</script>
