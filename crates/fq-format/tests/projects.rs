@@ -84,7 +84,7 @@ fn the_file_can_be_read_and_compared() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let expected = r#"{
   "format": "freequency",
-  "version": 16,
+  "version": 17,
   "song_id": "ID",
   "created": 1798571825,
   "made_from": null,
@@ -713,7 +713,7 @@ fn the_journal_is_written_in_a_form_that_people_can_read() {
     let (id, made_from) = (identity.id, identity.made_from.unwrap());
     let expected = [
         format!(
-            "{{\"journal\":17,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
+            "{{\"journal\":18,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
              \"created\":1798571825,\"made_from\":\"{made_from}\"}}\n"
         ),
         "{\"edits\":[{\"remove\":1},{\"tempo\":150.0}]}\n".into(),
@@ -901,8 +901,8 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["17", "999999999999999999999999", "16.5"] {
-        let newer = text().replacen(r#""version": 16"#, &format!(r#""version": {version}"#), 1);
+    for version in ["18", "999999999999999999999999", "17.5"] {
+        let newer = text().replacen(r#""version": 17"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
             let error = open_text(&text).err().unwrap();
@@ -924,7 +924,7 @@ fn a_newer_journal_is_kept_but_not_used() {
     drop(project);
     let journal = path.join("journal.log");
     let text = fs::read_to_string(&journal).unwrap();
-    fs::write(&journal, text.replacen(":17,", ":18,", 1)).unwrap();
+    fs::write(&journal, text.replacen(":18,", ":19,", 1)).unwrap();
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.unsaved, None);
     assert!(
@@ -3256,7 +3256,7 @@ fn a_project_from_before_song_ids_still_opens() {
     drop(project);
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let lines = format!(
-        "\"version\": 16,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
+        "\"version\": 17,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
         identity.id
     );
     let text = text.replace(",\n        \"zones\": []", "");
@@ -3821,7 +3821,7 @@ fn a_new_instrument_comes_back_from_the_journal() {
     drop(opened);
 
     // The version before had every line but this one, so its journals still open.
-    let older = whole.replacen(r#"{"journal":17,"#, r#"{"journal":10,"#, 1);
+    let older = whole.replacen(r#"{"journal":18,"#, r#"{"journal":10,"#, 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

@@ -723,8 +723,13 @@ impl PianoRoll {
         self.moves = moving.map(|(id, moves)| (id, Arc::clone(moves))).collect();
         self.heard_starts.clear();
         if let Some(clip) = clip.filter(|clip| clip.timing().is_some()) {
-            let pairs = self.notes.iter().zip(clip.heard_notes());
-            let starts = pairs.map(|((id, note), (_, heard))| (*id, (note.start, heard.start)));
+            // Notes that are off are not among those that are heard.
+            let played: BTreeMap<_, _> = self.notes.iter().copied().collect();
+            let pairs = clip.heard_notes().into_iter();
+            let starts = pairs.filter_map(|(id, heard)| {
+                let note = played.get(&id)?;
+                Some((id, (note.start, heard.start)))
+            });
             self.heard_starts
                 .extend(starts.filter(|(_, (start, heard))| start != heard));
         }

@@ -106,7 +106,8 @@ fn wheel_moves(
 mod tests {
     use std::ops::Range;
 
-    use fq_model::{ClipId, ClipTimes, Command};
+    use fq_model::{ClipId, ClipTimes, Command, Timing};
+    use fq_time::grid::GridSize;
     use fq_time::TICKS_PER_SIXTEENTH as STEP;
 
     use super::*;
@@ -170,6 +171,47 @@ mod tests {
 
     fn at_start(steps: i64) -> ClipTimes {
         ClipTimes::new(0, steps * STEP)
+    }
+
+    #[test]
+    fn a_note_that_is_off_is_not_heard_and_changes_nothing_else() {
+        let note = |pitch, start| Note {
+            pitch,
+            start,
+            length: STEP,
+            velocity: 100,
+        };
+        // Held by the pedal, and quantised, beside and against notes that are off.
+        let song_with = |off: bool| {
+            let mut song = Song::default();
+            let (_, clip) = first(&song);
+            let mut notes = vec![note(60, 10), note(64, 0), note(62, 4 * STEP)];
+            if off {
+                notes.extend([note(60, 2 * STEP), note(67, 0)]);
+            }
+            for new in notes {
+                let id = song.new_note_id();
+                song.apply(Command::AddNote(clip, id, new)).unwrap();
+                if off && (new.start == 2 * STEP || new.pitch == 67) {
+                    song.apply(Command::SwitchNote(id, false)).unwrap();
+                }
+            }
+            let press = vec![(0, 1), (6 * STEP, 0)];
+            song.apply(Command::SetMoves(clip, Pedal, 0..8 * STEP, press))
+                .unwrap();
+            let timing = Timing {
+                grid: GridSize::Sixteenth,
+                strength: 100,
+            };
+            song.apply(Command::SetTiming(clip, Some(timing))).unwrap();
+            song
+        };
+        let heard = |song: &Song| {
+            let track = song.tracks().next().unwrap().0;
+            track_notes(song, track)
+        };
+        assert_eq!(heard(&song_with(true)), heard(&song_with(false)));
+        assert_eq!(heard(&song_with(true)).len(), 3);
     }
 
     #[test]
