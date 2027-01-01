@@ -283,6 +283,19 @@ for (const path of ['features/', 'technical/']) {
   });
 }
 
+test('an effect button starts where the melody does', async ({ page }) => {
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when, offset) {
+      window.startedFrom = offset;
+      return start.call(this, when, offset);
+    };
+  });
+  await page.goto('features/');
+  await page.locator('[data-clip="fx-echo"]').click();
+  await expect.poll(() => page.evaluate(() => window.startedFrom)).toBeCloseTo(11.43, 1);
+});
+
 const help = ['', 'install/', 'first-beat/', 'save-and-export/', 'write-notes/', 'drum-parts/', 'fix-a-problem/'];
 
 for (const path of help.map((name) => `help/${name}`)) {
