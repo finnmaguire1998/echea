@@ -173,8 +173,6 @@ impl Widget for Position {
 pub struct Going {
     /// What the field held when it opened.
     shown: String,
-    /// Whether the field has had the keyboard yet.
-    focused: bool,
 }
 
 impl<O: Output> Studio<O> {
@@ -204,10 +202,7 @@ impl<O: Output> Studio<O> {
                 let _ = field.event(ctx, &all);
             });
         self.tracks.to_focus = Some(field);
-        self.going = Some(Going {
-            shown,
-            focused: false,
-        });
+        self.going = Some(Going { shown });
     }
 
     /// Where the song is, or where it would start.
@@ -281,13 +276,9 @@ impl<O: Output> Studio<O> {
 
     /// Closes the field, and changes nothing, once the keyboard has left it.
     pub(super) fn follow_going(&mut self) {
-        let has_keyboard = self.tree.focused() == Some(self.ids.position_field);
-        let Some(going) = &mut self.going else {
-            return;
-        };
-        let left = going.focused && !has_keyboard;
-        going.focused |= has_keyboard;
-        if left {
+        // Until the next layout, the field may still be waiting for it.
+        let waits = self.tracks.to_focus == Some(self.ids.position_field);
+        if !waits && self.tree.focused() != Some(self.ids.position_field) {
             self.finish_going(false);
         }
     }

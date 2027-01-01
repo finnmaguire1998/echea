@@ -159,6 +159,18 @@ fn escape_and_leaving_the_box_change_nothing() {
 }
 
 #[test]
+fn tab_closes_the_box_even_before_anything_is_typed() {
+    let mut t = Test::new();
+    t.open_box();
+    t.key(Key::Tab);
+    assert!(!t.is_going(), "opened by a click");
+    t.focus_by_key(t.studio.ids.position);
+    t.key(Key::Enter);
+    t.key(Key::Tab);
+    assert!(!t.is_going(), "opened by Return");
+}
+
+#[test]
 fn return_with_nothing_typed_stays_where_the_song_is() {
     let mut t = Test::new();
     t.lengthen();
