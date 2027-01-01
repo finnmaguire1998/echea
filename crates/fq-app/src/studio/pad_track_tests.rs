@@ -121,6 +121,10 @@ fn the_song_sounds_the_same_after_either() {
         };
         (info.volume_db, info.pan) = (-4.0, 0.6);
         t.studio.apply(Command::ChangePad(id, info));
+        let effect = t.studio.song().new_device_id();
+        let new = Box::new(Effect::new(echo::ID));
+        t.studio
+            .apply(Command::AddEffect(Chain::Pad(id), effect, 0, new));
         let track = t.studio.tracks.chosen;
         let mut info = t.studio.song().track(track).unwrap().info().clone();
         (info.volume_db, info.pan) = (-5.0, -0.4);
@@ -205,6 +209,17 @@ fn a_solo_of_the_track_goes_with_the_pad() {
     let new = t.studio.tracks.chosen;
     assert!(t.studio.solo.contains(&new));
     assert_eq!(t.studio.solo.len(), 2);
+}
+
+#[test]
+fn a_solo_of_the_pad_goes_with_its_copy() {
+    let mut t = beat();
+    t.pad_menu(SNARE, Choice::Solo);
+    t.pad_menu(SNARE, Choice::CopyOut);
+    let (_, new) = t.studio.song().tracks().nth(2).unwrap();
+    let copy = new.pads().next().unwrap().0;
+    // The muted pad that stays would otherwise be heard along with its copy.
+    assert_eq!(t.studio.sound_panel.solo, [copy].into());
 }
 
 #[test]

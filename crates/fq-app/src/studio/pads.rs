@@ -313,6 +313,11 @@ impl<O: Output> Studio<O> {
         let moved = self.song().track(new).and_then(|track| track.pads().next());
         let moved = moved.map(|(id, _)| id);
         if let Some(moved) = moved {
+            // Solo wins over mute, so the old pad must not keep it.
+            if self.sound_panel.solo.remove(&pad) {
+                self.sound_panel.solo.insert(moved);
+                self.sound.set_solo_pads(&self.sound_panel.solo);
+            }
             self.sound_panel.choose_pad(Some(moved));
             self.show_sound();
         }
