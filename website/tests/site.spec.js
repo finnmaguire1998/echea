@@ -443,3 +443,28 @@ test('on a phone a help page shows each picture large enough to read', async ({ 
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
+
+// Temporary: repeats the failing step to find its cause.
+for (let run = 0; run < 25; run++) {
+  test(`fold probe ${run}`, async ({ page }) => {
+    test.skip(!phone(page), 'phone only');
+    await page.goto('./features/');
+    await page.evaluate(() => {
+      window.log = [];
+      for (const type of ['pointerdown', 'click', 'toggle', 'resize'])
+        addEventListener(type, (e) => {
+          const t = e.target;
+          log.push(`${type} ${t.tagName ?? 'window'} ${(t.textContent ?? '').slice(0, 24)} y=${Math.round(scrollY)}`);
+        }, true);
+    });
+    await page.getByText('Keep your work safe').click();
+    await page.waitForTimeout(600);
+    const state = await page.evaluate(() => ({
+      log: window.log,
+      open: [...document.querySelectorAll('.list details')].map((d) => +d.open).join(''),
+      top: Math.round([...document.querySelectorAll('.list h3')][6].getBoundingClientRect().top),
+      scrollY: Math.round(scrollY),
+    }));
+    expect(state.open, JSON.stringify(state)).toBe('00000010');
+  });
+}
