@@ -39,6 +39,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
 - See the current bar, beat and step in the top bar.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
+- Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
 - See how loud each track is: the coloured line beside it follows its level, and its clips keep a soft shape of the loud and quiet parts.
 

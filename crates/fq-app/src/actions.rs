@@ -66,6 +66,34 @@ impl KeyChoice {
     }
 }
 
+/// How the loop moves or changes length, without the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopEdit {
+    /// On by its own length.
+    Later,
+    /// Back by its own length.
+    Earlier,
+    /// Twice as long, from its start.
+    Longer,
+    /// Half as long, from its start.
+    Shorter,
+    /// Start at the place that is playing, or at the cursor.
+    StartHere,
+    /// End there.
+    EndHere,
+}
+
+impl LoopEdit {
+    pub const ALL: [Self; 6] = [
+        Self::Later,
+        Self::Earlier,
+        Self::Longer,
+        Self::Shorter,
+        Self::StartHere,
+        Self::EndHere,
+    ];
+}
+
 /// Everything the app can do, whether from a button, a menu, a shortcut or the box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionId {
@@ -127,6 +155,8 @@ pub enum ActionId {
     Loop,
     /// Put the loop around the chosen clip.
     LoopClip,
+    /// Move or resize the loop.
+    LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
     /// With this type of instrument.
@@ -251,6 +281,9 @@ pub fn all() -> Vec<ActionId> {
         Draw,
         Snap,
     ];
+    let after = all.iter().position(|action| *action == LoopClip);
+    let after = after.map_or(all.len(), |place| place + 1);
+    all.splice(after..after, self::LoopEdit::ALL.map(ActionId::LoopEdit));
     let after = all.iter().position(|action| *action == Steps);
     let after = after.unwrap_or(all.len());
     all.splice(after..after, ToolKind::ALL.map(Reshape));
@@ -310,6 +343,14 @@ impl ActionId {
             Self::ClickOnlyRecording => "song.click_only_recording",
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
+            Self::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "song.loop_later",
+                LoopEdit::Earlier => "song.loop_earlier",
+                LoopEdit::Longer => "song.loop_longer",
+                LoopEdit::Shorter => "song.loop_shorter",
+                LoopEdit::StartHere => "song.loop_start",
+                LoopEdit::EndHere => "song.loop_end",
+            },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
@@ -443,6 +484,7 @@ impl ActionId {
             | Self::ClickOnlyRecording
             | Self::Loop
             | Self::LoopClip
+            | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
@@ -529,6 +571,14 @@ impl ActionId {
             Self::ClickOnlyRecording => "metronome beat silent",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
+            Self::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "repeat cycle forward next later",
+                LoopEdit::Earlier => "repeat cycle previous earlier",
+                LoopEdit::Longer => "repeat cycle double longer",
+                LoopEdit::Shorter => "repeat cycle halve shorter",
+                LoopEdit::StartHere => "repeat cycle set in point",
+                LoopEdit::EndHere => "repeat cycle set out point",
+            },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
@@ -1134,6 +1184,12 @@ mod tests {
             "song.click_only_recording",
             "song.loop",
             "song.loop_clip",
+            "song.loop_later",
+            "song.loop_earlier",
+            "song.loop_longer",
+            "song.loop_shorter",
+            "song.loop_start",
+            "song.loop_end",
             "clip.delete",
             "clip.split",
             "song.export",

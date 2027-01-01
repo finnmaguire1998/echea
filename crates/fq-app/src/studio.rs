@@ -76,6 +76,7 @@ mod effects;
 mod file_preview_tests;
 mod instrument;
 mod live;
+mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod mixing;
@@ -2615,6 +2616,8 @@ mod layout_tests;
 mod length_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod loop_tests;
 #[cfg(test)]
 mod loudness_tests;
 #[cfg(test)]
