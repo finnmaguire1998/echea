@@ -2717,6 +2717,8 @@ mod card_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
+mod compressor_tests;
+#[cfg(test)]
 mod context_tests;
 #[cfg(test)]
 mod copy_track_tests;

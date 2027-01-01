@@ -201,6 +201,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
 - **Utility:** level, width and keeping the bass in the middle.
+- **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.
 

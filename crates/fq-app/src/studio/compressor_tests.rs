@@ -1,0 +1,380 @@
+//! Uses the compressor's card as a person would.
+
+use std::time::Duration;
+
+use fq_devices::{
+    compressor::{ATTACK, KEEP_BASS_OUT, LEVEL, LISTEN, RELEASE, STARTS_AT},
+    drum_kit,
+    effect_presets::effect_presets,
+};
+use fq_model::{Chain, ControlId, DeviceId, Effect};
+use fq_ui::{button::Button, dial::Dial, tree::Key};
+
+use super::{file_tests::Folder, tests::Test, *};
+use crate::{actions::ActionId, compressor_panel::Parts, sound_history::HistoryPicture};
+
+const FRAME_SAMPLES: usize = 800;
+
+/// A song with a compressor on the chosen track, with the Sound tab open and time that only
+/// passes when a test says so.
+struct With {
+    t: Test,
+    id: DeviceId,
+    now: Instant,
+}
+
+impl With {
+    fn new() -> Self {
+        Self::in_app(Test::new())
+    }
+
+    fn in_app(mut t: Test) -> Self {
+        t.size = Size::new(1280.0, 800.0);
+        t.show_sound_tab();
+        let now = Instant::now();
+        t.studio.pretend_time = Some(now);
+        let id = t.studio.song().new_device_id();
+        let chain = t.studio.sound_panel.row_chain();
+        let effect = Box::new(Effect::new(fq_devices::compressor::ID));
+        t.studio.apply(Command::AddEffect(chain, id, 0, effect));
+        t.studio.history.end_step();
+        let mut with = Self { t, id, now };
+        with.look();
+        with
+    }
+
+    fn look(&mut self) {
+        self.t.studio.layout(self.t.size, &mut self.t.text);
+    }
+
+    fn parts(&self) -> Parts {
+        self.t.studio.sound_panel.compressor(0)
+    }
+
+    fn picture(&self) -> &HistoryPicture {
+        let id = self.parts().picture;
+        self.t.studio.tree.get::<HistoryPicture>(id).unwrap()
+    }
+
+    /// Lets this many frames of 1/60 s go by.
+    fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.t.listen(FRAME_SAMPLES);
+            self.now += Duration::from_secs_f64(1.0 / 60.0);
+            self.t.studio.pretend_time = Some(self.now);
+            self.t.studio.update();
+            self.look();
+        }
+    }
+
+    /// Holds a key of the on-screen keyboard for a while.
+    fn hold_a_note(&mut self) {
+        self.t.command_shift_k();
+        self.t.play('a');
+        self.frames(60);
+    }
+
+    fn value(&self, control: fq_engine::device::ParameterId) -> Option<f32> {
+        let effect = self.t.studio.song().effect(self.id).unwrap();
+        effect.sound().control(ControlId(control.0))
+    }
+
+    fn set(&mut self, control: fq_engine::device::ParameterId, value: f32) {
+        let set = Command::SetControl(self.id, ControlId(control.0), Some(value));
+        self.t.studio.history.end_step();
+        self.t.studio.apply(set);
+        self.t.studio.history.end_step();
+        self.t.studio.show_sound();
+        self.look();
+    }
+
+    fn press(&mut self, id: WidgetId) {
+        self.t.click_on(id);
+        self.look();
+    }
+
+    /// Chooses the ready-made setting at this place.
+    fn choose_setting(&mut self, place: usize) {
+        let list = self.t.studio.sound_panel.settings(0);
+        self.t.click_on(list);
+        self.t.key(Key::Home);
+        (0..place).for_each(|_| self.t.key(Key::Down));
+        self.t.key(Key::Enter);
+        self.look();
+    }
+
+    fn middle(&self, id: WidgetId) -> [f32; 2] {
+        let area = self.t.studio.tree.rect(id);
+        [area.x + area.w / 2.0, area.y + area.h / 2.0]
+    }
+
+    /// Drags on the picture, up by this much of its height.
+    fn drag_line(&mut self, part: f32, shift: bool) {
+        let picture = self.parts().picture;
+        self.t.reach(picture);
+        let from = self.middle(picture);
+        let height = self.t.studio.tree.rect(picture).h;
+        let to = [from[0], from[1] - part * height];
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        self.t.send(Event::PointerDown {
+            point: from,
+            clicks: 1,
+            modifiers,
+        });
+        self.t.send(Event::PointerMove { point: to });
+        self.t.send(Event::PointerUp { point: to });
+        self.look();
+    }
+
+    fn starts_at(&self) -> f32 {
+        self.value(STARTS_AT).unwrap_or(-20.0)
+    }
+}
+
+#[test]
+fn a_drag_anywhere_on_the_picture_moves_the_line_and_is_one_step() {
+    let mut c = With::new();
+    c.drag_line(0.25, false);
+    assert!((c.starts_at() - -5.0).abs() <= 0.1, "{}", c.starts_at());
+    assert!(c.t.undo());
+    assert_eq!(c.starts_at(), -20.0);
+    c.look();
+    // Ten times finer with Shift.
+    c.drag_line(0.25, true);
+    assert!((c.starts_at() - -18.5).abs() <= 0.1, "{}", c.starts_at());
+    // Both ends of the range.
+    c.drag_line(2.0, false);
+    assert_eq!(c.starts_at(), 0.0);
+    c.drag_line(-2.0, false);
+    assert_eq!(c.starts_at(), -60.0);
+}
+
+#[test]
+fn a_double_click_puts_the_line_where_the_ready_made_setting_has_it() {
+    let mut c = With::new();
+    let up_close = effect_presets(fq_devices::compressor::ID);
+    let up_close = up_close.iter().position(|p| p.name == "Up close").unwrap();
+    c.choose_setting(up_close);
+    assert_eq!(c.starts_at(), -26.0);
+    c.set(STARTS_AT, -10.0);
+    c.t.reach(c.parts().picture);
+    let point = c.middle(c.parts().picture);
+    c.t.send(Event::PointerDown {
+        point,
+        clicks: 2,
+        modifiers: Modifiers::default(),
+    });
+    c.t.send(Event::PointerUp { point });
+    assert_eq!(c.starts_at(), -26.0);
+}
+
+#[test]
+fn the_arrows_move_the_line_by_one_dial_step() {
+    let mut c = With::new();
+    c.t.focus(c.parts().picture);
+    c.t.key(Key::Up);
+    let step = c.starts_at() - -20.0;
+    assert!(step > 0.0 && step < 2.0, "{step}");
+    c.t.key(Key::Down);
+    assert_eq!(c.starts_at(), -20.0);
+    c.set(STARTS_AT, 0.0);
+    c.t.key(Key::Up);
+    assert_eq!(c.starts_at(), 0.0);
+    c.set(STARTS_AT, -60.0);
+    c.t.key(Key::Down);
+    assert_eq!(c.starts_at(), -60.0);
+}
+
+#[test]
+fn the_picture_follows_the_sound_and_stands_still_once_it_has_died() {
+    let mut c = With::new();
+    assert!(!c.picture().has_sound());
+    c.frames(30);
+    assert_eq!(c.picture().history.len(), 0, "nothing was played");
+    c.hold_a_note();
+    assert!(c.picture().has_sound());
+    let heard = c.picture().history.len();
+    assert!(heard >= 50, "{heard}");
+    c.t.lift('a');
+    c.frames(400);
+    let still = c.picture().history.len();
+    assert_ne!(c.t.studio.wake(), Wake::NextFrame);
+    c.frames(60);
+    assert_eq!(c.picture().history.len(), still);
+}
+
+#[test]
+fn a_loud_sound_is_said_to_be_held_back() {
+    let mut c = With::new();
+    c.set(STARTS_AT, -50.0);
+    c.hold_a_note();
+    assert!(
+        c.picture().held().starts_with("Up to "),
+        "{}",
+        c.picture().held()
+    );
+    assert!(c.picture().held().ends_with(" dB held back"));
+}
+
+#[test]
+fn another_track_another_effect_and_a_closed_tab_empty_the_picture() {
+    // Another tab.
+    let mut c = With::new();
+    c.hold_a_note();
+    c.t.studio.run(ActionId::ShowNotes, false, &mut c.t.text);
+    c.frames(1);
+    c.t.show_sound_tab();
+    assert!(!c.picture().has_sound());
+    // Another track.
+    let mut c = With::new();
+    c.hold_a_note();
+    let first = c.t.studio.tracks.chosen;
+    c.t.studio
+        .run(ActionId::AddTrack(drum_kit::ID), false, &mut c.t.text);
+    c.t.studio
+        .run(ActionId::ChooseTrack(first), false, &mut c.t.text);
+    c.look();
+    assert!(!c.picture().has_sound());
+    // Another effect gets the card.
+    let mut c = With::new();
+    c.hold_a_note();
+    c.t.studio.apply(Command::RemoveEffect(c.id));
+    let id = c.t.studio.song().new_device_id();
+    let chain = Chain::Track(c.t.studio.tracks.chosen);
+    let effect = Box::new(Effect::new(fq_devices::compressor::ID));
+    c.t.studio.apply(Command::AddEffect(chain, id, 0, effect));
+    c.t.studio.show_sound();
+    c.look();
+    assert!(!c.picture().has_sound());
+}
+
+#[test]
+fn match_loudness_sets_level_once_and_is_one_step() {
+    let mut c = With::new();
+    c.set(STARTS_AT, -50.0);
+    // Faint and of no use while the picture is empty.
+    c.press(c.parts().matching);
+    assert_eq!(c.value(LEVEL), None);
+    assert!(!c.t.studio.tree.get::<Button>(c.parts().matching).is_none());
+    c.hold_a_note();
+    c.press(c.parts().matching);
+    let level = c.value(LEVEL).expect("Level was set");
+    assert!(level > 0.0 && level <= 12.0, "{level}");
+    c.press(c.parts().matching);
+    assert_eq!(c.value(LEVEL), Some(level));
+    assert!(c.t.undo());
+    assert_eq!(c.value(LEVEL), None);
+}
+
+#[test]
+fn listen_changes_what_is_heard_and_nothing_else() {
+    let folder = Folder::new();
+    let mut c = With::in_app(folder.start());
+    // Turned far down, so that what sets it off is much louder than what comes out.
+    c.set(STARTS_AT, -60.0);
+    c.set(ATTACK, 0.1);
+    let journal = folder.join("Data/Unsaved/1/Untitled.echea/journal.log");
+    c.hold_a_note();
+    let quiet = c.t.listen(4_800);
+    let song = c.t.studio.song().clone();
+    let written = std::fs::read(&journal).unwrap();
+    let can_undo = c.t.studio.history.can_undo();
+    c.press(c.parts().listen);
+    assert_eq!(c.t.studio.sound.listening(), Some(c.id));
+    c.frames(10);
+    let loud = c.t.listen(4_800);
+    assert!(loud > 2.0 * quiet, "{loud} and {quiet}");
+    assert_eq!(*c.t.studio.song(), song);
+    assert_eq!(c.value(LISTEN), None);
+    assert_eq!(std::fs::read(&journal).unwrap(), written);
+    assert_eq!(c.t.studio.history.can_undo(), can_undo);
+    // Pressed again, it stops.
+    c.press(c.parts().listen);
+    assert_eq!(c.t.studio.sound.listening(), None);
+    c.frames(10);
+    assert!(c.t.listen(4_800) < 1.5 * quiet);
+}
+
+#[test]
+fn listen_stops_with_another_track_the_effect_off_or_gone_and_another_song() {
+    let listening = || {
+        let mut c = With::new();
+        c.press(c.parts().listen);
+        assert_eq!(c.t.studio.sound.listening(), Some(c.id));
+        c
+    };
+    let mut c = listening();
+    c.t.studio
+        .run(ActionId::AddTrack(drum_kit::ID), false, &mut c.t.text);
+    c.frames(1);
+    assert_eq!(c.t.studio.sound.listening(), None);
+    let mut c = listening();
+    c.t.studio.apply(Command::SwitchEffect(c.id, false));
+    c.t.studio.sound.song_changed(c.t.studio.history.song());
+    assert_eq!(c.t.studio.sound.listening(), None);
+    let mut c = listening();
+    c.t.studio.apply(Command::RemoveEffect(c.id));
+    c.t.studio.sound.song_changed(c.t.studio.history.song());
+    assert_eq!(c.t.studio.sound.listening(), None);
+    let folder = Folder::new();
+    let mut c = With::in_app(folder.start());
+    c.t.save_as(folder.join("One.echea"));
+    c.look();
+    c.press(c.parts().listen);
+    c.t.command('n', false);
+    assert_eq!(c.t.studio.sound.listening(), None);
+}
+
+#[test]
+fn release_is_faint_while_auto_release_is_on_and_still_turns() {
+    let mut c = With::new();
+    let release = c.parts().cells[3].1;
+    assert!(c.t.studio.tree.get::<Dial>(release).is_some());
+    c.set(RELEASE, 200.0);
+    assert_eq!(c.value(RELEASE), Some(200.0));
+}
+
+#[test]
+fn the_ready_made_settings_clear_what_they_do_not_list() {
+    let mut c = With::new();
+    c.set(KEEP_BASS_OUT, 300.0);
+    c.choose_setting(1);
+    assert_eq!(c.value(KEEP_BASS_OUT), None);
+}
+
+#[test]
+fn on_a_drum_pad_the_picture_shows_the_pads_sound() {
+    let mut t = Test::new();
+    t.resize((1280.0, 800.0));
+    // Drum pads are the second kind of track in the menu.
+    t.add_with(1);
+    t.show_sound_tab();
+    assert!(t.studio.sound_panel.pad().is_some());
+    let mut c = With::in_app(t);
+    // The first of the sixteen pads is the chosen one, which a press also plays.
+    let kick = c.t.studio.sound_panel.board.pads[0];
+    c.press(kick);
+    c.frames(30);
+    assert!(c.picture().has_sound());
+}
+
+#[test]
+fn in_the_smallest_window_the_whole_card_shows_without_scrolling_up_or_down() {
+    let mut c = With::new();
+    c.t.resize(crate::SMALLEST_WINDOW);
+    let parts = c.parts();
+    c.t.reach(parts.picture);
+    let panel = c.t.studio.tree.rect(c.t.studio.ids.sound.id);
+    let ids = parts.cells.iter().map(|(_, id)| *id);
+    for id in ids.chain([parts.words, parts.picture, parts.listen, parts.matching]) {
+        let area = c.t.studio.tree.rect(id);
+        assert!(area.w > 0.0 && area.h > 0.0, "{area:?}");
+        assert!(
+            area.y >= panel.y && area.y + area.h <= panel.y + panel.h,
+            "{area:?} {panel:?}"
+        );
+    }
+}

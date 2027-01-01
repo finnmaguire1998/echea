@@ -1853,6 +1853,11 @@ impl SoundPanel {
         self.effects[*self.row.get(place)?].panel.clone()
     }
 
+    /// The widgets of the compressor at this place.
+    pub fn compressor(&self, place: usize) -> crate::compressor_panel::Parts {
+        self.effects[self.row[place]].compressor.clone().unwrap()
+    }
+
     /// Each picture of the effect at this place, and what the keyboard moves in it.
     #[cfg(test)]
     pub fn point_keys(&self, place: usize) -> Vec<(WidgetId, Vec<WidgetId>)> {
@@ -2115,6 +2120,16 @@ mod tests {
                 self.song.apply(add).unwrap();
                 self.panel.choose(Some(id));
             }
+            self.show();
+            self
+        }
+
+        fn with_compressor(mut self) -> Self {
+            let effect = Box::new(Effect::new(compressor::ID));
+            let add =
+                Command::AddEffect(Chain::Track(TrackId::new(0)), DeviceId::new(99), 0, effect);
+            self.song.apply(add).unwrap();
+            self.panel.choose(Some(DeviceId::new(99)));
             self.show();
             self
         }
@@ -2464,8 +2479,20 @@ mod tests {
         let short = Size::new(400.0, 150.0);
         for size in [SMALL, LARGE, Size::new(400.0, 900.0), short] {
             for kind in [Track::SYNTH, drum_kit::ID, "org.example.other"] {
-                for (count, page) in [(0, None), (2, Some(0)), (2, Some(1)), (8, Some(2))] {
-                    let mut test = Test::with(size, kind).with_echoes(count);
+                for (count, page) in [
+                    (0, None),
+                    (2, Some(0)),
+                    (2, Some(1)),
+                    (8, Some(2)),
+                    (1, None),
+                ] {
+                    // The last is a compressor, and not an echo.
+                    let mut test = Test::with(size, kind);
+                    test = if count == 1 {
+                        test.with_compressor()
+                    } else {
+                        test.with_echoes(count)
+                    };
                     let what = format!("{count} on {kind} in {size:?}, {page:?}");
                     if kind == drum_kit::ID {
                         // "Put back" shows.
@@ -2529,8 +2556,14 @@ mod tests {
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
-            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1].map(|e| (*k, e))) {
-                let mut test = Test::with(Size::new(16_000.0, size.h), kind).with_echoes(effects);
+            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1, 3].map(|e| (*k, e))) {
+                let mut test = Test::with(Size::new(16_000.0, size.h), kind);
+                // 3 is a compressor, and not three echoes.
+                test = if effects == 3 {
+                    test.with_compressor()
+                } else {
+                    test.with_echoes(effects)
+                };
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
                     // The longest names and values.
@@ -2556,7 +2589,8 @@ mod tests {
                         count += 1;
                     }
                 }
-                assert!(count > 2 + 10 * effects);
+                // A compressor is one effect.
+                assert!(count > 2 + 10 * if effects == 3 { 1 } else { effects });
             }
         }
     }
