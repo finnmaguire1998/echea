@@ -149,12 +149,17 @@ struct Total {
 }
 
 impl Total {
+    /// The most that one call adds. It is far more than any real block has: 1,000 samples on
+    /// each side that are all 47 dB above full level. After a bigger number, such as from a
+    /// damaged file, the sum would be too coarse for ordinary ones.
+    const MOST: f64 = 1e8;
+
     /// Real-time safe.
     fn add(&self, number: f64) {
-        // One that is not a number, or has no end, would stay in the sum for ever.
+        // One that is not a number would stay in the sum for ever. Infinity is no sound.
         if number > 0.0 && number.is_finite() {
             // Relaxed: only this thread changes it, and it stands alone.
-            let sum = f64::from_bits(self.sum.load(Ordering::Relaxed)) + number;
+            let sum = f64::from_bits(self.sum.load(Ordering::Relaxed)) + number.min(Self::MOST);
             self.sum.store(sum.to_bits(), Ordering::Relaxed);
         }
     }
@@ -362,6 +367,22 @@ mod tests {
         assert_eq!(readings.take(), Reading::default());
         readings.note(reading(1.0, 1.0, 1.0, 1.0));
         assert_eq!(readings.take(), reading(1.0, 1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn a_damaged_sound_does_not_spoil_the_readings_after_it() {
+        let readings = Readings::default();
+        readings.watch(true);
+        for huge in [1e40, 1e80, f64::MAX] {
+            readings.note(reading(1.0, 1.0, huge, huge));
+            assert!(readings.take().energy_in > 1e6);
+            // A quiet block, at about -60 dB.
+            readings.note(reading(0.001, 0.0, 0.000_5, 0.000_25));
+            let after = readings.take();
+            let off = |found: f64, noted: f64| (found / noted - 1.0).abs();
+            assert!(off(after.energy_in, 0.000_5) < 0.001, "{after:?}");
+            assert!(off(after.energy_out, 0.000_25) < 0.001, "{after:?}");
+        }
     }
 
     #[test]
