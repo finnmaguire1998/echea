@@ -19,7 +19,7 @@ use fq_format::{Identity, OpenError, Opened, Project};
 use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
-    Recording, Song, Sound, SoundFile, Timing, Track, TrackInfo, Zone,
+    Recording, Song, Sound, SoundFile, Swing, Timing, Track, TrackInfo, Zone,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -221,6 +221,11 @@ impl Random {
             1 | 2 => Command::ChangeNote(some, note),
             // Not a round number, to show that nothing is lost.
             3 => Command::SetTempo(Tempo::new(20.0 + self.below(2800) as f64 / 10.1).unwrap()),
+            4 => {
+                let grid = [GridSize::Eighth, GridSize::Sixteenth][self.below(2) as usize];
+                let late = self.below(grid.ticks() as u64 / 2 + 1) as i64;
+                Command::SetSwing(Swing { grid, late })
+            }
             _ => Command::AddNote(clip, song.new_note_id(), note),
         }
     }
