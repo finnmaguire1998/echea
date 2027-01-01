@@ -25,12 +25,25 @@ build=$PWD/target/rtsan
 mkdir -p "$build"
 cp "$runtime" "$build/$theirs"
 
+# On Linux the sanitizer needs a symbolizer to name the functions in what it
+# finds. Without one it cannot tell the allowed calls below from any other. Some
+# systems, GitHub's among them, only have it under its LLVM version.
+symbolizer=
+if [ "$(uname -s)" = Linux ]; then
+  symbolizer=$(command -v llvm-symbolizer ||
+    find /usr/bin /usr/lib/llvm-*/bin -name 'llvm-symbolizer*' 2>/dev/null | sort -V | tail -1) || true
+  if [ -z "$symbolizer" ]; then
+    echo "Nothing was checked: llvm-symbolizer is missing. It comes with LLVM." >&2
+    exit 1
+  fi
+fi
+
 # The two calls that the audio threads are meant to make: giving up their turn
 # after waiting for a worker, and waking a worker that is asleep.
 printf '%s\n' 'function-name-matches:sched_yield' 'call-stack-contains:futex_wake' >"$build/allowed.txt"
 
 render() {
-  RTSAN_ENABLE=1 RTSAN_LIB_PATH=$build/$theirs RTSAN_OPTIONS=suppressions=$build/allowed.txt \
+  RTSAN_ENABLE=1 RTSAN_LIB_PATH=$build/$theirs RTSAN_OPTIONS=suppressions=$build/allowed.txt${symbolizer:+:external_symbolizer_path=$symbolizer} \
     cargo test -p fq-engine --features rtsan --locked --target-dir "$build" --test realtime
 }
 
