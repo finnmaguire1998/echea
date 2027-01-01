@@ -13,6 +13,7 @@ The first version. It runs on macOS.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 
 ### Instruments and sounds
 

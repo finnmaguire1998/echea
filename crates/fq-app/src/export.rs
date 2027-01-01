@@ -38,6 +38,7 @@ pub enum Ended {
 
 /// An export on its own thread. Dropping it cancels it and waits for the thread.
 pub struct Export {
+    place: PathBuf,
     shared: Arc<Shared>,
     /// `None` once the result has been taken.
     thread: Option<JoinHandle<Ended>>,
@@ -65,10 +66,18 @@ impl Export {
     /// is not in `sounds` is silent.
     pub fn start(song: Song, sounds: Sounds, place: PathBuf) -> io::Result<Self> {
         let replace = exists(&place);
-        Self::run(move |shared| {
+        let chosen = place.clone();
+        let mut export = Self::run(move |shared| {
             let mut carry_on = |share| shared.carry_on(share);
             export(&song, &sounds, &place, replace, &mut carry_on)
-        })
+        })?;
+        export.place = chosen;
+        Ok(export)
+    }
+
+    /// Where the file goes.
+    pub fn place(&self) -> &Path {
+        &self.place
     }
 
     fn run(work: impl FnOnce(&Shared) -> Ended + Send + 'static) -> io::Result<Self> {
@@ -80,6 +89,7 @@ impl Export {
         Ok(Self {
             shared,
             thread: Some(thread),
+            place: PathBuf::new(),
         })
     }
 

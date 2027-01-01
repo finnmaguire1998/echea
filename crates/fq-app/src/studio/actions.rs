@@ -346,6 +346,7 @@ impl<O: Output> Studio<O> {
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
+            ActionId::ShareLast => "Share last export",
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
@@ -535,6 +536,7 @@ impl<O: Output> Studio<O> {
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
+            ActionId::ShareLast => (self.can_share(), "Export the song first."),
             ActionId::Export => {
                 let can = self.is_exporting() || self.song().notes().next().is_some();
                 (can, "Add a note first.")
@@ -789,6 +791,7 @@ impl<O: Output> Studio<O> {
                     (ids.undo, ActionId::Undo),
                     (ids.redo, ActionId::Redo),
                     (ids.export, ActionId::Export),
+                    (ids.share, ActionId::ShareLast),
                     (ids.find, ActionId::Find),
                     (ids.start_empty, ActionId::StartEmpty),
                     (ids.steps, ActionId::Steps),
@@ -1048,6 +1051,7 @@ impl<O: Output> Studio<O> {
                 self.export_or_cancel();
                 return false;
             }
+            ActionId::ShareLast => self.open_share_menu(),
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
