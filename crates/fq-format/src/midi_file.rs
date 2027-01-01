@@ -394,72 +394,90 @@ pub fn write(midi: &Midi) -> io::Result<Vec<u8>> {
 /// The starts and ends of these notes, in the file's steps and in order of time: the step,
 /// whether it is a start, the pitch and the velocity.
 fn events(notes: &[Note]) -> io::Result<Vec<(u32, bool, u8, u8)>> {
-    const TICKS_PER_STEP: i64 = TICKS_PER_QUARTER / STEPS;
-    let step = |tick: i64| ((tick + TICKS_PER_STEP / 2) / TICKS_PER_STEP) as u32;
-
-    // The last step that a song reaches.
-    let last = step(Song::LONGEST);
-    let mut sorted = notes.to_vec();
-    sorted.sort_by_key(|note| (note.pitch, note.start));
-    // The pitch, start, end and velocity of each, in the file's steps.
-    let mut spans: Vec<(u8, u32, u32, u8)> = Vec::with_capacity(sorted.len());
-    for note in sorted {
+    let fits = |note: &Note| {
         let end = note.start.checked_add(note.length);
-        let fits = note.pitch <= MIDI_MAX
+        note.pitch <= MIDI_MAX
             && (1..=MIDI_MAX).contains(&note.velocity)
             && note.start >= 0
             && note.length > 0
-            && end.is_some_and(|end| end <= Song::LONGEST);
-        if !fits {
-            return Err(unwritable("a note cannot be written to a MIDI file"));
-        }
-        let nearest = step(note.start).min(last - 1);
-        let mut start = nearest;
-        // A note that is shorter than a step must not swallow the next one.
-        if let Some((before, earlier)) = spans.split_last_mut()
-            && before.0 == note.pitch
-            && before.1 >= start
-            && before.1 > 0
-            && i64::from(before.1 + 1) * TICKS_PER_STEP - note.start > TICKS_PER_STEP
-        {
-            // Pushing this one along would take it too far, so the one before moves back,
-            // if there is room.
-            let earlier = earlier.last_mut().filter(|earlier| earlier.0 == note.pitch);
-            if earlier
-                .as_ref()
-                .is_none_or(|earlier| earlier.1 + 1 < before.1)
-            {
-                before.1 -= 1;
-                if let Some(earlier) = earlier {
-                    earlier.2 = earlier.2.min(before.1);
-                }
-            }
-        }
-        if let Some(before) = spans.last_mut()
-            && before.0 == note.pitch
-        {
-            start = start.max(before.1 + 1);
-            before.2 = before.2.min(start);
-        }
-        // A start that had to move takes the end with it, so that the length stays.
-        let end = if start == nearest {
-            step(note.start + note.length)
-        } else {
-            start + step(note.length)
-        };
-        let end = end.max(start + 1).min(last);
-        spans.push((note.pitch, start, end, note.velocity));
+            && end.is_some_and(|end| end <= Song::LONGEST)
+    };
+    if !notes.iter().all(fits) {
+        return Err(unwritable("a note cannot be written to a MIDI file"));
     }
+    let mut sorted = notes.to_vec();
+    sorted.sort_by_key(|note| (note.pitch, note.start));
 
-    let mut events = Vec::with_capacity(spans.len() * 2);
-    for (pitch, start, end, velocity) in spans {
-        events.push((start, true, pitch, velocity));
-        // 64 is what to send when the speed of letting go is not known.
-        events.push((end, false, pitch, 64));
+    let mut events = Vec::with_capacity(sorted.len() * 2);
+    for same_pitch in sorted.chunk_by(|one, next| one.pitch == next.pitch) {
+        for (note, (start, end)) in same_pitch.iter().zip(places(same_pitch)) {
+            events.push((start, true, note.pitch, note.velocity));
+            // 64 is what to send when the speed of letting go is not known.
+            events.push((end, false, note.pitch, 64));
+        }
     }
     // At the same step, ends come before starts.
     events.sort_unstable();
     Ok(events)
+}
+
+/// The start and end of each note in the file's steps, for notes of one pitch in order of
+/// time. Each lasts at least one step, and none overlaps the next. Where there is any way
+/// to keep every start and length to within one step, this finds one.
+fn places(notes: &[Note]) -> Vec<(u32, u32)> {
+    const STEP: i64 = TICKS_PER_QUARTER / STEPS;
+    let nearest = |tick: i64| (tick + STEP / 2) / STEP;
+    let up = |tick: i64| (tick + STEP - 1).div_euclid(STEP);
+    // The last step that a song reaches.
+    let last = Song::LONGEST / STEP;
+
+    // A note that runs into the next one is cut short.
+    let lengths: Vec<i64> = notes
+        .iter()
+        .enumerate()
+        .map(|(i, note)| {
+            let next = notes.get(i + 1).map(|next| next.start - note.start);
+            next.map_or(note.length, |next| note.length.min(next))
+        })
+        .collect();
+    // The fewest steps that each may last.
+    let fewest: Vec<i64> = lengths
+        .iter()
+        .map(|&length| up(length - STEP).max(1))
+        .collect();
+
+    // Forwards, the earliest step at which each can start.
+    let mut free = 0;
+    let earliest: Vec<i64> = notes
+        .iter()
+        .zip(&fewest)
+        .map(|(note, fewest)| {
+            let start = up(note.start - STEP).max(free);
+            free = start + fewest;
+            start
+        })
+        .collect();
+
+    // Backwards, as near to its time as the notes around it allow.
+    let mut next = last;
+    let mut places = vec![(0, 0); notes.len()];
+    for i in (0..notes.len()).rev() {
+        let note = &notes[i];
+        let latest = ((note.start + STEP) / STEP).min(next - fewest[i]);
+        let near = nearest(note.start);
+        // Where too many are crowded together, the later ones have to move along.
+        let start = near.min(latest).max(earliest[i]).min(next - 1);
+        // A start that had to move takes the end with it, so that the length stays.
+        let end = if start == near {
+            nearest(note.start + lengths[i])
+        } else {
+            start + nearest(lengths[i])
+        };
+        let end = end.max(start + fewest[i]).min(next).max(start + 1);
+        places[i] = (start as u32, end as u32);
+        next = start;
+    }
+    places
 }
 
 fn push_track(file: &mut Vec<u8>, mut track: Vec<u8>) {
@@ -676,7 +694,7 @@ mod tests {
         for (was, is) in sorted(&notes).iter().zip(sorted(&back.parts[0].notes)) {
             assert_eq!((was.pitch, was.velocity), (is.pitch, is.velocity));
             // The three very short notes are pushed along by each other.
-            let most = if was.pitch == 70 { 3 * step } else { step };
+            let most = if was.pitch == 70 { 2 * step } else { step };
             assert!((was.start - is.start).abs() <= most, "{was:?} {is:?}");
             assert!((was.length - is.length).abs() <= most, "{was:?} {is:?}");
         }
@@ -718,6 +736,67 @@ mod tests {
                 assert!((was.length - is.length).abs() <= step, "{was:?} {is:?}");
             }
         }
+    }
+
+    /// Whether any start and end steps could hold these notes of one pitch, each to within
+    /// one step, without overlap. It tries every one of them.
+    fn can_be_kept(notes: &[Note], from: i64) -> bool {
+        let step = Q / STEPS;
+        let Some((note, rest)) = notes.split_first() else {
+            return true;
+        };
+        let near = |steps: i64, ticks: i64| (steps * step - ticks).abs() <= step;
+        (from..note.start / step + 3).any(|start| {
+            near(start, note.start)
+                && (start + 1..start + note.length / step + 3)
+                    .any(|end| near(end - start, note.length) && can_be_kept(rest, end))
+        })
+    }
+
+    #[test]
+    fn crowded_notes_are_kept_to_within_one_step_wherever_a_file_can() {
+        let step = Q / STEPS;
+        let trio = |a: (i64, i64), b: (i64, i64), c: (i64, i64)| {
+            [a, b, c].map(|(start, length)| note(60, start, length, 9))
+        };
+        let mut runs = vec![
+            trio((228, 39), (303, 13), (316, 225)),
+            trio((294, 254), (548, 17), (565, 473)),
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move |below: i64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as i64
+        };
+        for _ in 0..20_000 {
+            let mut end = random(3 * step);
+            runs.push([(); 3].map(|()| {
+                let start = end + [0, random(step)][random(2) as usize];
+                let length = 1 + [random(step), random(4 * step)][random(2) as usize];
+                end = start + length;
+                note(60, start, length, 9)
+            }));
+        }
+        let mut kept = 0;
+        for notes in runs {
+            let midi = Midi {
+                tempo: None,
+                parts: vec![part("", false, &notes)],
+            };
+            let back = read(&write(&midi).unwrap()[..]).unwrap();
+            assert_eq!(back.parts[0].notes.len(), 3, "{notes:?}");
+            if !can_be_kept(&notes, 0) {
+                continue;
+            }
+            kept += 1;
+            for (was, is) in notes.iter().zip(&back.parts[0].notes) {
+                assert!((was.start - is.start).abs() <= step, "{notes:?} {is:?}");
+                assert!((was.length - is.length).abs() <= step, "{notes:?} {is:?}");
+            }
+        }
+        assert!(kept > 15_000, "{kept}");
     }
 
     #[test]
