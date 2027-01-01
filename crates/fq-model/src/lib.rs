@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod arrange;
+mod change_key;
 mod clip;
 mod effect;
 mod history;
@@ -28,6 +29,7 @@ use std::ops::Range;
 use fq_time::{TICKS_PER_QUARTER, Tempo};
 
 pub use arrange::{Placed, What};
+pub use change_key::{OutOfRange, change_key, semitones};
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
 pub use history::{History, StepId};
