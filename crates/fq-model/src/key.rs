@@ -106,6 +106,11 @@ impl Key {
         self.scale.spelt_as().steps()
     }
 
+    /// Semitones above the first note of each note of the scale.
+    pub(crate) fn scale_steps(self) -> &'static [u8] {
+        self.scale.steps()
+    }
+
     pub fn contains(self, pitch: u8) -> bool {
         let above = (pitch % 12 + 12 - self.root) % 12;
         self.scale.steps().contains(&above)
