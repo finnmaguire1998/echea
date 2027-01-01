@@ -755,7 +755,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 4] = [
+const OTHERS: [(usize, &[&str], &str, &str); 5] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -780,6 +780,12 @@ const OTHERS: [(usize, &[&str], &str, &str); 4] = [
         &["Add a reverb", "space", "ambience"],
         "Reverb",
         "freequency.reverb",
+    ),
+    (
+        5,
+        &["Add a crush effect", "bitcrusher", "lo-fi", "grit"],
+        "Crush",
+        "freequency.crush",
     ),
 ];
 

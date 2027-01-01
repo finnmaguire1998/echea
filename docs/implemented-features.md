@@ -190,6 +190,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
+- **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Utility:** level, width and keeping the bass in the middle.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.

@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser and Reverb take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb and Crush take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{equaliser, filter, reverb, tone, utility};
+use fq_devices::{crush, equaliser, filter, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -60,6 +60,14 @@ fn main() {
         (reverb::BASS_IN_MIDDLE, [0.0, 1.0]),
         (reverb::AMOUNT, [10.0, 100.0]),
     ];
+    let crush_values = [
+        // The fastest, so that it rounds as often as it can.
+        (crush::RATE, [47_000.0, 48_000.0]),
+        (crush::BITS, [4.0, 15.0]),
+        (crush::JITTER, [0.0, 100.0]),
+        (crush::SMOOTH, [0.0, 1.0]),
+        (crush::MIX, [0.0, 100.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -98,6 +106,13 @@ fn main() {
             reverb_values,
             moving,
         );
+        let mut device = crush::Crush::with_values(&[
+            (crush::RATE, 48_000.0),
+            (crush::JITTER, 100.0),
+            (crush::SMOOTH, 1.0),
+            (crush::MIX, 50.0),
+        ]);
+        measure(&format!("Crush, {name}"), &mut device, crush_values, moving);
     }
 }
 

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    drum_kit, echo, filter,
+    crush, drum_kit, echo, filter,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -320,6 +320,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(utility::ID),
         AddEffect(tone::ID),
         AddEffect(reverb::ID),
+        AddEffect(crush::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -444,6 +445,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == utility::ID => "effects.add_utility",
             Self::AddEffect(kind) if kind == tone::ID => "effects.add_tone",
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
+            Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::Effect(choice) => match choice {
@@ -675,6 +677,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == utility::ID => "gain volume width stereo mono bass fx",
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
+            Self::AddEffect(kind) if kind == crush::ID => "bitcrusher lo-fi crunch grit sampler fx",
             Self::AddEffect(_) => "new delay fx",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
@@ -1346,6 +1349,7 @@ mod tests {
             "effects.add_utility",
             "effects.add_tone",
             "effects.add_reverb",
+            "effects.add_crush",
             "effects.show_instrument",
             "sound.more_instruments",
             "effects.switch",
