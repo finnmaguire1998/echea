@@ -96,7 +96,12 @@ fn copying_takes_the_address_subject_and_what_the_preview_shows() {
     t.click_in_box(Part::Message);
     t.write("More drums");
     let preview = t.feedback().preview().to_owned();
-    assert!(preview.starts_with("More drums\n\nEchea 0.0.0 (commit "));
+    let about = concat!(
+        "More drums\n\nEchea ",
+        env!("CARGO_PKG_VERSION"),
+        " (commit "
+    );
+    assert!(preview.starts_with(about));
     t.click_in_box(Part::Copy);
     let copied = t.studio.clipboard.read().unwrap().unwrap();
     assert_eq!(copied, feedback::copied(Kind::Idea, &preview));
