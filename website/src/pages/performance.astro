@@ -9,6 +9,7 @@ const figures = [
 ['Memory when stopped','62 MB or less in our tests','Long sound files need more.'],
 ['Memory while playing','229 MB or less in our tests','Long sound files need more.'],
 ['Searching 10,000 file names','0.5 ms','And 7 ms for 200,000.']];
+import { version } from '../release.js';
 ---
 
 <Base
@@ -16,7 +17,7 @@ const figures = [
   title="Performance | Echea"
   description="Echea is written in Rust. Measured figures for how fast it opens, plays and searches."
 >
-<div class="in banner aside"><div class="say"><h1>Incredibly fast. Written in Rust.</h1><p class="lead">Rust turns into the Mac's own machine code, with no pauses to tidy up memory while your song plays. That matters for music, where a late note is one you can hear.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="in banner aside"><div class="say"><h1>Incredibly fast. Written in Rust.</h1><p class="lead">Rust turns into the Mac's own machine code, with no pauses to tidy up memory while your song plays. That matters for music, where a late note is one you can hear.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
 <div class="show figure"><p class="big">2.1 ms</p><p class="figure-note">Echea has 5.3 ms to make each small piece of sound. In three hours of a busy song on a MacBook Air with an M3 chip, the slowest one took 2.1 ms.</p>
 <div class="budget" role="img" aria-label="A bar showing 2.1 of 5.3 milliseconds used at the slowest moment">
 <div class="time"><div class="used"></div></div>

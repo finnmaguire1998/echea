@@ -1766,6 +1766,20 @@ mod tests {
         render_offline(song, &Sounds::default(), 0, synth, RATE, block, 140_000).unwrap()
     }
 
+    /// Drive is late, so the other track has to wait for it.
+    #[test]
+    fn a_track_with_drive_stays_in_time_with_the_others() {
+        let (mut song, _, melody) = two_tracks();
+        let without = render(&song, 256);
+        let drive = add_effect(&mut song, melody, fq_devices::drive::ID);
+        let mix = ControlId(fq_devices::drive::MIX.0);
+        song.apply(Command::SetControl(drive, mix, Some(0.0)))
+            .unwrap();
+        assert!(render(&song, 256) == without);
+        song.apply(Command::SetControl(drive, mix, None)).unwrap();
+        assert!(render(&song, 256) != without, "it is heard");
+    }
+
     #[test]
     fn two_tracks_sound_like_each_alone_added_together() {
         let (song, bass, melody) = two_tracks();
@@ -4412,7 +4426,7 @@ mod tests {
         song.apply(Command::SetLoop(range)).unwrap();
     }
 
-    fn add_effect(song: &mut Song, track: TrackId, kind: &str) {
+    fn add_effect(song: &mut Song, track: TrackId, kind: &str) -> DeviceId {
         let id = song.new_device_id();
         let effect = Effect::new(kind);
         song.apply(Command::AddEffect(
@@ -4422,6 +4436,7 @@ mod tests {
             Box::new(effect),
         ))
         .unwrap();
+        id
     }
 
     #[test]

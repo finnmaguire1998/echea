@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { version } from '../src/release.js';
 
 // Every test also fails on an error in the page, a request that fails, or a
 // request to another site.
@@ -315,6 +316,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
 
 for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
+    test.skip(!!version, 'a version is published');
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
   });
@@ -591,5 +593,19 @@ for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/',
     // The top strip keeps its contents clear of the grey one below it.
     const room = await page.locator('main > :is(div.banner, div.hero)').evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingBottom));
     expect(room).toBeGreaterThanOrEqual(64);
+  });
+}
+
+for (const path of ['', 'features/', 'help/']) {
+  test(`the logo sits beside the name on /${path} and follows the theme`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const mark = page.locator('header .name svg.mark');
+    await expect(mark).toBeVisible();
+    await expect(page.locator('header .name')).toHaveAccessibleName('Echea');
+    const inner = () => mark.locator('circle').last().evaluate((circle) => getComputedStyle(circle).fill);
+    const first = await inner();
+    await page.locator('#theme').click();
+    await expect.poll(inner).not.toBe(first);
+    expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
   });
 }

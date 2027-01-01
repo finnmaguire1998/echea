@@ -25,3 +25,6 @@ try "an ending such as -beta fails" 1 1.2.3-beta '# Changelog\n\n## 1.2.3-beta\n
 rm "$work/CHANGELOG.md"
 if "$script" "$work" >/dev/null 2>&1; then fail "a missing changelog fails"; fi
 echo "The version check's tests passed."
+
+# A release is made of the version, so its tests run with these.
+"$(dirname "$0")/test-release.sh"

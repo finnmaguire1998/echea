@@ -596,3 +596,33 @@ fn an_empty_track_can_become_drums_with_pads_and_back() {
     assert!(t.notes_with_pads().is_empty());
     t.is_one_step(&before);
 }
+
+#[test]
+fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
+    // From the keyboard, Space plays a pad only after the keyboard has moved to it.
+    let space: fn(&mut Test) = |t| {
+        t.focus(t.pad(KICK));
+        t.key(Key::Right);
+        t.key(Key::Left);
+        while t.listen(4_800) > 0.0 {}
+        t.key(Key::Space);
+    };
+    let pointer: fn(&mut Test) = |t| {
+        while t.listen(4_800) > 0.0 {}
+        t.tap_pad(KICK);
+    };
+    for press in [space, pointer] {
+        let loudest = |softer: bool| {
+            let mut t = rack();
+            t.command_shift_k();
+            if softer {
+                t.play('5');
+                t.lift('5');
+            }
+            press(&mut t);
+            t.listen(4_800)
+        };
+        let (soft, plain) = (loudest(true), loudest(false));
+        assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
+    }
+}
