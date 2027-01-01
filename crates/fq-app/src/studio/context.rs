@@ -66,6 +66,8 @@ enum Does {
     HearSound,
     UseSound,
     AddAsTrack,
+    ForNewTracks,
+    UsualForNewTracks,
 }
 
 #[derive(Default)]
@@ -76,6 +78,8 @@ pub(super) struct Context {
     open: Option<(Subject, Vec<Does>)>,
     /// The menu gets the keyboard once it has been laid out.
     to_menu: bool,
+    /// The menu of a sound was opened by key, so the keyboard goes back to the list.
+    by_key: bool,
 }
 
 /// The items of a menu as it is put together.
@@ -92,6 +96,7 @@ struct Item {
     action: Option<ActionId>,
     can: bool,
     line_above: bool,
+    ticked: bool,
 }
 
 impl Items {
@@ -107,7 +112,15 @@ impl Items {
             action,
             can,
             line_above: std::mem::take(&mut self.line),
+            ticked: false,
         });
+    }
+
+    /// Puts a tick beside the item that was added last.
+    fn tick(&mut self, ticked: bool) {
+        if let Some(item) = self.items.last_mut() {
+            item.ticked = ticked;
+        }
     }
 
     fn note(&mut self, name: &'static str, action: NoteAction, can: bool) {
@@ -126,7 +139,7 @@ impl Items {
     /// What the menu shows, and what each item does.
     fn finish(self, shortcuts: &Shortcuts) -> (Vec<MenuItem>, Vec<Does>) {
         let items = self.items.into_iter().map(|item| {
-            let mut shown = MenuItem::new(item.name);
+            let mut shown = MenuItem::new(item.name).ticked(item.ticked);
             if let Some(keys) = item.action.and_then(|action| shortcuts.keys(action)) {
                 shown = shown.shortcut(keys.shown());
             }
@@ -150,6 +163,26 @@ impl Context {
 }
 
 impl<O: Output> Studio<O> {
+    /// Shift and Enter on the list of sounds opens the menu of the one that the keyboard
+    /// is at. Returns whether it did.
+    pub(super) fn open_context_by_key(&mut self, event: &Event, text: &mut TextSystem) -> bool {
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let list = self.instruments.sound_list();
+        if !matches!(event, Event::KeyDown { key: Key::Enter, modifiers, .. } if *modifiers == shift)
+            || self.tree.focused() != Some(list)
+        {
+            return false;
+        }
+        let area = self.tree.rect(list);
+        let [x, y] = self.instruments.pointed_at(&self.tree);
+        let opened = self.open_context([area.x + x, area.y + y], true, text);
+        self.context.by_key = opened;
+        opened
+    }
+
     /// Opens the menu of what was right-clicked, at the pointer, and returns whether it did.
     /// `used` is whether a widget used the click.
     pub(super) fn open_context(
@@ -186,6 +219,7 @@ impl<O: Output> Studio<O> {
         menu.expect("this widget is the menu").open_at(items);
         self.context.open = Some((subject, does));
         self.context.to_menu = true;
+        self.context.by_key = false;
         true
     }
 
@@ -333,6 +367,17 @@ impl<O: Output> Studio<O> {
                 menu.add("Use on this track", Does::UseSound, None, true);
                 let room = self.song().tracks().count() < Song::MOST_TRACKS;
                 menu.add("Add as a new track", Does::AddAsTrack, None, room);
+                // New drum tracks have their own sounds.
+                if item.kind != drum_kit::ID {
+                    menu.line();
+                    menu.add("Use for new tracks", Does::ForNewTracks, None, true);
+                    let chosen = self.new_sound.as_ref();
+                    menu.tick(chosen.is_some_and(|chosen| chosen.id == item.id));
+                    if chosen.is_some() {
+                        let does = Does::UsualForNewTracks;
+                        menu.add("Use the usual sound again", does, None, true);
+                    }
+                }
             }
             Subject::Notes { under, steps, .. } => {
                 let roll = self.roll();
@@ -388,6 +433,8 @@ impl<O: Output> Studio<O> {
         };
         if matches!(subject, Subject::Notes { .. }) {
             self.focus(self.ids.roll, text);
+        } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
+            self.focus(self.instruments.sound_list(), text);
         } else if !matches!(chosen, Some(Does::Rename)) {
             // Rename gives the keyboard to the name instead.
             self.tracks.focus_timeline = true;
@@ -474,6 +521,8 @@ impl<O: Output> Studio<O> {
                 Does::HearSound => self.use_instruments(AskedOfPanel::Again(item), text),
                 Does::UseSound => self.use_instruments(AskedOfPanel::Use(item), text),
                 Does::AddAsTrack => self.use_instruments(AskedOfPanel::Add(item), text),
+                Does::ForNewTracks => self.choose_new_sound(Some(item)),
+                Does::UsualForNewTracks => self.choose_new_sound(None),
                 _ => {}
             },
             Subject::Notes {
