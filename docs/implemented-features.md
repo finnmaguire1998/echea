@@ -24,6 +24,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+- Choose how steady the sound is in the same list: Quickest (128 samples), Normal (256), Steady (512) or Steadiest (1024), each with the delay it adds. The choice is remembered on this Mac. A device that cannot use a size shows the one it uses.
+- If the sound breaks up several times, the app says so and suggests a steadier setting, once each time it is open.
 
 ## Export
 

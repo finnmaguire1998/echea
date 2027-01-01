@@ -42,6 +42,10 @@ pub struct Device {
     pub events: VecDeque<AudioEvent>,
     /// Every output that it was told to use.
     pub chosen: Vec<Option<OutputId>>,
+    /// The only size of block that it uses, if it is fussy.
+    pub frames: Option<u32>,
+    /// What it counts.
+    pub stats: StreamStats,
 }
 
 impl Device {
@@ -75,7 +79,7 @@ impl AudioOutput for FakeOutput {
         }
         let accepted = StreamConfig {
             sample_rate: device.rate.unwrap_or(config.sample_rate),
-            ..config
+            buffer_frames: device.frames.unwrap_or(config.buffer_frames),
         };
         device.starts.push(accepted);
         device.render = Some(render);
@@ -87,7 +91,7 @@ impl AudioOutput for FakeOutput {
     }
 
     fn stats(&self) -> StreamStats {
-        StreamStats::default()
+        self.0.borrow().stats
     }
 
     fn choose(&mut self, output: Option<OutputId>) {

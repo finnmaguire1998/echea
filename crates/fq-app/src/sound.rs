@@ -25,12 +25,16 @@ use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
 use fq_time::bar_start;
 
-use crate::{click_file::Clicks, midi::MIDI_KEYS};
-
-const CONFIG: StreamConfig = StreamConfig {
-    sample_rate: 48_000,
-    buffer_frames: 256,
+use crate::{
+    click_file::Clicks,
+    midi::MIDI_KEYS,
+    steadiness::{self, Gaps},
 };
+
+/// The sample rate to ask for.
+const SAMPLE_RATE: u32 = 48_000;
+/// A gap counts only if something was played this lately, or it could not be heard.
+const HEARD_LATELY: Duration = Duration::from_secs(2);
 /// How long to keep the sound device open when nothing is played. Opening it
 /// again can delay the next note.
 const KEEP_OPEN: Duration = Duration::from_secs(30);
@@ -240,6 +244,13 @@ pub struct Sound<O> {
     notice: Option<(String, Instant)>,
     /// A chosen output that the stream could not use, until someone takes this.
     missing: Option<OutputId>,
+    /// The size of block to ask for, in samples.
+    frames: u32,
+    /// The size that the device really uses for it, once that is known.
+    used_frames: Option<u32>,
+    /// The sample rate of the latest stream, or the one to ask for.
+    rate: u32,
+    gaps: Gaps,
 }
 
 /// What plays a phrase.
@@ -359,6 +370,10 @@ impl<O: Output> Sound<O> {
             unplayable: None,
             notice: None,
             missing: None,
+            frames: steadiness::USUAL,
+            used_frames: None,
+            rate: SAMPLE_RATE,
+            gaps: Gaps::default(),
         }
     }
 
@@ -412,6 +427,54 @@ impl<O: Output> Sound<O> {
     /// Whether the device went away and there is nothing to play on.
     pub fn is_lost(&self) -> bool {
         self.problem.as_deref() == Some(DEVICE_LOST)
+    }
+
+    /// The size of block that was chosen, in samples.
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    /// The size that the device really uses, if it has been asked for this one.
+    pub fn used_frames(&self) -> Option<u32> {
+        self.used_frames
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Asks for blocks of this size from now on. An open device is opened again, and the
+    /// song carries on from the same place.
+    pub fn set_frames(&mut self, frames: u32, song: &Song) {
+        if frames == self.frames {
+            return;
+        }
+        self.frames = frames;
+        self.used_frames = None;
+        if self.link.is_some() || self.is_opening() {
+            self.restart(self.rate, song);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn gaps(&mut self) -> &mut Gaps {
+        &mut self.gaps
+    }
+
+    /// Says so if the sound keeps breaking up, and something steadier can be chosen.
+    fn watch_gaps(&mut self) {
+        if !self.is_open() {
+            return;
+        }
+        let audible = self
+            .last_use
+            .is_some_and(|time| time.elapsed() < HEARD_LATELY);
+        let stats = self.output.stats();
+        let steadiest = steadiness::SIZES.iter().map(|(_, size)| *size).max();
+        let size = self.used_frames.unwrap_or(self.frames).max(self.frames);
+        if self.gaps.look(stats, audible, Instant::now()) && Some(size) < steadiest {
+            self.notice = Some((steadiness::BROKE_UP.into(), Instant::now() + NOTICE_TIME));
+        }
     }
 
     /// Plays on this output from now on, or on the Mac's for `None`. Also clears a problem
@@ -1374,6 +1437,7 @@ impl<O: Output> Sound<O> {
             link.band.collect_garbage();
             link.unsent |= link.band.end_count();
         }
+        self.watch_gaps();
         self.remove_failed();
         self.follow_file();
         self.send(song);
@@ -1384,7 +1448,10 @@ impl<O: Output> Sound<O> {
         while let Some(event) = self.output.next_event() {
             match event {
                 ControlEvent::Opening => {}
-                ControlEvent::Ready(_) => self.opened(song),
+                ControlEvent::Ready(config) => {
+                    self.runs_as(config);
+                    self.opened(song);
+                }
                 ControlEvent::Failed(error) => self.failed(&error),
                 ControlEvent::Stream(event) => self.follow_stream(event, song),
             }
@@ -1393,7 +1460,11 @@ impl<O: Output> Sound<O> {
 
     fn follow_stream(&mut self, event: AudioEvent, song: &Song) {
         match event {
-            AudioEvent::DeviceChanged { rate_change, .. } => {
+            AudioEvent::DeviceChanged {
+                config,
+                rate_change,
+            } => {
+                self.runs_as(config);
                 self.problem = None;
                 if let Some(change) = rate_change {
                     self.explain_rate(change);
@@ -1405,11 +1476,18 @@ impl<O: Output> Sound<O> {
                 self.problem = Some("The sound device stopped responding. Trying again.".into());
             }
             AudioEvent::SampleRateChanged(sample_rate) => {
-                self.change_rate(sample_rate, song);
+                self.restart(sample_rate, song);
             }
             AudioEvent::RenderPanicked => self.stop_after_fault(),
             AudioEvent::OutputMissing(output) => self.missing = Some(output),
         }
+    }
+
+    /// The stream has opened, or moved to another device.
+    fn runs_as(&mut self, config: StreamConfig) {
+        self.used_frames = Some(config.buffer_frames);
+        self.rate = config.sample_rate;
+        self.gaps.settle(Instant::now());
     }
 
     /// Once the song has reached its end, this does what Stop does.
@@ -1420,12 +1498,14 @@ impl<O: Output> Sound<O> {
         }
     }
 
-    /// Makes the engine again at another sample rate, which carries on where the song was. A
-    /// count-in starts again.
-    fn change_rate(&mut self, sample_rate: u32, song: &Song) {
+    /// Makes the engine again, at this sample rate and with the chosen size of block. It
+    /// carries on where the song was. A count-in starts again.
+    fn restart(&mut self, sample_rate: u32, song: &Song) {
         // The old stream is over, so this is the last word on whether the song has ended.
         self.stop_at_end(song);
-        let place = self.reached().unwrap_or(0);
+        // While the device is still opening, the place is the one it was asked to start from.
+        let waiting = self.opening.as_ref().map(|opening| opening.from);
+        let place = waiting.or_else(|| self.reached()).unwrap_or(0);
         self.count = self.count_left().map_or(0, |_| self.count);
         self.close();
         self.start(sample_rate, place, song);
@@ -1446,7 +1526,7 @@ impl<O: Output> Sound<O> {
         self.last_use = Some(Instant::now());
         self.dozing = false;
         if self.link.is_none() && self.opening.is_none() && !self.quitting {
-            self.start(CONFIG.sample_rate, from, song);
+            self.start(SAMPLE_RATE, from, song);
         }
     }
 
@@ -1461,9 +1541,10 @@ impl<O: Output> Sound<O> {
             bands,
             from: place,
         });
+        self.rate = sample_rate;
         let config = StreamConfig {
             sample_rate,
-            ..CONFIG
+            buffer_frames: self.frames,
         };
         self.output.start(config, make_render(sender));
         // An output that has nothing to wait for is ready now.
@@ -2817,7 +2898,7 @@ mod tests {
             sound.output.play();
         }
         // As if it ended after `update` had looked.
-        sound.change_rate(24_000, &song);
+        sound.restart(24_000, &song);
         assert!(!sound.is_playing());
         sound.output.play();
         assert_eq!(sound.position(), None);
