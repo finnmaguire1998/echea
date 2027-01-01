@@ -9,16 +9,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use fq_compiler::{Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback};
-use fq_devices::{presets::PresetId, silent::Silent};
+use fq_devices::{compressor, presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
     live::{LiveKeeper, LiveSender, live_queue},
-    meter::Peak,
+    meter::{Peak, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
 };
-use fq_model::{DeviceId, PadId, Song, Track, TrackId};
+use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
 use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, StreamStats};
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
@@ -190,6 +190,9 @@ pub struct Sound<O> {
     count: i64,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// The compressor of which only what sets it off is heard, and its track. It is no part
+    /// of the song.
+    listen: Option<(TrackId, DeviceId)>,
     /// The song plays on past its end.
     open_ended: bool,
     /// The tracks to hear instead of all.
@@ -335,6 +338,7 @@ impl<O: Output> Sound<O> {
             clicks: Clicks::default(),
             count: 0,
             watched: None,
+            listen: None,
             open_ended: false,
             solo: BTreeSet::new(),
             ready: false,
@@ -623,6 +627,9 @@ impl<O: Output> Sound<O> {
     pub fn choose_track(&mut self, track: TrackId, song: &Song) {
         self.chosen = Some(track);
         self.choose_live_track(song);
+        if self.listen.is_some_and(|(of, _)| of != track) {
+            self.send(song);
+        }
     }
 
     /// The first track, if none that is still there was chosen.
@@ -708,6 +715,54 @@ impl<O: Output> Sound<O> {
     pub fn take_device_peak(&mut self, device: Option<DeviceId>) -> Peak {
         let link = self.link.as_mut();
         link.map_or_else(Peak::default, |link| link.band.take_device_peak(device))
+    }
+
+    /// What this effect of the watched track heard and did since the last call. See
+    /// [`Band::take_device_reading`].
+    pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
+        self.link.as_mut()?.band.take_device_reading(device)
+    }
+
+    /// The compressor of which only what sets it off is heard.
+    pub fn listening(&self) -> Option<DeviceId> {
+        self.listen.map(|(_, device)| device)
+    }
+
+    /// Hears only what sets off this compressor of the chosen track, or all again if that
+    /// was so already. Another track, turning the effect off or removing it, and another song
+    /// end it too.
+    pub fn toggle_listen(&mut self, device: DeviceId, song: &Song) {
+        let track = self.chosen_track(song);
+        let was = self.listening() == Some(device);
+        self.listen = track.filter(|_| !was).map(|track| (track, device));
+        if let Some(link) = &mut self.link {
+            link.unsent = true;
+        }
+        self.send(song);
+    }
+
+    /// Ends Listen if what it is for has gone.
+    fn forget_listen(&mut self, song: &Song) {
+        let chosen = self.chosen_track(song);
+        let keeps = |(track, device): (TrackId, DeviceId)| {
+            chosen == Some(track) && song.effect(device).is_some_and(Effect::is_on)
+        };
+        if self.listen.is_some_and(|listen| !keeps(listen)) {
+            self.listen = None;
+            if let Some(link) = &mut self.link {
+                link.unsent = true;
+            }
+        }
+    }
+
+    /// The song as the engine is to hear it, if Listen makes that another one.
+    fn heard_instead(&self, song: &Song) -> Option<Song> {
+        let device = self.listening()?;
+        let mut heard = song.clone();
+        let listen = ControlId(compressor::LISTEN.0);
+        // A song with no room for another value plays as it is.
+        let _ = heard.apply(Command::SetControl(device, listen, Some(1.0)));
+        Some(heard)
     }
 
     /// Plays one short note.
@@ -1152,6 +1207,7 @@ impl<O: Output> Sound<O> {
     /// the old one is heard in it, even if their tracks have the same ids.
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
+        self.listen = None;
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1283,6 +1339,7 @@ impl<O: Output> Sound<O> {
 
     /// Sends the engine what it does not have yet, if the sound device is open.
     fn send(&mut self, song: &Song) {
+        self.forget_listen(song);
         // One whose track has gone since can never start.
         self.unsent_notes
             .retain(|(track, note)| note.action == LiveAction::End || song.track(*track).is_some());
@@ -1300,8 +1357,14 @@ impl<O: Output> Sound<O> {
             if std::mem::take(&mut link.another_song) {
                 link.band.start_another_song();
             }
-            let result = link.band.update(song, &self.sounds);
-            self.updated(result, song);
+            let _ = link;
+            let heard = self.heard_instead(song);
+            if let Some(link) = &mut self.link {
+                let result = link
+                    .band
+                    .update(heard.as_ref().unwrap_or(song), &self.sounds);
+                self.updated(result, song);
+            }
         }
         if fresh && !self.send_first_notes(song) {
             return;

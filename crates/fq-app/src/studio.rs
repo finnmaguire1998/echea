@@ -14,7 +14,8 @@ use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, EditError, History, Song, StepId, Timing, Track, TrackId,
+    Clip, ClipId, ClipTimes, Command, DeviceId, EditError, History, Song, StepId, Timing, Track,
+    TrackId,
 };
 use fq_platform::audio::StreamStats;
 use fq_platform::outputs::OutputList;
@@ -36,6 +37,7 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
+    compressor_panel::Press,
     crowded::{self, Crowding},
     export::{Ended, Export},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
@@ -978,6 +980,13 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            let compressor = self.sound_panel.compressor_press(&self.tree, id, &action);
+            if let Some((effect, press)) = compressor {
+                self.press_compressor(effect, press);
+                redraw = true;
+                self.free_space(event, text);
+                continue;
+            }
             match action {
                 Action::ValueChanged(bpm) if id == self.ids.tempo => {
                     if let Some(tempo) = Tempo::new(bpm) {
@@ -1353,9 +1362,33 @@ impl<O: Output> Studio<O> {
         if !is_shown {
             return self.sound_panel.rest_levels(&mut self.tree) || mixed;
         }
-        let sound = &mut self.sound;
-        let take = |device| sound.take_device_peak(device);
-        self.sound_panel.follow_levels(&mut self.tree, now, take) || mixed
+        let playing = self.is_playing();
+        let listens = self
+            .sound_panel
+            .set_listening(&mut self.tree, self.sound.listening());
+        // Each closure needs the sound in turn.
+        let sound = std::cell::RefCell::new(&mut self.sound);
+        let take = |device| sound.borrow_mut().take_device_peak(device);
+        let read = |effect| sound.borrow_mut().take_device_reading(effect);
+        let heard = self
+            .sound_panel
+            .follow_levels(&mut self.tree, (now, playing), take, read);
+        heard || listens || mixed
+    }
+
+    /// Does what a button of a compressor's card asks for.
+    fn press_compressor(&mut self, effect: DeviceId, press: Press) {
+        match press {
+            Press::Listen => {
+                self.sound.toggle_listen(effect, self.history.song());
+                self.show_sound();
+            }
+            Press::Match(level) => {
+                self.history.end_step();
+                self.change_sound(vec![level]);
+                self.history.end_step();
+            }
+        }
     }
 
     fn song(&self) -> &Song {
@@ -1603,6 +1636,8 @@ impl<O: Output> Studio<O> {
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
         self.sound_panel.show(&mut self.tree, song, track, heard);
+        self.sound_panel
+            .set_listening(&mut self.tree, self.sound.listening());
         self.show_pad_keys();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {
