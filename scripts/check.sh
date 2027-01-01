@@ -38,6 +38,10 @@ scripts/test-board.sh
 scripts/test-miri.sh
 scripts/test-check.sh
 scripts/test-app-changed.sh
+scripts/test-version.sh
+scripts/check-version.sh
+scripts/test-licences.sh
+scripts/licences.py --check
 cargo fmt --all --check
 # Downloads every system's libraries first. One test reads them all with `--offline`,
 # and an empty machine has none yet.
