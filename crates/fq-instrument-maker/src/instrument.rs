@@ -113,19 +113,21 @@ impl Instrument {
         )
     }
 
-    /// Adds these as one step, as far as there is room. Returns how many did not fit.
-    pub fn add(&mut self, new: Vec<Arc<Item>>) -> usize {
+    /// Adds these as one step, as far as there is room. Returns the names of those that did
+    /// not fit.
+    pub fn add(&mut self, new: Vec<Arc<Item>>) -> Vec<String> {
         let (mut count, mut frames) = self.room();
-        let total = new.len();
         let mut fits = Vec::new();
+        let mut left_out = Vec::new();
         for item in new {
             if count > 0 && item.frames <= frames {
                 count -= 1;
                 frames -= item.frames;
                 fits.push(item);
+            } else {
+                left_out.push(item.name.clone());
             }
         }
-        let left_out = total - fits.len();
         if !fits.is_empty() {
             let mut items = self.items.clone();
             items.extend(fits);

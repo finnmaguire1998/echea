@@ -243,7 +243,7 @@ impl Screen {
             loader: Loader::default(),
             batch: Batch::default(),
             player: Player::new(output),
-            keyboards: Keyboards::default(),
+            keyboards: Keyboards::for_app("the instrument maker"),
             chosen: None,
             first: FIRST_LETTER,
             touch: LOUD,
@@ -645,14 +645,14 @@ impl Screen {
             mut refused,
         } = std::mem::take(&mut self.batch);
         // Another drop may have taken the room meanwhile.
-        let names: Vec<_> = items.iter().map(|item| item.name.clone()).collect();
         let new: Vec<_> = items.iter().map(|item| item.id).collect();
         let added = items.len();
         let left_out = self.instrument.add(items);
-        for name in names.into_iter().rev().take(left_out) {
+        let any = added > left_out.len();
+        for name in left_out {
             refused.push((name, crate::loader::NO_ROOM.into()));
         }
-        if added > left_out {
+        if any {
             // The first of these that needs a look, if any does.
             let rows = self.instrument.rows().iter();
             let unsure = rows

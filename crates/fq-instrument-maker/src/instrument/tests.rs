@@ -59,7 +59,7 @@ fn no_more_fit_than_an_instrument_can_have() {
             picture: Vec::new(),
         })
     });
-    assert_eq!(instrument.add(many.collect()), 2);
+    assert_eq!(instrument.add(many.collect()).len(), 2);
     assert_eq!(instrument.len(), MOST_RECORDINGS);
 }
 

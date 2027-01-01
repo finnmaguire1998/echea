@@ -372,6 +372,9 @@ fn a_long_list_starts_at_its_top_and_follows_the_choice() {
     };
     assert_eq!(top(&mut shown), "F♯1");
     shown.press(Key::End);
+    assert_eq!(shown.facts().values[0], "A4, not certain");
+    assert_ne!(top(&mut shown), "F♯1");
+    shown.press(Key::End);
     shown.press(Key::Home);
     assert_eq!(top(&mut shown), "F♯1");
 }

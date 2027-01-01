@@ -107,6 +107,8 @@ pub struct Keyboards {
     connected: Vec<MidiSource>,
     /// What to show, and when to stop showing it.
     notice: Option<(String, Instant)>,
+    /// What to call the app, where it is not Echea.
+    app: Option<&'static str>,
 }
 
 /// A keyboard came or went.
@@ -118,13 +120,24 @@ pub enum Change {
 }
 
 impl Keyboards {
+    /// For an app that is not Echea, so that it does not ask for Echea to be restarted.
+    pub fn for_app(app: &'static str) -> Self {
+        Self {
+            app: Some(app),
+            ..Self::default()
+        }
+    }
+
     /// MIDI input has started, or could not.
     pub fn started(&mut self, input: Result<Box<dyn MidiInput>, MidiError>) {
         match input {
             Ok(input) => self.input = Some(input),
             Err(MidiError::Unsupported) => {}
             Err(MidiError::System { .. }) => {
-                self.tell("MIDI keyboards cannot be used. Restart Echea to try again.".into());
+                let app = self.app.unwrap_or("Echea");
+                self.tell(format!(
+                    "MIDI keyboards cannot be used. Restart {app} to try again."
+                ));
             }
         }
     }

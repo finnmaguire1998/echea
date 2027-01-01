@@ -152,6 +152,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - The instruments join the groups of the list, and Find. A song keeps its own copy of what it uses, so it sounds the same without the pack.
 - Nothing is fetched until the window is opened.
 
+## Instrument maker
+
+A second app beside Echea. Its name is a working one.
+
+- Drop recordings or folders on its window, and each is placed on the key that it was played at, as loud or soft.
+- See them in a list and on a map above a piano, and play them with the mouse, the computer's letters or a MIDI keyboard.
+- Add and remove recordings, with undo and redo.
+
 ## Your own sounds
 
 - Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.

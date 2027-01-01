@@ -153,6 +153,34 @@ fn adding_recordings_while_a_note_sounds_makes_no_click_and_allocates_nothing() 
     let usual = step(&before[before.len() / 2..]);
     assert!(usual > 0.0);
     assert!(step(&joined[before.len() - 1..]) <= usual * 1.05);
+    // The note that was down still sounds.
+    assert!(after[after.len() - BLOCK..].iter().any(|s| s.abs() > 0.01));
+}
+
+#[test]
+fn a_midi_keyboard_plays_and_its_keys_are_known() {
+    let (mut player, device) = player();
+    let mut keyboard = player.take_midi_sender().unwrap();
+    assert!(player.take_midi_sender().is_none());
+    give(&mut player, &piano());
+    let key = LiveKey(*MIDI_KEYS.start());
+    let note = |action| LiveNote {
+        key,
+        time_nanos: now_nanos(),
+        action,
+    };
+    keyboard.send(note(LiveAction::Start {
+        pitch: 64,
+        velocity: 90,
+    }));
+    let (samples, _) = render(&device, 8);
+    heard(&samples);
+    player.update();
+    assert_eq!(player.midi_notes().collect::<Vec<_>>(), [(64, 90)]);
+    keyboard.send(note(LiveAction::End));
+    render(&device, 8);
+    player.update();
+    assert_eq!(player.midi_notes().count(), 0);
 }
 
 #[test]
