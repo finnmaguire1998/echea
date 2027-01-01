@@ -1,0 +1,16 @@
+---
+// Every guide, with the sections of the one being read.
+import { groups } from './help.js';
+const { slug } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+<a class="all" href={`${base}help/`}>Help</a>
+{groups.map(([group, list]) => <p class="group">{group}</p><ul>
+{list.map((guide) => <li>
+<a href={`${base}help/${guide.slug}/`} aria-current={guide.slug === slug ? 'page' : undefined}>{guide.name}</a>
+{guide.slug === slug && guide.sections.length > 0 && <ul class="secs">
+{guide.sections.map(([id, name]) => <li><a href={`${base}help/${guide.slug}/#${id}`}>{name}</a></li>)}
+</ul>}
+</li>)}
+</ul>)}
