@@ -33,6 +33,9 @@ struct Shape {
     /// What keeps the loudness about the same, in dB, at each tenth of Drive. Worked out in
     /// advance, so that a song always sounds the same.
     evens_out: [f32; 11],
+    /// How much quieter still, in dB, at Drive 100% with Keep bass clean. Without its bass, a
+    /// sound is bent less, and so it gets louder.
+    without_bass: f32,
 }
 
 /// In the order of the list: Warm, Strong, Fuzz.
@@ -47,6 +50,7 @@ const SHAPES: [Shape; 3] = [
         evens_out: [
             11.9, 8.6, 5.3, 2.0, -1.3, -4.6, -7.9, -11.1, -14.0, -16.6, -18.8,
         ],
+        without_bass: 0.0,
     },
     Shape {
         push: [-6.0, 34.0],
@@ -55,6 +59,7 @@ const SHAPES: [Shape; 3] = [
         evens_out: [
             6.0, 2.1, -1.9, -5.8, -9.5, -12.9, -15.9, -18.4, -20.4, -22.0, -23.2,
         ],
+        without_bass: 1.0,
     },
     Shape {
         push: [6.0, 38.0],
@@ -63,14 +68,16 @@ const SHAPES: [Shape; 3] = [
         evens_out: [
             -10.6, -14.2, -17.8, -21.0, -23.6, -25.6, -26.9, -27.9, -28.4, -28.7, -28.9,
         ],
+        without_bass: 2.0,
     },
 ];
 
-/// Below this, half or more of the sound goes round the drive while Keep bass clean is on.
+/// Below this, the sound goes round the drive while Keep bass clean is on.
 pub const BASS_HERTZ: f32 = 150.0;
-/// Two filters with this cutoff and the softest `q` are 6 dB down at [`BASS_HERTZ`].
-const BASS_CUTOFF: f32 = 0.645 * BASS_HERTZ;
-const BASS_Q: f32 = 0.5;
+/// Flat up to there. The rest is the sound without this bass. To take one from the other
+/// cleanly, the sound has to be as late as the filter makes the bass, which is 1.5 ms.
+const BASS_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
+const BASS_SECONDS: f32 = 1.0 / (std::f32::consts::TAU * BASS_HERTZ * BASS_Q);
 /// The middle of where Tone turns, and how far it goes, in dB.
 const TONE_HERTZ: f64 = 1_800.0;
 const TONE_DB: f32 = 15.0;
@@ -163,14 +170,15 @@ struct Bend {
 }
 
 impl Bend {
-    /// `shares` is how much of each shape is heard, and `drive` goes from 0 to 1.
-    fn new(shares: [f32; 3], drive: f32) -> Self {
+    /// `shares` is how much of each shape is heard. `drive` and `clean_bass` go from 0 to 1.
+    fn new(shares: [f32; 3], drive: f32, clean_bass: f32) -> Self {
         let place = 10.0 * drive.clamp(0.0, 1.0);
         let (mut push, mut evens_out, mut lean, mut hump) = (0.0, 0.0, 0.0, 0.0);
         for (share, shape) in shares.into_iter().zip(&SHAPES) {
             let [low, high] = shape.push;
             push += share * (low + (high - low) * drive);
-            evens_out += share * between(&shape.evens_out, place);
+            let without_bass = shape.without_bass * drive * clean_bass;
+            evens_out += share * (between(&shape.evens_out, place) - without_bass);
             lean += share * shape.lean;
             hump += share * shape.hump;
         }
@@ -284,49 +292,80 @@ struct Sound {
 
 /// What the left and the right each have of their own.
 struct Side {
-    /// Everything but the bass.
-    without_bass: [Filter; 2],
+    bass: Filter,
+    /// The sound as it came, until its bass is ready.
+    early: Late<f32>,
     oversampler: Oversampler,
     last: f32,
     /// How far the driven sound is from the middle.
     centre: f64,
     /// The low part of the driven sound, for Tone.
     low: f64,
-    /// The sound as it came, and its bass, as late as the driven sound.
-    waiting: Vec<[f32; 2]>,
+    /// The sound as it came, and its bass, until the rest is driven.
+    waiting: Late<[f32; 2]>,
+}
+
+/// Gives back each thing this many samples later.
+struct Late<T> {
+    waiting: Vec<T>,
     at: usize,
 }
 
-impl Side {
-    fn new(rate: f32) -> Self {
-        let filter = || {
-            let mut filter = Filter::new(rate);
-            filter.set_mode(FilterMode::HighPass);
-            filter.set(BASS_CUTOFF, BASS_Q);
-            filter
-        };
-        let oversampler = Oversampler::new(rate);
+impl<T: Copy + Default> Late<T> {
+    fn new(samples: usize) -> Self {
         Self {
-            without_bass: [filter(), filter()],
-            waiting: vec![[0.0; 2]; oversampler.latency_samples() as usize],
-            oversampler,
-            last: 0.0,
-            centre: 0.0,
-            low: 0.0,
+            waiting: vec![T::default(); samples],
             at: 0,
         }
     }
 
-    fn reset(&mut self, lean: f32) {
-        for filter in &mut self.without_bass {
-            filter.reset();
+    fn reset(&mut self) {
+        self.waiting.fill(T::default());
+        self.at = 0;
+    }
+
+    #[inline]
+    fn swap(&mut self, mut value: T) -> T {
+        if let Some(place) = self.waiting.get_mut(self.at) {
+            std::mem::swap(place, &mut value);
         }
+        self.at += 1;
+        if self.at >= self.waiting.len() {
+            self.at = 0;
+        }
+        value
+    }
+}
+
+impl Side {
+    fn new(rate: f32) -> Self {
+        let mut bass = Filter::new(rate);
+        bass.set_mode(FilterMode::LowPass);
+        bass.set(BASS_HERTZ, BASS_Q);
+        let oversampler = Oversampler::new(rate);
+        Self {
+            bass,
+            early: Late::new((BASS_SECONDS * rate).round() as usize),
+            waiting: Late::new(oversampler.latency_samples() as usize),
+            oversampler,
+            last: 0.0,
+            centre: 0.0,
+            low: 0.0,
+        }
+    }
+
+    fn latency(&self) -> u32 {
+        self.early.waiting.len() as u32 + self.oversampler.latency_samples()
+    }
+
+    fn reset(&mut self, lean: f32) {
+        self.bass.reset();
+        self.early.reset();
+        self.waiting.reset();
         self.oversampler.reset();
         self.last = lean;
         self.centre = 0.0;
         self.low = 0.0;
-        self.waiting.fill([0.0; 2]);
-        self.at = 0;
     }
 
     /// Drives the sound where it is. `steps` has as many.
@@ -339,21 +378,10 @@ impl Side {
         let mut parts = [Parts::default(); MOST_FRAMES];
         for ((sample, step), part) in sound.iter_mut().zip(steps).zip(&mut parts) {
             let input = if sample.is_finite() { *sample } else { 0.0 };
-            let limited = input.clamp(-MOST, MOST);
-            let mut high = limited;
-            for filter in &mut self.without_bass {
-                high = filter.process(high);
-            }
-            let bass = step.clean_bass * (limited - high);
-            *sample = limited - bass;
-            let mut late = [input, bass];
-            if let Some(place) = self.waiting.get_mut(self.at) {
-                std::mem::swap(place, &mut late);
-            }
-            self.at += 1;
-            if self.at >= self.waiting.len() {
-                self.at = 0;
-            }
+            let bass = step.clean_bass * self.bass.process(input.clamp(-MOST, MOST));
+            let input = self.early.swap(input);
+            *sample = input.clamp(-MOST, MOST) - bass;
+            let late = self.waiting.swap([input, bass]);
             [part.dry, part.bass] = late.map(f64::from);
         }
         let last = &mut self.last;
@@ -430,7 +458,7 @@ impl Sound {
         go(&mut self.mix, mix / 100.0);
         go(&mut self.level, times(level));
         if fresh {
-            self.move_bend();
+            self.move_bend(clean_bass);
             self.move_tone();
             for side in &mut self.sides {
                 side.last = self.bend.lean;
@@ -446,10 +474,10 @@ impl Sound {
         }
     }
 
-    fn move_bend(&mut self) {
+    fn move_bend(&mut self, clean_bass: f32) {
         let [warm, strong, fuzz] = &mut self.shares;
         let shares = [warm.next_sample(), strong.next_sample(), fuzz.next_sample()];
-        self.bend = Bend::new(shares, self.drive.next_sample());
+        self.bend = Bend::new(shares, self.drive.next_sample(), clean_bass);
     }
 
     fn move_tone(&mut self) {
@@ -470,15 +498,18 @@ impl Sound {
         self.fresh = false;
         let mut steps = [SoundStep::default(); MOST_FRAMES];
         for (step, _) in steps.iter_mut().zip(&*left) {
-            if self.drive.is_moving() || self.shares.iter().any(Smoother::is_moving) {
-                self.move_bend();
+            let bend_moves = self.drive.is_moving()
+                || self.clean_bass.is_moving()
+                || self.shares.iter().any(Smoother::is_moving);
+            step.clean_bass = self.clean_bass.next_sample();
+            if bend_moves {
+                self.move_bend(step.clean_bass);
             }
             if self.tone.is_moving() {
                 self.move_tone();
             }
             step.bend = self.bend;
             step.shelf = self.shelf;
-            step.clean_bass = self.clean_bass.next_sample();
         }
         let [first, second] = &mut self.sides;
         let first = first.process(left, &steps, self.centring);
@@ -496,7 +527,7 @@ impl Sound {
 
     fn latency(&self) -> u32 {
         let [side, _] = &self.sides;
-        side.oversampler.latency_samples()
+        side.latency()
     }
 
     fn tail(&self) -> u64 {

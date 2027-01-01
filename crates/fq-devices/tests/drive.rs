@@ -245,7 +245,7 @@ fn without_any_mix_the_sound_is_unchanged_and_in_time() {
 /// So that Mix and Keep bass clean do not make the sound hollow.
 #[test]
 fn the_driven_sound_is_as_late_as_it_says() {
-    for (rate, expected) in RATES.into_iter().zip([71, 71, 71, 69]) {
+    for (rate, expected) in RATES.into_iter().zip([137, 143, 215, 357]) {
         for hertz in [1_000.0, 10_000.0] {
             // So quiet that no shape bends it.
             let wave: Vec<f32> = sine(40_000, hertz, rate)
@@ -319,18 +319,30 @@ fn each_shape_has_its_own_character() {
 }
 
 #[test]
-fn clean_bass_goes_round_the_drive() {
-    for shape in [1.0, 2.0] {
-        let at = |clean_bass, hertz| {
-            let values = [(SHAPE, shape), (DRIVE, 60.0), (CLEAN_BASS, clean_bass)];
-            harmonic(&values, hertz, 3.0)
-        };
-        let (off, on) = (at(0.0, 50.0), at(1.0, 50.0));
-        println!("50 Hz, shape {shape}: third harmonic {off:.1} dB, {on:.1} dB with clean bass");
-        assert!(off > -20.0 && on < off - 20.0, "{off} {on}");
-        // What is higher is still driven.
-        let (off, on) = (at(0.0, 1_000.0), at(1.0, 1_000.0));
-        assert!((off - on).abs() < 6.0, "{off} {on}");
+fn only_clean_bass_goes_round_the_drive() {
+    for (shape, name) in SHAPES.iter().enumerate().skip(1) {
+        for drive in [30.0, 60.0, 100.0] {
+            // How loud the first tone is that the drive adds.
+            let [off, on] = [0.0, 1.0].map(|clean_bass| {
+                let values = [
+                    (SHAPE, shape as f32),
+                    (DRIVE, drive),
+                    (CLEAN_BASS, clean_bass),
+                ];
+                [50.0, 300.0, 500.0, 1_000.0].map(|hertz| harmonic(&values, hertz, 3.0))
+            });
+            println!(
+                "{name} at {drive}%, from 50, 300, 500 and 1,000 Hz: {off:.1?}, with clean bass {on:.1?}"
+            );
+            assert!(on[0] < off[0] - 20.0, "{name} at {drive}%: {off:?} {on:?}");
+            // An octave above the limit, most of it is still driven.
+            for (i, most) in [(1, 10.0), (2, 3.0), (3, 1.5)] {
+                assert!(
+                    (off[i] - on[i]).abs() < most,
+                    "{name} at {drive}%: {off:?} {on:?}"
+                );
+            }
+        }
     }
 }
 
