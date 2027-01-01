@@ -6,8 +6,10 @@
 //! one. So a device can copy a [`SoundData`] and drop it whenever it likes. That only
 //! changes a count.
 //!
-//! A [`SmallSound`] and [`Recordings`] follow the same rule, each with a list of its own.
+//! A [`SmallSound`], [`Recordings`], a [`LongSound`] and [`Runs`] follow the same rule, each with
+//! a list of its own.
 
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Every sound that has not been freed.
@@ -15,6 +17,8 @@ static SOUNDS: Mutex<Vec<SoundData>> = Mutex::new(Vec::new());
 
 static SMALL_SOUNDS: Mutex<Vec<SmallSound>> = Mutex::new(Vec::new());
 static RECORDINGS: Mutex<Vec<Recordings>> = Mutex::new(Vec::new());
+static LONG_SOUNDS: Mutex<Vec<LongSound>> = Mutex::new(Vec::new());
+static RUNS: Mutex<Vec<Runs>> = Mutex::new(Vec::new());
 
 fn sounds() -> MutexGuard<'static, Vec<SoundData>> {
     lock(&SOUNDS)
@@ -99,6 +103,9 @@ pub fn free_unused() {
     // These go first, because they hold the small sounds.
     lock(&RECORDINGS).retain(|all| Arc::strong_count(&all.0) > 1);
     lock(&SMALL_SOUNDS).retain(|sound| Arc::strong_count(&sound.0) > 1);
+    // So do these.
+    lock(&RUNS).retain(|runs| Arc::strong_count(&runs.0) > 1);
+    lock(&LONG_SOUNDS).retain(|sound| Arc::strong_count(&sound.0) > 1);
 }
 
 /// Which part of a sound to play. Places are samples of the sound itself.
@@ -275,6 +282,184 @@ impl Recordings {
     /// Whether these would sound the same.
     pub fn are(&self, others: &[Recording]) -> bool {
         self.0.len() == others.len() && self.0.iter().zip(others).all(|(a, b)| a.is_same(b))
+    }
+}
+
+/// A sound that can last minutes, for the timeline. It never changes, and copies share it.
+///
+/// Copying and dropping one is real-time safe.
+#[derive(Clone)]
+pub struct LongSound(Arc<Long>);
+
+struct Long {
+    sample_rate: u32,
+    levels: Vec<LongLevel>,
+}
+
+/// The sound, or a copy with half as many samples as the level before it, rounded up.
+pub struct LongLevel {
+    pub left: Side,
+    /// `None` if the sound is mono. Otherwise as long as `left`.
+    pub right: Option<Side>,
+}
+
+/// One side of a [`LongSound`], with its samples as its file has them.
+pub enum Side {
+    /// 32,768 is full level. This takes half as much memory.
+    Whole(Box<[i16]>),
+    /// 1 is full level.
+    Decimal(Box<[f32]>),
+}
+
+impl Side {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Whole(samples) => samples.len(),
+            Self::Decimal(samples) => samples.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Fills `samples` with what the side has from this place on, where 1 is full level. There
+    /// is silence before and after the sound. Real-time safe.
+    pub fn read(&self, from: i64, samples: &mut [f32]) {
+        // How much of `samples` lies before the sound.
+        let before = usize::try_from(from.saturating_neg().max(0)).unwrap_or(usize::MAX);
+        let (silence, rest) = samples.split_at_mut(before.min(samples.len()));
+        silence.fill(0.0);
+        let start = usize::try_from(from.max(0)).unwrap_or(usize::MAX);
+        let start = start.min(self.len());
+        let count = rest.len().min(self.len().saturating_sub(start));
+        let (inside, after) = rest.split_at_mut(count);
+        after.fill(0.0);
+        match self {
+            Self::Whole(sound) => {
+                for (sample, whole) in inside.iter_mut().zip(sound.iter().skip(start)) {
+                    // Dividing by a power of two loses nothing.
+                    *sample = f32::from(*whole) / 32_768.0;
+                }
+            }
+            Self::Decimal(sound) => {
+                for (sample, decimal) in inside.iter_mut().zip(sound.iter().skip(start)) {
+                    *sample = *decimal;
+                }
+            }
+        }
+    }
+}
+
+impl LongSound {
+    /// The first level is the sound itself. `None` if there are no levels or samples, the
+    /// rate is 0, or the lengths do not fit together. Not for the audio thread.
+    pub fn new(sample_rate: u32, levels: Vec<LongLevel>) -> Option<Self> {
+        let first = levels.first()?;
+        let stereo = first.right.is_some();
+        let sides_fit = levels.iter().all(|level| match &level.right {
+            Some(right) => stereo && right.len() == level.left.len(),
+            None => !stereo,
+        });
+        let halves =
+            (levels.windows(2)).all(|pair| pair[1].left.len() == pair[0].left.len().div_ceil(2));
+        if sample_rate == 0 || first.left.is_empty() || !sides_fit || !halves {
+            return None;
+        }
+        let sound = Self(Arc::new(Long {
+            sample_rate,
+            levels,
+        }));
+        lock(&LONG_SOUNDS).push(sound.clone());
+        Some(sound)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.0.sample_rate
+    }
+
+    /// How many samples the sound itself has. Never 0.
+    pub fn frames(&self) -> usize {
+        self.0.levels.first().map_or(0, |level| level.left.len())
+    }
+
+    /// Never empty.
+    pub fn levels(&self) -> &[LongLevel] {
+        &self.0.levels
+    }
+
+    /// Whether both share the same memory.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// How much memory the samples take.
+    pub fn bytes(&self) -> usize {
+        let side = |side: &Side| match side {
+            Side::Whole(samples) => size_of_val(&**samples),
+            Side::Decimal(samples) => size_of_val(&**samples),
+        };
+        let levels = self.levels().iter();
+        let levels = levels.map(|level| side(&level.left) + level.right.as_ref().map_or(0, side));
+        levels.sum()
+    }
+}
+
+/// Where a stretch of a sound plays in a song. It starts and ends on whole samples.
+#[derive(Clone)]
+pub struct Run {
+    pub sound: LongSound,
+    /// Counted from the start of the song, at the rate of the speakers and the song's tempo.
+    pub start: i64,
+    /// The first sample that is not played.
+    pub end: i64,
+    /// The first sample of the sound itself to play.
+    pub from: u64,
+    /// The sound is cut where it starts, so it has to fade in there.
+    pub fades_in: bool,
+    /// The same for its end.
+    pub fades_out: bool,
+}
+
+impl PartialEq for Run {
+    fn eq(&self, other: &Self) -> bool {
+        let rest = |r: &Self| (r.start, r.end, r.from, r.fades_in, r.fades_out);
+        self.sound.is_same(&other.sound) && rest(self) == rest(other)
+    }
+}
+
+/// Everything that a track of sound plays, in order. It never changes, and copies share it.
+///
+/// Copying and dropping one is real-time safe.
+#[derive(Clone)]
+pub struct Runs(Arc<Vec<Run>>);
+
+impl Runs {
+    /// `None` if one of them is empty, or starts before the one before it ends. Not for the
+    /// audio thread.
+    pub fn new(all: Vec<Run>) -> Option<Self> {
+        let in_order = all.windows(2).all(|pair| pair[0].end <= pair[1].start);
+        if !in_order || !all.iter().all(|run| run.start < run.end) {
+            return None;
+        }
+        let all = Self(Arc::new(all));
+        lock(&RUNS).push(all.clone());
+        Some(all)
+    }
+
+    pub fn all(&self) -> &[Run] {
+        &self.0
+    }
+
+    /// The run that plays on this sample of the song, or the first one after it. Real-time safe.
+    pub fn at(&self, sample: i64) -> Option<&Run> {
+        self.0.get(self.0.partition_point(|run| run.end <= sample))
+    }
+}
+
+impl fmt::Debug for Runs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} runs", self.0.len())
     }
 }
 

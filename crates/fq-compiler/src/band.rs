@@ -32,7 +32,7 @@ use fq_engine::player::{
     BlockClock, Clicks, LiveAction, LiveNote, Pattern, PatternError, PatternMove, PatternNote,
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
-use fq_engine::sample::{Recordings, Sample};
+use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_model::{DeviceId, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -42,6 +42,7 @@ use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
 use crate::rack::{MakeInstrument, Rack};
 use crate::row::{Controls, MakeEffect, Row, Tools, new_controls, send_controls};
+use crate::runs::runs;
 use crate::sounds::{self, Sounds};
 
 const CONDUCTOR: NodeId = NodeId(0);
@@ -324,6 +325,8 @@ struct Notes {
     moves: Vec<PatternMove>,
     /// The pedal may have made some of the notes longer.
     has_pedal: bool,
+    /// What a track of sound has instead of all that.
+    runs: Vec<Run>,
     part: Part,
     samples_per_tick: f64,
 }
@@ -382,13 +385,20 @@ pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec
 }
 
 impl Notes {
-    fn new(track: TrackId, song: &Song, part: &Part, samples_per_tick: f64) -> Self {
+    fn new(
+        track: TrackId,
+        song: &Song,
+        part: &Part,
+        samples_per_tick: f64,
+        runs: Vec<Run>,
+    ) -> Self {
         let (notes, slides) = heard_notes(song, track);
         Self {
             notes,
             slides,
             moves: track_moves(song, track),
             has_pedal: song.track(track).is_some_and(uses_pedal),
+            runs,
             part: part.clone(),
             samples_per_tick,
         }
@@ -416,6 +426,7 @@ impl Notes {
             slides: Vec::new(),
             moves: Vec::new(),
             has_pedal: false,
+            runs: Vec::new(),
             part: part.clone(),
             samples_per_tick,
         }
@@ -436,6 +447,8 @@ impl Notes {
                 .copied()
                 .collect(),
             has_pedal: self.has_pedal,
+            // A track with any has no notes, so nothing ever goes wrong with it.
+            runs: self.runs.clone(),
             part: part.clone(),
             samples_per_tick,
         }
@@ -450,7 +463,11 @@ impl Notes {
             TICKS_PER_QUARTER,
         )?;
         let pattern = pattern.with_moves(&self.moves)?;
-        let pattern = pattern.with_slides(&self.slides)?;
+        let mut pattern = pattern.with_slides(&self.slides)?;
+        if !self.runs.is_empty() {
+            let runs = Runs::new(self.runs.clone()).ok_or(PatternError::BadTiming)?;
+            pattern = pattern.with_runs(runs);
+        }
         Ok(if self.has_pedal {
             pattern.ending_oldest_first()
         } else {
@@ -660,7 +677,8 @@ impl Band {
                 controlled &= row.controlled;
                 rows_done &= row.done;
                 self.plan_unsent |= row.changed;
-                Notes::new(id, song, &part, samples_per_tick)
+                let runs = runs(track, song.tempo(), sounds, self.sample_rate);
+                Notes::new(id, song, &part, samples_per_tick, runs)
             } else if member.audition {
                 let Some(audition) = &mut self.audition else {
                     continue;
@@ -1469,6 +1487,7 @@ impl Band {
                     moves: Vec::new(),
                     slides: Vec::new(),
                     has_pedal: false,
+                    runs: Vec::new(),
                     part: part.clone(),
                     samples_per_tick,
                 };
@@ -1672,7 +1691,7 @@ pub(crate) fn check(song: &Song, sample_rate: u32) -> Result<(), PatternError> {
     let samples_per_tick = song.tempo().samples_per_tick(sample_rate.into());
     let part = Part::of(song);
     song.tracks().try_for_each(|(id, _)| {
-        Notes::new(id, song, &part, samples_per_tick)
+        Notes::new(id, song, &part, samples_per_tick, Vec::new())
             .pattern()
             .map(drop)
     })
@@ -2803,7 +2822,7 @@ mod tests {
             let synth = || Box::new(fq_devices::synth::Synth::new());
             let (mut player, mut controls) = Player::new(RATE.into(), 256, synth());
             let samples_per_tick = song.tempo().samples_per_tick(RATE.into());
-            let notes = Notes::new(track, &song, &Part::of(&song), samples_per_tick);
+            let notes = Notes::new(track, &song, &Part::of(&song), samples_per_tick, Vec::new());
             controls.set_pattern(notes.pattern().unwrap()).unwrap();
             for (id, value) in preset.values {
                 controls.set_parameter(*id, *value).unwrap();

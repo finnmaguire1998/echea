@@ -19,7 +19,7 @@ use crate::meter::{Peak, Tap};
 use crate::nodes::check_sample_rate;
 use crate::phrase::{self, Phrase, PhrasePlace, Phrasing};
 use crate::plan::{Node, Stereo, StereoMut};
-use crate::sample::{Recordings, Sample, free_unused};
+use crate::sample::{Recordings, Runs, Sample, free_unused};
 pub use crate::slides::PatternSlide;
 use crate::slides::Slides;
 use crate::song_time::SongTime;
@@ -153,6 +153,8 @@ pub struct Pattern {
     repeat_sounding: Sounding,
     samples_per_tick: f64,
     ticks_per_quarter: i64,
+    /// The sounds of the timeline, if its track has them instead of notes.
+    runs: Option<Runs>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -289,6 +291,7 @@ impl Pattern {
             repeat_sounding: Sounding::default(),
             samples_per_tick,
             ticks_per_quarter,
+            runs: None,
         };
         pattern.prepare();
         Ok(pattern)
@@ -335,6 +338,13 @@ impl Pattern {
         self.events.sort_by_key(Event::order);
         self.prepare();
         Ok(self)
+    }
+
+    /// Adds the sounds of a track that has them instead of notes. Their places must be for the
+    /// pattern's tempo.
+    pub fn with_runs(mut self, runs: Runs) -> Pattern {
+        self.runs = Some(runs);
+        self
     }
 
     /// Notes that end together do so in the order that they started in. A pattern whose notes
@@ -1618,6 +1628,13 @@ impl Player {
                 self.clock = self.new_clock(from, count, Some(&new));
             }
             ending = (self.clock.as_ref()).map_or(0, |clock| new.ending(clock.next));
+        }
+        let has_runs = |pattern: &Pattern| pattern.runs.is_some();
+        if has_runs(&new) || self.pattern.as_deref().is_some_and(has_runs) {
+            // What was sent before goes first. Letting go of the old ones frees nothing. See
+            // `sample`.
+            self.render(rest.done, rest);
+            self.device.set_runs(new.runs.clone());
         }
         let oldest_first = new.oldest_first;
         self.retired = self.pattern.replace(new);
