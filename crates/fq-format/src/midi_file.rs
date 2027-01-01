@@ -196,7 +196,7 @@ impl Reader {
             return;
         }
         // The file holds whole microseconds, so 130 would come back as 130.0001.
-        let bpm = (60e9 / f64::from(microseconds)).round() / 1000.0;
+        let bpm = (60e8 / f64::from(microseconds)).round() / 100.0;
         let tempo = Tempo::new(bpm.clamp(Tempo::MIN, Tempo::MAX));
         self.tempo = tempo.map(|tempo| (now, tempo));
     }
@@ -397,6 +397,8 @@ fn events(notes: &[Note]) -> io::Result<Vec<(u32, bool, u8, u8)>> {
     const TICKS_PER_STEP: i64 = TICKS_PER_QUARTER / STEPS;
     let step = |tick: i64| ((tick + TICKS_PER_STEP / 2) / TICKS_PER_STEP) as u32;
 
+    // The last step that a song reaches.
+    let last = step(Song::LONGEST);
     let mut sorted = notes.to_vec();
     sorted.sort_by_key(|note| (note.pitch, note.start));
     // The pitch, start, end and velocity of each, in the file's steps.
@@ -411,15 +413,41 @@ fn events(notes: &[Note]) -> io::Result<Vec<(u32, bool, u8, u8)>> {
         if !fits {
             return Err(unwritable("a note cannot be written to a MIDI file"));
         }
-        let mut start = step(note.start).min(step(Song::LONGEST) - 1);
+        let nearest = step(note.start).min(last - 1);
+        let mut start = nearest;
         // A note that is shorter than a step must not swallow the next one.
+        if let Some((before, earlier)) = spans.split_last_mut()
+            && before.0 == note.pitch
+            && before.1 >= start
+            && before.1 > 0
+            && i64::from(before.1 + 1) * TICKS_PER_STEP - note.start > TICKS_PER_STEP
+        {
+            // Pushing this one along would take it too far, so the one before moves back,
+            // if there is room.
+            let earlier = earlier.last_mut().filter(|earlier| earlier.0 == note.pitch);
+            if earlier
+                .as_ref()
+                .is_none_or(|earlier| earlier.1 + 1 < before.1)
+            {
+                before.1 -= 1;
+                if let Some(earlier) = earlier {
+                    earlier.2 = earlier.2.min(before.1);
+                }
+            }
+        }
         if let Some(before) = spans.last_mut()
             && before.0 == note.pitch
         {
             start = start.max(before.1 + 1);
             before.2 = before.2.min(start);
         }
-        let end = step(note.start + note.length).max(start + 1);
+        // A start that had to move takes the end with it, so that the length stays.
+        let end = if start == nearest {
+            step(note.start + note.length)
+        } else {
+            start + step(note.length)
+        };
+        let end = end.max(start + 1).min(last);
         spans.push((note.pitch, start, end, note.velocity));
     }
 
@@ -652,6 +680,61 @@ mod tests {
             assert!((was.start - is.start).abs() <= most, "{was:?} {is:?}");
             assert!((was.length - is.length).abs() <= most, "{was:?} {is:?}");
         }
+    }
+
+    #[test]
+    fn two_notes_inside_one_step_are_both_kept_to_within_one_step() {
+        let step = Q / STEPS;
+        // Both are nearest the same step, on either side of it or halfway to the one before.
+        let chosen = [
+            0,
+            1,
+            step / 2,
+            9 * step + step / 2,
+            10 * step,
+            10 * step + 20,
+        ];
+        let chosen = chosen.map(|first| (first, 1, 0, 500));
+        // And every place within a step, with short notes, gaps and long ones after them.
+        let others = (0..3 * step).flat_map(|first| {
+            [1, 40, 83, 130].into_iter().flat_map(move |short| {
+                [(0, 1), (0, 500), (30, 59), (90, 127)].map(|(gap, long)| (first, short, gap, long))
+            })
+        });
+        for (first, short, gap, long) in chosen.into_iter().chain(others) {
+            let notes = [
+                note(60, first, short, 2),
+                note(60, first + short + gap, long, 3),
+            ];
+            let midi = Midi {
+                tempo: None,
+                parts: vec![part("", false, &notes)],
+            };
+            let back = read(&write(&midi).unwrap()[..]).unwrap();
+            let back = &back.parts[0].notes;
+            assert_eq!(back.len(), 2, "{first}");
+            for (was, is) in notes.iter().zip(back) {
+                assert!((was.start - is.start).abs() <= step, "{was:?} {is:?}");
+                assert!((was.length - is.length).abs() <= step, "{was:?} {is:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_whole_tempo_reads_back() {
+        for bpm in 20..=300 {
+            let midi = Midi {
+                tempo: Tempo::new(bpm.into()),
+                parts: Vec::new(),
+            };
+            assert_eq!(read(&write(&midi).unwrap()[..]).unwrap(), midi, "{bpm}");
+        }
+    }
+
+    #[test]
+    fn nothing_after_the_end_of_a_track_is_read() {
+        let track = &[0, 0xFF, 0x2F, 0, 0, 0x90, 60, 100, 96, 60, 0];
+        assert_eq!(notes_of(track), []);
     }
 
     #[test]
