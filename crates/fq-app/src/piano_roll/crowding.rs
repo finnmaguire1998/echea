@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// Low notes that crowd each other.
 impl PianoRoll {
     pub fn set_crowding(&mut self, crowding: Crowding) {
         self.crowding = crowding;

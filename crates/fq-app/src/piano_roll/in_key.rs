@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// The key.
 impl PianoRoll {
     pub fn set_keep_in_key(&mut self, keep: bool) {
         self.keep_in_key = keep;
