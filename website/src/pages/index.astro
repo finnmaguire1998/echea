@@ -1,36 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
+import Soon from '../components/Soon.astro';
+import Player from '../components/Player.astro';
 
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const tracks = ['Drums','Bass','Keys','Melody','Air'];
-const effects = [['dry','No effect'],['echo','Echo'],['reverb','Reverb'],['filter','Filter'],['tone','Tone']];
-const features = [
-['Write',['Draw, move, cut and copy notes, by mouse or keyboard','Pick a key and keep every note in it','Quantise notes, or set a timing you can change later','Strum chords, reverse a melody or fill its gaps with note tools','Make notes slide, or wobble in pitch, brightness or loudness']],
-['Play and record',['Play with your computer’s keys or a MIDI keyboard','Record the sustain pedal and both wheels','Hear a count-in and a metronome','Keep what you played while Record was off']],
-['Drums',['Sixteen ready-made kits','Six drums to shape, each with its own picture','Sixteen pads, each with its own effects','Your own sound files on any pad']],
-['Sounds',['121 ready-made synth sounds to start from','Six simple dials, with every control behind them','Play your own sound files from the keyboard','Hear sounds and files before you use them']],
-['Effects',['Echo, filter, tone, reverb and utility','Up to eight on a track, in any order','Ready-made settings for each one','Pictures with points you can drag']],
-['Arrange and mix',['Up to 16 tracks on a timeline','Move, trim, split, repeat and copy clips','Mixer with pan, solo and level meters','Export a 24-bit WAV, and keep working while it saves']],
-['Keep your work safe',['Every edit is written to disk at once','Your changes can be restored after a crash','Go back to an earlier save','Undo and redo']],
-['Make it yours',['Charcoal, black and light themes','Zoom the whole window from 75% to 200%','Press ⌘K to find any action, sound or track','Choose your own shortcuts']]];
-const stats = [
-['0.16 s','to open','After the first time, which took 0.68 s.'],
-['0.1%','of the processor or less, at rest','With the starter loop or a 16-track song open.'],
-['3 hours','of a busy song looping, with no dropouts','Played with no window on screen.'],
-['2.1 ms','at worst to make 5.3 ms of sound','The slowest moment in those three hours.'],
-['62 MB','of memory when stopped, in our tests','Up to 229 MB while playing. Long sound files need more.'],
-['0.5 ms','to search 10,000 file names','And 7 ms for 200,000.']];
-const technical = [
-['Its own audio engine','The engine, synth and effects are written for Echea in Rust, with no outside code.'],
-['Sound comes first','Sound is made on a thread of its own, which never waits for a file, a lock or new memory.'],
-['Drawn by the graphics chip','Echea draws its own interface on the graphics chip. There’s no web page inside.'],
-['Exact timing','Each beat has 80,640 steps, so triplets and quintuplets land exactly where they should.'],
-['A song is a folder','The song itself is a text file you can read, with your sound files beside it.'],
-['Recovers from crashes','Every edit is written to a journal at once. If the app stops unexpectedly, it offers your changes back.']];
-const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>';
 ---
 
 <Base
-  isHome
+  page=""
   title="Echea, a free music studio for the Mac"
   description="Echea is a free, open source music studio for the Mac. Make beats, write melodies, shape sounds and mix a whole song. Coming soon."
 >
@@ -41,109 +19,19 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 <div class="row"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button></div>
 </div>
 <div class="stage"><div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
-<img class="d" src="img/app-dark.webp" width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below."><img class="l" src="img/app-light.webp" width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below.">
+<img class="d" src={`${base}img/app-dark.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below."><img class="l" src={`${base}img/app-light.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below.">
 <div id="head"></div></div></div></div>
 <div class="in mid tracks"><div class="row" id="tracks">{tracks.map((name, i) => (
 <button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}>{name}</button>
 ))}</div><p class="small">Everything you hear was made in the app. Turn a track off to hear the song without it.</p></div>
 </div>
 
-<section id="features"><div class="in"><div class="mid reveal"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div>
-<div class="win crop plate reveal" role="group" aria-label="Picture of the drum steps"><img class="d" src="img/steps-dark.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."><img class="l" src="img/steps-light.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."></div></div></section>
-
-<section><div class="in"><div class="mid reveal"><h2>See a sound as you shape it.</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div>
-<div class="win crop plate reveal" role="group" aria-label="Picture of a sound being shaped"><img class="d" src="img/sound-dark.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."><img class="l" src="img/sound-light.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."></div>
-<div class="mid tracks"><div class="row fx">{effects.map(([file, name]) => (
-<button type="button" data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
-))}</div><p class="small">One melody, with a different effect each time.</p></div></div></section>
-
-<section><div class="in"><div class="mid reveal"><h2>Made for playing.</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads.</p></div>
-<div class="tiles">
-<div class="tile reveal w8"><h3>Your own sounds on every pad</h3><p>Start from sixteen drum kits, or drop in your own files. Each pad has its own effects.</p><div class="shot"><div><img class="d" src="img/pads-dark.webp" width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."><img class="l" src="img/pads-light.webp" width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."></div></div></div>
-<div class="tile reveal w4"><h3>Balance every track</h3><p>Set volume and pan, or hear one track alone.</p><div class="shot both"><div><img class="d" src="img/mixer-dark.webp" width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."><img class="l" src="img/mixer-light.webp" width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."></div></div></div>
-<div class="tile reveal w4"><div class="big">⇧⌘R</div><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div>
-<div class="tile reveal w4"><div class="big">⌘K</div><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div>
-<div class="tile reveal w4"><div class="big">Free</div><h3>Open source</h3><p>No account to create. The code is under the GPL.</p></div>
+<section><div class="in"><div class="tiles">
+<a class="tile reveal w4" href={`${base}features/`}><h2>Features</h2><p>Write, record, shape sounds and mix a whole song.</p><span>See what it does</span></a>
+<a class="tile reveal w4" href={`${base}performance/`}><h2>Performance</h2><p>Written in Rust, with figures measured on a Mac.</p><span>See the figures</span></a>
+<a class="tile reveal w4" href={`${base}technical/`}><h2>Technical</h2><p>Its own audio engine, and how the rest is built.</p><span>Look inside</span></a>
 </div></div></section>
 
-<section><div class="in"><div class="mid reveal"><h2>Everything you can do today.</h2></div>
-<div class="list reveal">{features.map(([heading, lines]) => (
-<section><h3>{heading}</h3><ul>{lines.map((line) => <li>{line}</li>)}</ul></section>
-))}</div>
-</div></section>
-
-<section id="performance"><div class="in"><div class="mid reveal"><h2>Incredibly fast. Written in Rust.</h2><p class="lead">Rust turns into the Mac's own machine code, with no pauses to tidy up memory while your song plays. That matters for music, where a late note is one you can hear.</p></div>
-<div class="stats">{stats.map(([figure, what, more]) => (
-<div class="tile reveal"><div class="big">{figure}</div><h3>{what}</h3><p>{more}</p></div>
-))}</div>
-<p class="small note reveal">Measured on 1 January 2027 on a MacBook Air with an M3 chip and 16 GB of memory, with its screen locked. Your Mac and your songs may differ.</p></div></section>
-
-<section id="technical"><div class="in"><div class="mid reveal"><h2>Under the bonnet.</h2><p class="lead">For those who like to know how it works.</p></div>
-<div class="cards">{technical.map(([heading, text]) => (
-<div class="tile reveal"><h3>{heading}</h3><p>{text}</p></div>
-))}</div></div></section>
-
-<section id="soon"><div class="in"><div class="soon mid reveal"><h2>Coming soon.</h2>
-<p class="lead">There is no download yet. Echea is being built in the open, and you can follow it on GitHub.</p>
-<div class="row"><a class="btn main" href="https://github.com/finnmaguire1998/echea">See the code on GitHub</a></div></div></div></section>
-
-<script is:inline>{
-const $=i=>document.getElementById(i);
-// Sound. One thing plays at a time.
-let ctx,stopNow=null,token=0;
-const tracks=[...document.querySelectorAll('[data-track]')];
-const files={},gains=[],on=tracks.map(()=>true);
-const load=f=>files[f]??=fetch(`audio/${f}.mp3`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).catch(e=>{delete files[f];throw e});
-const wake=()=>{ctx??=new AudioContext();return ctx.resume()};
-const stop=()=>{token++;stopNow?.();stopNow=null};
-async function start(button,names,{many=false,ended=()=>{}}={}){
-  const was=button.getAttribute('aria-pressed')==='true';
-  stop(); if(was)return null;
-  const mine=token;
-  button.setAttribute('aria-pressed','true');
-  let nodes=[];
-  stopNow=()=>{nodes.forEach(n=>{try{n.onended=null;n.stop()}catch{}});button.setAttribute('aria-pressed','false');ended()};
-  try{
-    const ready=wake(),bufs=await Promise.all(names.map(load)); await ready;
-    if(mine!==token)return null;
-    const at=ctx.currentTime+.06;
-    nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain();s.buffer=b;
-      if(many){gains[i]=g;g.gain.value=on[i]?1:0}
-      s.connect(g).connect(ctx.destination);s.start(at);return s});
-    const last=nodes[bufs.reduce((m,b,i)=>b.duration>bufs[m].duration?i:m,0)];
-    last.onended=()=>{if(mine===token)stop()};
-    return at;
-  }catch{ if(mine===token){stop();button.title='The sound could not be loaded. Please try again.'} return null }
-}
-document.querySelectorAll('[data-clip]').forEach(b=>b.addEventListener('click',async()=>{
-  await start(b,[b.dataset.clip])}));
-tracks.forEach((b,i)=>b.addEventListener('click',()=>{
-  on[i]=!on[i];b.setAttribute('aria-pressed',on[i]);
-  if(gains[i]&&ctx)gains[i].gain.setTargetAtTime(on[i]?1:0,ctx.currentTime,.015)}));
-
-// The line follows the song across the picture: 8 bars at 84 beats a minute.
-const LENGTH=8*4*60/84,FROM=536/1440,TO=1428/1440,head=$('head'),app=$('app'),play=$('play');
-play.addEventListener('click',async()=>{
-  const label=play.querySelector('span');
-  label.textContent='Stop';
-  // Back to the tracks, in case the last play left the picture scrolled along.
-  if(app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
-  const at=await start(play,tracks.map(b=>b.dataset.track),{many:true,ended(){label.textContent='Play this song';head.style.opacity=0;gains.length=0}});
-  if(at===null)return;
-  const mine=token,wide=head.parentNode;
-  const move=()=>{
-    if(mine!==token)return;
-    const part=Math.max(0,(ctx.currentTime-at)/LENGTH),w=wide.offsetWidth,x=Math.min(part,1)*(TO-FROM)*w;
-    head.style.opacity=part<1?1:0;head.style.transform=`translateX(${x}px)`;
-    if(part<1&&wide.offsetWidth>app.clientWidth+4)app.scrollLeft=Math.max(app.scrollLeft,FROM*w+x-app.clientWidth*.7);
-    requestAnimationFrame(move)};
-  move()});
-// The wide pictures take the keyboard's focus only where they can be scrolled.
-const narrow=matchMedia('(max-width: 640px)');
-const focusable=()=>document.querySelectorAll('.crop').forEach(c=>narrow.matches?c.tabIndex=0:c.removeAttribute('tabindex'));
-narrow.addEventListener('change',focusable);
-focusable();
-// On a phone, start the picture at the tracks.
-if(app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
-}</script>
+<Soon />
+<Player />
 </Base>
