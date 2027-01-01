@@ -5,8 +5,8 @@
 use fq_devices::{
     controls::{
         FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, FOLLOW_PITCH, GLIDE,
-        LFO_SPEED, LFO_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN, WAVE_1,
-        WAVE_2,
+        LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
+        VOLUME_SUSTAIN, WAVE_1, WAVE_2,
     },
     drum_kit, echo, filter, reverb, sampler, synth,
 };
@@ -28,7 +28,11 @@ const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
 const NAMES: [(&str, &[ParameterId], &str); 14] = [
-    (synth::ID, &[LFO_WAVE, LFO_SPEED], "Also called an LFO."),
+    (
+        synth::ID,
+        &[LFO_WAVE, LFO_SPEED, SWEEP_WAVE, SWEEP_SPEED],
+        "Also called an LFO.",
+    ),
     (
         synth::ID,
         &[FILTER_ATTACK, FILTER_DECAY, FILTER_SUSTAIN, FILTER_RELEASE],
@@ -95,6 +99,8 @@ mod tests {
         let mut rows = vec![
             (synth::ID, "Movement", "Wave", LFO),
             (synth::ID, "Movement", "Speed", LFO),
+            (synth::ID, "Filter sweep", "Wave", LFO),
+            (synth::ID, "Filter sweep", "Speed", LFO),
         ];
         for name in ["Attack", "Decay", "Sustain", "Release"] {
             rows.push((synth::ID, "Filter shape", name, FILTER_ENVELOPE));
@@ -108,8 +114,8 @@ mod tests {
                 "Also called key tracking.",
             ),
             (synth::ID, "Playing", "Glide", "Also called portamento."),
-            (synth::ID, "Tone 1", "Wave", OSCILLATOR),
-            (synth::ID, "Tone 2", "Wave", OSCILLATOR),
+            (synth::ID, "Wave 1", "Wave", OSCILLATOR),
+            (synth::ID, "Wave 2", "Wave", OSCILLATOR),
             (
                 sampler::ID,
                 "Pitch",

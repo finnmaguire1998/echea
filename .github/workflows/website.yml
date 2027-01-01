@@ -5,9 +5,9 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml']
+    paths: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml', 'CHANGELOG.md']
   pull_request:
-    paths: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml']
+    paths: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml', 'CHANGELOG.md']
   workflow_dispatch:
 
 permissions:
@@ -53,8 +53,11 @@ jobs:
     permissions:
       pages: write
       id-token: write
+    # One publishes at a time, and the others wait. Without `queue: max`, GitHub
+    # cancels the one waiting when a newer one arrives, and marks it with a cross.
     concurrency:
       group: pages
+      queue: max
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

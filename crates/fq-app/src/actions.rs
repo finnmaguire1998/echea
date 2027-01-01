@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    drum_kit, echo, filter,
+    crush, drive, drum_kit, echo, filter,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -21,7 +21,7 @@ use fq_ui::{
 
 use crate::{
     effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, track_list::Choice,
+    reshape::ToolKind, row_height::Height, synth_panels::Panel, track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -66,6 +66,34 @@ impl KeyChoice {
     }
 }
 
+/// How the loop moves or changes length, without the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopEdit {
+    /// On by its own length.
+    Later,
+    /// Back by its own length.
+    Earlier,
+    /// Twice as long, from its start.
+    Longer,
+    /// Half as long, from its start.
+    Shorter,
+    /// Start at the place that is playing, or at the cursor.
+    StartHere,
+    /// End there.
+    EndHere,
+}
+
+impl LoopEdit {
+    pub const ALL: [Self; 6] = [
+        Self::Later,
+        Self::Earlier,
+        Self::Longer,
+        Self::Shorter,
+        Self::StartHere,
+        Self::EndHere,
+    ];
+}
+
 /// Everything the app can do, whether from a button, a menu, a shortcut or the box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionId {
@@ -79,6 +107,14 @@ pub enum ActionId {
     Redo,
     New,
     Open,
+    /// Open the song at this place of the list of recent ones.
+    OpenRecent(u8),
+    /// Empty that list.
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        expect(dead_code, reason = "only the Mac's menu has it")
+    )]
+    ClearRecent,
     Save,
     SaveAs,
     /// Open a copy of the song from before an earlier save.
@@ -86,9 +122,12 @@ pub enum ActionId {
     Export,
     StartEmpty,
     Find,
+    SendFeedback,
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// Give the Mixer a window of its own, or put it back in its tab.
+    MixerWindow,
     Expand,
     ShowKeys,
     /// Show or hide the Instruments panel.
@@ -105,7 +144,6 @@ pub enum ActionId {
     WindowZoomOut,
     /// Back to the screen's own size.
     WindowZoomReset,
-    MoreSound,
     /// The colours of the whole window.
     Theme(Theme),
     RestoreShortcuts,
@@ -127,6 +165,8 @@ pub enum ActionId {
     Loop,
     /// Put the loop around the chosen clip.
     LoopClip,
+    /// Move or resize the loop.
+    LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
     /// With this type of instrument.
@@ -142,6 +182,10 @@ pub enum ActionId {
     ClearPeak,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
+    /// How tall the chosen track's row is.
+    Height(Height),
+    /// How tall every track's row is.
+    AllHeights(Height),
     ChooseTrack(TrackId),
     /// Including `Fit` and `Quantise`.
     Note(NoteAction),
@@ -165,6 +209,8 @@ pub enum ActionId {
     DoublePart,
     /// Of this type, to the chosen track.
     AddEffect(&'static str),
+    /// To the synth of the chosen track.
+    AddPanel(Panel),
     /// Switch, move or remove the effect whose controls show.
     Effect(effect_row::Choice),
     /// Show the controls of the instrument, or of an effect.
@@ -181,6 +227,7 @@ pub enum ActionId {
 
 /// Every action that is the same in every song, in the order to list them.
 pub fn all() -> Vec<ActionId> {
+    use crate::row_height::Height as Row;
     use ActionId::*;
     let mut all = vec![
         Play,
@@ -206,9 +253,11 @@ pub fn all() -> Vec<ActionId> {
         Export,
         StartEmpty,
         Find,
+        SendFeedback,
         ShowNotes,
         ShowSound,
         ShowMixer,
+        MixerWindow,
         ClearPeak,
         Expand,
         ShowKeys,
@@ -221,7 +270,6 @@ pub fn all() -> Vec<ActionId> {
         WindowZoomIn,
         WindowZoomOut,
         WindowZoomReset,
-        MoreSound,
         Theme(look::Theme::Charcoal),
         Theme(look::Theme::Black),
         Theme(look::Theme::Light),
@@ -251,6 +299,9 @@ pub fn all() -> Vec<ActionId> {
         Draw,
         Snap,
     ];
+    let after = all.iter().position(|action| *action == LoopClip);
+    let after = after.map_or(all.len(), |place| place + 1);
+    all.splice(after..after, self::LoopEdit::ALL.map(ActionId::LoopEdit));
     let after = all.iter().position(|action| *action == Steps);
     let after = after.unwrap_or(all.len());
     all.splice(after..after, ToolKind::ALL.map(Reshape));
@@ -274,18 +325,34 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Height(Row::Folded),
+        Height(Row::Normal),
+        Height(Row::Tall),
+        AllHeights(Row::Folded),
+        AllHeights(Row::Normal),
+        AllHeights(Row::Tall),
         AddEffect(echo::ID),
         AddEffect(filter::ID),
         AddEffect(utility::ID),
         AddEffect(tone::ID),
         AddEffect(reverb::ID),
+        AddEffect(crush::ID),
+        AddEffect(drive::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
+    all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
-    all.extend([PadChoice::Mute, PadChoice::Solo, PadChoice::Remove].map(Pad));
+    let pad = [
+        PadChoice::Mute,
+        PadChoice::Solo,
+        PadChoice::MoveOut,
+        PadChoice::CopyOut,
+        PadChoice::Remove,
+    ];
+    all.extend(pad.map(Pad));
     all
 }
 
@@ -302,6 +369,8 @@ impl ActionId {
             Self::Redo => "song.redo",
             Self::New => "song.new",
             Self::Open => "song.open",
+            // The list changes, and only the menu clears it.
+            Self::OpenRecent(_) | Self::ClearRecent => return None,
             Self::Save => "song.save",
             Self::SaveAs => "song.save_as",
             Self::EarlierSaves => "song.earlier_saves",
@@ -310,14 +379,24 @@ impl ActionId {
             Self::ClickOnlyRecording => "song.click_only_recording",
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
+            Self::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "song.loop_later",
+                LoopEdit::Earlier => "song.loop_earlier",
+                LoopEdit::Longer => "song.loop_longer",
+                LoopEdit::Shorter => "song.loop_shorter",
+                LoopEdit::StartHere => "song.loop_start",
+                LoopEdit::EndHere => "song.loop_end",
+            },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
+            Self::SendFeedback => "help.feedback",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::MixerWindow => "view.mixer_window",
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
@@ -329,7 +408,6 @@ impl ActionId {
             Self::WindowZoomIn => "view.window_zoom_in",
             Self::WindowZoomOut => "view.window_zoom_out",
             Self::WindowZoomReset => "view.window_zoom_reset",
-            Self::MoreSound => "view.more_sound",
             Self::Theme(Theme::Charcoal) => "theme.charcoal",
             Self::Theme(Theme::Black) => "theme.black",
             Self::Theme(Theme::Light) => "theme.light",
@@ -381,13 +459,25 @@ impl ActionId {
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
             },
+            Self::Height(Height::Folded) => "track.fold",
+            Self::Height(Height::Normal) => "track.normal_height",
+            Self::Height(Height::Tall) => "track.tall",
+            Self::AllHeights(Height::Folded) => "track.fold_all",
+            Self::AllHeights(Height::Normal) => "track.normal_height_all",
+            Self::AllHeights(Height::Tall) => "track.tall_all",
             Self::AddEffect(kind) if kind == echo::ID => "effects.add_echo",
             Self::AddEffect(kind) if kind == filter::ID => "effects.add_filter",
             Self::AddEffect(kind) if kind == utility::ID => "effects.add_utility",
             Self::AddEffect(kind) if kind == tone::ID => "effects.add_tone",
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
+            Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
+            Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
+            Self::AddPanel(Panel::Movement) => "sound.add_movement",
+            Self::AddPanel(Panel::Filter) => "sound.add_filter",
+            Self::AddPanel(Panel::Spread) => "sound.add_spread",
+            Self::AddPanel(Panel::Slide) => "sound.add_slide",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
@@ -405,6 +495,8 @@ impl ActionId {
             Self::Pad(choice) => match choice {
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
+                PadChoice::MoveOut => "pads.to_track",
+                PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
                 // It is the same as `ReplaceSound`.
                 PadChoice::Rename | PadChoice::Color | PadChoice::Replace => return None,
@@ -435,6 +527,8 @@ impl ActionId {
             | Self::Redo
             | Self::New
             | Self::Open
+            | Self::OpenRecent(_)
+            | Self::ClearRecent
             | Self::Save
             | Self::SaveAs
             | Self::EarlierSaves
@@ -443,6 +537,7 @@ impl ActionId {
             | Self::ClickOnlyRecording
             | Self::Loop
             | Self::LoopClip
+            | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
@@ -452,6 +547,7 @@ impl ActionId {
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::MixerWindow
             | Self::ClearPeak
             | Self::Expand
             | Self::ShowKeys
@@ -464,9 +560,9 @@ impl ActionId {
             | Self::WindowZoomIn
             | Self::WindowZoomOut
             | Self::WindowZoomReset
-            | Self::MoreSound
             | Self::Theme(_)
             | Self::RestoreShortcuts => "View",
+            Self::SendFeedback => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -490,11 +586,13 @@ impl ActionId {
             | Self::MuteTrack
             | Self::Solo
             | Self::Track(_)
+            | Self::Height(_)
+            | Self::AllHeights(_)
             | Self::ChooseTrack(_) => "Tracks",
             Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
                 "Effects"
             }
-            Self::Preset(_) | Self::MoreInstruments => "Sounds",
+            Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
         }
     }
 
@@ -521,6 +619,8 @@ impl ActionId {
             Self::Redo => "again",
             Self::New => "create project",
             Self::Open => "load project",
+            Self::OpenRecent(_) => "recent song project load",
+            Self::ClearRecent => "forget recent songs",
             Self::Save => "keep",
             Self::SaveAs => "copy rename",
             Self::EarlierSaves => "versions history backup restore revert previous",
@@ -529,14 +629,24 @@ impl ActionId {
             Self::ClickOnlyRecording => "metronome beat silent",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
+            Self::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "repeat cycle forward next later",
+                LoopEdit::Earlier => "repeat cycle previous earlier",
+                LoopEdit::Longer => "repeat cycle double longer",
+                LoopEdit::Shorter => "repeat cycle halve shorter",
+                LoopEdit::StartHere => "repeat cycle set in point",
+                LoopEdit::EndHere => "repeat cycle set out point",
+            },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::MixerWindow => "separate second screen pop out detach float dock",
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
@@ -548,7 +658,6 @@ impl ActionId {
             Self::WindowZoomIn => "bigger larger scale interface text size",
             Self::WindowZoomOut => "smaller scale interface text size",
             Self::WindowZoomReset => "usual 100% scale interface text size",
-            Self::MoreSound => "advanced details more fewer",
             Self::Theme(theme) if theme.is_dark() => "colours colors appearance dark mode",
             Self::Theme(_) => "colours colors appearance bright mode",
             Self::RestoreShortcuts => "reset default",
@@ -600,12 +709,29 @@ impl ActionId {
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
+            Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
+                "collapse smaller row height"
+            }
+            Self::Height(Height::Normal) | Self::AllHeights(Height::Normal) => {
+                "unfold reset row size"
+            }
+            Self::Height(Height::Tall) | Self::AllHeights(Height::Tall) => {
+                "grow bigger expand row height"
+            }
             Self::ChooseTrack(_) => "choose instrument",
             Self::AddEffect(kind) if kind == filter::ID => "cutoff low pass high pass sweep fx",
             Self::AddEffect(kind) if kind == utility::ID => "gain volume width stereo mono bass fx",
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
+            Self::AddEffect(kind) if kind == crush::ID => "bitcrusher lo-fi crunch grit sampler fx",
+            Self::AddEffect(kind) if kind == drive::ID => {
+                "distortion saturation overdrive fuzz grit warm fx"
+            }
             Self::AddEffect(_) => "new delay fx",
+            Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
+            Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
+            Self::AddPanel(Panel::Spread) => "wide stereo thick unison synth",
+            Self::AddPanel(Panel::Slide) => "glide portamento mono legato synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
@@ -1137,14 +1263,22 @@ mod tests {
             "song.click_only_recording",
             "song.loop",
             "song.loop_clip",
+            "song.loop_later",
+            "song.loop_earlier",
+            "song.loop_longer",
+            "song.loop_shorter",
+            "song.loop_start",
+            "song.loop_end",
             "clip.delete",
             "clip.split",
             "song.export",
             "song.start_empty",
             "view.find",
+            "help.feedback",
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.mixer_window",
             "view.clear_peak",
             "view.expand",
             "view.keys",
@@ -1157,7 +1291,6 @@ mod tests {
             "view.window_zoom_in",
             "view.window_zoom_out",
             "view.window_zoom_reset",
-            "view.more_sound",
             "theme.charcoal",
             "theme.black",
             "theme.light",
@@ -1199,6 +1332,7 @@ mod tests {
             "reshape.swap_round",
             "reshape.slide",
             "reshape.wobble",
+            "reshape.new_melody",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1264,13 +1398,25 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.fold",
+            "track.normal_height",
+            "track.tall",
+            "track.fold_all",
+            "track.normal_height_all",
+            "track.tall_all",
             "effects.add_echo",
             "effects.add_filter",
             "effects.add_utility",
             "effects.add_tone",
             "effects.add_reverb",
+            "effects.add_crush",
+            "effects.add_drive",
             "effects.show_instrument",
             "sound.more_instruments",
+            "sound.add_movement",
+            "sound.add_filter",
+            "sound.add_spread",
+            "sound.add_slide",
             "effects.switch",
             "effects.duplicate",
             "effects.earlier",
@@ -1284,9 +1430,9 @@ mod tests {
             1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
             7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12, 74,
             75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91, 221,
-            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53, 54, 55,
-            56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214, 215, 69,
-            70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
+            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53,
+            54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214,
+            215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
         ];
         ids.extend(
             synth
@@ -1304,6 +1450,8 @@ mod tests {
                 "add.tom",
                 "mute",
                 "solo",
+                "to_track",
+                "copy_to_track",
                 "remove",
             ]
             .map(|pad| format!("pads.{pad}")),
@@ -1401,9 +1549,17 @@ mod tests {
         for word in ["envelope", "ADSR", "oscillator"] {
             assert_eq!(found(word).first(), Some(&instrument), "{word}");
         }
-        // These found a note tool already, which stays first.
-        for (word, tool) in [("LFO", ToolKind::Wobble), ("portamento", ToolKind::Slide)] {
-            assert_eq!(found(word), [ActionId::Reshape(tool), instrument], "{word}");
+        // These found a note tool already, which stays first. A panel has them too.
+        for (word, tool, panel) in [
+            ("LFO", ToolKind::Wobble, Panel::Movement),
+            ("portamento", ToolKind::Slide, Panel::Slide),
+        ] {
+            let all = [
+                ActionId::Reshape(tool),
+                instrument,
+                ActionId::AddPanel(panel),
+            ];
+            assert_eq!(found(word), all, "{word}");
         }
         for word in ["synth", "drums"] {
             assert!(found(word).contains(&instrument), "{word}");

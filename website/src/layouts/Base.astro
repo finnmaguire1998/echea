@@ -7,7 +7,7 @@ interface Props {
 }
 const { title, description, page } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const pages = [['features/', 'Features'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['help/', 'Help']];
+const pages = [['features/', 'Features'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['roadmap/', 'Roadmap'], ['changelog/', 'Changelog'], ['help/', 'Help']];
 const current = (path: string) => (path === page || (path === 'help/' && page.startsWith(path)) ? 'page' : undefined);
 ---
 
@@ -18,6 +18,7 @@ const current = (path: string) => (path === page || (path === 'help/' && page.st
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- Before anything is drawn, so that a chosen theme never flashes the other one. -->
 <script is:inline>
+document.documentElement.classList.add('js');
 try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}
 </script>
 <title>{title}</title>
@@ -27,7 +28,7 @@ try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.do
 /* Blue and the track colours are the app's own, from its Charcoal and Light themes. */
 :root{color-scheme:light dark;
 --bg:light-dark(#FFF,#000);--tile:light-dark(#F5F5F6,#161617);--card:light-dark(#FFF,#242426);--ink:light-dark(#1D1D1F,#F2F2F3);--faint:light-dark(#67676C,#A0A0A5);
---line:light-dark(#DCDCDF,#323235);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
+--line:light-dark(#DCDCDF,#323235);--band:light-dark(#F5F5F7,#151517);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
 --t0:light-dark(#9A5A35,#CF8A7E);--t1:light-dark(#06726E,#89D3B3);--t2:light-dark(#6E4373,#A792CD);--t3:light-dark(#7D7125,#E3B980);--t4:light-dark(#0A5F84,#54ADBD)}
 *{box-sizing:border-box;min-width:0}
 html{--bar:52px;scroll-padding-top:var(--bar)}
@@ -35,7 +36,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 -apple-sys
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}li{list-style:none}
 h1,h2,h3{font-weight:600;text-wrap:balance}
 h1{font-size:clamp(42px,7.4vw,88px);line-height:1.03;letter-spacing:-.035em}
-h2{font-size:clamp(34px,5.2vw,62px);line-height:1.06;letter-spacing:-.03em}
+h2{font-size:clamp(28px,3.2vw,40px);line-height:1.1;letter-spacing:-.025em}
 h3{font-size:clamp(22px,2.1vw,27px);line-height:1.16;letter-spacing:-.018em}
 a{color:inherit}
 :focus-visible{outline:3px solid var(--ac);outline-offset:3px;border-radius:8px}
@@ -68,6 +69,8 @@ header .in{display:flex;align-items:center;gap:4px;height:var(--bar)}
 header a{text-decoration:none;font-size:13px;color:var(--faint);transition:color .25s,background .25s}header a:hover{color:var(--ink)}
 header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-right:auto}
 header .name,header .code{display:flex;align-items:center;min-height:44px}
+header .name{gap:9px}.mark{width:24px;height:24px}
+.mark circle{fill:light-dark(#E3DAF2,#4A4163)}.mark circle:nth-child(2){fill:light-dark(#C3B2E2,#6C5E90)}.mark circle:nth-child(3){fill:light-dark(#8F78BE,#A792CD)}.mark circle:nth-child(4){fill:light-dark(#4B3A78,#EBE3F7)}
 header .code{margin-left:auto;justify-content:center;min-width:44px}
 header nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}header nav::-webkit-scrollbar{display:none}
 header nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
@@ -76,8 +79,21 @@ header nav a:focus-visible{outline-offset:-5px;border-radius:99px}
 header nav a[aria-current]{color:var(--ink)}header nav a[aria-current]::before{background:var(--tile)}
 #theme{width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--faint)}#theme:hover{background:var(--tile);color:var(--ink)}#theme[hidden]{display:block;visibility:hidden}
 #theme svg{width:18px;height:18px;margin:auto}#theme .moon,#theme[data-to=dark] .sun{display:none}#theme[data-to=dark] .moon{display:block}
-/* On a phone the pages get a row of their own. */
-@media(max-width:600px){html{--bar:96px}header .in{flex-wrap:wrap;align-content:center;row-gap:0}header .code{order:1}#theme{order:2}header nav{order:3;width:100%;justify-content:space-around;padding-block:0}}
+#menu{display:none}
+/* On a phone the pages are behind a button, or in a row of their own without scripts. */
+@media(max-width:600px){
+html:not(.js){--bar:96px}html:not(.js) header .in{flex-wrap:wrap;align-content:center;row-gap:0}
+html:not(.js) header .code{order:1}html:not(.js) #theme{order:2}html:not(.js) header nav{order:3;width:100%;justify-content:space-around;padding-block:0}
+.js #menu{display:grid;place-items:center;width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--ink);margin-right:-10px}
+#menu svg{width:22px;height:22px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#menu path{transform-origin:12px 12px;transition:transform .25s,opacity .15s}
+header.open #menu .one{transform:rotate(45deg) translateY(5px)}header.open #menu .bar{opacity:0}header.open #menu .two{transform:rotate(-45deg) translateY(-5px)}
+.js header nav{display:none}
+.js header.open nav{display:flex;flex-direction:column;align-items:stretch;gap:0;position:absolute;top:100%;left:0;right:0;height:calc(100vh - var(--bar));height:calc(100dvh - var(--bar));padding:12px max(7vw,24px);background:var(--bg)}
+header.open::before{background:var(--bg)}
+.js header nav a{font-size:30px;font-weight:600;letter-spacing:-.025em;min-height:68px;padding:0;border-radius:0;border-bottom:1px solid var(--line);color:var(--ink)}
+.js header nav a::before{display:none}.js header nav a[aria-current]{color:var(--ac)}
+}
 
 
 .hero{padding-top:clamp(56px,8vw,120px);position:relative;overflow-x:clip}
@@ -106,8 +122,14 @@ header nav a[aria-current]{color:var(--ink)}header nav a[aria-current]::before{b
 .muted{position:absolute;left:19.9%;right:.7%;top:calc(8.85% + var(--row)*5.17%);height:5.1%;background:color-mix(in srgb,var(--bg) 72%,transparent);opacity:0;transition:opacity .25s;pointer-events:none}.muted.off{opacity:1}
 .caption{margin-top:22px;text-align:center}
 
-section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
-.chapter h2{font-size:clamp(40px,6.6vw,88px);letter-spacing:-.04em;line-height:1.02}
+section{--pad:clamp(88px,10vw,144px);padding-top:var(--pad)}
+.chapter h2{font-size:clamp(30px,4vw,52px);letter-spacing:-.03em;line-height:1.06}
+/* Every other strip of a page has a ground of its own, so that one can be told from the next.
+   What is a tile on the plain ground is lighter than the ground here. */
+main>section{padding-bottom:var(--pad)}
+main>:is(.hero,.banner){padding-bottom:clamp(88px,10vw,144px)}
+main>section:nth-of-type(odd){background:var(--band);--tile:light-dark(#FFF,#222224)}
+main:has(>section)+footer{margin-top:0}
 .more{color:var(--ac);font-weight:500;text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.more:hover{text-decoration:underline}
 /* Pictures that run wider than the text, so the app can be seen. */
 .bleed{max-width:1360px;margin:clamp(36px,5vw,68px) auto 0;padding-inline:max(2.4vw,18px)}
@@ -115,17 +137,33 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 .pair>div:last-child{max-height:100%}
 .doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .doors a{background:var(--tile);border-radius:clamp(20px,2.2vw,32px);padding:clamp(28px,4vw,56px);text-decoration:none;display:flex;flex-direction:column;gap:14px;align-items:flex-start}
-.doors h2{font-size:clamp(52px,7vw,96px);font-variant-numeric:tabular-nums;line-height:1}.doors p{color:var(--faint);font-size:clamp(18px,1.7vw,22px);max-width:22em}.doors .more{margin-top:auto}
+.doors h2{font-size:clamp(44px,5.5vw,72px);font-variant-numeric:tabular-nums;line-height:1}.doors p{color:var(--faint);font-size:clamp(18px,1.7vw,22px);max-width:22em}.doors .more{margin-top:auto}
 
 /* The top of an inner page. */
 .banner{display:grid;justify-items:start;gap:18px;padding-top:clamp(56px,8vw,112px)}
 .banner h1{font-size:clamp(52px,10vw,132px);line-height:.98;letter-spacing:-.045em;max-width:9em}
 .banner .lead{font-size:clamp(21px,2.4vw,30px)}
 .banner .btn{margin-top:10px}
+/* An inner page's subject sits beside its title. */
+.aside{grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:18px 56px;align-items:center}
+.say{display:grid;justify-items:start;gap:18px}.aside h1{font-size:clamp(44px,5vw,60px)}.aside .lead{font-size:19px}
+.aside .show{justify-self:stretch;border-radius:18px;overflow:hidden;background:var(--tile)}
+.show.shot{aspect-ratio:7/5}.show.shot img{width:125%;max-width:none;margin:-4.5% 0 0 -25%}
+.show pre{font-size:12.5px;background:none}
+.show.figure{padding:28px}.show .big{font-size:clamp(60px,7vw,92px);font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+.show .budget{margin-top:20px}.show .time{height:72px;background:var(--bg)}.show .ends{font-size:15px}.show .figure-note{margin-top:16px;color:var(--faint)}
+.show h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}.show li{padding-block:11px;border-top:1px solid var(--line)}
+.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.plan>section{--pad:0px;padding:28px;border-radius:18px;background:var(--tile)}
+.plan h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}
+.plan li{padding-block:11px;border-top:1px solid var(--line)}
+.log .lead{margin-top:18px;font-size:19px}.log h3{font-size:20px;margin-top:32px}.log ul{margin-top:8px;max-width:40em}.log li{padding-block:8px;color:var(--faint);border-top:1px solid var(--line)}
+@media(max-width:900px){.plan{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:860px){.aside{grid-template-columns:minmax(0,1fr)}.aside h1{font-size:40px}}
+
 /* A link to a section puts its heading, not its padding, just below the header. */
 section[id]{scroll-margin-top:calc(32px - var(--pad))}
 .head{display:grid;justify-items:start;gap:18px}
-.banner+section{--pad:clamp(64px,8vw,112px)}
 
 .trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 36px;margin-top:clamp(36px,4vw,56px)}
 .trio>div{display:grid;align-content:start;justify-items:start;gap:8px;border-top:2px solid var(--line);padding-top:18px}
@@ -143,7 +181,7 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 
 /* The way on from the foot of a page. */
 .index a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 24px;align-items:baseline;padding-block:32px;border-block:1px solid var(--line);text-decoration:none}
-.index h2{font-size:clamp(28px,3.4vw,46px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
+.index h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
 .index p{color:var(--faint);font-size:clamp(17px,1.6vw,21px)}
 
 /* Names on the left, what is true of them on the right. */
@@ -188,7 +226,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @media(max-width:1100px){.split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.tr[aria-pressed=false]{background:var(--bg)}}
 @media(max-width:600px){.index a,.spec>div{grid-template-columns:minmax(0,1fr)}.crates li{grid-template-columns:minmax(0,1fr) auto}.crates li span:not(.lines){grid-row:2;grid-column:1/-1}
-.transport{background:none;padding:0}.transport #play{width:100%}.tr{width:96px;background:var(--tile)}.pair{grid-template-columns:minmax(0,1fr)}.pair>div:last-child{max-width:420px;margin-inline:auto}}
+.transport{background:none;padding:0}.transport #play{width:100%}.tr{width:96px;background:var(--tile)}.pair{grid-template-columns:minmax(0,1fr)}.pair>div:last-child{width:100%;max-width:420px;margin-inline:auto}}
 @media(max-width:640px){.crop{overflow-x:auto;scrollbar-width:none}.crop img{width:680px}}
 
 /* Movement: the home page arrives once and the app tips upright as it is reached. Levels
@@ -196,6 +234,27 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @keyframes rise{from{opacity:0;transform:translateY(22px)}}
 @keyframes grow{from{transform:rotateX(16deg) scale(.92)}}
 @keyframes fill{from{transform:scaleX(0)}}
+@media(max-width:640px){
+section{--pad:68px}.banner{padding-top:36px;gap:14px}main>:is(.hero,.banner){padding-bottom:68px}
+.hero{padding-top:36px}.hero .lead{font-size:17px}
+.strips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
+.tr{width:auto;padding:10px 7px;font-size:13px;text-align:center}
+/* The app picture shows the tracks alone, large enough to read. */
+.app{aspect-ratio:1.93;overflow-y:hidden}.wide{min-width:230%}
+.crop img{width:188%}.crop img[src*="sound-"]{width:214%}.crop img[src*="pads-"]{width:160%}
+.fx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.fx>:first-child{grid-column:1/-1}
+.doors a{padding:24px;gap:10px}.doors h2{font-size:38px}
+.never li{font-size:17px;padding-block:9px}
+pre{padding:16px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.crates li{padding-block:10px;font-size:15px}
+.index a{padding-block:22px}.next{--pad:48px}
+.list{margin-top:24px;columns:auto}.list section{border-top:1px solid var(--line);padding:0}
+}
+summary{list-style:none}summary::-webkit-details-marker{display:none}
+@media(min-width:641px){.list summary{pointer-events:none}}
+@media(max-width:640px){.list summary{display:flex;justify-content:space-between;align-items:center;min-height:56px;cursor:pointer}.list summary h3{margin:0;padding:0}
+.list summary::after{content:"+";font-size:24px;color:var(--faint)}.list details[open] summary::after{content:"\2212"}.list details ul{padding-bottom:18px}}
+@media(max-width:360px){.tr{font-size:12px;padding-inline:3px}}
 @media(prefers-reduced-motion:no-preference){
 /* One page fades into the next, where the browser can do that. */
 @view-transition{navigation:auto}
@@ -209,8 +268,9 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 </head>
 <body>
 <header><div class="in">
-<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}>Echea</a>
-<nav aria-label="Pages">
+<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}><!-- The app's icon, drawn here so that it follows the header's theme button. -->
+<svg class="mark" viewBox="4.74 4.74 22.52 22.52" aria-hidden="true"><circle cx="16" cy="16" r="11.26"/><circle cx="13.2" cy="16" r="8.47"/><circle cx="10.41" cy="16" r="5.67"/><circle cx="7.61" cy="16" r="2.87"/></svg>Echea</a>
+<nav aria-label="Pages" id="pages">
 {pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
 </nav>
 <!-- GitHub's own mark, from its Octicons (MIT licence). -->
@@ -219,6 +279,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.500 3.500 8.5 8.5 0 1 0 20.5 14.5Z"/></svg>
 </button>
+<button id="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="one" d="M4 7h16"/><path class="bar" d="M4 12h16"/><path class="two" d="M4 17h16"/></svg></button>
 </div></header>
 
 <main id="top">
@@ -232,6 +293,20 @@ const name=()=>{const to=shown()==='light'?'dark':'light';button.dataset.to=to;b
 button.addEventListener('click',()=>{root.dataset.theme=button.dataset.to;try{localStorage.setItem('theme',root.dataset.theme)}catch{}name()});
 light.addEventListener('change',name);
 name();button.hidden=false;
+}
+{
+// On a phone the page links are behind a button.
+const header=document.querySelector('header'),menu=document.getElementById('menu');
+const open=to=>{header.classList.toggle('open',to);menu.setAttribute('aria-expanded',to)};
+menu.addEventListener('click',e=>{const to=menu.getAttribute('aria-expanded')!=='true';open(to);
+  // Opened from the keyboard, the next key must be among the links.
+  if(to&&e.detail===0)header.querySelector('nav a').focus()});
+// The menu covers the page, so it shuts when the keyboard goes on to the page.
+header.addEventListener('focusout',e=>{if(e.relatedTarget&&!header.contains(e.relatedTarget))open(false)});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&header.classList.contains('open')){open(false);menu.focus()}});
+header.addEventListener('click',e=>{if(e.target.closest('a'))open(false)});
+// Coming back to a page must not find the menu still open.
+addEventListener('pageshow',()=>open(false));
 }
 {
 // The header gets a line under it once the page moves.

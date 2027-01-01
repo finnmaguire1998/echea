@@ -11,7 +11,7 @@ use std::{
 };
 
 use fq_compiler::track_notes;
-use fq_devices::controls::{LEVEL_1, LEVEL_2, TUNING_1, TUNING_2};
+use fq_devices::controls::{LEVEL_1, LEVEL_2, TUNING_1, TUNING_2, WAVE_2_ON};
 use fq_engine::device::ParameterId;
 use fq_model::{ClipId, ControlId, Note, NoteId, Song, Track, TrackId};
 use fq_time::TICKS_PER_SIXTEENTH;
@@ -74,12 +74,15 @@ pub fn pairs(notes: &[Sounding]) -> Vec<(usize, usize)> {
 }
 
 /// How many semitones a synth sounds above its notes: the tuning of its lower tone, unless
-/// that tone is much quieter than the other.
+/// that tone is off or much quieter than the other.
 fn shift(track: &Track) -> i16 {
     let (_, sound) = track.instrument();
     let value = |id: ParameterId, usual| sound.control(ControlId(id.0)).unwrap_or(usual);
     let one = (value(TUNING_1, 0.0), value(LEVEL_1, 0.0));
     let two = (value(TUNING_2, 0.0), value(LEVEL_2, -6.0));
+    if value(WAVE_2_ON, 1.0) == 0.0 {
+        return one.0.round() as i16;
+    }
     let (lower, other) = if two.0 < one.0 {
         (two, one)
     } else {

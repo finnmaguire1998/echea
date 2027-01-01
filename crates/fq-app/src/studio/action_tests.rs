@@ -13,6 +13,7 @@ use super::{tests::Test, *};
 use crate::{
     actions::{Entry, Keys as Shortcut, all, find},
     effect_row::{Choice as Change, Request as OfRow},
+    synth_panels::Panel,
     track_list::{Choice, INSTRUMENTS, Request as Asked},
 };
 
@@ -137,7 +138,8 @@ impl Test {
                     }
                     _ => false,
                 };
-                let other_effect = match self.studio.sound_panel.asked(id, &does) {
+                let other_effect = match self.studio.sound_panel.asked(&self.studio.tree, id, &does)
+                {
                     Some(OfRow::Do(place, _)) => Some(place) != self.studio.chosen_effect(),
                     _ => false,
                 };
@@ -277,6 +279,8 @@ fn check_every_button(t: &mut Test) {
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);
     left_out.extend([ornaments.chords, ornaments.by_grid]);
+    left_out.extend([panel.melody.shortest, panel.melody.longest]);
+    left_out.push(panel.melody.dice);
     let movements = &panel.movements;
     left_out.extend([movements.what, movements.shape]);
     left_out.extend([movements.speed, movements.triplet]);
@@ -290,6 +294,15 @@ fn check_every_button(t: &mut Test) {
     let mut wrapped = vec![row.name(None)];
     wrapped.extend(effects.flat_map(|place| row.slot(place).unwrap()[..2].to_vec()));
     wrapped.extend(row.pads());
+    // Turning a panel off or taking it away is like turning a control. Only adding one is in
+    // the list.
+    let mut titles = Vec::new();
+    if row.is_synth() {
+        let synth = row.synth();
+        left_out.extend(synth.panels.iter().map(|panel| panel.menu));
+        // The two titles in this list do nothing.
+        titles.extend(row.add_panel().iter().flat_map(|id| [(*id, 0), (*id, 5)]));
+    }
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
         let actions = if is_button || wrapped.contains(&id) {
@@ -306,6 +319,11 @@ fn check_every_button(t: &mut Test) {
         }
         for action in actions {
             let meaning = t.studio.meaning(id, &action);
+            let is_title = |(menu, item)| (id, &action) == (menu, &Action::Chosen(item));
+            if titles.iter().copied().any(is_title) {
+                assert_eq!(meaning, None);
+                continue;
+            }
             let meaning = meaning.expect("this button or menu item is in the list of actions");
             let entries = t.studio.entries();
             let listed = entries.iter().any(|entry| entry.action == meaning);
@@ -568,8 +586,11 @@ fn every_reason_comes_and_goes() {
     let kit = Preset(KITS[1].id);
     let only = Some("Only drum tracks have these kits.");
     assert_eq!((t.reason(kit), busy.reason(kit)), (None, only));
-    let all = Some("All of its controls always show.");
-    assert_eq!((t.reason(MoreSound), busy.reason(MoreSound)), (all, None));
+    let panel = AddPanel(Panel::Slide);
+    let only = Some("Only the synth has panels.");
+    assert_eq!((t.reason(panel), busy.reason(panel)), (only, None));
+    let there = Some("It is already added.");
+    assert_eq!(busy.reason(AddPanel(Panel::Filter)), there);
     // Effects.
     let mut t = with_effects();
     for change in Change::ALL {
@@ -598,8 +619,8 @@ fn an_instrument_that_is_not_known_has_no_sound_controls() {
     let track = track.clone().with_kind("someone.else");
     let song = Song::with_track(id, track).unwrap();
     t.studio.replace_song(Some(song), &mut t.text);
-    let reason = t.reason(ActionId::MoreSound);
-    assert_eq!(reason, Some("This track has no sound controls."));
+    let reason = t.reason(ActionId::AddPanel(Panel::Slide));
+    assert_eq!(reason, Some("Only the synth has panels."));
 }
 
 #[test]
@@ -916,7 +937,7 @@ fn what_changes_is_shown() {
     assert_eq!(t.focused(), Some(t.studio.ids.roll));
     // Not over a song that is playing.
     t.key(Key::Space);
-    t.ask("more sound");
+    t.ask("add panel: slide");
     assert!(!t.studio.shows_notes());
 }
 

@@ -1,11 +1,16 @@
 //! Adds and shapes effects as a person would.
 
-use fq_devices::{echo, effect_presets::effect_presets, filter, reverb};
+use fq_devices::{echo, effect_presets::effect_presets, filter, reverb, utility};
 use fq_model::{Chain, ControlId, DeviceId, Effect, Pad, PadInfo, Song, Track};
 use fq_ui::{dial::Dial, tree::Key};
 
 use super::{context_tests::names, file_tests::Folder, tests::Test, *};
-use crate::{actions::ActionId, effect_row, filter_panel::TypeButton, level::Level};
+use crate::{
+    actions::ActionId,
+    effect_row::{self, EFFECTS},
+    filter_panel::TypeButton,
+    level::Level,
+};
 
 impl Test {
     /// The effects on the chosen track.
@@ -88,7 +93,6 @@ enum By {
 use By::{Keyboard, Mouse};
 
 const BOTH: [By; 2] = [Mouse, Keyboard];
-const ECHO: usize = 0;
 const SWITCH: usize = 0;
 const DUPLICATE: usize = 1;
 const EARLIER: usize = 2;
@@ -147,8 +151,18 @@ impl Test {
     }
 
     fn add_echo(&mut self, by: By) {
-        let [add, _] = self.studio.sound_panel.add();
-        self.pick(add, ECHO, by);
+        self.add_kind(echo::ID, by);
+    }
+
+    /// Adds an effect with the button of the track.
+    fn add_kind(&mut self, kind: &str, by: By) {
+        let (mut add, item) = self.studio.sound_panel.adds(kind);
+        let panel = self.studio.tree.rect(self.studio.ids.sound.id);
+        if self.studio.sound_panel.is_synth() && panel.h < crate::route_map::LEAST_ROOM {
+            // A low panel has no map, which the other button is on.
+            add = self.studio.sound_panel.add_panel()[1];
+        }
+        self.pick(add, item, by);
     }
 
     fn slot(&self, place: usize) -> [WidgetId; 3] {
@@ -158,6 +172,8 @@ impl Test {
     fn do_to(&mut self, place: usize, choice: usize, by: By) {
         let [_, _, menu] = self.slot(place);
         self.pick(menu, choice, by);
+        // The cards may have scrolled, which the next frame shows.
+        self.studio.layout(self.size, &mut self.text);
     }
 
     /// Where the effect is whose controls show. `None` is the instrument.
@@ -186,16 +202,13 @@ impl Test {
                 assert_eq!((name, on), (expected, effects[place].1.is_on()));
             }
         }
-        let full = effects.len() == Track::MOST_EFFECTS;
-        let add = row.add();
-        for (id, is_there) in add.into_iter().zip([!full, full]) {
-            self.reach(id);
-            assert_eq!(self.is_visible(id), is_there);
-        }
+        let add = row.add_panel()[0];
+        self.reach(add);
+        assert!(self.is_visible(add));
         // The controls are those of the chosen device, with its values.
         let place = self.shown_place();
         let count = self.studio.sound_panel.controls().count();
-        assert_eq!(count == 5, place.is_some());
+        assert_eq!(count == 9, place.is_some());
         if let Some(place) = place {
             let controls = self.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
@@ -403,8 +416,10 @@ fn there_is_no_room_for_a_ninth_effect() {
             t.check_row();
         }
         let before = t.studio.song().clone();
-        let [_, full] = t.studio.sound_panel.add();
-        t.press_it(full, Mouse);
+        // The synth's own panels can still be added, but no effect.
+        t.add_echo(Mouse);
+        assert_eq!(*t.studio.song(), before);
+        t.key(Key::Escape);
         assert!(t.studio.tree.popup().is_none());
         t.studio
             .run(ActionId::AddEffect(echo::ID), false, &mut t.text);
@@ -469,16 +484,10 @@ fn the_keyboard_follows_what_it_did() {
     assert_eq!(t.focused(), Some(t.slot(0)[0]));
     t.do_to(0, REMOVE, Keyboard);
     assert_eq!(t.focused(), Some(t.studio.sound_panel.name(None)));
-    while t.effects().len() < 7 {
+    while t.effects().len() < 8 {
         t.add_echo(Keyboard);
-        assert_eq!(t.focused(), Some(t.studio.sound_panel.add()[0]));
+        assert_eq!(t.focused(), Some(t.studio.sound_panel.add_panel()[0]));
     }
-    t.add_echo(Keyboard);
-    assert_eq!(
-        t.focused(),
-        Some(t.slot(7)[0]),
-        "there is nothing left to press"
-    );
 }
 
 #[test]
@@ -687,14 +696,17 @@ fn an_echo_is_the_same_after_saving_quitting_and_opening() {
     let plain = render(t.studio.song());
     t.show_sound_tab();
     t.add_echo(Mouse);
+    let hold = ControlId(echo::HOLD.0);
     for (widget, is_dial) in t.controls() {
         if is_dial {
             t.turn(widget, 30.0);
-        } else {
+        } else if widget != t.dial(hold) {
             t.pick(widget, 1, Mouse);
         }
     }
+    // One that holds from the start has nothing to play, so only the one that is off does.
     t.add_echo(Mouse);
+    t.pick(t.dial(hold), 1, Mouse);
     t.do_to(1, SWITCH, Mouse);
     let (song, sound) = (t.studio.song().clone(), render(t.studio.song()));
     assert!(sound != plain);
@@ -721,7 +733,7 @@ fn everything_still_works_after_adding_in_one_press() {
             }
         };
         for count in 1..=3 {
-            let [add, _] = t.studio.sound_panel.add();
+            let (add, item) = t.studio.sound_panel.adds(echo::ID);
             t.reach(add);
             if leaves {
                 // The button comes up in the other app, or after coming back.
@@ -733,7 +745,7 @@ fn everything_still_works_after_adding_in_one_press() {
             }
             t.down(t.middle(add));
             let (_, popup) = t.studio.tree.popup().expect("the menu is open");
-            let point = [popup.x + 20.0, popup.y + 17.0];
+            let point = [popup.x + 20.0, popup.y + 4.0 + 26.0 * (item as f32 + 0.5)];
             t.send(Event::PointerMove { point });
             t.send(Event::PointerUp { point });
             leave(&mut t);
@@ -755,11 +767,11 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 4] = [
+const OTHERS: [(usize, &[&str], &str, &str); 6] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
-        "Filter",
+        "Track filter",
         "freequency.filter",
     ),
     (
@@ -781,6 +793,18 @@ const OTHERS: [(usize, &[&str], &str, &str); 4] = [
         "Reverb",
         "freequency.reverb",
     ),
+    (
+        5,
+        &["Add a crush effect", "bitcrusher", "lo-fi", "grit"],
+        "Crush",
+        "freequency.crush",
+    ),
+    (
+        6,
+        &["Add a drive effect", "distortion", "saturation", "fuzz"],
+        "Drive",
+        "freequency.drive",
+    ),
 ];
 
 #[test]
@@ -790,8 +814,7 @@ fn other_effects_are_added_from_the_row_and_from_find() {
             let mut t = Test::with_effects(1);
             for (count, expected) in [(2, name.to_string()), (3, format!("{name} 2"))] {
                 let before = t.studio.song().clone();
-                let [add, _] = t.studio.sound_panel.add();
-                t.pick(add, item, by);
+                t.add_kind(EFFECTS[item].1, by);
                 assert_eq!(
                     (t.effects().len(), t.shown_place()),
                     (count, Some(count - 1))
@@ -825,8 +848,7 @@ fn each_control_of_the_other_effects_works() {
     for (item, _, _, kind) in OTHERS {
         for by in BOTH {
             let mut t = Test::with_effects(0);
-            let [add, _] = t.studio.sound_panel.add();
-            t.pick(add, item, by);
+            t.add_kind(EFFECTS[item].1, by);
             let device = fq_devices::create(kind).unwrap().descriptor();
             let shown: Vec<_> = t.studio.sound_panel.controls().map(|(_, p)| p.id).collect();
             let expected: Vec<_> = device.parameters.iter().map(|p| p.id).collect();
@@ -886,8 +908,7 @@ fn the_other_effects_are_the_same_after_saving_quitting_and_opening() {
         t.click(60, 0);
         let plain = render(t.studio.song());
         t.show_sound_tab();
-        let [add, _] = t.studio.sound_panel.add();
-        t.pick(add, item, Mouse);
+        t.add_kind(EFFECTS[item].1, Mouse);
         for (widget, is_dial) in t.controls() {
             if is_dial {
                 t.turn(widget, 30.0);
@@ -912,8 +933,7 @@ fn no_words_of_the_other_effects_are_cut_in_the_smallest_window() {
     for (item, _, name, _) in OTHERS {
         let mut t = Test::with_effects(0);
         for _ in 0..2 {
-            let [add, _] = t.studio.sound_panel.add();
-            t.pick(add, item, Mouse);
+            t.add_kind(EFFECTS[item].1, Mouse);
         }
         t.resize(crate::SMALLEST_WINDOW);
         let slot = t.slot(1)[0];
@@ -949,8 +969,43 @@ fn no_words_of_the_other_effects_are_cut_in_the_smallest_window() {
 }
 
 #[test]
+fn every_control_of_an_echo_works_in_the_smallest_window() {
+    for by in BOTH {
+        let mut t = Test::with_effects(1);
+        t.resize(crate::SMALLEST_WINDOW);
+        for (widget, is_dial) in t.controls() {
+            let before = t.effects();
+            t.reach(widget);
+            assert!(t.is_visible(widget));
+            match (is_dial, by) {
+                (true, Mouse) => {
+                    for up in [-5_000.0, 60.0, 5_000.0] {
+                        t.turn(widget, up);
+                        t.words_fit(widget);
+                    }
+                }
+                (true, Keyboard) => {
+                    t.focus(widget);
+                    t.key(Key::Up);
+                    t.words_fit(widget);
+                }
+                (false, _) => {
+                    let list = t.studio.tree.get::<MenuButton>(widget).unwrap();
+                    for choice in 0..list.items().len() {
+                        t.pick(widget, choice, by);
+                        assert_eq!(t.value_of(widget), choice as f32);
+                        t.words_fit(widget);
+                    }
+                }
+            }
+            assert_ne!(t.effects(), before);
+        }
+    }
+}
+
+#[test]
 fn each_effects_card_fits_in_the_smallest_window() {
-    for (name, kind) in crate::effect_row::EFFECTS {
+    for (name, kind) in EFFECTS {
         let mut t = Test::with_effects(0);
         t.resize((640.0, 420.0));
         t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
@@ -962,16 +1017,19 @@ fn each_effects_card_fits_in_the_smallest_window() {
             title.x >= 0.0 && menu.x + menu.w <= 640.0,
             "{name}: {title:?} {menu:?}"
         );
+        let controls = t.studio.sound_panel.controls();
+        let controls: Vec<_> = controls.map(|(id, p)| (id, p.name.clone())).collect();
+        for (id, control) in controls {
+            // The filter shows its types as icons.
+            let is_type = kind == fq_devices::filter::ID && control == "Type";
+            assert!(is_type || t.is_visible(id), "{name}: {control}");
+        }
     }
 }
 
 #[test]
 fn a_ready_made_setting_sets_the_dials_in_one_step() {
-    for (item, kind) in crate::effect_row::EFFECTS
-        .into_iter()
-        .map(|e| e.1)
-        .enumerate()
-    {
+    for (item, kind) in EFFECTS.into_iter().map(|e| e.1).enumerate() {
         // The filter has its settings in its menu. See `filter_tests`.
         if kind == fq_devices::filter::ID {
             continue;
@@ -979,8 +1037,7 @@ fn a_ready_made_setting_sets_the_dials_in_one_step() {
         let presets = effect_presets(kind);
         for by in BOTH {
             let mut t = Test::with_effects(0);
-            let [add, _] = t.studio.sound_panel.add();
-            t.pick(add, item, by);
+            t.add_kind(EFFECTS[item].1, by);
             let list = t.studio.sound_panel.settings(0);
             assert_eq!(t.value_of(list), 0.0, "{kind}");
             for (place, preset) in presets.iter().enumerate().skip(1) {
@@ -1056,14 +1113,13 @@ fn a_setting_is_the_same_after_saving_quitting_and_opening() {
 
 #[test]
 fn every_settings_name_fits_in_the_smallest_window() {
-    for (item, (name, kind)) in crate::effect_row::EFFECTS.into_iter().enumerate() {
+    for (item, (name, kind)) in EFFECTS.into_iter().enumerate() {
         // The filter has its settings in its menu. See `filter_tests`.
         if kind == fq_devices::filter::ID {
             continue;
         }
         let mut t = Test::with_effects(0);
-        let [add, _] = t.studio.sound_panel.add();
-        t.pick(add, item, Mouse);
+        t.add_kind(EFFECTS[item].1, Mouse);
         t.resize(crate::SMALLEST_WINDOW);
         let list = t.studio.sound_panel.settings(0);
         for place in 0..effect_presets(kind).len() {
@@ -1120,8 +1176,7 @@ fn the_meters_show_the_sound_after_each_device() {
 fn a_meter_that_reached_full_level_is_cleared_by_mouse_or_keyboard() {
     for by in BOTH {
         let mut t = Test::with_effects(0);
-        let [add, _] = t.studio.sound_panel.add();
-        t.pick(add, 2, Mouse);
+        t.add_kind(utility::ID, Mouse);
         let id = t.effects()[0].0;
         let level = ControlId(fq_devices::utility::LEVEL.0);
         t.studio.apply(Command::SetControl(id, level, Some(24.0)));
@@ -1141,10 +1196,9 @@ fn a_meter_that_reached_full_level_is_cleared_by_mouse_or_keyboard() {
 
 #[test]
 fn every_meter_shows_in_the_smallest_window() {
-    for (item, (name, _)) in crate::effect_row::EFFECTS.into_iter().enumerate() {
+    for (item, (name, _)) in EFFECTS.into_iter().enumerate() {
         let mut t = Test::with_effects(0);
-        let [add, _] = t.studio.sound_panel.add();
-        t.pick(add, item, Mouse);
+        t.add_kind(EFFECTS[item].1, Mouse);
         t.resize(crate::SMALLEST_WINDOW);
         for place in [None, Some(0)] {
             let meter = t.studio.sound_panel.meter(place);
@@ -1159,8 +1213,7 @@ fn every_meter_shows_in_the_smallest_window() {
 /// Two echoes and a filter, with the sound tab open.
 fn three_effects() -> Test {
     let mut t = Test::with_effects(2);
-    let [add, _] = t.studio.sound_panel.add();
-    t.pick(add, 1, Mouse);
+    t.add_kind(filter::ID, Mouse);
     t
 }
 
@@ -1335,6 +1388,7 @@ fn the_instruments_card_has_no_menu() {
 }
 
 mod filter_tests;
+mod synth_tests;
 
 #[test]
 fn a_full_song_takes_no_more_echoes_or_reverbs() {

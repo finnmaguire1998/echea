@@ -1,6 +1,9 @@
 //! Marking low notes that crowd each other, and opening them up.
 
-use fq_devices::{drum_kit, sampler};
+use fq_devices::{
+    controls::{TUNING_2, WAVE_2_ON},
+    drum_kit, sampler,
+};
 use fq_model::{Clip, ClipId, ClipTimes, Command, ControlId, Note, NoteId, Timing, Track, TrackId};
 use fq_time::{TICKS_PER_SIXTEENTH as S, grid::GridSize};
 
@@ -188,6 +191,19 @@ fn drums_and_sounds_from_files_give_no_marks() {
         assert_eq!(t.marked_pitches(), NONE, "{sampled:?} {place}");
         assert!(!t.studio.roll().can(NoteAction::OpenUp));
     }
+}
+
+#[test]
+fn a_wave_that_is_off_is_not_counted() {
+    let mut t = with(&[(55, 0, 4 * S), (59, 0, 4 * S)]);
+    let synth = t.studio.song().tracks().next().unwrap().1.instrument().0;
+    let set = |t: &mut Test, id: fq_engine::device::ParameterId, value| {
+        t.alter(Command::SetControl(synth, ControlId(id.0), Some(value)));
+    };
+    set(&mut t, TUNING_2, -12.0);
+    assert_eq!(t.marked_pitches(), [55, 59]);
+    set(&mut t, WAVE_2_ON, 0.0);
+    assert_eq!(t.marked_pitches(), NONE);
 }
 
 #[test]

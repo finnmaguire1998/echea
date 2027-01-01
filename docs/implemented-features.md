@@ -10,6 +10,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - A starter loop is ready to play the first time you open the app. "Start empty" clears it.
 - Make a new song (⌘N), open one (⌘O), save it (⌘S) or save it under another name (⇧⌘S).
+- File, then "Open Recent", or typing a song's name in Find, opens one of the last ten songs you opened or saved. "Clear this list" empties the list and touches no song.
 - A song is saved as a folder ending in `.echea`.
 - Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
 - The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
@@ -39,16 +40,19 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
 - See the current bar, beat and step in the top bar.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
+- Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
 - See how loud each track is: the coloured line beside it follows its level, and its clips keep a soft shape of the loud and quiet parts.
 
 ## Tracks
 
 - Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
+- Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
+- A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.
 - Each sound says in two words what it is like, such as "Warm, mellow", and search understands those words and a few more, such as "piano" or "kick".
 - Fold the groups of sounds you don't need. While you scroll, the name of the group you are in stays at the top.
 - When a search finds something only in the other tab, a button takes you there.
@@ -106,6 +110,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
 - Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.
+- Write a new melody in the part's key, on an empty part or over the chosen notes. Set how high and low, how short and long, how loud and how full it is, and press Dice for another.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
 - Hear a note as you add or move it.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
@@ -119,7 +124,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Playing and recording
 
-- Play notes with the letters on your computer keyboard. Z and X change the octave.
+- Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
@@ -130,11 +135,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Synth
 
-- Two tones (sine, triangle, saw or square), a filter, shapes for the filter and the volume, and slow movement for vibrato and filter wobble.
-- Six simple dials: Brightness, Softness, Length, Movement, Thickness and Width. "All controls" shows the rest.
-- Play many notes at once, or one note at a time with glide.
-- 121 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
-- Pictures of the filter and of a note's shape, with points you can drag.
+- Two waves (sine, triangle, saw or square) and how each note starts and ends. Turn the second wave off for a single one.
+- Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
+- The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
+- A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
+- "Plain waves" starts a sound of your own from the two waves alone.
+- Play many notes at once, or one note at a time with glide (add Slide).
+- 122 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
+- Pictures of both waves and of a note's shape, with points you can drag.
 
 ## Recorded instruments
 
@@ -164,6 +172,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
 - Drag a pad to move it, or to swap it with another. Its notes go with it.
 - Right-click a pad to rename it, change its colour or remove it.
+- Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.
 
@@ -181,10 +190,13 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
 - Right-click an effect's card to turn it off or on, duplicate it, move it or remove it.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
+- Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
 - **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
+- **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
+- **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
 - **Utility:** level, width and keeping the bass in the middle.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.
@@ -203,12 +215,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
+- Send feedback from Help or Find: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
 
 ## Window and appearance
 
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.
 - Drag the line above the Notes and Sound tabs to share out the height.
+- Open the Mixer in a window of its own, beside the song or on another screen. Close it, or press ⌘W there, to put the Mixer back in its tab.
 - The app follows your Mac's setting for less movement.
 - Sound follows your Mac's chosen output, such as when you plug in headphones.
 - Zoom the whole window from 75% to 200% (⌘=, ⌘−, and ⌘0 for the actual size, or the View menu). It stops where the window has no room for more, and is remembered.

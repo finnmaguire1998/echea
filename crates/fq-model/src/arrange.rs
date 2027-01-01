@@ -229,6 +229,82 @@ impl Song {
         Ok(Command::AddTrack(id, place + 1, Box::new(new)))
     }
 
+    /// The commands that take a pad out of its drum rack into a new rack below, under this
+    /// name, with its notes. The new track has parts at the same places, and copies of the
+    /// old one's settings and effects. Nothing cuts the pad off there, and it cuts off nothing.
+    ///
+    /// With `keep`, the old pad stays as it was but muted, with its notes, and the new one
+    /// is a copy. Without it, the pad itself moves, and its notes leave the old track.
+    /// Nothing changes until they are applied, all in one step.
+    pub fn pad_to_track(
+        &self,
+        id: PadId,
+        keep: bool,
+        name: String,
+    ) -> Result<Vec<Command>, EditError> {
+        let found = (self.tracks().enumerate()).find_map(|(place, (_, track))| {
+            let (_, pad) = track.pads().find(|(other, _)| *other == id)?;
+            Some((place, track, pad))
+        });
+        let Some((place, track, pad)) = found else {
+            return Err(EditError::MissingPad);
+        };
+        if self.tracks().count() >= Self::MOST_TRACKS {
+            return Err(EditError::TooManyTracks);
+        }
+        let pitch = pad.info.note;
+        let mut pad = pad.clone();
+        pad.info.cut_by.clear();
+
+        let mut device = self.new_device_id().0;
+        let mut next_device = || {
+            let next = device.checked_add(1).ok_or(EditError::OutOfRange)?;
+            Ok::<_, EditError>(DeviceId(std::mem::replace(&mut device, next)))
+        };
+        let mut new = track.clone();
+        new.info.name = name;
+        new.info.color = pad.info.color;
+        new.instrument_id = next_device()?;
+        for (effect, _) in &mut new.effects {
+            *effect = next_device()?;
+        }
+
+        let mut commands = Vec::new();
+        let new_pad_id = if keep {
+            pad.instrument_id = next_device()?;
+            for (effect, _) in &mut pad.effects {
+                *effect = next_device()?;
+            }
+            let mut muted = self.pad(id).ok_or(EditError::MissingPad)?.info.clone();
+            muted.muted = true;
+            commands.push(Command::ChangePad(id, muted));
+            self.new_pad_id()
+        } else {
+            let notes = track.clips().flat_map(|(_, clip)| clip.notes());
+            let its = notes.filter(|(_, note)| note.pitch == pitch);
+            commands.extend(its.map(|(note, _)| Command::RemoveNote(note)));
+            commands.push(Command::RemovePad(id));
+            id
+        };
+        new.pads = vec![(new_pad_id, pad)];
+
+        let mut ids = NewIds {
+            clip: self.new_clip_id(),
+            note: self.new_note_id(),
+        };
+        for (clip_id, clip) in &mut new.clips {
+            let mut only = clip.clone();
+            for (note, _) in clip.notes().filter(|(_, note)| note.pitch != pitch) {
+                only.remove(note);
+            }
+            *clip_id = ids.next_clip()?;
+            *clip = ids.copy(&only, only.times)?;
+        }
+        let new = Command::AddTrack(self.new_track_id(), place + 1, Box::new(new));
+        commands.push(new);
+        Ok(commands)
+    }
+
     /// Whether there is room for [`copy_track`](Self::copy_track).
     pub fn room_to_copy(&self, id: TrackId) -> Result<(), EditError> {
         let track = self.track(id).ok_or(EditError::MissingTrack)?;
@@ -664,5 +740,149 @@ mod tests {
         }
         assert!(accepted > 2_000, "too few were accepted: {accepted}");
         assert!(lifted > 10, "too few swapped places: {lifted}");
+    }
+
+    /// A rack with a closed and an open hat that cut, an echo on the track, and two parts,
+    /// of which only the first has notes.
+    fn kit() -> (Song, TrackId, PadId, PadId) {
+        let mut song = Song::default();
+        let (track, clip) = crate::pad::tests::rack(&mut song);
+        let [closed, open] = [42, 46].map(|pitch| {
+            let id = song.new_pad_id();
+            let mut new = crate::pad::tests::pad(&song, pitch);
+            new.info.volume_db = -3.0;
+            new.info.pan = 0.5;
+            song.apply(Command::AddPad(track, id, Box::new(new)))
+                .unwrap();
+            id
+        });
+        let mut info = song.pad(open).unwrap().info().clone();
+        info.cut_by = [closed].into();
+        song.apply(Command::ChangePad(open, info)).unwrap();
+        let echo = Box::new(crate::Effect::new("freequency.echo"));
+        let add = Command::AddEffect(crate::Chain::Track(track), song.new_device_id(), 0, echo);
+        song.apply(add).unwrap();
+        let mut info = song.track(track).unwrap().info().clone();
+        (info.volume_db, info.pan, info.muted) = (-6.0, -0.25, true);
+        song.apply(Command::ChangeTrack(track, info)).unwrap();
+        for (pitch, start) in [(42, 0), (46, 2), (42, 4)] {
+            let id = song.new_note_id();
+            song.apply(Command::AddNote(clip, id, note(pitch, start, 1)))
+                .unwrap();
+        }
+        let later = Box::new(Clip::new(ClipTimes::new(bar(4), bar(1))));
+        song.apply(Command::AddClip(track, song.new_clip_id(), later))
+            .unwrap();
+        (song, track, closed, open)
+    }
+
+    /// Applies what takes the pad out, as one step.
+    fn take_out(song: Song, pad: PadId, keep: bool) -> crate::History {
+        let commands = song.pad_to_track(pad, keep, "Hat".into()).unwrap();
+        let mut history = crate::History::new(song);
+        let before = history.song().clone();
+        history.apply_to(None, &commands).unwrap();
+        let after = history.song().clone();
+        assert!(history.undo());
+        assert_eq!(history.song(), &before);
+        assert!(history.redo());
+        assert_eq!(history.song(), &after);
+        history
+    }
+
+    fn pitches(clip: &Clip) -> Vec<u8> {
+        clip.notes().map(|(_, note)| note.pitch).collect()
+    }
+
+    #[test]
+    fn a_pad_moves_to_a_track_of_its_own_below() {
+        let (mut song, track, closed, open) = kit();
+        add_track(&mut song);
+        let old = song.clone();
+        let history = take_out(song, closed, false);
+        let song = history.song();
+        let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
+        let place = ids.iter().position(|id| *id == track).unwrap();
+        let new = song.track(ids[place + 1]).unwrap();
+        assert!(old.track(ids[place + 1]).is_none());
+        let info = new.info();
+        let was = old.track(track).unwrap();
+        assert_eq!((info.name.as_str(), info.color), ("Hat", 1));
+        assert_eq!((info.volume_db, info.pan, info.muted), (-6.0, -0.25, true));
+        assert_eq!(new.kind(), crate::Track::RACK);
+
+        // The pad is the same one, without its links.
+        let pads: Vec<_> = new.pads().collect();
+        assert_eq!(pads.len(), 1);
+        assert_eq!(pads[0].0, closed);
+        assert_eq!(pads[0].1, old.pad(closed).unwrap());
+        let left: Vec<_> = song.track(track).unwrap().pads().collect();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0, open);
+        assert!(left[0].1.info().cut_by.is_empty());
+
+        // The track's effects are copied, under new ids.
+        let effects: Vec<_> = new.effects().collect();
+        assert_eq!(effects.len(), 1);
+        let (first, effect) = was.effects().next().unwrap();
+        assert_eq!(effects[0].1, effect);
+        assert_ne!(effects[0].0, first);
+        assert_ne!(new.instrument().0, was.instrument().0);
+
+        // Parts at the same places, with new ids, and only this pad's notes.
+        let parts: Vec<_> = new.clips().collect();
+        let times: Vec<_> = parts.iter().map(|(_, clip)| clip.times()).collect();
+        let were: Vec<_> = was.clips().map(|(_, clip)| clip.times()).collect();
+        assert_eq!(times, were);
+        assert!(parts.iter().all(|(id, _)| old.clip(*id).is_none()));
+        assert_eq!(pitches(parts[0].1), [42, 42]);
+        assert!(parts[0].1.notes().all(|(id, _)| old.note(id).is_none()));
+        assert!(pitches(parts[1].1).is_empty());
+        let (_, stayed) = song.track(track).unwrap().clips().next().unwrap();
+        assert_eq!(pitches(stayed), [46]);
+    }
+
+    #[test]
+    fn a_copied_pad_stays_muted_with_its_notes() {
+        let (song, track, closed, open) = kit();
+        let old = song.clone();
+        let history = take_out(song, closed, true);
+        let song = history.song();
+        let stayed = song.pad(closed).unwrap();
+        assert!(stayed.info().muted);
+        // The old track keeps its links.
+        assert_eq!(song.pad(open), old.pad(open));
+        let was = old.track(track).unwrap();
+        let (_, clip) = song.track(track).unwrap().clips().next().unwrap();
+        assert_eq!(pitches(clip), [42, 46, 42]);
+
+        let (_, new) = song.tracks().last().unwrap();
+        let (id, pad) = new.pads().next().unwrap();
+        assert!(old.pad(id).is_none());
+        assert!(!pad.info().muted);
+        assert_eq!(pad.info().volume_db, -3.0);
+        assert!(pad.info().cut_by.is_empty());
+        assert_ne!(
+            pad.instrument().0,
+            was.pads().next().unwrap().1.instrument().0
+        );
+        let (part, clip) = new.clips().next().unwrap();
+        assert!(old.clip(part).is_none());
+        assert_eq!(pitches(clip), [42, 42]);
+    }
+
+    #[test]
+    fn a_pad_that_is_not_there_or_a_full_song_changes_nothing() {
+        let (mut song, _, closed, _) = kit();
+        let missing = song.new_pad_id();
+        let refused = song.pad_to_track(missing, false, "Hat".into());
+        assert_eq!(refused, Err(EditError::MissingPad));
+        while song.tracks().count() < Song::MOST_TRACKS {
+            add_track(&mut song);
+        }
+        for keep in [false, true] {
+            let refused = song.pad_to_track(closed, keep, "Hat".into());
+            assert_eq!(refused, Err(EditError::TooManyTracks));
+        }
     }
 }

@@ -62,6 +62,7 @@ use crate::{
     theme_file,
     track_list::{self, TrackList},
     usual_names,
+    windows::{self, Place, Windows},
     zoom::Zoom,
 };
 
@@ -73,10 +74,12 @@ mod browser_tests;
 mod context;
 mod dropping;
 mod effects;
+mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
 mod live;
+mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod mixing;
@@ -88,6 +91,8 @@ mod panel;
 mod reshaping;
 mod shortcuts;
 mod tracks;
+#[cfg(test)]
+mod try_tests;
 mod typed_length;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items};
@@ -191,6 +196,8 @@ struct Ids {
     /// The menu of what was right-clicked.
     context: WidgetId,
     expand: WidgetId,
+    /// Gives the Mixer a window of its own.
+    mixer_window: WidgetId,
     /// Holds the grid and the keys.
     notes: WidgetId,
     roll: WidgetId,
@@ -206,6 +213,8 @@ struct Ids {
     /// Opens the box that finds actions.
     find: WidgetId,
     finder: WidgetId,
+    /// The box of Send feedback.
+    feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
 }
@@ -255,7 +264,10 @@ impl Ids {
                     ],
                 },
                 self.sound.clone(),
-                self.mixer.clone(),
+                Panel {
+                    tools: vec![item(self.mixer_window, ICON_BUTTON_WIDTH, GAP)],
+                    ..self.mixer.clone()
+                },
             ],
             gives_way: self.lane,
             folding_tools: [self.reshape, self.quantise],
@@ -265,6 +277,7 @@ impl Ids {
             start_empty: self.start_empty,
             output: self.output,
             finder: self.finder,
+            feedback: self.feedback,
             packs: self.packs,
         }
     }
@@ -277,6 +290,7 @@ pub struct Studio<O> {
     folder: Option<PathBuf>,
     /// How large everything in the window is.
     zoom: Zoom,
+    windows: Windows,
     clipboard: Box<dyn Clipboard>,
     /// Why copying or pasting last failed, until the next key or click.
     clipboard_error: Option<String>,
@@ -332,6 +346,8 @@ pub struct Studio<O> {
     browser: browser::Browser,
     /// The sound that is being dragged from the panel, and where it would land.
     dragged: Option<panel::Dragged>,
+    /// The sounds that are being tried on a track.
+    trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
     reshaping: Reshaping,
@@ -385,6 +401,10 @@ pub struct Studio<O> {
     settings: Option<SettingsFile>,
     /// What went wrong with that file, until the next key or click outside the box.
     settings_message: Option<&'static str>,
+    /// Had the keyboard before the box of Send feedback opened.
+    feedback_back: Option<WidgetId>,
+    /// An email to open, until the window takes it.
+    mail: Option<String>,
 }
 
 impl<O: Output> Studio<O> {
@@ -474,6 +494,7 @@ impl<O: Output> Studio<O> {
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
             },
+            mixer_window: tree.add(root, mixer_window_button(&shortcuts)),
             expand: tree.add(root, expand_button(false, &shortcuts)),
             notes: {
                 notes = tree.add(root, NotesPanel::default());
@@ -498,6 +519,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -507,7 +529,7 @@ impl<O: Output> Studio<O> {
         let sound_panel = sound_panel.expect("the panel was just added");
         let mut list = list.expect("the list was just added");
         list.show(&mut tree, song, first);
-        let tracks = Tracks::new(list, song, first);
+        let tracks = Tracks::new(list, song, first, files.song_id());
         let mixer = mixer.expect("the mixer was just added");
         let song_loops = song.loop_range().on;
         let mut studio = Self {
@@ -520,6 +542,7 @@ impl<O: Output> Studio<O> {
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder),
+            windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,
             shown_length: None,
@@ -547,6 +570,7 @@ impl<O: Output> Studio<O> {
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
             dragged: None,
+            trying: None,
             reshape: reshape_widgets,
             reshaping: Reshaping::default(),
             tracks,
@@ -578,6 +602,8 @@ impl<O: Output> Studio<O> {
             asking: Asking::default(),
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
+            feedback_back: None,
+            mail: None,
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -598,6 +624,7 @@ impl<O: Output> Studio<O> {
         studio.sound.set_clicks(clicks, studio.history.song());
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
+        studio.load_heights();
         studio.start_browser();
         studio.show_song();
         studio.refresh();
@@ -645,6 +672,10 @@ impl<O: Output> Studio<O> {
     pub fn set_window_active(&mut self, active: bool) {
         self.tree.set_window_active(active);
         self.window_changed(active);
+        if active {
+            self.files.look_for_recent();
+            self.show_recent_in_finder();
+        }
     }
 
     /// What may move by itself. Nothing does until this is called.
@@ -699,12 +730,16 @@ impl<O: Output> Studio<O> {
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
-        if let (true, Some(panel)) = (to_panel, self.shell().panel()) {
+        if let (true, Some(panel)) = (to_panel, self.front_panel()) {
             let mut services = Services {
                 text,
                 clipboard: &mut *self.clipboard,
             };
             self.tree.focus(panel.focus, &mut services);
+        }
+        if self.tree.takes_text() {
+            // An action from the Mixer's window can start typing in the main one.
+            self.bring_main();
         }
     }
 
@@ -728,6 +763,11 @@ impl<O: Output> Studio<O> {
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
         }
+        if self.waits_for_answer() && windows::is_new_input(event) {
+            // Whoever clicks or types here may not have seen the question.
+            self.bring_main();
+            return false;
+        }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
         let said = self.finder().question().is_some();
@@ -747,6 +787,12 @@ impl<O: Output> Studio<O> {
         );
         // Whatever else Escape does, except closing the menu of a sound.
         self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
+        if self.follow_try(event) {
+            self.live.note_use(event, true);
+            self.record();
+            self.refresh();
+            return true;
+        }
         // Escape in the Files tab stops the file that is heard, and does no more.
         let in_files = [
             self.instruments.files(),
@@ -863,7 +909,7 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(asked, Some(event), text);
                 continue;
             }
-            if let Some(asked) = self.sound_panel.asked(id, &action) {
+            if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
                 self.change_effects(asked, Some(event), text);
                 redraw = true;
                 continue;
@@ -907,11 +953,23 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if let Some(pitch) = self.sound_panel.heard(id, &action) {
-                self.sound.preview(pitch, TRY_SOUND.1, self.history.song());
+                // A pad is as loud as the keys. The small button only tries the drum.
+                let velocity = if self.sound_panel.is_hear_button(id) {
+                    TRY_SOUND.1
+                } else {
+                    self.keys().velocity()
+                };
+                self.sound.preview(pitch, velocity, self.history.song());
                 // A pad also shows its drum's controls.
                 self.show_sound();
                 redraw = true;
                 self.free_space(event, text);
+                continue;
+            }
+            if self.sound_panel.follow_tab(&mut self.tree, id, &action) {
+                // The keyboard may have been on a widget of the other tab.
+                self.show_sound();
+                redraw = true;
                 continue;
             }
             if self.sound_panel.unmark_level(&mut self.tree, id, &action) {
@@ -952,6 +1010,7 @@ impl<O: Output> Studio<O> {
                     self.save_instruments();
                 }
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
+                _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
@@ -964,6 +1023,10 @@ impl<O: Output> Studio<O> {
                     if is_list && self.sound_panel.is_in_effect(id) {
                         // An effect's lists are often clicked while the song plays.
                         self.free_space(event, text);
+                    }
+                    if self.sound_panel.is_synth() {
+                        // So are the shapes of a wave, and its dot.
+                        self.free_space_after_press(&action, event, text);
                     }
                 }
             }
@@ -1021,18 +1084,19 @@ impl<O: Output> Studio<O> {
                 self.refresh();
                 return true;
             }
-            if self.shows_notes() && self.reshaping.open {
+            if self.notes_have_keys() && self.reshaping.open {
                 self.cancel_reshape();
                 self.record();
                 self.refresh();
                 return true;
             }
-            if self.shows_notes() && self.roll().choose_none() {
+            if self.notes_have_keys() && self.roll().choose_none() {
                 self.refresh();
                 return true;
             }
+            let is_main = self.windows.front == Place::Main;
             let shell = self.shell();
-            if shell.is_expanded() && shell.can_expand() {
+            if is_main && shell.is_expanded() && shell.can_expand() {
                 self.set_expanded(false);
                 redraw = true;
             }
@@ -1091,6 +1155,7 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         let song = self.files.reply(reply, self.history.song());
         let changed = self.replace_song(song, text);
+        self.keep_heights();
         if let Some(place) = self.files.take_export_place() {
             self.exported = None;
             self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
@@ -1306,6 +1371,9 @@ impl<O: Output> Studio<O> {
     fn show_panel(&mut self, index: usize, focus: bool) {
         if index != NOTES {
             self.keep_reshape();
+        }
+        if index != MIXER {
+            self.windows.other_tab = index;
         }
         self.shell().show_panel(index);
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
@@ -1568,6 +1636,17 @@ impl<O: Output> Studio<O> {
         self.replace_song(song, text)
     }
 
+    /// Opens the song at this place of the recent ones. Returns whether to draw again.
+    fn open_recent(&mut self, place: usize, text: &mut TextSystem) -> bool {
+        let Some(path) = self.files.recent().get(place).cloned() else {
+            return false;
+        };
+        self.finish_typing_length(false);
+        self.settle_playing(text);
+        let song = self.files.open_recent(path, self.history.song());
+        self.replace_song(song, text)
+    }
+
     /// Asks where to put the sound, or cancels the export that is running.
     fn export_or_cancel(&mut self) {
         if self.export_wait.take().is_some() {
@@ -1626,6 +1705,8 @@ impl<O: Output> Studio<O> {
     fn replace_song(&mut self, song: Option<Song>, text: &mut TextSystem) -> bool {
         let Some(song) = song else { return false };
         self.cancel_drag(text);
+        self.trying = None;
+        self.coming = None;
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
@@ -1641,6 +1722,7 @@ impl<O: Output> Studio<O> {
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);
         self.choose_first();
+        self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
         let clip = self.tracks.clip;
         self.roll().restart(&song, track, clip);
@@ -2005,6 +2087,7 @@ impl<O: Output> Studio<O> {
             self.take_back_output();
         }
         let mut changed = self.show_outputs();
+        self.drop_stale_try();
         changed |= self.show_phrase();
         changed |= self.shows_playing != playing;
         if self.shows_playing != playing {
@@ -2324,6 +2407,12 @@ fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
 }
 
+fn mixer_window_button(shortcuts: &Shortcuts) -> Button {
+    let name = "Open in its own window";
+    icon_button(Icon::OwnWindow, name, ActionId::MixerWindow, shortcuts)
+        .about("You can put it beside the song or on another screen.")
+}
+
 /// A menu of what has no button of its own.
 fn more_menu(items: Vec<MenuItem>) -> MenuButton {
     MenuButton::new("More", items).icon_only(Icon::More)
@@ -2600,9 +2689,13 @@ mod end_marker_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod feedback_tests;
+#[cfg(test)]
 pub(crate) mod file_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod height_tests;
 #[cfg(test)]
 mod instrument_tests;
 #[cfg(test)]
@@ -2617,6 +2710,8 @@ mod layout_tests;
 mod length_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod loop_tests;
 #[cfg(test)]
 mod loudness_tests;
 #[cfg(test)]
@@ -2634,6 +2729,8 @@ mod output_tests;
 #[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
+mod pad_track_tests;
+#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
@@ -2641,6 +2738,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod recent_tests;
 #[cfg(test)]
 mod recorded_tests;
 #[cfg(test)]
@@ -2663,5 +2762,7 @@ mod theme_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod track_tests;
+#[cfg(test)]
+mod window_tests;
 #[cfg(test)]
 mod zoom_tests;

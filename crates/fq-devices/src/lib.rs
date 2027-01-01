@@ -3,6 +3,8 @@
 pub mod click;
 pub mod compressor;
 pub mod controls;
+pub mod crush;
+pub mod drive;
 pub mod drum;
 pub mod drum_kit;
 pub mod echo;
@@ -38,8 +40,10 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         utility::ID => Box::new(utility::Utility::new()),
         tone::ID => Box::new(tone::Tone::new()),
         equaliser::ID => Box::new(equaliser::Equaliser::new()),
-        reverb::ID => Box::new(reverb::Reverb::new()),
+        drive::ID => Box::new(drive::Drive::new()),
         compressor::ID => Box::new(compressor::Compressor::new()),
+        reverb::ID => Box::new(reverb::Reverb::new()),
+        crush::ID => Box::new(crush::Crush::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
 }
@@ -60,8 +64,10 @@ mod tests {
             utility::ID,
             tone::ID,
             equaliser::ID,
-            reverb::ID,
+            drive::ID,
             compressor::ID,
+            reverb::ID,
+            crush::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);

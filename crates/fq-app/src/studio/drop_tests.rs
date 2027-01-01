@@ -1078,7 +1078,6 @@ fn the_card_says_what_the_file_is() {
     assert_eq!(name, "Sampler");
     // The last is how far the pitch wheel bends.
     assert_eq!(t.studio.sound_panel.controls().count(), 9);
-    assert_eq!(t.studio.sound_panel.more_button(), None);
 }
 
 #[test]

@@ -16,6 +16,8 @@ use crate::{
     reshape_panel::{Asked, Fits},
 };
 
+const NO_KEY: &str = "Choose a key first.";
+
 /// A result that the song holds and that has not been kept.
 struct Pending {
     clip: ClipId,
@@ -96,6 +98,15 @@ impl<O: Output> Studio<O> {
         self.reshaping.tool = Some(kind.starting());
         self.start_reshape();
         self.apply_reshape();
+        if kind == ToolKind::NewMelody && self.clip_key().is_none() {
+            self.note_message = Some(NO_KEY.into());
+            self.refresh();
+        }
+    }
+
+    /// The key of the part that is shown.
+    pub(super) fn clip_key(&self) -> Option<SongKey> {
+        self.song().key_of(self.tracks.clip?)
     }
 
     /// Does what the panel asks for.
@@ -130,11 +141,16 @@ impl<O: Output> Studio<O> {
             return;
         }
         let Some(clip) = self.tracks.clip else { return };
+        // A melody can be written where there are no notes, but not without a key.
+        let melody = matches!(self.reshaping.tool, Some(Tool::Melody(_)));
+        if melody && self.clip_key().is_none() {
+            return;
+        }
         let roll = self.roll();
         let (ids, drums, end) = (roll.chosen_ids().clone(), roll.is_drums(), roll.part_end());
         let (all, moves) = (roll.notes().to_vec(), roll.moving().clone());
         let reachable = roll.reachable_ids();
-        if all.is_empty() {
+        if all.is_empty() && !melody {
             return;
         }
         self.reshaping.pending = Some(Pending {
@@ -182,6 +198,7 @@ impl<O: Output> Studio<O> {
             &Chosen {
                 notes: &notes,
                 others: &others,
+                picked: !pending.ids.is_empty(),
                 grid,
                 end: pending.end,
                 drums: pending.drums,
@@ -337,6 +354,7 @@ impl<O: Output> Studio<O> {
             notes: notes.len(),
             apart: has_next(&notes),
             brightens: self.roll().brightens(),
+            keyed: self.clip_key().is_some(),
         };
         let pending = self.is_reshaping();
         self.reshape

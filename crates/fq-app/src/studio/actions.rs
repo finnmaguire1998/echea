@@ -1,6 +1,6 @@
 //! What each action does, whether it can be done now, and the box that finds them.
 
-use crate::actions::KeyChoice;
+use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
 use fq_devices::{
     drum_kit,
@@ -19,7 +19,9 @@ use crate::{
     drop::Over,
     effect_row::{self, Request as AskedOfRow},
     mixer::Request,
+    recent_file,
     reshape::ToolKind,
+    row_height::Height,
     track_list::{Choice, Request as Asked, short_name},
 };
 use crate::{effect_row::EFFECTS, pads::Choice as PadChoice};
@@ -268,6 +270,11 @@ impl<O: Output> Studio<O> {
             .map(|item| ActionId::Preset(item.id));
         actions.splice(place..place, recorded);
         let effects = self.effect_ids().into_iter().map(ActionId::ShowEffect);
+        // The recent songs, after what else is about the song.
+        let last = actions.iter().rposition(|a| a.group() == "Song");
+        let place = last.map_or(actions.len(), |place| place + 1);
+        let recent = (0..self.files.recent().len()).map(|n| ActionId::OpenRecent(n as u8));
+        actions.splice(place..place, recent);
         // Each after the others of its group.
         for (next, more) in [("Sounds", effects.collect()), ("Effects", tracks)] {
             let place = actions.iter().position(|action| action.group() == next);
@@ -299,6 +306,12 @@ impl<O: Output> Studio<O> {
             ActionId::Redo => "Redo",
             ActionId::New => "New song",
             ActionId::Open => "Open a song",
+            ActionId::OpenRecent(place) => {
+                let names = recent_file::names(self.files.recent());
+                let name = names.get(usize::from(place));
+                return format!("Open {}", name.map_or("", String::as_str));
+            }
+            ActionId::ClearRecent => "Clear this list",
             ActionId::Save => "Save",
             ActionId::SaveAs => "Save as",
             ActionId::EarlierSaves => "Earlier saves",
@@ -320,6 +333,14 @@ impl<O: Output> Studio<O> {
                 return either(on, "Turn the loop off", "Turn the loop on");
             }
             ActionId::LoopClip => "Loop the chosen clip",
+            ActionId::LoopEdit(edit) => match edit {
+                LoopEdit::Later => "Move the loop on",
+                LoopEdit::Earlier => "Move the loop back",
+                LoopEdit::Longer => "Loop twice as long",
+                LoopEdit::Shorter => "Loop half as long",
+                LoopEdit::StartHere => "Loop starts here",
+                LoopEdit::EndHere => "Loop ends here",
+            },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
             ActionId::Export => {
@@ -327,9 +348,18 @@ impl<O: Output> Studio<O> {
             }
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
+            ActionId::SendFeedback => "Send feedback",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
+            ActionId::MixerWindow => {
+                let out = self.has_mixer_window();
+                return either(
+                    out,
+                    "Put the Mixer back",
+                    "Open the Mixer in its own window",
+                );
+            }
             ActionId::ClearPeak => "Clear the peak",
             ActionId::Solo => {
                 let soloed = self.solo.contains(&self.tracks.chosen);
@@ -355,14 +385,6 @@ impl<O: Output> Studio<O> {
             ActionId::WindowZoomIn => "Zoom the window in",
             ActionId::WindowZoomOut => "Zoom the window out",
             ActionId::WindowZoomReset => "Window at actual size",
-            ActionId::MoreSound => {
-                let more = self.sound_panel.shows_more();
-                return either(
-                    more,
-                    "Show simple sound controls",
-                    "Show all sound controls",
-                );
-            }
             ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
             ActionId::RestoreShortcuts => "Restore all shortcuts",
             ActionId::Louder => match self.roll().lane_for_keys() {
@@ -418,16 +440,38 @@ impl<O: Output> Studio<O> {
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
             },
+            ActionId::Height(height) => match height {
+                Height::Folded => "Fold the track",
+                Height::Normal => "Reset the track's height",
+                Height::Tall => "Make the track tall",
+            },
+            ActionId::AllHeights(height) => match height {
+                Height::Folded => "Fold all tracks",
+                Height::Normal => "Reset every track's height",
+                Height::Tall => "Make all tracks tall",
+            },
             ActionId::ChooseTrack(id) => {
                 let track = self.song().track(id);
                 let name = track.map_or(String::new(), |track| short_name(track.info()));
                 return format!("Track: {name}");
             }
             ActionId::AddEffect(kind) if kind == fq_devices::echo::ID => "Add an echo",
-            ActionId::AddEffect(kind) if kind == fq_devices::filter::ID => "Add a filter",
+            ActionId::AddEffect(kind) if kind == fq_devices::filter::ID => {
+                // A synth has a filter of its own.
+                return either(
+                    self.sound_panel.is_synth(),
+                    "Add a track filter",
+                    "Add a filter",
+                );
+            }
+            ActionId::AddPanel(panel) => {
+                return format!("Add panel: {}", panel.name());
+            }
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
+            ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
                 effect_row::Choice::Switch => {
@@ -456,6 +500,8 @@ impl<O: Output> Studio<O> {
                 return match choice {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),
+                    PadChoice::MoveOut => "Move the pad to its own track".into(),
+                    PadChoice::CopyOut => "Copy the pad to its own track".into(),
                     _ => "Remove the pad".into(),
                 };
             }
@@ -478,6 +524,11 @@ impl<O: Output> Studio<O> {
         const NO_NOTES: &str = "There are no notes.";
         let (can, reason) = match action {
             ActionId::EarlierSaves => return self.files.why_no_earlier(),
+            ActionId::OpenRecent(place) => (
+                usize::from(place) < self.files.recent().len(),
+                "That song is no longer in the list.",
+            ),
+            ActionId::ClearRecent => (!self.files.recent().is_empty(), "The list is empty."),
             ActionId::PlayOn => (!self.is_playing(), "The song is already playing."),
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
@@ -498,6 +549,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
                     None => Some(CHOOSE_CLIP),
@@ -529,18 +581,22 @@ impl<O: Output> Studio<O> {
                 self.shell().has_room_for_instruments(),
                 "The window is too narrow.",
             ),
-            ActionId::MoreSound => (
-                self.sound_panel.more_button().is_some(),
-                if self.sound_panel.has_controls() {
-                    "All of its controls always show."
-                } else {
-                    "This track has no sound controls."
-                },
-            ),
+            ActionId::AddPanel(_) if !self.sound_panel.is_synth() => {
+                (false, "Only the synth has panels.")
+            }
+            ActionId::AddPanel(panel) => {
+                (!self.sound_panel.has_panel(panel), "It is already added.")
+            }
             ActionId::RestoreShortcuts => {
                 (!self.shortcuts.are_default(), "None have been changed.")
             }
             ActionId::AddDrum(_) => (self.sound_panel.is_rack(), "Only drum tracks have pads."),
+            ActionId::Pad(PadChoice::MoveOut | PadChoice::CopyOut)
+                if self.sound_panel.pad().is_some() =>
+            {
+                let count = self.song().tracks().count();
+                (count < Song::MOST_TRACKS, track_list::FULL)
+            }
             ActionId::Pad(_) => (self.sound_panel.pad().is_some(), "Choose a pad first."),
             // Any track can take one, unless its notes are for drums.
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
@@ -594,15 +650,24 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
+                let writes = kind == ToolKind::NewMelody;
+                let keyless = writes && self.clip_key().is_none();
                 let roll = self.roll();
                 let drums = roll.is_drums();
+                let keyless = keyless && !drums;
                 let refusal = kind.refusal(&notes, drums);
+                let refusal = refusal.or(keyless.then_some("Choose a key first."));
                 let reason = match refusal {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    Some(refusal) if !notes.is_empty() || drums => refusal,
+                    Some(refusal) if !notes.is_empty() || drums || keyless => refusal,
                     _ => NO_NOTES,
                 };
-                (roll.can(NoteAction::Reshape) && refusal.is_none(), reason)
+                // The others change the notes there are.
+                let something = writes || !notes.is_empty();
+                (
+                    roll.can(NoteAction::Reshape) && refusal.is_none() && something,
+                    reason,
+                )
             }
             ActionId::AddTrack(_) | ActionId::AddSound => {
                 let count = self.song().tracks().count();
@@ -688,13 +753,17 @@ impl<O: Output> Studio<O> {
                 _ => None,
             };
         }
-        if let Some(asked) = self.sound_panel.asked(id, action) {
+        if let Some(asked) = self.sound_panel.asked(&self.tree, id, action) {
             return Some(match asked {
                 AskedOfRow::ShowInstrument => ActionId::ShowInstrument,
                 AskedOfRow::Show(place) => ActionId::ShowEffect(self.effect_at(place)?),
                 AskedOfRow::Do(_, choice) => ActionId::Effect(choice),
                 // Only a drag asks for this, and it has no button.
                 AskedOfRow::Move(..) => return None,
+                AskedOfRow::AddPanel(panel) => ActionId::AddPanel(panel),
+                AskedOfRow::ShowPanel(_)
+                | AskedOfRow::SwitchPanel(_)
+                | AskedOfRow::RemovePanel(_) => return None,
                 AskedOfRow::Add(kind) => ActionId::AddEffect(kind),
             });
         }
@@ -729,14 +798,11 @@ impl<O: Output> Studio<O> {
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
                     (ids.expand, ActionId::Expand),
+                    (ids.mixer_window, ActionId::MixerWindow),
                     (ids.show_keys, ActionId::ShowKeys),
                     (self.instruments.close(), ActionId::Instruments),
                 ];
                 let button = buttons.into_iter().find(|(button, _)| *button == id);
-                let more = || {
-                    let more = self.sound_panel.more_button();
-                    (more == Some(id)).then_some(ActionId::MoreSound)
-                };
                 let preset = || {
                     let preset = self.sound_panel.preset_of(id, action);
                     preset.map(ActionId::Preset)
@@ -746,7 +812,7 @@ impl<O: Output> Studio<O> {
                     let replace = self.sound_panel.replace();
                     (replace == Some(id)).then_some(ActionId::ReplaceSound)
                 };
-                action.or_else(more).or_else(replace).or_else(preset)
+                action.or_else(replace).or_else(preset)
             }
             Action::Chosen(item) if id == ids.song_menu => SONG_ACTIONS.get(item).copied(),
             Action::Chosen(item) if id == ids.length => match part_length::BARS.get(item) {
@@ -855,6 +921,9 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        if self.shell().is_feedback_open() {
+            return false;
+        }
         if self.shell().is_finder_open() && action != ActionId::Find {
             return false;
         }
@@ -888,7 +957,12 @@ impl<O: Output> Studio<O> {
         // Taking the keyboard would otherwise lose a name that is being typed.
         self.finish_renaming(true);
         self.run(action, repeat, text);
-        self.to_panel = true;
+        if self.windows.to_front.is_some() {
+            // The panel of the window that comes to the front takes it then.
+            self.windows.back = None;
+        } else {
+            self.to_panel = true;
+        }
         true
     }
 
@@ -906,7 +980,8 @@ impl<O: Output> Studio<O> {
     /// even when there is none to copy or paste.
     pub(super) fn grid_has_keys(&mut self, action: ActionId) -> bool {
         let is_typing = self.is_in_text() || self.tree.focused() == Some(self.ids.tempo);
-        !is_typing && (self.shows_notes() || self.zooms_song(action) || self.acts_on_clips(action))
+        !is_typing
+            && (self.notes_have_keys() || self.zooms_song(action) || self.acts_on_clips(action))
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -931,6 +1006,10 @@ impl<O: Output> Studio<O> {
             self.clip_action(note, text);
             return true;
         }
+        // Anything but listening keeps a sound that is being tried.
+        if !matches!(action, ActionId::Play | ActionId::PlayOn) {
+            self.keep_tried();
+        }
         match action {
             ActionId::Play => {
                 self.toggle_playing();
@@ -949,6 +1028,8 @@ impl<O: Output> Studio<O> {
             ActionId::Redo => return self.redo(text),
             ActionId::New => return self.new_song(text),
             ActionId::Open => return self.open(text),
+            ActionId::OpenRecent(place) => return self.open_recent(usize::from(place), text),
+            ActionId::ClearRecent => self.files.clear_recent(),
             ActionId::Save => {
                 let renamed = self.finish_renaming(true) | self.finish_typing_length(true);
                 // A recorded note may have just arrived. Saving starts a new journal, which
@@ -981,6 +1062,10 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
+            ActionId::LoopEdit(edit) => {
+                self.cancel_drag(text);
+                self.edit_loop(edit);
+            }
             ActionId::DeleteClip => self.clip_action(NoteAction::Delete, text),
             ActionId::SplitClips => {
                 self.cancel_drag(text);
@@ -995,15 +1080,20 @@ impl<O: Output> Studio<O> {
                     return self.open_finder(text);
                 }
             }
+            ActionId::SendFeedback => return self.open_feedback(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
                 }
                 self.ask_to_restore();
             }
-            ActionId::ShowNotes => self.show_panel(NOTES, false),
-            ActionId::ShowSound => self.show_panel(SOUND, false),
+            ActionId::ShowNotes | ActionId::ShowSound => {
+                let notes = action == ActionId::ShowNotes;
+                self.show_panel(if notes { NOTES } else { SOUND }, false);
+                self.bring_main();
+            }
             ActionId::ShowMixer => self.show_mixer(),
+            ActionId::MixerWindow => self.toggle_mixer_window(text),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::Expand => {
@@ -1018,11 +1108,6 @@ impl<O: Output> Studio<O> {
             ActionId::ZoomIn | ActionId::ZoomOut => self.roll().zoom(action == ActionId::ZoomIn),
             ActionId::WindowZoomIn | ActionId::WindowZoomOut | ActionId::WindowZoomReset => {
                 self.zoom_window(action);
-            }
-            ActionId::MoreSound => {
-                // They are the instrument's.
-                self.sound_panel.toggle_more();
-                self.show_device(None);
             }
             ActionId::Theme(theme) => self.choose_theme(theme),
             ActionId::Louder | ActionId::Quieter => {
@@ -1122,19 +1207,31 @@ impl<O: Output> Studio<O> {
             ActionId::Track(choice) => {
                 self.change_tracks(Asked::Menu(self.chosen_place(), choice), None, text);
             }
+            ActionId::Height(height) => {
+                self.set_height(self.chosen_place(), height, false, text);
+            }
+            ActionId::AllHeights(height) => {
+                self.set_height(self.chosen_place(), height, true, text);
+            }
             ActionId::ChooseTrack(id) => {
                 if let Some(place) = track_list::place_of(self.song(), id) {
                     self.change_tracks(Asked::Choose(place), None, text);
                 }
             }
             ActionId::AddEffect(kind) => self.change_effects(AskedOfRow::Add(kind), None, text),
+            ActionId::AddPanel(panel) => {
+                self.change_effects(AskedOfRow::AddPanel(panel), None, text);
+            }
             ActionId::Effect(choice) => {
                 if let Some(place) = self.chosen_effect() {
                     self.change_effects(AskedOfRow::Do(place, choice), None, text);
                 }
             }
             ActionId::ShowInstrument => self.show_device(None),
-            ActionId::MoreInstruments => self.open_packs(text),
+            ActionId::MoreInstruments => {
+                self.bring_main();
+                self.open_packs(text);
+            }
             ActionId::ShowEffect(id) => self.show_device(Some(id)),
             ActionId::AddDrum(drum) => self.add_drum(usize::from(drum)),
             ActionId::Pad(choice) => {
@@ -1208,22 +1305,25 @@ impl<O: Output> Studio<O> {
             *self.finder() = finder();
             self.show_found();
         }
+        self.bring_main();
         self.shell().set_finder_open(true);
         self.tracks.to_focus = Some(self.ids.finder);
         self.move_keyboard(text);
         true
     }
 
-    fn close_finder(&mut self, text: &mut TextSystem) {
+    pub(super) fn close_finder(&mut self, text: &mut TextSystem) {
         self.stop_asking();
         self.shell().set_finder_open(false);
         // If it no longer shows, the panel gets the keyboard.
-        self.tracks.to_focus = self.finding.back.take();
+        let back = self.finding.back.take();
+        // It may have been opened from the Mixer's own window, which is behind now.
+        self.tracks.to_focus = back.filter(|id| !self.tree.is_in_second(*id));
         self.move_keyboard(text);
     }
 
     /// Straight away, because another key can come before the next frame.
-    fn move_keyboard(&mut self, text: &mut TextSystem) {
+    pub(super) fn move_keyboard(&mut self, text: &mut TextSystem) {
         let Rect { w, h, .. } = self.tree.rect(self.tree.root());
         self.layout(Size::new(w, h), text);
     }
@@ -1266,6 +1366,14 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         let song = self.files.open_earlier(version, self.history.song());
         self.replace_song(song, text);
+    }
+
+    /// The box must not offer a place in the list that now means another song.
+    pub(super) fn show_recent_in_finder(&mut self) {
+        let lists_actions = self.finding.earlier.is_none() && !self.is_asking();
+        if self.shell().is_finder_open() && lists_actions {
+            self.show_found();
+        }
     }
 
     /// Lists what matches the text in the box.
@@ -1341,13 +1449,16 @@ impl<O: Output> Studio<O> {
             return;
         }
         self.close_finder(text);
-        let recent = &mut self.finding.recent;
-        recent.retain(|other| *other != action);
-        recent.insert(0, action);
-        recent.truncate(RECENT);
+        // A place in the list of songs means another song later.
+        if !matches!(action, ActionId::OpenRecent(_)) {
+            let recent = &mut self.finding.recent;
+            recent.retain(|other| *other != action);
+            recent.insert(0, action);
+            recent.truncate(RECENT);
+        }
         // People should see what changes.
         let panel = match action {
-            ActionId::Preset(_) | ActionId::MoreSound => Some(SOUND),
+            ActionId::Preset(_) | ActionId::AddPanel(_) => Some(SOUND),
             _ if self.zooms_song(action) => None,
             _ if action.group() == "Effects" || action.group() == "Drum pads" => Some(SOUND),
             _ if action.is_for_grid() || action.group() == "Notes" => Some(NOTES),

@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use fq_devices::crush::FULL_HERTZ;
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterKind};
 use fq_model::{Command, ControlId, DeviceId, Sound};
 use fq_ui::{
@@ -29,7 +30,7 @@ const MAIN_WIDTH: f32 = 88.0;
 /// How far down a cell its menu is, so that it lines up with the dials.
 const MENU_TOP: f32 = (CELL - look::CONTROL_HEIGHT) / 2.0;
 /// A level this low is silent, and says so.
-const SILENT_DB: f32 = -60.0;
+pub const SILENT_DB: f32 = -60.0;
 /// The unit of a number that stands for a key of the keyboard.
 const KEY: &str = "";
 
@@ -136,6 +137,31 @@ impl Cell {
         (cell, Control::new(id, parameter))
     }
 
+    /// Adds a small dial with a name of its own, for a place that says what it belongs to.
+    pub fn named(
+        tree: &mut Tree,
+        parent: WidgetId,
+        device: &str,
+        parameter: &ParameterDescriptor,
+        name: &str,
+    ) -> (Self, Control) {
+        let Some(range) = dial_range(parameter) else {
+            return Self::new(tree, parent, device, parameter);
+        };
+        let dial = match &parameter.kind {
+            _ if parameter.main => Dial::new(name, range, signed, range.default),
+            // The whole word is too wide for a narrow column.
+            ParameterKind::Number { unit, .. } if unit == "semitones" => {
+                Dial::new(name, range, |v| shown(v, "semi", false), range.default)
+            }
+            _ => Dial::new(name, range, with_unit(parameter), range.default),
+        };
+        let also = also_called(device, parameter.id).unwrap_or_default();
+        let dial = dial.about(about(parameter)).also(also);
+        let id = tree.add(parent, dial.small());
+        (Self::Dial(id), Control::new(id, parameter))
+    }
+
     /// Adds the large dial for a main control, with this name. A list, if it is not a number.
     pub fn main(
         tree: &mut Tree,
@@ -150,6 +176,13 @@ impl Cell {
         let also = also_called(device, parameter.id).unwrap_or_default();
         let id = tree.add(parent, dial.also(also));
         (Self::Main(id), Control::new(id, parameter))
+    }
+
+    /// The widget that holds the value.
+    pub fn id(&self) -> WidgetId {
+        match *self {
+            Self::Main(id) | Self::Dial(id) | Self::Menu { id, .. } => id,
+        }
     }
 
     pub fn width(&self) -> f32 {
@@ -261,11 +294,17 @@ fn about(parameter: &ParameterDescriptor) -> Cow<'static, str> {
 
 /// Shows a number's values as people read them.
 pub fn with_unit(parameter: &ParameterDescriptor) -> impl Fn(f64) -> String + use<> {
-    let (unit, silent) = match &parameter.kind {
-        ParameterKind::Number { unit, min, .. } => (unit.to_string(), *min == SILENT_DB),
-        _ => (String::new(), false),
+    let (unit, silent, full) = match &parameter.kind {
+        ParameterKind::Number { unit, min, max, .. } => {
+            let full = (unit == "Hz" && *max == FULL_HERTZ).then(|| f64::from(*max));
+            (unit.to_string(), *min == SILENT_DB, full)
+        }
+        _ => (String::new(), false, None),
     };
-    move |value| shown(value, &unit, silent)
+    move |value| match full {
+        Some(full) if value >= full => "Full".into(),
+        _ => shown(value, &unit, silent),
+    }
 }
 
 /// A list for a choice or a switch.
@@ -301,7 +340,7 @@ pub fn dial_range(parameter: &ParameterDescriptor) -> Option<DialRange> {
 }
 
 fn is_whole(unit: &str) -> bool {
-    matches!(unit, "%" | "cents" | "semitones" | KEY)
+    matches!(unit, "%" | "bits" | "cents" | "semitones" | KEY)
 }
 
 /// A value with its unit, as people read it. The lowest level can be `silent`.
@@ -394,6 +433,7 @@ mod tests {
             (1.5, "octaves", "1.5 oct"),
             (50.0, "%", "50 %"),
             (6.0, "cents", "6 cents"),
+            (10.0, "bits", "10 bits"),
             (-12.0, "semitones", "−12 semitones"),
             (48.0, "", "C3"),
             (127.0, "", "G9"),
@@ -407,6 +447,20 @@ mod tests {
         }
         assert_eq!(tuned(3.0), "+3 semitones");
         assert_eq!(tuned(-24.0), "−24 semitones");
+    }
+
+    #[test]
+    fn the_highest_rate_of_crush_says_full() {
+        let device = fq_devices::crush::Crush::new().descriptor();
+        let show = with_unit(&device.parameters[0]);
+        for (value, expected) in [
+            (500.0, "500 Hz"),
+            (12_000.0, "12.0 kHz"),
+            (47_000.0, "47.0 kHz"),
+            (48_000.0, "Full"),
+        ] {
+            assert_eq!(show(value), expected);
+        }
     }
 
     #[test]

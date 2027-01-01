@@ -837,7 +837,6 @@ fn the_synths_panel_is_as_it_was_after_the_drums() {
     t.click_clip(0);
     t.show_sound_tab();
     t.turn(t.controls()[0].0, 20.0);
-    t.click_on(t.studio.sound_panel.more());
     let look = |t: &Test| -> Vec<_> {
         let controls = t.controls().into_iter();
         let value = |id| t.studio.tree.get::<Dial>(id).map(Dial::value);
@@ -846,11 +845,12 @@ fn the_synths_panel_is_as_it_was_after_the_drums() {
             .collect()
     };
     let synth = look(&t);
-    assert!(synth.len() > 30);
+    assert!(synth.len() > 10);
     t.studio.choose_place(1, &mut t.text);
     t.show_sound_tab();
     let drums = look(&t);
-    assert_eq!(drums.len(), 42);
+    // Those of the chosen drum.
+    assert_eq!(drums.len(), 7);
     // What belongs to the synth cannot be reached.
     assert!(synth.iter().all(|(id, ..)| !t.is_visible(*id)));
     t.studio.choose_place(0, &mut t.text);
@@ -1023,4 +1023,30 @@ fn a_kit_chosen_while_the_song_plays_is_not_tried_out() {
         .run(ActionId::Preset(KITS[1].id), false, &mut t.text);
     let heard = t.device.record(9_600).0;
     assert!(heard.iter().all(|sample| *sample == 0.0));
+}
+
+#[test]
+fn a_kits_pad_plays_as_softly_as_the_keys_and_the_small_button_does_not() {
+    let loudest = |softer: bool, small_button: bool| {
+        let mut t = Test::with_drums();
+        t.size = Size::new(1280.0, 800.0);
+        t.command_shift_k();
+        if softer {
+            t.play('5');
+            t.lift('5');
+        }
+        t.show_sound_tab();
+        // Until the instrument that choosing the track tried has faded.
+        while t.listen(4_800) > 0.0 {}
+        let id = if small_button {
+            t.studio.sound_panel.hear()
+        } else {
+            t.studio.sound_panel.pads()[0]
+        };
+        t.click_on(id);
+        t.listen(9_600)
+    };
+    let (soft, plain) = (loudest(true, false), loudest(false, false));
+    assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
+    assert_eq!(loudest(true, true), loudest(false, true));
 }

@@ -3,7 +3,7 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    echo,
+    crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
     filter, reverb, tone, utility,
 };
@@ -23,6 +23,7 @@ use crate::{
     level::Level,
     pictures::Picture,
     sound_panel::Shown,
+    synth_panels::Panel,
 };
 
 const UNKNOWN: &str = "This version of Echea cannot play this effect. It is kept in your song.";
@@ -33,12 +34,14 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 5] = [
+pub const EFFECTS: [(&str, &str); 7] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
     ("Tone", tone::ID),
     ("Reverb", reverb::ID),
+    ("Crush", crush::ID),
+    ("Drive", drive::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -88,6 +91,12 @@ pub enum Request {
     Move(usize, usize),
     /// An effect of this type.
     Add(&'static str),
+    /// Bring this panel of the synth into view.
+    ShowPanel(Panel),
+    AddPanel(Panel),
+    /// Turns it off or on.
+    SwitchPanel(Panel),
+    RemovePanel(Panel),
 }
 
 /// An effect of this type, or `None` if this version has none.
@@ -95,14 +104,22 @@ fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
     fq_devices::create(kind).filter(|device| device.descriptor().kind == DeviceKind::Effect)
 }
 
+/// What the Filter effect is called after a synth, which has a Filter of its own.
+pub const TRACK_FILTER: &str = "Track filter";
+
 /// What each effect on a track is called. The second echo is "Echo 2".
-pub fn names(effects: &Row) -> Vec<String> {
+pub fn names(effects: &Row, after_synth: bool) -> Vec<String> {
     let kinds: Vec<_> = effects.iter().map(|(_, effect)| effect.kind()).collect();
     let names = kinds.iter().enumerate().map(|(place, kind)| {
         let Some(effect) = known_effect(kind) else {
             return "Unknown effect".into();
         };
-        let name = &effect.descriptor().name;
+        let descriptor = effect.descriptor();
+        let name = if after_synth && *kind == filter::ID {
+            TRACK_FILTER
+        } else {
+            &descriptor.name
+        };
         match kinds[..place].iter().filter(|other| *other == kind).count() {
             0 => name.to_string(),
             before => format!("{name} {}", before + 1),

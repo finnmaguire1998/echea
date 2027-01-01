@@ -1,25 +1,41 @@
 //! What the pictures of the Sound tab show, and which controls their points change.
 //!
-//! They show what is heard, with the simple dials included. A point changes only the
-//! detailed control that it stands for.
+//! They show what is heard, with the synth's Softness and Length included. A point changes only
+//! the control that it stands for. Those of the synth get its sound as its widgets show it
+//! (see [`synth_panels::view`](crate::synth_panels::view)).
+
+use std::f32::consts::TAU;
 
 use fq_devices::{
-    controls::{CUTOFF, RESONANCE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN},
+    controls::{
+        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, LEVEL_1, LEVEL_2,
+        RESONANCE, SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, TUNING_1, TUNING_2, VOLUME_ATTACK,
+        VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN, WAVE_1, WAVE_2, WOBBLE,
+    },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
     echo, filter, reverb,
-    synth::{Heard, heard},
+    synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterId, ParameterKind};
-use fq_ui::graph::{Drawing, Point};
+use fq_ui::graph::{Drawing, Graph, Point};
 
-use crate::control::shown;
+use crate::{
+    control::{SILENT_DB, shown},
+    usual_names::also_called,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
+    /// One of the synth's two waves.
+    Wave(usize),
     /// What the synth's filter lets through.
-    Tone,
+    Kept,
+    /// Where the cutoff of that filter goes during a note.
+    NoteFilter,
+    /// Where its sweep takes the cutoff in a second.
+    Sweep,
     /// How a note of the synth starts, holds and fades.
     Note,
     Echo,
@@ -36,7 +52,7 @@ pub enum Picture {
 /// Where 100 Hz, 1 kHz and 10 kHz are from left to right.
 const MARKS: &[(f32, &str)] = &[(0.23299, "100"), (0.56632, "1k"), (0.89966, "10k")];
 
-/// Where the tone picture ends, in hertz and in dB.
+/// Where the pictures of a filter end, in hertz and in dB.
 const LOWEST: f32 = 20.0;
 const OCTAVES_TEN: f32 = 3.0;
 const FLOOR_DB: f32 = -45.0;
@@ -44,6 +60,8 @@ const TOP_DB: f32 = 27.0;
 const LINE_STEPS: usize = 160;
 /// A sharp peak of the Filter effect needs finer steps.
 const FILTER_STEPS: usize = 320;
+/// A point that is this close to where it was has not moved.
+const STILL: f32 = 1e-4;
 /// How many more there are on each side of its cutoff, 128 to the octave.
 const PEAK_STEPS: i32 = 12;
 /// The curves of the effects are worked out for this, the usual rate of a sound device. At
@@ -54,6 +72,15 @@ const BANDS_DB: f32 = 24.0;
 /// Where the points of its low and high shelf are, well inside what each changes.
 const LOW_POINT_HERTZ: f32 = 90.0;
 const HIGH_POINT_HERTZ: f32 = 12_000.0;
+
+/// The speeds from left to right in the picture of a sweep, in hertz.
+const SPEEDS: [f32; 2] = [0.05, 20.0];
+const SWEEP_STEPS: usize = 400;
+/// How many times a wave repeats in its picture, if its tuning is 0.
+const WAVE_COUNT: f32 = 2.0;
+const WAVE_STEPS: usize = 240;
+/// A wave fills this much of its picture's height.
+const WAVE_HEIGHT: f32 = 0.84;
 
 /// How much of the note picture each of the attack, decay and release can take. The held
 /// part has the rest.
@@ -115,8 +142,12 @@ impl Picture {
     /// Words for people who cannot see it, and what is written below it.
     pub fn words(self) -> (&'static str, [&'static str; 2]) {
         match self {
-            Self::Tone => ("Tone", ["Tone", ""]),
-            Self::Note => ("Each note", ["Each note", ""]),
+            Self::Wave(0) => ("Wave 1", ["", ""]),
+            Self::Wave(_) => ("Wave 2", ["", ""]),
+            Self::Kept => ("What the filter keeps", ["", ""]),
+            Self::NoteFilter => ("The filter during each note", ["", ""]),
+            Self::Sweep => ("The sweep of the filter", ["", ""]),
+            Self::Note => ("Each note", ["", ""]),
             Self::Echo => ("Repeats", ["Now", "4 beats later"]),
             Self::Filter => ("What the filter keeps", ["Low", "High"]),
             Self::Bands => ("Lows, mids and highs", ["Low", "High"]),
@@ -125,17 +156,34 @@ impl Picture {
         }
     }
 
-    /// The scale of a picture that is the control itself, and is dragged from anywhere.
-    pub fn marks(self) -> Option<&'static [(f32, &'static str)]> {
-        (self == Self::Filter).then_some(MARKS)
+    /// A new widget for it.
+    pub fn graph(self) -> Graph {
+        let (label, ends) = self.words();
+        let usual = match self {
+            Self::Wave(_) => Some(WAVE_1),
+            Self::NoteFilter => Some(FILTER_ATTACK),
+            Self::Sweep => Some(SWEEP_WAVE),
+            Self::Note => Some(VOLUME_ATTACK),
+            _ => None,
+        };
+        let also = usual.and_then(|id| also_called(synth::ID, id));
+        let graph = Graph::new(label, ends).also(also.unwrap_or_default());
+        match self {
+            Self::Filter | Self::Kept => graph.anywhere(MARKS),
+            Self::NoteFilter | Self::Sweep => graph.upright(MARKS),
+            // Its name is above it.
+            Self::Wave(_) => graph.anywhere(&[]),
+            _ => graph,
+        }
     }
 
     /// The most points that it has.
     pub fn most_points(self) -> usize {
         match self {
-            Self::Tone | Self::Filter => 1,
+            Self::Wave(_) => 0,
+            Self::Kept | Self::Sweep | Self::Filter => 1,
             Self::Echo | Self::Room | Self::Drum(_) => 2,
-            Self::Note | Self::Bands => 3,
+            Self::Note | Self::NoteFilter | Self::Bands => 3,
         }
     }
 
@@ -143,7 +191,12 @@ impl Picture {
     /// has it both ways.
     pub fn arrows(self, point: usize) -> [ParameterId; 2] {
         let [across, up] = match (self, point) {
-            (Self::Tone, _) => [Some(CUTOFF), Some(RESONANCE)],
+            (Self::Wave(_), _) => unreachable!("a wave has no points"),
+            (Self::Kept, _) => [Some(CUTOFF), Some(RESONANCE)],
+            (Self::NoteFilter, 0) => [Some(FILTER_ATTACK), Some(SHAPE_AMOUNT)],
+            (Self::NoteFilter, 1) => [Some(FILTER_DECAY), Some(FILTER_SUSTAIN)],
+            (Self::NoteFilter, _) => [Some(FILTER_RELEASE), None],
+            (Self::Sweep, _) => [Some(SWEEP_SPEED), Some(WOBBLE)],
             (Self::Note, 0) => [Some(VOLUME_ATTACK), None],
             (Self::Note, 1) => [Some(VOLUME_DECAY), Some(VOLUME_SUSTAIN)],
             (Self::Note, _) => [Some(VOLUME_RELEASE), None],
@@ -171,7 +224,10 @@ impl Picture {
             })
         };
         match self {
-            Self::Tone => tone(value, words),
+            Self::Wave(place) => (wave(place, value), Vec::new()),
+            Self::Kept => kept(value, words),
+            Self::NoteFilter => note_filter(value, |id| named(find(id), value(id))),
+            Self::Sweep => sweep(value, |id| named(find(id), value(id))),
             Self::Note => note(value, find, words),
             Self::Echo => repeats(value, words),
             Self::Filter => filtered(value, |id| named(find(id), value(id))),
@@ -223,14 +279,56 @@ impl Picture {
             })
         };
         match (self, point) {
-            (Self::Tone, _) => {
-                let hertz = LOWEST * 10_f32.powf(OCTAVES_TEN * x);
-                set(CUTOFF, solve(CUTOFF, hertz, |heard| heard.cutoff_hertz));
-                // The level at the cutoff is always this far below the resonance.
-                let now = heard(|id| Some(value(id)));
-                let below = value(RESONANCE) - now.filter_db(now.cutoff_hertz);
+            (Self::Wave(_), _) => {}
+            (Self::Kept, _) => {
+                set(CUTOFF, Some(hertz_at(x)));
                 let level = FLOOR_DB + y * (TOP_DB - FLOOR_DB);
-                set(RESONANCE, Some(level + below));
+                // Rounded, so that a drag along leaves the resonance as it was.
+                set(RESONANCE, Some(rounded(level - peak_db(0.0))));
+            }
+            (Self::NoteFilter, _) => {
+                let times = heard(|id| Some(value(id))).filter;
+                let attack = SHARE * along(times.attack);
+                let decay = SHARE * along(times.decay);
+                let (cutoff, amount) = (value(CUTOFF), value(SHAPE_AMOUNT));
+                let octaves = (hertz_at(y) / cutoff).log2();
+                // A point at the edge may stand for more than the picture has room for, which
+                // a drag sideways leaves alone.
+                let is_new = |level: f32| (y - sweep_height(cutoff, amount * level)).abs() > STILL;
+                match point {
+                    0 => {
+                        let seconds = seconds(x / SHARE);
+                        let attack = solve(FILTER_ATTACK, seconds, |heard| heard.filter.attack);
+                        set(FILTER_ATTACK, attack);
+                        set(SHAPE_AMOUNT, is_new(1.0).then(|| rounded(octaves)));
+                    }
+                    1 => {
+                        let seconds = seconds((x - attack) / SHARE);
+                        let decay = solve(FILTER_DECAY, seconds, |heard| heard.filter.decay);
+                        set(FILTER_DECAY, decay);
+                        if amount != 0.0 && is_new(times.sustain) {
+                            let level = (octaves / amount).clamp(0.0, 1.0);
+                            let level = solve(FILTER_SUSTAIN, level, |h| h.filter.sustain);
+                            set(FILTER_SUSTAIN, level);
+                        }
+                    }
+                    _ => {
+                        let seconds = seconds((x - attack - decay - HELD) / SHARE);
+                        let release = solve(FILTER_RELEASE, seconds, |h| h.filter.release);
+                        set(FILTER_RELEASE, release);
+                    }
+                }
+            }
+            (Self::Sweep, _) => {
+                let [slowest, fastest] = SPEEDS;
+                if (x - speed_along(value(SWEEP_SPEED))).abs() > STILL {
+                    set(SWEEP_SPEED, Some(slowest * (fastest / slowest).powf(x)));
+                }
+                let cutoff = value(CUTOFF);
+                if (y - sweep_height(cutoff, value(WOBBLE))).abs() > STILL {
+                    let octaves = (hertz_at(y) / cutoff).log2();
+                    set(WOBBLE, Some(rounded(octaves).max(0.0)));
+                }
             }
             (Self::Note, _) => {
                 let now = heard(|id| Some(value(id))).volume;
@@ -301,7 +399,12 @@ impl Picture {
     /// The controls that a point changes.
     pub fn controls(self, point: usize) -> &'static [u32] {
         match (self, point) {
-            (Self::Tone, _) => &[CUTOFF.0, RESONANCE.0],
+            (Self::Wave(_), _) => &[],
+            (Self::Kept, _) => &[CUTOFF.0, RESONANCE.0],
+            (Self::NoteFilter, 0) => &[FILTER_ATTACK.0, SHAPE_AMOUNT.0],
+            (Self::NoteFilter, 1) => &[FILTER_DECAY.0, FILTER_SUSTAIN.0],
+            (Self::NoteFilter, _) => &[FILTER_RELEASE.0],
+            (Self::Sweep, _) => &[SWEEP_SPEED.0, WOBBLE.0],
             (Self::Note, 0) => &[VOLUME_ATTACK.0],
             (Self::Note, 1) => &[VOLUME_DECAY.0, VOLUME_SUSTAIN.0],
             (Self::Note, _) => &[VOLUME_RELEASE.0],
@@ -493,24 +596,177 @@ fn solve(parameter: &ParameterDescriptor, target: f32, heard: impl Fn(f32) -> f3
     Some(at(high))
 }
 
-fn tone(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
-    let heard = heard(|id| Some(value(id)));
-    let height = |db: f32| ((db - FLOOR_DB) / (TOP_DB - FLOOR_DB)).clamp(0.0, 1.0);
-    let line = (0..=LINE_STEPS).map(|i| {
-        let x = i as f32 / LINE_STEPS as f32;
-        let hertz = LOWEST * 10_f32.powf(OCTAVES_TEN * x);
-        [x, height(heard.filter_db(hertz))]
+/// Two or so turns of a wave, as high as it is loud.
+fn wave(place: usize, value: Values) -> Drawing {
+    let [shape, tuning, level] = [[WAVE_1, TUNING_1, LEVEL_1], [WAVE_2, TUNING_2, LEVEL_2]][place];
+    let count = WAVE_COUNT * (value(tuning) / 12.0).exp2();
+    let level = value(level);
+    let height = if level <= SILENT_DB {
+        0.0
+    } else {
+        WAVE_HEIGHT / 2.0 * 10_f32.powf(level / 20.0)
+    };
+    let shape = value(shape) as usize;
+    let line = turns(count, WAVE_STEPS, |part| match shape {
+        0 => (TAU * part).sin(),
+        1 => triangle(part),
+        2 => 1.0 - 2.0 * part,
+        _ => square(part),
     });
-    let x = (heard.cutoff_hertz / LOWEST).log10() / OCTAVES_TEN;
+    let line = line.into_iter().map(|[x, y]| [x, 0.5 + height * y]);
+    Drawing::Around(line.collect(), 0.5)
+}
+
+/// From 0 up, then down and back, as a part goes from 0 to 1.
+fn triangle(part: f32) -> f32 {
+    1.0 - 4.0 * ((part + 0.25).fract() - 0.5).abs()
+}
+
+fn square(part: f32) -> f32 {
+    if part < 0.5 { 1.0 } else { -1.0 }
+}
+
+/// A line of this many turns. `height` is for a part of a turn, from 0 up to 1. Where a turn
+/// ends or is half done, the line has both heights, so that a jump is upright.
+fn turns(count: f32, steps: usize, height: impl Fn(f32) -> f32) -> Vec<[f32; 2]> {
+    const JUST_BEFORE: f32 = 0.999_99;
+    let mut line: Vec<_> = (0..=steps)
+        .map(|i| {
+            let x = i as f32 / steps as f32;
+            [x, height((x * count).fract())]
+        })
+        .collect();
+    for half in 1..(2.0 * count).ceil() as usize {
+        let x = half as f32 / (2.0 * count);
+        let (before, after) = if half.is_multiple_of(2) {
+            (JUST_BEFORE, 0.0)
+        } else {
+            (0.5 * JUST_BEFORE, 0.5)
+        };
+        let place = line.partition_point(|point| point[0] < x);
+        // One that is at the jump already would draw it twice.
+        let end = line.partition_point(|point| point[0] <= x);
+        line.splice(place..end, [before, after].map(|part| [x, height(part)]));
+    }
+    line
+}
+
+/// Where the cutoff is from the bottom to the top, this many octaves away.
+fn sweep_height(cutoff: f32, octaves: f32) -> f32 {
+    across(cutoff * octaves.exp2()).clamp(0.0, 1.0)
+}
+
+fn kept(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
+    let height = |db: f32| ((db - FLOOR_DB) / (TOP_DB - FLOOR_DB)).clamp(0.0, 1.0);
+    let line = |cutoff: f32| {
+        // What the widgets show as the cutoff has Softness in it already.
+        let heard = Heard {
+            cutoff_hertz: cutoff,
+            ..heard(|id| Some(value(id)))
+        };
+        let near = (-PEAK_STEPS..=PEAK_STEPS).map(|i| cutoff * (i as f32 / 64.0).exp2());
+        match curve(LINE_STEPS, near, |hertz| height(heard.filter_db(hertz))) {
+            Drawing::Line(line) => line,
+            _ => Vec::new(),
+        }
+    };
+    let (cutoff, amount) = (value(CUTOFF), value(SHAPE_AMOUNT));
     let point = Point {
-        at: [x, height(heard.filter_db(heard.cutoff_hertz))],
+        at: [across(cutoff), height(peak_db(value(RESONANCE)))],
         words: format!(
             "{}, {}",
             words(CUTOFF),
             words(RESONANCE).to_lowercase().replace("db", "dB")
         ),
     };
-    (Drawing::Line(line.collect()), vec![point])
+    let now = line(cutoff);
+    let drawing = if amount == 0.0 {
+        Drawing::Line(now)
+    } else {
+        let furthest = (cutoff * amount.exp2()).clamp(LOWEST, hertz_at(1.0));
+        Drawing::Two(now, line(furthest))
+    };
+    (drawing, vec![point])
+}
+
+fn note_filter(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
+    let times = heard(|id| Some(value(id))).filter;
+    let (cutoff, amount) = (value(CUTOFF), value(SHAPE_AMOUNT));
+    let base = sweep_height(cutoff, 0.0);
+    let (line, places) = shape_line(times, |level| sweep_height(cutoff, amount * level));
+    let lower = |id| words(id).to_lowercase();
+    let words = [
+        // The dial below calls it only "Amount".
+        format!(
+            "{}, amount {}",
+            words(FILTER_ATTACK),
+            shown(amount.into(), "octaves", false)
+        ),
+        format!("{}, {}", words(FILTER_DECAY), lower(FILTER_SUSTAIN)),
+        words(FILTER_RELEASE),
+    ];
+    let points = places.into_iter().zip(words);
+    let points = points.map(|(at, words)| Point { at, words });
+    (Drawing::Around(line, base), points.collect())
+}
+
+/// Where a speed is from left to right.
+fn speed_along(hertz: f32) -> f32 {
+    let [slowest, fastest] = SPEEDS;
+    (hertz / slowest).ln() / (fastest / slowest).ln()
+}
+
+fn sweep(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
+    let (cutoff, amount, speed) = (value(CUTOFF), value(WOBBLE), value(SWEEP_SPEED));
+    let shape = value(SWEEP_WAVE) as usize;
+    let line = turns(speed, SWEEP_STEPS, |part| {
+        let level = match shape {
+            0 | 1 => (TAU * part).sin(),
+            2 => triangle(part),
+            3 => 1.0 - 2.0 * part,
+            _ => square(part),
+        };
+        sweep_height(cutoff, amount * level)
+    });
+    let point = Point {
+        at: [speed_along(speed), sweep_height(cutoff, amount)],
+        words: format!(
+            "{}, amount {}",
+            words(SWEEP_SPEED),
+            shown(amount.into(), "octaves", false)
+        ),
+    };
+    let base = sweep_height(cutoff, 0.0);
+    (Drawing::Around(line, base), vec![point])
+}
+
+/// The line of a note that starts, holds and ends, and where its three points are. `height`
+/// is for a level from 0 to 1.
+fn shape_line(
+    times: EnvelopeSettings,
+    height: impl Fn(f32) -> f32,
+) -> (Vec<[f32; 2]>, [[f32; 2]; 3]) {
+    let attack = SHARE * along(times.attack);
+    let decay = attack + SHARE * along(times.decay);
+    let held = decay + HELD;
+    let end = held + SHARE * along(times.release);
+    let sustain = times.sustain.clamp(0.0, 1.0);
+    let mut line = vec![[0.0, height(0.0)]];
+    let mut fall = |from: f32, to: f32, high: f32, low: f32| {
+        line.extend((0..=FALL_STEPS).map(|i| {
+            let part = i as f32 / FALL_STEPS as f32;
+            let level = low + (high - low) * Heard::left_after(part);
+            [from + (to - from) * part, height(level)]
+        }));
+    };
+    fall(attack, decay, 1.0, sustain);
+    fall(held, end, sustain, 0.0);
+    let points = [
+        [attack, height(1.0)],
+        [decay, height(sustain)],
+        [end, height(0.0)],
+    ];
+    (line, points)
 }
 
 /// How far along its share a time is, from 0 to 1.
@@ -524,21 +780,7 @@ fn seconds(along: f32) -> f32 {
 
 fn note(value: Values, find: Find, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
     let heard_now = heard(|id| Some(value(id))).volume;
-    let attack = SHARE * along(heard_now.attack);
-    let decay = attack + SHARE * along(heard_now.decay);
-    let held = decay + HELD;
-    let end = held + SHARE * along(heard_now.release);
-    let sustain = heard_now.sustain.clamp(0.0, 1.0);
-    let mut line = vec![[0.0, 0.0]];
-    let mut fall = |from: f32, to: f32, high: f32, low: f32| {
-        line.extend((0..=FALL_STEPS).map(|i| {
-            let part = i as f32 / FALL_STEPS as f32;
-            let level = low + (high - low) * Heard::left_after(part);
-            [from + (to - from) * part, level]
-        }));
-    };
-    fall(attack, decay, 1.0, sustain);
-    fall(held, end, sustain, 0.0);
+    let (line, [start, held, end]) = shape_line(heard_now, |level| level);
     // Some dials leave a control nothing to change.
     let decided = |id: ParameterId, what: fn(&Heard) -> f32, dial: &str| {
         let with = |new| {
@@ -554,43 +796,66 @@ fn note(value: Values, find: Find, words: impl Fn(ParameterId) -> String) -> (Dr
         .unwrap_or_else(|| words(VOLUME_SUSTAIN).to_lowercase());
     let points = vec![
         Point {
-            at: [attack, 1.0],
+            at: start,
             words: first.unwrap_or_else(|| words(VOLUME_ATTACK)),
         },
         Point {
-            at: [decay, sustain],
+            at: held,
             words: format!("{}, {sustain_words}", words(VOLUME_DECAY)),
         },
         Point {
-            at: [end, 0.0],
+            at: end,
             words: words(VOLUME_RELEASE),
         },
     ];
     (Drawing::Line(line), points)
 }
 
+/// A bar for each echo of both sides. The points are on the first two that Time sets.
 fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
-    let choice = value(echo::TIME).max(0.0) as usize;
-    let beats = ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
-    let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
+    let beats = |choice: usize| ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
+    let left = beats(value(echo::TIME).max(0.0) as usize);
+    // The first choice is "Same".
+    let right = (value(echo::RIGHT_TIME).max(0.0) as usize).checked_sub(1);
+    let right = right.map_or(left, beats);
+    let in_turn = value(echo::SIDE_TO_SIDE) >= 0.5;
     let again = value(echo::REPEATS) / 100.0;
-    let mut bars = vec![[at(0.0), 1.0]];
-    let mut level = value(echo::AMOUNT) / 100.0;
-    let count = (LAST_BEAT / beats) as usize;
-    for i in 1..=count {
-        bars.push([at(i as f32 * beats), level]);
-        level *= again;
-    }
+    let amount = value(echo::AMOUNT) / 100.0;
+    let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
+    // The beat and the height of each echo, when they wait for these times in turn.
+    let echoes = |waits: [f32; 2]| {
+        let mut echoes = Vec::new();
+        let (mut beat, mut level) = (waits[0], amount);
+        for wait in waits.into_iter().cycle().skip(1) {
+            if beat > LAST_BEAT {
+                break;
+            }
+            echoes.push([beat, level]);
+            beat += wait;
+            level *= again;
+        }
+        echoes
+    };
+    let first = echoes(if in_turn { [left, right] } else { [left; 2] });
     let mut points = vec![Point {
-        at: bars[1],
+        at: [at(first[0][0]), first[0][1]],
         words: words(echo::AMOUNT),
     }];
-    if bars[1][1] > 0.0 {
+    if amount > 0.0 {
         points.push(Point {
-            at: bars[2],
+            at: [at(first[1][0]), first[1][1]],
             words: words(echo::REPEATS),
         });
     }
+    let mut all = first;
+    if !in_turn {
+        all.extend(echoes([right; 2]));
+    }
+    // The louder of two at the same time hides the other.
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(b[1].total_cmp(&a[1])));
+    all.dedup_by_key(|echo| echo[0]);
+    let echoes = all.into_iter().map(|[beat, level]| [at(beat), level]);
+    let bars = std::iter::once([at(0.0), 1.0]).chain(echoes).collect();
     (Drawing::Bars(bars), points)
 }
 
@@ -755,7 +1020,11 @@ mod tests {
     impl Test {
         fn new(picture: Picture) -> Self {
             let kind = match picture {
-                Picture::Tone | Picture::Note => Track::SYNTH,
+                Picture::Wave(_)
+                | Picture::Kept
+                | Picture::NoteFilter
+                | Picture::Sweep
+                | Picture::Note => Track::SYNTH,
                 Picture::Echo => echo::ID,
                 Picture::Filter => filter::ID,
                 Picture::Bands => tone::ID,
@@ -810,11 +1079,15 @@ mod tests {
         }
     }
 
-    const ALL: [Picture; 12] = [
+    const ALL: [Picture; 16] = [
         Picture::Filter,
         Picture::Bands,
         Picture::Room,
-        Picture::Tone,
+        Picture::Wave(0),
+        Picture::Wave(1),
+        Picture::Kept,
+        Picture::NoteFilter,
+        Picture::Sweep,
         Picture::Note,
         Picture::Echo,
         Picture::Drum(0),
@@ -829,7 +1102,12 @@ mod tests {
     fn a_point_goes_where_it_is_dragged() {
         // Each place can be reached, and only along the ways that the point can go.
         let cases = [
-            (Picture::Tone, 0, [0.4, 0.8], [true, true]),
+            (Picture::Kept, 0, [0.4, 0.8], [true, true]),
+            (Picture::NoteFilter, 0, [0.15, 0.3], [true, true]),
+            (Picture::NoteFilter, 0, [0.15, 0.9], [true, true]),
+            (Picture::NoteFilter, 1, [0.25, 0.75], [true, true]),
+            (Picture::NoteFilter, 2, [0.6, 0.6], [true, false]),
+            (Picture::Sweep, 0, [0.3, 0.9], [true, true]),
             (Picture::Note, 0, [0.15, 0.2], [true, false]),
             (Picture::Note, 1, [0.25, 0.3], [true, true]),
             (Picture::Note, 2, [0.6, 0.6], [true, false]),
@@ -954,7 +1232,7 @@ mod tests {
     #[test]
     fn dragging_the_tone_sideways_leaves_its_height() {
         for resonance in [0.0, 5.6, 18.0] {
-            let mut test = Test::new(Picture::Tone);
+            let mut test = Test::new(Picture::Kept);
             test.values.insert(RESONANCE.0, resonance);
             let [_, y] = test.draw().1[0].at;
             test.drag(0, [0.4, y]);
@@ -979,7 +1257,12 @@ mod tests {
                         let (drawing, points) = test.draw();
                         let mut places: Vec<_> = points.iter().map(|point| point.at).collect();
                         match drawing {
-                            Drawing::Line(line) | Drawing::Bars(line) => places.extend(line),
+                            Drawing::Line(line)
+                            | Drawing::Bars(line)
+                            | Drawing::Around(line, _) => places.extend(line),
+                            Drawing::Two(line, other) => {
+                                places.extend(line.into_iter().chain(other));
+                            }
                             Drawing::Wave(wave) => {
                                 places.extend(wave.iter().map(|part| [0.0, *part]));
                             }
@@ -1028,6 +1311,60 @@ mod tests {
             assert!((bars[1][0] - bars[0][0] - beats * beat).abs() < 0.001);
             assert_eq!(bars.len(), 1 + (LAST_BEAT / beats) as usize);
             assert!((bars[2][1] - bars[1][1] * 0.4).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn echoes_show_the_time_of_each_side() {
+        let mut test = Test::new(Picture::Echo);
+        let choices = test.find(echo::RIGHT_TIME).unwrap();
+        let ParameterKind::Choice { names, .. } = &choices.kind else {
+            panic!("the time is a list");
+        };
+        assert_eq!(names.len(), 1 + ECHO_BEATS.len());
+        let beats = |test: &Test| {
+            let Drawing::Bars(bars) = test.draw().0 else {
+                panic!("echoes are bars");
+            };
+            let beat = (LAST_AT - FIRST_AT) / LAST_BEAT;
+            let bars = bars.iter().map(|[x, level]| {
+                let level = (level * 1_000.0).round() / 1_000.0;
+                ((x - FIRST_AT) / beat, level)
+            });
+            bars.map(|(at, level)| ((at * 4.0).round() / 4.0, level))
+                .collect::<Vec<_>>()
+        };
+        // A quarter on the left, and a dotted one on the right.
+        test.values.insert(echo::TIME.0, 3.0);
+        test.values.insert(echo::RIGHT_TIME.0, 5.0);
+        test.values.insert(echo::AMOUNT.0, 100.0);
+        test.values.insert(echo::REPEATS.0, 50.0);
+        let expected = [
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (1.5, 1.0),
+            (2.0, 0.5),
+            // The left has its third here, which is quieter than the second on the right.
+            (3.0, 0.5),
+            (4.0, 0.125),
+        ];
+        assert_eq!(beats(&test), expected);
+        // In turn, they wait for one and then the other.
+        test.values.insert(echo::SIDE_TO_SIDE.0, 1.0);
+        let expected = [(0.0, 1.0), (1.0, 1.0), (2.5, 0.5), (3.5, 0.25)];
+        assert_eq!(beats(&test), expected);
+        let points = test.draw().1;
+        let Drawing::Bars(bars) = test.draw().0 else {
+            panic!("echoes are bars");
+        };
+        assert_eq!([points[0].at, points[1].at], [bars[1], bars[2]]);
+        // The points stay on the left side, which Time sets.
+        test.values.insert(echo::SIDE_TO_SIDE.0, 0.0);
+        test.values.insert(echo::RIGHT_TIME.0, 1.0);
+        let points = test.draw().1;
+        let beat = (LAST_AT - FIRST_AT) / LAST_BEAT;
+        for (point, at) in points.iter().zip([1.0, 2.0]) {
+            assert!((point.at[0] - FIRST_AT - at * beat).abs() < 0.001);
         }
     }
 

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Claude hook: shows a permission prompt before any merge, because only the
-# project owner's own yes allows one. It covers `gh pr merge`, `gh api`, `curl`
-# and GitHub tools that merge. It catches mistakes, not a determined agent, and
-# GitHub does not enforce it. Reads the tool call as JSON.
+# Claude hook: watches every way of merging: `gh pr merge`, `gh api`, `curl` and
+# GitHub tools that merge.
+#
+# While main does not require the app's check, only the project owner's own yes
+# allows a merge, so it shows a permission prompt. Once main requires the check
+# there is no prompt, and it refuses any merge that require-review.sh cannot
+# check. It catches mistakes, not a determined agent, and GitHub does not enforce
+# it. Reads the tool call as JSON.
 set -euo pipefail
 hooks=$(cd "$(dirname "$0")" && pwd)
 
@@ -10,9 +14,46 @@ hooks=$(cd "$(dirname "$0")" && pwd)
 # status except 2.
 trap 'status=$?; if [ $status -ne 0 ]; then echo "The hook that asks before a merge failed, so this was refused." >&2; exit 2; fi' EXIT
 
+. "$hooks/rules-for-main.sh"
+
+# Called for a merge that require-review.sh does not see.
 ask() {
+  if [ "$(cd "$hooks" && app_required 2>/dev/null)" = yes ]; then
+    echo "Merge refused: this way of merging cannot be checked. Use 'gh pr merge <number> --match-head-commit <sha>' or 'gh api -X PUT .../pulls/<number>/merge -f sha=<sha>'." >&2
+    trap - EXIT
+    exit 2
+  fi
+  prompt
+}
+# Called for a merge that require-review.sh checks.
+checked() {
+  if [ "$(cd "$hooks" && app_required 2>/dev/null)" = yes ]; then return; fi
+  prompt
+}
+prompt() {
   printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"This merges into the project. Allow it only if the project owner has said yes to merging this pull request."}}'
   exit 0
+}
+
+# Succeeds for the forms of `gh` that require-review.sh reads.
+reviewed() {
+  local word put='' endpoint='' previous=''
+  if [ "${1:-} ${2:-}" = "pr merge" ]; then
+    case " $* " in *" --auto "*) return 1 ;; esac
+    return 0
+  fi
+  if [ "${1:-}" != api ]; then return 1; fi
+  for word in "$@"; do
+    case $previous:$word in
+      -X:* | --method:*) put=$word ;;
+    esac
+    case $word in
+      -XPUT | --method=PUT) put=PUT ;;
+      */pulls/*/merge) endpoint=1 ;;
+    esac
+    previous=$word
+  done
+  [ "$put" = PUT ] && [ -n "$endpoint" ]
 }
 
 input=$(cat)
@@ -95,11 +136,16 @@ if grep -Eq '(^|[;&|({[:space:]/])(ba|z|da)?sh([[:space:]]+-[A-Za-z]+)*[[:space:
 fi
 
 commands=$(perl "$hooks/commands.pl" "$(jq -r '.cwd' <<<"$input")" <<<"$command")
+seen=''
 while IFS=$'\t' read -r -a words; do
   if [ ${#words[@]} -lt 2 ]; then continue; fi
   all=("${words[@]:1}")
   case ${all[0]} in
-    gh) if gh_merges "${all[@]:1}"; then ask; fi ;;
+    gh)
+      # Looked at after the loop, so that a merge it cannot check is found first.
+      if gh_merges "${all[@]:1}"; then
+        if reviewed "${all[@]:1}"; then seen=1; else ask; fi
+      fi ;;
     # These run a command given among their arguments.
     xargs | find | parallel)
       for i in "${!all[@]}"; do
@@ -110,3 +156,4 @@ while IFS=$'\t' read -r -a words; do
     *$'\x01'*) if gh_merges "${all[@]:1}"; then ask; fi ;;
   esac
 done <<<"$commands"
+if [ -n "$seen" ]; then checked; fi

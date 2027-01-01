@@ -124,7 +124,7 @@ fn dials_and_points_of_a_picture_can_be_picked_up() {
     assert_eq!(t.shape_over(dial), Grab);
     let from = t.middle(dial);
     assert_eq!(t.shape_dragged(from), Grabbing);
-    let graph = t.first::<Graph>(panel);
+    let graph = t.studio.sound_panel.picture(crate::pictures::Picture::Note);
     let area = t.studio.tree.rect(graph);
     let picture = t.studio.tree.get::<Graph>(graph).unwrap();
     let point = picture.on_screen(area, picture.points()[0].at);

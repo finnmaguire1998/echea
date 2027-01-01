@@ -36,12 +36,13 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 |---|---|---|
 | `time` | Ticks, tempo, the grid, and how long a tick lasts in samples. Planned: tempo changes | yes, checked |
 | `model` | Document, commands, undo | yes, checked |
-| `format` | Project files, reading older versions, journal, settings, writing WAV files. Planned: MIDI files and DAWproject | yes, checked |
+| `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files. Planned: DAWproject | yes, checked |
 | `dsp` | Filters, oscillators, envelopes, noise, resampling. Planned: FFT, oversampling and SIMD | yes, checked |
 | `devices` | Built-in instruments and effects | yes, checked |
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
 | `media` | Reads whole sound files into memory, for the sampler and recorded instruments. Planned: waveform peaks, streaming and time-stretch | yes, checked |
+| `maker` | For the planned instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
@@ -132,7 +133,7 @@ Parameters declare range, unit, curve and smoothing once. The app's controls rea
 - **Large views** draw only what is visible, so cost follows screen size rather than project size.
 - **Idle means idle:** draw only when something changes. While the playhead or anything else moves, each frame draws the whole window, because there are no separate layers.
 - **Text input** is part of the widget contract from M0, because adding it later is very costly. So is a short description of each widget for screen readers. That stays, but it was decided on 28 December 2026 not to extend it for now, and the app does not connect to VoiceOver.
-- **UX rules,** which are goals for all new work and not all met yet: one window with dockable panels (today there is one resizable panel with tabs); no blocking dialogs during playback; every edit undoable; the same gestures in every editor; every action in the palette with its shortcut.
+- **UX rules,** which are goals for all new work and not all met yet: one main window, whose panels can also open in windows of their own (today there is one resizable panel with tabs, and its Mixer can do so); no blocking dialogs during playback; every edit undoable; the same gestures in every editor; every action in the palette with its shortcut.
 
 ## Plugins (M4)
 
@@ -166,7 +167,7 @@ All of this is planned. So far, a small test in `spikes/web` plays the engine in
 
 **Policy:** we write everything that makes this a DAW. We use a library only for OS bindings, hardware abstraction, or standards where a home-made version would be worse for users. Each addition needs a short written reason, and `scripts/check.sh` rejects incompatible licences.
 
-**We write:** the engine and scheduler, sound processing, all devices, the document and undo, the file format, WAV and AIFF support, the CoreAudio and CoreMIDI layer, and the interface toolkit and renderer. Planned: time-stretch, MIDI files and plugin hosting.
+**We write:** the engine and scheduler, sound processing, all devices, the document and undo, the file format, WAV and AIFF support, MIDI files, the CoreAudio and CoreMIDI layer, and the interface toolkit and renderer. Planned: time-stretch and plugin hosting.
 
 **Listed below but not in use yet:** the CLAP and VST3 bindings, Ableton Link, the ASIO SDK, Signalsmith Stretch and `objc2-audio-toolbox`. `accesskit_winit` is used only by a test window, not by the app.
 
@@ -204,7 +205,7 @@ If collaboration later adds a server, we should consider AGPL for that part, sin
 
 ## Installation
 
-Only building from source works today. The other routes are planned.
+Only building from source is offered today. The other routes are planned.
 
 | Route | From | Experience |
 |---|---|---|
@@ -213,7 +214,9 @@ Only building from source works today. The other routes are planned.
 | Build from source | M0 | `cargo run --release` with Rust and Apple's Command Line Tools |
 | Homebrew | after notarisation | Homebrew has been phasing out apps that fail macOS security checks |
 
-**Open decision before 0.1:** a warning-free Mac download requires a paid Apple Developer membership (listed at $99/year). Without it, people who download the `.dmg` must approve the app in System Settings. The project stays free either way.
+`scripts/make-mac-app.sh` makes the `.dmg`, for Apple silicon. Publishing it is a later step.
+
+**Decided for the first versions:** no paid Apple Developer membership (listed at $99/year), so the app is signed without a name and not notarised. People who download the `.dmg` must approve the app in System Settings the first time they open it. Joining later removes that step. The project stays free either way.
 
 ## Performance budgets
 

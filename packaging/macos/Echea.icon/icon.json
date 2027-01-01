@@ -1,0 +1,113 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:1.00000,1.00000,1.00000,1.00000",
+          "srgb:0.93725,0.92549,0.96078,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.16471,0.15294,0.19608,1.00000",
+          "srgb:0.09020,0.08235,0.10980,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.29412,0.22745,0.47059,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.92157,0.89020,0.96863,1.00000"
+              }
+            }
+          ],
+          "glass": false,
+          "image-name": "ring-4.svg",
+          "name": "ring-4"
+        },
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.56078,0.47059,0.74510,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.65490,0.57255,0.80392,1.00000"
+              }
+            }
+          ],
+          "glass": false,
+          "image-name": "ring-3.svg",
+          "name": "ring-3"
+        },
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.76471,0.69804,0.88627,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.42353,0.36863,0.56471,1.00000"
+              }
+            }
+          ],
+          "glass": false,
+          "image-name": "ring-2.svg",
+          "name": "ring-2"
+        },
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.89020,0.85490,0.94902,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.29020,0.25490,0.38824,1.00000"
+              }
+            }
+          ],
+          "glass": false,
+          "image-name": "ring-1.svg",
+          "name": "ring-1"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

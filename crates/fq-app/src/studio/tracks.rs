@@ -1,12 +1,15 @@
 //! Choosing, adding and changing tracks.
 
 use fq_devices::drum_kit;
+use fq_format::SongId;
 use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Placed, Track, TrackId, TrackInfo, What};
 use fq_time::{bar_at, bar_start};
 
 use super::*;
 use crate::{
-    rack, timeline,
+    rack,
+    row_height::{self, Height},
+    timeline,
     track_list::{Choice, Request as Asked, TrackList, place_of, typed_name, volume_text},
 };
 
@@ -26,6 +29,8 @@ pub struct Tracks {
     pub(super) focus_timeline: bool,
     /// The volume was the last thing to change, so a double click joins its undo step.
     volume_changed: bool,
+    /// The song whose row heights show, which Save As can change.
+    pub(super) heights_song: SongId,
 }
 
 struct Renaming {
@@ -35,8 +40,9 @@ struct Renaming {
 }
 
 impl Tracks {
-    pub fn new(list: TrackList, song: &Song, first: TrackId) -> Self {
+    pub fn new(list: TrackList, song: &Song, first: TrackId, id: SongId) -> Self {
         Self {
+            heights_song: id,
             list,
             chosen: first,
             clip: clip_at(song, first, 0),
@@ -91,7 +97,7 @@ fn numbered(name: &str, number: u64) -> String {
 }
 
 /// This name, or with the first number from 2 that no track has.
-fn free_name(song: &Song, name: &str) -> String {
+pub(super) fn free_name(song: &Song, name: &str) -> String {
     let numbered = (2..).map(|number| numbered(name, number));
     let mut names = std::iter::once(name.to_owned()).chain(numbered);
     let is_free = |name: &String| song.tracks().all(|(_, track)| track.info().name != *name);
@@ -124,6 +130,56 @@ fn first(song: &Song) -> TrackId {
 }
 
 impl<O: Output> Studio<O> {
+    /// Folds the row at this place or makes it tall, or every row with `all`. It is how
+    /// the song is viewed, so it is not an edit.
+    pub(super) fn set_height(
+        &mut self,
+        place: usize,
+        height: Height,
+        all: bool,
+        text: &mut TextSystem,
+    ) {
+        self.cancel_drag(text);
+        let mut heights = self.tracks.list.timeline().heights().clone();
+        for (at, (id, _)) in self.history.song().tracks().enumerate() {
+            if all || at == place {
+                heights.insert(id, height);
+            }
+        }
+        heights.retain(|_, height| *height != Height::Normal);
+        self.tracks.list.set_heights(&mut self.tree, heights, place);
+        self.save_heights();
+    }
+
+    /// Shows the rows as they were left for the song that is open now.
+    pub(super) fn load_heights(&mut self) {
+        let song = self.files.song_id();
+        self.tracks.heights_song = song;
+        let mut heights = row_height::load(self.folder.as_deref(), song);
+        // A track that was never saved leaves its number to the next one.
+        let tracks = self.history.song();
+        let all = heights.len();
+        heights.retain(|id, _| tracks.track(*id).is_some());
+        if heights.len() < all {
+            row_height::save(self.folder.as_deref(), song, &heights);
+        }
+        self.tracks.list.timeline().set_heights(heights);
+    }
+
+    fn save_heights(&mut self) {
+        self.tracks.heights_song = self.files.song_id();
+        let timeline = self.tracks.list.timeline();
+        let (folder, song) = (self.folder.as_deref(), self.tracks.heights_song);
+        row_height::save(folder, song, timeline.heights());
+    }
+
+    /// Save As makes another song of the same music, which is viewed the same way.
+    pub(super) fn keep_heights(&mut self) {
+        if self.tracks.heights_song != self.files.song_id() {
+            self.save_heights();
+        }
+    }
+
     /// Does what the list of tracks asks for. Without an `event`, the box that finds actions
     /// asks, and the keyboard stays where it was unless there is something to type.
     pub(super) fn change_tracks(
@@ -133,6 +189,15 @@ impl<O: Output> Studio<O> {
         text: &mut TextSystem,
     ) {
         match asked {
+            Asked::NextHeight(place) => {
+                let points = self.tracks.list.timeline().span(place).1;
+                let now = [Height::Folded, Height::Normal, Height::Tall]
+                    .into_iter()
+                    .find(|height| height.points() == points);
+                let next = now.unwrap_or_default().next();
+                let all = self.tracks.list.option_held(&self.tree, place);
+                self.set_height(place, next, all, text);
+            }
             Asked::Open(place) => {
                 self.choose_place(place, text);
                 self.tracks.reveal = false;

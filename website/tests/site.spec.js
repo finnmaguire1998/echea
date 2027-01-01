@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
@@ -53,6 +54,8 @@ const pages = [
   ['features/', 'Make a whole song.'],
   ['performance/', 'Incredibly fast. Written in Rust.'],
   ['technical/', 'Under the bonnet'],
+  ['roadmap/', 'Where Echea is going.'],
+  ['changelog/', 'What changed.'],
 ];
 
 for (const [path] of pages) {
@@ -148,6 +151,7 @@ test('the button still works when the browser blocks storage', async ({ page, co
 test('each header link opens its page, which it then marks', async ({ page }) => {
   for (const [path, heading] of [...pages.slice(1), pages[0]]) {
     const link = page.locator(`header a[data-page="${path}"]`);
+    if (phone(page) && path) await page.getByRole('button', { name: 'Menu' }).click();
     await link.click();
     // The home page's own name link stays on the page, so that the song keeps playing.
     await expect(page).toHaveURL(new RegExp(`/echea/${path}(#top)?$`));
@@ -170,6 +174,7 @@ test('the header links to the code on GitHub, and everything in it is easy to ta
     'href',
     'https://github.com/finnmaguire1998/echea',
   );
+  if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
   for (const link of await page.locator('header a').all()) {
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
@@ -239,7 +244,7 @@ test('turning a track off dims it in the picture', async ({ page }) => {
 });
 
 test('each inner page leads on to another', async ({ page }) => {
-  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/']]) {
+  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/'], ['roadmap/', 'changelog/'], ['changelog/', 'roadmap/']]) {
     await page.goto(`./${path}`);
     await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
   }
@@ -308,7 +313,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
   expect(before[0]).toBe('0');
 });
 
-for (const path of ['', 'features/', 'performance/', 'technical/', '404.html']) {
+for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
@@ -324,6 +329,81 @@ test('the line follows the song where movement is welcome', async ({ page }) => 
   const place = () => head.evaluate((line) => line.style.transform);
   const first = await place();
   await expect.poll(place).not.toBe(first);
+});
+
+const phone = (page) => page.viewportSize().width <= 600;
+
+test('on a phone the page links are behind a menu button, and the header is one row', async ({ page }) => {
+  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  await page.goto('./');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  const link = page.locator('header nav a').first();
+  expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  await expect(link).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(link).toBeVisible();
+  expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('Escape');
+  await expect(link).toBeHidden();
+  await expect(menu).toBeFocused();
+});
+
+test('on a phone the menu keeps the keyboard with it, and shuts when the keyboard leaves', async ({ page }) => {
+  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  await page.goto('./');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('header nav a').first()).toBeFocused();
+  // Past the last thing in the header, the page must not be hidden behind the menu.
+  await menu.focus();
+  await page.keyboard.press('Tab');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('on a phone the five tracks sit in one row, under Play', async ({ page }) => {
+  test.skip(!phone(page), 'a wide screen has them beside Play');
+  await page.goto('./');
+  const tops = await page.locator('[data-track]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+});
+
+test('on a phone the full list of features is folded away by kind', async ({ page }) => {
+  await page.goto('./features/');
+  const line = page.getByText('Undo and redo');
+  if (!phone(page)) return expect(line).toBeVisible();
+  await expect(line).toBeHidden();
+  await page.getByText('Keep your work safe').click();
+  await expect(line).toBeVisible();
+});
+
+test('on a phone the open menu shows a cross whose lines share a centre', async ({ page }) => {
+  test.skip(!phone(page), 'there is no menu button on a wide screen');
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  // The icon sits level with its neighbours.
+  const middle = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return box.y + box.height / 2;
+  };
+  expect(await middle('#menu svg')).toBeCloseTo(await middle('header .code svg'), 0);
+  const [one, two] = await page
+    .locator('#menu .one, #menu .two')
+    .evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().toJSON()));
+  expect(one.x + one.width / 2).toBeCloseTo(two.x + two.width / 2, 0);
+  expect(one.y + one.height / 2).toBeCloseTo(two.y + two.height / 2, 0);
+});
+
+test.describe('without scripts', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the page links are still in the header', async ({ page }) => {
+    await page.goto('./');
+    for (const name of ['Features', 'Performance', 'Technical']) {
+      await expect(page.locator('header').getByRole('link', { name })).toBeVisible();
+    }
+  });
 });
 
 const help = ['', 'install/', 'first-beat/', 'save-and-export/', 'write-notes/', 'drum-parts/', 'fix-a-problem/'];
@@ -421,3 +501,109 @@ test('the first beat guide keeps its own opening sentence', async ({ page }) => 
   await page.goto('./help/first-beat/');
   await expect(page.locator('article .lead')).toHaveText('You will make a two-bar beat with a bass line, and save it as a sound file.');
 });
+
+test('the help pages call a clip a clip, as the app does', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    expect(await page.locator('main').textContent(), name).not.toMatch(/\b(a|the|this) part\b(?! of)/i);
+  }
+});
+
+test('the first beat guide shows the new track menu and the bass line', async ({ page }) => {
+  await page.goto('./help/first-beat/');
+  await expect(page.locator('main img[src*="add-track-"]:visible')).toBeVisible();
+  await expect(page.locator('main img[src*="bass-line-"]:visible')).toBeVisible();
+});
+
+test('on a phone a help page shows each picture large enough to read', async ({ page }) => {
+  test.skip(!phone(page), 'a wide screen shows the whole picture');
+  await page.goto('./help/drum-parts/');
+  for (const picture of await page.locator('main .pic[aria-label] img:visible').all()) {
+    expect((await picture.boundingBox()).width).toBeGreaterThan(page.viewportSize().width * 1.4);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+for (const path of ['', 'features/', 'help/drum-parts/']) {
+  test(`/${path} keeps room for each picture before it has loaded`, async ({ page }) => {
+    // A picture that takes its room only once it arrives moves what is below it from under a tap.
+    await page.route('**/*.webp', () => {});
+    await page.goto(`./${path}`, { waitUntil: 'domcontentloaded' });
+    const heights = await page.locator('main img:visible, .pair img').evaluateAll((all) =>
+      all.filter((i) => getComputedStyle(i).display !== 'none').map((i) => i.getBoundingClientRect().height),
+    );
+    expect(heights.length).toBeGreaterThan(0);
+    for (const height of heights) expect(height).toBeGreaterThan(30); // the shortest, the length menu, is 48px
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}
+
+for (const path of ['features/', 'performance/', 'technical/', 'roadmap/', 'changelog/']) {
+  test(`the subject of /${path} sits beside the title, or under it on a narrow screen`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const words = await page.locator('.banner .say').boundingBox();
+    const subject = await page.locator('.banner .show').boundingBox();
+    if (page.viewportSize().width > 860) expect(subject.x).toBeGreaterThan(words.x + words.width);
+    else expect(subject.y).toBeGreaterThanOrEqual(words.y + words.height);
+  });
+}
+
+test('what moved to the top of a page is not on it a second time', async ({ page }) => {
+  await page.goto('./performance/');
+  await expect(page.locator('.budget')).toHaveCount(1);
+  await page.goto('./technical/');
+  await expect(page.getByText('pub trait Device')).toHaveCount(1);
+  await page.goto('./roadmap/');
+  await expect(page.getByRole('heading', { name: 'Coming next' })).toHaveCount(1);
+});
+
+test('the header links to the roadmap and the changelog', async ({ page }) => {
+  for (const path of ['roadmap/', 'changelog/']) {
+    await expect(page.locator(`header a[data-page="${path}"]`)).toHaveAttribute('href', `/echea/${path}`);
+  }
+});
+
+test('the changelog page shows every line of CHANGELOG.md, in its order', async ({ page }) => {
+  // Everything under the first version's heading, but the closing pointer to the full list.
+  const log = readFileSync('../CHANGELOG.md', 'utf8');
+  const written = log.slice(log.search(/^## /m)).split('\n').filter((line) => line && !/^(## |\[)/.test(line));
+  expect(written.length).toBeGreaterThan(0);
+  await page.goto('./changelog/');
+  await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
+});
+
+for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
+  test(`neighbouring strips of /${path} have different backgrounds, and smaller headings than the top`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const strips = await page.locator('main > :is(div.banner, div.hero, section)').evaluateAll((all) =>
+      all.map((strip) => getComputedStyle(strip).backgroundColor),
+    );
+    for (let at = 1; at < strips.length; at++) expect(strips[at]).not.toBe(strips[at - 1]);
+    const size = (heading) => Number.parseFloat(getComputedStyle(heading).fontSize);
+    const top = await page.locator('h1').evaluate(size);
+    for (const heading of await page.locator('main > section > .in h2, main > section > .in > .head h2, main > section > .in > .mid h2').all()) {
+      if (await heading.evaluate((h) => h.closest('.plan'))) continue;
+      // The two figures on the home page are larger than a heading, but not than the top one.
+      const figure = await heading.evaluate((h) => h.closest('.doors') !== null);
+      if (figure) expect(await heading.evaluate(size)).toBeLessThan(top);
+      else expect(await heading.evaluate(size)).toBeLessThan(top * 0.75);
+    }
+    // The top strip keeps its contents clear of the grey one below it.
+    const room = await page.locator('main > :is(div.banner, div.hero)').evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingBottom));
+    expect(room).toBeGreaterThanOrEqual(64);
+  });
+}
+
+for (const path of ['', 'features/', 'help/']) {
+  test(`the logo sits beside the name on /${path} and follows the theme`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const mark = page.locator('header .name svg.mark');
+    await expect(mark).toBeVisible();
+    await expect(page.locator('header .name')).toHaveAccessibleName('Echea');
+    const inner = () => mark.locator('circle').last().evaluate((circle) => getComputedStyle(circle).fill);
+    const first = await inner();
+    await page.locator('#theme').click();
+    await expect.poll(inner).not.toBe(first);
+    expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  });
+}

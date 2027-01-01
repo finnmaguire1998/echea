@@ -40,7 +40,8 @@ impl Test {
         if !inside.contains(&id) || is_in {
             return;
         }
-        let point = [panel.x + 2.0, panel.y + 2.0];
+        // Below the map that a synth has.
+        let point = [panel.x + 2.0, panel.y + panel.h - 2.0];
         let delta = [area.x + area.w / 2.0 - panel.x - panel.w / 2.0, 0.0];
         self.send(Event::Scroll { point, delta });
         self.studio.layout(self.size, &mut self.text);
@@ -476,8 +477,8 @@ fn rings_are_whole_at_the_edges_of_the_window() {
     t.show_sound_tab();
     t.resize((1280.0, 800.0));
     let row = &t.studio.sound_panel;
-    let (name, all) = (row.name(None), t.studio.sound_panel.more());
-    assert!(has_whole_ring(&mut t, name) && has_whole_ring(&mut t, all));
+    let (name, add) = (row.name(None), row.add_panel()[0]);
+    assert!(has_whole_ring(&mut t, name) && has_whole_ring(&mut t, add));
     let card = t.studio.sound_panel.cards()[0];
     assert_eq!(t.studio.tree.rect(card).x, crate::rail::WIDTH + 12.0);
 }
@@ -1282,6 +1283,7 @@ fn tab_visits_everything_in_order() {
     t.click(60, 0);
     let [name, mute, volume, menu, block] = t.row(0);
     let add = t.studio.tracks.list.add();
+    let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
     let length = t.studio.ids.length;
     let search = t.studio.instruments.field();
@@ -1308,6 +1310,7 @@ fn tab_visits_everything_in_order() {
         edge,
         turn_loop,
         name,
+        arrow,
         mute,
         volume,
         menu,
@@ -1467,7 +1470,9 @@ fn clicks_among_the_dials_show_no_ring() {
     assert_eq!((rings(&t), t.focused()), (0, Some(dial)));
     t.key(Key::Up);
     assert_eq!(rings(&t), 1);
-    let empty = [900.0, 700.0];
+    // The top line of the card, after the list of sounds.
+    let card = t.studio.tree.rect(t.studio.sound_panel.cards()[0]);
+    let empty = [card.x + card.w - 200.0, card.y + 20.0];
     t.drag(empty, empty);
     assert_eq!((rings(&t), t.focused()), (0, Some(presets)));
     // Space plays and stops, instead of opening the list that nobody can see is chosen.

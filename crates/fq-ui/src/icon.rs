@@ -53,10 +53,16 @@ pub enum Icon {
     Sharp,
     /// A loudspeaker with a sound wave coming out of it.
     Speaker,
+    /// A window with an arrow out of its top right corner, for one of its own.
+    OwnWindow,
+    /// A small arrowhead pointing right, for something folded.
+    Folded,
+    /// A small arrowhead pointing down, for something open.
+    Unfolded,
 }
 
 impl Icon {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::Play,
         Self::Pause,
         Self::Stop,
@@ -80,6 +86,9 @@ impl Icon {
         Self::Back,
         Self::Sharp,
         Self::Speaker,
+        Self::OwnWindow,
+        Self::Folded,
+        Self::Unfolded,
     ];
 
     /// Draws the icon around a point.
@@ -285,6 +294,8 @@ impl Icon {
                 [-6.75, -3.5],
             ]),
             Self::Back => pen.join(&[[2.5, -5.0], [-2.5, 0.0], [2.5, 5.0]]),
+            Self::Folded => pen.join(&[[-2.5, -4.5], [2.5, 0.0], [-2.5, 4.5]]),
+            Self::Unfolded => pen.join(&[[-4.5, -2.5], [0.0, 2.5], [4.5, -2.5]]),
             Self::Speaker => {
                 const BOX: f32 = 2.0;
                 const BELL: f32 = 5.0;
@@ -298,6 +309,18 @@ impl Icon {
                     [-5.0, -BOX],
                 ]);
                 pen.arc([0.75, 0.0], 4.25, -FRAC_PI_4, FRAC_PI_2);
+            }
+            Self::OwnWindow => {
+                const TIP: [f32; 2] = [5.75, -5.75];
+                pen.join(&[
+                    [-0.25, -4.5],
+                    [-5.75, -4.5],
+                    [-5.75, 5.75],
+                    [4.5, 5.75],
+                    [4.5, 0.25],
+                ]);
+                pen.join(&[[-0.75, 0.75], TIP]);
+                pen.join(&[[1.5, -5.75], TIP, [5.75, -1.5]]);
             }
             Self::More => {
                 for x in [-5.0, 0.0, 5.0] {

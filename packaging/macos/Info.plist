@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Echea</string>
+	<key>CFBundleDisplayName</key>
+	<string>Echea</string>
+	<!-- macOS remembers permissions and settings by this name, so it must not change. -->
+	<key>CFBundleIdentifier</key>
+	<string>io.github.finnmaguire1998.echea</string>
+	<key>CFBundleExecutable</key>
+	<string>echea</string>
+	<key>CFBundleIconFile</key>
+	<string>Echea</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en-GB</string>
+	<!-- scripts/make-mac-app.sh fills in the version and the oldest macOS. -->
+	<key>CFBundleShortVersionString</key>
+	<string></string>
+	<key>CFBundleVersion</key>
+	<string></string>
+	<key>LSMinimumSystemVersion</key>
+	<string></string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.music</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Free and open source, under the GNU General Public License, version 3 or later.</string>
+	<!-- macOS shows these when Echea first looks in one of these places. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Echea opens and saves your songs and sounds here.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Echea opens and saves your songs and sounds here.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Echea opens and saves your songs and sounds here.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Echea opens and saves your songs and sounds here.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Echea opens and saves your songs and sounds here.</string>
+</dict>
+</plist>
