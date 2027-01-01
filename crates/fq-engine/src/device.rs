@@ -10,6 +10,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use crate::meter::Readings;
 use crate::plan::{Stereo, StereoMut};
 use crate::sample::{Recordings, Sample};
 
@@ -36,6 +37,11 @@ pub trait Device: Send {
     fn set_sample(&mut self, _sample: Option<Sample>) {}
     /// As [`set_sample`](Self::set_sample), for an instrument made of many recordings.
     fn set_recordings(&mut self, _recordings: Option<Recordings>) {}
+    /// Where it reports what it does to the sound, if it does. Always the same one. Not for
+    /// the audio thread.
+    fn readings(&self) -> Option<Arc<Readings>> {
+        None
+    }
 }
 
 /// How a device will be used.
