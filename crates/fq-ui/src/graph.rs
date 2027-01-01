@@ -133,6 +133,8 @@ pub struct Graph {
     upright: bool,
     /// It shows something that is not heard now.
     faint: bool,
+    /// Which of a synth's waves it has the colour of. 0 is the track's own.
+    wave: usize,
     shaped_marks: Vec<TextLayout>,
     keys: Vec<WidgetId>,
 }
@@ -153,6 +155,7 @@ impl Graph {
             marks: None,
             upright: false,
             faint: false,
+            wave: 0,
             shaped_marks: Vec::new(),
             keys: Vec::new(),
         }
@@ -183,6 +186,12 @@ impl Graph {
     /// change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Gives it the colour of one of a synth's waves, where 0 has the track's own. Returns
+    /// whether that is a change.
+    pub fn set_wave(&mut self, wave: usize) -> bool {
+        std::mem::replace(&mut self.wave, wave) != wave
     }
 
     /// Lets the keyboard reach up to `most` points of the picture `id`, one after the other.
@@ -365,7 +374,7 @@ impl Widget for Graph {
         let color = if self.faint {
             theme.field_edge()
         } else {
-            theme.track(self.track)
+            theme.wave(self.track, self.wave)
         };
         let back = if self.marks.is_some() {
             theme.window()

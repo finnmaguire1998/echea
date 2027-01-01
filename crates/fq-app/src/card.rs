@@ -294,7 +294,8 @@ impl Card {
             x += SHORT_LIST + TOOL_GAP;
         }
         for (id, width) in words.iter().zip(word_widths) {
-            drop_in(ctx, *id, all(width), x, top);
+            let size = ctx.layout_child(*id, all(width));
+            ctx.place_child(*id, x, (HEADER - size.h) / 2.0);
             x += width;
         }
         if let Some(menu) = menu {
@@ -554,6 +555,8 @@ impl Widget for Card {
 pub struct Name {
     pub text: String,
     pub on: bool,
+    /// The place of a track's colour, and which of a synth's waves it has the colour of.
+    pub wave: Option<(u8, usize)>,
     moves: bool,
     /// Knows when it is pressed.
     button: Button,
@@ -567,6 +570,7 @@ impl Name {
         Self {
             text: text.into(),
             on: true,
+            wave: None,
             moves: false,
             button: Button::new(text),
             pressed: None,
@@ -644,10 +648,10 @@ impl Widget for Name {
             scene.fill(area, look::RADIUS, fill);
         }
         if let Some(text) = &self.shaped {
-            let color = if self.on {
-                theme.text()
-            } else {
-                theme.faint_text()
+            let color = match self.wave {
+                _ if !self.on => theme.faint_text(),
+                Some((color, wave)) => theme.wave(color, wave),
+                None => theme.text(),
             };
             let x = area.x + NAME_PADDING;
             scene.push_clip(area);
