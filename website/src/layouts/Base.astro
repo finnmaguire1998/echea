@@ -69,15 +69,15 @@ header a{text-decoration:none;font-size:13px;color:var(--faint);transition:color
 header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-right:auto}
 header .name,header .code{display:flex;align-items:center;min-height:44px}
 header .code{margin-left:auto;padding-inline:10px}
-nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}nav::-webkit-scrollbar{display:none}
-nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
-nav a::before{content:"";position:absolute;inset:8px 0;z-index:-1;border-radius:99px;transition:background .25s}
-nav a:focus-visible{outline-offset:-5px;border-radius:99px}
-nav a[aria-current]{color:var(--ink)}nav a[aria-current]::before{background:var(--tile)}
+header nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}header nav::-webkit-scrollbar{display:none}
+header nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
+header nav a::before{content:"";position:absolute;inset:8px 0;z-index:-1;border-radius:99px;transition:background .25s}
+header nav a:focus-visible{outline-offset:-5px;border-radius:99px}
+header nav a[aria-current]{color:var(--ink)}header nav a[aria-current]::before{background:var(--tile)}
 #theme{width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--faint)}#theme:hover{background:var(--tile);color:var(--ink)}#theme[hidden]{display:block;visibility:hidden}
 #theme svg{width:18px;height:18px;margin:auto}#theme .moon,#theme[data-to=dark] .sun{display:none}#theme[data-to=dark] .moon{display:block}
 /* On a phone the pages get a row of their own. */
-@media(max-width:600px){html{--bar:96px}header .in{flex-wrap:wrap;align-content:center;row-gap:0}header .code{order:1}#theme{order:2}nav{order:3;width:100%;justify-content:space-around;padding-block:0}}
+@media(max-width:600px){html{--bar:96px}header .in{flex-wrap:wrap;align-content:center;row-gap:0}header .code{order:1}#theme{order:2}header nav{order:3;width:100%;justify-content:space-around;padding-block:0}}
 
 
 .hero{padding-top:clamp(48px,7vw,96px)}
@@ -90,51 +90,72 @@ nav a[aria-current]{color:var(--ink)}nav a[aria-current]::before{background:var(
 .tr{min-height:44px;padding:10px 18px;font-size:16px}.tr::before{content:"";width:16px;height:9px;border-radius:2.5px;background:var(--c)}
 .tr[aria-pressed=false]{color:var(--faint);text-decoration:line-through;text-decoration-thickness:1px}.tr[aria-pressed=false]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--faint)}
 
-section{--pad:clamp(96px,13vw,184px);padding-top:var(--pad)}
+section{padding-top:clamp(80px,10vw,144px)}
 .plate{margin-top:clamp(32px,4.5vw,60px)}
-.hero+section{--pad:clamp(56px,7vw,96px)}
+/* The pages are read from the left. Only the home page, built around the app, is centred. */
+.head{display:grid;justify-items:start;gap:18px}
+.head h1{font-size:clamp(40px,5.6vw,68px);max-width:12em}
+div.in.head{padding-top:clamp(48px,7vw,96px)}
+.head+section{padding-top:clamp(56px,7vw,96px)}
+.fx{justify-content:flex-start}
 .fx button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 
 .tiles{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;margin-top:clamp(32px,4.5vw,60px)}
 .tile{background:var(--tile);border-radius:clamp(20px,2.2vw,30px);padding:clamp(24px,2.8vw,38px);display:flex;flex-direction:column;gap:8px;overflow:hidden}
 .tile p{color:var(--faint);max-width:30em}
 .w8{grid-column:span 8}.w4{grid-column:span 4}
+h3+p{margin-top:0}
 .shot{margin:auto calc(clamp(24px,2.8vw,38px)*-1) calc(clamp(24px,2.8vw,38px)*-1) 0;padding-top:28px}
 .shot div{border-radius:14px 0 0 0;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 20px 50px -18px rgb(0 0 0/.4)}
 .shot.both{margin-right:0}.shot.both div{border-radius:14px 14px 0 0}
-.big{font-size:clamp(38px,4.4vw,54px);font-weight:600;letter-spacing:-.035em;line-height:1.1;margin-bottom:18px}
 
 .list{columns:4 230px;column-gap:36px;margin-top:clamp(36px,5vw,68px)}
 .list section{padding:0 0 36px;break-inside:avoid}.list h3{font-size:19px;padding-bottom:10px}
 .list li{font-size:15.5px;line-height:1.42;color:var(--faint);padding-block:5px}
-.soon{background:var(--tile);border-radius:clamp(20px,2.2vw,30px);padding:clamp(40px,6vw,84px) max(5vw,20px)}
-.badge{font-size:15px;font-weight:600;color:var(--ac);background:var(--tile);border-radius:99px;padding:8px 18px}
 footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-size:13px;color:var(--faint)}footer .in{padding-block:22px 34px;display:flex;flex-wrap:wrap;align-items:center;gap:0 22px}footer span:first-child{margin-right:auto;padding-block:12px}footer a{text-decoration:none;padding-block:12px}footer a:hover{text-decoration:underline}
 
 @media(max-width:900px){.w8,.w4{grid-column:1/-1}}
 
-.stats,.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:clamp(32px,4.5vw,60px)}
-.stats .big{margin-bottom:0;font-variant-numeric:tabular-nums}
-.tiles a{text-decoration:none;transition:opacity .8s,transform .8s cubic-bezier(.2,.7,.2,1),box-shadow .25s}.tiles a:hover{box-shadow:inset 0 0 0 1px var(--line)}
-.tiles a h2{font-size:clamp(22px,2.1vw,27px);letter-spacing:-.018em}.tiles a span{margin-top:auto;padding-top:14px;color:var(--ac);font-weight:500}
-.stats h2,.cards h2{font-size:clamp(22px,2.1vw,27px);line-height:1.16;letter-spacing:-.018em}
-.note{margin-top:20px;text-align:center;max-width:46em;margin-inline:auto}
-@media(max-width:900px){.stats,.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){.stats,.cards{grid-template-columns:minmax(0,1fr)}}
+/* The way on from the home page: a list of the other pages, not a row of boxes. */
+.index a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 24px;align-items:baseline;padding-block:28px;border-top:1px solid var(--line);text-decoration:none}
+.index a:last-child{border-bottom:1px solid var(--line)}
+.index h2{font-size:clamp(24px,2.6vw,34px);letter-spacing:-.02em;transition:color .2s}.index a:hover h2{color:var(--ac)}
+.index p{color:var(--faint);font-size:clamp(17px,1.6vw,21px)}
 
-/* Movement. None of it happens where the computer asks for less. */
-.reveal{transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1)}
-.reveal.waiting{opacity:0;transform:translateY(28px)}
+/* Names on the left, what is true of them on the right. */
+.spec{margin-top:clamp(28px,4vw,48px);max-width:920px}
+.spec>div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:4px 24px;padding-block:22px;border-top:1px solid var(--line)}
+.spec dt{font-weight:600}.spec dd{display:grid;gap:4px}
+.spec dd b{font-size:clamp(22px,2.4vw,30px);font-weight:600;letter-spacing:-.02em;line-height:1.2;font-variant-numeric:tabular-nums}
+.spec dd b+span{color:var(--faint);font-size:15px}.spec dd>span:only-child{color:var(--faint)}
+kbd{font:inherit;font-size:22px;background:var(--tile);border-radius:8px;padding:4px 12px;box-shadow:inset 0 -2px 0 var(--line)}
+.note{margin-top:20px;max-width:40em}
+
+/* 5.3 milliseconds, and how much of it the slowest piece of sound needed. */
+.budget{margin-top:clamp(28px,4vw,48px)}
+.time{height:clamp(56px,8vw,96px);border-radius:10px;background:var(--tile);overflow:hidden}
+.used{height:100%;width:39.62%;background:var(--ac);transform-origin:left}
+.ends{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 24px;margin-top:12px;color:var(--faint);font-size:15px}.ends b{color:var(--ink)}
+
+/* One beat, cut into equal parts, in the colours of the app's tracks. */
+.beats{margin-top:clamp(28px,4vw,48px);display:grid;gap:22px}
+.beats p{color:var(--faint);font-size:15px;margin-bottom:8px}.beats b{color:var(--ink);font-size:17px;margin-right:8px}
+.beat{display:flex;gap:3px;height:44px}.beat i{flex:1;border-radius:6px;background:var(--c)}
+@media(max-width:600px){.index a,.spec>div{grid-template-columns:minmax(0,1fr)}}
+
+/* Movement: the home page arrives once, and the app grows as it is reached. Elsewhere
+   only the drawing of the time used moves. None of it where the computer asks for less. */
 @keyframes rise{from{opacity:0;transform:translateY(18px)}}
 @keyframes grow{from{transform:scale(.93)}}
+@keyframes fill{from{transform:scaleX(0)}}
 @media(prefers-reduced-motion:no-preference){
 .hero .mid>*{animation:rise .9s cubic-bezier(.2,.7,.2,1) backwards}
 .hero .mid>:nth-child(2){animation-delay:.08s}.hero .mid>:nth-child(3){animation-delay:.16s}.hero .mid>:nth-child(4){animation-delay:.24s}
+.used{animation:fill 1.2s .3s cubic-bezier(.2,.7,.2,1) backwards}
 @supports(animation-timeline:view()){.stage .win{animation:grow linear both;animation-timeline:view();animation-range:entry 0% cover 40%}}
 }
-@media print{.reveal.waiting{opacity:1;transform:none}}
 @media(max-width:640px){.crop{overflow-x:auto;scrollbar-width:none}.crop img{width:680px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}.reveal.waiting{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
 </style>
 </head>
 <body>
@@ -167,13 +188,6 @@ name();button.hidden=false;
 const header=document.querySelector('header');
 const mark=()=>header.classList.toggle('scrolled',scrollY>4);
 addEventListener('scroll',mark,{passive:true});mark();
-// Parts of the page arrive as they are scrolled to.
-if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window){
-  const watch=new IntersectionObserver(entries=>entries.forEach(e=>{
-    if(!e.isIntersecting)return;e.target.classList.remove('waiting');watch.unobserve(e.target)}),{rootMargin:'0px 0px -8% 0px'});
-  document.querySelectorAll('.reveal').forEach(el=>{
-    // What is already on screen stays as it is.
-    if(el.getBoundingClientRect().top>innerHeight){el.classList.add('waiting');watch.observe(el)}})}
 }</script>
 </body>
 </html>

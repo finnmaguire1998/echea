@@ -50,9 +50,9 @@ test.afterEach(async ({ page }) => {
 
 const pages = [
   ['', 'The free music studio for your Mac.'],
-  ['features/', 'Features.'],
+  ['features/', 'Features'],
   ['performance/', 'Incredibly fast. Written in Rust.'],
-  ['technical/', 'Under the bonnet.'],
+  ['technical/', 'Under the bonnet'],
 ];
 
 for (const [path] of pages) {
@@ -188,16 +188,47 @@ test('the header blurs what passes behind it', async ({ page }) => {
   expect(source).toContain('-webkit-backdrop-filter:');
 });
 
-test('parts of the page arrive as they are scrolled to, unless movement is off', async ({ page }) => {
-  const last = page.locator('main .reveal').last();
-  await expect(last).toHaveCSS('opacity', '1');
+test('the home page moves only where movement is wanted', async ({ page }) => {
+  const title = page.locator('h1');
+  const picture = page.locator('.stage .win');
+  await expect(title).toHaveCSS('animation-name', 'none');
+  await expect(picture).toHaveCSS('animation-name', 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.reload();
+  await expect(title).toHaveCSS('animation-name', 'rise');
   // The app picture grows as it is scrolled to, where the browser can do that.
   if (await page.evaluate(() => CSS.supports('animation-timeline: view()'))) {
-    await expect(page.locator('.stage .win')).toHaveCSS('animation-name', 'grow');
+    await expect(picture).toHaveCSS('animation-name', 'grow');
   }
-  await expect(last).toHaveCSS('opacity', '0');
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toHaveCSS('opacity', '1');
+});
+
+test('the performance page draws the slowest piece of sound against the time it had', async ({ page }) => {
+  await page.goto('./performance/');
+  const whole = (await page.locator('.budget .time').boundingBox()).width;
+  const used = (await page.locator('.budget .used').boundingBox()).width;
+  expect(used / whole).toBeCloseTo(2.1 / 5.3, 2);
+});
+
+test('the technical page draws one beat divided into equal parts', async ({ page }) => {
+  await page.goto('./technical/');
+  const rows = await page.locator('.beat').all();
+  const widths = [];
+  for (const [row, parts] of [3, 4, 5, 7].entries()) {
+    const boxes = await rows[row].locator('i').all();
+    expect(boxes.length).toBe(parts);
+    const each = await Promise.all(boxes.map(async (box) => (await box.boundingBox()).width));
+    expect(Math.max(...each) - Math.min(...each)).toBeLessThan(1);
+    widths.push((await rows[row].boundingBox()).width);
+  }
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+});
+
+test('the home page lists the other pages one under another', async ({ page }) => {
+  const rows = await page.locator('.index a').all();
+  expect(rows.length).toBe(3);
+  let bottom = 0;
+  for (const row of rows) {
+    const box = await row.boundingBox();
+    expect(box.y).toBeGreaterThanOrEqual(bottom);
+    bottom = box.y + box.height;
+  }
 });

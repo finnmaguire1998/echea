@@ -1,12 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
-import Soon from '../components/Soon.astro';
 
+// Echea counts 80,640 steps to a beat.
+const beats = [[3,'Triplets','26,880'],[4,'Sixteenths','20,160'],[5,'Quintuplets','16,128'],[7,'Septuplets','11,520']] as const;
 const technical = [
 ['Its own audio engine','The engine, synth and effects are written for Echea in Rust, with no outside code.'],
 ['Sound comes first','Sound is made on a thread of its own, which never waits for a file, a lock or new memory.'],
 ['Drawn by the graphics chip','Echea draws its own interface on the graphics chip. There’s no web page inside.'],
-['Exact timing','Each beat has 80,640 steps, so triplets and quintuplets land exactly where they should.'],
 ['A song is a folder','The song itself is a text file you can read, with your sound files beside it.'],
 ['Recovers from crashes','Every edit is written to a journal at once. If the app stops unexpectedly, it offers your changes back.']];
 ---
@@ -16,10 +16,15 @@ const technical = [
   title="How Echea is built"
   description="How Echea works: its own audio engine, exact timing and recovery after a crash."
 >
-<div class="hero"><div class="in"><div class="mid"><h1>Under the bonnet.</h1><p class="lead">For those who like to know how it works.</p></div>
-<div class="cards">{technical.map(([heading, text]) => (
-<div class="tile reveal"><h2>{heading}</h2><p>{text}</p></div>
-))}</div></div></div>
+<div class="in head"><h1>Under the bonnet</h1><p class="lead">How Echea keeps time, makes sound and looks after your songs.</p></div>
 
-<Soon />
+<section><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Echea counts 80,640 steps to a beat. That divides evenly by 3, 4, 5 and 7, so every note below starts exactly on a step.</p></div>
+<ul class="beats">{beats.map(([parts, name, steps], row) => (
+<li><p><b>{name}</b> {steps} steps each</p><div class="beat" aria-hidden="true" style={`--c:var(--t${row})`}>{Array.from({ length: parts }, () => <i></i>)}</div></li>
+))}</ul></div></section>
+
+<section><div class="in"><div class="head"><h2>The rest of it.</h2></div>
+<dl class="spec">{technical.map(([heading, text]) => (
+<div><dt>{heading}</dt><dd><span>{text}</span></dd></div>
+))}</dl></div></section>
 </Base>

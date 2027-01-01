@@ -15,8 +15,8 @@ const tracks = ['Drums','Bass','Keys','Melody','Air'];
 <div class="hero"><div class="in mid">
 <h1>The free music studio for your Mac.</h1>
 <p class="lead">Make beats, write melodies, shape sounds and mix a whole song. It's written in Rust to be fast, it's open source, and there's no account to create.</p>
-<span class="badge">Coming soon</span>
 <div class="row"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button></div>
+<p class="small">Coming soon. There is no download yet.</p>
 </div>
 <div class="stage"><div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
 <img class="d" src={`${base}img/app-dark.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below."><img class="l" src={`${base}img/app-light.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below.">
@@ -26,11 +26,11 @@ const tracks = ['Drums','Bass','Keys','Melody','Air'];
 ))}</div><p class="small">Everything you hear was made in the app. Turn a track off to hear the song without it.</p></div>
 </div>
 
-<section><div class="in"><div class="tiles">
-<a class="tile reveal w4" href={`${base}features/`}><h2>Features</h2><p>Write, record, shape sounds and mix a whole song.</p><span>See what it does</span></a>
-<a class="tile reveal w4" href={`${base}performance/`}><h2>Performance</h2><p>Written in Rust, with figures measured on a Mac.</p><span>See the figures</span></a>
-<a class="tile reveal w4" href={`${base}technical/`}><h2>Technical</h2><p>Its own audio engine, and how the rest is built.</p><span>Look inside</span></a>
-</div></div></section>
+<section><nav class="in index" aria-label="More about Echea">
+<a href={`${base}features/`}><h2>Features</h2><p>Write, record, shape sounds and mix a whole song.</p></a>
+<a href={`${base}performance/`}><h2>Performance</h2><p>Written in Rust, with figures measured on a Mac.</p></a>
+<a href={`${base}technical/`}><h2>Technical</h2><p>Its own audio engine, and how the rest is built.</p></a>
+</nav></section>
 
 <Soon />
 <Player />
