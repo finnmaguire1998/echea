@@ -1,16 +1,14 @@
 //! An effect that takes away the high or low part of a sound.
 
-use std::f32::consts::PI;
-use std::sync::Arc;
-
 use fq_dsp::filter::{Filter as Side, FilterMode};
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
-    Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
-    ProcessConfig, ProcessContext, Tail,
+    Curve, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
 };
+use std::f32::consts::PI;
 
-use crate::effect::{Controls, GLIDE_MS, Step, go_through};
+use crate::effect::{Controls, GLIDE_MS, effect_device};
+use crate::level::from_db;
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.filter";
@@ -49,69 +47,7 @@ pub struct Filter {
     sound: Option<Sound>,
 }
 
-impl Filter {
-    /// Every control at its default.
-    pub fn new() -> Self {
-        Self::with_values(&[])
-    }
-
-    /// Starts with these values instead. Limits them to what each control allows, and
-    /// ignores controls it does not have.
-    pub fn with_values(values: &[(ParameterId, f32)]) -> Self {
-        Self {
-            controls: Controls::new(descriptor(), values),
-            sound: None,
-        }
-    }
-}
-
-impl Default for Filter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Device for Filter {
-    fn descriptor(&self) -> Arc<DeviceDescriptor> {
-        Arc::clone(&self.controls.descriptor)
-    }
-
-    fn prepare(&mut self, config: &ProcessConfig) {
-        self.sound = Some(Sound::new(config.sample_rate as f32, self.controls.values));
-    }
-
-    fn process(&mut self, context: ProcessContext<'_>) {
-        let Self { controls, sound } = self;
-        go_through(context, |step| match step {
-            Step::Sound(left, right) => {
-                if let Some(sound) = sound {
-                    sound.render(left, right);
-                }
-            }
-            Step::Set(id, value) => {
-                controls.set(id, value);
-                if let Some(sound) = sound {
-                    sound.follow(controls.values);
-                }
-            }
-        });
-    }
-
-    fn reset(&mut self) {
-        if let Some(sound) = &mut self.sound {
-            sound.reset(self.controls.values);
-        }
-    }
-
-    fn latency_samples(&self) -> u32 {
-        0
-    }
-
-    /// Until the ringing is 60 dB quieter.
-    fn tail(&self) -> Tail {
-        Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
-    }
-}
+effect_device!(Filter);
 
 /// Everything that `prepare` makes.
 struct Sound {
@@ -232,7 +168,7 @@ impl Sound {
 
 /// How sharp the filter is. 0 dB is flat.
 fn q(resonance: f32) -> f32 {
-    0.707 * 10_f32.powf(resonance / 20.0)
+    0.707 * from_db(resonance)
 }
 
 fn descriptor() -> DeviceDescriptor {
