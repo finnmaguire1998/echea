@@ -43,7 +43,8 @@ mac() { # <expected> <name> <file> <text to add>
 }
 for file in crates/fq-platform/src/menu.rs crates/fq-window/src/lib.rs Cargo.lock Cargo.toml \
   crates/fq-app/Cargo.toml rust-toolchain.toml .cargo/config.toml scripts/check.sh \
-  scripts/app-changed.sh .github/workflows/check.yml; do
+  scripts/app-changed.sh .github/workflows/check.yml packaging/macos/Info.plist \
+  scripts/make-mac-app.sh scripts/test-make-mac-app.sh; do
   mac true "a change to $file" "$file" changed
 done
 # The line already there that names a system is not one this change touches.
