@@ -435,6 +435,8 @@ fn every_tool_is_found_by_both_names() {
         let reason = match kind {
             ToolKind::Strum => Some("No chosen notes start together."),
             ToolKind::NewMelody => Some("Choose a key first."),
+            ToolKind::Spread => Some("Only drum tracks have rows to spread."),
+            ToolKind::Vary => Some("Only drum tracks have beats to vary."),
             _ => None,
         };
         assert_eq!(entry.reason, reason);
@@ -465,7 +467,7 @@ fn drums_have_no_lengths_or_opposites() {
     let faint: Vec<_> = items.items().iter().map(is_faint).collect();
     let expected = [
         false, true, false, false, false, true, true, false, false, true, false, false, false,
-        false, true, true, true,
+        false, true, true, true, false, false,
     ];
     assert_eq!(faint, expected);
     t.tool(ToolKind::LineUp);
@@ -825,17 +827,20 @@ fn swap_round_switches_by_mouse_and_offers_no_lengths_on_drums() {
 }
 
 #[test]
-fn with_no_hits_there_is_nothing_to_reshape() {
+fn with_no_hits_a_drum_track_can_still_be_given_a_rhythm() {
     let mut t = Test::new();
     // Reshape opens on an empty synth part, for New melody.
     assert!(t.studio.roll().can(NoteAction::Reshape));
     t.close_instruments();
     t.add_with(1);
-    assert!(!t.studio.roll().can(NoteAction::Reshape));
-    assert_eq!(
-        t.studio.refusal(ActionId::Note(NoteAction::Reshape)),
-        Some("There are no notes.")
-    );
+    assert!(t.studio.roll().can(NoteAction::Reshape));
+    let spread = ActionId::Reshape(ToolKind::Spread);
+    assert_eq!(t.studio.refusal(spread), None);
+    // The others change the hits there are.
+    for kind in [ToolKind::LineUp, ToolKind::Vary] {
+        let refusal = t.studio.refusal(ActionId::Reshape(kind));
+        assert_eq!(refusal, Some("There are no notes."), "{kind:?}");
+    }
 }
 
 #[test]
@@ -1258,5 +1263,174 @@ fn new_melody_works_by_keyboard_in_the_smallest_window() {
         let rect = t.studio.tree.rect(id);
         assert!(rect.y >= 0.0 && rect.y + rect.h <= 420.0, "{rect:?}");
         assert!(rect.x + rect.w <= 640.0, "{rect:?}");
+    }
+}
+
+const HAT: u8 = 42;
+
+/// A drum track with an empty part, and Reshape open.
+fn empty_drums() -> Test {
+    let mut t = Test::new();
+    t.close_instruments();
+    t.add_with(1);
+    t.open_reshape();
+    t
+}
+
+impl Test {
+    /// The steps that have a hit of this drum, in the first bar.
+    fn drum_steps(&self, pitch: u8) -> Vec<i64> {
+        let notes = self.studio.song().notes().map(|(_, note)| note);
+        let mut steps: Vec<_> = notes
+            .filter(|note| note.pitch == pitch && note.start < 16 * STEP)
+            .map(|note| note.start / STEP)
+            .collect();
+        steps.sort_unstable();
+        steps
+    }
+
+    fn drum_menu(&mut self) -> (Vec<String>, Option<u8>) {
+        let menu = self.studio.reshape.rhythms.drum;
+        let menu = self.studio.tree.get::<MenuButton>(menu).unwrap();
+        let names = menu.items().iter().map(|item| item.label().to_owned());
+        let Some(Tool::Spread(_)) = self.studio.reshaping.tool else {
+            panic!("not Spread");
+        };
+        let names = names.collect();
+        (names, self.studio.spread_drum())
+    }
+
+    fn choose_drum(&mut self, name: &str) {
+        let menu = self.studio.reshape.rhythms.drum;
+        let (names, _) = self.drum_menu();
+        let place = names.iter().position(|other| other == name).unwrap();
+        self.pick_item(menu, place);
+    }
+
+    fn set_hits(&mut self, hits: u32) {
+        let slider = self.studio.reshape.rhythms.hits;
+        self.turn_dial(slider, Key::Home);
+        (1..hits).for_each(|_| self.key(Key::Right));
+    }
+}
+
+#[test]
+fn spread_writes_five_hats_on_an_empty_part_as_one_undo_step() {
+    let mut t = empty_drums();
+    t.tool(ToolKind::Spread);
+    t.choose_drum("Closed hat");
+    t.set_hits(5);
+    assert_eq!(t.drum_steps(HAT), [0, 3, 6, 9, 12]);
+    let after = t.studio.song().clone();
+    assert!(after.notes().all(|(_, note)| note.pitch == HAT));
+    t.click_on(t.studio.reshape.keep);
+    assert!(*t.studio.song() == after);
+    assert!(t.undo());
+    assert_eq!(t.studio.song().notes().count(), 0);
+}
+
+#[test]
+fn spread_starts_on_the_drum_of_the_chosen_hits() {
+    let mut t = drummed();
+    // The keyboard is then on the snare, while a kick is what is chosen.
+    t.click(38, 2);
+    let (kick, _) = t
+        .studio
+        .song()
+        .notes()
+        .find(|(_, n)| n.pitch == 36)
+        .unwrap();
+    t.studio.roll().set_chosen(&[kick].into());
+    t.studio.choose_tool(ToolKind::Spread);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(t.drum_menu().1, Some(36));
+    assert_eq!(t.drum_steps(36), [0, 4, 8, 12]);
+    t.choose_drum("Closed hat");
+    t.set_hits(2);
+    assert_eq!(t.drum_steps(HAT), [0, 8]);
+    assert_eq!(t.drum_steps(36), [0, 4, 8, 12]);
+}
+
+#[test]
+fn the_drum_stays_after_keep() {
+    let mut t = drummed();
+    t.tool(ToolKind::Spread);
+    t.choose_drum("Closed hat");
+    t.set_hits(2);
+    t.click_on(t.studio.reshape.keep);
+    t.set_hits(4);
+    assert_eq!(t.drum_steps(HAT), [0, 4, 8, 12]);
+    assert_eq!(t.drum_steps(36), [0, 4, 8, 12]);
+}
+
+#[test]
+fn vary_changes_the_beat_and_dice_gives_another() {
+    let mut t = drummed();
+    let before = t.studio.song().clone();
+    t.tool(ToolKind::Vary);
+    let first = t.studio.song().clone();
+    assert!(first != before);
+    let dice = t.studio.reshape.dice;
+    let mut versions = vec![first];
+    for _ in 0..4 {
+        t.click_on(dice);
+        versions.push(t.studio.song().clone());
+    }
+    assert!(versions.iter().any(|version| *version != versions[0]));
+    assert_eq!(t.drum_steps(36).first(), Some(&0));
+    t.click_on(t.studio.reshape.cancel);
+    assert!(*t.studio.song() == before);
+}
+
+#[test]
+fn spread_and_vary_are_faint_on_a_part_that_is_not_for_drums() {
+    let mut t = played();
+    t.open_reshape();
+    let items = t
+        .studio
+        .tree
+        .get::<MenuButton>(t.studio.reshape.tools)
+        .unwrap();
+    for kind in [ToolKind::Spread, ToolKind::Vary] {
+        let place = ToolKind::ALL.iter().position(|other| *other == kind);
+        assert!(is_faint(&items.items()[place.unwrap()]), "{kind:?}");
+    }
+}
+
+#[test]
+fn the_controls_of_both_fit_in_the_smallest_window_and_work_by_keyboard() {
+    for kind in [ToolKind::Spread, ToolKind::Vary] {
+        let mut t = drummed();
+        t.resize((640.0, 420.0));
+        t.studio.choose_tool(kind);
+        t.studio.layout(t.size, &mut t.text);
+        let rhythms = &t.studio.reshape.rhythms;
+        let controls = match kind {
+            ToolKind::Spread => vec![rhythms.drum, rhythms.hits, rhythms.steps, rhythms.turn],
+            _ => vec![rhythms.amount, t.studio.reshape.dice],
+        };
+        for id in controls {
+            t.focus(id);
+            let rect = t.studio.tree.rect(id);
+            assert!(
+                rect.w > 0.0 && rect.x + rect.w <= 640.0,
+                "{kind:?} {rect:?}"
+            );
+            assert!(
+                rect.y >= 0.0 && rect.y + rect.h <= 420.0,
+                "{kind:?} {rect:?}"
+            );
+        }
+        let rhythms = &t.studio.reshape.rhythms;
+        let turned = match kind {
+            ToolKind::Spread => rhythms.hits,
+            _ => rhythms.amount,
+        };
+        let before = t.studio.reshaping.tool;
+        t.turn_dial(turned, Key::Right);
+        assert!(t.studio.reshaping.tool != before, "{kind:?}");
+        t.key(Key::Enter);
+        assert!(!t.studio.is_reshaping(), "{kind:?}");
     }
 }
