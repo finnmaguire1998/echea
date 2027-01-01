@@ -85,7 +85,6 @@ test('the song plays, and each track turns off and on', async ({ page }) => {
   const tracks = await page.locator('[data-track]').all();
   expect(tracks.length).toBeGreaterThan(0);
   await started(page).toBe(tracks.length);
-  await expect(page.locator('#head')).toHaveCSS('opacity', '1');
   for (const track of tracks) {
     await track.click();
     await expect(track).toHaveAttribute('aria-pressed', 'false');
@@ -309,9 +308,20 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
   expect(before[0]).toBe('0');
 });
 
-for (const path of ['', 'features/', 'performance/', 'technical/', 'no-such-page']) {
+for (const path of ['', 'features/', 'performance/', 'technical/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
     await page.goto(`./${path}`);
     await expect(page.locator('main')).toContainText('There is no download yet.');
   });
 }
+
+test('the line follows the song where movement is welcome', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('./');
+  await page.locator('#play').click();
+  const head = page.locator('#head');
+  await expect(head).toHaveCSS('opacity', '1', { timeout: 20_000 });
+  const place = () => head.evaluate((line) => line.style.transform);
+  const first = await place();
+  await expect.poll(place).not.toBe(first);
+});
