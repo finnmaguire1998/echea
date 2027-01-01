@@ -10,7 +10,7 @@ use std::{
 
 use parley::{
     Affinity, Cursor, FontContext, FontData, FontFamily, FontFamilyName, FontFeature, FontFeatures,
-    FontVariation, FontVariations, FontWeight, GenericFamily, Layout, LayoutContext,
+    FontVariation, FontVariations, FontWeight, GenericFamily, Layout, LayoutContext, OverflowWrap,
     PositionedLayoutItem, StyleProperty, setting::Tag,
 };
 
@@ -152,6 +152,8 @@ impl TextSystem {
         builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(
             Cow::Borrowed(&equal_digits),
         )));
+        // A word wider than the line, such as a web address, is broken rather than cut off.
+        builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
         let mut layout: Layout<()> = builder.build(text);
         layout.break_all_lines(max_width);
 

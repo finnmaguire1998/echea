@@ -105,10 +105,24 @@ impl Renderer {
         background: Color,
         target: &wgpu::TextureView,
     ) -> FrameStats {
+        self.render_from(scene, [0.0; 2], scale, background, target)
+    }
+
+    /// The same, but with this point of the scene in the top left corner of the target. So
+    /// several windows can each show a part of one scene.
+    pub fn render_from(
+        &mut self,
+        scene: &Scene,
+        corner: [f32; 2],
+        scale: f32,
+        background: Color,
+        target: &wgpu::TextureView,
+    ) -> FrameStats {
+        let view = View { corner, scale };
         let start = Instant::now();
         let size = target.texture().size();
         let viewport = [size.width as f32, size.height as f32];
-        self.prepare(scene, scale, viewport);
+        self.prepare(scene, view, viewport);
         self.upload(viewport);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -152,9 +166,9 @@ impl Renderer {
     }
 
     /// Converts the scene to instances, making room for new glyphs as needed.
-    fn prepare(&mut self, scene: &Scene, scale: f32, viewport: [f32; 2]) {
+    fn prepare(&mut self, scene: &Scene, view: View, viewport: [f32; 2]) {
         let mut attempts = Attempts::default();
-        while let Err(Full(sheet)) = self.build(scene, scale, viewport, attempts) {
+        while let Err(Full(sheet)) = self.build(scene, view, viewport, attempts) {
             // At full size, start afresh once. If this frame alone still does
             // not fit, leave out the glyphs that have no room.
             if !self.atlas.can_grow(sheet) {
@@ -174,14 +188,14 @@ impl Renderer {
     fn build(
         &mut self,
         scene: &Scene,
-        scale: f32,
+        view: View,
         viewport: [f32; 2],
         attempts: Attempts,
     ) -> Result<(), Full> {
         self.instances.clear();
         for (primitive, clip) in &scene.items {
-            let clip =
-                to_pixels(*clip, scale).intersect(Rect::new(0.0, 0.0, viewport[0], viewport[1]));
+            let window = Rect::new(0.0, 0.0, viewport[0], viewport[1]);
+            let clip = view.rect(*clip).intersect(window);
             if let Primitive::Text {
                 layout,
                 origin,
@@ -189,13 +203,14 @@ impl Renderer {
             } = primitive
             {
                 let area = Rect::new(origin[0], origin[1], layout.width(), layout.height());
-                if !may_show_text(to_pixels(area, scale), clip) {
+                if !may_show_text(view.rect(area), clip) {
                     continue;
                 }
                 for run in layout.runs() {
                     for &glyph in &run.glyphs {
-                        let at = [origin[0] + glyph.x, origin[1] + glyph.y].map(|v| v * scale);
-                        let (slot, bounds) = match self.atlas.glyph(run, glyph, scale, at, clip) {
+                        let at = view.point([origin[0] + glyph.x, origin[1] + glyph.y]);
+                        let found = self.atlas.glyph(run, glyph, view.scale, at, clip);
+                        let (slot, bounds) = match found {
                             Ok(Some(found)) => found,
                             Ok(None) => continue,
                             Err(Full(sheet)) if attempts[sheet as usize] == Attempt::LeaveOut => {
@@ -214,7 +229,7 @@ impl Renderer {
                     }
                 }
             } else {
-                self.instances.extend(shape(primitive, clip, scale));
+                self.instances.extend(shape(primitive, clip, view));
             }
         }
         Ok(())
@@ -237,8 +252,25 @@ impl Renderer {
     }
 }
 
-fn to_pixels(r: Rect, scale: f32) -> Rect {
-    Rect::new(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
+/// The part of a scene that a target shows, from this corner on.
+#[derive(Clone, Copy)]
+struct View {
+    corner: [f32; 2],
+    /// The number of display pixels per point.
+    scale: f32,
+}
+
+impl View {
+    /// Where a point of the scene is in the target, in pixels.
+    fn point(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let [left, top] = self.corner;
+        [(x - left) * self.scale, (y - top) * self.scale]
+    }
+
+    fn rect(self, r: Rect) -> Rect {
+        let [x, y] = self.point([r.x, r.y]);
+        Rect::new(x, y, r.w * self.scale, r.h * self.scale)
+    }
 }
 
 /// Whether text might be visible. Letters can reach outside their measured
@@ -256,7 +288,8 @@ fn may_show_text(area: Rect, clip: Rect) -> bool {
 
 /// Converts a shape to display pixels. Returns `None` if it cannot be seen.
 /// `clip` is already in pixels.
-fn shape(primitive: &Primitive, clip: Rect, scale: f32) -> Option<Instance> {
+fn shape(primitive: &Primitive, clip: Rect, view: View) -> Option<Instance> {
+    let scale = view.scale;
     let (bounds, geometry, color, border_color, params) = match *primitive {
         Primitive::Quad {
             rect,
@@ -265,7 +298,7 @@ fn shape(primitive: &Primitive, clip: Rect, scale: f32) -> Option<Instance> {
             border,
             border_color,
         } => {
-            let r = to_pixels(rect, scale);
+            let r = view.rect(rect);
             let radius = (radius * scale).min(r.w * 0.5).min(r.h * 0.5).max(0.0);
             let params = [KIND_QUAD, radius, border * scale, 0.0];
             (r, edges(r), fill, border_color, params)
@@ -276,7 +309,7 @@ fn shape(primitive: &Primitive, clip: Rect, scale: f32) -> Option<Instance> {
             width,
             color,
         } => {
-            let [x0, y0, x1, y1] = [from[0], from[1], to[0], to[1]].map(|v| v * scale);
+            let ([x0, y0], [x1, y1]) = (view.point(from), view.point(to));
             let half = width * scale * 0.5;
             let bounds = Rect::new(
                 x0.min(x1) - half,
@@ -292,7 +325,7 @@ fn shape(primitive: &Primitive, clip: Rect, scale: f32) -> Option<Instance> {
             rounding,
             color,
         } => {
-            let [[ax, ay], [bx, by], [cx, cy]] = corners.map(|corner| corner.map(|v| v * scale));
+            let [[ax, ay], [bx, by], [cx, cy]] = corners.map(|corner| view.point(corner));
             let rounding = (rounding * scale).max(0.0);
             let (left, top) = (ax.min(bx).min(cx), ay.min(by).min(cy));
             let (right, bottom) = (ax.max(bx).max(cx), ay.max(by).max(cy));
@@ -315,7 +348,7 @@ fn shape(primitive: &Primitive, clip: Rect, scale: f32) -> Option<Instance> {
             sweep,
             color,
         } => {
-            let [x, y] = center.map(|v| v * scale);
+            let [x, y] = view.point(center);
             let half = width * scale * 0.5;
             let reach = radius * scale + half;
             // All of the circle, even if only a part of it is drawn.
@@ -334,7 +367,7 @@ fn shape(primitive: &Primitive, clip: Rect, scale: f32) -> Option<Instance> {
             blur,
             color,
         } => {
-            let r = to_pixels(rect, scale);
+            let r = view.rect(rect);
             // Without a blur, the edge is still one pixel soft.
             let blur = (blur * scale).max(1.0);
             // Rounder further out, as real shadows are. This also keeps the inside smooth.

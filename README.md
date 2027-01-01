@@ -106,6 +106,10 @@ Echea is for macOS first. Playing live is planned, and so are Windows, Linux and
 - [Decisions](docs/decisions/): why we chose what we chose
 - [Contributing](CONTRIBUTING.md): how tickets and pull requests are written
 
+## Versions
+
+[CHANGELOG.md](CHANGELOG.md) says what changed in each version.
+
 ## Licence
 
-Echea is licensed under the [GNU General Public License](LICENSE), version 3 or later. The built-in presets are part of the code and under the same licence. Recorded sound packs are downloaded separately and state their own licences.
+Echea is licensed under the [GNU General Public License](LICENSE), version 3 or later. The libraries in the app have their own licences, listed in [THIRD-PARTY-LICENCES.md](THIRD-PARTY-LICENCES.md). The built-in presets are part of the code and under the same licence as Echea. Recorded sound packs are downloaded separately and state their own licences.

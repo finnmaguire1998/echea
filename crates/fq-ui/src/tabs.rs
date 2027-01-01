@@ -3,6 +3,7 @@
 use fq_gfx::{Primitive, Rect, Scene, TextLayout};
 
 use crate::{
+    icon::{self, Icon},
     look, motion,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
@@ -12,6 +13,8 @@ use crate::{
 
 /// Space between tabs.
 const GAP: f32 = 4.0;
+/// Space between a name and the mark after it.
+const MARK_GAP: f32 = 6.0;
 /// The line below the chosen tab.
 const LINE: f32 = 1.0;
 
@@ -32,6 +35,8 @@ pub struct Tabs {
     padding: f32,
     /// The one under the pointer. Left as it was when the pointer goes elsewhere.
     pointed: Option<usize>,
+    /// See [`set_mark`](Self::set_mark).
+    mark: Option<(usize, Icon)>,
 }
 
 impl Tabs {
@@ -45,6 +50,7 @@ impl Tabs {
             height: look::CONTROL_HEIGHT,
             padding: look::PADDING,
             pointed: None,
+            mark: None,
         }
     }
 
@@ -65,6 +71,16 @@ impl Tabs {
         }
     }
 
+    /// Puts a small picture after the name of one tab, whose contents are somewhere else.
+    /// Choosing that tab is reported each time, and the selected one stays as it is.
+    pub fn set_mark(&mut self, mark: Option<(usize, Icon)>) {
+        self.mark = mark;
+    }
+
+    fn is_marked(&self, index: usize) -> bool {
+        self.mark.is_some_and(|(marked, _)| marked == index)
+    }
+
     /// Changes the words on the tabs. There must be as many as before.
     pub fn set_names(&mut self, names: &[&str]) {
         debug_assert_eq!(names.len(), self.names.len());
@@ -77,8 +93,11 @@ impl Tabs {
     /// The left edge and width of each tab, from the row's own left edge.
     fn places(&self) -> impl Iterator<Item = [f32; 2]> {
         let padding = self.padding;
-        self.shaped.iter().scan(0.0, move |next, name| {
-            let (x, width) = (*next, name.width() + 2.0 * padding);
+        let names = self.shaped.iter().enumerate();
+        names.scan(0.0, move |next, (index, name)| {
+            let mark = self.is_marked(index);
+            let mark = if mark { MARK_GAP + icon::SIZE } else { 0.0 };
+            let (x, width) = (*next, name.width() + mark + 2.0 * padding);
             *next += width + GAP;
             Some([x, width])
         })
@@ -91,8 +110,11 @@ impl Tabs {
     }
 
     fn change(&mut self, index: usize, ctx: &mut EventCtx) {
-        if index != self.selected && index < self.names.len() {
-            self.selected = index;
+        let marked = self.is_marked(index);
+        if (marked || index != self.selected) && index < self.names.len() {
+            if !marked {
+                self.selected = index;
+            }
             ctx.emit(Action::Selected(index));
         }
     }
@@ -106,6 +128,7 @@ impl Widget for Tabs {
             self.shaped = self.names.iter().map(shape).collect();
         }
         let names: f32 = self.shaped.iter().map(TextLayout::width).sum();
+        let names = names + self.mark.map_or(0.0, |_| MARK_GAP + icon::SIZE);
         let count = self.shaped.len().max(1) as f32;
         let spare = (max.w - names - GAP * (count - 1.0)) / (2.0 * count);
         self.padding = spare.clamp(0.0, look::PADDING);
@@ -170,14 +193,17 @@ impl Widget for Tabs {
         for (index, ([x, _], name)) in self.places().zip(&self.shaped).enumerate() {
             let bright = index == self.selected || ctx.hovered() && self.pointed == Some(index);
             let bright = ctx.ease(BRIGHT + index as u8, bright.into(), motion::hover(bright));
+            let color = theme.faint_text().mix(theme.text(), bright);
+            let left = row.x + x + self.padding;
             scene.push(Primitive::Text {
                 layout: name.clone(),
-                origin: [
-                    row.x + x + self.padding,
-                    row.y + (row.h - name.height()) / 2.0,
-                ],
-                color: theme.faint_text().mix(theme.text(), bright),
+                origin: [left, row.y + (row.h - name.height()) / 2.0],
+                color,
             });
+            if let Some((_, icon)) = self.mark.filter(|_| self.is_marked(index)) {
+                let middle = left + name.width() + MARK_GAP + icon::SIZE / 2.0;
+                icon.paint(scene, [middle, row.y + row.h / 2.0], color);
+            }
         }
     }
 
@@ -281,6 +307,50 @@ mod tests {
             actions(f.down([x, row.y + 1.0], 1, NONE)),
             [Action::Selected(1)]
         );
+    }
+
+    #[test]
+    fn a_marked_tab_shows_its_icon_and_says_so_when_chosen_but_is_never_the_chosen_one() {
+        let (mut f, id) = three();
+        let before = f.tree.rect(id);
+        let tabs = |f: &mut Fixture, icon| {
+            let tabs = f.tree.get_mut::<Tabs>(id).unwrap();
+            tabs.set_mark(icon);
+            f.layout();
+        };
+        tabs(&mut f, Some((2, Icon::OwnWindow)));
+        let row = f.tree.rect(id);
+        assert_eq!(row.w, before.w + MARK_GAP + icon::SIZE);
+        let last = f.tree.get::<Tabs>(id).unwrap().places().nth(2).unwrap();
+        // The arrow's lines are after the name, inside the tab.
+        let lines = f.painted().into_iter().filter_map(|item| match item {
+            Primitive::Line { from, to, .. } => Some([from, to]),
+            _ => None,
+        });
+        let lines: Vec<_> = lines.flatten().collect();
+        assert!(!lines.is_empty());
+        for [x, y] in lines {
+            let right = row.x + last[0] + last[1] - look::PADDING;
+            assert!((right - icon::SIZE..right).contains(&x));
+            assert!((row.y..row.y + row.h).contains(&y));
+        }
+        // Each click says so, and so does a key.
+        let on_mark = [row.x + row.w - look::PADDING - 2.0, row.y + 10.0];
+        for _ in 0..2 {
+            assert_eq!(actions(f.down(on_mark, 1, NONE)), [Action::Selected(2)]);
+            assert_eq!(actions(f.key(Key::End, NONE)), [Action::Selected(2)]);
+            assert_eq!(selected(&f, id), 0);
+        }
+        // Nothing is left of it afterwards.
+        tabs(&mut f, None);
+        f.clear_focus();
+        f.send(Event::PointerLeave);
+        f.tree.hide_ring();
+        let (mut fresh, _) = three();
+        fresh.clear_focus();
+        assert_eq!(f.tree.rect(id), before);
+        assert_eq!(f.inks(), fresh.inks());
+        assert_eq!(f.painted().len(), fresh.painted().len());
     }
 
     fn three() -> (Fixture, WidgetId) {

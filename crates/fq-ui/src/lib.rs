@@ -24,6 +24,7 @@ pub mod slider;
 pub mod tabs;
 #[cfg(test)]
 mod testing;
+pub mod text_area;
 pub mod text_field;
 pub mod timeline;
 pub mod tree;

@@ -62,6 +62,7 @@ use crate::{
     theme_file,
     track_list::{self, TrackList},
     usual_names,
+    windows::{self, Place, Windows},
     zoom::Zoom,
 };
 
@@ -73,6 +74,7 @@ mod browser_tests;
 mod context;
 mod dropping;
 mod effects;
+mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
@@ -194,6 +196,8 @@ struct Ids {
     /// The menu of what was right-clicked.
     context: WidgetId,
     expand: WidgetId,
+    /// Gives the Mixer a window of its own.
+    mixer_window: WidgetId,
     /// Holds the grid and the keys.
     notes: WidgetId,
     roll: WidgetId,
@@ -209,6 +213,8 @@ struct Ids {
     /// Opens the box that finds actions.
     find: WidgetId,
     finder: WidgetId,
+    /// The box of Send feedback.
+    feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
 }
@@ -258,7 +264,10 @@ impl Ids {
                     ],
                 },
                 self.sound.clone(),
-                self.mixer.clone(),
+                Panel {
+                    tools: vec![item(self.mixer_window, ICON_BUTTON_WIDTH, GAP)],
+                    ..self.mixer.clone()
+                },
             ],
             gives_way: self.lane,
             folding_tools: [self.reshape, self.quantise],
@@ -268,6 +277,7 @@ impl Ids {
             start_empty: self.start_empty,
             output: self.output,
             finder: self.finder,
+            feedback: self.feedback,
             packs: self.packs,
         }
     }
@@ -280,6 +290,7 @@ pub struct Studio<O> {
     folder: Option<PathBuf>,
     /// How large everything in the window is.
     zoom: Zoom,
+    windows: Windows,
     clipboard: Box<dyn Clipboard>,
     /// Why copying or pasting last failed, until the next key or click.
     clipboard_error: Option<String>,
@@ -390,6 +401,10 @@ pub struct Studio<O> {
     settings: Option<SettingsFile>,
     /// What went wrong with that file, until the next key or click outside the box.
     settings_message: Option<&'static str>,
+    /// Had the keyboard before the box of Send feedback opened.
+    feedback_back: Option<WidgetId>,
+    /// An email to open, until the window takes it.
+    mail: Option<String>,
 }
 
 impl<O: Output> Studio<O> {
@@ -479,6 +494,7 @@ impl<O: Output> Studio<O> {
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
             },
+            mixer_window: tree.add(root, mixer_window_button(&shortcuts)),
             expand: tree.add(root, expand_button(false, &shortcuts)),
             notes: {
                 notes = tree.add(root, NotesPanel::default());
@@ -503,6 +519,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -525,6 +542,7 @@ impl<O: Output> Studio<O> {
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder),
+            windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,
             shown_length: None,
@@ -584,6 +602,8 @@ impl<O: Output> Studio<O> {
             asking: Asking::default(),
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
+            feedback_back: None,
+            mail: None,
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -709,12 +729,16 @@ impl<O: Output> Studio<O> {
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
-        if let (true, Some(panel)) = (to_panel, self.shell().panel()) {
+        if let (true, Some(panel)) = (to_panel, self.front_panel()) {
             let mut services = Services {
                 text,
                 clipboard: &mut *self.clipboard,
             };
             self.tree.focus(panel.focus, &mut services);
+        }
+        if self.tree.takes_text() {
+            // An action from the Mixer's window can start typing in the main one.
+            self.bring_main();
         }
     }
 
@@ -737,6 +761,11 @@ impl<O: Output> Studio<O> {
             Event::PointerMove { point } => self.pointer_at = Some(point),
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
+        }
+        if self.waits_for_answer() && windows::is_new_input(event) {
+            // Whoever clicks or types here may not have seen the question.
+            self.bring_main();
+            return false;
         }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
@@ -968,6 +997,7 @@ impl<O: Output> Studio<O> {
                     self.save_instruments();
                 }
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
+                _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
@@ -1037,18 +1067,19 @@ impl<O: Output> Studio<O> {
                 self.refresh();
                 return true;
             }
-            if self.shows_notes() && self.reshaping.open {
+            if self.notes_have_keys() && self.reshaping.open {
                 self.cancel_reshape();
                 self.record();
                 self.refresh();
                 return true;
             }
-            if self.shows_notes() && self.roll().choose_none() {
+            if self.notes_have_keys() && self.roll().choose_none() {
                 self.refresh();
                 return true;
             }
+            let is_main = self.windows.front == Place::Main;
             let shell = self.shell();
-            if shell.is_expanded() && shell.can_expand() {
+            if is_main && shell.is_expanded() && shell.can_expand() {
                 self.set_expanded(false);
                 redraw = true;
             }
@@ -1322,6 +1353,9 @@ impl<O: Output> Studio<O> {
     fn show_panel(&mut self, index: usize, focus: bool) {
         if index != NOTES {
             self.keep_reshape();
+        }
+        if index != MIXER {
+            self.windows.other_tab = index;
         }
         self.shell().show_panel(index);
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
@@ -2354,6 +2388,12 @@ fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
 }
 
+fn mixer_window_button(shortcuts: &Shortcuts) -> Button {
+    let name = "Open in its own window";
+    icon_button(Icon::OwnWindow, name, ActionId::MixerWindow, shortcuts)
+        .about("You can put it beside the song or on another screen.")
+}
+
 /// A menu of what has no button of its own.
 fn more_menu(items: Vec<MenuItem>) -> MenuButton {
     MenuButton::new("More", items).icon_only(Icon::More)
@@ -2630,6 +2670,8 @@ mod end_marker_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod feedback_tests;
+#[cfg(test)]
 pub(crate) mod file_tests;
 #[cfg(test)]
 mod group_tests;
@@ -2699,5 +2741,7 @@ mod theme_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod track_tests;
+#[cfg(test)]
+mod window_tests;
 #[cfg(test)]
 mod zoom_tests;

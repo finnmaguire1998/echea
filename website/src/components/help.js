@@ -21,7 +21,7 @@ export const groups = [
       ['move-and-lengthen', 'Move and lengthen'],
       ['choose-and-copy', 'Choose and copy'],
       ['loudness-and-timing', 'Loudness and timing'],
-      ['make-a-part-longer', 'Make a part longer'],
+      ['make-a-clip-longer', 'Make a clip longer'],
     ] },
   ]],
   ['Save and fix', [

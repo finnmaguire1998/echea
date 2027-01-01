@@ -174,6 +174,23 @@ A whole run takes hours. To finish sooner, share it between up to eight machines
 
 Open a ticket before changing the project file format, the `Device` interface or crate boundaries. Changes to an accepted decision need a new record in [docs/decisions](docs/decisions/). The project owner decides on new dependencies, and on changes to the architecture, decision records or pass limits.
 
+## Versions
+
+A version is three numbers, such as `0.1.0`, with no endings such as `-beta`, because macOS reads an app's version in that form. It is written once, in [`Cargo.toml`](Cargo.toml) under `[workspace.package]`, and [CHANGELOG.md](CHANGELOG.md) starts with the same number.
+
+- Before version 1.0, the middle number goes up when people can do something new, and the last one when a release only fixes faults. A new middle number sets the last one back to 0.
+- Version 1.0.0 will be when the project owner calls the app finished enough to rely on. After that, the first number goes up when a new version stops something that worked before, such as a song that no longer opens.
+- A pull request that changes what people can do adds a line under the top heading of the changelog. If that version is already released, it first raises the number and starts a new heading.
+- After changing the number, run `cargo update --workspace`, which writes it into `Cargo.lock`.
+
+## Libraries and their licences
+
+[THIRD-PARTY-LICENCES.md](THIRD-PARTY-LICENCES.md) lists every library in the Mac app with its licence text, and ships with the app. After adding, removing or updating a library, run this and commit the file. The checks fail until you do. It needs `python3`.
+
+```bash
+scripts/licences.py
+```
+
 ## Licence and sign-off
 
 Code is accepted under GPL-3.0-or-later. Sounds and presets are accepted under CC0, and must be your own work. Do not copy code, artwork, presets or sounds from other products.

@@ -51,6 +51,13 @@ impl Zoom {
         self.now()
     }
 
+    /// The same for another window, whose smallest layout is this. It has its own largest
+    /// size, which changes nothing about the main one.
+    pub fn fit_another(&self, window: Size, smallest: (f32, f32)) -> f32 {
+        let most = (window.w / smallest.0).min(window.h / smallest.1);
+        self.chosen.min(most.max(1.0))
+    }
+
     /// The size to draw at.
     pub fn now(&self) -> f32 {
         self.chosen.min(self.most)
