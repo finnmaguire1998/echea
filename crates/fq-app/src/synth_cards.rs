@@ -558,7 +558,7 @@ impl SynthCards {
         changed |= sweep.say(tree, Some(chosen), what);
         let marked = [false, value(view, SHAPE_AMOUNT) != 0.0, sweeps];
         let tabs = tree.get_mut::<Tabs>(self.tabs);
-        changed | tabs.expect("this widget has the tabs").mark(&marked)
+        changed | tabs.expect("this widget has the tabs").set_dots(&marked)
     }
 
     /// Shows another page of the Filter. Returns whether the widget is its tabs.

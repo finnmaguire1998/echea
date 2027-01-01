@@ -347,9 +347,18 @@ impl<O: Output> Studio<O> {
             }
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
+            ActionId::SendFeedback => "Send feedback",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
+            ActionId::MixerWindow => {
+                let out = self.has_mixer_window();
+                return either(
+                    out,
+                    "Put the Mixer back",
+                    "Open the Mixer in its own window",
+                );
+            }
             ActionId::ClearPeak => "Clear the peak",
             ActionId::Solo => {
                 let soloed = self.solo.contains(&self.tracks.chosen);
@@ -776,6 +785,7 @@ impl<O: Output> Studio<O> {
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
                     (ids.expand, ActionId::Expand),
+                    (ids.mixer_window, ActionId::MixerWindow),
                     (ids.show_keys, ActionId::ShowKeys),
                     (self.instruments.close(), ActionId::Instruments),
                 ];
@@ -898,6 +908,9 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        if self.shell().is_feedback_open() {
+            return false;
+        }
         if self.shell().is_finder_open() && action != ActionId::Find {
             return false;
         }
@@ -931,7 +944,12 @@ impl<O: Output> Studio<O> {
         // Taking the keyboard would otherwise lose a name that is being typed.
         self.finish_renaming(true);
         self.run(action, repeat, text);
-        self.to_panel = true;
+        if self.windows.to_front.is_some() {
+            // The panel of the window that comes to the front takes it then.
+            self.windows.back = None;
+        } else {
+            self.to_panel = true;
+        }
         true
     }
 
@@ -949,7 +967,8 @@ impl<O: Output> Studio<O> {
     /// even when there is none to copy or paste.
     pub(super) fn grid_has_keys(&mut self, action: ActionId) -> bool {
         let is_typing = self.is_in_text() || self.tree.focused() == Some(self.ids.tempo);
-        !is_typing && (self.shows_notes() || self.zooms_song(action) || self.acts_on_clips(action))
+        !is_typing
+            && (self.notes_have_keys() || self.zooms_song(action) || self.acts_on_clips(action))
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1048,15 +1067,20 @@ impl<O: Output> Studio<O> {
                     return self.open_finder(text);
                 }
             }
+            ActionId::SendFeedback => return self.open_feedback(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
                 }
                 self.ask_to_restore();
             }
-            ActionId::ShowNotes => self.show_panel(NOTES, false),
-            ActionId::ShowSound => self.show_panel(SOUND, false),
+            ActionId::ShowNotes | ActionId::ShowSound => {
+                let notes = action == ActionId::ShowNotes;
+                self.show_panel(if notes { NOTES } else { SOUND }, false);
+                self.bring_main();
+            }
             ActionId::ShowMixer => self.show_mixer(),
+            ActionId::MixerWindow => self.toggle_mixer_window(text),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::Expand => {
@@ -1185,7 +1209,10 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::ShowInstrument => self.show_device(None),
-            ActionId::MoreInstruments => self.open_packs(text),
+            ActionId::MoreInstruments => {
+                self.bring_main();
+                self.open_packs(text);
+            }
             ActionId::ShowEffect(id) => self.show_device(Some(id)),
             ActionId::AddDrum(drum) => self.add_drum(usize::from(drum)),
             ActionId::Pad(choice) => {
@@ -1259,22 +1286,25 @@ impl<O: Output> Studio<O> {
             *self.finder() = finder();
             self.show_found();
         }
+        self.bring_main();
         self.shell().set_finder_open(true);
         self.tracks.to_focus = Some(self.ids.finder);
         self.move_keyboard(text);
         true
     }
 
-    fn close_finder(&mut self, text: &mut TextSystem) {
+    pub(super) fn close_finder(&mut self, text: &mut TextSystem) {
         self.stop_asking();
         self.shell().set_finder_open(false);
         // If it no longer shows, the panel gets the keyboard.
-        self.tracks.to_focus = self.finding.back.take();
+        let back = self.finding.back.take();
+        // It may have been opened from the Mixer's own window, which is behind now.
+        self.tracks.to_focus = back.filter(|id| !self.tree.is_in_second(*id));
         self.move_keyboard(text);
     }
 
     /// Straight away, because another key can come before the next frame.
-    fn move_keyboard(&mut self, text: &mut TextSystem) {
+    pub(super) fn move_keyboard(&mut self, text: &mut TextSystem) {
         let Rect { w, h, .. } = self.tree.rect(self.tree.root());
         self.layout(Size::new(w, h), text);
     }

@@ -211,12 +211,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
+- Send feedback from Help or Find: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
 
 ## Window and appearance
 
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.
 - Drag the line above the Notes and Sound tabs to share out the height.
+- Open the Mixer in a window of its own, beside the song or on another screen. Close it, or press ⌘W there, to put the Mixer back in its tab.
 - The app follows your Mac's setting for less movement.
 - Sound follows your Mac's chosen output, such as when you plug in headphones.
 - Zoom the whole window from 75% to 200% (⌘=, ⌘−, and ⌘0 for the actual size, or the View menu). It stops where the window has no room for more, and is remembered.

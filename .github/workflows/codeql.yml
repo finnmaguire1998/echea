@@ -1,0 +1,48 @@
+# Looks for known weaknesses in the Rust code and in these workflow files, and
+# lists what it finds under the repository's Security tab. The code is read, not
+# run as the app, so it runs on Linux and leaves the Macs for the checks.
+name: Code scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write # to upload what it finds
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, actions]
+    env:
+      # Read the code as a Mac would compile it. On Linux's own settings, the
+      # scan would skip the parts written only for the Mac.
+      CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - if: matrix.language == 'rust'
+        name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

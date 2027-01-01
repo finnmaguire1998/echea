@@ -122,9 +122,12 @@ pub enum ActionId {
     Export,
     StartEmpty,
     Find,
+    SendFeedback,
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// Give the Mixer a window of its own, or put it back in its tab.
+    MixerWindow,
     Expand,
     ShowKeys,
     /// Show or hide the Instruments panel.
@@ -245,9 +248,11 @@ pub fn all() -> Vec<ActionId> {
         Export,
         StartEmpty,
         Find,
+        SendFeedback,
         ShowNotes,
         ShowSound,
         ShowMixer,
+        MixerWindow,
         ClearPeak,
         Expand,
         ShowKeys,
@@ -374,9 +379,11 @@ impl ActionId {
             Self::Export => "song.export",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
+            Self::SendFeedback => "help.feedback",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::MixerWindow => "view.mixer_window",
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
@@ -519,6 +526,7 @@ impl ActionId {
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::MixerWindow
             | Self::ClearPeak
             | Self::Expand
             | Self::ShowKeys
@@ -533,6 +541,7 @@ impl ActionId {
             | Self::WindowZoomReset
             | Self::Theme(_)
             | Self::RestoreShortcuts => "View",
+            Self::SendFeedback => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -610,9 +619,11 @@ impl ActionId {
             Self::Export => "wav bounce render mixdown",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::MixerWindow => "separate second screen pop out detach float dock",
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
@@ -1227,9 +1238,11 @@ mod tests {
             "song.export",
             "song.start_empty",
             "view.find",
+            "help.feedback",
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.mixer_window",
             "view.clear_peak",
             "view.expand",
             "view.keys",
