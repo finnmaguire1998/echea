@@ -81,16 +81,23 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
             target
-          key: app-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: app-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          key: app-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: app-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install the tools
         run: |
           rustup toolchain install
           if [ "$RUNNER_OS" = Linux ]; then
             # fontconfig finds the fonts, and Mesa draws the interface in tests
-            # without a graphics card.
+            # without a graphics card. The layout tests measure words, so the
+            # system font is Inter, which is close to the Mac's.
             sudo apt-get update -q
-            sudo apt-get install -yq libfontconfig1-dev mesa-vulkan-drivers
+            sudo apt-get install -yq libfontconfig1-dev mesa-vulkan-drivers fonts-inter
+            mkdir -p ~/.config/fontconfig/conf.d
+            printf '%s\n' '<?xml version="1.0"?>' '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' '<fontconfig>' \
+              '<alias><family>system-ui</family><prefer><family>Inter</family></prefer></alias>' \
+              '<alias><family>sans-serif</family><prefer><family>Inter</family></prefer></alias>' \
+              '</fontconfig>' >~/.config/fontconfig/conf.d/10-inter.conf
+            fc-match system-ui
             cargo install cargo-deny --version 0.22.3 --locked
           fi
       - name: Run the checks
@@ -99,14 +106,14 @@ jobs:
         run: scripts/check.sh $PART
       # The project's own files are built afresh every time, so leave them out.
       - name: Tidy the cache
-        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/project-thread-1tmhkh') && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/project-thread-1tmhkh') && steps.cache.outputs.cache-hit != 'true' }}
         run: |
           for name in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
             cargo clean -p "$name"
             CARGO_TARGET_DIR=target/wasm cargo clean -p "$name" --target wasm32-unknown-unknown
           done
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/project-thread-1tmhkh') && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/project-thread-1tmhkh') && steps.cache.outputs.cache-hit != 'true' }}
         with:
           path: *cached
           key: ${{ steps.cache.outputs.cache-primary-key }}
