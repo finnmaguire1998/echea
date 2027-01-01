@@ -711,8 +711,11 @@ fn every_dial_can_be_heard() {
             ("Movement", MOVEMENT),
             ("Thickness", THICKNESS),
         ] {
-            // Without the filter there is nothing for it to turn.
-            if dial == BRIGHTNESS && preset.values.contains(&(FILTER_PANEL, PANEL_REMOVED)) {
+            // Without the filter there is nothing for the first to turn, and only a slight
+            // waver of the pitch for the other. Neither has a widget.
+            if [BRIGHTNESS, MOVEMENT].contains(&dial)
+                && preset.values.contains(&(FILTER_PANEL, PANEL_REMOVED))
+            {
                 continue;
             }
             let end = |value| both(held(&with(preset.values, &[(dial, value)])));
