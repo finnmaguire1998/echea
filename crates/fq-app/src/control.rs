@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use fq_devices::crush::FULL_HERTZ;
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterKind};
 use fq_model::{Command, ControlId, DeviceId, Sound};
 use fq_ui::{
@@ -261,11 +262,17 @@ fn about(parameter: &ParameterDescriptor) -> Cow<'static, str> {
 
 /// Shows a number's values as people read them.
 pub fn with_unit(parameter: &ParameterDescriptor) -> impl Fn(f64) -> String + use<> {
-    let (unit, silent) = match &parameter.kind {
-        ParameterKind::Number { unit, min, .. } => (unit.to_string(), *min == SILENT_DB),
-        _ => (String::new(), false),
+    let (unit, silent, full) = match &parameter.kind {
+        ParameterKind::Number { unit, min, max, .. } => {
+            let full = (unit == "Hz" && *max == FULL_HERTZ).then(|| f64::from(*max));
+            (unit.to_string(), *min == SILENT_DB, full)
+        }
+        _ => (String::new(), false, None),
     };
-    move |value| shown(value, &unit, silent)
+    move |value| match full {
+        Some(full) if value >= full => "Full".into(),
+        _ => shown(value, &unit, silent),
+    }
 }
 
 /// A list for a choice or a switch.
@@ -301,7 +308,7 @@ pub fn dial_range(parameter: &ParameterDescriptor) -> Option<DialRange> {
 }
 
 fn is_whole(unit: &str) -> bool {
-    matches!(unit, "%" | "cents" | "semitones" | KEY)
+    matches!(unit, "%" | "bits" | "cents" | "semitones" | KEY)
 }
 
 /// A value with its unit, as people read it. The lowest level can be `silent`.
@@ -394,6 +401,7 @@ mod tests {
             (1.5, "octaves", "1.5 oct"),
             (50.0, "%", "50 %"),
             (6.0, "cents", "6 cents"),
+            (10.0, "bits", "10 bits"),
             (-12.0, "semitones", "−12 semitones"),
             (48.0, "", "C3"),
             (127.0, "", "G9"),
@@ -407,6 +415,20 @@ mod tests {
         }
         assert_eq!(tuned(3.0), "+3 semitones");
         assert_eq!(tuned(-24.0), "−24 semitones");
+    }
+
+    #[test]
+    fn the_highest_rate_of_crush_says_full() {
+        let device = fq_devices::crush::Crush::new().descriptor();
+        let show = with_unit(&device.parameters[0]);
+        for (value, expected) in [
+            (500.0, "500 Hz"),
+            (12_000.0, "12.0 kHz"),
+            (47_000.0, "47.0 kHz"),
+            (48_000.0, "Full"),
+        ] {
+            assert_eq!(show(value), expected);
+        }
     }
 
     #[test]

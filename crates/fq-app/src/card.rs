@@ -59,7 +59,9 @@ const PADS_ACROSS: usize = 3;
 const FEW_CONTROLS: usize = 3;
 const CROWDED_PADS_ACROSS: usize = 2;
 /// An effect with more controls than this does the same.
-const MOST_IN_LINE: usize = 6;
+const MOST_IN_LINE: usize = 5;
+/// The most that are in two lines when there is room for a third.
+const MOST_IN_TWO_LINES: usize = 8;
 /// The room that is left between those two lines.
 const CROWDED_GAP: f32 = 2.0;
 /// Of the part that has the chosen drum, in the same two cases.
@@ -310,11 +312,19 @@ impl Card {
                 more,
             } => {
                 let room = max.w - 2.0 * SIDE;
-                let mut columns = columns(cells, shares.rows);
+                // A card with very many makes a third line, if its pictures stay a good size.
+                let three = shares.inside - BETWEEN - dials(3);
+                let has_three = cells.len() > MOST_IN_TWO_LINES && three >= GOOD_PICTURE;
+                let (rows, picture) = if has_three && blocks.is_empty() {
+                    (3, three)
+                } else {
+                    (shares.rows, shares.picture)
+                };
+                let mut columns = columns(cells, rows);
                 // In a low card, controls that are too wide for the panel in one line make
                 // two in place of the pictures. Those are not laid out, which hides them.
                 let is_crowded = cells.len() > MOST_IN_LINE
-                    && shares.rows == 1
+                    && rows == 1
                     && blocks.is_empty()
                     && columns.iter().sum::<f32>() > room;
                 let (pictures, row_gap) = if is_crowded {
@@ -339,9 +349,9 @@ impl Card {
                     let each = (width - SIDE * (count - 1.0)) / count;
                     for (i, id) in pictures.iter().enumerate() {
                         let x = SIDE + i as f32 * (each + SIDE);
-                        drop_in(ctx, *id, Size::new(each, shares.picture), x, y);
+                        drop_in(ctx, *id, Size::new(each, picture), x, y);
                     }
-                    y += shares.picture + BETWEEN;
+                    y += picture + BETWEEN;
                 }
                 lay_cells(
                     ctx,
