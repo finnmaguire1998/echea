@@ -37,6 +37,7 @@ The first version. It runs on macOS.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
 - Move or copy a drum pad to a track of its own.
+- Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 
