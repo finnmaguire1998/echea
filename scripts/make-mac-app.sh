@@ -36,10 +36,14 @@ if [ -z "$program" ]; then
   program=target/aarch64-apple-darwin/release/echea
 fi
 [ "$(lipo -archs "$program")" = arm64 ] || fail "$program is not made for Apple silicon only."
-# `grep -q` would stop early, and then `strings` would count as failed.
-if strings - "$program" | grep -F "$HOME" >/dev/null; then
-  fail "$program contains the path of your home folder, so it must not be shared."
-fi
+# Packing goes on only if the search worked and found nothing, which is status 1.
+found=0
+LC_ALL=C grep -aF -- "$HOME" "$program" >/dev/null || found=$?
+case $found in
+  0) fail "$program contains the path of your home folder, so it must not be shared." ;;
+  1) ;;
+  *) fail "$program could not be searched for the path of your home folder." ;;
+esac
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
 [ -n "$version" ] || fail "Cargo.toml has no version."
