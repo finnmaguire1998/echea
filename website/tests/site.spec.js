@@ -148,6 +148,7 @@ test('the button still works when the browser blocks storage', async ({ page, co
 test('each header link opens its page, which it then marks', async ({ page }) => {
   for (const [path, heading] of [...pages.slice(1), pages[0]]) {
     const link = page.locator(`header a[data-page="${path}"]`);
+    if (phone(page) && path) await page.getByRole('button', { name: 'Menu' }).click();
     await link.click();
     // The home page's own name link stays on the page, so that the song keeps playing.
     await expect(page).toHaveURL(new RegExp(`/echea/${path}(#top)?$`));
@@ -170,6 +171,7 @@ test('the header links to the code on GitHub, and everything in it is easy to ta
     'href',
     'https://github.com/finnmaguire1998/echea',
   );
+  if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
   for (const link of await page.locator('header a').all()) {
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
@@ -326,6 +328,81 @@ test('the line follows the song where movement is welcome', async ({ page }) => 
   await expect.poll(place).not.toBe(first);
 });
 
+const phone = (page) => page.viewportSize().width <= 600;
+
+test('on a phone the page links are behind a menu button, and the header is one row', async ({ page }) => {
+  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  await page.goto('./');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  const link = page.locator('header nav a').first();
+  expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
+  await expect(link).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(link).toBeVisible();
+  expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('Escape');
+  await expect(link).toBeHidden();
+  await expect(menu).toBeFocused();
+});
+
+test('on a phone the menu keeps the keyboard with it, and shuts when the keyboard leaves', async ({ page }) => {
+  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  await page.goto('./');
+  const menu = page.getByRole('button', { name: 'Menu' });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('header nav a').first()).toBeFocused();
+  // Past the last thing in the header, the page must not be hidden behind the menu.
+  await menu.focus();
+  await page.keyboard.press('Tab');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('on a phone the five tracks sit in one row, under Play', async ({ page }) => {
+  test.skip(!phone(page), 'a wide screen has them beside Play');
+  await page.goto('./');
+  const tops = await page.locator('[data-track]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+});
+
+test('on a phone the full list of features is folded away by kind', async ({ page }) => {
+  await page.goto('./features/');
+  const line = page.getByText('Undo and redo');
+  if (!phone(page)) return expect(line).toBeVisible();
+  await expect(line).toBeHidden();
+  await page.getByText('Keep your work safe').click();
+  await expect(line).toBeVisible();
+});
+
+test('on a phone the open menu shows a cross whose lines share a centre', async ({ page }) => {
+  test.skip(!phone(page), 'there is no menu button on a wide screen');
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  // The icon sits level with its neighbours.
+  const middle = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return box.y + box.height / 2;
+  };
+  expect(await middle('#menu svg')).toBeCloseTo(await middle('header .code svg'), 0);
+  const [one, two] = await page
+    .locator('#menu .one, #menu .two')
+    .evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().toJSON()));
+  expect(one.x + one.width / 2).toBeCloseTo(two.x + two.width / 2, 0);
+  expect(one.y + one.height / 2).toBeCloseTo(two.y + two.height / 2, 0);
+});
+
+test.describe('without scripts', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the page links are still in the header', async ({ page }) => {
+    await page.goto('./');
+    for (const name of ['Features', 'Performance', 'Technical']) {
+      await expect(page.locator('header').getByRole('link', { name })).toBeVisible();
+    }
+  });
+});
+
 const help = ['', 'install/', 'first-beat/', 'save-and-export/', 'write-notes/', 'drum-parts/', 'fix-a-problem/'];
 
 for (const path of help.map((name) => `help/${name}`)) {
@@ -421,3 +498,39 @@ test('the first beat guide keeps its own opening sentence', async ({ page }) => 
   await page.goto('./help/first-beat/');
   await expect(page.locator('article .lead')).toHaveText('You will make a two-bar beat with a bass line, and save it as a sound file.');
 });
+
+test('the help pages call a clip a clip, as the app does', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    expect(await page.locator('main').textContent(), name).not.toMatch(/\b(a|the|this) part\b(?! of)/i);
+  }
+});
+
+test('the first beat guide shows the new track menu and the bass line', async ({ page }) => {
+  await page.goto('./help/first-beat/');
+  await expect(page.locator('main img[src*="add-track-"]:visible')).toBeVisible();
+  await expect(page.locator('main img[src*="bass-line-"]:visible')).toBeVisible();
+});
+
+test('on a phone a help page shows each picture large enough to read', async ({ page }) => {
+  test.skip(!phone(page), 'a wide screen shows the whole picture');
+  await page.goto('./help/drum-parts/');
+  for (const picture of await page.locator('main .pic[aria-label] img:visible').all()) {
+    expect((await picture.boundingBox()).width).toBeGreaterThan(page.viewportSize().width * 1.4);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+for (const path of ['', 'features/', 'help/drum-parts/']) {
+  test(`/${path} keeps room for each picture before it has loaded`, async ({ page }) => {
+    // A picture that takes its room only once it arrives moves what is below it from under a tap.
+    await page.route('**/*.webp', () => {});
+    await page.goto(`./${path}`, { waitUntil: 'domcontentloaded' });
+    const heights = await page.locator('main img:visible, .pair img').evaluateAll((all) =>
+      all.filter((i) => getComputedStyle(i).display !== 'none').map((i) => i.getBoundingClientRect().height),
+    );
+    expect(heights.length).toBeGreaterThan(0);
+    for (const height of heights) expect(height).toBeGreaterThan(30); // the shortest, the length menu, is 48px
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}

@@ -1,31 +1,149 @@
-# Runs scripts/check.sh, the same checks as on a contributor's own Mac. It is not
-# required to merge. The code runs with a token that can only read, and no secrets.
+# Runs scripts/check.sh on Linux, and on a Mac the part of it that needs one:
+# GitHub runs at most five Mac jobs at a time, so a pull request gets the Mac job
+# only for a change to Mac-specific code, and none at all while it is a draft. The
+# last job, `App`, is the one result that a pull request needs in order to merge. The code runs with a token
+# that can only read, and no secrets.
 name: App
 
+# A change that only touches the website has its own check, in website.yml. A
+# pull request still gets an `App` result, so that it can merge. A push to main
+# that only touches the website does not run, so that the latest run on main is
+# always one that built the app.
 on:
   pull_request:
+    # ready_for_review: a draft gets its checks when it is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+    paths-ignore: ['website/**', 'scripts/check-website*', '.github/workflows/website.yml']
 
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run. Each commit on main has a
+# group of its own, so that no run there is ever cancelled: a cancelled run looks
+# like a failure, and would hide a real one.
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
+env:
+  # Smaller and quicker builds. Nothing here is run in a debugger.
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
 jobs:
-  check:
-    name: Build and test on macOS
-    runs-on: macos-26
-    timeout-minutes: 60
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      app: ${{ steps.files.outputs.app }}
+      systems: ${{ steps.files.outputs.systems }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # A pull request is checked as merged, so its first parent is main.
+          fetch-depth: 2
+      - id: files
+        run: |
+          app=true
+          mac=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            app=$(scripts/app-changed.sh <<<"$files")
+            mac=$(scripts/app-changed.sh --mac HEAD^1 HEAD)
+          fi
+          systems='{"system":"Linux","runner":"ubuntu-24.04","part":""}'
+          if [ $mac = true ]; then
+            systems+=',{"system":"macOS","runner":"macos-26","part":"mac"}'
+          fi
+          echo "app=$app" >>"$GITHUB_OUTPUT"
+          echo "systems=[$systems]" >>"$GITHUB_OUTPUT"
+
+  check:
+    name: Build and test on ${{ matrix.system }}
+    needs: changes
+    if: needs.changes.outputs.app == 'true' && github.event.pull_request.draft != true
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      # Let the other part finish, so that one run shows every failure.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.systems) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # Third-party libraries and tools, as an earlier run on main built them.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: &cached |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+          key: app-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: app-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install the tools
         run: |
           rustup toolchain install
-          cargo install cargo-deny --version 0.22.3 --locked
+          if [ "$RUNNER_OS" = Linux ]; then
+            # fontconfig finds the fonts, and Mesa draws the interface in tests
+            # without a graphics card. The layout tests measure words, so the
+            # system font is Inter, which is close to the Mac's.
+            sudo apt-get update -q
+            sudo apt-get install -yq libfontconfig1-dev mesa-vulkan-drivers fonts-inter
+            mkdir -p ~/.config/fontconfig/conf.d
+            printf '%s\n' '<?xml version="1.0"?>' '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' '<fontconfig>' \
+              '<alias><family>system-ui</family><prefer><family>Inter</family></prefer></alias>' \
+              '<alias><family>sans-serif</family><prefer><family>Inter</family></prefer></alias>' \
+              '</fontconfig>' >~/.config/fontconfig/conf.d/10-inter.conf
+            fc-match system-ui
+            cargo install cargo-deny --version 0.22.3 --locked
+          fi
       - name: Run the checks
-        run: scripts/check.sh
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/check.sh $PART
+      # The project's own files are built afresh every time, so leave them out.
+      - name: Tidy the cache
+        if: ${{ success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          for name in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
+            cargo clean -p "$name"
+            CARGO_TARGET_DIR=target/wasm cargo clean -p "$name" --target wasm32-unknown-unknown
+          done
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: *cached
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  app:
+    # A draft is not checked, so it must have no result called `App`: GitHub
+    # counts a skipped job as passed, so this one runs under another name.
+    name: ${{ github.event.pull_request.draft == true && 'App not run on a draft' || 'App' }}
+    needs: [changes, check]
+    # Always, so that a failure is reported and not left out.
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          APP: ${{ needs.changes.outputs.app }}
+          CHECK: ${{ needs.check.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$DRAFT" = true ]; then
+            echo "A draft: nothing was built. Mark it ready to run the checks."
+            exit 0
+          fi
+          echo "What changed: $CHANGES. The app: $APP. Linux and macOS: $CHECK."
+          [ "$CHANGES" = success ] || exit 1
+          [ "$CHECK" = success ] || { [ "$APP" = false ] && [ "$CHECK" = skipped ]; }
