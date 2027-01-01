@@ -10,7 +10,9 @@ impl<O: Output> Studio<O> {
     pub fn menus(&mut self, full_screen: bool) -> Vec<Menu> {
         let choices = menu_bar::choices().map(|action| (action, self.can_choose(action)));
         let can: Vec<_> = choices.collect();
+        let recent = crate::recent_file::names(self.files.recent());
         let now = menu_bar::Now {
+            recent: &recent,
             busy: self.shell().is_finder_open() || self.files.is_asking(),
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,

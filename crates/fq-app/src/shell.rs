@@ -243,6 +243,11 @@ impl Shell {
         self.folded.contains(&tool)
     }
 
+    /// Whether the panel is open, and the window is wide enough to show it.
+    pub fn instruments_shown(&self) -> bool {
+        self.instruments_open && self.wide
+    }
+
     pub fn instruments_open(&self) -> bool {
         self.instruments_open
     }

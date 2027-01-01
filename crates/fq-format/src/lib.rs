@@ -16,6 +16,7 @@ mod identity;
 mod journal;
 mod layout;
 mod media;
+pub mod midi_file;
 pub mod pack;
 mod project;
 mod safe_file;

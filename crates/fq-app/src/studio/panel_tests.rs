@@ -59,7 +59,7 @@ impl Test {
         song.track(self.studio.tracks.chosen).unwrap()
     }
 
-    fn sound_of_chosen(&self) -> String {
+    pub(super) fn sound_of_chosen(&self) -> String {
         crate::sound_panel::sound_name(self.current())
     }
 
@@ -314,8 +314,10 @@ fn up_and_down_move_to_the_next_sound_and_use_it() {
     t.key(Key::Up);
     // The last of the kits, above the first bass.
     assert_eq!(t.sound_of_chosen(), KITS[KITS.len() - 1].name);
+    // The whole walk is one step, back to the sound before the first try.
+    let first = PRESETS[0].name;
     assert!(t.undo());
-    assert_eq!(t.sound_of_chosen(), "Deep Water");
+    assert_eq!(t.sound_of_chosen(), first);
 }
 
 #[test]

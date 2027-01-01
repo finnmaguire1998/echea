@@ -52,16 +52,22 @@ pub enum Choice {
     Color,
     Mute,
     Solo,
+    /// Give it, and its notes, a new track.
+    MoveOut,
+    /// The same, but it stays here too, muted.
+    CopyOut,
     Remove,
 }
 
 impl Choice {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Rename,
         Self::Replace,
         Self::Color,
         Self::Mute,
         Self::Solo,
+        Self::MoveOut,
+        Self::CopyOut,
         Self::Remove,
     ];
 }
@@ -90,6 +96,8 @@ pub struct PadFace {
     pub solo: bool,
     pub chosen: bool,
     pub cut: bool,
+    /// The song has no room for another track.
+    pub no_room: bool,
 }
 
 /// One of the sixteen.
@@ -114,7 +122,7 @@ fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
     Choice::ALL
         .iter()
         .map(|choice| {
-            MenuItem::new(match choice {
+            let item = MenuItem::new(match choice {
                 Choice::Rename => "Rename",
                 Choice::Replace => "Replace",
                 Choice::Color => "Change colour",
@@ -122,8 +130,17 @@ fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
                 Choice::Mute => "Mute",
                 Choice::Solo if face.solo => "Stop soloing",
                 Choice::Solo => "Solo",
+                Choice::MoveOut => "Move to its own track",
+                Choice::CopyOut => "Copy to its own track",
                 Choice::Remove => "Remove",
-            })
+            });
+            // Why they are faint stands where a shortcut would.
+            match choice {
+                Choice::MoveOut | Choice::CopyOut if face.no_room => {
+                    item.shortcut("16 tracks").disabled()
+                }
+                _ => item,
+            }
         })
         .collect()
 }
@@ -151,6 +168,12 @@ impl DrumPad {
     #[cfg(test)]
     pub fn face(&self) -> &PadFace {
         &self.face
+    }
+
+    /// What its menu has.
+    #[cfg(test)]
+    pub fn listed(&self) -> &[MenuItem] {
+        self.menu.items()
     }
 
     /// How many items its menu has.
