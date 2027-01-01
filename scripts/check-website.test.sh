@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests scripts/check-website.sh on small made-up sites, and on the real one.
+# Tests scripts/check-website.sh on small made-up sites, and on the real one once
+# it has been built.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 check="$here/check-website.sh"
@@ -16,11 +17,10 @@ site() {
   cat >"$tmp/site/index.html" <<'PAGE'
 <link rel="icon" href="data:,">
 <a href="#top">Top</a> <a href="https://example.com/">A link someone may follow</a>
+<a href="/echea/">Home</a> <a href="/echea/#features">Features</a>
 <img src="img/a.webp" alt="">
-<script>
-const TRACKS=['Drums'];
-const FX=[['echo','Echo']];
-</script>
+<button data-track="drums">Drums</button>
+<button data-clip="fx-echo">Echo</button>
 PAGE
 }
 
@@ -43,14 +43,14 @@ site; rm "$tmp/site/img/a.webp"; run "a missing picture" 1 "img/a.webp"
 site; rm "$tmp/site/audio/drums.mp3"; run "a missing track" 1 "audio/drums.mp3"
 site; rm "$tmp/site/audio/fx-echo.mp3"; run "a missing effect" 1 "audio/fx-echo.mp3"
 site; add '<a href="help.html">Help</a>'; run "a link to a missing page" 1 "help.html"
-site; add '<img src="/img/a.webp">'; run "a path from the root" 1 "not relative"
+site; add '<img src="/img/a.webp">'; run "a path from the root" 1 "not under /echea/"
 site; add '<script src="https://example.com/a.js"></script>'; run "a script from elsewhere" 1 "another site"
 site; add '<link rel="stylesheet" href="https://example.com/a.css">'; run "styles from elsewhere" 1 "another site"
 site; add '<img srcset="//example.com/a.webp 2x">'; run "a picture from elsewhere" 1 "another site"
 site; add '<style>body{background:url("https://example.com/a.png")}</style>'; run "a style that loads from elsewhere" 1 "another site"
 site; add '<style>@import "https://example.com/a.css";</style>'; run "an imported style sheet" 1 "another site"
 site; add '<script>fetch("https://example.com/")</script>'; run "a request from the script" 1 "another site"
-site; sed -i.bak '/const TRACKS/d' "$tmp/site/index.html"; run "no list of tracks" 1 "TRACKS"
+site; sed -i.bak '/data-track/d' "$tmp/site/index.html"; run "no tracks" 1 "no tracks"
 site; add '<img src=https://example.com/a.png>'; run "an unquoted address elsewhere" 1 "another site"
 site; add '<img src=img/missing.png>'; run "an unquoted missing picture" 1 "img/missing.png"
 site; add '<img alt="a>b" src="https://example.com/a.png">'; run "a bracket in an attribute" 1 "another site"
@@ -61,11 +61,16 @@ site; add '<script>import "https://example.com/a.js"</script>'; run "an import" 
 site; add '<meta http-equiv="refresh" content="0;url=https://example.com/">'; run "a redirect" 1 "another site"
 site; add '<img src="https://example.com/${a}.png">'; run "a made-up address elsewhere" 1 "another site"
 site; add '<img src="../outside.png">'; touch "$tmp/outside.png"; run "a file outside the site" 1 "outside"
-site; sed -i.bak "s/TRACKS=\['Drums'\]/TRACKS=[\"Drums\"]/" "$tmp/site/index.html"; rm "$tmp/site/audio/drums.mp3"; run "a track in double quotes" 1 "audio/drums.mp3"
+site; add '<img src="/echea/img/missing.png">'; run "a missing file under the site's address" 1 "img/missing.png"
+site; add '<img srcset="img/a.webp 1x, //example.com/a.webp 2x">'; run "a second picture from elsewhere" 1 "another site"
+site; mkdir "$tmp/site/help"; echo '<img src="../img/a.webp">' >"$tmp/site/help/index.html"; add '<a href="help/">Help</a>'; run "a page in a folder" 0
+site; mkdir "$tmp/site/help"; echo '<img src="img/a.webp">' >"$tmp/site/help/index.html"; run "a wrong path in a page in a folder" 1 "help/index.html"
+site; echo 'fetch("https://example.com/")' >"$tmp/site/a.js"; run "a script file that loads from elsewhere" 1 "another site"
+site; echo 'body{background:url(img/missing.png)}' >"$tmp/site/a.css"; run "a style sheet naming a missing file" 1 "img/missing.png"
 site; rm "$tmp/site/index.html"; run "no page" 1 "index.html"
 
 count=$((count + 1))
-if ! "$check" >"$tmp/out" 2>&1; then
+if [ -f "$here/../website/dist/index.html" ] && ! "$check" >"$tmp/out" 2>&1; then
   failures=$((failures + 1))
   echo "FAILED: the real site:" >&2
   cat "$tmp/out" >&2
