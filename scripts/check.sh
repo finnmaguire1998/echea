@@ -38,6 +38,7 @@ scripts/test-board.sh
 scripts/test-miri.sh
 scripts/test-check.sh
 scripts/test-app-changed.sh
+scripts/test-make-mac-app.sh
 scripts/test-version.sh
 scripts/check-version.sh
 scripts/test-licences.sh

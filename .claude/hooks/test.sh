@@ -493,6 +493,7 @@ printf '#!/bin/sh\n' >"$repo/scripts/test-board.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-miri.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-check.sh"
 printf '#!/bin/sh\n' >"$repo/scripts/test-app-changed.sh"
+printf '#!/bin/sh\n' >"$repo/scripts/test-make-mac-app.sh"
 for stub in test-version.sh check-version.sh test-licences.sh licences.py; do
   printf '#!/bin/sh\n' >"$repo/scripts/$stub"
   chmod +x "$repo/scripts/$stub"
