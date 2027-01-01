@@ -496,7 +496,17 @@ fn tab_goes_through_the_chosen_track_only() {
     let controls = t.row(1);
     let add = t.studio.tracks.list.add();
     let [name, mute, volume, menu, block] = controls;
-    let order = [name, mute, volume, menu, add, block, t.studio.ids.divider];
+    let arrow = t.studio.tracks.list.arrow(1);
+    let order = [
+        name,
+        arrow,
+        mute,
+        volume,
+        menu,
+        add,
+        block,
+        t.studio.ids.divider,
+    ];
     t.focus(name);
     for next in &order[1..] {
         t.key(Key::Tab);
@@ -510,7 +520,7 @@ fn tab_goes_through_the_chosen_track_only() {
         },
         repeat: false,
     };
-    for next in order[..6].iter().rev() {
+    for next in order[..7].iter().rev() {
         t.send(back.clone());
         assert_eq!(t.focused(), Some(*next));
     }

@@ -12,6 +12,7 @@ pub mod lfo;
 pub mod loudness;
 pub mod noise;
 pub mod oscillator;
+pub mod oversample;
 pub mod resample;
 pub mod smoother;
 

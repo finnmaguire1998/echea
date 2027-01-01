@@ -529,7 +529,7 @@ impl<O: Output> Studio<O> {
         let sound_panel = sound_panel.expect("the panel was just added");
         let mut list = list.expect("the list was just added");
         list.show(&mut tree, song, first);
-        let tracks = Tracks::new(list, song, first);
+        let tracks = Tracks::new(list, song, first, files.song_id());
         let mixer = mixer.expect("the mixer was just added");
         let song_loops = song.loop_range().on;
         let mut studio = Self {
@@ -624,6 +624,7 @@ impl<O: Output> Studio<O> {
         studio.sound.set_clicks(clicks, studio.history.song());
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
+        studio.load_heights();
         studio.start_browser();
         studio.show_song();
         studio.refresh();
@@ -952,7 +953,13 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if let Some(pitch) = self.sound_panel.heard(id, &action) {
-                self.sound.preview(pitch, TRY_SOUND.1, self.history.song());
+                // A pad is as loud as the keys. The small button only tries the drum.
+                let velocity = if self.sound_panel.is_hear_button(id) {
+                    TRY_SOUND.1
+                } else {
+                    self.keys().velocity()
+                };
+                self.sound.preview(pitch, velocity, self.history.song());
                 // A pad also shows its drum's controls.
                 self.show_sound();
                 redraw = true;
@@ -1148,6 +1155,7 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         let song = self.files.reply(reply, self.history.song());
         let changed = self.replace_song(song, text);
+        self.keep_heights();
         if let Some(place) = self.files.take_export_place() {
             self.exported = None;
             self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
@@ -1714,6 +1722,7 @@ impl<O: Output> Studio<O> {
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);
         self.choose_first();
+        self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
         let clip = self.tracks.clip;
         self.roll().restart(&song, track, clip);
@@ -2699,6 +2708,8 @@ mod feedback_tests;
 pub(crate) mod file_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod height_tests;
 #[cfg(test)]
 mod instrument_tests;
 #[cfg(test)]

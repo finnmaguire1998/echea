@@ -69,6 +69,8 @@ header .in{display:flex;align-items:center;gap:4px;height:var(--bar)}
 header a{text-decoration:none;font-size:13px;color:var(--faint);transition:color .25s,background .25s}header a:hover{color:var(--ink)}
 header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-right:auto}
 header .name,header .code{display:flex;align-items:center;min-height:44px}
+header .name{gap:9px}.mark{width:24px;height:24px}
+.mark circle{fill:light-dark(#E3DAF2,#4A4163)}.mark circle:nth-child(2){fill:light-dark(#C3B2E2,#6C5E90)}.mark circle:nth-child(3){fill:light-dark(#8F78BE,#A792CD)}.mark circle:nth-child(4){fill:light-dark(#4B3A78,#EBE3F7)}
 header .code{margin-left:auto;justify-content:center;min-width:44px}
 header nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}header nav::-webkit-scrollbar{display:none}
 header nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
@@ -266,7 +268,8 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 </head>
 <body>
 <header><div class="in">
-<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}>Echea</a>
+<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}><!-- The app's icon, drawn here so that it follows the header's theme button. -->
+<svg class="mark" viewBox="4.74 4.74 22.52 22.52" aria-hidden="true"><circle cx="16" cy="16" r="11.26"/><circle cx="13.2" cy="16" r="8.47"/><circle cx="10.41" cy="16" r="5.67"/><circle cx="7.61" cy="16" r="2.87"/></svg>Echea</a>
 <nav aria-label="Pages" id="pages">
 {pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
 </nav>
