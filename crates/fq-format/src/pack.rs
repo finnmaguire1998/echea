@@ -6,9 +6,12 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,10 @@ const MOST_TEXT: u64 = 4 << 20;
 const INDEX: &str = "index.json";
 /// A pack may say what it is in this file.
 const ABOUT: &str = "pack.json";
+/// The file whose lock says that an app is changing the packs.
+const LOCK: &str = ".lock";
+/// How the names of what is only there while the packs are changed begin.
+const LEFT_OVER: [&str; 4] = [".adding-", ".old-", ".download-", ".packs.json"];
 
 /// An added pack.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -357,38 +364,165 @@ pub fn instrument_ids(file: &mut (impl Read + Seek)) -> Option<Vec<String>> {
     Some(ids.map(str::to_owned).collect())
 }
 
-/// Adds the pack to `folder` under `id`, in the place of any that had that id. `check` reads
-/// a recording, and returns its sample rate and length, or `None` if it cannot.
-pub fn install(
-    file: &mut (impl Read + Seek),
-    id: &str,
-    folder: &Path,
-    check: impl Fn(&[u8]) -> Option<(u32, u64)>,
-) -> Result<Pack, PackError> {
+/// The right to change the packs in one folder, which one app has at a time. The system takes
+/// it back if that app stops, so a lock is never left behind.
+pub struct Changes {
+    folder: PathBuf,
+    /// Whether the folder was made for this. It goes again if nothing was put in it.
+    made: bool,
+    _lock: File,
+}
+
+impl Changes {
+    /// Waits until no other app is changing the packs, and makes the folder if it is not
+    /// there. `None` if `cancel` is set first. Not for the thread that draws the window.
+    pub fn wait(folder: &Path, cancel: &AtomicBool) -> io::Result<Option<Self>> {
+        let mut made = false;
+        loop {
+            made |= !folder.exists();
+            fs::create_dir_all(folder)?;
+            match Self::now(folder) {
+                Ok(Some(mut changes)) => {
+                    changes.made = made;
+                    return Ok(Some(changes));
+                }
+                Ok(None) => {}
+                // Another app took the empty folder away in that moment.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Without waiting: `None` if another app has it.
+    fn now(folder: &Path) -> io::Result<Option<Self>> {
+        let path = folder.join(LOCK);
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            // Some network drives have no locks. The packs still work there.
+            Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {}
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        // Whoever had it may have taken the file away with an empty folder.
+        Ok(path.exists().then(|| Self {
+            folder: folder.to_owned(),
+            made: false,
+            _lock: lock,
+        }))
+    }
+
+    /// As [`install`], while this is held.
+    pub fn install(
+        &self,
+        file: &mut (impl Read + Seek),
+        id: &str,
+        check: impl Fn(&[u8]) -> Option<(u32, u64)>,
+    ) -> Result<Pack, PackError> {
+        let (sha256, all) = look(file, id)?;
+        let new = self.folder.join(format!(".adding-{id}"));
+        let _ = fs::remove_dir_all(&new);
+        let added = unpack(file, &all, &new, check).and_then(|instruments| {
+            let pack = Pack {
+                id: id.to_owned(),
+                sha256,
+                instruments,
+            };
+            let index = serde_json::to_vec(&pack).map_err(|_| PackError::Damaged)?;
+            write(&new.join(INDEX), &index)?;
+            replace(&new, &self.folder, id)?;
+            Ok(pack)
+        });
+        if added.is_err() {
+            let _ = fs::remove_dir_all(&new);
+        }
+        added
+    }
+}
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        let lock_only = || {
+            let all = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+            all.into_iter().all(|one| one.file_name() == LOCK)
+        };
+        if self.made && lock_only() {
+            let _ = fs::remove_file(self.folder.join(LOCK));
+            let _ = fs::remove_dir(&self.folder);
+        }
+    }
+}
+
+/// What a pack file holds, before anything is made or changed for it.
+fn look(file: &mut (impl Read + Seek), id: &str) -> Result<(String, Vec<Entry>), PackError> {
     if !is_good_name(id) {
         return Err(PackError::Damaged);
     }
     file.seek(SeekFrom::Start(0))?;
     let sha256 = sha256(file)?;
     let all = entries(file).ok_or(PackError::Damaged)?;
-    fs::create_dir_all(folder)?;
-    let new = folder.join(format!(".adding-{id}"));
-    let _ = fs::remove_dir_all(&new);
-    let added = unpack(file, &all, &new, check).and_then(|instruments| {
-        let pack = Pack {
-            id: id.to_owned(),
-            sha256,
-            instruments,
-        };
-        let index = serde_json::to_vec(&pack).map_err(|_| PackError::Damaged)?;
-        write(&new.join(INDEX), &index)?;
-        replace(&new, folder, id)?;
-        Ok(pack)
-    });
-    if added.is_err() {
-        let _ = fs::remove_dir_all(&new);
+    Ok((sha256, all))
+}
+
+/// Adds the pack to `folder` under `id`, in the place of any that had that id. `check` reads
+/// a recording, and returns its sample rate and length, or `None` if it cannot. Waits while
+/// another app changes the packs.
+pub fn install(
+    file: &mut (impl Read + Seek),
+    id: &str,
+    folder: &Path,
+    check: impl Fn(&[u8]) -> Option<(u32, u64)>,
+) -> Result<Pack, PackError> {
+    look(file, id)?;
+    let changes = Changes::wait(folder, &AtomicBool::new(false))?;
+    let changes = changes.ok_or(PackError::NotKept(io::ErrorKind::Interrupted))?;
+    changes.install(file, id, check)
+}
+
+/// Whether the folder holds any pack, even one that only a newer app can read.
+pub fn holds_packs(folder: &Path) -> bool {
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    all.into_iter()
+        .any(|one| !one.file_name().to_string_lossy().starts_with('.') && one.path().is_dir())
+}
+
+/// Runs `act` if no app is changing the packs in `folder`, which is there, and keeps others
+/// out until it has finished. `None` if one is, or if that cannot be told. Never waits.
+pub fn while_unchanged<T>(folder: &Path, act: impl FnOnce() -> T) -> Option<T> {
+    let _changes = Changes::now(folder).ok()??;
+    Some(act())
+}
+
+/// Clears what an app that stopped halfway left in `folder`. Never waits: while another app
+/// is changing the packs, what is there may be its work, so all of it is left.
+pub fn clear_leftovers(folder: &Path) {
+    let leftovers = || {
+        let all = fs::read_dir(folder).into_iter().flatten().flatten();
+        all.filter(|one| {
+            let name = one.file_name();
+            let name = name.to_string_lossy();
+            LEFT_OVER.iter().any(|start| name.starts_with(start))
+        })
+    };
+    // Nothing is made in a folder that has nothing to clear.
+    if leftovers().next().is_none() {
+        return;
     }
-    added
+    let Ok(Some(_changes)) = Changes::now(folder) else {
+        return;
+    };
+    for one in leftovers() {
+        let _ = fs::remove_dir_all(one.path()).or_else(|_| fs::remove_file(one.path()));
+    }
 }
 
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -503,15 +637,22 @@ pub fn installed(folder: &Path) -> Vec<Pack> {
     packs
 }
 
-/// Takes a pack away. Songs have copies of what they use.
+/// Takes a pack away. Songs have copies of what they use. Waits while another app changes
+/// the packs.
 pub fn remove(folder: &Path, id: &str) -> io::Result<()> {
     if !is_good_name(id) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    let Some(_changes) = Changes::wait(folder, &AtomicBool::new(false))? else {
+        return Err(io::ErrorKind::Interrupted.into());
+    };
     let old = folder.join(format!(".old-{id}"));
     let _ = fs::remove_dir_all(&old);
-    fs::rename(folder.join(id), &old)?;
-    fs::remove_dir_all(old)
+    match fs::rename(folder.join(id), &old) {
+        // Another app has already taken it away.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        renamed => renamed.and_then(|()| fs::remove_dir_all(old)),
+    }
 }
 
 /// A zip without compression, for tests.
@@ -570,6 +711,7 @@ mod tests {
             let all = fs::read_dir(&self.0).unwrap();
             let mut names: Vec<_> = all
                 .map(|one| one.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name != LOCK)
                 .collect();
             names.sort();
             names
@@ -735,6 +877,95 @@ mod tests {
         );
         assert!(matches!(found, Err(PackError::NotKept(_))), "{found:?}");
         assert_eq!(folder.names(), ["file"]);
+    }
+
+    /// The lock is free again once this returns.
+    fn held(folder: &Path) -> Changes {
+        Changes::wait(folder, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_second_change_waits_for_the_first_to_finish() {
+        let folder = Folder::new();
+        add(&folder, &zip(&good())).unwrap();
+        let first = held(&folder.0);
+        let path = folder.0.clone();
+        let adding = thread::spawn(move || {
+            install(&mut io::Cursor::new(zip(&good())), "second", &path, check)
+        });
+        let path = folder.0.clone();
+        let removing = thread::spawn(move || remove(&path, "orchestra"));
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(folder.names(), ["orchestra"]);
+        assert!(!adding.is_finished() && !removing.is_finished());
+        drop(first);
+        adding.join().unwrap().unwrap();
+        removing.join().unwrap().unwrap();
+        assert_eq!(folder.names(), ["second"]);
+    }
+
+    #[test]
+    fn packs_added_at_once_are_both_added_whole() {
+        let folder = Folder::new();
+        for _ in 0..20 {
+            let adding = ["first", "second"].map(|id| {
+                let path = folder.0.clone();
+                thread::spawn(move || install(&mut io::Cursor::new(zip(&good())), id, &path, check))
+            });
+            for one in adding {
+                one.join().unwrap().unwrap();
+            }
+            assert_eq!(installed(&folder.0).len(), 2);
+            assert_eq!(folder.names(), ["first", "second"]);
+        }
+    }
+
+    #[test]
+    fn a_wait_can_be_given_up() {
+        let folder = Folder::new();
+        let _first = held(&folder.0);
+        let second = Changes::wait(&folder.0, &AtomicBool::new(true)).unwrap();
+        assert!(second.is_none());
+    }
+
+    #[test]
+    fn leftovers_are_cleared_only_when_no_app_is_changing_the_packs() {
+        let folder = Folder::new();
+        let theirs = [".adding-a", ".download-a.zip", ".old-a", ".packs.json"];
+        // A lock file that an app which stopped left behind does not block.
+        fs::write(folder.0.join(LOCK), b"").unwrap();
+        let busy = held(&folder.0);
+        fs::create_dir(folder.0.join(theirs[0])).unwrap();
+        for file in &theirs[1..] {
+            fs::write(folder.0.join(file), b"half").unwrap();
+        }
+        clear_leftovers(&folder.0);
+        assert_eq!(folder.names(), theirs);
+        drop(busy);
+        clear_leftovers(&folder.0);
+        assert!(folder.names().is_empty());
+    }
+
+    #[test]
+    fn no_folder_is_made_until_a_pack_is_added() {
+        let outer = Folder::new();
+        let path = outer.0.join("Packs");
+        clear_leftovers(&path);
+        assert!(!path.exists());
+        let bad = install(&mut io::Cursor::new(b"PK"), "a", &path, check);
+        assert!(bad.is_err() && !path.exists());
+        let silent = install(&mut io::Cursor::new(zip(&good())), "a", &path, |_| None);
+        assert!(silent.is_err() && !path.exists());
+        install(&mut io::Cursor::new(zip(&good())), "a", &path, check).unwrap();
+        assert_eq!(installed(&path).len(), 1);
+    }
+
+    #[test]
+    fn removing_what_another_app_removed_is_no_fault() {
+        let folder = Folder::new();
+        assert!(remove(&folder.0, "orchestra").is_ok());
     }
 
     #[test]

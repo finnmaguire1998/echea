@@ -1,4 +1,5 @@
-//! Carrying the app's folders over from its old name, Freequency.
+//! Carrying the app's folders over from its old name, Freequency, and its sound packs to the
+//! library that people can see.
 //!
 //! Each folder moves with one rename, so nothing is ever copied or deleted.
 
@@ -7,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The folders that the app keeps beside other apps' folders.
+use fq_format::pack;
+
+/// The folders that the app keeps outside any song.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Folders {
     /// Settings, and songs that have not been saved.
@@ -16,29 +19,69 @@ pub struct Folders {
     pub sounds: PathBuf,
 }
 
-/// Moves the folders in `root` to their new names, if that can be done safely, and returns
-/// where they are now.
-pub fn folders(root: &Path) -> Folders {
+/// Moves the app's folder in `root` to its new name, and the sound packs to `library`, if that
+/// can be done safely, and returns where they are now.
+pub fn folders(root: &Path, library: Option<&Path>) -> Folders {
     let (old_data, data) = (root.join("Freequency"), root.join("Echea"));
-    let (old_sounds, sounds) = (root.join("Freequency Sounds"), root.join("Echea Sounds"));
-    // While a window uses the old folder, nothing is moved from under it.
-    let open = is_open(&old_data);
-    let moved = Folders {
-        data: if open && !data.is_dir() {
-            old_data.clone()
-        } else {
-            carry(&old_data, &data)
-        },
-        sounds: match (open, sounds.is_dir()) {
-            (false, _) => carry(&old_sounds, &sounds),
-            (true, true) => sounds.clone(),
-            // Even if there are none yet: the old app may be about to add some.
-            (true, false) => old_sounds.clone(),
-        },
+    // Newest first.
+    let old_sounds = [root.join("Echea Sounds"), root.join("Freequency Sounds")];
+    // While a window uses the old folder, nothing is moved from under it. An older app holds
+    // its window's lock in one or the other.
+    let old_open = is_open(&old_data);
+    let open = old_open || is_open(&data);
+    let moved_data = if old_open && !data.is_dir() {
+        old_data.clone()
+    } else {
+        carry(&old_data, &data)
+    };
+    let sounds = match library {
+        Some(library) => carry_packs(&old_sounds, &library.join("Packs"), open),
+        None => old_sounds[0].clone(),
     };
     // Only paths into a folder that is no longer there change.
-    repoint(&moved.data, &[(&old_data, &data), (&old_sounds, &sounds)]);
-    moved
+    let [newer, older] = &old_sounds;
+    repoint(
+        &moved_data,
+        &[(&old_data, &data), (newer, &sounds), (older, &sounds)],
+    );
+    Folders {
+        data: moved_data,
+        sounds,
+    }
+}
+
+/// Where the packs are, after moving them into the library if they can be.
+fn carry_packs(old: &[PathBuf], new: &Path, open: bool) -> PathBuf {
+    let Some(old) = old.iter().find(|old| pack::holds_packs(old)) else {
+        return new.to_owned();
+    };
+    // If both hold packs, neither is changed.
+    if pack::holds_packs(new) {
+        return new.to_owned();
+    }
+    if !open {
+        // Not while an app of the suite is adding or removing one.
+        pack::while_unchanged(old, || move_into(old, new));
+    }
+    // Another copy of the app may have moved them at the same moment, so look again.
+    let kept = if pack::holds_packs(new) { new } else { old };
+    kept.to_owned()
+}
+
+/// Renames `old` to `new`, making the folders above it. They go again if that fails.
+fn move_into(old: &Path, new: &Path) {
+    let missing: Vec<_> = new
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| !folder.exists())
+        .collect();
+    let above = new.parent().map(fs::create_dir_all);
+    if !matches!(above, Some(Ok(()))) || fs::rename(old, new).is_err() {
+        // Only an empty folder can be removed this way.
+        for folder in missing {
+            let _ = fs::remove_dir(folder);
+        }
+    }
 }
 
 /// Where the folder is, after moving it to its new name if it can be.
@@ -111,8 +154,24 @@ mod tests {
 
     const OLD: &str = "Freequency";
     const OLD_SOUNDS: &str = "Freequency Sounds";
+    const HIDDEN: &str = "Echea Sounds";
+    const PACKS: &str = "Music/Echea Library/Packs";
+    const PACK: &str = "Music/Echea Library/Packs/orchestra/pack.json";
 
     struct Root(PathBuf);
+
+    /// With the packs going into a made-up Music folder inside the same made-up place.
+    fn carried(root: &Root) -> Folders {
+        folders(&root.0, Some(&root.0.join("Music/Echea Library")))
+    }
+
+    /// Holds the lock of a window's or a pack's folder, as another app would.
+    fn locked(root: &Root, file: &str) -> File {
+        root.write(file, "");
+        let lock = File::open(root.0.join(file)).unwrap();
+        lock.lock().unwrap();
+        lock
+    }
 
     impl Root {
         fn new(name: &str) -> Self {
@@ -152,98 +211,143 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_that_never_had_the_old_app_uses_the_new_names() {
+    fn a_computer_with_no_packs_makes_no_folder() {
         let root = Root::new("fresh");
-        assert_eq!(folders(&root.0), root.named("Echea", "Echea Sounds"));
-        // Nothing is made until something is kept there.
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
         assert_eq!(fs::read_dir(&root.0).unwrap().count(), 0);
     }
 
     #[test]
-    fn settings_and_sound_packs_move_to_the_new_names() {
+    fn an_empty_old_folder_makes_no_folder_either() {
+        let root = Root::new("empty");
+        fs::create_dir_all(root.0.join("Echea Sounds/.adding-half")).unwrap();
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
+        assert!(!root.0.join("Music").exists());
+    }
+
+    #[test]
+    fn packs_move_into_the_library_and_settings_to_the_new_name() {
         let root = Root::new("move");
         root.write("Freequency/theme.txt", "Light");
-        root.write("Freequency Sounds/orchestra/pack.json", "{}");
-        assert_eq!(folders(&root.0), root.named("Echea", "Echea Sounds"));
+        root.write("Echea Sounds/orchestra/pack.json", "{}");
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
         assert_eq!(root.read("Echea/theme.txt").unwrap(), "Light");
-        assert_eq!(root.read("Echea Sounds/orchestra/pack.json").unwrap(), "{}");
-        assert!(!root.0.join(OLD).exists() && !root.0.join(OLD_SOUNDS).exists());
+        assert_eq!(root.read(PACK).unwrap(), "{}");
+        assert!(!root.0.join(OLD).exists() && !root.0.join(HIDDEN).exists());
         // And again, at the next start.
-        assert_eq!(folders(&root.0), root.named("Echea", "Echea Sounds"));
-        assert_eq!(root.read("Echea/theme.txt").unwrap(), "Light");
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
+        assert_eq!(root.read(PACK).unwrap(), "{}");
+    }
+
+    #[test]
+    fn packs_from_the_old_name_reach_the_library() {
+        let root = Root::new("oldest");
+        root.write("Freequency Sounds/orchestra/pack.json", "{}");
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
+        assert_eq!(root.read(PACK).unwrap(), "{}");
+        assert!(!root.0.join(OLD_SOUNDS).exists());
     }
 
     #[test]
     fn remembered_places_inside_the_old_folders_follow_them() {
-        let root = Root::new("paths");
-        let song = root.path("Freequency/Kept.echea");
-        let loops = root.path("Freequency Sounds/Loops");
-        let other = root.path("Music/Freequency");
-        root.write("Freequency Sounds/Loops/beat.wav", "");
-        root.write("Freequency/last-song.txt", &song);
-        root.write("Freequency/folders.txt", &format!("{loops}\n{other}\n"));
-        root.write("Freequency/Unsaved/1/project.txt", &song);
-        root.write("Freequency/Unsaved/1/original.txt", &song);
-        root.write("Freequency/Unsaved/1/earlier-of.txt", &song);
-        folders(&root.0);
-        let song = root.path("Echea/Kept.echea");
-        let loops = root.path("Echea Sounds/Loops");
-        assert_eq!(root.read("Echea/last-song.txt").unwrap(), song);
-        assert_eq!(
-            root.read("Echea/folders.txt").unwrap(),
-            format!("{loops}\n{other}\n")
-        );
-        for file in ["project", "original", "earlier-of"] {
-            let file = format!("Echea/Unsaved/1/{file}.txt");
-            assert_eq!(root.read(&file).unwrap(), song);
+        for sounds in [HIDDEN, OLD_SOUNDS] {
+            let root = Root::new("paths");
+            let song = root.path("Freequency/Kept.echea");
+            let loops = root.path(&format!("{sounds}/Loops"));
+            let other = root.path("Music/Freequency");
+            root.write(&format!("{sounds}/Loops/beat.wav"), "");
+            root.write("Freequency/last-song.txt", &song);
+            root.write("Freequency/folders.txt", &format!("{loops}\n{other}\n"));
+            root.write("Freequency/Unsaved/1/project.txt", &song);
+            root.write("Freequency/Unsaved/1/original.txt", &song);
+            root.write("Freequency/Unsaved/1/earlier-of.txt", &song);
+            carried(&root);
+            let song = root.path("Echea/Kept.echea");
+            let loops = root.path(&format!("{PACKS}/Loops"));
+            assert_eq!(root.read("Echea/last-song.txt").unwrap(), song);
+            assert_eq!(
+                root.read("Echea/folders.txt").unwrap(),
+                format!("{loops}\n{other}\n")
+            );
+            for file in ["project", "original", "earlier-of"] {
+                let file = format!("Echea/Unsaved/1/{file}.txt");
+                assert_eq!(root.read(&file).unwrap(), song);
+            }
         }
     }
 
     #[test]
-    fn an_open_copy_under_the_old_name_keeps_the_old_folders_until_it_closes() {
-        let root = Root::new("open");
-        root.write("Freequency/theme.txt", "Light");
-        root.write("Freequency Sounds/orchestra/pack.json", "{}");
-        root.write("Freequency/Unsaved/1/lock", "");
-        let lock = fs::File::open(root.0.join("Freequency/Unsaved/1/lock")).unwrap();
-        lock.lock().unwrap();
-        assert_eq!(folders(&root.0), root.named(OLD, OLD_SOUNDS));
-        assert_eq!(root.read("Freequency/theme.txt").unwrap(), "Light");
-        assert!(!root.0.join("Echea").exists() && !root.0.join("Echea Sounds").exists());
+    fn while_an_older_copy_is_open_nothing_moves() {
+        for (data, sounds) in [(OLD, OLD_SOUNDS), ("Echea", HIDDEN)] {
+            let root = Root::new("open");
+            root.write(&format!("{data}/theme.txt"), "Light");
+            root.write(&format!("{sounds}/orchestra/pack.json"), "{}");
+            let lock = locked(&root, &format!("{data}/Unsaved/1/lock"));
+            assert_eq!(carried(&root), root.named(data, sounds));
+            assert!(root.0.join(data).is_dir() && !root.0.join("Music").exists());
+            drop(lock);
+            assert_eq!(carried(&root), root.named("Echea", PACKS));
+            assert_eq!(root.read(PACK).unwrap(), "{}");
+        }
+    }
+
+    #[test]
+    fn nothing_moves_while_another_app_changes_the_packs() {
+        let root = Root::new("changing");
+        root.write("Echea Sounds/orchestra/pack.json", "{}");
+        let lock = locked(&root, "Echea Sounds/.lock");
+        assert_eq!(carried(&root), root.named("Echea", HIDDEN));
+        assert!(!root.0.join("Music").exists());
         drop(lock);
-        assert_eq!(folders(&root.0), root.named("Echea", "Echea Sounds"));
-        assert_eq!(root.read("Echea/theme.txt").unwrap(), "Light");
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
     }
 
     #[test]
-    fn an_open_old_copy_keeps_its_sound_packs_even_if_both_data_folders_exist() {
-        let root = Root::new("open-both");
-        root.write("Echea/theme.txt", "Light");
+    fn packs_that_cannot_be_moved_stay_where_they_are() {
+        let root = Root::new("stuck");
+        root.write("Freequency/last-song.txt", "");
         root.write("Freequency Sounds/orchestra/pack.json", "{}");
-        root.write("Freequency/Unsaved/1/lock", "");
-        let lock = fs::File::open(root.0.join("Freequency/Unsaved/1/lock")).unwrap();
-        lock.lock().unwrap();
-        assert_eq!(folders(&root.0), root.named("Echea", OLD_SOUNDS));
-        assert!(root.0.join(OLD_SOUNDS).is_dir() && !root.0.join("Echea Sounds").exists());
+        // Files in the way of the new places.
+        root.write("Echea", "");
+        root.write("Music", "");
+        assert_eq!(carried(&root), root.named(OLD, OLD_SOUNDS));
+        assert_eq!(root.read("Freequency/last-song.txt").unwrap(), "");
+        assert_eq!(
+            root.read("Freequency Sounds/orchestra/pack.json").unwrap(),
+            "{}"
+        );
     }
 
     #[test]
-    fn when_both_folders_exist_the_new_one_is_used_and_neither_changes() {
+    fn folders_made_for_a_move_that_fails_go_again() {
+        let root = Root::new("unmade");
+        // A rename onto a folder that holds something fails, as one to another disk does.
+        root.write("Echea Sounds/orchestra/pack.json", "{}");
+        move_into(&root.0.join("nowhere"), &root.0.join(PACKS));
+        assert!(!root.0.join("Music").exists());
+    }
+
+    #[test]
+    fn when_both_folders_hold_packs_the_new_one_is_used_and_neither_changes() {
         let root = Root::new("both");
-        for (folder, text) in [(OLD, "old"), ("Echea", "new")] {
-            root.write(&format!("{folder}/theme.txt"), text);
-            root.write(&format!("{folder} Sounds/theme.txt"), text);
-        }
-        root.write("Echea/last-song.txt", &root.path("Freequency/Kept.echea"));
-        assert_eq!(folders(&root.0), root.named("Echea", "Echea Sounds"));
-        for (folder, text) in [(OLD, "old"), ("Echea", "new")] {
-            assert_eq!(root.read(&format!("{folder}/theme.txt")).unwrap(), text);
-            let sounds = format!("{folder} Sounds/theme.txt");
-            assert_eq!(root.read(&sounds).unwrap(), text);
-        }
+        root.write("Echea Sounds/theirs/pack.json", "old");
+        root.write(PACK, "new");
+        root.write("Echea/folders.txt", &root.path("Echea Sounds/theirs"));
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
+        assert_eq!(root.read(PACK).unwrap(), "new");
+        assert_eq!(root.read("Echea Sounds/theirs/pack.json").unwrap(), "old");
         // The old folder is still there, so a path into it still leads somewhere.
-        let kept = root.path("Freequency/Kept.echea");
-        assert_eq!(root.read("Echea/last-song.txt").unwrap(), kept);
+        let kept = root.path("Echea Sounds/theirs");
+        assert_eq!(root.read("Echea/folders.txt").unwrap(), kept);
+    }
+
+    #[test]
+    fn an_empty_library_folder_takes_the_packs() {
+        let root = Root::new("emptied");
+        fs::create_dir_all(root.0.join(PACKS)).unwrap();
+        root.write("Echea Sounds/orchestra/pack.json", "{}");
+        assert_eq!(carried(&root), root.named("Echea", PACKS));
+        assert_eq!(root.read(PACK).unwrap(), "{}");
     }
 
     #[test]
@@ -253,20 +357,8 @@ mod tests {
         let loops = root.path("Freequency Sounds/Loops");
         root.write("Freequency/folders.txt", &loops);
         root.write("Echea", "");
-        assert_eq!(folders(&root.0), root.named(OLD, "Echea Sounds"));
-        let loops = root.path("Echea Sounds/Loops");
+        assert_eq!(carried(&root), root.named(OLD, PACKS));
+        let loops = root.path(&format!("{PACKS}/Loops"));
         assert_eq!(root.read("Freequency/folders.txt").unwrap(), loops);
-    }
-
-    #[test]
-    fn a_folder_that_cannot_be_moved_is_used_as_it_is() {
-        let root = Root::new("stuck");
-        root.write("Freequency/last-song.txt", "");
-        root.write("Freequency Sounds/orchestra/pack.json", "{}");
-        // Files in the way of the new names.
-        root.write("Echea", "");
-        root.write("Echea Sounds", "");
-        assert_eq!(folders(&root.0), root.named(OLD, OLD_SOUNDS));
-        assert_eq!(root.read("Freequency/last-song.txt").unwrap(), "");
     }
 }

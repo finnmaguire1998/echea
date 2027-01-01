@@ -87,6 +87,8 @@ MySong.echea/
 - **Projects from other people are not trusted.** Links and special files inside a project are refused, because they could lead to the user's own files. File sizes and the number of notes have limits.
 - **If its folder is moved or deleted** while it is open, the song becomes an unsaved one and the app says so.
 
+**The library** is `Music/Echea Library`, a folder that people can see, back up and share, and that Echea and the apps beside it use. So far it holds `Packs`, the recorded instruments. A song keeps its own copy of each recording it uses, so it sounds the same if the library changes. One app at a time changes the packs: it holds a lock on a file there, which the system lets go of if the app stops. A run with `--data-folder` keeps its packs inside that folder instead.
+
 ## Audio engine
 
 - The document is turned into an immutable **RenderPlan**: ordered nodes, preallocated buffers and dependency counts. Delay compensation is planned.
