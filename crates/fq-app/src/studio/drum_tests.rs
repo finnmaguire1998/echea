@@ -837,7 +837,6 @@ fn the_synths_panel_is_as_it_was_after_the_drums() {
     t.click_clip(0);
     t.show_sound_tab();
     t.turn(t.controls()[0].0, 20.0);
-    t.click_on(t.studio.sound_panel.more());
     let look = |t: &Test| -> Vec<_> {
         let controls = t.controls().into_iter();
         let value = |id| t.studio.tree.get::<Dial>(id).map(Dial::value);
@@ -846,11 +845,12 @@ fn the_synths_panel_is_as_it_was_after_the_drums() {
             .collect()
     };
     let synth = look(&t);
-    assert!(synth.len() > 30);
+    assert!(synth.len() > 10);
     t.studio.choose_place(1, &mut t.text);
     t.show_sound_tab();
     let drums = look(&t);
-    assert_eq!(drums.len(), 42);
+    // Those of the chosen drum.
+    assert_eq!(drums.len(), 7);
     // What belongs to the synth cannot be reached.
     assert!(synth.iter().all(|(id, ..)| !t.is_visible(*id)));
     t.studio.choose_place(0, &mut t.text);

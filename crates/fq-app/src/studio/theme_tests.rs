@@ -8,7 +8,7 @@ use super::{
     tests::{Test, drawn},
     *,
 };
-use crate::song_area::MUTED;
+use crate::{song_area::MUTED, synth_panels::Panel};
 
 const SMALLEST: (f32, f32) = crate::SMALLEST_WINDOW;
 const LARGE: (f32, f32) = (1280.0, 800.0);
@@ -88,9 +88,14 @@ fn palette(theme: Theme) -> Vec<Color> {
 
 /// Whether this is part of the way from a surface to a track's colour, as pictures are.
 fn is_tint(color: Color, theme: Theme) -> bool {
-    let mut tracks = (0..fq_ui::look::TRACKS).map(|place| (theme.track(place), theme.clip(place)));
+    // A picture that does nothing now is grey.
+    let grey = (theme.field_edge(), theme.card());
+    let tracks = (0..fq_ui::look::TRACKS).map(|place| (theme.track(place), theme.clip(place)));
+    let mut tracks = tracks.chain([grey]);
     tracks.any(|(track, clip)| {
-        [theme.card(), theme.panel(), clip].iter().any(|surface| {
+        // The filter's pictures have a darker surface.
+        let surfaces = [theme.card(), theme.panel(), theme.window(), clip];
+        surfaces.iter().any(|surface| {
             let steps = (0..=1_000).map(|step| surface.mix(track, step as f32 / 1_000.0));
             steps.into_iter().any(|tint| {
                 let mut parts = tint.0.iter().zip(color.0);
@@ -190,9 +195,15 @@ fn nothing_keeps_the_colours_of_another_theme() {
             assert!(t.studio.shell().is_finder_open());
         }),
         ("the sound", |t| t.show_sound_tab()),
-        ("every control of the sound", |t| {
+        ("every panel of the sound, one of them off", |t| {
             t.show_sound_tab();
-            t.click_on(t.studio.sound_panel.more_button().unwrap());
+            for panel in Panel::ALL {
+                t.studio.run(ActionId::AddPanel(panel), false, &mut t.text);
+            }
+            let switch = t.studio.sound_panel.synth().panel(Panel::Filter).switch;
+            t.studio.layout(t.size, &mut t.text);
+            t.reach(switch);
+            t.click_on(switch);
         }),
         ("effects, one of them off", |t| {
             t.show_sound_tab();

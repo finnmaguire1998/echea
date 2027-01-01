@@ -902,9 +902,6 @@ fn a_sound_file_s_usual_names_show_in_a_box_inside_the_window() {
         t.wait_for_sounds();
         t.resize(size);
         t.show_sound_tab();
-        if let Some(more) = t.studio.sound_panel.more_button() {
-            t.click_on(more);
-        }
         let controls = t.studio.sound_panel.controls();
         let named: Vec<_> = controls
             .filter_map(|(id, p)| Some((id, crate::usual_names::also_called(sampler::ID, p.id)?)))

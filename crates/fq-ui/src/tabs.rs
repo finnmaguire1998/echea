@@ -17,6 +17,9 @@ const GAP: f32 = 4.0;
 const MARK_GAP: f32 = 6.0;
 /// The line below the chosen tab.
 const LINE: f32 = 1.0;
+/// The dot after a name that has one, and the space before it.
+const DOT: f32 = 4.0;
+const DOT_GAP: f32 = 4.0;
 
 // What moves by itself.
 const LINE_X: u8 = 0;
@@ -28,6 +31,8 @@ const BRIGHT: u8 = 2;
 pub struct Tabs {
     label: String,
     names: Vec<String>,
+    /// Which names have a dot. Any that are missing have none.
+    dotted: Vec<bool>,
     shaped: Vec<TextLayout>,
     selected: usize,
     height: f32,
@@ -45,6 +50,7 @@ impl Tabs {
         Self {
             label: label.into(),
             names: tabs.iter().map(|name| (*name).to_owned()).collect(),
+            dotted: Vec::new(),
             shaped: Vec::new(),
             selected: 0,
             height: look::CONTROL_HEIGHT,
@@ -69,6 +75,15 @@ impl Tabs {
         if index < self.names.len() {
             self.selected = index;
         }
+    }
+
+    /// Puts a small dot after the names of these tabs. Returns whether that is a change.
+    pub fn set_dots(&mut self, dotted: &[bool]) -> bool {
+        let changed = self.dotted != dotted;
+        if changed {
+            self.dotted = dotted.to_vec();
+        }
+        changed
     }
 
     /// Puts a small picture after the name of one tab, whose contents are somewhere else.
@@ -200,6 +215,11 @@ impl Widget for Tabs {
                 origin: [left, row.y + (row.h - name.height()) / 2.0],
                 color,
             });
+            if self.dotted.get(index) == Some(&true) {
+                let x = row.x + x + self.padding + name.width() + DOT_GAP;
+                let dot = Rect::new(x, row.y + (row.h - DOT) / 2.0, DOT, DOT);
+                scene.fill(dot, DOT / 2.0, theme.accent());
+            }
             if let Some((_, icon)) = self.mark.filter(|_| self.is_marked(index)) {
                 let middle = left + name.width() + MARK_GAP + icon::SIZE / 2.0;
                 icon.paint(scene, [middle, row.y + row.h / 2.0], color);
@@ -307,6 +327,31 @@ mod tests {
             actions(f.down([x, row.y + 1.0], 1, NONE)),
             [Action::Selected(1)]
         );
+    }
+
+    #[test]
+    fn a_tab_can_have_a_dot_after_its_name() {
+        let (mut f, id) = three();
+        f.clear_focus();
+        let count = f.painted().len();
+        let tabs = f.tree.get_mut::<Tabs>(id).unwrap();
+        assert!(tabs.set_dots(&[false, true, false]));
+        assert!(!tabs.set_dots(&[false, true, false]));
+        let [x, width] = tabs.places().nth(1).unwrap();
+        let row = f.tree.rect(id);
+        let painted = f.painted();
+        assert_eq!(painted.len(), count + 1);
+        let dots = painted.into_iter().filter_map(|item| match item {
+            Primitive::Quad { rect, fill, .. } if rect.w == DOT => Some((rect, fill)),
+            _ => None,
+        });
+        let dots: Vec<_> = dots.collect();
+        let [(dot, color)] = dots[..] else {
+            panic!("{dots:?}");
+        };
+        assert_eq!(color, f.tree.theme().accent());
+        let end = row.x + x + width;
+        assert!(dot.x > end - look::PADDING && dot.x + dot.w < end);
     }
 
     #[test]
