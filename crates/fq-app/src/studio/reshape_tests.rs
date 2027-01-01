@@ -1142,12 +1142,6 @@ impl Test {
         self.studio.layout(self.size, &mut self.text);
     }
 
-    /// With the keyboard, which scrolls to it.
-    fn press_dice(&mut self) {
-        self.focus(self.studio.reshape.dice);
-        self.key(Key::Enter);
-    }
-
     fn slider_value(&self, id: WidgetId) -> f64 {
         self.studio.tree.get::<Slider>(id).unwrap().value()
     }
@@ -1169,7 +1163,7 @@ fn new_melody_says_to_choose_a_key_first() {
     in_c(&mut t);
     assert!(!t.is_visible(t.studio.reshape.melody.no_key));
     assert!(t.is_visible(t.studio.reshape.melody.lowest));
-    t.press_dice();
+    t.click_on(t.studio.reshape.melody.dice);
     assert!(!t.hundredths().is_empty());
 }
 
@@ -1181,7 +1175,7 @@ fn a_melody_for_an_empty_part_is_kept_as_one_step() {
     let made = t.hundredths();
     assert!(!made.is_empty());
     assert!(t.status().starts_with("Not kept yet."), "{}", t.status());
-    t.press_dice();
+    t.click_on(t.studio.reshape.melody.dice);
     assert_ne!(t.hundredths(), made);
     let made = t.hundredths();
     t.click_on(t.studio.reshape.keep);
@@ -1241,6 +1235,7 @@ fn new_melody_works_by_keyboard_in_the_smallest_window() {
     assert!(!t.hundredths().is_empty());
     let melody = &t.studio.reshape.melody;
     let ids = [
+        melody.dice,
         melody.lowest,
         melody.highest,
         melody.shortest,
@@ -1248,7 +1243,6 @@ fn new_melody_works_by_keyboard_in_the_smallest_window() {
         melody.softest,
         melody.loudest,
         melody.full,
-        t.studio.reshape.dice,
         t.studio.reshape.keep,
     ];
     t.focus(t.studio.reshape.tools);

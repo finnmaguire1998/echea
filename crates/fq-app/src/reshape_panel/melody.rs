@@ -6,7 +6,7 @@ use fq_ui::{
     tree::{Action, Tree, WidgetId},
 };
 
-use super::{Fits, choice, choose_one, number, percent, turn};
+use super::{Fits, choice, choose_one, dice_button, number, percent, turn};
 use crate::{
     label::Label,
     piano_roll,
@@ -18,6 +18,8 @@ use crate::{
 
 pub struct Controls {
     pub no_key: WidgetId,
+    /// Its own, above the controls, where it is in sight without scrolling.
+    pub dice: WidgetId,
     pub lowest: WidgetId,
     pub highest: WidgetId,
     shortest_name: WidgetId,
@@ -47,6 +49,7 @@ impl Controls {
         let loudness = |name, value: u8| Slider::new(name, "", 1.0..=127.0, 1.0, value.into());
         Self {
             no_key: tree.add(parent, Label::heading("Choose a key first.")),
+            dice: tree.add(parent, dice_button()),
             lowest: tree.add(parent, pitch("Lowest note", lowest)),
             highest: tree.add(parent, pitch("Highest note", highest)),
             shortest_name: tree.add(parent, Label::heading("Shortest note")),
@@ -84,6 +87,7 @@ impl Controls {
         turn(tree, self.loudest, melody.loudest.into());
         turn(tree, self.full, melody.full.into());
         vec![
+            self.dice,
             self.lowest,
             self.highest,
             self.shortest_name,

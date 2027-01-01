@@ -231,9 +231,8 @@ impl Widgets {
             }
             Some(Tool::Backwards | Tool::UpsideDown) | None => {}
         }
-        // Without a key, there is nothing for New melody to throw.
-        let throws =
-            |tool: &Tool| tool.has_chance() && (fits.keyed || tool.kind() != ToolKind::NewMelody);
+        // New melody has its own, at the top.
+        let throws = |tool: &Tool| tool.has_chance() && tool.kind() != ToolKind::NewMelody;
         ids.extend(tool.filter(throws).map(|_| self.dice));
         let controls = tree.get_mut::<Controls>(self.controls);
         controls.expect("this widget holds the controls").shown = ids;
@@ -260,6 +259,7 @@ impl Widgets {
         match *action {
             Action::Pressed => [
                 (self.dice, Asked::Dice),
+                (self.melody.dice, Asked::Dice),
                 (self.reset, Asked::Reset),
                 (self.cancel, Asked::Cancel),
                 (self.keep, Asked::Keep),
