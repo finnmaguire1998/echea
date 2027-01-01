@@ -24,23 +24,23 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 <h1>The free music studio for your Mac.</h1>
 <p class="lead">Make beats, write melodies, shape sounds and mix a whole song. It's open source, with no account to create.</p>
 <span class="badge">Coming soon</span>
-<div class="row"><button class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button></div>
+<div class="row"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button></div>
 </div>
-<div class="stage"><div class="win app" id="app" tabindex="0" role="region" aria-label="Picture of the app"><div class="wide">
+<div class="stage"><div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
 <img class="d" src="img/app-dark.webp" width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below."><img class="l" src="img/app-light.webp" width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below.">
 <div id="head"></div></div></div></div>
 <div class="in mid tracks"><div class="row" id="tracks">{tracks.map((name, i) => (
-<button class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}>{name}</button>
+<button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}>{name}</button>
 ))}</div><p class="small">Everything you hear was made in the app. Turn a track off to hear the song without it.</p></div>
 </div>
 
 <section id="features"><div class="in"><div class="mid"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div>
-<div class="win crop plate"><img class="d" src="img/steps-dark.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."><img class="l" src="img/steps-light.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."></div></div></section>
+<div class="win crop plate" role="group" aria-label="Picture of the drum steps"><img class="d" src="img/steps-dark.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."><img class="l" src="img/steps-light.webp" width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."></div></div></section>
 
 <section><div class="in"><div class="mid"><h2>See a sound as you shape it.</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div>
-<div class="win crop plate"><img class="d" src="img/sound-dark.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."><img class="l" src="img/sound-light.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."></div>
+<div class="win crop plate" role="group" aria-label="Picture of a sound being shaped"><img class="d" src="img/sound-dark.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."><img class="l" src="img/sound-light.webp" width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."></div>
 <div class="mid tracks"><div class="row fx">{effects.map(([file, name]) => (
-<button data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
+<button type="button" data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
 ))}</div><p class="small">One melody, with a different effect each time.</p></div></div></section>
 
 <section><div class="in"><div class="mid"><h2>Made for playing.</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads.</p></div>
@@ -113,6 +113,11 @@ play.addEventListener('click',async()=>{
     if(part<1&&wide.offsetWidth>app.clientWidth+4)app.scrollLeft=Math.max(app.scrollLeft,FROM*w+x-app.clientWidth*.7);
     requestAnimationFrame(move)};
   move()});
+// The wide pictures take the keyboard's focus only where they can be scrolled.
+const narrow=matchMedia('(max-width: 640px)');
+const focusable=()=>document.querySelectorAll('.crop').forEach(c=>narrow.matches?c.tabIndex=0:c.removeAttribute('tabindex'));
+narrow.addEventListener('change',focusable);
+focusable();
 // On a phone, start the picture at the tracks.
 if(app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
 }</script>
