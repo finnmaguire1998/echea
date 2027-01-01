@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 fq-compiler = { workspace = true }
 fq-devices = { workspace = true }
+fq-dsp = { workspace = true }
 fq-engine = { workspace = true }
 fq-format = { workspace = true }
 fq-gfx = { workspace = true }
