@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{echo, filter, reverb, tone, utility};
+use crate::{crush, echo, filter, reverb, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -241,6 +241,43 @@ const REVERB: &[EffectPreset] = &[
     ),
 ];
 
+const CRUSH: &[EffectPreset] = &[
+    preset(1, "Crunchy", &[]),
+    preset(
+        2,
+        "Old sampler",
+        &[
+            (crush::RATE, 22_000.0),
+            (crush::BITS, 12.0),
+            (crush::SMOOTH, 1.0),
+        ],
+    ),
+    preset(
+        3,
+        "Toy keyboard",
+        &[(crush::RATE, 8_000.0), (crush::BITS, 7.0)],
+    ),
+    preset(
+        4,
+        "Gravel",
+        &[
+            (crush::RATE, 6_000.0),
+            (crush::JITTER, 70.0),
+            (crush::MIX, 60.0),
+        ],
+    ),
+    preset(
+        5,
+        "Broken radio",
+        &[
+            (crush::RATE, 2_500.0),
+            (crush::BITS, 5.0),
+            (crush::JITTER, 20.0),
+            (crush::SMOOTH, 1.0),
+        ],
+    ),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -251,6 +288,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         tone::ID => TONE,
         equaliser::ID => EQUALISER,
         reverb::ID => REVERB,
+        crush::ID => CRUSH,
         _ => &[],
     }
 }
