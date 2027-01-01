@@ -8,12 +8,14 @@ use fq_time::{TICKS_PER_SIXTEENTH, grid::GridSize};
 use crate::note_edits;
 
 pub mod curves;
+pub mod intervals;
 pub mod melody;
 pub mod movements;
 pub mod ornaments;
 pub mod patterns;
 
 use curves::{Bend, Shape, Strum};
+use intervals::AddNotes;
 use melody::Melody;
 use movements::{Slide, Wobble};
 use ornaments::{Fill, Grace, Swap};
@@ -46,10 +48,11 @@ pub enum ToolKind {
     Slide,
     Wobble,
     NewMelody,
+    AddNotes,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::LineUp,
         Self::Lengths,
         Self::Loosen,
@@ -67,6 +70,7 @@ impl ToolKind {
         Self::Slide,
         Self::Wobble,
         Self::NewMelody,
+        Self::AddNotes,
     ];
 
     pub fn name(self) -> &'static str {
@@ -88,6 +92,7 @@ impl ToolKind {
             Self::Slide => "Slide",
             Self::Wobble => "Wobble",
             Self::NewMelody => "New melody",
+            Self::AddNotes => "Add notes",
         }
     }
 
@@ -111,6 +116,7 @@ impl ToolKind {
             Self::Slide => "glissando portamento glide",
             Self::Wobble => "vibrato tremolo lfo",
             Self::NewMelody => "generate random riff tune idea",
+            Self::AddNotes => "add interval octave harmony",
         }
     }
 
@@ -134,6 +140,7 @@ impl ToolKind {
             Self::Slide => "reshape.slide",
             Self::Wobble => "reshape.wobble",
             Self::NewMelody => "reshape.new_melody",
+            Self::AddNotes => "reshape.add_notes",
         }
     }
 
@@ -148,6 +155,7 @@ impl ToolKind {
                 | Self::Slide
                 | Self::Wobble
                 | Self::NewMelody
+                | Self::AddNotes
         )
     }
 
@@ -161,6 +169,7 @@ impl ToolKind {
                 Self::Slide => "Drums cannot slide.",
                 Self::Wobble => "Drums cannot wobble.",
                 Self::NewMelody => "Drums have no tune to write.",
+                Self::AddNotes => "Drums have no intervals.",
                 _ => "Drums have no chords to strum.",
             });
         }
@@ -203,6 +212,7 @@ impl ToolKind {
             Self::Slide => Tool::Slide(Slide::default()),
             Self::Wobble => Tool::Wobble(Wobble::default()),
             Self::NewMelody => Tool::Melody(Melody::default()),
+            Self::AddNotes => Tool::AddNotes(AddNotes::default()),
         }
     }
 }
@@ -316,6 +326,7 @@ pub enum Tool {
     Slide(Slide),
     Wobble(Wobble),
     Melody(Melody),
+    AddNotes(AddNotes),
 }
 
 impl Tool {
@@ -338,6 +349,7 @@ impl Tool {
             Self::Slide(_) => ToolKind::Slide,
             Self::Wobble(_) => ToolKind::Wobble,
             Self::Melody(_) => ToolKind::NewMelody,
+            Self::AddNotes(_) => ToolKind::AddNotes,
         }
     }
 
@@ -363,12 +375,15 @@ impl Tool {
     /// Whether what was acted on is chosen after it, even if nothing was chosen before, so
     /// that the notes it added are not.
     pub fn keeps_main_notes(self) -> bool {
-        matches!(self, Self::Grace(_))
+        matches!(self, Self::Grace(_) | Self::AddNotes(_))
     }
 
     /// Whether the notes that it adds are chosen after it, in place of those they came from.
     pub fn chooses_added(self) -> bool {
-        matches!(self, Self::Pattern(_) | Self::Split(_) | Self::Melody(_))
+        matches!(
+            self,
+            Self::Pattern(_) | Self::Split(_) | Self::Melody(_) | Self::AddNotes(_)
+        )
     }
 }
 
@@ -401,7 +416,7 @@ pub struct Outcome {
     pub moves: Vec<Moved>,
     /// How many notes met another, and how many they became.
     pub met: (usize, usize),
-    /// How many would have started after the end of the part.
+    /// How many there was no place for.
     pub left_out: usize,
     /// Anything else to tell the user.
     pub notice: Option<&'static str>,
@@ -503,6 +518,8 @@ struct Change {
     removed: Vec<NoteId>,
     moves: Vec<Moved>,
     notice: Option<&'static str>,
+    /// New notes that there was no place for.
+    left_out: usize,
 }
 
 impl From<Vec<Made>> for Change {
@@ -550,6 +567,7 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
         Tool::Slide(slide) => movements::slide(&notes, chosen, slide),
         Tool::Wobble(wobble) => movements::wobble(&notes, chosen, wobble),
         Tool::Melody(melody) => melody::melody(chosen, melody, &mut random),
+        Tool::AddNotes(add) => intervals::add_notes(&notes, chosen, add),
     };
     settle(chosen.notes, change)
 }
@@ -749,11 +767,13 @@ fn settle(old: &[(NoteId, Note)], change: Change) -> Outcome {
         removed,
         moves,
         notice,
+        left_out,
     } = change;
     let mut outcome = Outcome {
         removed,
         moves,
         notice,
+        left_out,
         ..Outcome::default()
     };
     let ids = (NOT_YET..).map(NoteId::new);

@@ -78,6 +78,8 @@ mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
+#[cfg(test)]
+mod interval_tests;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]

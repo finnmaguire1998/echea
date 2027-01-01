@@ -12,7 +12,9 @@ use super::*;
 use crate::{
     note_edits,
     piano_roll::{FULL, FULL_OF_MOVES},
-    reshape::{Chosen, Tool, ToolKind, curves::has_chord, movements::has_next, reshape},
+    reshape::{
+        Chosen, Tool, ToolKind, curves::has_chord, intervals::octave, movements::has_next, reshape,
+    },
     reshape_panel::{Asked, Fits},
 };
 
@@ -355,6 +357,7 @@ impl<O: Output> Studio<O> {
             apart: has_next(&notes),
             brightens: self.roll().brightens(),
             keyed: self.clip_key().is_some(),
+            octave: octave(self.clip_key()),
         };
         let pending = self.is_reshaping();
         self.reshape

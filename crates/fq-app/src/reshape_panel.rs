@@ -20,6 +20,7 @@ use crate::{
 
 mod boxes;
 pub mod curves;
+pub mod intervals;
 pub mod melody;
 pub mod movements;
 pub mod ornaments;
@@ -78,6 +79,7 @@ pub struct Widgets {
     pub ornaments: ornaments::Controls,
     pub movements: movements::Controls,
     pub melody: melody::Controls,
+    pub intervals: intervals::Controls,
     pub dice: WidgetId,
     pub reset: WidgetId,
     pub cancel: WidgetId,
@@ -101,6 +103,8 @@ pub struct Fits {
     pub brightens: bool,
     /// Whether the part has a key.
     pub keyed: bool,
+    /// How many steps of Add notes make an octave.
+    pub octave: i32,
 }
 
 impl Fits {
@@ -129,6 +133,7 @@ impl Widgets {
                 apart: true,
                 brightens: true,
                 keyed: true,
+                octave: 12,
             }),
         );
         let scroll = tree.add(panel, ScrollArea::new("Tool settings"));
@@ -152,6 +157,7 @@ impl Widgets {
             ornaments: ornaments::Controls::new(tree, controls),
             movements: movements::Controls::new(tree, controls),
             melody: melody::Controls::new(tree, controls),
+            intervals: intervals::Controls::new(tree, controls),
             dice: tree.add(controls, dice_button()),
             reset: tree.add(panel, button("Reset", false)),
             cancel: tree.add(panel, button("Cancel", true)),
@@ -176,6 +182,7 @@ impl Widgets {
             || self.ornaments.is_control(id)
             || self.movements.is_control(id)
             || self.melody.is_control(id)
+            || self.intervals.is_control(id)
     }
 
     /// Makes them agree with the tool. `pending` is whether there is a result to keep.
@@ -229,6 +236,9 @@ impl Widgets {
             Some(Tool::Melody(melody)) => {
                 ids.extend(self.melody.show(tree, melody, fits));
             }
+            Some(tool @ Tool::AddNotes(_)) => {
+                ids.extend(self.intervals.show(tree, tool, fits));
+            }
             Some(Tool::Backwards | Tool::UpsideDown) | None => {}
         }
         // New melody has its own, at the top.
@@ -251,7 +261,8 @@ impl Widgets {
             let patterns = curves.or_else(|| self.patterns.set(id, action, tool));
             let ornaments = patterns.or_else(|| self.ornaments.set(id, action, tool));
             let movements = ornaments.or_else(|| self.movements.set(id, action, tool));
-            movements.or_else(|| self.melody.set(id, action, tool))
+            let melody = movements.or_else(|| self.melody.set(id, action, tool));
+            melody.or_else(|| self.intervals.set(id, action, tool))
         };
         if let Some(tool) = tool.and_then(set) {
             return Some(Asked::Set(tool));
