@@ -731,10 +731,12 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::PasteEffect => (false, self.paste_refusal()?),
-            ActionId::Effect(effect_row::Choice::CopyAll) => (
-                !self.effect_ids().is_empty() && !self.on_pad(),
-                "This track has no effects.",
-            ),
+            ActionId::Effect(effect_row::Choice::CopyAll) if self.on_pad() => {
+                (false, "Effects on a drum pad cannot be copied.")
+            }
+            ActionId::Effect(effect_row::Choice::CopyAll) => {
+                (!self.effect_ids().is_empty(), "This track has no effects.")
+            }
             ActionId::Effect(choice) => {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {

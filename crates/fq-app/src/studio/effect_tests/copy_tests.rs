@@ -303,6 +303,8 @@ fn a_song_full_of_echoes_can_still_move_one() {
     let moving = t.studio.drop_label(effect, to, false);
     assert_eq!(moving, format!("Move Echo to {}", t.name_of_track(1)));
     assert_eq!(t.studio.drop_label(effect, to, true), effect_row::SONG_FULL);
+    t.studio.send_effect(effect, to, false);
+    assert_eq!((t.effects_of(0).len(), t.effects_of(1).len()), (0, 1));
 }
 
 #[test]
@@ -336,6 +338,7 @@ fn a_move_while_playing_does_not_click() {
     let (left, _) = t.device.record(9_600);
     let to = t.track(1);
     t.studio.send_effect(id, to, false);
+    assert_eq!((t.effects_of(0).len(), t.effects_of(1).len()), (0, 1));
     let (after, _) = t.device.record(9_600);
     let joined = [left[left.len() - 1]].into_iter().chain(after);
     let joined: Vec<_> = joined.collect();
