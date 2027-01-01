@@ -17,6 +17,29 @@ pub(super) enum Rows {
     Pads(u128),
 }
 
+impl PianoRoll {
+    /// The drums of a drum part, as pitch and name, from the top row down.
+    pub fn drums(&self) -> Vec<(u8, String)> {
+        let rows = (0..self.rows.len()).filter(|_| self.is_drums());
+        let drum = |row| Some((self.rows.pitch(row)?, self.row_name(row)));
+        rows.filter_map(drum).collect()
+    }
+
+    /// The drum that is meant, if none is named: that of the chosen hits if they are all of
+    /// one, or else the one where the keyboard is.
+    pub fn meant_drum(&self) -> Option<u8> {
+        if !self.is_drums() {
+            return None;
+        }
+        let chosen = self.notes.iter().filter(|(id, _)| self.chosen.contains(id));
+        let mut pitches = chosen.map(|(_, note)| note.pitch);
+        let first = pitches.next();
+        let one = first.filter(|first| pitches.all(|pitch| pitch == *first));
+        let here = Some(self.pitch).filter(|pitch| self.rows.row(*pitch).is_some());
+        one.or(here).or_else(|| self.rows.pitch(self.rows.len() - 1))
+    }
+}
+
 /// The pitch of the pad in this row, counted from the top.
 pub(super) fn pad_pitch(mut pads: u128, row: usize) -> Option<u8> {
     for _ in 0..row {
