@@ -443,7 +443,7 @@ impl SoundPanel {
             },
         );
         let items = add_items(false);
-        let (board_holder, board) = PadBoard::new(tree, area, items.clone().into());
+        let (board_holder, board) = PadBoard::new(tree, area, items.clone());
         let add_panel = || MenuButton::new(ADD_PANEL, Vec::new());
         let (map, map_add) = RouteMap::add(tree, area, |tree, map| tree.add(map, add_panel()));
         let chain = tree.add(area, Chain::new(map_shows));
@@ -617,11 +617,14 @@ impl SoundPanel {
             false => self.full,
         };
         let items = add_items(self.can_paste);
-        let menu = tree.get_mut::<MenuButton>(self.add);
-        let menu = menu.expect("this widget is a menu");
-        if menu.items() != items {
-            menu.set_items(items);
-            changed = true;
+        // The one above the pads of a drum track has the same items.
+        for id in [self.add, self.board.add] {
+            let menu = tree.get_mut::<MenuButton>(id);
+            let menu = menu.expect("this widget is a menu");
+            if menu.items() != items {
+                menu.set_items(items.clone());
+                changed = true;
+            }
         }
         if self.is_synth() {
             changed |= self.show_map(tree, sound, color, &names, &row);

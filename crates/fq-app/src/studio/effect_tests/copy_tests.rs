@@ -1,7 +1,7 @@
 //! Copies and moves effects between tracks as a person would.
 
 use fq_model::{Song, TrackId};
-use fq_ui::tree::Modifiers;
+use fq_ui::{menu::MenuItem, tree::Modifiers};
 
 use super::*;
 
@@ -264,6 +264,22 @@ fn another_song_has_nothing_to_paste() {
     t.save_as(folder.join("Two.echea"));
     t.open(folder.join("One.echea"));
     assert_eq!(t.studio.paste_refusal(), Some("Copy an effect first."));
+}
+
+#[test]
+fn the_menu_above_the_pads_pastes_to_the_whole_track() {
+    let mut t = two_tracks(1);
+    t.do_to(0, COPY, Mouse);
+    // A drum track.
+    t.add_with(1);
+    t.show_sound_tab();
+    let add = t.studio.sound_panel.board.add;
+    let menu = t.studio.tree.get::<MenuButton>(add).unwrap();
+    assert_eq!(menu.items().len(), EFFECTS.len() + 1);
+    assert_eq!(
+        menu.items()[EFFECTS.len()],
+        MenuItem::new("Paste effect").line_above()
+    );
 }
 
 #[test]

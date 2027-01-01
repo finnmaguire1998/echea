@@ -725,10 +725,7 @@ impl<O: Output> Studio<O> {
                     (self.room_for(kind), effect_row::SONG_FULL)
                 }
             }
-            ActionId::PasteEffect => match self.paste_refusal() {
-                Some(reason) => (false, reason),
-                None => return None,
-            },
+            ActionId::PasteEffect => (false, self.paste_refusal()?),
             ActionId::Effect(effect_row::Choice::CopyAll) => (
                 !self.effect_ids().is_empty() && !self.on_pad(),
                 "This track has no effects.",
