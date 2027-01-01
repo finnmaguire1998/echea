@@ -155,6 +155,18 @@ impl History {
     }
 }
 
+/// How far a bar reaches under the one after it. Edges that only met would leave a faint
+/// seam between them.
+const OVERLAP: f32 = 0.5;
+
+impl Bar {
+    /// Where it is drawn from, and how wide, in a picture this wide that starts here.
+    fn span(&self, from: f32, width: f32) -> (f32, f32) {
+        let x = from + self.left * width;
+        (x, (self.right - self.left) * width + OVERLAP)
+    }
+}
+
 /// Faint lines with their numbers.
 const MARKS: [(f32, &str); 2] = [(-12.0, "−12"), (-36.0, "−36")];
 /// Between the edge of the picture and its words.
@@ -327,8 +339,7 @@ impl Widget for HistoryPicture {
         let y_at = |up: f32| area.y + (1.0 - up) * area.h;
         scene.push_clip(area);
         for bar in self.history.bars(area.w) {
-            let x = area.x + bar.left * area.w;
-            let width = (bar.right - bar.left) * area.w;
+            let (x, width) = bar.span(area.x, area.w);
             let (top, out, bottom) = (y_at(bar.top), y_at(bar.out), area.y + area.h);
             if bottom > out {
                 let soft = Rect::new(x, out, width, bottom - out);
@@ -512,6 +523,22 @@ mod tests {
         }
         // The highest in each is kept.
         assert!(history.bars(100.0).iter().all(|bar| bar.top == 1.0));
+    }
+
+    #[test]
+    fn neighbouring_bars_overlap_so_that_no_seam_shows_between_them() {
+        let (first, next) = (bar(0.0, 0.25), bar(0.25, 0.5));
+        let (x, width) = first.span(10.0, 101.0);
+        assert!(x + width >= next.span(10.0, 101.0).0 + OVERLAP);
+    }
+
+    fn bar(left: f32, right: f32) -> Bar {
+        Bar {
+            left,
+            right,
+            top: 1.0,
+            out: 0.5,
+        }
     }
 
     #[test]
