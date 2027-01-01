@@ -188,7 +188,12 @@ impl Links {
         let reached = (to - at).abs() <= NEAR;
         let passed = link.last.is_some_and(|last| (last - at) * (to - at) <= 0.0);
         link.last = Some(to);
-        (held || reached || passed).then_some(to)
+        if !(held || reached || passed) {
+            // The knob has moved away from where it left a control, so it holds none.
+            link.left = None;
+            return None;
+        }
+        Some(to)
     }
 
     /// Notes where a turn left the control, which may not be exactly where it asked.
@@ -356,6 +361,18 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_knob_that_did_not_take_hold_of_another_control_has_let_go_of_the_first() {
+        let mut links = Links::default();
+        links.connect(at(64), cutoff());
+        assert_eq!(links.turn(at(64), 0.5), Some(0.5));
+        links.left(KNOB, 0.5);
+        // On another track, where it does not reach the control.
+        assert_eq!(links.turn(at(20), 0.9), None);
+        // Back on the first, it must pass the value again.
+        assert_eq!(links.turn(at(10), 0.5), None);
     }
 
     #[test]

@@ -227,6 +227,30 @@ fn nothing_jumps_until_the_knob_passes_the_value() {
 }
 
 #[test]
+fn a_knob_does_nothing_while_something_is_asked() {
+    let mut midi = Midi::new();
+    midi.link(Target::MainVolume, 127);
+    midi.turn(0);
+    assert_eq!(midi.main_volume(), -60.0);
+    midi.run(ActionId::Export);
+    assert!(midi.t.studio.files.is_asking());
+    midi.turn(127);
+    assert_eq!(midi.main_volume(), -60.0);
+}
+
+#[test]
+fn a_turn_made_before_connect_a_knob_is_not_the_one_connected() {
+    let mut midi = Midi::new();
+    // It arrives, and the window has not taken it in yet.
+    midi.control_on(PIANO, KNOB, 5);
+    midi.t.studio.connect_knob(Target::MainVolume);
+    midi.t.studio.update();
+    assert!(!midi.t.studio.is_knob_linked(&Target::MainVolume));
+    midi.turn(6);
+    assert!(midi.t.studio.is_knob_linked(&Target::MainVolume));
+}
+
+#[test]
 fn one_turn_of_a_knob_is_one_undo_step() {
     let mut midi = Midi::new();
     let start = Instant::now();

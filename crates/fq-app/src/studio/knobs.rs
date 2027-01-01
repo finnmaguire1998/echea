@@ -218,6 +218,9 @@ impl<O: Output> Studio<O> {
     pub(super) fn connect_knob(&mut self, target: Target) {
         self.note_message = None;
         self.from_keyboard.has_none = !self.keyboards.any_connected();
+        // What was turned before now is not the knob that is being asked for.
+        self.from_keyboard.waiting = None;
+        self.follow_knobs();
         self.from_keyboard.waiting = Some(target);
     }
 
@@ -266,7 +269,7 @@ impl<O: Output> Studio<O> {
             return true;
         }
         // Nothing moves under a drag, or in a song that may be about to close.
-        if self.pressed || self.waits_for_answer() {
+        if self.pressed || self.files.is_asking() {
             return false;
         }
         let Some(target) = self.from_keyboard.links.target(turned.knob).cloned() else {
