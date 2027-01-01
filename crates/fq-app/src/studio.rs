@@ -2703,6 +2703,8 @@ mod keep_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod lane_key_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod layout_tests;

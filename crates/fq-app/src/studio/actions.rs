@@ -245,6 +245,7 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::OctaveDown => "Octave down",
         NoteAction::StretchLonger => "Stretch longer",
         NoteAction::StretchShorter => "Stretch shorter",
+        NoteAction::EditLane => "Edit the lane with keys",
         NoteAction::Fit => "Show the whole clip",
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
@@ -619,7 +620,10 @@ impl<O: Output> Studio<O> {
             ActionId::Draw | ActionId::Snap => {
                 (!self.roll().shows_steps(), "Turn steps off first.")
             }
-            ActionId::Louder | ActionId::Quieter => (self.roll().has_target(), CHOOSE),
+            ActionId::Louder | ActionId::Quieter => {
+                let roll = self.roll();
+                (roll.has_target() || roll.lane_place().is_some(), CHOOSE)
+            }
             ActionId::ShowLane(lane) => {
                 if lane != Lane::Loudness && self.roll().is_drums() {
                     (false, "Drum tracks only have loudness.")
@@ -640,6 +644,7 @@ impl<O: Output> Studio<O> {
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
                     NoteAction::OpenUp => "No low notes crowd each other.",
+                    NoteAction::EditLane => "Show the pedal or a wheel first.",
                     NoteAction::StretchLonger | NoteAction::StretchShorter
                         if roll.shows_steps() =>
                     {

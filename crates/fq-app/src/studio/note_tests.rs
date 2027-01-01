@@ -1973,6 +1973,8 @@ fn more_shows_what_can_be_used() {
         ToKey,
         ClearMoves,
         OpenUp,
+        // No lane shows.
+        EditLane,
         // One note has no spacing to stretch.
         StretchLonger,
         StretchShorter,
@@ -2005,6 +2007,7 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::ClearMoves
             | NoteAction::StretchLonger
             | NoteAction::StretchShorter
+            | NoteAction::EditLane
             | NoteAction::OpenUp
             | NoteAction::MarkCrowded => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
@@ -2021,6 +2024,7 @@ fn every_item_in_more_works_like_its_keys() {
             NoteAction::Join
                 | NoteAction::StretchLonger
                 | NoteAction::StretchShorter
+                | NoteAction::EditLane
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp

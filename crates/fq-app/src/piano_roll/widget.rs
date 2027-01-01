@@ -45,6 +45,8 @@ impl Widget for PianoRoll {
                 modifiers,
             } => {
                 ctx.request_focus();
+                // The pointer takes over from the keyboard.
+                self.lane_place = None;
                 (self.pointer, self.pressed) = (point, true);
                 self.press(ctx.size(), point, clicks, modifiers);
             }
@@ -161,6 +163,13 @@ impl Widget for PianoRoll {
                 if !self.moved(across, down) {
                     return Handled::No;
                 }
+            }
+            Event::KeyDown {
+                key,
+                modifiers,
+                repeat,
+            } if self.takes_lane_key(key, modifiers) => {
+                self.lane_key(key, modifiers, repeat);
             }
             Event::KeyDown {
                 key: Key::Escape, ..
@@ -300,7 +309,8 @@ impl Widget for PianoRoll {
         ] {
             scene.fill(edge, 0.0, theme.field_edge());
         }
-        if ctx.shows_ring() {
+        self.paint_lane_place(lane, theme, scene);
+        if ctx.shows_ring() && self.lane_place().is_none() {
             let step = self.tick..self.tick + self.grid.ticks();
             let here = self.area(roll, self.pitch, step);
             // Room for the whole ring at the edges, but only if the step shows.

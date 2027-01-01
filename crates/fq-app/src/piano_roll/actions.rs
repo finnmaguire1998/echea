@@ -24,6 +24,7 @@ impl PianoRoll {
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
+            NoteAction::EditLane => self.lane_for_keys().control().is_some(),
             NoteAction::StretchLonger => self.can_stretch(true),
             NoteAction::StretchShorter => self.can_stretch(false),
             _ if self.chosen.is_empty() => false,
@@ -113,6 +114,7 @@ impl PianoRoll {
             NoteAction::OctaveUp => self.nudge_octave(true),
             NoteAction::OctaveDown => self.nudge_octave(false),
             NoteAction::Fit => self.fit(),
+            NoteAction::EditLane => self.enter_lane(),
             NoteAction::StretchLonger => self.stretch_by_step(true),
             NoteAction::StretchShorter => self.stretch_by_step(false),
             NoteAction::Quantise => self.quantise(),

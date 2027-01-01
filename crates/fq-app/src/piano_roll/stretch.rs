@@ -198,7 +198,7 @@ impl PianoRoll {
         let grid = self.grid(roll);
         scene.push_clip(Rect::new(grid.x, roll.y, grid.w, NUMBERS));
         for rect in rects {
-            scene.fill(rect, 1.0, theme.text());
+            scene.fill(rect, 1.0, theme.faint_text());
         }
         scene.pop_clip();
     }

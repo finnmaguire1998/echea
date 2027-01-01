@@ -94,6 +94,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose all (⌘A), cut (⌘X), copy (⌘C), paste (⌘V), duplicate (⌘D) or delete (⌫).
 - Hold ⌥ while dragging to move copies.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
+- Choose two or more notes that start at different times and a thin bar shows above them. Drag a handle at either end to make the phrase longer or shorter, with the spacing kept, by grid steps or freely with ⌘. The status line says the new size, such as 150%. "Stretch longer" and "Stretch shorter" in Find and the menu do it a grid step at a time.
 - Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
 - Double a clip from the same menu, which copies its notes into the new half.
 - A long clip stays wholly in view after its length changes.
@@ -107,6 +108,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
 - Change how loud notes are with the bars under the grid, or with ⌘↑ and ⌘↓.
 - See and draw what the pedal and the wheels do under the grid. While the notes have nearly all the window, a menu chooses loudness, pedal, bend or wheel.
+- With the pedal or a wheel showing, choose "Edit the lane with keys" from Find or the menu. ← and → move the chosen stretch, ⇧ with them changes where it ends, ⌥⇧ where it starts, and ⌥ goes to the stretch before or after. ↑ and ↓ change a wheel's value a little and Page Up and Page Down a lot. Enter adds or removes one, and Escape goes back to the notes.
 - Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
 - Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.

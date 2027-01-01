@@ -49,6 +49,7 @@ mod actions;
 mod crowding;
 mod in_key;
 mod keyboard;
+mod lane_keys;
 mod lower_lane;
 mod note_drag;
 mod paint;
@@ -189,6 +190,8 @@ pub enum NoteAction {
     ClearMoves,
     OctaveUp,
     OctaveDown,
+    /// The keyboard goes to the pedal or a wheel, in the lane below the notes.
+    EditLane,
     /// Chosen notes with different starts take up a step of the grid more, or less.
     StretchLonger,
     StretchShorter,
@@ -207,7 +210,7 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::ChooseAll,
         Self::Cut,
         Self::Copy,
@@ -220,6 +223,7 @@ impl NoteAction {
         Self::OctaveDown,
         Self::StretchLonger,
         Self::StretchShorter,
+        Self::EditLane,
         Self::ToKey,
         Self::OpenUp,
         Self::MarkCrowded,
@@ -385,6 +389,8 @@ pub struct PianoRoll {
     lane_moves: [move_lane::Points; 3],
     /// The same for one of them, being changed with the pointer.
     lane_drag: Option<LaneDrag>,
+    /// Where the keyboard is in that lane, while it works there.
+    lane_place: Option<i64>,
     /// How many ticks a point lasts when a line is drawn.
     move_step: i64,
     /// The instrument, and its control for how far it bends notes.
@@ -583,6 +589,7 @@ impl PianoRoll {
             loudness: None,
             lane_moves: Default::default(),
             lane_drag: None,
+            lane_place: None,
             move_step: 1,
             kind: String::new(),
             bend_control: None,
@@ -612,6 +619,7 @@ impl PianoRoll {
             return;
         }
         self.cancel_drag();
+        self.lane_place = None;
         let new = View {
             rows: self.rows,
             steps: true,
@@ -935,6 +943,7 @@ impl PianoRoll {
     pub fn choose_lane(&mut self, lane: Lane) {
         if lane != self.lane {
             self.cancel_drag();
+            self.lane_place = None;
             self.lane = lane;
         }
     }
