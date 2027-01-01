@@ -2,7 +2,6 @@
 
 use std::f32::consts::TAU;
 use std::hint::black_box;
-use std::iter;
 use std::sync::Arc;
 
 use fq_dsp::smoother::Smoother;
@@ -10,6 +9,8 @@ use fq_engine::device::{
     Curve, Device, DeviceDescriptor, DeviceEvent, DeviceKind, ParameterDescriptor, ParameterId,
     ParameterKind, ProcessConfig, ProcessContext, Tail, TimedEvent,
 };
+
+use crate::effect::copy;
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.echo";
@@ -172,14 +173,6 @@ impl Device for Echo {
             0
         };
         Tail::Samples((1 + later) * sound.distance.longest() as u64)
-    }
-}
-
-/// Copies the sound, with silence where there is none.
-fn copy(from: &[f32], to: &mut [f32]) {
-    let from = from.iter().copied().chain(iter::repeat(0.0));
-    for (to, from) in to.iter_mut().zip(from) {
-        *to = from;
     }
 }
 

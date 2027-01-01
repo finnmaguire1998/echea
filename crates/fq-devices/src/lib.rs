@@ -9,6 +9,7 @@ mod effect;
 pub mod effect_presets;
 pub mod equaliser;
 pub mod filter;
+mod level;
 mod lines;
 pub mod one_drum;
 pub mod phrases;
