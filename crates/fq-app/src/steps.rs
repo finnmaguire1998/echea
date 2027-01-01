@@ -4,10 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use fq_gfx::{Rect, Scene};
+use fq_gfx::{Primitive, Rect, Scene};
 use fq_model::{MIDI_MAX, Note};
 use fq_time::{TICKS_PER_QUARTER, grid::GridSize};
 use fq_ui::look::Theme;
+
+use crate::piano_roll::{OFF_BORDER, OFF_EDGE, OFF_FILL};
 
 /// The narrowest that a step is at first.
 pub const FIRST_WIDTH: f64 = 14.0;
@@ -173,6 +175,22 @@ pub fn paint_empty(step: Rect, is_between: bool, theme: Theme, scene: &mut Scene
         theme.step()
     };
     scene.fill(inside(step), CORNER, color);
+}
+
+/// A step whose hits are all switched off: a hollow box.
+pub fn paint_off(step: Rect, chosen: bool, place: u8, theme: Theme, scene: &mut Scene) {
+    let color = if chosen {
+        theme.chosen_note()
+    } else {
+        theme.track_note(place, MIDI_MAX)
+    };
+    scene.push(Primitive::Quad {
+        rect: inside(step),
+        radius: CORNER,
+        fill: color.with_opacity(OFF_FILL),
+        border: OFF_EDGE,
+        border_color: color.with_opacity(OFF_BORDER),
+    });
 }
 
 /// Shows that a click would add a hit here, on a track with this place in the palette.
