@@ -95,7 +95,7 @@ check_github() { # <pull request number> <commit> <description>
   if grep -qiE $'^mends main[[:space:]]*$' <<<"$3"; then return; fi
   # A cancelled run says nothing either way, so look past it.
   if ! { runs=$(gh api "repos/{owner}/{repo}/actions/workflows/check.yml/runs?branch=main&event=push&status=completed&per_page=30") \
-    && main=$(jq -er '[.workflow_runs[].conclusion | select(. == "success" or . == "failure" or . == "timed_out")]
+    && main=$(jq -er '[.workflow_runs[].conclusion | select(. == "success" or . == "failure" or . == "timed_out" or . == "startup_failure")]
       | first // "none"' <<<"$runs"); }; then
     refuse "#$n: GitHub did not answer about main, so nothing could be checked."
     return

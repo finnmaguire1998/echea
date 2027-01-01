@@ -17,11 +17,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to a branch replaces its run. A run on main is left to finish,
-# because only those runs save the cache.
+# A newer push to a pull request replaces its run. Each commit on main has a
+# group of its own, so that no run there is ever cancelled: a cancelled run looks
+# like a failure, and would hide a real one.
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: check-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 env:
   # Smaller and quicker builds. Nothing here is run in a debugger.
@@ -106,14 +107,14 @@ jobs:
         run: scripts/check.sh $PART
       # The project's own files are built afresh every time, so leave them out.
       - name: Tidy the cache
-        if: ${{ success() && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/project-thread-1tmhkh') && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
         run: |
           for name in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
             cargo clean -p "$name"
             CARGO_TARGET_DIR=target/wasm cargo clean -p "$name" --target wasm32-unknown-unknown
           done
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ success() && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/project-thread-1tmhkh') && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
         with:
           path: *cached
           key: ${{ steps.cache.outputs.cache-primary-key }}

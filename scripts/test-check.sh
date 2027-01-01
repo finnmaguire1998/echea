@@ -41,7 +41,7 @@ lacks() { if grep -qF -- "$1" <<<"$ran"; then fail "$2 ran: $1"; fi; }
 
 everything='cargo test --workspace --locked --no-fail-fast'
 others='cargo test --workspace --exclude fq-app --locked --no-fail-fast'
-layout='cargo test -p fq-app --locked --no-fail-fast layout_tests'
+layout='cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests'
 both=(.claude/hooks/test.sh scripts/test-board.sh scripts/test-miri.sh scripts/test-check.sh
   scripts/test-app-changed.sh 'cargo fmt' 'cargo clippy')
 linux_only=('cargo deny' 'cargo build')
@@ -69,6 +69,23 @@ FAKE_FAIL='layout_tests' run mac
 run everything
 [ $status -eq 2 ] || fail "an unknown part was not refused"
 [ -z "$ran" ] || fail "an unknown part ran something"
+
+# Every test of the app that builds or behaves differently on a Mac must be one
+# that `mac` runs, so that a new one cannot be left out of GitHub's Mac job.
+app=$here/../crates/fq-app/src
+chosen=$(sed -n 's/.*cargo test -p fq-app .* -- \([^;]*\);.*/\1/p' "$here/check.sh")
+for file in $(cd "$app" && grep -rlF 'target_os = "macos"' .); do
+  grep -qF '#[test]' "$app/$file" || continue
+  name=${file#./}
+  name=${name%.rs}
+  name=${name//\//::}
+  covered=
+  # A file's tests are in `name` itself or in `name::tests`.
+  for filter in $chosen; do
+    case $name in *"${filter%::tests}") covered=1 ;; esac
+  done
+  [ -n "$covered" ] || fail "crates/fq-app/src/$file has tests for a Mac that check.sh mac does not run"
+done
 
 if [ $failures -ne 0 ]; then
   echo "$failures checks of check.sh failed." >&2

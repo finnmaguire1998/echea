@@ -43,9 +43,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 pids=()
 if [ "$part" = mac ]; then
-  # Of the app's many tests, only the layout ones have some that need a Mac.
+  # Of the app's many tests, only some need a Mac. scripts/test-check.sh fails if
+  # a file with such a test is left out here.
   { cargo test --workspace --exclude fq-app --locked --no-fail-fast \
-    && cargo test -p fq-app --locked --no-fail-fast layout_tests; } & pids+=($!)
+    && cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests; } & pids+=($!)
 else
   cargo test --workspace --locked --no-fail-fast & pids+=($!)
   cargo deny --locked check licenses bans sources & pids+=($!)

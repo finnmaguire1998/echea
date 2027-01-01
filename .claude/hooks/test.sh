@@ -357,6 +357,8 @@ passed; comments
 refuses "no review, with a passing app check" require-review.sh "$repo" "$merge" "$fit"
 passed; main_runs failure success
 refuses "main is failing" require-review.sh "$repo" "$merge" "main has failed"
+passed; main_runs startup_failure success
+refuses "the check on main could not start" require-review.sh "$repo" "$merge" "main has failed"
 passed; main_runs cancelled failure
 refuses "main failed before a cancelled run" require-review.sh "$repo" "$merge" "main has failed"
 passed; main_runs cancelled success failure
