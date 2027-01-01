@@ -26,9 +26,11 @@ The first version. It runs on macOS.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
 - A mixer with volume, pan, mute, solo and level meters.
+- Open the Mixer in a window of its own, beside the notes or on another screen.
 
 ### The app
 
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- Send feedback from the app, as a ready-filled email.
 
 [What you can do today](docs/implemented-features.md) has the whole list.
