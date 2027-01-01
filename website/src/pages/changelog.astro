@@ -1,0 +1,44 @@
+---
+import { readFileSync } from 'node:fs';
+import Base from '../layouts/Base.astro';
+import Next from '../components/Next.astro';
+
+// The repository's changelog: "## version (note)", then paragraphs, "### group" and "- line".
+// A line that only points to another file, such as the full list of features, is left out.
+type Group = { name: string; lines: string[] };
+const versions: { name: string; note: string; intro: string[]; groups: Group[] }[] = [];
+let open: string[] | undefined;
+for (const line of readFileSync('../CHANGELOG.md', 'utf8').split('\n')) {
+  const version = line.match(/^## (\S+)\s*(?:\((.+)\))?/);
+  const now = versions.at(-1);
+  if (version) { versions.push({ name: version[1], note: version[2] ?? '', intro: [], groups: [] }); open = undefined; }
+  else if (!now || !line.trim() || line.startsWith('[')) open = undefined;
+  else if (line.startsWith('### ')) { now.groups.push({ name: line.slice(4), lines: [] }); open = undefined; }
+  else if (line.startsWith('- ')) { open = now.groups.at(-1)?.lines; open?.push(line.slice(2)); }
+  // A line that carries on from the one above it.
+  else if (open) open[open.length - 1] += ` ${line.trim()}`;
+  else { open = now.intro; open.push(line); }
+}
+// A link reads as its words.
+const words = (text: string) => text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+const [latest] = versions;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+---
+
+<Base
+  page="changelog/"
+  title="Changelog | Echea"
+  description="What changed in each version of Echea."
+>
+<div class="in banner aside"><div class="say"><h1>What changed.</h1><p class="lead">Every version of Echea, newest first.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="show figure"><p class="big">{latest.name}</p><p class="figure-note">{capital(latest.note)}</p></div></div>
+
+{versions.map((version, at) => (
+<section class="log"><div class="in"><div class="head"><h2>{at === 0 ? 'In this version' : version.name}</h2>{at > 0 && version.note && <p class="small">{capital(version.note)}</p>}</div>
+{version.intro.map((text) => <p class="lead">{words(text)}</p>)}
+{version.groups.map((group) => (
+<h3>{group.name}</h3><ul>{group.lines.map((line) => <li>{words(line)}</li>)}</ul>
+))}</div></section>
+))}
+<Next path="roadmap/" name="Roadmap" about="What is coming next." />
+</Base>
