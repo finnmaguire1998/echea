@@ -13,6 +13,7 @@ mod drop;
 mod edge_scroll;
 mod effect_row;
 mod export;
+mod feedback;
 mod file_browser;
 mod file_index;
 mod file_preview;
@@ -701,6 +702,11 @@ impl ApplicationHandler<Message> for App {
         self.drop_files();
         while let Some(request) = self.studio.next_request() {
             self.handle(request, event_loop);
+        }
+        if let Some(address) = self.studio.take_mail() {
+            let opened = fq_platform::about_mac::open_mail(&address);
+            self.studio.mail_opened(opened);
+            self.show_change();
         }
         self.show_title();
         #[cfg(target_os = "macos")]

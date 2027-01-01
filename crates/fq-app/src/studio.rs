@@ -73,6 +73,7 @@ mod browser_tests;
 mod context;
 mod dropping;
 mod effects;
+mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
@@ -206,6 +207,8 @@ struct Ids {
     /// Opens the box that finds actions.
     find: WidgetId,
     finder: WidgetId,
+    /// The box of Send feedback.
+    feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
 }
@@ -265,6 +268,7 @@ impl Ids {
             start_empty: self.start_empty,
             output: self.output,
             finder: self.finder,
+            feedback: self.feedback,
             packs: self.packs,
         }
     }
@@ -385,6 +389,10 @@ pub struct Studio<O> {
     settings: Option<SettingsFile>,
     /// What went wrong with that file, until the next key or click outside the box.
     settings_message: Option<&'static str>,
+    /// Had the keyboard before the box of Send feedback opened.
+    feedback_back: Option<WidgetId>,
+    /// An email to open, until the window takes it.
+    mail: Option<String>,
 }
 
 impl<O: Output> Studio<O> {
@@ -498,6 +506,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -578,6 +587,8 @@ impl<O: Output> Studio<O> {
             asking: Asking::default(),
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
+            feedback_back: None,
+            mail: None,
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -952,6 +963,7 @@ impl<O: Output> Studio<O> {
                     self.save_instruments();
                 }
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
+                _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
@@ -2599,6 +2611,8 @@ mod effect_tests;
 mod end_marker_tests;
 #[cfg(test)]
 mod export_tests;
+#[cfg(test)]
+mod feedback_tests;
 #[cfg(test)]
 pub(crate) mod file_tests;
 #[cfg(test)]

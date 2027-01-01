@@ -327,6 +327,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
+            ActionId::SendFeedback => "Send feedback",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -855,6 +856,9 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        if self.shell().is_feedback_open() {
+            return false;
+        }
         if self.shell().is_finder_open() && action != ActionId::Find {
             return false;
         }
@@ -995,6 +999,7 @@ impl<O: Output> Studio<O> {
                     return self.open_finder(text);
                 }
             }
+            ActionId::SendFeedback => return self.open_feedback(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
@@ -1223,7 +1228,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Straight away, because another key can come before the next frame.
-    fn move_keyboard(&mut self, text: &mut TextSystem) {
+    pub(super) fn move_keyboard(&mut self, text: &mut TextSystem) {
         let Rect { w, h, .. } = self.tree.rect(self.tree.root());
         self.layout(Size::new(w, h), text);
     }
