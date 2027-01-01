@@ -147,6 +147,17 @@ test('each header link puts its heading just below the header', async ({ page })
   }
 });
 
+test('the header keeps Features marked until Performance, and its links are easy to tap', async ({ page }) => {
+  const features = page.locator('header nav a').first();
+  await page.getByRole('heading', { name: 'Made for playing.' }).evaluate((h) => h.scrollIntoView());
+  await expect(features).toHaveAttribute('aria-current', 'true');
+  await page.locator('#soon h2').evaluate((h) => h.scrollIntoView());
+  await expect(page.locator('header nav a[aria-current]')).toHaveCount(0);
+  for (const link of await page.locator('header nav a').all()) {
+    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test('the header blurs what passes behind it', async ({ page }) => {
   const blur = await page.evaluate(() => {
     const style = getComputedStyle(document.querySelector('header'), '::before');

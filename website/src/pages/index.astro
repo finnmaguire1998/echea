@@ -13,19 +13,19 @@ const features = [
 ['Keep your work safe',['Every edit is written to disk at once','Your changes can be restored after a crash','Go back to an earlier save','Undo and redo']],
 ['Make it yours',['Charcoal, black and light themes','Zoom the whole window from 75% to 200%','Press ⌘K to find any action, sound or track','Choose your own shortcuts']]];
 const stats = [
-['0.16 s','to open','0.68 s the first time.'],
-['0.1%','of the processor or less, at rest','It leaves your Mac alone when you’re not playing.'],
-['3 hours','of looping with no dropouts','A heavier sound test, with 64 tracks, ran for 30 minutes without one too. The app itself allows 16.'],
-['62 MB','of memory or less, when stopped','Between 206 and 229 MB while playing.'],
-['10 MB','for the whole program','Measured on 31 December 2026.'],
+['0.16 s','to open','After the first time, which took 0.68 s.'],
+['0.1%','of the processor or less, at rest','With the starter loop or a 16-track song open.'],
+['3 hours','of a busy song looping, with no dropouts','Played with no window on screen.'],
+['2.1 ms','at worst to make 5.3 ms of sound','The slowest moment in those three hours.'],
+['62 MB','of memory when stopped, in our tests','Up to 229 MB while playing. Long sound files need more.'],
 ['0.5 ms','to search 10,000 file names','And 7 ms for 200,000.']];
 const technical = [
-['Its own audio engine','Written for Echea in Rust. The part that makes the sound uses no outside code.'],
+['Its own audio engine','The engine, synth and effects are written for Echea in Rust, with no outside code.'],
 ['Sound comes first','Sound is made on a thread of its own, which never waits for a file, a lock or new memory.'],
 ['Drawn by the graphics chip','Echea draws its own interface on the graphics chip. There’s no web page inside.'],
 ['Exact timing','Each beat has 80,640 steps, so triplets and quintuplets land exactly where they should.'],
 ['A song is a folder','The song itself is a text file you can read, with your sound files beside it.'],
-['Safe from crashes','Every edit is written to a journal at once, and replayed if the app stops unexpectedly.']];
+['Recovers from crashes','Every edit is written to a journal at once. If the app stops unexpectedly, it offers your changes back.']];
 const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>';
 ---
 
@@ -76,7 +76,7 @@ const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></s
 <div class="stats">{stats.map(([figure, what, more]) => (
 <div class="tile reveal"><div class="big">{figure}</div><h3>{what}</h3><p>{more}</p></div>
 ))}</div>
-<p class="small note reveal">Measured on a MacBook Air with an M3 chip and 16 GB of memory, on a version of Echea from 1 January 2027 unless a box says otherwise. Your Mac may differ.</p></div></section>
+<p class="small note reveal">Measured on 1 January 2027 on a MacBook Air with an M3 chip and 16 GB of memory, with its screen locked. Your Mac and your songs may differ.</p></div></section>
 
 <section id="technical"><div class="in"><div class="mid reveal"><h2>Under the bonnet.</h2><p class="lead">For those who like to know how it works.</p></div>
 <div class="cards">{technical.map(([heading, text]) => (
