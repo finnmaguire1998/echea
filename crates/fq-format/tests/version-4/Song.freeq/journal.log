@@ -1,0 +1,6 @@
+{"journal":4,"follows":"cdec9f78efb2383f"}
+{"add_track":{"at":1,"track":{"id":3,"name":"Track 4","color":3,"volume_db":0.0,"muted":false,"instrument":{"id":3,"type":"someone.\"organ\" {2}","preset":null,"controls":{}},"parent":null,"output":"main","active_lane":0,"lanes":[{"id":0,"clips":[{"id":3,"start":0,"length":645120,"offset":0,"loop_start":0,"loop_length":645120,"notes":[]}]}],"slots":[]}}}
+{"add":{"clip":3,"id":4,"pitch":48,"start":80640,"length":20160,"velocity":100}}
+{"control":[3,20,0.25]}
+{"preset":[3,5]}
+{"move_track":[3,0]}

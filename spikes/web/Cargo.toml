@@ -1,0 +1,19 @@
+[package]
+name = "web-synth"
+description = "Plays the engine in a web browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# The browser loads the `cdylib`. The native reference uses the `rlib`.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fq-engine = { workspace = true }
+
+[lints]
+workspace = true

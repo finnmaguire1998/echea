@@ -1,0 +1,215 @@
+{
+  "format": "freequency",
+  "version": 7,
+  "tempo": 133.7,
+  "main_volume_db": -3.0,
+  "next_track_id": 5,
+  "next_clip_id": 10,
+  "next_note_id": 12,
+  "next_device_id": 9,
+  "loop": {
+    "start": 322560,
+    "length": 645120,
+    "on": false
+  },
+  "scenes": [],
+  "tracks": [
+    {
+      "id": 4,
+      "name": "Track 5",
+      "color": 4,
+      "volume_db": 0.0,
+      "pan": -0.35,
+      "muted": false,
+      "instrument": {
+        "id": 6,
+        "type": "freequency.drum-kit",
+        "preset": 3,
+        "controls": {
+          "20": 0.25
+        }
+      },
+      "effects": [
+        {
+          "id": 7,
+          "type": "freequency.echo",
+          "on": false,
+          "preset": 2,
+          "controls": {
+            "3": 45.0
+          }
+        }
+      ],
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 9,
+              "start": 1290240,
+              "length": 967680,
+              "offset": 20160,
+              "loop_start": 0,
+              "loop_length": 322560,
+              "notes": [
+                {
+                  "id": 11,
+                  "pitch": 50,
+                  "start": 0,
+                  "length": 20160,
+                  "velocity": 100
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "slots": []
+    },
+    {
+      "id": 3,
+      "name": "Track 4",
+      "color": 3,
+      "volume_db": -7.25,
+      "pan": 0.0,
+      "muted": false,
+      "instrument": {
+        "id": 3,
+        "type": "freequency.drum-kit",
+        "preset": null,
+        "controls": {
+          "20": 0.25
+        }
+      },
+      "effects": [
+        {
+          "id": 4,
+          "type": "freequency.echo",
+          "on": false,
+          "preset": 2,
+          "controls": {
+            "3": 45.0
+          }
+        }
+      ],
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 7,
+              "start": 1290240,
+              "length": 967680,
+              "offset": 20160,
+              "loop_start": 0,
+              "loop_length": 322560,
+              "notes": [
+                {
+                  "id": 8,
+                  "pitch": 50,
+                  "start": 0,
+                  "length": 20160,
+                  "velocity": 100
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "slots": []
+    },
+    {
+      "id": 2,
+      "name": "Track 3",
+      "color": 2,
+      "volume_db": -12.5,
+      "pan": 0.0,
+      "muted": true,
+      "instrument": {
+        "id": 2,
+        "type": "someone.\"organ\" {2}",
+        "preset": 2,
+        "controls": {
+          "30": 800.0
+        }
+      },
+      "effects": [],
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 5,
+              "start": 0,
+              "length": 645120,
+              "offset": 0,
+              "loop_start": 0,
+              "loop_length": 645120,
+              "notes": []
+            }
+          ]
+        }
+      ],
+      "slots": []
+    },
+    {
+      "id": 1,
+      "name": "Track 2",
+      "color": 1,
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "muted": false,
+      "instrument": {
+        "id": 1,
+        "type": "freequency.synth",
+        "preset": null,
+        "controls": {}
+      },
+      "effects": [],
+      "parent": null,
+      "output": "main",
+      "active_lane": 0,
+      "lanes": [
+        {
+          "id": 0,
+          "clips": [
+            {
+              "id": 4,
+              "start": 322560,
+              "length": 645120,
+              "offset": 0,
+              "loop_start": 0,
+              "loop_length": 645120,
+              "notes": [
+                {
+                  "id": 6,
+                  "pitch": 40,
+                  "start": 0,
+                  "length": 20160,
+                  "velocity": 100
+                },
+                {
+                  "id": 7,
+                  "pitch": 40,
+                  "start": 20160,
+                  "length": 20160,
+                  "velocity": 100
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "slots": []
+    }
+  ]
+}

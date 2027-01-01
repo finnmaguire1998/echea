@@ -1,0 +1,18 @@
+[package]
+name = "fq-window"
+description = "Passes a window's input, typed text and the clipboard to widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fq-gfx = { workspace = true }
+fq-platform = { workspace = true }
+fq-ui = { workspace = true }
+winit = { workspace = true }
+
+[lints]
+workspace = true

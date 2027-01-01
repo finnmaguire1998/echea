@@ -1,0 +1,213 @@
+# What you can do today
+
+Everything listed here is in the app now, on macOS. For what is planned, see [Features](features.md).
+
+**Adding to this page:** when a change lets people do something new, add one line under the right heading in the same pull request. List only what has been merged.
+
+In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
+
+## Songs and files
+
+- A starter loop is ready to play the first time you open the app. "Start empty" clears it.
+- Make a new song (⌘N), open one (⌘O), save it (⌘S) or save it under another name (⇧⌘S).
+- A song is saved as a folder ending in `.echea`.
+- Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
+- The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
+- Each save that changes something keeps the song as it was before, up to 10 times. "Earlier saves", in the song menu or in Find, lists them by date and time. The one you choose opens as an unsaved song, with its sounds.
+- If part of a project is damaged, the app says what could not be used and leaves the damaged project as it was.
+- Undo (⌘Z) and redo (⇧⌘Z) your edits.
+- Instruments, effects and sounds that your version does not have are kept in the song.
+
+## Sound output
+
+- See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
+- "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
+- Unplugging the output in use stops the song.
+
+## Export
+
+- Export the whole song as a stereo WAV file, 24-bit at 48 kHz (⌘E).
+- The file includes the end of each sound and echo as it fades.
+- You can keep working while it exports, see how far it has got, and cancel it.
+
+## Playing the song
+
+- Play and stop with Space or the play button.
+- Carry on from where the song last stopped with ⇧Space.
+- Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
+- Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
+- Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
+- See the current bar, beat and step in the top bar.
+- Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
+- While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
+- See how loud each track is: the coloured line beside it follows its level, and its clips keep a soft shape of the loud and quiet parts.
+
+## Tracks
+
+- Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
+- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and parts.
+- Mute a track.
+- Set each track's volume. Double-click the slider to go back to 0 dB.
+- See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
+- Each sound says in two words what it is like, such as "Warm, mellow", and search understands those words and a few more, such as "piano" or "kick".
+- Fold the groups of sounds you don't need. While you scroll, the name of the group you are in stays at the top.
+- When a search finds something only in the other tab, a button takes you there.
+- Hear what any sound in the panel can do with its play button (▸), without putting it on a track. It plays two bars at the song's tempo: a beat for drums, a riff for a bass, two slow chords for pads, strings, brass and effects, and an arpeggio and a chord for the rest. Click ‖ to pause, and ▸ to carry on from the next note. Escape stops it.
+- Right-click a sound to hear it, use it on the chosen track or add it as a new track.
+- Choose instruments or your files on the rail at the left edge. Click the lit button, or the arrow in the panel, to put the panel away, and drag the panel's edge to make it wider or thinner, or right out of the way.
+- Give a track another instrument, and keep its notes, effects and volume. An empty track can also change to drums, or back. One with notes stays a drum track, or stays another instrument.
+- Add the folders where you keep sounds to the panel's Files section, and find a file by typing a few letters (⌘F). Use it with Return, ＋ or by dragging it onto the song.
+- Click a file in the Files section, or move to it with the arrows, to hear it before you use it, at a volume of its own.
+- A strip below the list shows the chosen file's name, length, a picture of its sound and what Return will do. Click the picture or ▸ to hear it, or ■ to stop.
+- With "Start in time with the song" on in the strip's menu, files start on the next bar, and a loop with its tempo in its name follows the song's tempo. The strip says how its pitch changes. The same menu plays files through the chosen track's effects.
+- Files are listed without ".wav" and the like, unless two differ only in that. Rest the pointer on one to see its full path.
+
+## Mixer
+
+- Balance every track in one place, with a strip for each and one for the whole song.
+- Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
+- Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
+- Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
+
+## Timeline
+
+- See the whole song at a glance, with bar numbers, clips and a moving playhead.
+- Click to place the cursor. Click a clip to choose it, and double-click it to open its notes.
+- Drag the loop, or either of its ends. Hold ⌘ to ignore the grid.
+- Scroll, pinch to zoom, or show the whole song (⌘9).
+- Move around with the keyboard: arrows, Home, End and Enter.
+- In a small window, the song shrinks to one track, with a menu to choose which.
+- Double-click an empty place to add a clip. Move, trim, repeat or delete clips by mouse or keyboard.
+- Choose several clips and move them together, or copy, cut, paste and duplicate them. Split a clip at the cursor (⌘T).
+
+## Piano roll
+
+- Add a note with a double-click, or with a single click while Draw is on (⌘B).
+- Move a note by dragging it, or change its length by dragging an edge.
+- Right-click a note or a drum hit to cut, copy, duplicate or delete it. A note can also be cut in two there, joined, moved by an octave, quantised or reshaped.
+- Cut a note in two where the pointer is with an Option right-click.
+- Choose several notes by dragging a box across empty space, or with ⇧ and a click.
+- Choose all (⌘A), cut (⌘X), copy (⌘C), paste (⌘V), duplicate (⌘D) or delete (⌫).
+- Hold ⌥ while dragging to move copies.
+- Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
+- Choose how long a part is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
+- Double a part from the same menu, which copies its notes into the new half.
+- A long part stays wholly in view after its length changes.
+- Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, or 1/4, 1/8 and 1/16 triplets.
+- Choose "Automatic" or "Automatic triplets" in the Grid menu and the grid size follows the zoom. "Finer grid" and "Coarser grid" in Find step one size at a time.
+- Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A part can have a key of its own.
+- "Keep notes in key" makes new and dragged notes land on the key, and "Show only the key's notes" hides the other rows. "Move to the key" mends notes that are outside it. Reshape then counts in steps of the key too.
+- A thin line marks low notes that sit so close together that they can sound muddy, in one part or on two synth tracks. Resting the pointer on one says which note it is close to, and "Open up low notes" moves the upper one up an octave. The marks can be hidden.
+- Turn Snap on or off, or hold ⌘ while dragging to ignore the grid.
+- Quantise notes, which moves them on to the grid (⌘U).
+- Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
+- Change how loud notes are with the bars under the grid, or with ⌘↑ and ⌘↓.
+- See and draw what the pedal and the wheels do under the grid. While the notes have nearly all the window, a menu chooses loudness, pedal, bend or wheel.
+- Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
+- Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
+- Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.
+- Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
+- Hear a note as you add or move it.
+- Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
+
+## Drum steps
+
+- On a drum track, click boxes to build a beat, one box for each step of the grid.
+- Drag along a row to add or remove several hits.
+- Drag a hit up or down to change how loud it is.
+- Switch between steps and the piano roll at any time. The hits stay the same.
+
+## Playing and recording
+
+- Play notes with the letters on your computer keyboard. Z and X change the octave.
+- Show on-screen keys and click them to play (⇧⌘K).
+- On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
+- Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
+- Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
+- Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
+- Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
+- Keep what you just played while Record was off, with the Keep button or ⇧⌘R. Press it again for what you played before that. Undo takes it back.
+
+## Synth
+
+- Two tones (sine, triangle, saw or square), a filter, shapes for the filter and the volume, and slow movement for vibrato and filter wobble.
+- Six simple dials: Brightness, Softness, Length, Movement, Thickness and Width. "All controls" shows the rest.
+- Play many notes at once, or one note at a time with glide.
+- 121 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
+- Pictures of the filter and of a note's shape, with points you can drag.
+
+## Recorded instruments
+
+- "More instruments…", at the end of the Instruments list and in Find, opens a window with packs: an orchestra, pianos and organs, guitars and basses, and sounds in the character of classic synthesisers.
+- "Open a pack…", or dropping a pack file on the window, adds its instruments at once. "Remove" asks first.
+- "Get" downloads a pack inside the app and can be cancelled. It does not work yet, because the packs are not public.
+- The instruments join the groups of the list, and Find. A song keeps its own copy of what it uses, so it sounds the same without the pack.
+- Nothing is fetched until the window is opened.
+
+## Your own sounds
+
+- Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.
+- The sound is saved with the song and included in an export. Its card has Replace and eight controls.
+
+## Drum kit
+
+- Six drums: kick, snare, clap, closed hat, open hat and tom. A closed hat cuts off the open one.
+- Sixteen ready-made kits.
+- For each drum, set its level, pitch, length, attack, tone, dirt and one control of its own.
+- Press a pad to hear a drum and see its controls.
+- A picture of each drum's sound, with points you can drag.
+
+## Drum pads
+
+- A new drum track has sixteen pads, with a drum on six of them. Add more drums to the empty ones, and use the arrows to reach further pads.
+- Give each pad its own effects, volume and pan. Mute it, or hear it alone.
+- Choose which pads cut a pad off, as a closed hat does to an open one.
+- Drag a pad to move it, or to swap it with another. Its notes go with it.
+- Right-click a pad to rename it, change its colour or remove it.
+- Pads light up as they play.
+- Turn an older song's drum kit into pads.
+
+## Your own sounds on drum pads
+
+- Drop a sound file on an empty pad to play it there, or on a pad with a sound to replace that sound. The pad keeps its effects, volume, pan and notes.
+- Drop several files on a pad, and they fill the empty pads from there on. Drop them beside the pads, and they fill the first empty ones.
+- Or choose "Sound file…" on an empty pad, or "Replace" on one with a sound.
+- When you drop a closed hat and there is an open one, the app offers to let it cut off the open one.
+
+## Effects
+
+- Add up to 8 effects to a track. Turn them off, reorder them (drag a card by its name) or remove them.
+- A song can have 128 echoes and reverbs in all. A file with more opens and keeps them, but only the first 128 are heard.
+- Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
+- Right-click an effect's card to turn it off or on, duplicate it, move it or remove it.
+- **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
+- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
+- Tab reaches the points of every picture, and the arrow keys move them.
+- **Tone:** turn the low, middle and high parts up or down, and cut rumble.
+- **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
+- **Utility:** level, width and keeping the bass in the middle.
+- Start from ready-made settings for each effect.
+- See a level meter on each card of the Sound tab.
+
+## Dials and controls
+
+- Drag a dial up or right to turn it up. Hold ⇧ for finer changes.
+- Double-click a dial to put it back to its usual value.
+- Rest the pointer on a control to see what it does and its shortcut.
+- Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.
+- See what you can do before you press: the pointer becomes a hand, a drag arrow, a text cursor or a crosshair over what takes it.
+- Switch between Notes, Sound and Mixer with ⌘1, ⌘2 and ⌘3.
+
+## Finding things and shortcuts
+
+- Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
+- Choose your own shortcuts in the same box, and put them all back if you like.
+
+## Window and appearance
+
+- Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
+- The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.
+- Drag the line above the Notes and Sound tabs to share out the height.
+- The app follows your Mac's setting for less movement.
+- Sound follows your Mac's chosen output, such as when you plug in headphones.
+- Zoom the whole window from 75% to 200% (⌘=, ⌘−, and ⌘0 for the actual size, or the View menu). It stops where the window has no room for more, and is remembered.

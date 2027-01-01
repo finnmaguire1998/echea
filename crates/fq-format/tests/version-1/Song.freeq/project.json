@@ -1,0 +1,141 @@
+{
+  "format": "freequency",
+  "version": 1,
+  "tempo": 97.25,
+  "next_note_id": 33,
+  "notes": [
+    {
+      "id": 2,
+      "pitch": 51,
+      "start": 483841,
+      "length": 20158,
+      "velocity": 119
+    },
+    {
+      "id": 4,
+      "pitch": 65,
+      "start": 403201,
+      "length": 40318,
+      "velocity": 81
+    },
+    {
+      "id": 8,
+      "pitch": 64,
+      "start": 141122,
+      "length": 80638,
+      "velocity": 60
+    },
+    {
+      "id": 9,
+      "pitch": 79,
+      "start": 524162,
+      "length": 40318,
+      "velocity": 85
+    },
+    {
+      "id": 11,
+      "pitch": 74,
+      "start": 443522,
+      "length": 40318,
+      "velocity": 118
+    },
+    {
+      "id": 12,
+      "pitch": 53,
+      "start": 302402,
+      "length": 80638,
+      "velocity": 56
+    },
+    {
+      "id": 13,
+      "pitch": 63,
+      "start": 483842,
+      "length": 20158,
+      "velocity": 10
+    },
+    {
+      "id": 14,
+      "pitch": 67,
+      "start": 100802,
+      "length": 80638,
+      "velocity": 97
+    },
+    {
+      "id": 18,
+      "pitch": 40,
+      "start": 221760,
+      "length": 80638,
+      "velocity": 22
+    },
+    {
+      "id": 19,
+      "pitch": 49,
+      "start": 504002,
+      "length": 80638,
+      "velocity": 66
+    },
+    {
+      "id": 21,
+      "pitch": 59,
+      "start": 504001,
+      "length": 80638,
+      "velocity": 78
+    },
+    {
+      "id": 22,
+      "pitch": 51,
+      "start": 221762,
+      "length": 20158,
+      "velocity": 118
+    },
+    {
+      "id": 23,
+      "pitch": 53,
+      "start": 604802,
+      "length": 20158,
+      "velocity": 27
+    },
+    {
+      "id": 25,
+      "pitch": 73,
+      "start": 262080,
+      "length": 40318,
+      "velocity": 32
+    },
+    {
+      "id": 27,
+      "pitch": 43,
+      "start": 100800,
+      "length": 40318,
+      "velocity": 18
+    },
+    {
+      "id": 29,
+      "pitch": 59,
+      "start": 383041,
+      "length": 40318,
+      "velocity": 15
+    },
+    {
+      "id": 30,
+      "pitch": 64,
+      "start": 262082,
+      "length": 60478,
+      "velocity": 81
+    },
+    {
+      "id": 31,
+      "pitch": 59,
+      "start": 241921,
+      "length": 60478,
+      "velocity": 91
+    },
+    {
+      "id": 32,
+      "pitch": 72,
+      "start": 120960,
+      "length": 20158,
+      "velocity": 9
+    }
+  ]
+}

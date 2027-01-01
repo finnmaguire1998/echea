@@ -1,0 +1,113 @@
+# How Echea looks
+
+The project owner approved this look on 29 December 2026. Open [approved-look.html](approved-look.html) in a browser to see it. The bar at the bottom of that page changes the theme. The page is a picture of the goal, not a list of features: it shows some things the app cannot do yet.
+
+"One accent", on the same page, was not chosen.
+
+## Rules
+
+- **Quiet around the music.** Bars, lists and buttons are grey. Colour belongs to tracks, clips and notes. The small marks in the Instruments panel, beside the chosen track's name and its sound, are in a track's colour because they stand for the track.
+- **Lines and space, not boxes.** Areas are divided by lines one point thick. The Sound tab is the exception: each device there is a card, because devices can be moved.
+- **One picture that is the control,** on the filter: drag anywhere on it. It has a faint scale and no words below it. A sentence above says what it does, and icons below choose the type.
+- **Icons for familiar actions,** 16 points across with strokes of 1.25. Words for the rest.
+- **Small, exact type** in the system font. Digits all have the same width.
+- **No glow, no bright gradients, and no piano keyboard beside the notes.**
+- **Short, calm movement:** 120 to 250 ms, and none while dragging, typing, scrolling or editing notes.
+- **Notes and clips may fade while the song plays.** Notes that are not heard dim by 30% and clips by 20%, over 0.25 s. What is heard returns to its normal colour over 0.15 s and dims again over 0.5 s, and everything is back within 0.4 s of Stop. Nothing gets brighter than it is when stopped, and chosen or dragged notes never change.
+- **Levels move with the sound.** The coloured line beside a track rises at once with its loudness and sinks from full to nothing in 0.3 s, over a faint line of full height. Behind the notes of a clip, a soft shape in the track's colour (15% on Charcoal and Black, 25% on Light) keeps how loud each part was. A shape that no longer fits fades away in 0.16 s. Nothing glows or flashes.
+
+## Sizes
+
+| What | Points |
+|---|---|
+| Position | 15, medium |
+| Names of songs | 13, medium |
+| Tabs and track names | 12.5, medium |
+| Details | 11 |
+| Labels on clips and notes | 10 |
+| Top bar | 52 high |
+| Editor bar | 40 high |
+| Track row | 46 high |
+| Corners of clips and notes | 4 and 2.5 |
+| Dials | 46 across, with an arc of 1.5 |
+
+## Themes
+
+People choose from Charcoal, Black and Light. Charcoal is the default.
+
+These colours were adjusted from the page, so that they pass the app's limits for contrast and for telling tracks apart. **Where the two differ, use this table.** The page's faintest text became `faint_text`, because it was too hard to read.
+
+| Role | Charcoal | Black | Light |
+|---|---|---|---|
+| `window` | #1C1C1E | #0D0D0E | #F6F6F7 |
+| `panel` | #151516 | #080809 | #FFFFFF |
+| `card` | #232325 | #161617 | #FFFFFF |
+| `black_keys` | #121213 | #0C0C0D | #F9F9FA |
+| `lit_row` | #252D37 | #1B232C | #D4E9FE |
+| `control` | #2A2A2C | #1E1E20 | #E8E8EA |
+| `control_hovered` | #353538 | #29292B | #DDDDE0 |
+| `control_pressed` | #606065 | #5C5C61 | #9E9EA5 |
+| `control_on` | #3F3F42 | #353538 | #D2D2D6 |
+| `accent` | #658EBA | #658EBA | #446C95 |
+| `accent_hovered` | #729CC8 | #729CC8 | #386189 |
+| `accent_pressed` | #9CC4EE | #9CC4EE | #1B3857 |
+| `on_accent` | #0B0B0C | #0B0B0C | #FFFFFF |
+| `text` | #E4E4E5 | #E2E2E3 | #28282A |
+| `faint_text` | #A0A0A3 | #99999C | #606064 |
+| `selection` | #384F68 | #334A62 | #B8D1EB |
+| `field_edge` | #3A3A3D | #303033 | #CFCFD2 |
+| `focus_ring` | #A0A0A3 | #99999C | #77777B |
+| `slider_track` | #3F3F42 | #353538 | #CACACE |
+| `scroll_bar` | #808084 | #77777B | #7C7C81 |
+| `step` | #2A2A2C | #1E1E20 | #E2E2E5 |
+| `step_between` | #202022 | #141415 | #EFEFF1 |
+| `step_line` | #1E1E1F | #121213 | #F3F3F4 |
+| `beat_line` | #272728 | #1B1B1C | #E8E8E9 |
+| `bar_line` | #343435 | #282829 | #D6D6D7 |
+| `chosen_note` | #FAFAFB | #FAFAFB | #101012 |
+| `playhead` | #DCDCDD | #DADADB | #333335 |
+| `recording` | #D67066 | #D67066 | #B33832 |
+| `chosen_row` | #29292A | #1A1A1B | #EBEBEC |
+| `white_key` | #EDEDEF | #EDEDEF | #FFFFFF |
+| `black_key` | #1C1C1E | #0D0D0E | #28282A |
+| `shadow`, how dark the black is | 45% | 60% | 16% |
+| `track_note`, softest: part of `track` | 0.54 | 0.54 | 0.89 |
+| `track_note`, loudest: part of `track` | 0.88 | 0.88 | 0.93 |
+| `chosen_note_at`, least part of the colour | 0.80 | 0.80 | 0.95 |
+| `track(0)` | #CF8A7E | #CF8A7E | #693609 |
+| `track(1)` | #89D3B3 | #89D3B3 | #06726E |
+| `track(2)` | #A792CD | #A792CD | #5D325F |
+| `track(3)` | #E3B980 | #E3B980 | #6F641D |
+| `track(4)` | #54ADBD | #54ADBD | #004B6B |
+| `track(5)` | #EBAACE | #EBAACE | #8E4C57 |
+| `track(6)` | #97A767 | #97A767 | #215124 |
+| `track(7)` | #9BC4F9 | #9BC4F9 | #595D96 |
+| `clip(0)` | #563E3A | #4E3632 | #DACDC2 |
+| `clip(1)` | #3E584D | #354F45 | #C1DCDB |
+| `clip(2)` | #484156 | #40384E | #D7CCD7 |
+| `clip(3)` | #5D4E3B | #554633 | #DBD8C7 |
+| `clip(4)` | #2B4A50 | #234248 | #BFD2DA |
+| `clip(5)` | #604956 | #57414E | #E3D2D5 |
+| `clip(6)` | #434832 | #3A402A | #C8D4C8 |
+| `clip(7)` | #445265 | #3B4A5D | #D6D7E5 |
+
+`clip` is a soft tint of `track`, for the large blocks beside the list of tracks. It mixes the
+ordinary values of `track` and `panel`: 35% track in Charcoal and Black, and 25% in Light. The
+stripe beside a track's name keeps the full `track` colour. A muted track's block is `clip` at
+50% opacity. In Light it also has a line 1 point thick just inside its edge, in the `track`
+colour at 70% opacity, because the tint alone is too faint on white.
+
+Notes have their track's colour. `track_note` mixes `track` with `panel`, and the softer the
+note, the more `panel` it has. The loudest still has a little, because some tracks would
+otherwise look too much like chosen notes.
+
+`faint_track_note` is for the outline that shows where a click adds a note, and for the notes that
+a drag would change. It is `track` at 35% opacity in Charcoal and Black, and 65% in Light.
+
+In Light, each white piano key also has a line 1 point thick just inside its edge, in the
+`field_edge` colour, because the window is nearly as light as the keys. A key that is lit
+while it plays has no line. Charcoal and Black have none.
+
+`lit_row` is behind the row of a note that is being played. In Light it is a clear pale blue,
+because a greyer one would hide the softest notes. `track_note` keeps 0.89 of the colour in Light
+for the same reason.

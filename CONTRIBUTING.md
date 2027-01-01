@@ -2,6 +2,8 @@
 
 Echea is a free, open source music studio. This page says how tickets, pull requests and commits are written, so that someone new to the project can understand and act on them.
 
+We do not accept code from other people yet, so only collaborators can open pull requests. Tickets with ideas and faults are welcome.
+
 Security faults are never written here in public. Report them as [SECURITY.md](SECURITY.md) explains.
 
 ## Writing
@@ -114,10 +116,63 @@ Describe what someone can now do, not each file. Give evidence, not promises. Re
 ## Commits and further rules
 
 1. Each commit has a plain title saying what changed.
-2. Formatting, tests and a scan for passwords and keys pass before anything merges. Formatting and tests run once the app's code is in this repository.
+2. Formatting, tests and a scan for passwords and keys pass before anything merges.
 3. A new outside library needs a stated reason and a licence that works with GPL-3.0.
 4. Each sound and image has its source and licence recorded.
 5. Security faults are reported privately, never in a public ticket.
+
+## Working on the code
+
+[README.md](README.md) says how to build the app. Turn on the commit checks once per clone. They refuse commits that are unformatted or not signed off, and direct pushes to `main`.
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Before you open a pull request, run every check with one command. It needs `cargo-deny`, which you install once with `cargo install cargo-deny --locked`.
+
+```bash
+scripts/check.sh
+```
+
+Nothing tests Windows or Linux automatically. If your change could behave differently there, such as file paths or open files, say so in the pull request.
+
+`scripts/check.sh` leaves these two out. Run both as well:
+
+```bash
+scripts/check-signoffs.sh   # every commit you add has a sign-off
+scripts/advisories.sh       # no library we use has a known security fault
+```
+
+The second one needs the internet, because it downloads the latest list of faults.
+
+### Real-time audio code
+
+Code that runs on an audio thread must never allocate or free memory, take a lock, read or write files, log, or panic. A single late block is an audible click. The [architecture](docs/architecture.md#audio-engine) explains how data reaches that thread safely. Code in `fq-engine`, `fq-platform`, `fq-dsp` and `fq-devices` also gets a review for real-time safety.
+
+### Checking lock-free code with Miri
+
+The engine's threads share memory without locks. Ordinary tests catch mistakes there only by luck, because they depend on rare timing. **Miri** runs the same tests in a slow interpreter that finds memory errors and mistakes between threads.
+
+If you change anything in `crates/fq-engine`, run Miri as well as `scripts/check.sh` before you open a pull request. It is separate because it takes much longer and uses every core. Install it once:
+
+```bash
+rustup toolchain install nightly-2026-12-27 --profile minimal --component miri,rust-src
+```
+
+Then run:
+
+```bash
+scripts/miri.sh
+```
+
+It repeats the tests with the threads taking turns in different orders. If one fails, look for `FAILING SEED` and the error above it, which names the lines involved.
+
+A whole run takes hours. To finish sooner, share it between up to eight machines: run `scripts/miri.sh --part 1/4` on the first, `--part 2/4` on the second and so on, all on the same commit. It has passed only when every part has.
+
+### Changes that need discussion first
+
+Open a ticket before changing the project file format, the `Device` interface or crate boundaries. Changes to an accepted decision need a new record in [docs/decisions](docs/decisions/). The project owner decides on new dependencies, and on changes to the architecture, decision records or pass limits.
 
 ## Licence and sign-off
 

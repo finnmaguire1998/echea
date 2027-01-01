@@ -1,0 +1,421 @@
+//! What the Mac's menu bar has. This knows nothing about Apple's code, so all of it can be
+//! tested anywhere.
+
+use fq_platform::menu::{Item, Menu, MenuKeys, SystemItem};
+use fq_ui::{
+    look::Theme,
+    tree::{Event, Key, Modifiers},
+};
+
+use crate::{
+    actions::{ActionId, Keys, Shortcuts},
+    piano_roll::NoteAction,
+};
+
+const FILE: [&[ActionId]; 3] = [
+    &[ActionId::New, ActionId::Open],
+    &[ActionId::Save, ActionId::SaveAs],
+    &[ActionId::Export],
+];
+const EDIT: [&[ActionId]; 2] = [
+    &[ActionId::Undo, ActionId::Redo],
+    &[
+        ActionId::Note(NoteAction::Cut),
+        ActionId::Note(NoteAction::Copy),
+        ActionId::Note(NoteAction::Paste),
+        ActionId::Note(NoteAction::ChooseAll),
+    ],
+];
+const THEMES: [&[ActionId]; 1] = [&[
+    ActionId::Theme(Theme::Charcoal),
+    ActionId::Theme(Theme::Black),
+    ActionId::Theme(Theme::Light),
+]];
+const ZOOM: [&[ActionId]; 1] = [&[
+    ActionId::WindowZoomIn,
+    ActionId::WindowZoomOut,
+    ActionId::WindowZoomReset,
+]];
+const HELP: [&[ActionId]; 1] = [&[ActionId::Find]];
+
+/// Every choice in the menus. The id of each is its place here.
+pub fn choices() -> impl Iterator<Item = ActionId> {
+    let groups = FILE
+        .iter()
+        .chain(&EDIT)
+        .chain(&THEMES)
+        .chain(&ZOOM)
+        .chain(&HELP);
+    groups.flat_map(|group| group.iter().copied())
+}
+
+/// What a choice does, by the id that its item has.
+pub fn chosen(id: usize) -> Option<ActionId> {
+    choices().nth(id)
+}
+
+/// What the menus depend on, apart from what can be done now.
+pub struct Now<'a> {
+    pub shortcuts: &'a Shortcuts,
+    pub theme: Theme,
+    pub exporting: bool,
+    pub full_screen: bool,
+    /// Something must be answered or closed first, so nearly everything is faint.
+    pub busy: bool,
+    /// Someone is choosing a shortcut, so macOS must take no keys that it could be.
+    pub asks_for_keys: bool,
+}
+
+/// The whole menu bar. `can` says whether an action would do anything now.
+pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
+    let mut choice = |action| Item::Choice {
+        id: choices()
+            .position(|other| other == action)
+            .expect("every choice is in the list"),
+        name: name(action, now.exporting),
+        keys: now.shortcuts.keys(action).and_then(shown_keys),
+        ticked: action == ActionId::Theme(now.theme),
+        enabled: !now.busy && can(action),
+    };
+    let mut groups = |groups: &[&[ActionId]]| {
+        let mut items = Vec::new();
+        for group in groups {
+            if !items.is_empty() {
+                items.push(Item::Line);
+            }
+            items.extend(group.iter().map(|action| choice(*action)));
+        }
+        items
+    };
+    let menu = |title: &str, items| Menu {
+        title: title.into(),
+        items,
+    };
+    let mut view = groups(&THEMES);
+    view.push(Item::Line);
+    view.extend(groups(&ZOOM));
+    view.extend([
+        Item::Line,
+        Item::System(SystemItem::FullScreen {
+            on: now.full_screen,
+            enabled: !now.busy,
+        }),
+    ]);
+    // Someone may have chosen these for something else, which then comes first.
+    let command_m = Keys::Command {
+        key: Key::Character('m'),
+        shift: false,
+    };
+    let keys = !now.asks_for_keys && now.shortcuts.action(command_m).is_none();
+    vec![
+        menu(
+            "Echea",
+            vec![
+                Item::System(SystemItem::About),
+                Item::Line,
+                Item::System(SystemItem::Hide),
+                Item::System(SystemItem::Quit),
+            ],
+        ),
+        menu("File", groups(&FILE)),
+        menu("Edit", groups(&EDIT)),
+        menu("View", view),
+        menu(
+            "Window",
+            vec![
+                Item::System(SystemItem::Minimise { keys }),
+                Item::System(SystemItem::Zoom),
+            ],
+        ),
+        menu("Help", groups(&HELP)),
+    ]
+}
+
+fn name(action: ActionId, exporting: bool) -> String {
+    let name = match action {
+        ActionId::New => "New",
+        ActionId::Open => "Open…",
+        ActionId::Save => "Save",
+        ActionId::SaveAs => "Save as…",
+        ActionId::Export if exporting => "Cancel export",
+        ActionId::Export => "Export WAV…",
+        ActionId::Undo => "Undo",
+        ActionId::Redo => "Redo",
+        ActionId::Note(NoteAction::Cut) => "Cut",
+        ActionId::Note(NoteAction::Copy) => "Copy",
+        ActionId::Note(NoteAction::Paste) => "Paste",
+        ActionId::Note(NoteAction::ChooseAll) => "Select all",
+        ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
+        ActionId::WindowZoomIn => "Zoom in",
+        ActionId::WindowZoomOut => "Zoom out",
+        ActionId::WindowZoomReset => "Actual size",
+        ActionId::Find => "Find anything…",
+        _ => unreachable!("no menu has this"),
+    };
+    name.into()
+}
+
+/// The keys as a menu shows them.
+fn shown_keys(keys: Keys) -> Option<MenuKeys> {
+    let Keys::Command { key, shift } = keys else {
+        return None;
+    };
+    // Keys without a character have one that only macOS uses.
+    let key = match key {
+        Key::Character(letter) => letter,
+        Key::Up => '\u{F700}',
+        Key::Down => '\u{F701}',
+        Key::Left => '\u{F702}',
+        Key::Right => '\u{F703}',
+        Key::Home => '\u{F729}',
+        Key::End => '\u{F72B}',
+        Key::PageUp => '\u{F72C}',
+        Key::PageDown => '\u{F72D}',
+        Key::Enter => '\r',
+        Key::Backspace => '\u{8}',
+        Key::Delete => '\u{7F}',
+        Key::Tab | Key::Space | Key::Escape => return None,
+    };
+    Some(MenuKeys { key, shift })
+}
+
+/// The key press that does the same as choosing this, if there is one. In a text field,
+/// Cut, Copy, Paste and Select all always have the usual keys, whatever people chose for
+/// the notes.
+pub fn key_press(action: ActionId, in_text: bool, shortcuts: &Shortcuts) -> Option<Event> {
+    let keys = if in_text && matches!(action, ActionId::Note(_)) {
+        action.default_keys()
+    } else {
+        shortcuts.keys(action)
+    };
+    let Some(Keys::Command { key, shift }) = keys else {
+        return None;
+    };
+    Some(Event::KeyDown {
+        key,
+        modifiers: Modifiers {
+            command: true,
+            shift,
+            ..Modifiers::default()
+        },
+        repeat: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now(shortcuts: &Shortcuts) -> Now<'_> {
+        Now {
+            shortcuts,
+            theme: Theme::Charcoal,
+            exporting: false,
+            full_screen: false,
+            busy: false,
+            asks_for_keys: false,
+        }
+    }
+
+    /// Each menu as text, such as "Undo ⌘Z", with "-" for a line, "✓" for a tick and
+    /// brackets around what is faint.
+    fn written(menus: &[Menu]) -> Vec<(&str, Vec<String>)> {
+        let item = |item: &Item| match item {
+            Item::Line => "-".into(),
+            Item::Choice {
+                name,
+                keys,
+                ticked,
+                enabled,
+                ..
+            } => {
+                let keys = keys.map_or(String::new(), |MenuKeys { key, shift }| {
+                    let shift = if shift { "⇧" } else { "" };
+                    format!(" {shift}⌘{}", key.to_uppercase())
+                });
+                let tick = if *ticked { " ✓" } else { "" };
+                let text = format!("{name}{keys}{tick}");
+                if *enabled { text } else { format!("({text})") }
+            }
+            Item::System(item) => format!("{item:?}"),
+        };
+        let menus = menus.iter();
+        menus
+            .map(|menu| (&*menu.title, menu.items.iter().map(item).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn the_menus_have_what_was_agreed() {
+        let menus = menus(&now(&Shortcuts::default()), |_| true);
+        let expected: [(&str, &[&str]); 6] = [
+            ("Echea", &["About", "-", "Hide", "Quit"]),
+            (
+                "File",
+                &[
+                    "New ⌘N",
+                    "Open… ⌘O",
+                    "-",
+                    "Save ⌘S",
+                    "Save as… ⇧⌘S",
+                    "-",
+                    "Export WAV… ⌘E",
+                ],
+            ),
+            (
+                "Edit",
+                &[
+                    "Undo ⌘Z",
+                    "Redo ⇧⌘Z",
+                    "-",
+                    "Cut ⌘X",
+                    "Copy ⌘C",
+                    "Paste ⌘V",
+                    "Select all ⌘A",
+                ],
+            ),
+            (
+                "View",
+                &[
+                    "Theme: Charcoal ✓",
+                    "Theme: Black",
+                    "Theme: Light",
+                    "-",
+                    "Zoom in ⌘=",
+                    "Zoom out ⌘-",
+                    "Actual size ⌘0",
+                    "-",
+                    "FullScreen { on: false, enabled: true }",
+                ],
+            ),
+            ("Window", &["Minimise { keys: true }", "Zoom"]),
+            ("Help", &["Find anything… ⌘K"]),
+        ];
+        let expected = expected.map(|(title, items)| {
+            let items = items.iter().map(|item| (*item).to_owned());
+            (title, items.collect::<Vec<_>>())
+        });
+        assert_eq!(written(&menus), expected);
+    }
+
+    #[test]
+    fn the_tick_follows_the_theme() {
+        for theme in Theme::ALL {
+            let shortcuts = Shortcuts::default();
+            let now = Now {
+                theme,
+                ..now(&shortcuts)
+            };
+            let menus = menus(&now, |_| true);
+            let items = menus.iter().flat_map(|menu| &menu.items);
+            let ticked = items.filter_map(|item| match item {
+                Item::Choice {
+                    name, ticked: true, ..
+                } => Some(name.clone()),
+                _ => None,
+            });
+            let ticked: Vec<_> = ticked.collect();
+            assert_eq!(ticked, [format!("Theme: {}", theme.name())]);
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_used_is_faint_and_never_missing() {
+        let shortcuts = Shortcuts::default();
+        let menus_now = menus(&now(&shortcuts), |action| action != ActionId::Redo);
+        let edit = &written(&menus_now)[2].1;
+        assert_eq!(edit[..2], ["Undo ⌘Z", "(Redo ⇧⌘Z)"]);
+
+        let busy = Now {
+            busy: true,
+            ..now(&shortcuts)
+        };
+        let busy = menus(&busy, |_| true);
+        assert_eq!(busy.len(), 6);
+        for (old, new) in menus_now.iter().zip(&busy) {
+            assert_eq!(old.items.len(), new.items.len(), "{}", old.title);
+            if ["Echea", "Window"].contains(&&*new.title) {
+                assert_eq!(old, new);
+                continue;
+            }
+            for item in &new.items {
+                match item {
+                    Item::Choice { enabled, .. }
+                    | Item::System(SystemItem::FullScreen { enabled, .. }) => {
+                        assert!(!enabled, "{item:?}");
+                    }
+                    Item::Line => {}
+                    Item::System(_) => panic!("{item:?} is always black"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_export_can_be_cancelled() {
+        let shortcuts = Shortcuts::default();
+        let now = Now {
+            exporting: true,
+            ..now(&shortcuts)
+        };
+        let menus = menus(&now, |_| true);
+        assert_eq!(written(&menus)[1].1.last().unwrap(), "Cancel export ⌘E");
+    }
+
+    #[test]
+    fn people_see_their_own_shortcuts() {
+        let mut shortcuts = Shortcuts::default();
+        let up = Keys::Command {
+            key: Key::Up,
+            shift: true,
+        };
+        let command_m = Keys::Command {
+            key: Key::Character('m'),
+            shift: false,
+        };
+        shortcuts.set(ActionId::New, None);
+        shortcuts.set(ActionId::Open, Some(up));
+        shortcuts.set(ActionId::Theme(Theme::Light), Some(command_m));
+        let menus = menus(&now(&shortcuts), |_| true);
+        let written = written(&menus);
+        assert_eq!(written[1].1[..2], ["New", "Open… ⇧⌘\u{F700}"]);
+        assert_eq!(written[3].1[2], "Theme: Light ⌘M");
+        assert_eq!(written[4].1[0], "Minimise { keys: false }");
+    }
+
+    #[test]
+    fn full_screen_can_be_left() {
+        let shortcuts = Shortcuts::default();
+        let now = Now {
+            full_screen: true,
+            ..now(&shortcuts)
+        };
+        let leave = SystemItem::FullScreen {
+            on: true,
+            enabled: true,
+        };
+        let menus = menus(&now, |_| true);
+        assert_eq!(menus[3].items.last(), Some(&Item::System(leave)));
+    }
+
+    #[test]
+    fn every_id_leads_back_to_its_action() {
+        let shortcuts = Shortcuts::default();
+        let mut asked = Vec::new();
+        let menus = menus(&now(&shortcuts), |action| {
+            asked.push(action);
+            true
+        });
+        let items = menus.iter().flat_map(|menu| &menu.items);
+        let ids = items.filter_map(|item| match item {
+            Item::Choice { id, .. } => Some(*id),
+            _ => None,
+        });
+        let ids: Vec<_> = ids.collect();
+        assert_eq!(ids.len(), 18);
+        for id in ids {
+            assert!(asked.contains(&chosen(id).unwrap()));
+        }
+        assert_eq!(chosen(18), None);
+    }
+}

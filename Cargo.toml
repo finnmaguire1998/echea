@@ -1,0 +1,96 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "spikes/*"]
+default-members = ["crates/fq-app"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/finnmaguire1998/echea"
+publish = false
+
+[workspace.dependencies]
+fq-compiler = { path = "crates/fq-compiler" }
+fq-devices = { path = "crates/fq-devices" }
+fq-dsp = { path = "crates/fq-dsp" }
+fq-engine = { path = "crates/fq-engine" }
+fq-format = { path = "crates/fq-format" }
+fq-gfx = { path = "crates/fq-gfx" }
+fq-media = { path = "crates/fq-media" }
+fq-model = { path = "crates/fq-model" }
+fq-platform = { path = "crates/fq-platform" }
+fq-time = { path = "crates/fq-time" }
+fq-ui = { path = "crates/fq-ui" }
+fq-window = { path = "crates/fq-window" }
+# There are two versions of block2. CoreMIDI's bindings need this one. The dialogs
+# in fq-platform use 0.5, like winit and the objc2-app-kit 0.2 that goes with it.
+# Once those move to objc2 0.6, one block2 is enough.
+block2-06 = { package = "block2", version = "0.6.2", default-features = false }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes", "bitflags"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFRunLoop", "CFString"] }
+objc2-core-midi = { version = "0.3.2", default-features = false, features = ["std", "MIDIServices", "block2", "objc2", "objc2-core-foundation"] }
+parley = "0.14.0"
+rtsan-standalone = "0.3.0"
+serde = { version = "1.0.230", features = ["derive"] }
+# `float_roundtrip` reads back exactly the number that was written.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+swash = "0.2.11"
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "flac", "isomp4", "mp3", "ogg", "vorbis"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "dx12", "vulkan"] }
+winit = "0.30.13"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+# What people run. Optimising all of it together makes it smaller and faster, but the
+# build slower. Leaving out the names of functions also makes it smaller. Panics still say
+# where they happened. Do not change `panic`: the app catches some of them.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+strip = "symbols"
+
+# Keep line numbers in panics, but leave out the rest. Several checkouts build
+# side by side, and full debug information makes each one much larger.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# The sound code does heavy sums, so its tests run much faster optimised. The checks
+# for overflow and debug assertions stay on. scripts/miri.sh turns this off again.
+[profile.dev.package.fq-compiler]
+opt-level = 2
+[profile.dev.package.fq-devices]
+opt-level = 2
+[profile.dev.package.fq-dsp]
+opt-level = 2
+[profile.dev.package.fq-engine]
+opt-level = 2
+[profile.dev.package.fq-media]
+opt-level = 2
+
+# Unpacking sound is about ten times slower without this, and the tests of damaged files do
+# it hundreds of thousands of times. The checks for overflow stay on.
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-core]
+opt-level = 3
+debug = false

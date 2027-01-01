@@ -1,0 +1,760 @@
+//! Packs of recorded instruments: a zip file without compression, with a folder for each
+//! instrument that holds its recordings and a `map.json`.
+//!
+//! Packs can come from anyone, so everything in one is checked, and a pack is added whole or
+//! not at all.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+/// The largest pack, in bytes.
+pub const MOST_BYTES: u64 = 500 << 20;
+/// The most files in a pack.
+const MOST_FILES: usize = 10_000;
+/// The largest `map.json`, list of packs or index.
+const MOST_TEXT: u64 = 4 << 20;
+/// What is written about each added pack, beside its instruments.
+const INDEX: &str = "index.json";
+/// A pack may say what it is in this file.
+const ABOUT: &str = "pack.json";
+
+/// An added pack.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pack {
+    /// The name of its folder.
+    pub id: String,
+    /// The fingerprint of the file that it came from.
+    pub sha256: String,
+    pub instruments: Vec<Instrument>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Instrument {
+    /// The name of its folder. Permanent.
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    /// Two words that say what it is like.
+    pub about: Option<String>,
+    /// Whether notes play to their end, if the map says.
+    pub plays_on: Option<bool>,
+    /// How long a note fades, in seconds, if the map says.
+    pub release: Option<f32>,
+    pub zones: Vec<Zone>,
+}
+
+/// One recording of an instrument.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    /// Its file, in the instrument's folder.
+    pub file: String,
+    pub key: u8,
+    pub soft: bool,
+    pub cents: f32,
+    pub gain: f32,
+    pub sample_rate: u32,
+    pub frames: u64,
+    pub repeat: Option<(u64, u64)>,
+}
+
+/// One pack of the list that is kept beside the packs.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    /// What is in it.
+    pub about: String,
+    /// In bytes.
+    pub size: u64,
+    pub version: u32,
+    pub url: String,
+    pub sha256: String,
+    /// The oldest version of the app that can play it.
+    pub needs: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PackError {
+    /// It is not a pack, or only part of one.
+    Damaged,
+    /// It could not be written.
+    NotKept(io::ErrorKind),
+}
+
+impl From<io::Error> for PackError {
+    fn from(error: io::Error) -> Self {
+        Self::NotKept(error.kind())
+    }
+}
+
+/// `None` if it is no list of packs.
+pub fn read_list(bytes: &[u8]) -> Option<Vec<Listed>> {
+    #[derive(Deserialize)]
+    struct List {
+        packs: Vec<Listed>,
+    }
+    if bytes.len() as u64 > MOST_TEXT {
+        return None;
+    }
+    let list: List = serde_json::from_slice(bytes).ok()?;
+    let good = |one: &Listed| {
+        is_good_name(&one.id)
+            && one.size <= MOST_BYTES
+            && one.sha256.len() == 64
+            && one.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    list.packs.iter().all(good).then_some(list.packs)
+}
+
+/// Whether an app of version `ours` can play a pack that needs `needs`.
+pub fn plays(needs: &str, ours: &str) -> bool {
+    let numbers = |version: &str| -> Vec<u32> {
+        let part = |part: &str| part.parse().unwrap_or(u32::MAX);
+        version.split('.').map(part).collect()
+    };
+    numbers(needs) <= numbers(ours)
+}
+
+/// A name for a folder or a file that cannot lead anywhere else.
+pub fn is_good_name(name: &str) -> bool {
+    (1..=100).contains(&name.len())
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" -_.".contains(&b))
+}
+
+/// Where a file is in a zip.
+struct Entry {
+    name: String,
+    at: u64,
+    size: u64,
+    crc: u32,
+}
+
+fn word(bytes: &[u8], at: usize) -> u32 {
+    let four = bytes.get(at..at + 4).and_then(|b| b.try_into().ok());
+    u32::from_le_bytes(four.unwrap_or_default())
+}
+
+fn half(bytes: &[u8], at: usize) -> u16 {
+    let two = bytes.get(at..at + 2).and_then(|b| b.try_into().ok());
+    u16::from_le_bytes(two.unwrap_or_default())
+}
+
+fn read_at(file: &mut (impl Read + Seek), at: u64, length: usize) -> Option<Vec<u8>> {
+    file.seek(SeekFrom::Start(at)).ok()?;
+    let mut bytes = vec![0; length];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// The files of a zip without compression, from its directory at the end.
+fn entries(file: &mut (impl Read + Seek)) -> Option<Vec<Entry>> {
+    let length = file.seek(SeekFrom::End(0)).ok()?;
+    if length > MOST_BYTES {
+        return None;
+    }
+    // The end record is 22 bytes, and a comment of up to 65,535 may follow it.
+    let tail = length.min(22 + 65_535);
+    let tail = read_at(file, length - tail, usize::try_from(tail).ok()?)?;
+    let end = (0..=tail.len().checked_sub(22)?)
+        .rev()
+        .find(|at| word(&tail, *at) == 0x0605_4B50)?;
+    let count = usize::from(half(&tail, end + 10));
+    let (size, start) = (word(&tail, end + 12), word(&tail, end + 16));
+    if count > MOST_FILES || u64::from(size) + u64::from(start) > length {
+        return None;
+    }
+    let directory = read_at(file, start.into(), usize::try_from(size).ok()?)?;
+    let (mut at, mut total) = (0, 0);
+    let mut all = Vec::with_capacity(count);
+    let mut names = BTreeSet::new();
+    for _ in 0..count {
+        let fixed = directory.get(at..at + 46)?;
+        let (packed, size) = (word(fixed, 20), word(fixed, 24));
+        let plain = word(fixed, 0) == 0x0201_4B50 && half(fixed, 10) == 0;
+        // Bit 0 says that it is locked with a password.
+        if !plain || half(fixed, 8) & 1 != 0 || packed != size {
+            return None;
+        }
+        let lengths = [28, 30, 32].map(|place| usize::from(half(fixed, place)));
+        let name = directory.get(at + 46..at + 46 + lengths[0])?;
+        let name = std::str::from_utf8(name).ok()?.to_owned();
+        at += 46 + lengths.iter().sum::<usize>();
+        total += u64::from(size);
+        if total > MOST_BYTES {
+            return None;
+        }
+        let local_at = u64::from(word(fixed, 42));
+        let local = read_at(file, local_at, 30)?;
+        if word(&local, 0) != 0x0403_4B50 {
+            return None;
+        }
+        let skip = u64::from(half(&local, 26)) + u64::from(half(&local, 28));
+        let data = local_at + 30 + skip;
+        if data + u64::from(size) > length || !names.insert(name.to_ascii_lowercase()) {
+            return None;
+        }
+        all.push(Entry {
+            name,
+            at: data,
+            size: size.into(),
+            crc: word(fixed, 16),
+        });
+    }
+    Some(all)
+}
+
+fn content(file: &mut (impl Read + Seek), entry: &Entry) -> Option<Vec<u8>> {
+    let bytes = read_at(file, entry.at, usize::try_from(entry.size).ok()?)?;
+    (crc32(&bytes) == entry.crc).then_some(bytes)
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut value = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                value = (value >> 1) ^ (0xEDB8_8320 * (value & 1));
+                bit += 1;
+            }
+            table[i] = value;
+            i += 1;
+        }
+        table
+    };
+    !bytes.iter().fold(!0, |crc, byte| {
+        (crc >> 8) ^ TABLE[usize::from(crc as u8 ^ byte)]
+    })
+}
+
+/// The SHA-256 of everything that is left to read, in hexadecimal.
+pub fn sha256(from: &mut impl Read) -> io::Result<String> {
+    let mut state: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let (mut buffer, mut total) = (Vec::new(), 0_u64);
+    let mut piece = vec![0; 1 << 16];
+    loop {
+        let read = match from.read(&mut piece) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            read => read?,
+        };
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        buffer.extend_from_slice(&piece[..read]);
+        let (blocks, _) = buffer.as_chunks::<64>();
+        blocks.iter().for_each(|block| mix(&mut state, block));
+        let whole = blocks.len() * 64;
+        buffer.drain(..whole);
+    }
+    buffer.push(0x80);
+    while buffer.len() % 64 != 56 {
+        buffer.push(0);
+    }
+    buffer.extend_from_slice(&(total * 8).to_be_bytes());
+    let (blocks, _) = buffer.as_chunks::<64>();
+    blocks.iter().for_each(|block| mix(&mut state, block));
+    Ok(state.iter().map(|word| format!("{word:08x}")).collect())
+}
+
+/// One block of 64 bytes, as FIPS 180-4 says.
+fn mix(state: &mut [u32; 8], block: &[u8; 64]) {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut w = [0_u32; 64];
+    for (place, four) in block.as_chunks::<4>().0.iter().enumerate() {
+        w[place] = u32::from_be_bytes(*four);
+    }
+    for i in 16..64 {
+        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    for i in 0..64 {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let choice = (e & f) ^ (!e & g);
+        let first = h
+            .wrapping_add(s1)
+            .wrapping_add(choice)
+            .wrapping_add(K[i])
+            .wrapping_add(w[i]);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let most = (a & b) ^ (a & c) ^ (b & c);
+        (h, g, f, e) = (g, f, e, d.wrapping_add(first));
+        (d, c, b, a) = (c, b, a, first.wrapping_add(s0.wrapping_add(most)));
+    }
+    for (word, new) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        *word = word.wrapping_add(new);
+    }
+}
+
+/// `map.json`.
+#[derive(Deserialize)]
+struct Map {
+    name: String,
+    group: String,
+    about: Option<String>,
+    plays_on: Option<bool>,
+    release: Option<f32>,
+    zones: Vec<MapZone>,
+}
+
+#[derive(Deserialize)]
+struct MapZone {
+    file: String,
+    key: u8,
+    w: String,
+    cents: f32,
+    gain: f32,
+    #[serde(rename = "loop")]
+    repeat: Option<(u64, u64)>,
+}
+
+/// The id that the pack gives itself, if it does.
+pub fn own_id(file: &mut (impl Read + Seek)) -> Option<String> {
+    #[derive(Deserialize)]
+    struct About {
+        id: String,
+    }
+    let all = entries(file)?;
+    let about = all.iter().find(|entry| entry.name == ABOUT)?;
+    let about: About = serde_json::from_slice(&content(file, about)?).ok()?;
+    is_good_name(&about.id).then_some(about.id)
+}
+
+/// The folders of a pack's instruments, without reading their files.
+pub fn instrument_ids(file: &mut (impl Read + Seek)) -> Option<Vec<String>> {
+    let all = entries(file)?;
+    let ids = all.iter().filter_map(|e| e.name.strip_suffix("/map.json"));
+    Some(ids.map(str::to_owned).collect())
+}
+
+/// Adds the pack to `folder` under `id`, in the place of any that had that id. `check` reads
+/// a recording, and returns its sample rate and length, or `None` if it cannot.
+pub fn install(
+    file: &mut (impl Read + Seek),
+    id: &str,
+    folder: &Path,
+    check: impl Fn(&[u8]) -> Option<(u32, u64)>,
+) -> Result<Pack, PackError> {
+    if !is_good_name(id) {
+        return Err(PackError::Damaged);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let sha256 = sha256(file)?;
+    let all = entries(file).ok_or(PackError::Damaged)?;
+    fs::create_dir_all(folder)?;
+    let new = folder.join(format!(".adding-{id}"));
+    let _ = fs::remove_dir_all(&new);
+    let added = unpack(file, &all, &new, check).and_then(|instruments| {
+        let pack = Pack {
+            id: id.to_owned(),
+            sha256,
+            instruments,
+        };
+        let index = serde_json::to_vec(&pack).map_err(|_| PackError::Damaged)?;
+        write(&new.join(INDEX), &index)?;
+        replace(&new, folder, id)?;
+        Ok(pack)
+    });
+    if added.is_err() {
+        let _ = fs::remove_dir_all(&new);
+    }
+    added
+}
+
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_data()
+}
+
+/// Puts the new folder where the pack goes. The old one stays if that fails.
+fn replace(new: &Path, folder: &Path, id: &str) -> io::Result<()> {
+    let (place, old) = (folder.join(id), folder.join(format!(".old-{id}")));
+    let _ = fs::remove_dir_all(&old);
+    let had = place.exists();
+    if had {
+        fs::rename(&place, &old)?;
+    }
+    if let Err(error) = fs::rename(new, &place) {
+        if had {
+            let _ = fs::rename(&old, &place);
+        }
+        return Err(error);
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
+}
+
+fn unpack(
+    file: &mut (impl Read + Seek),
+    all: &[Entry],
+    new: &Path,
+    check: impl Fn(&[u8]) -> Option<(u32, u64)>,
+) -> Result<Vec<Instrument>, PackError> {
+    let mut maps = Vec::new();
+    let mut sounds = BTreeMap::new();
+    fs::create_dir(new)?;
+    for entry in all {
+        if entry.name == ABOUT {
+            continue;
+        }
+        let (instrument, name) = entry.name.split_once('/').ok_or(PackError::Damaged)?;
+        if !is_good_name(instrument) || !is_good_name(name) {
+            return Err(PackError::Damaged);
+        }
+        let bytes = content(file, entry).ok_or(PackError::Damaged)?;
+        if name == "map.json" {
+            if entry.size > MOST_TEXT {
+                return Err(PackError::Damaged);
+            }
+            let map: Map = serde_json::from_slice(&bytes).map_err(|_| PackError::Damaged)?;
+            maps.push((instrument.to_owned(), map));
+            continue;
+        }
+        let read = check(&bytes).ok_or(PackError::Damaged)?;
+        sounds.insert((instrument.to_owned(), name.to_owned()), read);
+        let inner: PathBuf = new.join(instrument);
+        fs::create_dir_all(&inner)?;
+        write(&inner.join(name), &bytes)?;
+    }
+    let instruments = maps.into_iter().map(|(id, map)| {
+        let zones = map.zones.into_iter().map(|zone| {
+            let found = sounds.get(&(id.clone(), zone.file.clone()));
+            let (sample_rate, frames) = *found.ok_or(PackError::Damaged)?;
+            Ok(Zone {
+                // A loop that goes past the end is cut to it.
+                repeat: zone.repeat.map(|(start, end)| (start, end.min(frames))),
+                file: zone.file,
+                key: zone.key,
+                soft: zone.w == "soft",
+                cents: zone.cents,
+                gain: zone.gain,
+                sample_rate,
+                frames,
+            })
+        });
+        let zones: Vec<_> = zones.collect::<Result<_, PackError>>()?;
+        if zones.is_empty() {
+            return Err(PackError::Damaged);
+        }
+        Ok(Instrument {
+            id,
+            name: map.name,
+            group: map.group,
+            about: map.about,
+            plays_on: map.plays_on,
+            release: map.release,
+            zones,
+        })
+    });
+    let instruments: Vec<_> = instruments.collect::<Result<_, PackError>>()?;
+    if instruments.is_empty() {
+        return Err(PackError::Damaged);
+    }
+    Ok(instruments)
+}
+
+/// Every pack in the folder that can be read, in the order of their ids.
+pub fn installed(folder: &Path) -> Vec<Pack> {
+    let Ok(all) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let read = |path: PathBuf| {
+        let id = path.file_name()?.to_str()?.to_owned();
+        let mut bytes = Vec::new();
+        let index = File::open(path.join(INDEX)).ok()?;
+        index.take(MOST_TEXT).read_to_end(&mut bytes).ok()?;
+        let pack: Pack = serde_json::from_slice(&bytes).ok()?;
+        // Folders that were being added or removed are not packs.
+        (is_good_name(&id) && pack.id == id).then_some(pack)
+    };
+    let mut packs: Vec<_> = all.filter_map(|one| read(one.ok()?.path())).collect();
+    packs.sort_by(|a, b| a.id.cmp(&b.id));
+    packs
+}
+
+/// Takes a pack away. Songs have copies of what they use.
+pub fn remove(folder: &Path, id: &str) -> io::Result<()> {
+    if !is_good_name(id) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let old = folder.join(format!(".old-{id}"));
+    let _ = fs::remove_dir_all(&old);
+    fs::rename(folder.join(id), &old)?;
+    fs::remove_dir_all(old)
+}
+
+/// A zip without compression, for tests.
+#[doc(hidden)]
+pub fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for (name, bytes) in files {
+        let at = out.len() as u32;
+        let (crc, size) = (crc32(bytes), bytes.len() as u32);
+        let lengths = [crc, size, size].map(u32::to_le_bytes).concat();
+        let name_length = (name.len() as u16).to_le_bytes();
+        out.extend([0x50, 0x4B, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend(&lengths);
+        out.extend(name_length);
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(bytes);
+        directory.extend([0x50, 0x4B, 1, 2, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        directory.extend(&lengths);
+        directory.extend(name_length);
+        directory.extend([0; 12]);
+        directory.extend(at.to_le_bytes());
+        directory.extend(name.as_bytes());
+    }
+    let (start, size) = (out.len() as u32, directory.len() as u32);
+    let count = (files.len() as u16).to_le_bytes();
+    out.extend(directory);
+    out.extend([0x50, 0x4B, 5, 6, 0, 0, 0, 0]);
+    out.extend(count);
+    out.extend(count);
+    out.extend(size.to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let number = COUNT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("fq-pack-{}-{number}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let all = fs::read_dir(&self.0).unwrap();
+            let mut names: Vec<_> = all
+                .map(|one| one.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const MAP: &str = r#"{"name":"Flute, plain","group":"Woodwind","zones":[
+        {"file":"060.ogg","key":60,"w":"loud","cents":-3.5,"gain":1.5,"sr":44100,"loop":[10,90],"sec":1}]}"#;
+
+    fn good() -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("flute/060.ogg", b"sound".to_vec()),
+            ("flute/map.json", MAP.as_bytes().to_vec()),
+        ]
+    }
+
+    fn check(_: &[u8]) -> Option<(u32, u64)> {
+        Some((44_100, 100))
+    }
+
+    fn add(folder: &Folder, zip: &[u8]) -> Result<Pack, PackError> {
+        install(&mut io::Cursor::new(zip), "orchestra", &folder.0, check)
+    }
+
+    #[test]
+    fn the_fingerprint_is_sha_256() {
+        let hex = |bytes: &[u8]| sha256(&mut io::Cursor::new(bytes)).unwrap();
+        assert_eq!(
+            hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            hex(&[b'a'; 1_000_000]),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn a_pack_is_added_and_read_back_and_removed() {
+        let folder = Folder::new();
+        let pack = add(&folder, &zip(&good())).unwrap();
+        assert_eq!(folder.names(), ["orchestra"]);
+        assert_eq!(installed(&folder.0), std::slice::from_ref(&pack));
+        let flute = &pack.instruments[0];
+        assert_eq!(
+            (flute.id.as_str(), flute.name.as_str()),
+            ("flute", "Flute, plain")
+        );
+        let zone = &flute.zones[0];
+        assert_eq!(
+            (zone.key, zone.frames, zone.repeat),
+            (60, 100, Some((10, 90)))
+        );
+        assert_eq!((zone.cents, zone.gain, zone.soft), (-3.5, 1.5, false));
+        assert_eq!(
+            fs::read(folder.0.join("orchestra/flute/060.ogg")).unwrap(),
+            b"sound"
+        );
+        // Adding it again replaces it.
+        add(&folder, &zip(&good())).unwrap();
+        assert_eq!(folder.names(), ["orchestra"]);
+        remove(&folder.0, "orchestra").unwrap();
+        assert!(installed(&folder.0).is_empty() && folder.names().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_or_half_pack_changes_nothing() {
+        let folder = Folder::new();
+        add(&folder, &zip(&good())).unwrap();
+        let before = installed(&folder.0);
+        let whole = zip(&good());
+        let mut bad = vec![
+            whole[..whole.len() / 2].to_vec(),
+            Vec::new(),
+            b"PK".to_vec(),
+        ];
+        let mut flipped = whole.clone();
+        let at = flipped.windows(5).position(|w| w == b"sound").unwrap();
+        flipped[at] ^= 1;
+        bad.push(flipped);
+        for name in [
+            "../x/060.ogg",
+            "/x/060.ogg",
+            "a/b/060.ogg",
+            "x\\060.ogg",
+            "x/.060.ogg",
+        ] {
+            let mut files = good();
+            files.push((name, b"x".to_vec()));
+            bad.push(zip(&files));
+        }
+        // A map that names a file which is not there, and a pack without a map.
+        bad.push(zip(&good()[1..]));
+        bad.push(zip(&good()[..1]));
+        for bad in bad {
+            assert_eq!(add(&folder, &bad), Err(PackError::Damaged));
+            assert_eq!(installed(&folder.0), before);
+            assert_eq!(folder.names(), ["orchestra"]);
+        }
+        let silent = install(&mut io::Cursor::new(&whole), "orchestra", &folder.0, |_| {
+            None
+        });
+        assert_eq!(silent, Err(PackError::Damaged));
+        assert_eq!(installed(&folder.0), before);
+    }
+
+    /// Bytes changed or cut at random never get a file out of the folder, and never stop the
+    /// program.
+    #[test]
+    fn a_pack_from_a_stranger_cannot_do_harm() {
+        let outer = Folder::new();
+        let folder = Folder(outer.0.join("inner"));
+        fs::create_dir_all(&folder.0).unwrap();
+        let whole = zip(&good());
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut random = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for _ in 0..3_000 {
+            let mut changed = whole.clone();
+            for _ in 0..1 + random(4) {
+                let at = random(changed.len());
+                changed[at] = random(256) as u8;
+            }
+            changed.truncate(changed.len() - random(8));
+            let _ = add(&folder, &changed);
+            assert_eq!(outer.names(), ["inner"]);
+        }
+    }
+
+    #[test]
+    fn a_pack_above_the_limit_is_refused() {
+        let mut zip = zip(&good());
+        // Says that its first file is huge.
+        let at = zip.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        zip[at + 20..at + 28].copy_from_slice(&[0xF0; 8]);
+        assert_eq!(add(&Folder::new(), &zip), Err(PackError::Damaged));
+    }
+
+    #[test]
+    fn a_disk_that_cannot_be_written_leaves_nothing() {
+        let folder = Folder::new();
+        let blocked = folder.0.join("file");
+        fs::write(&blocked, b"").unwrap();
+        let found = install(
+            &mut io::Cursor::new(zip(&good())),
+            "orchestra",
+            &blocked,
+            check,
+        );
+        assert!(matches!(found, Err(PackError::NotKept(_))), "{found:?}");
+        assert_eq!(folder.names(), ["file"]);
+    }
+
+    #[test]
+    fn the_list_of_packs_is_read_and_checked() {
+        let hash = "a".repeat(64);
+        let text = format!(
+            r#"{{"packs":[{{"id":"orchestra","name":"Orchestra","about":"Strings","size":80,
+            "version":2,"url":"https://github.com/a/b.zip","sha256":"{hash}","needs":"0.0.0",
+            "new":1}}]}}"#
+        );
+        let list = read_list(text.as_bytes()).unwrap();
+        assert_eq!(
+            (list[0].id.as_str(), list[0].size, list[0].version),
+            ("orchestra", 80, 2)
+        );
+        assert_eq!(read_list(b"<html>"), None);
+        assert_eq!(
+            read_list(text.replace("\"orchestra\"", "\"../x\"").as_bytes()),
+            None
+        );
+        assert!(plays("0.0.0", "0.0.0") && plays("0.1.0", "0.2.0") && !plays("0.10.0", "0.9.0"));
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "fq-ui"
+description = "Interface building blocks for Echea"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+accesskit = "0.25.2"
+fq-gfx = { workspace = true }
+unicode-segmentation = "1.14.0"
+
+[lints]
+workspace = true

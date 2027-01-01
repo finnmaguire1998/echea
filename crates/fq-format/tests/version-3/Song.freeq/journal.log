@@ -1,0 +1,6 @@
+{"journal":3,"follows":"6202e793f5c19be8"}
+{"add_track":{"at":9,"track":{"id":2,"name":"Track 3","color":2,"volume_db":0.0,"muted":false,"instrument":{"id":2,"type":"freequency.synth","preset":null,"controls":{}},"parent":null,"output":"main","active_lane":0,"lanes":[{"id":0,"clips":[{"id":2,"start":0,"length":645120,"offset":0,"loop_start":0,"loop_length":645120,"notes":[]}]}],"slots":[]}}}
+{"add":{"clip":2,"id":3,"pitch":48,"start":80640,"length":20160,"velocity":100}}
+{"control":[2,20,0.25]}
+{"preset":[2,5]}
+{"control":[1,30,null]}

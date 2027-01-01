@@ -1,0 +1,256 @@
+//! The ready-made settings that come with the effects. Every effect has them.
+//!
+//! They are original work, released under CC0 1.0: anyone may use them for
+//! anything, without asking.
+
+use fq_engine::device::ParameterId;
+
+use crate::equaliser::{self, frequency, gain, on, shape, width};
+use crate::presets::PresetId;
+use crate::{echo, filter, reverb, tone, utility};
+
+#[derive(Debug)]
+pub struct EffectPreset {
+    /// Its number among those of the same effect. **Permanent**, because songs store it.
+    pub id: PresetId,
+    pub name: &'static str,
+    /// Only what differs from the defaults.
+    pub values: &'static [(ParameterId, f32)],
+}
+
+const fn preset(
+    id: u32,
+    name: &'static str,
+    values: &'static [(ParameterId, f32)],
+) -> EffectPreset {
+    EffectPreset {
+        id: PresetId(id),
+        name,
+        values,
+    }
+}
+
+/// Time is a place in its list: 1/16, 1/8, 1/8 dotted, 1/4, 1/4 dotted, 1/2.
+const ECHO: &[EffectPreset] = &[
+    preset(1, "Dotted", &[]),
+    preset(
+        2,
+        "Slapback",
+        &[
+            (echo::TIME, 0.0),
+            (echo::REPEATS, 5.0),
+            (echo::AMOUNT, 45.0),
+            (echo::TONE, 7_000.0),
+        ],
+    ),
+    preset(3, "On the beat", &[(echo::TIME, 3.0), (echo::AMOUNT, 25.0)]),
+    preset(
+        4,
+        "Ping-pong",
+        &[
+            (echo::TIME, 1.0),
+            (echo::REPEATS, 55.0),
+            (echo::AMOUNT, 35.0),
+            (echo::SIDE_TO_SIDE, 1.0),
+        ],
+    ),
+    preset(
+        5,
+        "Long and dark",
+        &[
+            (echo::TIME, 4.0),
+            (echo::REPEATS, 70.0),
+            (echo::AMOUNT, 28.0),
+            (echo::TONE, 1_800.0),
+        ],
+    ),
+];
+
+/// Type is Cut highs, Cut lows or Keep middle.
+const FILTER: &[EffectPreset] = &[
+    preset(1, "Muffled", &[]),
+    preset(2, "Next room", &[(filter::CUTOFF, 320.0)]),
+    preset(
+        3,
+        "Telephone",
+        &[
+            (filter::TYPE, 2.0),
+            (filter::CUTOFF, 1_600.0),
+            (filter::RESONANCE, 3.0),
+        ],
+    ),
+    preset(4, "Thin", &[(filter::TYPE, 1.0), (filter::CUTOFF, 700.0)]),
+    preset(
+        5,
+        "No rumble",
+        &[(filter::TYPE, 1.0), (filter::CUTOFF, 60.0)],
+    ),
+];
+
+const UTILITY: &[EffectPreset] = &[
+    preset(1, "No change", &[]),
+    preset(2, "Mono", &[(utility::WIDTH, 0.0)]),
+    preset(
+        3,
+        "Wide",
+        &[(utility::WIDTH, 150.0), (utility::BASS_IN_MIDDLE, 1.0)],
+    ),
+    preset(4, "Solid bass", &[(utility::BASS_IN_MIDDLE, 1.0)]),
+    preset(5, "Quieter", &[(utility::LEVEL, -6.0)]),
+];
+
+const TONE: &[EffectPreset] = &[
+    preset(1, "Flat", &[]),
+    preset(
+        2,
+        "Warmer",
+        &[(tone::LOW, 3.0), (tone::HIGH, -4.0), (tone::LEVEL, -1.0)],
+    ),
+    preset(3, "Brighter", &[(tone::HIGH, 4.0), (tone::LEVEL, -2.0)]),
+    preset(4, "Less mud", &[(tone::MID, -4.0), (tone::MID_AT, 300.0)]),
+    preset(
+        5,
+        "Clear bass",
+        &[
+            (tone::LOW, 3.0),
+            (tone::MID, -3.0),
+            (tone::MID_AT, 400.0),
+            (tone::RUMBLE, 1.0),
+            (tone::LEVEL, -1.0),
+        ],
+    ),
+];
+
+/// Type is Bell, Low shelf, High shelf, Cut lows, Cut highs or Notch.
+const EQUALISER: &[EffectPreset] = &[
+    preset(1, "Flat", &[]),
+    preset(
+        2,
+        "Clear the mud",
+        &[
+            (on(0), 1.0),
+            (frequency(0), 300.0),
+            (gain(0), -4.0),
+            (width(0), 1.5),
+        ],
+    ),
+    preset(
+        3,
+        "Make room for the bass",
+        &[
+            (on(0), 1.0),
+            (shape(0), 3.0),
+            (frequency(0), 120.0),
+            (on(1), 1.0),
+            (frequency(1), 250.0),
+            (gain(1), -3.0),
+        ],
+    ),
+    preset(
+        4,
+        "Add air",
+        &[
+            (on(0), 1.0),
+            (shape(0), 2.0),
+            (frequency(0), 10_000.0),
+            (gain(0), 3.0),
+            (equaliser::LEVEL, -1.0),
+        ],
+    ),
+    preset(
+        5,
+        "Less harsh",
+        &[(on(0), 1.0), (frequency(0), 3_000.0), (gain(0), -3.0)],
+    ),
+    preset(
+        6,
+        "Gentle master",
+        &[
+            (on(0), 1.0),
+            (shape(0), 3.0),
+            (frequency(0), 30.0),
+            (on(1), 1.0),
+            (frequency(1), 300.0),
+            (gain(1), -1.5),
+            (width(1), 1.5),
+            (on(2), 1.0),
+            (shape(2), 2.0),
+            (frequency(2), 8_000.0),
+            (gain(2), 1.5),
+            (equaliser::LEVEL, -1.0),
+        ],
+    ),
+];
+
+const REVERB: &[EffectPreset] = &[
+    preset(1, "Room", &[]),
+    preset(
+        2,
+        "Tight drums",
+        &[
+            (reverb::SIZE, 10.0),
+            (reverb::LENGTH, 0.5),
+            (reverb::TONE, 6_000.0),
+            (reverb::WAIT, 0.0),
+            (reverb::AMOUNT, 16.0),
+        ],
+    ),
+    preset(
+        3,
+        "Clear melody",
+        &[
+            (reverb::SIZE, 60.0),
+            (reverb::LENGTH, 2.2),
+            (reverb::TONE, 6_000.0),
+            (reverb::WAIT, 40.0),
+            (reverb::AMOUNT, 17.0),
+        ],
+    ),
+    preset(
+        4,
+        "Hall",
+        &[
+            (reverb::SIZE, 75.0),
+            (reverb::LENGTH, 2.8),
+            (reverb::TONE, 4_500.0),
+            (reverb::WAIT, 25.0),
+            (reverb::AMOUNT, 17.0),
+        ],
+    ),
+    preset(
+        5,
+        "Dark and far",
+        &[
+            (reverb::SIZE, 90.0),
+            (reverb::LENGTH, 5.0),
+            (reverb::TONE, 1_800.0),
+            (reverb::WAIT, 30.0),
+            (reverb::AMOUNT, 17.0),
+        ],
+    ),
+    preset(
+        6,
+        "Endless pad",
+        &[
+            (reverb::SIZE, 100.0),
+            (reverb::LENGTH, 10.0),
+            (reverb::TONE, 4_000.0),
+            (reverb::WAIT, 20.0),
+            (reverb::AMOUNT, 25.0),
+        ],
+    ),
+];
+
+/// The settings of this type of effect, in the order to show them. The first is how a new one
+/// starts. Empty for anything that is not an effect of this version.
+pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
+    match kind {
+        echo::ID => ECHO,
+        filter::ID => FILTER,
+        utility::ID => UTILITY,
+        tone::ID => TONE,
+        equaliser::ID => EQUALISER,
+        reverb::ID => REVERB,
+        _ => &[],
+    }
+}

@@ -1,0 +1,9 @@
+{"journal":8,"follows":"bb23e85802cda13a","song_id":"f23a29f19bf3eb059c9ecdadf9a76638","created":1798658888,"made_from":null}
+{"edits":[{"tempo":133.7},{"change_track":{"id":2,"name":"Track 3","color":2,"volume_db":-12.5,"pan":0.0,"muted":true}},{"add_track":{"at":1,"track":{"id":6,"name":"Track 7","color":6,"volume_db":0.0,"pan":0.0,"muted":false,"instrument":{"id":12,"type":"freequency.drum-kit","preset":null,"controls":{}},"effects":[],"parent":null,"output":"main","active_lane":0,"lanes":[{"id":0,"clips":[{"id":12,"start":0,"length":645120,"offset":0,"loop_start":0,"loop_length":645120,"notes":[]}]}],"slots":[]}}}]}
+{"edits":[{"add":{"clip":12,"id":15,"pitch":36,"start":0,"length":20160,"velocity":100}},{"add":{"clip":12,"id":16,"pitch":38,"start":40320,"length":20160,"velocity":100}},{"change":{"id":15,"pitch":37,"start":20160,"length":20160,"velocity":100}}]}
+{"edits":[{"remove":16},{"control":[12,20,0.25]},{"preset":[12,3]}]}
+{"edits":[{"move_track":[6,0]},{"remove_track":4},{"add_clip":{"track":6,"clip":{"id":13,"start":645120,"length":322560,"offset":0,"loop_start":0,"loop_length":322560,"notes":[{"id":17,"pitch":50,"start":0,"length":20160,"velocity":100}]}}}]}
+{"edits":[{"change_clip":{"track":6,"id":13,"start":1290240,"length":967680,"offset":20160,"loop_start":0,"loop_length":322560}},{"remove_clip":12},{"loop":{"start":322560,"length":645120,"on":false}}]}
+{"edits":[{"add_effect":{"track":6,"at":0,"effect":{"id":13,"type":"freequency.echo","on":true,"preset":null,"controls":{}}}},{"add_effect":{"track":6,"at":0,"effect":{"id":14,"type":"someone.fuzz","on":true,"preset":null,"controls":{}}}},{"move_effect":[13,0]}]}
+{"edits":[{"switch_effect":[13,false]},{"control":[13,3,45.0]},{"preset":[13,2]}]}
+{"edits":[{"remove_effect":14},{"change_track":{"id":6,"name":"Track 7","color":6,"volume_db":0.0,"pan":-0.35,"muted":false}},{"main_volume":-3.0}]}
