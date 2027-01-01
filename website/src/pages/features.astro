@@ -1,0 +1,53 @@
+---
+import Base from '../layouts/Base.astro';
+import Soon from '../components/Soon.astro';
+import Player from '../components/Player.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const effects = [['dry','No effect'],['echo','Echo'],['reverb','Reverb'],['filter','Filter'],['tone','Tone']];
+const features = [
+['Write',['Draw, move, cut and copy notes, by mouse or keyboard','Pick a key and keep every note in it','Quantise notes, or set a timing you can change later','Strum chords, reverse a melody or fill its gaps with note tools','Make notes slide, or wobble in pitch, brightness or loudness']],
+['Play and record',['Play with your computer’s keys or a MIDI keyboard','Record the sustain pedal and both wheels','Hear a count-in and a metronome','Keep what you played while Record was off']],
+['Drums',['Sixteen ready-made kits','Six drums to shape, each with its own picture','Sixteen pads, each with its own effects','Your own sound files on any pad']],
+['Sounds',['121 ready-made synth sounds to start from','Six simple dials, with every control behind them','Play your own sound files from the keyboard','Hear sounds and files before you use them']],
+['Effects',['Echo, filter, tone, reverb and utility','Up to eight on a track, in any order','Ready-made settings for each one','Pictures with points you can drag']],
+['Arrange and mix',['Up to 16 tracks on a timeline','Move, trim, split, repeat and copy clips','Mixer with pan, solo and level meters','Export a 24-bit WAV, and keep working while it saves']],
+['Keep your work safe',['Every edit is written to disk at once','Your changes can be restored after a crash','Go back to an earlier save','Undo and redo']],
+['Make it yours',['Charcoal, black and light themes','Zoom the whole window from 75% to 200%','Press ⌘K to find any action, sound or track','Choose your own shortcuts']]];
+const icon = '<svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg>';
+---
+
+<Base
+  page="features/"
+  title="Features of Echea"
+  description="What you can make with Echea today: beats, melodies, sounds, effects and whole songs."
+>
+<div class="hero"><div class="in mid"><h1>Features.</h1><p class="lead">What you can make with Echea today.</p></div></div>
+
+<section id="features"><div class="in"><div class="mid reveal"><h2>Build a beat, box by box.</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div>
+<div class="win crop plate reveal" role="group" aria-label="Picture of the drum steps"><img class="d" src={`${base}img/steps-dark.webp`} width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."><img class="l" src={`${base}img/steps-light.webp`} width="2304" height="660" loading="lazy" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom."></div></div></section>
+
+<section><div class="in"><div class="mid reveal"><h2>See a sound as you shape it.</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div>
+<div class="win crop plate reveal" role="group" aria-label="Picture of a sound being shaped"><img class="d" src={`${base}img/sound-dark.webp`} width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."><img class="l" src={`${base}img/sound-light.webp`} width="2304" height="1100" loading="lazy" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb."></div>
+<div class="mid tracks"><div class="row fx">{effects.map(([file, name]) => (
+<button type="button" data-clip={`fx-${file}`} aria-pressed="false"><Fragment set:html={icon} />{name}</button>
+))}</div><p class="small">One melody, with a different effect each time.</p></div></div></section>
+
+<section><div class="in"><div class="mid reveal"><h2>Made for playing.</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads.</p></div>
+<div class="tiles">
+<div class="tile reveal w8"><h3>Your own sounds on every pad</h3><p>Start from sixteen drum kits, or drop in your own files. Each pad has its own effects.</p><div class="shot"><div><img class="d" src={`${base}img/pads-dark.webp`} width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."><img class="l" src={`${base}img/pads-light.webp`} width="1784" height="1076" loading="lazy" alt="Sixteen drum pads beside the dials for the kick."></div></div></div>
+<div class="tile reveal w4"><h3>Balance every track</h3><p>Set volume and pan, or hear one track alone.</p><div class="shot both"><div><img class="d" src={`${base}img/mixer-dark.webp`} width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."><img class="l" src={`${base}img/mixer-light.webp`} width="896" height="1124" loading="lazy" alt="The mixer, with a volume, pan and level for each track."></div></div></div>
+<div class="tile reveal w4"><div class="big">⇧⌘R</div><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div>
+<div class="tile reveal w4"><div class="big">⌘K</div><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div>
+<div class="tile reveal w4"><div class="big">Free</div><h3>Open source</h3><p>No account to create. The code is under the GPL.</p></div>
+</div></div></section>
+
+<section><div class="in"><div class="mid reveal"><h2>Everything you can do today.</h2></div>
+<div class="list reveal">{features.map(([heading, lines]) => (
+<section><h3>{heading}</h3><ul>{lines.map((line) => <li>{line}</li>)}</ul></section>
+))}</div>
+</div></section>
+
+<Soon />
+<Player />
+</Base>

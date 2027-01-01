@@ -48,15 +48,31 @@ test.afterEach(async ({ page }) => {
   expect(faults.get(page)).toEqual([]);
 });
 
-test('every picture loads and the page does not scroll sideways', async ({ page }) => {
-  // Pictures load as they come into view.
-  for (const picture of await page.locator('img:visible').all()) {
-    await picture.scrollIntoViewIfNeeded();
-    await expect.poll(() => picture.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
-  }
-  const wider = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(wider).toBeLessThanOrEqual(0);
-});
+const pages = [
+  ['', 'The free music studio for your Mac.'],
+  ['features/', 'Features.'],
+  ['performance/', 'Incredibly fast. Written in Rust.'],
+  ['technical/', 'Under the bonnet.'],
+];
+
+for (const [path] of pages) {
+  test(`every picture on /${path} loads and the page does not scroll sideways`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    // Pictures load as they come into view.
+    for (const picture of await page.locator('img:visible').all()) {
+      await picture.scrollIntoViewIfNeeded();
+      await expect.poll(() => picture.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    }
+    const wider = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(wider).toBeLessThanOrEqual(0);
+  });
+
+  test(`an accessibility scan of /${path} finds no fault`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target).join('; ')})`)).toEqual([]);
+  });
+}
 
 // Decoding the sounds can take a while on a slow machine.
 const started = (page) => expect.poll(() => page.evaluate(() => window.heard.started), { timeout: 20_000 });
@@ -83,6 +99,7 @@ test('the song plays, and each track turns off and on', async ({ page }) => {
 });
 
 test('each effect button plays and stops', async ({ page }) => {
+  await page.goto('./features/');
   const buttons = await page.locator('[data-clip]').all();
   expect(buttons.length).toBeGreaterThan(0);
   for (const [played, button] of buttons.entries()) {
@@ -129,31 +146,23 @@ test('the button still works when the browser blocks storage', async ({ page, co
   await expect(page.getByRole('button', { name: `Switch to ${colorScheme}` })).toBeVisible();
 });
 
-test('each header link puts its heading just below the header', async ({ page }) => {
-  const links = await page.locator('header nav a').all();
-  expect(links.length).toBe(3);
-  for (const link of links) {
+test('each header link opens its page, which it then marks', async ({ page }) => {
+  for (const [path, heading] of [...pages.slice(1), pages[0]]) {
+    const link = page.locator(`header a[data-page="${path}"]`);
     await link.click();
-    const id = (await link.getAttribute('href')).split('#')[1];
-    const gap = () =>
-      page.evaluate((target) => {
-        const heading = document.getElementById(target).querySelector('h2');
-        const header = document.querySelector('header');
-        return heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
-      }, id);
-    await expect.poll(gap).toBeGreaterThan(16);
-    expect(await gap()).toBeLessThan(96);
-    await expect(link).toHaveAttribute('aria-current', 'true');
+    await expect(page).toHaveURL(new RegExp(`/echea/${path}$`));
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('header a[aria-current]')).toHaveCount(1);
   }
 });
 
-test('the header keeps Features marked until Performance, and its links are easy to tap', async ({ page }) => {
-  const features = page.locator('header nav a').first();
-  await page.getByRole('heading', { name: 'Made for playing.' }).evaluate((h) => h.scrollIntoView());
-  await expect(features).toHaveAttribute('aria-current', 'true');
-  await page.locator('#soon h2').evaluate((h) => h.scrollIntoView());
-  await expect(page.locator('header nav a[aria-current]')).toHaveCount(0);
-  for (const link of await page.locator('header nav a').all()) {
+test('the header links to the code on GitHub, and everything in it is easy to tap', async ({ page }) => {
+  await expect(page.locator('header').getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+    'href',
+    'https://github.com/finnmaguire1998/echea',
+  );
+  for (const link of await page.locator('header a').all()) {
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
 });
@@ -171,7 +180,7 @@ test('the header blurs what passes behind it', async ({ page }) => {
 });
 
 test('parts of the page arrive as they are scrolled to, unless movement is off', async ({ page }) => {
-  const last = page.locator('#technical .reveal').last();
+  const last = page.locator('main .reveal').last();
   await expect(last).toHaveCSS('opacity', '1');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.reload();
@@ -182,9 +191,4 @@ test('parts of the page arrive as they are scrolled to, unless movement is off',
   await expect(last).toHaveCSS('opacity', '0');
   await last.scrollIntoViewIfNeeded();
   await expect(last).toHaveCSS('opacity', '1');
-});
-
-test('an accessibility scan finds no fault', async ({ page }) => {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target).join('; ')})`)).toEqual([]);
 });

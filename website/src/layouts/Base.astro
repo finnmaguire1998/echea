@@ -1,12 +1,18 @@
 ---
-// What every page shares: the head, the styles, the header and the footer.
-const { title, description, isHome = false } = Astro.props;
-// On the home page the header's links stay on the page, so that a song carries on.
-const home = isHome ? '' : `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
+interface Props {
+  title: string;
+  description: string;
+  // The page's address under the site's, such as "features/". The home page's is empty.
+  page: string;
+}
+const { title, description, page } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const pages = [['features/', 'Features'], ['performance/', 'Performance'], ['technical/', 'Technical']];
+const current = (path: string) => (path === page ? 'page' : undefined);
 ---
 
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-GB" data-base={base}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -24,7 +30,7 @@ try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.do
 --line:light-dark(#DCDCDF,#323235);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
 --t0:light-dark(#9A5A35,#CF8A7E);--t1:light-dark(#06726E,#89D3B3);--t2:light-dark(#6E4373,#A792CD);--t3:light-dark(#7D7125,#E3B980);--t4:light-dark(#0A5F84,#54ADBD)}
 *{box-sizing:border-box;min-width:0}
-html{--bar:52px;scroll-padding-top:var(--bar);scroll-behavior:smooth}
+html{--bar:52px;scroll-padding-top:var(--bar)}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}li{list-style:none}
 h1,h2,h3{font-weight:600;text-wrap:balance}
@@ -58,10 +64,11 @@ img.l{display:none}:root[data-theme=light] img.l{display:block}:root[data-theme=
 header{position:sticky;top:0;z-index:5}
 header::before{content:"";position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(20px);backdrop-filter:saturate(1.8) blur(20px);box-shadow:0 1px 0 transparent;transition:box-shadow .3s}
 header.scrolled::before{box-shadow:0 1px 0 var(--line)}
-header .in{display:flex;align-items:center;justify-content:space-between;gap:4px;height:var(--bar)}
-@media(max-width:374px){header .in{padding-inline:10px}#theme{width:36px}}
+header .in{display:flex;align-items:center;gap:4px;height:var(--bar)}
 header a{text-decoration:none;font-size:13px;color:var(--faint);transition:color .25s,background .25s}header a:hover{color:var(--ink)}
-header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink)}
+header .name{font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-right:auto}
+header .name,header .code{display:flex;align-items:center;min-height:44px}
+header .code{margin-left:auto;padding-inline:10px}
 nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}nav::-webkit-scrollbar{display:none}
 nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
 nav a::before{content:"";position:absolute;inset:8px 0;z-index:-1;border-radius:99px;transition:background .25s}
@@ -69,7 +76,8 @@ nav a:focus-visible{outline-offset:-5px;border-radius:99px}
 nav a[aria-current]{color:var(--ink)}nav a[aria-current]::before{background:var(--tile)}
 #theme{width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--faint)}#theme:hover{background:var(--tile);color:var(--ink)}#theme[hidden]{display:block;visibility:hidden}
 #theme svg{width:18px;height:18px;margin:auto}#theme .moon,#theme[data-to=dark] .sun{display:none}#theme[data-to=dark] .moon{display:block}
-@media(max-width:374px){header .name{font-size:16px}nav a{font-size:12px;padding-inline:7px}}
+/* On a phone the pages get a row of their own. */
+@media(max-width:600px){html{--bar:96px}header .in{flex-wrap:wrap;align-content:center;row-gap:0}header .code{order:1}#theme{order:2}nav{order:3;width:100%;justify-content:space-around;padding-block:0}}
 
 
 .hero{padding-top:clamp(48px,7vw,96px)}
@@ -83,9 +91,8 @@ nav a[aria-current]{color:var(--ink)}nav a[aria-current]::before{background:var(
 .tr[aria-pressed=false]{color:var(--faint);text-decoration:line-through;text-decoration-thickness:1px}.tr[aria-pressed=false]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--faint)}
 
 section{--pad:clamp(96px,13vw,184px);padding-top:var(--pad)}
-/* A header link puts the section's heading, not its padding, just below the header. */
-section[id]{scroll-margin-top:calc(32px - var(--pad))}
 .plate{margin-top:clamp(32px,4.5vw,60px)}
+.hero+section{--pad:clamp(56px,7vw,96px)}
 .fx button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 
 .tiles{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;margin-top:clamp(32px,4.5vw,60px)}
@@ -108,6 +115,9 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 
 .stats,.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:clamp(32px,4.5vw,60px)}
 .stats .big{margin-bottom:0;font-variant-numeric:tabular-nums}
+.tiles a{text-decoration:none;transition:opacity .8s,transform .8s cubic-bezier(.2,.7,.2,1),box-shadow .25s}.tiles a:hover{box-shadow:inset 0 0 0 1px var(--line)}
+.tiles a h2{font-size:clamp(22px,2.1vw,27px);letter-spacing:-.018em}.tiles a span{margin-top:auto;padding-top:14px;color:var(--ac);font-weight:500}
+.stats h2,.cards h2{font-size:clamp(22px,2.1vw,27px);line-height:1.16;letter-spacing:-.018em}
 .note{margin-top:20px;text-align:center;max-width:46em;margin-inline:auto}
 @media(max-width:900px){.stats,.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.stats,.cards{grid-template-columns:minmax(0,1fr)}}
@@ -129,12 +139,11 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 </head>
 <body>
 <header><div class="in">
-<a class="name" href={isHome ? '#top' : home}>Echea</a>
-<nav aria-label="Sections">
-<a href={`${home}#features`}>Features</a>
-<a href={`${home}#performance`}>Performance</a>
-<a href={`${home}#technical`}>Technical</a>
+<a class="name" href={base} data-page="" aria-current={current('')}>Echea</a>
+<nav aria-label="Pages">
+{pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
 </nav>
+<a class="code" href="https://github.com/finnmaguire1998/echea">GitHub</a>
 <button id="theme" type="button" hidden>
 <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.500 3.500 8.5 8.5 0 1 0 20.5 14.5Z"/></svg>
@@ -154,18 +163,10 @@ light.addEventListener('change',name);
 name();button.hidden=false;
 }
 {
-// The header gets a line under it once the page moves, and marks the section on screen.
-const header=document.querySelector('header'),links=[...header.querySelectorAll('nav a')];
-// A link stays marked from its heading until the next one's, or the end of the page's content.
-const sections=[...links.map(a=>document.getElementById(a.hash.slice(1))),document.getElementById('soon')];
-let queued=false;
-const mark=()=>{queued=false;header.classList.toggle('scrolled',scrollY>4);
-  const line=innerHeight*.4;
-  // The end of the page has no link, and may be too short to reach the line with its heading.
-  const now=sections.findLastIndex((s,i)=>s&&(i<links.length?s.querySelector('h2'):s).getBoundingClientRect().top<line);
-  links.forEach((a,i)=>i===now?a.setAttribute('aria-current','true'):a.removeAttribute('aria-current'))};
-const later=()=>{if(!queued){queued=true;requestAnimationFrame(mark)}};
-addEventListener('scroll',later,{passive:true});addEventListener('resize',later);mark();
+// The header gets a line under it once the page moves.
+const header=document.querySelector('header');
+const mark=()=>header.classList.toggle('scrolled',scrollY>4);
+addEventListener('scroll',mark,{passive:true});mark();
 // Parts of the page arrive as they are scrolled to.
 if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window){
   const watch=new IntersectionObserver(entries=>entries.forEach(e=>{

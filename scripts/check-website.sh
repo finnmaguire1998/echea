@@ -21,6 +21,7 @@ my ($site) = @ARGV;
 # The path the site is served under, as in website/astro.config.mjs.
 my $BASE = '/echea';
 my %problems;
+my ($tracks_seen, $clips_seen) = (0, 0);
 
 my @sources;
 find({ no_chdir => 1, wanted => sub { push @sources, $_ if /\.(?:html|css|js)$/ && -f } }, $site);
@@ -57,10 +58,8 @@ for my $source (@sources) {
         # The sounds the script fetches are named by the buttons that play them.
         my @tracks = $markup =~ /\sdata-track="([^"]+)"/g;
         my @clips = $markup =~ /\sdata-clip="([^"]+)"/g;
-        if ($name eq 'index.html') {
-            $problems{'index.html has no tracks (data-track)'} = 1 unless @tracks;
-            $problems{'index.html has no effects (data-clip)'} = 1 unless @clips;
-        }
+        $tracks_seen += @tracks;
+        $clips_seen += @clips;
         push @files, map { "$BASE/audio/$_.mp3" } @tracks, @clips;
     }
 
@@ -90,6 +89,8 @@ for my $source (@sources) {
     }
 }
 
+$problems{'no page has tracks (data-track)'} = 1 unless $tracks_seen;
+$problems{'no page has effects (data-clip)'} = 1 unless $clips_seen;
 print "$_\n" for sort keys %problems;
 exit(%problems ? 1 : 0);
 PERL

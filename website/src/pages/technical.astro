@@ -1,0 +1,25 @@
+---
+import Base from '../layouts/Base.astro';
+import Soon from '../components/Soon.astro';
+
+const technical = [
+['Its own audio engine','The engine, synth and effects are written for Echea in Rust, with no outside code.'],
+['Sound comes first','Sound is made on a thread of its own, which never waits for a file, a lock or new memory.'],
+['Drawn by the graphics chip','Echea draws its own interface on the graphics chip. There’s no web page inside.'],
+['Exact timing','Each beat has 80,640 steps, so triplets and quintuplets land exactly where they should.'],
+['A song is a folder','The song itself is a text file you can read, with your sound files beside it.'],
+['Recovers from crashes','Every edit is written to a journal at once. If the app stops unexpectedly, it offers your changes back.']];
+---
+
+<Base
+  page="technical/"
+  title="How Echea is built"
+  description="How Echea works: its own audio engine, exact timing and songs that are safe from crashes."
+>
+<div class="hero"><div class="in"><div class="mid"><h1>Under the bonnet.</h1><p class="lead">For those who like to know how it works.</p></div>
+<div class="cards">{technical.map(([heading, text]) => (
+<div class="tile reveal"><h2>{heading}</h2><p>{text}</p></div>
+))}</div></div></div>
+
+<Soon />
+</Base>
