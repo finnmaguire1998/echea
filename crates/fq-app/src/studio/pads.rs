@@ -428,7 +428,8 @@ impl<O: Output> Studio<O> {
                 let Some(at) = clip.times().content_at(playing) else {
                     continue;
                 };
-                let sounding = clip.notes().filter(|(_, note)| {
+                let on = clip.notes().filter(|(id, _)| clip.is_on(*id));
+                let sounding = on.filter(|(_, note)| {
                     let length = note.length.min(TICKS_PER_SIXTEENTH);
                     (note.start..note.start + length).contains(&at)
                 });
