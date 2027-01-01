@@ -51,6 +51,7 @@ objc2-foundation = { version = "0.2.2", features = [
     "NSNotification",
     "NSObjCRuntime",
     "NSOperation",
+    "NSProcessInfo",
     "NSRange",
     "NSString",
     "NSThread",

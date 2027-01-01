@@ -42,6 +42,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
 | `media` | Reads whole sound files into memory, for the sampler and recorded instruments. Planned: waveform peaks, streaming and time-stretch | yes, checked |
+| `maker` | For the planned instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
@@ -131,7 +132,7 @@ Parameters declare range, unit, curve and smoothing once. The app's controls rea
 - **Large views** draw only what is visible, so cost follows screen size rather than project size.
 - **Idle means idle:** draw only when something changes. While the playhead or anything else moves, each frame draws the whole window, because there are no separate layers.
 - **Text input** is part of the widget contract from M0, because adding it later is very costly. So is a short description of each widget for screen readers. That stays, but it was decided on 28 December 2026 not to extend it for now, and the app does not connect to VoiceOver.
-- **UX rules,** which are goals for all new work and not all met yet: one window with dockable panels (today there is one resizable panel with tabs); no blocking dialogs during playback; every edit undoable; the same gestures in every editor; every action in the palette with its shortcut.
+- **UX rules,** which are goals for all new work and not all met yet: one main window, whose panels can also open in windows of their own (today there is one resizable panel with tabs, and its Mixer can do so); no blocking dialogs during playback; every edit undoable; the same gestures in every editor; every action in the palette with its shortcut.
 
 ## Plugins (M4)
 

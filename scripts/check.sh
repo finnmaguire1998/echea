@@ -38,6 +38,10 @@ scripts/test-board.sh
 scripts/test-miri.sh
 scripts/test-check.sh
 scripts/test-app-changed.sh
+scripts/test-version.sh
+scripts/check-version.sh
+scripts/test-licences.sh
+scripts/licences.py --check
 cargo fmt --all --check
 # Downloads every system's libraries first. One test reads them all with `--offline`,
 # and an empty machine has none yet.
@@ -49,13 +53,13 @@ if [ "$part" = mac ]; then
   # Of the app's many tests, only some need a Mac. scripts/test-check.sh fails if
   # a file with such a test is left out here.
   cargo test --workspace --exclude fq-app --locked --no-fail-fast & pids+=($!)
-  cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests & pids+=($!)
+  cargo test -p fq-app --locked --no-fail-fast -- layout_tests export::tests midi::tests windows::tests & pids+=($!)
 else
   cargo test --workspace --locked --no-fail-fast & pids+=($!)
   cargo deny --locked check licenses bans sources & pids+=($!)
   # A separate target directory avoids waiting on cargo's build lock.
   if [ -d crates/fq-engine ]; then
-    CARGO_TARGET_DIR=target/wasm cargo build -p fq-engine -p fq-devices -p fq-compiler -p fq-time -p fq-model -p fq-dsp -p fq-format -p fq-media --locked --target wasm32-unknown-unknown & pids+=($!)
+    CARGO_TARGET_DIR=target/wasm cargo build -p fq-engine -p fq-devices -p fq-compiler -p fq-time -p fq-model -p fq-dsp -p fq-format -p fq-media -p fq-maker --locked --target wasm32-unknown-unknown & pids+=($!)
   fi
 fi
 

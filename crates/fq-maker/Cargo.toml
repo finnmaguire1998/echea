@@ -1,0 +1,23 @@
+[package]
+name = "fq-maker"
+description = "Works out which note a recording is, for the instrument maker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fq-media = { workspace = true }
+
+[dev-dependencies]
+# The program that measures the packs reads their lists.
+serde_json = { workspace = true }
+
+[[bench]]
+name = "hear"
+harness = false
+
+[lints]
+workspace = true
