@@ -91,7 +91,7 @@ fn numbered(name: &str, number: u64) -> String {
 }
 
 /// This name, or with the first number from 2 that no track has.
-fn free_name(song: &Song, name: &str) -> String {
+pub(super) fn free_name(song: &Song, name: &str) -> String {
     let numbered = (2..).map(|number| numbered(name, number));
     let mut names = std::iter::once(name.to_owned()).chain(numbered);
     let is_free = |name: &String| song.tracks().all(|(_, track)| track.info().name != *name);

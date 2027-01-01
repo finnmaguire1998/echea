@@ -2650,6 +2650,8 @@ mod output_tests;
 #[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
+mod pad_track_tests;
+#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;

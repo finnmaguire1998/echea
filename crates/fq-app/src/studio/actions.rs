@@ -476,6 +476,8 @@ impl<O: Output> Studio<O> {
                 return match choice {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),
+                    PadChoice::MoveOut => "Move the pad to its own track".into(),
+                    PadChoice::CopyOut => "Copy the pad to its own track".into(),
                     _ => "Remove the pad".into(),
                 };
             }
@@ -567,6 +569,12 @@ impl<O: Output> Studio<O> {
                 (!self.shortcuts.are_default(), "None have been changed.")
             }
             ActionId::AddDrum(_) => (self.sound_panel.is_rack(), "Only drum tracks have pads."),
+            ActionId::Pad(PadChoice::MoveOut | PadChoice::CopyOut)
+                if self.sound_panel.pad().is_some() =>
+            {
+                let count = self.song().tracks().count();
+                (count < Song::MOST_TRACKS, track_list::FULL)
+            }
             ActionId::Pad(_) => (self.sound_panel.pad().is_some(), "Choose a pad first."),
             // Any track can take one, unless its notes are for drums.
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
