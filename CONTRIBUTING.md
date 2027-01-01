@@ -65,16 +65,59 @@ Every ticket that a maintainer or their tools create has one size label: `size: 
 
 A ticket is closed when a pull request that meets all its acceptance criteria merges, or when it is labelled `duplicate` or `won't do`.
 
-## Pull requests and commits
+## Pull requests
 
-1. Each pull request links its ticket, does one thing, and says what changed and how it was tested, with screenshots where something looks different.
-2. Each commit has a plain title saying what changed.
-3. Formatting, tests and a scan for passwords and keys pass before anything merges. Formatting and tests run once the app's code is in this repository.
-4. A new outside library needs a stated reason and a licence that works with GPL-3.0.
-5. Each sound and image has its source and licence recorded.
-6. Security faults are reported privately, never in a public ticket.
+**Before you open one**
 
-Changes reach `main` only through a pull request, and are squashed into one commit.
+- Link a complete ticket. Small fixes to spelling or documents may go without one.
+- Do one thing, or one group of closely related tickets that touch the same part of the app.
+- Keep it small enough to review in one sitting.
+- Read your own changes from top to bottom.
+- Run every check.
+- Open it as a draft if it is not ready for review.
+
+**Title.** The kind of change, what is different and the ticket number, such as `fix: turning a knob makes no sound (#12)`.
+
+| Start with | For |
+|---|---|
+| `feat:` | something new |
+| `fix:` | something that was wrong |
+| `perf:` | the same result, faster or with less memory |
+| `refactor:` | tidier code that does the same thing |
+| `test:` | tests only |
+| `docs:` | documentation only |
+| `chore:` | tools, scripts and dependencies |
+
+**Description.** GitHub fills it in from the [template](.github/pull_request_template.md).
+
+| Section | What goes in it | Required |
+|---|---|---|
+| Closes | The ticket number or numbers, such as `Closes #12` | Yes, except small document fixes |
+| Summary | One to three sentences on what is different for the user | Yes |
+| What changed | The main changes and why | Yes |
+| Screenshots | Before and after | When something looks different |
+| How it was tested | A line for each acceptance criterion, with its evidence, and any steps tried by hand | Yes |
+| Measurements | Result, limit, commit, build, machine and number of runs | When the ticket sets a limit |
+| Not checked | Anything not tried or measured, or "Nothing" | Yes |
+| Notes for reviewers | Choices made, where to look first and effects on other work | Optional |
+| Checklist | Checks pass, commits signed off, documents updated, own changes read | Yes, all ticked unless it is a draft |
+
+Describe what someone can now do, not each file. Give evidence, not promises. Report failed runs and missed limits, and keep the description up to date as the review changes the work. Screenshots may be kept on a branch whose name starts `pictures/`.
+
+**Review and merging**
+
+- Someone who did not write the change reviews it, and every point gets a fix or a reason.
+- The review's verdict is a short public comment, which follows the same writing rules.
+- After a review starts, add commits rather than rewriting them.
+- Changes reach `main` only through a pull request. Squash one pull request at a time, keeping the sign-off and co-author lines, then delete its branch.
+
+## Commits and further rules
+
+1. Each commit has a plain title saying what changed.
+2. Formatting, tests and a scan for passwords and keys pass before anything merges. Formatting and tests run once the app's code is in this repository.
+3. A new outside library needs a stated reason and a licence that works with GPL-3.0.
+4. Each sound and image has its source and licence recorded.
+5. Security faults are reported privately, never in a public ticket.
 
 ## Licence and sign-off
 
@@ -84,7 +127,7 @@ Add a `Signed-off-by` line to every commit with `git commit -s`. This certifies 
 
 ## The checks
 
-[`scripts/check-text.sh`](scripts/check-text.sh) holds the rules that a program can check: missing or empty sections, and text such as Claude links, computer paths, email addresses, keys and product names. It cannot find everything, such as copied text or a quotation it does not recognise, so read your text yourself as well.
+[`scripts/check-text.sh`](scripts/check-text.sh) holds the rules that a program can check: missing or empty sections, a badly formed title, a missing or incomplete linked ticket, and text such as Claude links, computer paths, email addresses, keys and product names. It cannot tell whether evidence is true, which is the reviewer's job, and it cannot find everything, such as copied text or a quotation it does not recognise, so read your text yourself as well.
 
 It runs in three places:
 
@@ -92,7 +135,7 @@ It runs in three places:
 |---|---|
 | Before an AI agent posts, through the [hook](.claude/hooks/check-post.py) | It is not posted. |
 | On every ticket, on GitHub | It is labelled `needs-format`, with a comment saying why. |
-| On every pull request, on GitHub | The check fails. It looks at the description, each commit message and the changes (for keys). |
+| On every pull request, on GitHub | The check fails. It looks at the title, description, linked ticket, each commit message and the changes (for keys). |
 
 To try it on a draft, or to test the checks after changing them:
 

@@ -43,7 +43,7 @@ title='Colour and move drum pads from the keyboard'
 
 passes "the example task" ticket --title "$title" <<<"$task"
 passes "the example task with its labels" ticket --title "$title" --need-size --label 'size: S' --label drums <<<"$task"
-passes "the example bug" ticket --title 'A held note keeps sounding' --label bug <<<"$bug"
+passes "the example bug" ticket --title 'The tempo box keeps an old number' --label bug <<<"$bug"
 
 # Each section missing, then empty.
 for section in Summary 'Why it matters' 'Current behaviour' 'Expected behaviour' Scope 'Where to look' 'Acceptance criteria' 'How to test'; do
@@ -53,7 +53,7 @@ for section in Summary 'Why it matters' 'Current behaviour' 'Expected behaviour'
     <<<"$(awk -v h="### $section" '$0 == h { print; print ""; print "_No response_"; print ""; skip = 1; next } /^### / { skip = 0 } !skip' <<<"$task")"
 done
 for section in 'Steps to reproduce' 'App version' 'macOS version' 'Mac model' 'Expected behaviour' 'How to test'; do
-  fails "bug without $section" "missing section: $section" ticket --title 'A held note keeps sounding' --label bug \
+  fails "bug without $section" "missing section: $section" ticket --title 'The tempo box keeps an old number' --label bug \
     <<<"$(awk -v h="### $section" '$0 == h { skip = 1; next } /^### / { skip = 0 } !skip' <<<"$bug")"
 done
 passes "the optional section may be absent" ticket --title "$title" \
@@ -67,6 +67,7 @@ fails "two size labels" "size" ticket --title "$title" --need-size --label 'size
 
 # Banned text. Each is tried in a ticket, and reported with its line.
 host='claude'
+Host='Cla''ude'
 banned() { # <name> <expected> <text>
   fails "$1" "$2" ticket --title "$title" <<<"$task"$'\n'"$3"
 }
@@ -74,7 +75,7 @@ banned "a chat link" "Claude link" "See https://$host.ai/chat/abc."
 banned "a page link" "Claude link" "https://$host.ai/artifact/abc"
 banned "a session link" "Claude link" "https://$host.ai/code/session_abc"
 banned "a link without https" "Claude link" "$host.ai/share/abc"
-banned "a session line" "Claude link" "${host^}-Session: abc"
+banned "a session line" "Claude link" "$Host-Session: abc"
 banned "another repository of the owner" "another repository" "https://github.com/finnmaguire1998/other/issues/1"
 banned "a short reference to another repository" "another repository" "finnmaguire1998/other#12"
 banned "the private repository by description" "private repository" "Copied from the private repo."
@@ -112,12 +113,12 @@ passes "a commit" commit <<<"Add a swap action for drum pads
 Pads can now change places.
 
 $sign
-Co-Authored-By: ${host^} <noreply@anthropic.com>"
+Co-Authored-By: $Host <noreply@anthropic.com>"
 passes "a merge commit needs no sign-off" commit --merge <<<"Merge branch 'main' into pads"
 fails "a session line on a commit" "Claude link" commit <<<"Add a swap action
 
 $sign
-${host^}-Session: https://$host.ai/code/session_abc"
+$Host-Session: https://$host.ai/code/session_abc"
 fails "no sign-off" "Signed-off-by" commit <<<"Add a swap action"
 fails "a one-word title" "title" commit <<<"wip
 
@@ -128,10 +129,43 @@ Ask sam.jones@mail.co.uk.
 
 $sign"
 
-# Pull requests and comments.
-passes "a plain description" pr --title 'Add a swap action' <<<"Pads can now change places."
-fails "an empty description" "description is empty" pr --title 'Add a swap action' <<<"<!-- nothing -->"
-fails "a Claude link in a description" "Claude link" pr --title 'Add a swap action' <<<"https://$host.ai/code/session_abc"
+# Pull requests.
+pr=$(cat "$fixtures/pull-request.md")
+subject='feat: swap two drum pads (#12)'
+passes "the example pull request" pr --title "$subject" <<<"$pr"
+for section in Summary 'What changed' 'How it was tested' 'Not checked' Checklist; do
+  fails "pull request without $section" "missing section: $section" pr --title "$subject" \
+    <<<"$(awk -v h="## $section" '$0 == h { skip = 1; next } /^## / { skip = 0 } !skip' <<<"$pr")"
+done
+fails "an untouched template" "empty section: Summary" pr --title "$subject" <"$here/../.github/pull_request_template.md"
+fails "an empty description" "description is empty" pr --title "$subject" <<<"<!-- nothing -->"
+fails "a title without a kind" "kind of change" pr --title 'Swap two drum pads' <<<"$pr"
+fails "a bad title alone" "kind of change" pr-title --title 'fix: wip'
+passes "a good title alone" pr-title --title "$subject"
+fails "no ticket" "no ticket" pr --title "$subject" <<<"${pr/Closes #12/}"
+fails "a ticket only in a note" "no ticket" pr --title "$subject" <<<"${pr/Closes #12/<!-- Closes #12 -->}"
+passes "a small document fix has no ticket" pr --title 'docs: mend a spelling mistake' <<<"${pr/Closes #12/}"
+fails "an unticked box" "checklist" pr --title "$subject" <<<"${pr/\[x\] Checks/[ ] Checks}"
+passes "a draft may have one" pr --title "$subject" --draft <<<"${pr/\[x\] Checks/[ ] Checks}"
+fails "a Claude link in a description" "Claude link" pr --title "$subject" <<<"$pr
+https://$host.ai/code/session_abc"
+count=$((count + 1))
+if [ "$("$check" links <<<$'Closes #12\nPart of #3\n<!-- Closes #9 -->')" != $'12\n3' ]; then
+  failures=$((failures + 1)); echo "FAILED: the linked tickets" >&2
+fi
+
+# Found in review.
+fails "a ticket hidden in a note" "missing section: Summary" ticket --title "$title" <<<"<!--
+$task
+-->"
+passes "a smaller heading inside a section" ticket --title "$title" \
+  <<<"${task/'### Expected behaviour'/$'### Expected behaviour\n\n### With the keyboard'}"
+fails "a shared page link" "Claude link" comment <<<"$host.site/artifacts/abc"
+fails "a scratch path" "computer path" comment <<<"/tmp/$host-1000/x"
+passes "bytes that are not UTF-8" comment <<<$'caf\xe9 au lait'
+passes "a studio, and a person's project board" comment \
+  <<<"Studio one of two. https://github.com/users/finnmaguire1998/projects/1"
+
 passes "a short comment" comment <<<"Done."
 
 # The scan for keys reads a diff, and only what it adds.

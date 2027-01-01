@@ -9,6 +9,8 @@ cp "$root/scripts/fixtures/task.md" "$tmp/good.md"
 host='claude'
 { cat "$tmp/good.md"; echo "See https://$host.ai/code/session_abc"; } >"$tmp/link.md"
 echo 'Too short to be a ticket.' >"$tmp/short.md"
+cp "$root/scripts/fixtures/pull-request.md" "$tmp/pr.md"
+echo 'mutation { createIssue(input: {}) { clientMutationId } }' >"$tmp/m.graphql"
 failures=0
 count=0
 
@@ -52,7 +54,11 @@ refuses "a bad edit" "gh issue edit 3 --body-file link.md"
 refuses "a bad new title" "gh issue edit 3 --title 'As in Logic Pro'"
 allows "a short comment" "gh issue comment 3 --body 'Done.'"
 refuses "a comment with a Claude link" "gh issue comment 3 --body 'https://$host.ai/chat/abc'"
-allows "a plain pull request" "gh pr create --title 'Add a swap action' --body 'Pads can change places.'"
+allows "a good pull request" "gh pr create --title 'feat: swap two pads' --body-file pr.md"
+allows "a draft" "gh pr create --draft --title 'feat: swap two pads' --body-file pr.md"
+allows "after a push" "git push -u origin x && gh pr create --title 'feat: swap two pads' --body-file pr.md"
+refuses "a pull request without sections" "gh pr create --title 'feat: swap two pads' --body 'Pads can change places.'"
+refuses "a bad pull request title" "gh pr edit 3 --title 'stuff'"
 refuses "a pull request with a Claude link" "gh pr create --title 'Add a swap action' --body 'https://$host.ai/code/x'"
 
 api='gh api repos/finnmaguire1998/echea'
@@ -77,6 +83,39 @@ tool() { jq -n --arg name "$1" --arg body "$2" '{tool_name: $name, tool_input: {
 expect 0 "a good ticket through a GitHub tool" "$(tool mcp__github__create_issue "$(cat "$tmp/good.md")")"
 expect 2 "a bad ticket through a GitHub tool" "$(tool mcp__github__create_issue "$(cat "$tmp/link.md")")"
 expect 2 "input that cannot be read" "not json"
+
+# Found in review.
+x='link.md'
+url="https://$host.ai/chat/abc"
+refuses "a variable as the number" "$api/issues/\$N -X PATCH -F body=@$x"
+refuses "a variable as the repository" "gh api repos/\$REPO/issues -f title='x y' -F body=@$x"
+refuses "-R before the command" "gh -R finnmaguire1998/echea issue create -t 'x y' -F $x"
+refuses "-R before the verb" "gh issue -R finnmaguire1998/echea create -t 'x y' -F $x"
+refuses "capital letters" "gh issue comment 3 -R FinnMaguire1998/Echea -F $x"
+refuses "a repository as an address" "gh issue comment 3 -R https://github.com/finnmaguire1998/echea.git/ -F $x"
+refuses "a repository in a variable" "gh issue comment 3 --repo \"\$REPO\" -F $x"
+refuses "a full address" "gh api https://api.github.com/repos/finnmaguire1998/echea/issues/3/comments -F body=@$x"
+refuses "colons and a query" "gh api 'repos/:owner/:repo/issues/3/comments?x=1' -F body=@$x"
+refuses "inside a substitution" "echo \"#\$(gh issue comment 3 -F $x)\""
+refuses "a substitution in a setting" "out=\"\$($api/issues/3/comments -F body=@$x)\""
+refuses "eval" "eval \"gh issue comment 3 -F $x\""
+refuses "a heredoc given to bash" "bash <<'EOF'
+gh issue comment 3 -F $x
+EOF"
+for wrapper in nohup 'timeout 60' xargs '!' '{' 'find . -exec'; do
+  refuses "after $wrapper" "$wrapper gh issue comment 3 -F $x"
+done
+refuses "a GraphQL file" "gh api graphql -F query=@m.graphql"
+refuses "closing with a comment" "gh issue close 3 --comment '$url'"
+refuses "a review" "gh pr review 3 --comment --body '$url'"
+refuses "a merge message" "gh pr merge 3 --squash --body '$url'"
+refuses "a release" "$api/releases -f tag_name=v1 -f body='$url'"
+refuses "a review through the API" "$api/pulls/3/reviews -f event=COMMENT -f body='$url'"
+allows "code in single quotes" "gh issue comment 3 --body 'Run \`cargo test\` now'"
+allows "a price in single quotes" "gh issue comment 3 --body 'Costs \$5'"
+refuses "a variable in double quotes" "gh issue comment 3 --body \"\$TEXT\""
+allows "an apostrophe in a comment" "ls # gh isn't needed"
+allows "help" "gh issue create --help"
 
 echo "$((count - failures)) of $count tests passed."
 [ $failures -eq 0 ]

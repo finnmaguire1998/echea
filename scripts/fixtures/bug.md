@@ -1,32 +1,32 @@
 ### Summary
 
-A note held on the computer keyboard can keep sounding after an error message opens.
+The tempo box keeps showing the old number after an undo.
 
 ### Why it matters
 
-A stuck note is loud and hard to stop while someone is playing.
+Someone could save a song while believing that it plays at a different speed.
 
 ### Current behaviour
 
-The note sounds until the app is closed.
+The song plays at the earlier tempo, but the box shows the later one.
 
 ### Steps to reproduce
 
-1. Add an instrument track.
-2. Hold a letter key so that it plays.
-3. Make the "has to close" message appear. This happens every time.
+1. Open a new song.
+2. Change the tempo.
+3. Choose Undo. This happens every time.
 
 ### Expected behaviour
 
-The note stops when the message opens.
+The box shows the tempo that the song plays at.
 
 ### Acceptance criteria
 
-- [ ] No note sounds while the message is open.
+- [ ] After undo and redo, the box matches the song.
 
 ### How to test
 
-Follow the steps above and listen.
+Follow the steps above.
 
 ### App version
 

@@ -22,7 +22,7 @@ class Refused(Exception):
     pass
 
 
-def check(kind, body, title=None, labels=(), need_size=False):
+def check(kind, body, title=None, labels=(), need_size=False, draft=False):
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.join(os.path.dirname(__file__), "..", "..")
     command = [os.path.join(root, "scripts", "check-text.sh"), kind]
     if title is not None:
@@ -31,20 +31,33 @@ def check(kind, body, title=None, labels=(), need_size=False):
         command += ["--label", label]
     if need_size:
         command.append("--need-size")
-    result = subprocess.run(command, input=body.encode(), capture_output=True)
+    if draft:
+        command.append("--draft")
+    result = subprocess.run(command, input=unmask(body).encode(errors="replace"), capture_output=True)
     if result.returncode != 0:
         report = (result.stdout + result.stderr).decode(errors="replace").strip()
         raise Refused(f"This was not posted, because it breaks the rules in CONTRIBUTING.md:\n{report}")
+
+
+# Stand-ins for `$` and a backtick inside single quotes, where the shell leaves them be.
+MASKS = {"$": "\ue000", "`": "\ue001"}
+
+
+def unmask(value):
+    for real, mask in MASKS.items():
+        value = value.replace(mask, real)
+    return value
 
 
 def known(value):
     """A value that the shell only works out when it runs cannot be checked."""
     if "$" in value or "`" in value:
         raise Refused(
-            "This was not posted, because its text is only known when the command runs. "
-            "Write the text to a file first, then give the file with --body-file or -F body=@file."
+            "This was not posted, because part of it is only known when the command runs. "
+            "Write names and numbers out in full. Write the text to a file first, then give "
+            "the file with --body-file or -F body=@file."
         )
-    return value
+    return unmask(value)
 
 
 def read_file(folder, path):
@@ -57,11 +70,43 @@ def read_file(folder, path):
         raise Refused(f"This was not posted, because the file {path} could not be read.") from None
 
 
-def commands(text):
-    """The commands in a piece of shell text, each as a list of words."""
-    # A heredoc holds text, not commands.
-    text = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\t*\2$", r"\3", text, flags=re.S | re.M)
+def prepare(text):
+    """Shell text without comments or heredocs, with single-quoted `$` masked."""
+
+    # A heredoc holds text, unless it is given to a shell.
+    def heredoc(match):
+        before = match.string[match.string.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if re.search(r"\b(?:bash|sh|zsh)\b", before):
+            return match.group(3) + "\n" + match.group(4)
+        return match.group(3)
+
+    text = re.sub(r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)^\t*\2$", heredoc, text, flags=re.S | re.M)
     text = text.replace("\\\n", " ")
+    out, quote, index = [], "", 0
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+            out.append(MASKS.get(char, char))
+        elif char == "\\" and index + 1 < len(text):
+            following = text[index + 1]
+            out.append(MASKS.get(following) or char + following)
+            index += 1
+        elif quote == '"':
+            quote = "" if char == '"' else quote
+            out.append(char)
+        elif char == "#" and (index == 0 or text[index - 1] in " \t\n;&|("):
+            while index + 1 < len(text) and text[index + 1] != "\n":
+                index += 1
+        else:
+            quote = char if char in "'\"" else ""
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def commands(text):
+    """The commands in prepared shell text, each as a list of words."""
     lexer = shlex.shlex(text, posix=True, punctuation_chars="".join(SEPARATORS))
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -78,7 +123,7 @@ def commands(text):
         yield words
 
 
-def options(words, names):
+def options(words, names, flags=()):
     """The values of the options in `names`, which maps each spelling to one name."""
     found, rest = {}, []
     index = 0
@@ -92,6 +137,8 @@ def options(words, names):
                 index += 1
                 value = words[index] if index < len(words) else ""
             found.setdefault(names[name], []).append(value)
+        elif word in flags:
+            found[flags[word]] = [True]
         else:
             rest.append(word)
         index += 1
@@ -102,40 +149,77 @@ def last(found, name):
     return found[name][-1] if name in found else None
 
 
-def porcelain(folder, words):
-    """`gh issue ...` and `gh pr ...`."""
-    noun, verb, arguments = words[0], words[1], words[2:]
-    if verb not in ("create", "edit", "comment", "new"):
-        return
-    names = {"--title": "title", "-t": "title", "--body": "body", "-b": "body",
-             "--body-file": "file", "-F": "file", "--repo": "repo", "-R": "repo",
-             "--label": "label", "-l": "label"}
-    found, _ = options(arguments, names)
-    repo = last(found, "repo")
-    if repo and not repo.endswith(REPOSITORY):
-        return
+def elsewhere(repo):
+    """Whether a repository named in a command is surely not this one."""
+    if repo is None or "$" in repo or "`" in repo:
+        return False
+    repo = re.sub(r"^(?:https?://|ssh://)?(?:git@)?(?:github\.com[/:])?", "", repo.lower())
+    repo = re.sub(r"(?:\.git)?/*$", "", repo)
+    return repo not in (REPOSITORY, "{owner}/{repo}", ":owner/:repo")
+
+
+# The options that carry text, for each `gh` command that posts some.
+TEXT = {"--title": "title", "-t": "title", "--body": "body", "-b": "body",
+        "--body-file": "file", "-F": "file"}
+LABEL = {"--label": "label", "-l": "label"}
+CLOSING = {"--comment": "body", "-c": "body"}
+POSTING = {
+    ("issue", "create"): {**TEXT, **LABEL},
+    ("issue", "new"): {**TEXT, **LABEL},
+    ("issue", "edit"): TEXT,
+    ("issue", "comment"): TEXT,
+    ("issue", "close"): CLOSING,
+    ("issue", "reopen"): CLOSING,
+    ("pr", "create"): {**TEXT, **LABEL},
+    ("pr", "new"): {**TEXT, **LABEL},
+    ("pr", "edit"): TEXT,
+    ("pr", "comment"): TEXT,
+    ("pr", "close"): CLOSING,
+    ("pr", "reopen"): CLOSING,
+    ("pr", "review"): TEXT,
+    ("pr", "merge"): {**TEXT, "--subject": "title"},
+    ("release", "create"): {**TEXT, "--notes": "body", "-n": "body", "--notes-file": "file"},
+    ("release", "edit"): {**TEXT, "--notes": "body", "-n": "body", "--notes-file": "file"},
+}
+
+
+def porcelain(folder, noun, verb, arguments):
+    """`gh issue ...`, `gh pr ...` and `gh release ...`."""
+    flags = {"--draft": "draft"}
+    if noun == "pr" and verb in ("create", "new"):
+        flags["-d"] = "draft"
+    found, _ = options(arguments, POSTING[noun, verb], flags)
     body = last(found, "body")
     if body is not None:
-        known(body)
+        body = known(body)
     if "file" in found:
         body = read_file(folder, last(found, "file"))
     title = last(found, "title")
     if title is not None:
-        known(title)
+        title = known(title)
     labels = [known(name) for value in found.get("label", []) for name in value.split(",")]
 
-    if verb == "comment":
-        if body is None:
-            raise Refused("This was not posted. Give the comment with --body or --body-file.")
-        check("comment", body)
-    elif verb in ("create", "new"):
+    kind = "ticket" if noun == "issue" else "pr"
+    if noun != "release" and verb in ("create", "new"):
         if title is None or body is None:
             raise Refused("This was not posted. Give both --title and --body-file, so that they can be checked.")
-        check("ticket" if noun == "issue" else "pr", body, title, labels, need_size=noun == "issue")
-    elif body is not None:
-        check("ticket" if noun == "issue" else "pr", body, title, labels)
-    elif title is not None:
-        check("comment", title)
+        check(kind, body, title, labels, need_size=kind == "ticket", draft="draft" in found)
+    elif noun != "release" and verb == "edit":
+        if body is not None:
+            check(kind, body, title, labels, draft=True)
+        elif title is not None:
+            check("pr-title" if kind == "pr" else "comment", "" if kind == "pr" else title,
+                  title if kind == "pr" else None)
+    else:
+        if verb == "comment" and body is None:
+            raise Refused("This was not posted. Give the comment with --body or --body-file.")
+        for value in (title, body):
+            if value:
+                check("comment", value)
+
+
+# Fields of the REST API that hold text people will read.
+FIELDS = ("title", "body", "commit_title", "commit_message", "description", "message")
 
 
 def api(folder, arguments):
@@ -143,27 +227,42 @@ def api(folder, arguments):
     names = {"-f": "raw", "--raw-field": "raw", "-F": "field", "--field": "field",
              "-X": "method", "--method": "method", "--input": "input",
              "--jq": "other", "-q": "other", "-H": "other", "--header": "other",
-             "-t": "other", "--template": "other", "--hostname": "other", "--cache": "other"}
+             "-t": "other", "--template": "other", "--hostname": "other", "--cache": "other",
+             "-p": "other", "--preview": "other"}
     found, rest = options(arguments, names)
-    endpoint = next((word for word in rest if not word.startswith("-")), "").strip("/")
-    fields = "raw" in found or "field" in found or "input" in found
-    method = (last(found, "method") or ("POST" if fields else "GET")).upper()
+    endpoint = next((word for word in rest if not word.startswith("-")), "")
+    endpoint = re.sub(r"^https://api\.github\.com", "", endpoint, flags=re.I)
+    endpoint = endpoint.split("?")[0].strip("/")
+    sends = "raw" in found or "field" in found or "input" in found
+    method = (last(found, "method") or ("POST" if sends else "GET")).upper()
     if method not in ("POST", "PATCH", "PUT"):
         return
-    if endpoint == "graphql":
-        text = " ".join(found.get("raw", []) + found.get("field", []))
-        if "input" in found or re.search(r"(create|update)(Issue|PullRequest)|addComment", text):
+    if endpoint.lower() == "graphql":
+        pairs = found.get("raw", []) + found.get("field", [])
+        text = " ".join(pairs)
+        for pair in found.get("field", []):
+            value = pair.partition("=")[2]
+            if value.startswith("@"):
+                text += " " + read_file(folder, value[1:])
+        if "input" in found or ("mutation" in text and re.search(r"Issue|PullRequest|Comment|Review", text)):
             raise Refused("This was not posted. Use the REST API, whose text can be checked.")
         return
-    match = re.fullmatch(
-        r"repos/([^/]+/[^/]+)/(issues|pulls)(/\d+)?(/comments(?:/\d+)?(?:/replies)?|/reviews)?", endpoint
-    ) or re.fullmatch(r"repos/([^/]+/[^/]+)/(issues|pulls)/comments(/\d+)()", endpoint)
-    if not match:
+
+    parts = endpoint.split("/")
+    if len(parts) < 3 or parts[0].lower() != "repos":
+        if "$" in endpoint or "`" in endpoint:
+            known(endpoint)
         return
-    repo, noun, number, sub = match.groups()
-    if repo not in (REPOSITORY, "{owner}/{repo}"):
+    # `repos/$REPO/issues` has the owner and the name in one word.
+    if "$" in parts[1]:
+        known(endpoint)
+    if elsewhere(f"{parts[1]}/{parts[2]}"):
         return
-    is_comment = bool(sub) or "/comments/" in endpoint
+    rest_of_path = "/".join(parts[3:])
+    known(rest_of_path)
+    rest_of_path = rest_of_path.lower()
+    if re.search(r"(^|/)labels(/|$)", rest_of_path):
+        return
 
     values = {}
     if "input" in found:
@@ -173,43 +272,50 @@ def api(folder, arguments):
         except (ValueError, AssertionError):
             raise Refused("This was not posted, because the --input file is not readable JSON.") from None
     labels = list(values.get("labels", []))
-    for kind in ("raw", "field"):
-        for pair in found.get(kind, []):
+    for source in ("raw", "field"):
+        for pair in found.get(source, []):
             key, _, value = pair.partition("=")
-            if kind == "field" and value.startswith("@"):
+            if source == "field" and value.startswith("@"):
                 value = read_file(folder, value[1:])
-            else:
-                known(value)
+            elif key in FIELDS or key in ("labels[]", "draft") or key.startswith("comments"):
+                value = known(value)
             if key == "labels[]":
                 labels.append(value)
             else:
                 values[key] = value
     title, body = values.get("title"), values.get("body")
+    draft = str(values.get("draft", "")).lower() == "true"
 
-    if is_comment:
-        if body:
-            check("comment", body)
+    match = re.fullmatch(r"(issues|pulls)(/\d+)?", rest_of_path)
+    if match:
+        kind = "ticket" if match[1] == "issues" else "pr"
+        if match[2] is None and method == "POST":
+            check(kind, body or "", title or "", labels, need_size=kind == "ticket", draft=draft)
+        elif body is not None:
+            check(kind, body, title, labels, draft=True)
+        elif title is not None:
+            check("pr-title" if kind == "pr" else "comment", "" if kind == "pr" else title,
+                  title if kind == "pr" else None)
         return
-    kind = "ticket" if noun == "issues" else "pr"
-    creating = number is None and method == "POST"
-    if creating:
-        check(kind, body or "", title or "", labels, need_size=kind == "ticket")
-    elif body is not None:
-        check(kind, body, title, labels)
-    elif title is not None:
-        check("comment", title)
+    for key, value in values.items():
+        if (key in FIELDS or key.startswith("comments")) and value:
+            check("comment", value if isinstance(value, str) else json.dumps(value))
+
+
+# Commands that may run before a file is posted, because they change no file.
+HARMLESS = re.compile(r"^(?:git (?:push|fetch|status|log|add|commit)|ls|true|pwd)\b")
 
 
 def shell(folder, text, depth=0):
-    if not re.search(r"\bgh\b", text):
+    if not re.search(r"\bgh\b", text) or depth > 4:
         return
     try:
-        found = list(commands(text))
+        found = list(commands(prepare(text)))
     except ValueError:
         raise Refused("This was refused, because the command could not be read. Make it simpler.") from None
-    earlier = False  # whether another command runs first, and could change a file
+    changed = False  # whether an earlier command could have changed a file
     for words in found:
-        while words and re.match(r"^[A-Za-z_]\w*=|^(then|do|else|env|command|exec|time)$", words[0]):
+        while words and re.match(r"^[A-Za-z_]\w*=", words[0]) and "$(" not in words[0]:
             words = words[1:]
         if not words:
             continue
@@ -217,25 +323,52 @@ def shell(folder, text, depth=0):
         if name == "cd" and len(words) > 1:
             folder = os.path.join(folder, os.path.expanduser(words[1]))
             continue
-        if name in ("bash", "sh", "zsh") and depth < 3:
+        # Commands held inside a word: "$(...)", backticks, `eval` and `bash -c`.
+        for word in words:
+            inner = re.search(r"\$\((.*)\)|`(.*)`", word, flags=re.S)
+            if inner:
+                shell(folder, unmask(inner[1] or inner[2] or ""), depth + 1)
+        if name == "eval":
+            shell(folder, unmask(" ".join(words[1:])), depth + 1)
+        if name in ("bash", "sh", "zsh"):
             for index, word in enumerate(words[1:-1], start=1):
                 if re.match(r"^-\w*c$", word):
-                    shell(folder, words[index + 1], depth + 1)
-        if name == "gh" and len(words) > 1:
-            posts = (len(words) > 2 and words[1] in ("issue", "pr") and words[2] in ("create", "new", "edit", "comment")) or (
-                words[1] == "api" and any(re.match(r"^(-[fF]|--field|--raw-field|--input)", word) for word in words)
-            )
-            uses_file = any(re.search(r"(^--body-file|^-F$|=@|^--input)", word) for word in words)
-            if posts and uses_file and earlier:
-                raise Refused(
-                    "This was not posted. Another command runs first and could change the file. "
-                    "Write the file in one step, then post it in a command of its own."
-                )
-            if words[1] == "api":
-                api(folder, words[2:])
-            elif words[1] in ("issue", "pr") and len(words) > 2:
-                porcelain(folder, words[1:])
-        earlier = True
+                    shell(folder, unmask(words[index + 1]), depth + 1)
+        # `gh` may follow another command, such as `timeout 60` or `xargs`.
+        start = next((i for i, word in enumerate(words) if os.path.basename(word) == "gh"), None)
+        if start is not None:
+            run_gh(folder, words[start + 1 :], changed)
+        if not HARMLESS.match(" ".join(words)):
+            changed = True
+
+
+def run_gh(folder, arguments, changed):
+    if "--help" in arguments or "-h" in arguments[:3]:
+        return
+    if arguments[:1] == ["api"]:
+        group, rest, repo = "api", arguments[1:], None
+    else:
+        # `-R` may come before or after the command's name.
+        found, rest = options(arguments, {"--repo": "repo", "-R": "repo"})
+        repo = last(found, "repo")
+        group = tuple(rest[:2])
+        if group not in POSTING:
+            if any(re.search(r"[$`]", word) for word in rest[:2]) and re.search("body|title", " ".join(rest)):
+                raise Refused("This was refused. Write the command out in full.")
+            return
+        rest = rest[2:]
+        if elsewhere(repo):
+            return
+    uses_file = any(re.search(r"^(?:--body-file|--notes-file|--input|-F)|=@", word) for word in rest)
+    if uses_file and changed:
+        raise Refused(
+            "This was not posted. Another command runs first and could change the file. "
+            "Write the file in one step, then post it in a command of its own."
+        )
+    if group == "api":
+        api(folder, rest)
+    else:
+        porcelain(folder, *group, rest)
 
 
 def main():
@@ -245,7 +378,7 @@ def main():
         shell(call.get("cwd") or os.getcwd(), given.get("command", ""))
         return
     # Tools of a GitHub server, such as `create_issue` or `update_pull_request`.
-    if f"{given.get('owner')}/{given.get('repo')}" != REPOSITORY:
+    if f"{given.get('owner')}/{given.get('repo')}".lower() != REPOSITORY:
         return
     action = name.rsplit("__", 1)[-1]
     title, body = given.get("title"), given.get("body")
@@ -256,9 +389,10 @@ def main():
         kind = "pr" if "pull_request" in action else "ticket"
         creating = "create" in action or given.get("method") == "create"
         if creating:
-            check(kind, body or "", title or "", given.get("labels") or [], need_size=kind == "ticket")
+            check(kind, body or "", title or "", given.get("labels") or [],
+                  need_size=kind == "ticket", draft=bool(given.get("draft")))
         elif body is not None:
-            check(kind, body, title, given.get("labels") or [])
+            check(kind, body, title, given.get("labels") or [], draft=True)
         elif title is not None:
             check("comment", title)
 

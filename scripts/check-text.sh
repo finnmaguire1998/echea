@@ -5,7 +5,9 @@
 #
 # Usage: scripts/check-text.sh <kind> [options], with the text on standard input.
 #   ticket   a ticket's body. A bug if it has the label `bug` or steps to reproduce.
-#   pr       a pull request's description
+#   pr       a pull request's description, and its title if given
+#   pr-title  only a pull request's title; the text is not read
+#   links    prints the ticket numbers that a description links, and checks nothing
 #   commit   a whole commit message
 #   comment  a comment
 #   keys     a diff, whose added lines are searched for keys and passwords
@@ -14,6 +16,7 @@
 #   --label <name>   a label of a ticket. Give it once for each label.
 #   --need-size      a ticket must have exactly one size label
 #   --merge          the commit is a merge, which needs no sign-off
+#   --draft          the pull request is a draft, whose checklist may be unticked
 #
 # Exits with 0 if the text passes, 1 if it does not, and 2 if it was run wrongly.
 # The report never repeats the words it found, because it may be posted in public.
@@ -24,12 +27,20 @@ IFS= read -r -d '' program <<'PERL' || true
 use strict;
 use warnings;
 use utf8;
+use Encode ();
 
 my @TICKET_SECTIONS = ('Summary', 'Why it matters', 'Current behaviour',
     'Expected behaviour', 'Scope', 'Where to look', 'Acceptance criteria', 'How to test');
 my @BUG_SECTIONS = ('Summary', 'Why it matters', 'Current behaviour', 'Steps to reproduce',
     'Expected behaviour', 'Acceptance criteria', 'How to test',
     'App version', 'macOS version', 'Mac model');
+my @PR_SECTIONS = ('Summary', 'What changed', 'How it was tested', 'Not checked', 'Checklist');
+# A heading with one of these names starts a section. Any other heading is part
+# of the section it is in.
+my %HEADINGS = map { lc $_ => 1 } (@TICKET_SECTIONS, @BUG_SECTIONS, @PR_SECTIONS,
+    'Where to look', 'Decisions and dependencies', 'Before you submit', 'Screenshots',
+    'Measurements', 'Notes for reviewers');
+my $KINDS_OF_CHANGE = 'feat|fix|perf|refactor|test|docs|chore';
 
 # Each rule is [what to report, pattern]. Keys are also searched for in diffs.
 my @KEYS = (
@@ -39,22 +50,25 @@ my @KEYS = (
     ['a key or password', qr/\bAKIA[0-9A-Z]{16}\b/],
     ['a key or password', qr/\bxox[abprs]-[A-Za-z0-9-]{20,}/],
     ['a key or password', qr/-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+    ['a key or password', qr/\bAIza[A-Za-z0-9_-]{35}/],
+    ['a key or password', qr/\b[rs]k_live_[A-Za-z0-9]{20,}/],
 );
 my @BANNED = (
     @KEYS,
-    ['a Claude link or session line', qr{\bclaude\.(?:ai|com)\b}i],
+    ['a Claude link or session line', qr{\bclaude\.(?:ai|com|site)\b}i],
     ['a Claude link or session line', qr{\bclaude-session\s*:}i],
-    ['another repository of the owner', qr{\bfinnmaguire1998/(?!echea(?![\w-]))[\w-]}i],
+    ['another repository of the owner', qr{(?<!users/)\bfinnmaguire1998/(?!echea(?![\w-]))[\w-]}i],
     ['the private repository', qr{\bprivate\s+repo(?:sitory)?\b}i],
-    ['text that quotes a person', qr{\bFinn\s+(?:said|says|asked|wants|wanted|approved|agreed|decided|typed|told)\b}i],
+    ['text that quotes a person', qr{\bFinn\s+(?:has\s+)?(?:said|says|asked|wants|wanted|approved|agreed|decided|typed|told)\b}i],
     ['a private message', qr{\bprivate\s+(?:message|chat|conversation)s?\b}i],
-    ['a computer path', qr{(?<![\w.])/(?:Users|home|Volumes|mnt|private/tmp|var/folders)/[^\s)"'`]}],
+    ['a computer path', qr{(?<![\w.])/(?:Users|home|Volumes|mnt|private/tmp|var/folders|root)/[^\s)"'`]}],
+    ['a computer path', qr{(?<![\w.])/tmp/claude}],
     ['a computer path', qr{\b[A-Za-z]:\\Users\\}],
     ['a computer path', qr{~/(?:Desktop|Documents|Downloads|Library|Music)\b}],
     ['a device name', qr{\b\p{Lu}\p{L}+['’]s\s+(?:MacBook|iMac|Mac|iPhone|iPad|AirPods)\b}],
     ['a device name', qr{\b[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\.local\b}],
-    ['another product', qr{\b(?:Ableton|Logic Pro|GarageBand|FL Studio|Cubase|Nuendo|Pro Tools|Bitwig|Studio One|openDAW|Serum|Moog|Korg|Roland)\b}i],
-    ['another product', qr{\b(?:REAPER|Reaper)\b}],
+    ['another product', qr{\b(?:Ableton|Logic Pro|GarageBand|FL Studio|Cubase|Nuendo|Pro Tools|Bitwig|openDAW|Serum|Moog|Korg|Roland)\b}i],
+    ['another product', qr{\b(?:REAPER|Reaper|Studio One)\b}],
 );
 # Only tickets: a change that mends a fault has to be able to say so.
 my @TICKET_ONLY = (
@@ -63,20 +77,23 @@ my @TICKET_ONLY = (
 );
 
 my $kind = shift // '';
-my ($title, @labels, $need_size, $merge);
+my ($title, @labels, $need_size, $merge, $draft);
 while (@ARGV) {
     my $option = shift;
     if    ($option eq '--title')     { $title = shift // '' }
     elsif ($option eq '--label')     { push @labels, shift // '' }
     elsif ($option eq '--need-size') { $need_size = 1 }
     elsif ($option eq '--merge')     { $merge = 1 }
+    elsif ($option eq '--draft')     { $draft = 1 }
     else  { usage("unknown option $option") }
 }
-usage("unknown kind '$kind'") unless $kind =~ /^(?:ticket|pr|commit|comment|keys)$/;
+usage("unknown kind '$kind'") unless $kind =~ /^(?:ticket|pr|pr-title|links|commit|comment|keys)$/;
 
 sub usage { print STDERR "check-text.sh: $_[0]\n"; exit 2 }
 
-my $text = do { local $/; <STDIN> } // '';
+# Bytes that are not UTF-8 are replaced, not treated as a fault.
+binmode STDIN;
+my $text = $kind eq 'pr-title' ? '' : Encode::decode('UTF-8', do { local $/; <STDIN> } // '');
 $text =~ s/\r\n?/\n/g;
 my @problems;
 
@@ -110,6 +127,28 @@ sub shown {
 
 sub is_empty { shown($_[0]) =~ /^(?:\s|_No response_|TBD|TODO|N\/A|[-*.]|\[ \])*$/i }
 
+# The text of each section, by its name in small letters. Headings are written
+# as GitHub writes a form: `### Name`, or `## Name` in a pull request.
+sub sections {
+    my (%sections, $name);
+    for my $line (split /\n/, shown($_[0])) {
+        if ($line =~ /^#{2,3}[ \t]+(.*?)[ \t]*$/ && $HEADINGS{ lc $1 }) { $name = lc $1; $sections{$name} = '' }
+        elsif (defined $name) { $sections{$name} .= "$line\n" }
+    }
+    return %sections;
+}
+
+sub require_sections {
+    my ($sections, @names) = @_;
+    for my $section (@names) {
+        if    (!exists $sections->{ lc $section }) { push @problems, "missing section: $section" }
+        elsif (is_empty($sections->{ lc $section })) { push @problems, "empty section: $section" }
+    }
+}
+
+my @links = shown($text) =~ /^[ \t]*(?:Closes|Fixes|Resolves|Part of):?[ \t]+#(\d+)/gmi;
+if ($kind eq 'links') { my %once; print "$_\n" for grep { !$once{$_}++ } @links; exit 0 }
+
 if ($kind eq 'keys') {
     my $number = 0;
     for my $line (split /\n/, $text) {
@@ -132,19 +171,11 @@ if ($kind eq 'keys') {
 }
 
 if ($kind eq 'ticket') {
-    # Sections are headed as GitHub writes a form: `### Name`.
-    my (%sections, $name);
-    for my $line (split /\n/, $text) {
-        if ($line =~ /^#{2,3}[ \t]+(.*?)[ \t]*$/) { $name = lc $1; $sections{$name} = '' }
-        elsif (defined $name) { $sections{$name} .= "$line\n" }
-    }
+    my %sections = sections($text);
     my $is_bug = (grep { $_ eq 'bug' } @labels) || exists $sections{'steps to reproduce'};
-    for my $section ($is_bug ? @BUG_SECTIONS : @TICKET_SECTIONS) {
-        if    (!exists $sections{ lc $section }) { push @problems, "missing section: $section" }
-        elsif (is_empty($sections{ lc $section })) { push @problems, "empty section: $section" }
-    }
+    require_sections(\%sections, $is_bug ? @BUG_SECTIONS : @TICKET_SECTIONS);
     my $criteria = $sections{'acceptance criteria'};
-    if (defined $criteria && !is_empty($criteria) && shown($criteria) !~ /^\s*[-*] \[[ xX]\] +\S/m) {
+    if (defined $criteria && !is_empty($criteria) && $criteria !~ /^\s*[-*] \[[ xX]\] +\S/m) {
         push @problems, 'Acceptance criteria must be a checklist, with lines that start "- [ ]"';
     }
     if ($need_size && (grep { /^size: [SML]$/ } @labels) != 1) {
@@ -152,7 +183,24 @@ if ($kind eq 'ticket') {
     }
 }
 
-if ($kind eq 'pr' && is_empty($text)) { push @problems, 'the description is empty' }
+if (($kind eq 'pr' || $kind eq 'pr-title') && defined $title && $title !~ /^(?:$KINDS_OF_CHANGE): \S+\s+\S/) {
+    push @problems, 'the title must be the kind of change (feat, fix, perf, refactor, test, docs or chore), '
+        . 'a colon and what is different, such as "fix: turning a knob makes no sound (#12)"';
+}
+
+if ($kind eq 'pr') {
+    if (is_empty($text)) { push @problems, 'the description is empty' }
+    my %sections = sections($text);
+    require_sections(\%sections, @PR_SECTIONS);
+    my $checklist = $sections{checklist} // '';
+    if (!$draft && $checklist =~ /^\s*[-*] \[ \]/m) {
+        push @problems, 'every line of the checklist must be ticked, or the pull request marked as a draft';
+    }
+    # Small fixes to spelling or documents may go without a ticket.
+    if (!@links && ($title // '') !~ /^docs:/) {
+        push @problems, 'no ticket is linked: add a line such as "Closes #12" (only a "docs:" change may go without)';
+    }
+}
 
 if ($kind eq 'commit') {
     my ($subject) = split /\n/, $text;
@@ -166,4 +214,4 @@ my %seen;
 print "$_\n" for grep { !$seen{$_}++ } @problems;
 exit(@problems ? 1 : 0);
 PERL
-exec perl -CSDA -e "$program" -- "$@"
+exec perl -CAOE -e "$program" -- "$@"
