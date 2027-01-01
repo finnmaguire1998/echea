@@ -64,6 +64,7 @@ mod theme_file;
 mod timeline;
 mod tool;
 mod track_list;
+mod usual_names;
 mod velocity;
 mod zoom;
 

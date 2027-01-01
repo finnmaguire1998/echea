@@ -61,6 +61,7 @@ use crate::{
     sound_panel::SoundPanel,
     theme_file,
     track_list::{self, TrackList},
+    usual_names,
     zoom::Zoom,
 };
 
@@ -1920,9 +1921,9 @@ impl<O: Output> Studio<O> {
                     .clip(id)
                     .map_or(0, |clip| clip.times().loop_length);
                 let part = part_length::words(part);
-                format!("This part is now {part} long, and the new half is a copy of the first.")
+                format!("This clip is now {part} long, and the new half is a copy of the first.")
             }
-            Err(error) => format!("The part has not been doubled, because {error}."),
+            Err(error) => format!("The clip has not been doubled, because {error}."),
         });
         self.show_song();
     }
@@ -2341,7 +2342,7 @@ fn tempo_field(song: &Song) -> NumberField {
 }
 
 const LENGTH_ABOUT: &str =
-    "How long this part is before it repeats. Choose Other to type any length.";
+    "How long this clip is before it repeats. Choose Other to type any length.";
 
 /// How many bars the chosen clip's part has. [`Studio::show_length`] fills it in.
 fn length_button() -> MenuButton {
@@ -2396,6 +2397,7 @@ fn lane_button() -> MenuButton {
         .about(
             "What to show below the notes: how loud they are, or what the pedal or a wheel does.",
         )
+        .also(usual_names::LANE)
 }
 
 /// What to say after a part's length changed.
@@ -2408,11 +2410,11 @@ fn length_message(before: &Song, song: &Song, id: ClipId) -> String {
     let length = part_length::words(part);
     let hides = part < old.times().loop_length && clip.notes().any(|(_, note)| note.start >= part);
     if hides {
-        format!("This part is now {length} long. Notes after that are hidden, not deleted.")
+        format!("This clip is now {length} long. Notes after that are hidden, not deleted.")
     } else if times.length > part {
-        format!("This part is now {length} long, and repeats to fill the loop.")
+        format!("This clip is now {length} long, and repeats to fill the loop.")
     } else {
-        format!("This part is now {length} long.")
+        format!("This clip is now {length} long.")
     }
 }
 

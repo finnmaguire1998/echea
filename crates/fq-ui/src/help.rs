@@ -36,6 +36,8 @@ pub struct Help {
     pub shortcut: String,
     /// Empty if the name says enough.
     pub about: Cow<'static, str>,
+    /// The usual name, in a line of its own. Empty if there is none.
+    pub also: Cow<'static, str>,
 }
 
 /// Something to say beside a widget for a while.
@@ -222,7 +224,7 @@ impl HelpBox {
         Some(match &self.laid.as_ref()?.words {
             Words::Result(text) => text.clone(),
             Words::Help(help) => {
-                let parts = [help.name.as_str(), &help.shortcut, &help.about];
+                let parts = [help.name.as_str(), &help.shortcut, &help.about, &help.also];
                 let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
                 parts.join(" ")
             }
@@ -260,6 +262,14 @@ impl Laid {
                     w = w.max(about.width());
                     let height = about.height();
                     lines.push((about, [across, y], false));
+                    y += height;
+                }
+                if !help.also.is_empty() {
+                    let also = text.layout(&help.also, look::SMALL_TEXT, Some(widest));
+                    y += LINE_GAP;
+                    w = w.max(also.width());
+                    let height = also.height();
+                    lines.push((also, [across, y], true));
                     y += height;
                 }
             }
@@ -416,6 +426,28 @@ mod tests {
         f.up(f.at(ids[1], 0.5, 0.5));
         f.rest();
         assert!(f.help().is_some(), "it rests on the other one now");
+    }
+
+    #[test]
+    fn the_usual_name_has_a_line_of_its_own_below_the_rest() {
+        let mut text = TextSystem::default();
+        let help = |also: &'static str| {
+            Words::Help(Help {
+                name: "Repeats".into(),
+                about: "How many times.".into(),
+                also: also.into(),
+                ..Help::default()
+            })
+        };
+        let without = Laid::new(help(""), &mut text);
+        let with = Laid::new(help("Also called feedback."), &mut text);
+        assert_eq!(without.lines.len(), 2);
+        assert_eq!(with.lines.len(), 3);
+        let (_, [_, y], faint) = &with.lines[2];
+        assert!(*faint);
+        assert!(*y > without.lines[1].1[1]);
+        assert!(with.size.h > without.size.h);
+        assert!(with.size.w <= WIDEST);
     }
 
     #[test]
