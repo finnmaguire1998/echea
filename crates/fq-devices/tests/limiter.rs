@@ -111,6 +111,9 @@ fn judged((left, right): &Sound) -> f64 {
     let most = highest(&(left.clone(), right.clone()));
     let mut found = most;
     for side in [left, right] {
+        // Silence around it, so that its first and last samples are looked at too.
+        let silence = [0.0; TAPS];
+        let side = [&silence[..], side, &silence].concat();
         for near in side.windows(TAPS) {
             let close = near[50..78].iter();
             if close.fold(0.0_f32, |m, s| m.max(s.abs())) < 0.5 * most as f32 {
@@ -426,9 +429,7 @@ fn recover_takes_its_time() {
             let gone = down
                 .iter()
                 .position(|turn| *turn <= whole * (-1.0_f64).exp());
-            // The mean over 1.5 ms makes the curve come half of that later.
-            let wanted = samples + 0.000_75 * rate;
-            let off = (gone.unwrap() as f64 - wanted) / samples;
+            let off = gone.unwrap() as f64 / samples - 1.0;
             println!("{recover} ms at {rate}: {:+.2}% off", off * 100.0);
             assert!(off.abs() < 0.02, "{recover} ms at {rate}: {off}");
         }

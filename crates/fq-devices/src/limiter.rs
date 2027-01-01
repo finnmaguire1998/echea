@@ -282,9 +282,11 @@ impl Turn {
         }
     }
 
-    /// Recover is in milliseconds.
+    /// Recover is in milliseconds, and always far longer than the mean.
     fn set(&mut self, recover: f32, auto_recover: bool) {
-        self.fall = left_after_a_sample(f64::from(recover) / 1_000.0, self.rate);
+        // The mean makes the turn come half its length later, which would add to the time set.
+        let seconds = f64::from(recover) / 1_000.0 - AHEAD_SECONDS / 2.0;
+        self.fall = left_after_a_sample(seconds, self.rate);
         self.auto_recover = auto_recover;
     }
 
