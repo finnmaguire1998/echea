@@ -5017,4 +5017,158 @@ mod tests {
         follow(&mut playback, &song);
         assert_eq!(playback.band.fault(), Some(Fault::Metronome));
     }
+
+    /// A held chord of a bar on the first track, and the same bar with the steps written out.
+    fn chord_and_steps() -> (Song, Song) {
+        let mut plain = Song::default();
+        let tempo = Tempo::new(173.0).unwrap();
+        plain.apply(Command::SetTempo(tempo)).unwrap();
+        let range = LoopRange {
+            start: 0,
+            length: bar_start(1),
+            on: true,
+        };
+        plain.apply(Command::SetLoop(range)).unwrap();
+        let track = first(&plain);
+        let (mut chord, mut steps) = (plain.clone(), plain);
+        for pitch in [60, 64, 67] {
+            add_note(&mut chord, track, pitch, 0, 16);
+        }
+        for (step, pitch) in [60, 64, 67].into_iter().cycle().take(16).enumerate() {
+            add_note(&mut steps, track, pitch, step as i64, 1);
+        }
+        add_effect(&mut chord, track, arpeggiator::ID);
+        (chord, steps)
+    }
+
+    fn log_of(logs: &Logs, track: TrackId) -> Arc<Mutex<Log>> {
+        Arc::clone(&logs.lock().unwrap()[&track])
+    }
+
+    #[test]
+    fn an_arpeggio_starts_on_the_same_samples_as_notes_on_the_grid() {
+        let (chord, steps) = chord_and_steps();
+        let starts = |song: &Song, size: usize| {
+            let (mut playback, logs) = recording(1_024);
+            playback.band.play_from(0);
+            playback.band.update(song, &Sounds::default()).unwrap();
+            // Three times round the loop.
+            let mut left = 200_000;
+            while left > 0 {
+                let frames = size.min(left);
+                block(&mut playback, frames);
+                left -= frames;
+            }
+            let log = log_of(&logs, first(song));
+            let log = log.lock().unwrap();
+            log.starts.clone()
+        };
+        let expected = starts(&steps, 256);
+        assert!(expected.len() > 40, "{}", expected.len());
+        for size in [1, 37, 256, 1_024] {
+            assert_eq!(starts(&chord, size), expected, "blocks of {size}");
+        }
+    }
+
+    #[test]
+    fn a_song_with_an_arpeggio_exports_the_same_each_time_and_ends() {
+        let (mut song, _) = chord_and_steps();
+        let track = first(&song);
+        let effect = song.track(track).unwrap().effects().next().unwrap().0;
+        let synth = |_, _: &Track| Box::new(fq_devices::synth::Synth::new()) as Box<dyn Device>;
+        let export = |song: &Song| {
+            let sounds = Sounds::default();
+            crate::render_to_end(song, &sounds, synth, RATE, &mut |_| true)
+                .unwrap()
+                .unwrap()
+        };
+        let once = export(&song);
+        assert!(export(&song) == once);
+        // Keep going does not hold the end up.
+        let keep = ControlId(arpeggiator::KEEP_GOING.0);
+        song.apply(Command::SetControl(effect, keep, Some(1.0)))
+            .unwrap();
+        let kept = export(&song);
+        assert!(kept.0.len() < once.0.len() + RATE as usize / 2);
+        song.apply(Command::SwitchEffect(effect, false)).unwrap();
+        assert!(export(&song) != once, "it is heard");
+    }
+
+    /// Whether keys are held or in the song, and the arpeggiator keeps going or not.
+    #[test]
+    fn nothing_sounds_once_an_arpeggio_is_stopped_or_removed() {
+        for by in ["stop", "remove", "switch off", "undo"] {
+            for (playing, keep) in [(true, 0.0), (true, 1.0), (false, 0.0), (false, 1.0)] {
+                let what = format!("{by}, playing: {playing}, keeps going: {keep}");
+                let (mut song, _) = chord_and_steps();
+                let track = first(&song);
+                let id = song.track(track).unwrap().effects().next().unwrap().0;
+                song.apply(Command::RemoveEffect(id)).unwrap();
+                let add = Command::AddEffect(
+                    Chain::Track(track),
+                    id,
+                    0,
+                    Box::new(Effect::new(arpeggiator::ID)),
+                );
+                let undo = song.apply(add).unwrap();
+                let set = ControlId(arpeggiator::KEEP_GOING.0);
+                song.apply(Command::SetControl(id, set, Some(keep)))
+                    .unwrap();
+                // A note fills its step, so that one is always down.
+                let length = ControlId(arpeggiator::LENGTH.0);
+                song.apply(Command::SetControl(id, length, Some(100.0)))
+                    .unwrap();
+                let (mut playback, logs) = recording(256);
+                if playing {
+                    playback.band.play_from(0);
+                }
+                settle(&mut playback, &song);
+                let start = |pitch| LiveAction::Start {
+                    pitch,
+                    velocity: 100,
+                };
+                for (key, pitch) in [(1, 72), (2, 76)] {
+                    let note = live(key, start(pitch));
+                    playback.band.play_live(track, note).unwrap();
+                }
+                for _ in 0..30 {
+                    block(&mut playback, 256);
+                }
+                let log = log_of(&logs, track);
+                assert_eq!(log.lock().unwrap().down.len(), 1, "{what}");
+                match by {
+                    // Playing has to have started for there to be a stop.
+                    "stop" if !playing => {
+                        for key in [1, 2] {
+                            let end = live(key, LiveAction::End);
+                            playback.band.play_live(track, end).unwrap();
+                        }
+                        playback.band.play_from(0);
+                        settle(&mut playback, &song);
+                        block(&mut playback, 256);
+                        playback.band.stop();
+                    }
+                    "stop" => playback.band.stop(),
+                    "remove" => drop(song.apply(Command::RemoveEffect(id)).unwrap()),
+                    "switch off" => drop(song.apply(Command::SwitchEffect(id, false)).unwrap()),
+                    _ => {
+                        song.apply(undo).unwrap();
+                    }
+                }
+                if playing && by != "stop" {
+                    // The chord in the song would play on without it.
+                    playback.band.stop();
+                }
+                settle(&mut playback, &song);
+                block(&mut playback, 256);
+                let count = log.lock().unwrap().starts.len();
+                for _ in 0..200 {
+                    block(&mut playback, 256);
+                }
+                let log = log.lock().unwrap();
+                assert!(log.down.is_empty(), "{what}");
+                assert_eq!(log.starts.len(), count, "{what}");
+            }
+        }
+    }
 }

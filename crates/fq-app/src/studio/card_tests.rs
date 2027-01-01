@@ -11,7 +11,7 @@ use fq_ui::graph::Graph;
 use super::{tests::Test, *};
 use crate::{
     chain::Chain,
-    effect_row::EFFECTS,
+    effect_row::{EFFECTS, ON_NOTES},
     pictures::Picture,
     synth_panels::Panel,
     track_list::INSTRUMENTS,
@@ -561,7 +561,7 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
         pads.studio.run(add, false, &mut pads.text);
         pads.show_sound_tab();
         cards.push((one_drum::IDS[0].1, pads));
-        for (_, kind) in EFFECTS {
+        for (_, kind) in EFFECTS.into_iter().chain([ON_NOTES]) {
             let mut t = with_instrument(Track::SYNTH, size);
             t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
             t.studio.layout(t.size, &mut t.text);
@@ -570,7 +570,7 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
         let mut checked = std::collections::BTreeSet::new();
         for (kind, mut t) in cards {
             // A card of an effect comes after the synth's, whose controls are in the list too.
-            let is_effect = EFFECTS.iter().any(|(_, effect)| *effect == kind);
+            let is_effect = EFFECTS.iter().chain([&ON_NOTES]).any(|(_, k)| *k == kind);
             let card = is_effect.then(|| *t.studio.sound_panel.cards().last().expect("a card"));
             t.for_each_control(|t, id, parameter, _| {
                 let elsewhere =
@@ -607,8 +607,9 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
                 checked.insert((synth::ID, id.0));
             }
         }
-        // 10 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb and 1 of Filter.
-        assert_eq!(checked.len(), 24, "{size:?} {checked:?}");
+        // 10 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb, 1 of Filter and
+        // 2 of the arpeggiator.
+        assert_eq!(checked.len(), 26, "{size:?} {checked:?}");
 
         let mut t = Test::new();
         t.resize(size);
