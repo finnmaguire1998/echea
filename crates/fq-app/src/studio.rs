@@ -1404,7 +1404,7 @@ impl<O: Output> Studio<O> {
                     value: 1.0,
                 };
                 // Pressed again, it stops.
-                let next = Some(listen).filter(|_| self.sound.listening() != Some(listen));
+                let next = (self.sound.listening() != Some(listen)).then_some(listen);
                 self.sound.listen_to(next, self.history.song());
                 self.show_sound();
             }
@@ -1778,8 +1778,9 @@ impl<O: Output> Studio<O> {
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
         self.sound.start_another_song();
-        // It may have an effect with the same id.
+        // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
+        self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);

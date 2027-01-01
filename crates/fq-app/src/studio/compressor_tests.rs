@@ -383,3 +383,14 @@ fn in_the_smallest_window_the_whole_card_shows_without_scrolling_up_or_down() {
         );
     }
 }
+
+#[test]
+fn another_song_empties_the_picture_even_with_the_same_effect_in_it() {
+    let mut c = With::new();
+    c.hold_a_note();
+    assert!(c.picture().has_sound());
+    let song = c.t.studio.song().clone();
+    assert!(c.t.studio.replace_song(Some(song), &mut c.t.text));
+    c.look();
+    assert_eq!(c.picture().history.len(), 0);
+}
