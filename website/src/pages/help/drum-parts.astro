@@ -1,37 +1,29 @@
 ---
-import Base from '../../layouts/Base.astro';
-import Next from '../../components/Next.astro';
+import Help from '../../layouts/Help.astro';
 import Shot from '../../components/Shot.astro';
 ---
 
-<Base
-  page="help/drum-parts/"
-  title="Build drum parts | Echea"
-  description="Steps, kits, pads and your own sounds."
->
-<article class="doc">
-<h1>Build drum parts</h1>
-<p class="lead">Steps, kits, pads and your own sounds.</p>
+<Help slug="drum-parts">
 <p>Choose "+ Add track", then "Drums".</p>
-<h2>Click a beat</h2>
+<h2 id="click-a-beat">Click a beat</h2>
 <ul>
 <li>Each row is a drum, and each box is a step in time.</li>
 <li>Click a box to add a hit, and click it again to remove it. Drag along a row to add or remove several.</li>
 <li>Drag a hit up or down to change how loud it is.</li>
 <li>The "Steps" button above the grid switches to notes and back. Your hits stay the same.</li>
 </ul>
-<Shot name="steps" width={2304} height={660} alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom." />
-<h2>Choose a kit</h2>
+<figure class="shot"><div class="pic" role="group" aria-label="Picture of the drum steps" tabindex="0"><Shot name="steps" width={2304} height={660} alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom." /></div></figure>
+<h2 id="choose-a-kit">Choose a kit</h2>
 <p>With the drum track chosen, click a kit in the Drums group of the Instruments list. There are 16.</p>
-<h2>Shape a drum</h2>
-<p>Press ⌘2 to see the pads. A new track has a drum on 6 of its 16 pads. Press a pad to hear it, then turn its dials to change its level, pitch, length and more. Each pad can have its own effects.</p>
-<Shot name="pads" width={1784} height={1076} alt="Sixteen drum pads beside the dials for the kick." />
-<h2>Play the pads</h2>
-<p>Use the keys 1234, QWER, ASDF and ZXCV. Press ⌘R first to record what you play.</p>
-<h2>Use your own sounds</h2>
+<figure class="shot narrow"><div class="pic"><Shot name="kits" width={440} height={506} alt="The Drums group in the Instruments list, with kits such as Plain Oak and Quick Step." /></div></figure>
+<h2 id="shape-a-drum">Shape a drum</h2>
+<p>Press <kbd>⌘2</kbd> to see the pads. A new track has a drum on 6 of its 16 pads. Press a pad to hear it, then turn its dials to change its level, pitch, length and more. Each pad can have its own effects.</p>
+<figure class="shot"><div class="pic" role="group" aria-label="Picture of the drum pads" tabindex="0"><Shot name="pads" width={1784} height={1076} alt="Sixteen drum pads beside the dials for the kick." /></div></figure>
+<h2 id="play-the-pads">Play the pads</h2>
+<p>Use the keys <kbd>1234</kbd>, <kbd>QWER</kbd>, <kbd>ASDF</kbd> and <kbd>ZXCV</kbd>. Press <kbd>⌘R</kbd> first to record what you play.</p>
+<h2 id="use-your-own-sounds">Use your own sounds</h2>
 <p>Drag a sound file on to an empty pad, or on to a pad with a sound to replace that sound.</p>
-<h2>Make it longer</h2>
+<h2 id="make-it-longer">Make it longer</h2>
 <p>Use the length menu above the steps to have up to 16 bars. Doubling the part copies your hits into the new half, so you can change the ending.</p>
-</article>
-<Next path="help/write-notes/" name="Write notes" about="Add, move, copy and lengthen notes." />
-</Base>
+<figure class="shot narrow"><div class="pic"><Shot name="length" width={524} height={84} alt="The Steps button, the length menu reading 2 bars, and the step size menu." /></div><figcaption>The length menu, here at “2 bars”.</figcaption></figure>
+</Help>
