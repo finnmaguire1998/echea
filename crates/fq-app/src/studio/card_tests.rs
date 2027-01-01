@@ -1,6 +1,9 @@
 //! Uses the cards of the Sound tab as a person would.
 
-use fq_devices::{controls::CUTOFF, drum_kit, echo, filter, one_drum, synth};
+use fq_devices::{
+    controls::{CUTOFF, FILTER_ATTACK, SWEEP_WAVE, VOLUME_ATTACK, WAVE_1, WAVE_2},
+    drum_kit, echo, filter, one_drum, synth,
+};
 use fq_engine::device::ParameterDescriptor;
 use fq_model::{ControlId, DeviceId, Track};
 use fq_ui::graph::Graph;
@@ -9,6 +12,8 @@ use super::{tests::Test, *};
 use crate::{
     chain::Chain,
     effect_row::EFFECTS,
+    pictures::Picture,
+    synth_panels::Panel,
     track_list::INSTRUMENTS,
     usual_names::{self, also_called},
 };
@@ -32,14 +37,14 @@ impl Test {
         self.studio.effect_ids()
     }
 
-    fn chain_scroll(&self) -> [f32; 2] {
+    pub fn chain_scroll(&self) -> [f32; 2] {
         self.chain().scroll()
     }
 
-    /// The cards. The panel holds the pads of a rack and then these.
+    /// The cards. The panel holds the pads of a rack, a synth's map and then these.
     fn chain(&self) -> &Chain {
         let area = self.studio.ids.sound.id;
-        let chain = self.studio.tree.children(area)[1];
+        let chain = self.studio.tree.children(area)[2];
         self.studio.tree.get::<Chain>(chain).unwrap()
     }
 
@@ -206,8 +211,7 @@ fn the_filter_picture_is_not_drawn_while_the_sound_tab_is_hidden() {
     t.studio.run(add, false, &mut t.text);
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
-    let pictures = t.studio.sound_panel.pictures();
-    let filter = *pictures.last().unwrap();
+    let filter = t.studio.sound_panel.picture(Picture::Kept);
     t.reach(filter);
     assert!(t.is_visible(filter));
     t.studio.show_panel(NOTES, true);
@@ -218,12 +222,10 @@ fn the_filter_picture_is_not_drawn_while_the_sound_tab_is_hidden() {
 #[test]
 fn a_whole_drag_in_a_picture_is_one_step() {
     let mut t = with_echoes(1, LARGE);
-    let mut pictures = Vec::new();
-    for (picture, points) in t.studio.sound_panel.pictures().into_iter().zip([1, 3]) {
-        pictures.extend((0..points).map(|point| (picture, point)));
-    }
-    assert_eq!(pictures.len(), 4);
-    for (picture, point) in pictures {
+    let [filter, note] =
+        [Picture::Kept, Picture::Note].map(|picture| t.studio.sound_panel.picture(picture));
+    for (picture, point) in [(filter, 0), (note, 0), (note, 1), (note, 2)] {
+        t.reach(picture);
         let start = t.studio.song().clone();
         let [x, y] = t.point_of(picture, point);
         t.down([x, y]);
@@ -242,8 +244,9 @@ fn a_whole_drag_in_a_picture_is_one_step() {
 
 #[test]
 fn a_picture_follows_the_dials_and_they_follow_it() {
-    let mut t = with_echoes(0, LARGE);
-    let picture = t.studio.sound_panel.pictures()[0];
+    // Wide enough for all of the filter.
+    let mut t = with_echoes(0, (1_600.0, 800.0));
+    let picture = t.studio.sound_panel.picture(Picture::Kept);
     let [x, y] = t.point_of(picture, 0);
     t.drag([x, y], [x - 60.0, y - 20.0]);
     let cutoff = t.sound().control(ControlId(CUTOFF.0)).unwrap();
@@ -251,7 +254,7 @@ fn a_picture_follows_the_dials_and_they_follow_it() {
     let now = t.point_of(picture, 0);
     assert!((now[0] - x + 60.0).abs() < 1.0 && (now[1] - y + 20.0).abs() < 1.0);
     let before = t.point_of(picture, 0);
-    t.turn(t.controls()[0].0, 30.0);
+    t.turn(t.dial(ControlId(CUTOFF.0)), 30.0);
     assert!(t.point_of(picture, 0)[0] > before[0], "a brighter sound");
     // A double click puts it back.
     let point = t.point_of(picture, 0);
@@ -309,7 +312,7 @@ fn cards_scroll_sideways_and_come_into_view() {
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.chain_scroll(), far);
     // A wheel that only goes up and down still moves along.
-    let point = [panel.x + 2.0, panel.y + 2.0];
+    let point = [panel.x + 2.0, panel.y + panel.h - 2.0];
     t.send(Event::Scroll {
         point,
         delta: [0.0, -100.0],
@@ -368,20 +371,38 @@ fn with_instrument(kind: &'static str, size: (f32, f32)) -> Test {
     } else if kind != Track::SYNTH {
         t.studio.run(ActionId::AddTrack(kind), false, &mut t.text);
     }
-    t.show_sound_tab();
-    if let Some(more) = t.studio.sound_panel.more_button() {
-        t.click_on(more);
+    if kind == Track::SYNTH {
+        for panel in Panel::ALL {
+            t.studio.run(ActionId::AddPanel(panel), false, &mut t.text);
+        }
     }
+    t.show_sound_tab();
     t
 }
 
 impl Test {
-    /// The controls that are in view, a kit's after choosing each drum in turn. Calls
+    /// The controls that are in view, a synth's in each tab and a kit's after choosing each drum in turn. Calls
     /// `check` for each with whether it is a drum's main one.
     fn for_each_control(
         &mut self,
         mut check: impl FnMut(&mut Test, WidgetId, &ParameterDescriptor, bool),
     ) {
+        let panel = &self.studio.sound_panel;
+        if panel.is_synth() && panel.chosen().is_none() {
+            let mut seen = Vec::new();
+            for page in 0..3 {
+                self.show_filter_tab(page);
+                let shown: Vec<_> = self.controls().into_iter().map(|(id, _)| id).collect();
+                let controls = self.studio.sound_panel.controls();
+                let controls = controls.filter(|(id, _)| shown.contains(id) && !seen.contains(id));
+                let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
+                for (id, parameter) in &controls {
+                    check(self, *id, parameter, false);
+                    seen.push(*id);
+                }
+            }
+            return;
+        }
         let controls = self.studio.sound_panel.controls();
         let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
         assert!(!controls.is_empty());
@@ -405,6 +426,17 @@ impl Test {
             }
         }
         assert_eq!(checked, controls.len());
+    }
+
+    /// Chooses a tab of the synth's filter with the keyboard.
+    pub fn show_filter_tab(&mut self, page: usize) {
+        let tabs = self.studio.sound_panel.synth().tabs;
+        self.reach(tabs);
+        self.focus(tabs);
+        self.key(Key::Home);
+        (0..page).for_each(|_| self.key(Key::Right));
+        self.studio.layout(self.size, &mut self.text);
+        assert_eq!(self.studio.sound_panel.synth().page, page);
     }
 
     /// Rests the pointer on something.
@@ -447,12 +479,15 @@ fn every_dial_and_list_says_what_it_does() {
             let about = parameter.help.as_deref().expect("it has a sentence");
             t.rest_on(id);
             let said = t.help().expect("a box shows");
-            // Some controls have a usual name too, which has a test of its own.
-            let said = said.strip_prefix(&format!("{name} {about}"));
-            assert!(
-                said.is_some_and(|rest| rest.is_empty() || rest.starts_with(" Also called")),
-                "{name}"
-            );
+            // A few of the synth's have names of their own, as they are below a title. Some
+            // controls have a usual name too, which has a test of its own.
+            let others = ["Touch", "Amount", "Level", "Wave 1", "Wave 2"];
+            let others = others.iter().filter(|_| t.studio.sound_panel.is_synth());
+            let fits = others.chain([&name]).any(|name| {
+                let rest = said.strip_prefix(&format!("{name} {about}"));
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" Also called"))
+            });
+            assert!(fits, "{name}: {said}");
         });
     }
 }
@@ -555,8 +590,25 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
                 checked.insert((kind, parameter.id.0));
             });
         }
-        // 14 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb and 1 of Filter.
-        assert_eq!(checked.len(), 28, "{size:?} {checked:?}");
+        // The picture of each wave and of what moves during a note says so too, as their
+        // controls have no dials. A low card has no picture of a wave.
+        let mut t = with_instrument(Track::SYNTH, size);
+        for (page, picture, id) in [
+            (0, Picture::Wave(0), WAVE_1),
+            (0, Picture::Wave(1), WAVE_2),
+            (0, Picture::Note, VOLUME_ATTACK),
+            (1, Picture::NoteFilter, FILTER_ATTACK),
+            (2, Picture::Sweep, SWEEP_WAVE),
+        ] {
+            t.show_filter_tab(page);
+            let graph = t.studio.sound_panel.picture(picture);
+            if size == LARGE || !matches!(picture, Picture::Wave(_)) {
+                t.check_usual_name(graph, also_called(synth::ID, id).unwrap());
+                checked.insert((synth::ID, id.0));
+            }
+        }
+        // 10 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb and 1 of Filter.
+        assert_eq!(checked.len(), 24, "{size:?} {checked:?}");
 
         let mut t = Test::new();
         t.resize(size);
@@ -575,8 +627,9 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
 #[test]
 fn nothing_more_is_drawn_once_a_dials_box_has_faded_in() {
     let mut t = with_instrument(Track::SYNTH, LARGE);
-    t.studio.set_motion(Motion::Full);
     let dial = t.controls()[0].0;
+    t.reach(dial);
+    t.studio.set_motion(Motion::Full);
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     let draw = |t: &mut Test, now| {

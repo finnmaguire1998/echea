@@ -14,9 +14,10 @@ use fq_ui::{
 
 use crate::{
     control::{Block, CELL, CONTROL_GAP, Cell, MAIN_HEIGHT, ROW_GAP, drop_in, wrap},
-    filter_panel::Parts,
+    filter_panel::{Parts, TAB_ROW},
     level,
     song_area::draw_text,
+    synth_cards::Core,
     track_list::shorten,
 };
 
@@ -102,6 +103,8 @@ pub struct Header {
     /// At the right, as wide as their words.
     pub words: Vec<WidgetId>,
     pub menu: Option<WidgetId>,
+    /// The tabs of a low panel, after its name.
+    pub tabs: Option<WidgetId>,
 }
 
 /// What is below it.
@@ -121,6 +124,8 @@ pub enum Body {
     Drums(Box<Drums>),
     /// One picture with its types and dials.
     Panel(Box<Parts>),
+    /// The two waves of a synth, and how each note goes.
+    Core(Box<Core>),
 }
 
 pub struct Drums {
@@ -218,6 +223,7 @@ impl Card {
             file,
             words,
             menu,
+            tabs,
         } = &self.header;
         let start = if switch.is_some() {
             SIDE - (SWITCH - DOT) / 2.0
@@ -243,23 +249,29 @@ impl Card {
             x += SWITCH;
         }
         let name_width = name.map_or(0.0, |name| ctx.layout_child(name, all(f32::INFINITY)).w);
+        let tab_size = tabs.map(|tabs| ctx.layout_child(tabs, Size::new(f32::INFINITY, TAB_ROW)));
+        let tabs_width = tab_size.map_or(0.0, |size| size.w + TOOL_GAP);
         let sounds_width = sounds.map_or(0.0, |_| 2.0 * STEP + LIST + TOOL_GAP);
         let any = Size::new(f32::INFINITY, look::CONTROL_HEIGHT);
         let file_sizes = file.map(|ids| ids.map(|id| ctx.layout_child(id, any)));
         let file_width = file_sizes.map_or(0.0, |[file, about]| {
             file.w.min(FILE) + FILE_GAP + about.w + FILE_GAP
         });
-        let wanted = x + name_width + sounds_width + file_width + TOOL_GAP + right + end;
+        let after = sounds_width + file_width + tabs_width;
+        let wanted = x + name_width + after + TOOL_GAP + right + end;
         let Some(width) = card else { return wanted };
         if let Some(name) = name {
             // An effect can be dragged by all of its top line.
-            let room = if sounds.is_none() && menu.is_some() {
+            let room = if sounds.is_none() && menu.is_some() && tabs.is_none() {
                 width - end - right - x
             } else {
                 name_width
             };
             drop_in(ctx, *name, all(room.max(0.0)), x, top);
             x += name_width;
+        }
+        if let (Some(tabs), Some(size)) = (tabs, tab_size) {
+            drop_in(ctx, *tabs, size, x + TOOL_GAP, (HEADER - size.h) / 2.0);
         }
         if let Some([before, list, after]) = sounds {
             x += TOOL_GAP;
@@ -372,6 +384,10 @@ impl Card {
             Body::Panel(panel) => {
                 let width = panel.lay_out(ctx, top, shares.inside);
                 [width, width.max(header)]
+            }
+            Body::Core(core) => {
+                let width = core.lay_out(ctx, top, shares.inside, &mut self.lines);
+                [width.max(header); 2]
             }
             Body::Drums(drums) => {
                 // A list of kits takes the top line past the pads, so the words stay next to
@@ -501,6 +517,10 @@ fn lay_drums(
 impl Widget for Card {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         self.lines.clear();
+        if let Body::Panel(panel) = &self.body {
+            let is_low = panel.is_low(Shares::new(max.h).inside);
+            self.header.tabs = panel.tabs.filter(|_| is_low);
+        }
         let header = self.lay_header(ctx, None);
         let [width, first] = self.lay_body(ctx, max, header);
         self.lay_header(ctx, Some(first));

@@ -20,7 +20,7 @@ use crate::sound::fragile::BROKEN;
 pub const STEP: usize = 6_000;
 pub const LOOP: usize = 32 * STEP;
 
-const BRIGHTNESS: ControlId = ControlId(fq_devices::controls::BRIGHTNESS.0);
+const SOFTNESS: ControlId = ControlId(fq_devices::controls::SOFTNESS.0);
 
 const PLAIN: Modifiers = Modifiers {
     shift: false,
@@ -348,7 +348,7 @@ fn letters_play_the_sound_that_the_song_has_been_given() {
     t.choose_preset(1);
     let preset = listen(&mut t);
     assert!(preset != plain);
-    t.turn(t.dial(BRIGHTNESS), 40.0);
+    t.turn(t.dial(SOFTNESS), 40.0);
     let bright = listen(&mut t);
     assert!(bright != preset);
     t.undo();
@@ -366,7 +366,7 @@ fn turning_a_dial_changes_a_note_that_is_held() {
         t.play('a');
         t.listen(4_800);
         if turn {
-            t.turn(t.dial(BRIGHTNESS), -60.0);
+            t.turn(t.dial(SOFTNESS), 60.0);
         }
         assert_eq!(t.held(), [48]);
         t.device.record(4_800)
@@ -381,7 +381,7 @@ fn recording_uses_and_keeps_the_songs_own_sound() {
         t.show_sound_tab();
         if shaped {
             t.choose_preset(1);
-            t.turn(t.dial(BRIGHTNESS), 40.0);
+            t.turn(t.dial(SOFTNESS), 40.0);
         }
         hush(&mut t);
         let sound = t.sound().clone();

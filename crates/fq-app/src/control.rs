@@ -30,7 +30,7 @@ const MAIN_WIDTH: f32 = 88.0;
 /// How far down a cell its menu is, so that it lines up with the dials.
 const MENU_TOP: f32 = (CELL - look::CONTROL_HEIGHT) / 2.0;
 /// A level this low is silent, and says so.
-const SILENT_DB: f32 = -60.0;
+pub const SILENT_DB: f32 = -60.0;
 /// The unit of a number that stands for a key of the keyboard.
 const KEY: &str = "";
 
@@ -137,6 +137,31 @@ impl Cell {
         (cell, Control::new(id, parameter))
     }
 
+    /// Adds a small dial with a name of its own, for a place that says what it belongs to.
+    pub fn named(
+        tree: &mut Tree,
+        parent: WidgetId,
+        device: &str,
+        parameter: &ParameterDescriptor,
+        name: &str,
+    ) -> (Self, Control) {
+        let Some(range) = dial_range(parameter) else {
+            return Self::new(tree, parent, device, parameter);
+        };
+        let dial = match &parameter.kind {
+            _ if parameter.main => Dial::new(name, range, signed, range.default),
+            // The whole word is too wide for a narrow column.
+            ParameterKind::Number { unit, .. } if unit == "semitones" => {
+                Dial::new(name, range, |v| shown(v, "semi", false), range.default)
+            }
+            _ => Dial::new(name, range, with_unit(parameter), range.default),
+        };
+        let also = also_called(device, parameter.id).unwrap_or_default();
+        let dial = dial.about(about(parameter)).also(also);
+        let id = tree.add(parent, dial.small());
+        (Self::Dial(id), Control::new(id, parameter))
+    }
+
     /// Adds the large dial for a main control, with this name. A list, if it is not a number.
     pub fn main(
         tree: &mut Tree,
@@ -151,6 +176,13 @@ impl Cell {
         let also = also_called(device, parameter.id).unwrap_or_default();
         let id = tree.add(parent, dial.also(also));
         (Self::Main(id), Control::new(id, parameter))
+    }
+
+    /// The widget that holds the value.
+    pub fn id(&self) -> WidgetId {
+        match *self {
+            Self::Main(id) | Self::Dial(id) | Self::Menu { id, .. } => id,
+        }
     }
 
     pub fn width(&self) -> f32 {

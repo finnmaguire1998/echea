@@ -41,7 +41,8 @@ const device = `pub trait Device: Send {
   title="Technical | Echea"
   description="How Echea is implemented: its threads, audio engine, renderer, file format and code."
 >
-<div class="in banner"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="in banner aside"><div class="say"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p><p class="small">Coming soon. There is no download yet.</p></div>
+<div class="show"><pre tabindex="0" aria-label="The Device trait in Rust, the interface every instrument and effect has"><code>{device}</code></pre></div></div>
 
 <section id="shape"><div class="in"><div class="head"><h2>One song, two worlds.</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>
 <ol class="flow">
@@ -54,13 +55,12 @@ const device = `pub trait Device: Send {
 
 <section id="engine"><div class="in"><div class="head"><h2>The audio engine.</h2><p class="lead">A render plan is a list of nodes in order, with their buffers made in advance. Reverb tails and held notes survive when a plan is swapped, so editing while a song plays does not click.</p></div>
 <div class="split"><div><h3>What real-time code never does</h3><ul class="never"><li>Allocate or free memory</li><li>Wait for a lock</li><li>Read or write a file</li><li>Log a message</li><li>Panic</li></ul><p>Some tests count memory use, and fail if code for the audio thread allocates or frees any.</p></div>
-<div><h3>One interface for every instrument and effect</h3><pre tabindex="0" aria-label="The Device trait in Rust"><code>{device}</code></pre></div></div>
 <dl class="spec">
 <div><dt>Samples</dt><dd><span>32-bit floating point, with 64-bit inside filters where they need the precision.</span></dd></div>
 <div><dt>Timing</dt><dd><span>Blocks split at loop points and jumps. Notes start on their exact sample.</span></dd></div>
 <div><dt>Drum racks</dt><dd><span>Each pad is its own node, with its own instrument, effects, volume and pan. One faulty pad does not silence the others.</span></dd></div>
 <div><dt>Several cores</dt><dd><span>The engine can render independent tracks in parallel. The app does not do this yet: it renders on one audio thread.</span></dd></div>
-</dl></div></section>
+</dl></div></div></section>
 
 <section id="time"><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Musical time is a whole number: 80,640 steps to a quarter note. That divides evenly by 3, 4, 5 and 7, so nothing drifts from rounding. This shows how finely time is counted, not the grids you can choose.</p></div>
 <ul class="beats">{beats.map(([parts, name, steps], row) => (
