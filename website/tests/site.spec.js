@@ -232,3 +232,35 @@ test('the home page lists the other pages one under another', async ({ page }) =
     bottom = box.y + box.height;
   }
 });
+
+test('play and the tracks sit together, above the picture they change', async ({ page }) => {
+  const picture = await page.locator('.stage .win').boundingBox();
+  for (const control of [page.locator('#play'), ...(await page.locator('[data-track]').all())]) {
+    const box = await control.boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(picture.y);
+  }
+});
+
+test('turning a track off dims it in the picture', async ({ page }) => {
+  for (const name of ['drums', 'bass', 'keys', 'melody', 'air']) {
+    const row = page.locator(`.muted[data-row="${name}"]`);
+    await expect(row).toHaveCSS('opacity', '0');
+    await page.locator(`[data-track="${name}"]`).click();
+    await expect(row).toHaveCSS('opacity', '1');
+  }
+});
+
+test('each inner page leads on to another', async ({ page }) => {
+  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/']]) {
+    await page.goto(`./${path}`);
+    await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
+  }
+});
+
+test('there is an icon, and a page for addresses that do not exist', async ({ page }) => {
+  const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+  expect((await page.request.get(icon)).headers()['content-type']).toContain('svg');
+  await page.goto('./404.html');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('There’s no page here');
+  await expect(page.locator('main a')).toHaveAttribute('href', '/echea/');
+});

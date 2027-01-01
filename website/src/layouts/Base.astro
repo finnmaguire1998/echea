@@ -22,7 +22,7 @@ try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.do
 </script>
 <title>{title}</title>
 <meta name="description" content={description}>
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/svg+xml" href={`${base}icon.svg`}>
 <style is:global>
 /* Blue and the track colours are the app's own, from its Charcoal and Light themes. */
 :root{color-scheme:light dark;
@@ -81,12 +81,17 @@ header nav a[aria-current]{color:var(--ink)}header nav a[aria-current]::before{b
 
 
 .hero{padding-top:clamp(48px,7vw,96px)}
-.hero .row{margin-top:10px}
+.transport{margin-top:14px;column-gap:28px}
+.transport #play{min-width:12.5em}
+.caption{margin-top:20px;text-align:center}
+/* A track that is turned off is washed out in the picture, where its row is. */
+.muted{position:absolute;left:19.9%;right:.7%;top:calc(8.85% + var(--row)*5.17%);height:5.1%;background:color-mix(in srgb,var(--bg) 72%,transparent);opacity:0;transition:opacity .25s;pointer-events:none}.muted.off{opacity:1}
 .win{border-radius:clamp(10px,1.2vw,16px);overflow:hidden;box-shadow:0 0 0 1px var(--line),0 30px 80px -20px light-dark(rgb(0 0 0/.28),rgb(0 0 0/.9))}
 .stage{max-width:1280px;margin:clamp(36px,5vw,64px) auto 0;padding-inline:max(2.4vw,18px)}
 .app{overflow-x:auto;scrollbar-width:none}.app::-webkit-scrollbar{display:none}.wide{position:relative;min-width:860px}
 #head{position:absolute;left:37.222%;top:5.9%;height:28.3%;width:2px;margin-left:-1px;background:var(--ph);opacity:0;will-change:transform}
 .tracks{padding-top:34px}
+
 .tr{min-height:44px;padding:10px 18px;font-size:16px}.tr::before{content:"";width:16px;height:9px;border-radius:2.5px;background:var(--c)}
 .tr[aria-pressed=false]{color:var(--faint);text-decoration:line-through;text-decoration-thickness:1px}.tr[aria-pressed=false]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--faint)}
 
@@ -95,8 +100,8 @@ section{padding-top:clamp(80px,10vw,144px)}
 /* The pages are read from the left. Only the home page, built around the app, is centred. */
 .head{display:grid;justify-items:start;gap:18px}
 .head h1{font-size:clamp(40px,5.6vw,68px);max-width:12em}
-div.in.head{padding-top:clamp(48px,7vw,96px)}
-.head+section{padding-top:clamp(56px,7vw,96px)}
+div.in.head{padding-top:clamp(36px,5vw,64px)}
+.head+section{padding-top:clamp(48px,5vw,72px)}
 .fx{justify-content:flex-start}
 .fx button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 
@@ -119,6 +124,7 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 /* The way on from the home page: a list of the other pages, not a row of boxes. */
 .index a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 24px;align-items:baseline;padding-block:28px;border-top:1px solid var(--line);text-decoration:none}
 .index a:last-child{border-bottom:1px solid var(--line)}
+.head .btn{margin-top:10px}
 .index h2{font-size:clamp(24px,2.6vw,34px);letter-spacing:-.02em;transition:color .2s}.index a:hover h2{color:var(--ac)}
 .index p{color:var(--faint);font-size:clamp(17px,1.6vw,21px)}
 
@@ -133,7 +139,9 @@ kbd{font:inherit;font-size:22px;background:var(--tile);border-radius:8px;padding
 
 /* 5.3 milliseconds, and how much of it the slowest piece of sound needed. */
 .budget{margin-top:clamp(28px,4vw,48px)}
-.time{height:clamp(56px,8vw,96px);border-radius:10px;background:var(--tile);overflow:hidden}
+.time{position:relative;height:clamp(56px,8vw,96px);border-radius:10px;background:var(--tile);overflow:hidden}
+/* A line at each millisecond. */
+.time::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(100%/5.3 - 1px),var(--line) calc(100%/5.3 - 1px) calc(100%/5.3))}
 .used{height:100%;width:39.62%;background:var(--ac);transform-origin:left}
 .ends{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 24px;margin-top:12px;color:var(--faint);font-size:15px}.ends b{color:var(--ink)}
 
@@ -149,6 +157,8 @@ kbd{font:inherit;font-size:22px;background:var(--tile);border-radius:8px;padding
 @keyframes grow{from{transform:scale(.93)}}
 @keyframes fill{from{transform:scaleX(0)}}
 @media(prefers-reduced-motion:no-preference){
+/* One page fades into the next, where the browser can do that. */
+@view-transition{navigation:auto}
 .hero .mid>*{animation:rise .9s cubic-bezier(.2,.7,.2,1) backwards}
 .hero .mid>:nth-child(2){animation-delay:.08s}.hero .mid>:nth-child(3){animation-delay:.16s}.hero .mid>:nth-child(4){animation-delay:.24s}
 .used{animation:fill 1.2s .3s cubic-bezier(.2,.7,.2,1) backwards}

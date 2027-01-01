@@ -31,6 +31,7 @@ document.querySelectorAll('[data-clip]').forEach(b=>b.addEventListener('click',a
   await start(b,[b.dataset.clip])}));
 tracks.forEach((b,i)=>b.addEventListener('click',()=>{
   on[i]=!on[i];b.setAttribute('aria-pressed',on[i]);
+  document.querySelector(`[data-row="${b.dataset.track}"]`)?.classList.toggle('off',!on[i]);
   if(gains[i]&&ctx)gains[i].gain.setTargetAtTime(on[i]?1:0,ctx.currentTime,.015)}));
 
 // The line follows the song across the picture: 8 bars at 84 beats a minute.

@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import Next from '../components/Next.astro';
 
 // Echea counts 80,640 steps to a beat.
 const beats = [[3,'Triplets','26,880'],[4,'Sixteenths','20,160'],[5,'Quintuplets','16,128'],[7,'Septuplets','11,520']] as const;
@@ -27,4 +28,5 @@ const technical = [
 <dl class="spec">{technical.map(([heading, text]) => (
 <div><dt>{heading}</dt><dd><span>{text}</span></dd></div>
 ))}</dl></div></section>
+<Next path="features/" name="Features" about="What you can make with it today." />
 </Base>

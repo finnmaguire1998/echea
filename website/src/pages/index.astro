@@ -14,16 +14,18 @@ const tracks = ['Drums','Bass','Keys','Melody','Air'];
 >
 <div class="hero"><div class="in mid">
 <h1>The free music studio for your Mac.</h1>
-<p class="lead">Make beats, write melodies, shape sounds and mix a whole song. It's written in Rust to be fast, it's open source, and there's no account to create.</p>
-<div class="row"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button></div>
+<p class="lead">Make beats, write melodies, shape sounds and mix a whole song. Free, open source and written in Rust.</p>
 <p class="small">Coming soon. There is no download yet.</p>
+<div class="row transport"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button>
+<div class="row" id="tracks" role="group" aria-label="Tracks in the song">{tracks.map((name, i) => (
+<button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}>{name}</button>
+))}</div></div>
 </div>
 <div class="stage"><div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
 <img class="d" src={`${base}img/app-dark.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below."><img class="l" src={`${base}img/app-light.webp`} width="2880" height="1800" loading="lazy" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below.">
+{tracks.map((name, i) => <div class="muted" data-row={name.toLowerCase()} style={`--row:${i}`}></div>)}
 <div id="head"></div></div></div></div>
-<div class="in mid tracks"><div class="row" id="tracks">{tracks.map((name, i) => (
-<button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}>{name}</button>
-))}</div><p class="small">Everything you hear was made in the app. Turn a track off to hear the song without it.</p></div>
+<p class="in small caption">Everything you hear was made in the app. Turn a track off to hear the song without it.</p>
 </div>
 
 <section><nav class="in index" aria-label="More about Echea">
