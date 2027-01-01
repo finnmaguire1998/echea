@@ -53,8 +53,11 @@ jobs:
     permissions:
       pages: write
       id-token: write
+    # One publishes at a time, and the others wait. Without `queue: max`, GitHub
+    # cancels the one waiting when a newer one arrives, and marks it with a cross.
     concurrency:
       group: pages
+      queue: max
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
