@@ -16,7 +16,7 @@ use fq_dsp::noise::Noise;
 use fq_dsp::oscillator::{Oscillator, Waveform};
 
 use crate::level::from_db;
-use crate::percussion::{Kind, Percussion};
+use crate::percussion::{Kind, Percussion, without_tiny};
 
 /// How long an old sound takes to fade when the drum is hit again.
 const HIT_FADE_SECONDS: f32 = 0.003;
@@ -864,6 +864,10 @@ impl Sound {
         }
         if let Some((follow, [low, high])) = self.changes.split {
             self.low += follow * (sum - self.low);
+            // The older drums never fall silent before their end, and keep their exact samples.
+            if self.percussion.is_some() {
+                self.low = without_tiny(self.low);
+            }
             sum = low * self.low + high * (sum - self.low);
         }
         sum * self.gain

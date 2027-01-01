@@ -192,10 +192,16 @@ impl Hiss {
             return 0.0;
         }
         let sound = self.low.process(self.high.process(noise));
-        self.rise *= self.rise_by;
+        self.rise = without_tiny(self.rise * self.rise_by);
         self.fall *= self.fall_by;
         sound * self.level * (1.0 - self.rise) * self.fall
     }
+}
+
+/// Numbers extremely close to 0 can slow the processor down, so a level that has fallen this
+/// far, 240 dB below full level, becomes exactly 0.
+pub(crate) fn without_tiny(value: f32) -> f32 {
+    if value.abs() < 1e-12 { 0.0 } else { value }
 }
 
 /// What to multiply by for each sample, to fall by 60 dB in this time.
@@ -593,7 +599,7 @@ impl Ring {
                 sums[i] += up[i];
             }
         }
-        self.rise *= self.rise_by;
+        self.rise = without_tiny(self.rise * self.rise_by);
         sums.iter().sum::<f32>() * (1.0 - self.rise)
     }
 }
@@ -672,7 +678,7 @@ impl Grains {
         let mut sum = 0.0;
         for (filter, level) in &mut self.places {
             sum += filter.process(noise * *level);
-            *level *= self.fall_by;
+            *level = without_tiny(*level * self.fall_by);
         }
         self.top.process(sum)
     }
