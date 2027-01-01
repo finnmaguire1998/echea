@@ -22,6 +22,13 @@ use crate::sound::instrument;
 /// Whatever the sound device uses, so that a file never depends on it.
 const SAMPLE_RATE: u32 = 48_000;
 
+#[cfg(test)]
+thread_local! {
+    /// While a test sets this, an export that it starts waits until it is released or
+    /// cancelled, so that it cannot end before the test has looked at it.
+    pub static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// How an export ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
@@ -47,6 +54,8 @@ pub struct Export {
 struct Shared {
     percent: AtomicU8,
     cancelled: AtomicBool,
+    #[cfg(test)]
+    held: AtomicBool,
 }
 
 impl Shared {
@@ -73,10 +82,20 @@ impl Export {
 
     fn run(work: impl FnOnce(&Shared) -> Ended + Send + 'static) -> io::Result<Self> {
         let shared = Arc::<Shared>::default();
+        #[cfg(test)]
+        shared.held.store(HELD.get(), Ordering::Relaxed);
         let theirs = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("fq-export".into())
-            .spawn(move || work(&theirs))?;
+            .spawn(move || {
+                #[cfg(test)]
+                while theirs.held.load(Ordering::Relaxed)
+                    && !theirs.cancelled.load(Ordering::Relaxed)
+                {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                work(&theirs)
+            })?;
         Ok(Self {
             shared,
             thread: Some(thread),
@@ -86,6 +105,11 @@ impl Export {
     /// From 0 to 100.
     pub fn percent(&self) -> u8 {
         self.shared.percent.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn release(&self) {
+        self.shared.held.store(false, Ordering::Relaxed);
     }
 
     pub fn cancel(&self) {

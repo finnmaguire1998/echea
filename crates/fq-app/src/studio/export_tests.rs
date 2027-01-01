@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf, thread};
 
 use fq_ui::tree::Key;
 
-use crate::files::NEVER_SAVED;
+use crate::{export::HELD, files::NEVER_SAVED};
 
 use super::{
     file_tests::Folder,
@@ -30,15 +30,21 @@ impl Test {
         self.command('e', false);
     }
 
-    /// Chooses where to export, and checks that it starts.
+    /// Chooses where to export, and checks that it starts. It does not end until
+    /// [`finish`](Self::finish) or a cancel, however fast the computer is.
     pub fn export_to(&mut self, place: PathBuf) -> String {
+        HELD.set(true);
         let name = self.choose_place(Some(place));
+        HELD.set(false);
         assert!(self.studio.export.is_some());
         name
     }
 
     /// Waits for the thread, as the window would.
     pub fn finish(&mut self) {
+        if let Some(export) = &self.studio.export {
+            export.release();
+        }
         let started = Instant::now();
         while self.studio.export.is_some() {
             assert!(started.elapsed().as_secs() < 60, "it never ends");
