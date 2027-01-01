@@ -1,0 +1,19 @@
+---
+// One bar of drums, drawn in the page: the rows so far, with the new one marked.
+const { add, caption } = Astro.props;
+const rows = ['Kick', 'Snare', 'Closed hat'];
+const boxes = Array.from({ length: 16 }, (_, at) => at + 1);
+const hits = { Kick: [1, 9], Snare: [5, 13], 'Closed hat': boxes };
+const have = rows.slice(0, rows.indexOf(add) + 1);
+const said = have.map((row) => `${row}: ${hits[row] === boxes ? 'every box' : `boxes ${hits[row].join(' and ')}`}`).join('; ');
+// Every second beat is shaded, so that four boxes can be counted at a glance.
+const odd = (box) => (Math.floor((box - 1) / 4) % 2 ? 'odd' : undefined);
+---
+
+<figure class="bar">
+<div role="img" aria-label={`One bar of 16 boxes. ${said}.`}>
+<div class="nums"><span></span>{boxes.map((box) => <i class={box % 4 === 1 ? 'q' : undefined}>{box}</i>)}</div>
+{[...rows].reverse().map((row) => <div class:list={['lane', { now: row === add }]}><span>{row}</span>{boxes.map((box) => <i class:list={[have.includes(row) && hits[row].includes(box) && 'hit', odd(box)]}></i>)}</div>)}
+</div>
+<figcaption>{caption}</figcaption>
+</figure>
