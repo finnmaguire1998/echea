@@ -28,7 +28,7 @@ try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.do
 /* Blue and the track colours are the app's own, from its Charcoal and Light themes. */
 :root{color-scheme:light dark;
 --bg:light-dark(#FFF,#000);--tile:light-dark(#F5F5F6,#161617);--card:light-dark(#FFF,#242426);--ink:light-dark(#1D1D1F,#F2F2F3);--faint:light-dark(#67676C,#A0A0A5);
---line:light-dark(#DCDCDF,#323235);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
+--line:light-dark(#DCDCDF,#323235);--band:light-dark(#F5F5F7,#151517);--ac:light-dark(#3F6A96,#729CC8);--ac2:light-dark(#335A82,#86ADD6);--onac:light-dark(#FFF,#0B0B0C);--ph:light-dark(#333335,#DCDCDD);
 --t0:light-dark(#9A5A35,#CF8A7E);--t1:light-dark(#06726E,#89D3B3);--t2:light-dark(#6E4373,#A792CD);--t3:light-dark(#7D7125,#E3B980);--t4:light-dark(#0A5F84,#54ADBD)}
 *{box-sizing:border-box;min-width:0}
 html{--bar:52px;scroll-padding-top:var(--bar)}
@@ -36,7 +36,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 -apple-sys
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}li{list-style:none}
 h1,h2,h3{font-weight:600;text-wrap:balance}
 h1{font-size:clamp(42px,7.4vw,88px);line-height:1.03;letter-spacing:-.035em}
-h2{font-size:clamp(34px,5.2vw,62px);line-height:1.06;letter-spacing:-.03em}
+h2{font-size:clamp(28px,3.2vw,40px);line-height:1.1;letter-spacing:-.025em}
 h3{font-size:clamp(22px,2.1vw,27px);line-height:1.16;letter-spacing:-.018em}
 a{color:inherit}
 :focus-visible{outline:3px solid var(--ac);outline-offset:3px;border-radius:8px}
@@ -120,8 +120,13 @@ header.open::before{background:var(--bg)}
 .muted{position:absolute;left:19.9%;right:.7%;top:calc(8.85% + var(--row)*5.17%);height:5.1%;background:color-mix(in srgb,var(--bg) 72%,transparent);opacity:0;transition:opacity .25s;pointer-events:none}.muted.off{opacity:1}
 .caption{margin-top:22px;text-align:center}
 
-section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
-.chapter h2{font-size:clamp(40px,6.6vw,88px);letter-spacing:-.04em;line-height:1.02}
+section{--pad:clamp(64px,8vw,112px);padding-top:var(--pad)}
+.chapter h2{font-size:clamp(30px,4vw,52px);letter-spacing:-.03em;line-height:1.06}
+/* Every other strip of a page has a ground of its own, so that one can be told from the next.
+   What is a tile on the plain ground is lighter than the ground here. */
+main>section{padding-bottom:var(--pad)}
+main>section:nth-of-type(odd){background:var(--band);--tile:light-dark(#FFF,#222224)}
+main:has(>section)+footer{margin-top:0}
 .more{color:var(--ac);font-weight:500;text-decoration:none;display:inline-flex;align-items:center;min-height:44px}.more:hover{text-decoration:underline}
 /* Pictures that run wider than the text, so the app can be seen. */
 .bleed{max-width:1360px;margin:clamp(36px,5vw,68px) auto 0;padding-inline:max(2.4vw,18px)}
@@ -129,7 +134,7 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 .pair>div:last-child{max-height:100%}
 .doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .doors a{background:var(--tile);border-radius:clamp(20px,2.2vw,32px);padding:clamp(28px,4vw,56px);text-decoration:none;display:flex;flex-direction:column;gap:14px;align-items:flex-start}
-.doors h2{font-size:clamp(52px,7vw,96px);font-variant-numeric:tabular-nums;line-height:1}.doors p{color:var(--faint);font-size:clamp(18px,1.7vw,22px);max-width:22em}.doors .more{margin-top:auto}
+.doors h2{font-size:clamp(44px,5.5vw,72px);font-variant-numeric:tabular-nums;line-height:1}.doors p{color:var(--faint);font-size:clamp(18px,1.7vw,22px);max-width:22em}.doors .more{margin-top:auto}
 
 /* The top of an inner page. */
 .banner{display:grid;justify-items:start;gap:18px;padding-top:clamp(56px,8vw,112px)}
@@ -156,7 +161,6 @@ section{--pad:clamp(96px,12vw,168px);padding-top:var(--pad)}
 /* A link to a section puts its heading, not its padding, just below the header. */
 section[id]{scroll-margin-top:calc(32px - var(--pad))}
 .head{display:grid;justify-items:start;gap:18px}
-.banner+section{--pad:clamp(64px,8vw,112px)}
 
 .trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 36px;margin-top:clamp(36px,4vw,56px)}
 .trio>div{display:grid;align-content:start;justify-items:start;gap:8px;border-top:2px solid var(--line);padding-top:18px}
@@ -228,7 +232,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @keyframes grow{from{transform:rotateX(16deg) scale(.92)}}
 @keyframes fill{from{transform:scaleX(0)}}
 @media(max-width:640px){
-section{--pad:68px}.banner{padding-top:36px;gap:14px}.banner+section{--pad:52px}
+section{--pad:48px}.banner{padding-top:36px;gap:14px}
 .hero{padding-top:36px}.hero .lead{font-size:17px}
 .strips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
 .tr{width:auto;padding:10px 7px;font-size:13px;text-align:center}
