@@ -499,6 +499,19 @@ test('the first beat guide keeps its own opening sentence', async ({ page }) => 
   await expect(page.locator('article .lead')).toHaveText('You will make a two-bar beat with a bass line, and save it as a sound file.');
 });
 
+test('the help pages call a clip a clip, as the app does', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    expect(await page.locator('main').textContent(), name).not.toMatch(/\b(a|the|this) part\b(?! of)/i);
+  }
+});
+
+test('the first beat guide shows the new track menu and the bass line', async ({ page }) => {
+  await page.goto('./help/first-beat/');
+  await expect(page.locator('main img[src*="add-track-"]:visible')).toBeVisible();
+  await expect(page.locator('main img[src*="bass-line-"]:visible')).toBeVisible();
+});
+
 test('on a phone a help page shows each picture large enough to read', async ({ page }) => {
   test.skip(!phone(page), 'a wide screen shows the whole picture');
   await page.goto('./help/drum-parts/');

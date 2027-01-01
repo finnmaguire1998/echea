@@ -82,7 +82,9 @@ A pull request merges when `App` has passed for its latest commit and its review
 
 - The branch does not have to contain the latest `main`. Merge `main` in only to mend a conflict.
 - The whole check runs again on `main` after each merge. While the latest finished run there has failed, nothing merges except a change that mends it, which says `Mends main` on its own line in the description.
-- Merge with `gh pr merge <number> --squash --match-head-commit <sha>`. The hook refuses any way of merging that it cannot check.
+- Merge with `gh pr merge <number> --squash --match-head-commit <sha>`, or from a cloud session with `gh api -X PUT repos/finnmaguire1998/echea/pulls/<number>/merge -f sha=<sha> -f merge_method=squash`. The hook refuses any way of merging that it cannot check.
+- A draft is not checked, and has no `App` result. Marking it ready starts the check.
+- A pull request gets the Mac job only for a change that `scripts/app-changed.sh --mac` says needs one. Every merge to `main` runs both jobs.
 - **Still ask the project owner first** when a feature is missing or behaves wrongly, when a speed or sound limit is missed, and when a change touches what protects the repository: `.github/`, the check scripts in `scripts/`, `.githooks/`, `.claude/`, and the rules for `main`.
 - GitHub cannot check the graphics timing test, speed and sound limits, or how the app looks and feels. After every five merges, try these on a Mac in one go: run `scripts/check.sh`, take the measurements under "Tools for measuring" in `/work-issue` that the merged changes could affect, and open the app. A ticket that sets its own speed or sound limit is still measured on a Mac before it merges.
 
