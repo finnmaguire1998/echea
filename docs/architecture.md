@@ -42,14 +42,14 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
 | `media` | Reads whole sound files into memory, for the sampler and recorded instruments. Planned: waveform peaks, streaming and time-stretch | yes, checked |
-| `maker` | For the planned instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
+| `maker` | For the instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
 | `window` | Passes a window's input, typed text and the clipboard to `ui` | no |
-| `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files | no |
+| `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files. Also what they share about MIDI keyboards | no |
 | `app` | The studio itself: tracks, piano roll, sound controls, and the panel of instruments and your own sound files. Planned: mixer | planned for M8 |
-| `instrument-maker` | A second app, which will turn recordings into instruments. So far it opens its window and its empty screen. A working name | no |
+| `instrument-maker` | A second app, which turns recordings into instruments. It reads dropped files, places them on the keys and plays them with the same engine and instrument as the studio. It cannot add them to the studio yet. A working name | no |
 | `cli` | Planned: rendering and checking projects without a window, and running tests | no |
 | `plugin-host`, `plugin-sandbox` | Planned for M4: plugin formats and the isolated child process | no |
 
