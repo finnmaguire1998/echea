@@ -50,9 +50,9 @@ test.afterEach(async ({ page }) => {
 
 const pages = [
   ['', 'The free music studio for your Mac.'],
-  ['features/', 'Features.'],
+  ['features/', 'Make a whole song.'],
   ['performance/', 'Incredibly fast. Written in Rust.'],
-  ['technical/', 'Under the bonnet.'],
+  ['technical/', 'Under the bonnet'],
 ];
 
 for (const [path] of pages) {
@@ -85,7 +85,6 @@ test('the song plays, and each track turns off and on', async ({ page }) => {
   const tracks = await page.locator('[data-track]').all();
   expect(tracks.length).toBeGreaterThan(0);
   await started(page).toBe(tracks.length);
-  await expect(page.locator('#head')).toHaveCSS('opacity', '1');
   for (const track of tracks) {
     await track.click();
     await expect(track).toHaveAttribute('aria-pressed', 'false');
@@ -188,16 +187,173 @@ test('the header blurs what passes behind it', async ({ page }) => {
   expect(source).toContain('-webkit-backdrop-filter:');
 });
 
-test('parts of the page arrive as they are scrolled to, unless movement is off', async ({ page }) => {
-  const last = page.locator('main .reveal').last();
-  await expect(last).toHaveCSS('opacity', '1');
+test('the home page moves only where movement is wanted', async ({ page }) => {
+  const title = page.locator('h1');
+  const picture = page.locator('.stage .win');
+  await expect(title).toHaveCSS('animation-name', 'none');
+  await expect(picture).toHaveCSS('animation-name', 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.reload();
+  await expect(title).toHaveCSS('animation-name', 'rise');
   // The app picture grows as it is scrolled to, where the browser can do that.
   if (await page.evaluate(() => CSS.supports('animation-timeline: view()'))) {
-    await expect(page.locator('.stage .win')).toHaveCSS('animation-name', 'grow');
+    await expect(picture).toHaveCSS('animation-name', 'grow');
   }
-  await expect(last).toHaveCSS('opacity', '0');
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toHaveCSS('opacity', '1');
+});
+
+test('the performance page draws the slowest piece of sound against the time it had', async ({ page }) => {
+  await page.goto('./performance/');
+  const whole = (await page.locator('.budget .time').boundingBox()).width;
+  const used = (await page.locator('.budget .used').boundingBox()).width;
+  expect(used / whole).toBeCloseTo(2.1 / 5.3, 2);
+});
+
+test('the technical page draws one beat divided into equal parts', async ({ page }) => {
+  await page.goto('./technical/');
+  const rows = await page.locator('.beat').all();
+  const widths = [];
+  for (const [row, parts] of [3, 4, 5, 7].entries()) {
+    const boxes = await rows[row].locator('i').all();
+    expect(boxes.length).toBe(parts);
+    const each = await Promise.all(boxes.map(async (box) => (await box.boundingBox()).width));
+    expect(Math.max(...each) - Math.min(...each)).toBeLessThan(1);
+    widths.push((await rows[row].boundingBox()).width);
+  }
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+});
+
+test('play and the tracks sit together, above the picture they change', async ({ page }) => {
+  const picture = await page.locator('.stage .win').boundingBox();
+  for (const control of [page.locator('#play'), ...(await page.locator('[data-track]').all())]) {
+    const box = await control.boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(picture.y);
+  }
+});
+
+test('turning a track off dims it in the picture', async ({ page }) => {
+  for (const name of ['drums', 'bass', 'keys', 'melody', 'air']) {
+    const row = page.locator(`.muted[data-row="${name}"]`);
+    await expect(row).toHaveCSS('opacity', '0');
+    await page.locator(`[data-track="${name}"]`).click();
+    await expect(row).toHaveCSS('opacity', '1');
+  }
+});
+
+test('each inner page leads on to another', async ({ page }) => {
+  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/']]) {
+    await page.goto(`./${path}`);
+    await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
+  }
+});
+
+test('there is an icon, and a page for addresses that do not exist', async ({ page }) => {
+  const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+  expect((await page.request.get(icon)).headers()['content-type']).toContain('svg');
+  await page.goto('./404.html');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('There’s no page here');
+  await expect(page.locator('main a')).toHaveAttribute('href', '/echea/');
+});
+
+test('while the song plays, each track shows its level, and a track turned off shows none', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const level = (name) =>
+    page.locator(`[data-track="${name}"]`).evaluate((b) => Number(b.style.getPropertyValue('--level')));
+  await page.locator('#play').click();
+  await expect.poll(() => level('keys'), { timeout: 20_000 }).toBeGreaterThan(0);
+  await page.locator('[data-track="keys"]').click();
+  await expect.poll(() => level('keys')).toBe(0);
+  await page.locator('#play').click();
+  await expect.poll(() => level('air')).toBe(0);
+});
+
+for (const path of ['features/#beats', 'features/#sound', 'features/#playing', 'technical/#engine']) {
+  test(`a link to /${path} puts the heading below the header`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const gap = () =>
+      page.evaluate((target) => {
+        const heading = document.getElementById(target).querySelector('h2');
+        return heading.getBoundingClientRect().top - document.querySelector('header').getBoundingClientRect().bottom;
+      }, path.split('#')[1]);
+    await expect.poll(gap).toBeGreaterThan(16);
+    expect(await gap()).toBeLessThan(96);
+  });
+}
+
+test('an effect button starts where the melody does', async ({ page }) => {
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when, offset) {
+      window.startedFrom = offset;
+      return start.call(this, when, offset);
+    };
+  });
+  await page.goto('features/');
+  await page.locator('[data-clip="fx-echo"]').click();
+  await expect.poll(() => page.evaluate(() => window.startedFrom)).toBeCloseTo(11.43, 1);
+});
+
+test('with less movement asked for, playing the song moves nothing', async ({ page }) => {
+  await page.goto('./');
+  const play = page.locator('#play');
+  await play.click();
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+  const drawn = () =>
+    page.evaluate(() => {
+      const head = document.getElementById('head');
+      return [getComputedStyle(head).opacity, getComputedStyle(head).transform, document.getElementById('app').scrollLeft];
+    });
+  await page.waitForTimeout(500);
+  const before = await drawn();
+  await page.waitForTimeout(1500);
+  expect(await drawn()).toEqual(before);
+  expect(before[0]).toBe('0');
+});
+
+for (const path of ['', 'features/', 'performance/', 'technical/', '404.html']) {
+  test(`/${path} says there is no download yet`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    await expect(page.locator('main')).toContainText('There is no download yet.');
+  });
+}
+
+test('the line follows the song where movement is welcome', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('./');
+  await page.locator('#play').click();
+  const head = page.locator('#head');
+  await expect(head).toHaveCSS('opacity', '1', { timeout: 20_000 });
+  const place = () => head.evaluate((line) => line.style.transform);
+  const first = await place();
+  await expect.poll(place).not.toBe(first);
+});
+
+const help = ['', 'install/', 'first-beat/', 'save-and-export/', 'write-notes/', 'drum-parts/', 'fix-a-problem/'];
+
+for (const path of help.map((name) => `help/${name}`)) {
+  test(`/${path} fits the screen, loads its pictures and passes an accessibility scan`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    for (const picture of await page.locator('img:visible').all()) {
+      await picture.scrollIntoViewIfNeeded();
+      await expect.poll(() => picture.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    }
+    const wider = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(wider).toBeLessThanOrEqual(0);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target).join('; ')})`)).toEqual([]);
+  });
+}
+
+test('the help page leads to all six guides', async ({ page }) => {
+  await page.goto('./help/');
+  const links = await page.locator('main .index a').all();
+  expect(links.length).toBe(help.length - 1);
+  for (const [at, link] of links.entries()) await expect(link).toHaveAttribute('href', `/echea/help/${help[at + 1]}`);
+});
+
+test('the header links to Help, and marks it on every help page', async ({ page }) => {
+  for (const name of help) {
+    await page.goto(`./help/${name}`);
+    const link = page.locator('header a[data-page="help/"]');
+    await expect(link).toHaveAttribute('href', '/echea/help/');
+    await expect(link).toHaveAttribute('aria-current', 'page');
+  }
 });

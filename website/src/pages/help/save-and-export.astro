@@ -1,0 +1,32 @@
+---
+import Base from '../../layouts/Base.astro';
+import Next from '../../components/Next.astro';
+---
+
+<Base
+  page="help/save-and-export/"
+  title="Save and export | Echea"
+  description="Where your song is, how to go back and how to share the sound."
+>
+<article class="doc">
+<h1>Save and export</h1>
+<p class="lead">Where your song is, how to go back and how to share the sound.</p>
+<h2>Save your song</h2>
+<p>Press ⌘S, choose a place and give the song a name. A song is a folder ending in ".echea". It holds the song and the sounds it uses, so keep the whole folder together. To send someone the song itself, send them the whole folder.</p>
+<ul>
+<li>⇧⌘S saves it under another name.</li>
+<li>⌘O opens a song: choose its ".echea" folder.</li>
+<li>⌘N starts a new one.</li>
+</ul>
+<h2>If you forget to save</h2>
+<p>Echea writes every edit to disk as you make it, even in a song you have never saved. If it closes unexpectedly, it offers your changes the next time you open it. If you close a song yourself with unsaved changes, it asks first, and "Don’t Save" throws them away.</p>
+<h2>Go back</h2>
+<ul>
+<li>⌘Z undoes your last edit. ⇧⌘Z brings it back.</li>
+<li>Echea keeps up to 10 earlier saves. Press ⌘K, type "earlier saves" and choose one by its date and time. It opens as an unsaved song.</li>
+</ul>
+<h2>Make a sound file</h2>
+<p>Press ⌘E and choose a name and place. You get a stereo WAV file of the whole song (24-bit, 48 kHz), which most music and video apps can open. You can keep working while it is made.</p>
+</article>
+<Next path="help/write-notes/" name="Write notes" about="Add, move, copy and lengthen notes." />
+</Base>
