@@ -11,7 +11,7 @@ use fq_engine::device::{DeviceDescriptor, ParameterDescriptor, ParameterId, Para
 use fq_model::{Command, DeviceId, Sound};
 use fq_ui::{
     button::Button,
-    dial::{ARROW, Dial},
+    dial::{ARROW, Dial, DialRange},
     graph::{self, Drawing, Graph},
     tree::{Action, Tree, WidgetId},
 };
@@ -207,6 +207,11 @@ fn parameter(device: &DeviceDescriptor, id: ParameterId) -> &ParameterDescriptor
         .expect("the device has this control")
 }
 
+/// What a dial about no point shows, so that nothing on it looks turned.
+fn at_rest(range: DialRange) -> f64 {
+    0.0_f64.max(range.min)
+}
+
 fn listen_button(on: bool) -> Button {
     let button = Button::new(LISTEN).about(LISTEN_HELP);
     if on { button.primary() } else { button }
@@ -286,7 +291,7 @@ impl Panel {
             .zip([frequency(0), gain(0), width(0)])
             .map(|(name, id)| {
                 let range = dial_range(parameter(device, id)).expect("it is a number");
-                let dial = Dial::new(name, range, |_| "–".into(), range.default).small();
+                let dial = Dial::new(name, range, |_| "–".into(), at_rest(range)).small();
                 let id = tree.add(card, dial);
                 tree.get_mut::<Dial>(id)
                     .expect("just added")
@@ -386,12 +391,12 @@ impl Panel {
         };
         dim(db, kind.is_none_or(|kind| !kind.has_gain));
         dim(octaves, kind.is_none_or(|kind| !kind.has_width));
-        let usual = [frequency(0), gain(0), width(0)].map(|id| shown.parameter(id));
-        for (id, usual) in self.dials[NONE].into_iter().zip(usual) {
+        let like = [frequency(0), gain(0), width(0)].map(|id| shown.parameter(id));
+        for (id, like) in self.dials[NONE].into_iter().zip(like) {
             // Nothing is there to be turned.
             let dial = tree.get_mut::<Dial>(id);
             let dial = dial.expect("this widget is a dial");
-            changed |= dial.set_value(usual.map_or(0.0, |p| p.default_value().into()));
+            changed |= dial.set_value(like.and_then(dial_range).map_or(0.0, at_rest));
         }
 
         let (names, says, about) = match chosen {

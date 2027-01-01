@@ -188,8 +188,8 @@ fn what_is_faint_without_a_point_does_nothing() {
     let before = c.t.studio.song().clone();
     let parts = c.parts();
     c.t.turn(parts.dials[0], 30.0);
-    assert!(c.t.value_of(parts.dials[0]) > 999.0, "it goes back");
-    assert!(c.t.value_of(parts.dials[0]) < 1_001.0, "it goes back");
+    let value = c.t.value_of(parts.dials[0]);
+    assert!((value - 20.0).abs() < 0.01, "it goes back");
     c.press(parts.types[2], Mouse);
     assert_eq!(*c.t.studio.song(), before);
 }

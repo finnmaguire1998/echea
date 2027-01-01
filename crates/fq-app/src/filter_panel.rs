@@ -612,7 +612,9 @@ impl Widget for TypeButton {
         if let Some(fill) = fill {
             scene.fill(area, look::RADIUS, fill);
         }
-        let color = if self.chosen && !self.faint {
+        let color = if self.faint {
+            theme.faint_text().mix(theme.panel(), 0.5)
+        } else if self.chosen {
             theme.text()
         } else {
             theme.faint_text()
