@@ -229,3 +229,46 @@ fn the_edit_menu_works_in_the_message() {
     );
     assert!(t.feedback().preview().starts_with("\n\n"));
 }
+
+#[test]
+fn the_preview_never_stays_scrolled_past_its_end() {
+    let mut t = Test::new();
+    t.studio.clipboard = Box::new(super::menu_tests::Board::default());
+    t.studio.clipboard.write(&"line\n".repeat(60)).unwrap();
+    t.open_feedback();
+    t.shortcut('v');
+    let area = t.feedback().area(Part::Preview);
+    t.send(Event::Scroll {
+        point: [area.x + 10.0, area.y + 10.0],
+        delta: [0.0, 10_000.0],
+    });
+    assert!(t.feedback().scrolled() > 0.0);
+    t.shortcut('a');
+    t.key(Key::Backspace);
+    assert_eq!(t.feedback().scrolled(), 0.0);
+}
+
+#[test]
+fn a_click_on_a_button_leaves_the_keyboard_in_the_message() {
+    let mut t = Test::new();
+    t.studio.clipboard = Box::new(super::menu_tests::Board::default());
+    t.open_feedback();
+    t.write("One");
+    t.click_in_box(Part::Kind(1));
+    t.write(" two");
+    t.click_in_box(Part::Copy);
+    t.write(" three");
+    assert!(t.feedback().preview().starts_with("One two three\n"));
+}
+
+#[test]
+fn a_long_message_is_counted() {
+    let mut t = Test::new();
+    t.studio.clipboard = Box::new(super::menu_tests::Board::default());
+    t.studio.clipboard.write(&"a".repeat(1799)).unwrap();
+    t.open_feedback();
+    t.shortcut('v');
+    assert_eq!(t.feedback().count(), "");
+    t.write("a");
+    assert_eq!(t.feedback().count(), "1,800 / 2,000");
+}

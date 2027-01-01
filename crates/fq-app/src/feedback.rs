@@ -277,6 +277,20 @@ impl FeedbackBox {
         self.notice
     }
 
+    #[cfg(test)]
+    pub fn scrolled(&self) -> f32 {
+        self.scroll
+    }
+
+    /// What is said of the message's length.
+    pub(crate) fn count(&self) -> String {
+        let count = self.message.text().chars().count();
+        if count < COUNT_FROM {
+            return String::new();
+        }
+        format!("{} / {}", grouped(count), grouped(LIMIT))
+    }
+
     /// Where a part was in the last layout.
     #[cfg(test)]
     pub fn area(&self, part: Part) -> Rect {
@@ -394,13 +408,15 @@ impl FeedbackBox {
         }
     }
 
+    /// How far the preview can be scrolled down.
+    fn furthest(&self) -> f32 {
+        let words = self.words.as_ref();
+        let height = words.map_or(0.0, |words| words.preview.height());
+        (height + 2.0 * GAP - self.places.preview.h).max(0.0)
+    }
+
     fn scroll_preview(&mut self, by: f32, ctx: &mut EventCtx) {
-        let height = self
-            .words
-            .as_ref()
-            .map_or(0.0, |words| words.preview.height());
-        let furthest = (height + 2.0 * GAP - self.places.preview.h).max(0.0);
-        self.scroll = (self.scroll + by).clamp(0.0, furthest);
+        self.scroll = (self.scroll + by).clamp(0.0, self.furthest());
         ctx.redraw();
     }
 
@@ -550,11 +566,7 @@ impl Widget for FeedbackBox {
             .layout(ctx, Size::new(places.message.w, places.message.h));
         self.message.set_active(self.on == Part::Message);
         if self.words.is_none() {
-            let count = self.message.text().chars().count();
-            let count = match count >= COUNT_FROM {
-                true => format!("{} / {}", grouped(count), grouped(LIMIT)),
-                false => String::new(),
-            };
+            let count = self.count();
             let (preview, link) = match self.notice {
                 true => (notice(), "Back"),
                 false => (self.preview.clone(), "Privacy"),
@@ -578,6 +590,8 @@ impl Widget for FeedbackBox {
             };
             self.words = Some(words);
         }
+        // The text may be shorter now, or the window larger.
+        self.scroll = self.scroll.min(self.furthest());
         max
     }
 
@@ -586,9 +600,11 @@ impl Widget for FeedbackBox {
             Event::PointerDown { point, .. } => {
                 ctx.request_focus();
                 self.pressed = self.part_at(point);
-                if let Some(part) = self.pressed {
-                    self.on = part;
-                }
+                // A click on a button leaves the keyboard where typing goes.
+                self.on = match self.pressed {
+                    Some(part @ (Part::Message | Part::Preview)) => part,
+                    _ => Part::Message,
+                };
                 if self.pressed == Some(Part::Message) {
                     self.type_in(event, ctx);
                 }
