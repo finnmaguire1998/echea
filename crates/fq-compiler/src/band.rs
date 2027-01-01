@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
 
+use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
@@ -33,7 +34,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Sample};
-use fq_model::{DeviceId, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
@@ -281,6 +282,11 @@ struct Member {
     /// Only for a drum rack.
     rack: Option<Rack>,
     row: Row,
+    /// Those of the arpeggiator, which every track has but a drum rack. It is before the
+    /// instrument, and switched off unless the song has one.
+    note_controls: Controls,
+    /// Whether it was last told to play.
+    note_on: bool,
     /// What the player plays.
     notes: Option<Notes>,
     /// The last wish that the player was told of.
@@ -289,6 +295,11 @@ struct Member {
     leaving: bool,
     /// It belongs to a song that is not open any more, so it never comes back.
     replaced: bool,
+}
+
+/// Whether this is an effect on notes, which goes before the instrument.
+fn is_arpeggiator(effect: &Effect) -> bool {
+    effect.kind() == arpeggiator::ID
 }
 
 /// The part of a song that is played.
@@ -466,6 +477,27 @@ impl Notes {
 }
 
 impl Member {
+    /// Makes the arpeggiator agree with the track's, if it has one. Returns whether there was
+    /// room for all of it.
+    fn show_arpeggiator(&mut self, effect: Option<&Effect>) -> bool {
+        let player = &mut self.player;
+        // The controls go first, so that its first note is right.
+        if let Some(effect) = effect {
+            let send = |id, value| player.set_note_parameter(id, value).is_ok();
+            if !send_controls(&mut self.note_controls, effect.sound(), send) {
+                return false;
+            }
+        }
+        let on = effect.is_some_and(Effect::is_on);
+        if on != self.note_on {
+            if player.switch_notes(on).is_err() {
+                return false;
+            }
+            self.note_on = on;
+        }
+        true
+    }
+
     /// Whether a fault has silenced it. A failed effect lets nothing through, so it counts too.
     fn has_failed(&self, controller: &Controller) -> bool {
         let nodes = [self.player_id, self.channel_id, self.align_id].into_iter();
@@ -655,7 +687,11 @@ impl Band {
                     self.plan_unsent |= pads.changed;
                 }
                 let is_new = !member.nodes.is_empty();
-                let effects: Vec<_> = track.effects().collect();
+                let (arpeggiators, effects): (Vec<_>, Vec<_>) = track
+                    .effects()
+                    .partition(|(_, effect)| member.rack.is_none() && is_arpeggiator(effect));
+                let arpeggiator = arpeggiators.first().map(|(_, effect)| *effect);
+                controlled &= member.show_arpeggiator(arpeggiator);
                 let row = member.row.update(&effects, &mut tools, is_new);
                 controlled &= row.controlled;
                 rows_done &= row.done;
@@ -1356,8 +1392,15 @@ impl Band {
         (gain, pan): (f32, f32),
     ) -> Member {
         let rate = self.sample_rate.into();
-        let (player, player_controls) =
-            Player::with_conductor(rate, self.max_frames, device, &self.conductor);
+        let (most, conductor) = (self.max_frames, &self.conductor);
+        let (player, player_controls) = if track.is_some() && kind != Track::RACK {
+            let notes = Box::new(Arpeggiator::new());
+            Player::with_note_device(rate, most, device, notes, conductor)
+        } else {
+            Player::with_conductor(rate, most, device, conductor)
+        };
+        let note_device = player_controls.note_descriptor();
+        let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
         let (channel, channel_controls) = Channel::new(rate, gain, pan);
         // Never used again, because the engine keeps the old nodes of a track for a while.
@@ -1381,6 +1424,8 @@ impl Band {
             recordings: None,
             rack: None,
             row: Row::new(time),
+            note_controls: note_controls.unwrap_or_default(),
+            note_on: false,
             player: player_controls,
             stops_phrase: false,
             channel: channel_controls,
