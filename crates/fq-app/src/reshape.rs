@@ -8,11 +8,13 @@ use fq_time::{TICKS_PER_SIXTEENTH, grid::GridSize};
 use crate::note_edits;
 
 pub mod curves;
+pub mod melody;
 pub mod movements;
 pub mod ornaments;
 pub mod patterns;
 
 use curves::{Bend, Shape, Strum};
+use melody::Melody;
 use movements::{Slide, Wobble};
 use ornaments::{Fill, Grace, Swap};
 use patterns::{Pattern, Split};
@@ -43,10 +45,11 @@ pub enum ToolKind {
     SwapRound,
     Slide,
     Wobble,
+    NewMelody,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::LineUp,
         Self::Lengths,
         Self::Loosen,
@@ -63,6 +66,7 @@ impl ToolKind {
         Self::SwapRound,
         Self::Slide,
         Self::Wobble,
+        Self::NewMelody,
     ];
 
     pub fn name(self) -> &'static str {
@@ -83,6 +87,7 @@ impl ToolKind {
             Self::SwapRound => "Swap round",
             Self::Slide => "Slide",
             Self::Wobble => "Wobble",
+            Self::NewMelody => "New melody",
         }
     }
 
@@ -105,6 +110,7 @@ impl ToolKind {
             Self::SwapRound => "recombine shuffle rotate permute",
             Self::Slide => "glissando portamento glide",
             Self::Wobble => "vibrato tremolo lfo",
+            Self::NewMelody => "generate random riff tune idea",
         }
     }
 
@@ -127,6 +133,7 @@ impl ToolKind {
             Self::SwapRound => "reshape.swap_round",
             Self::Slide => "reshape.slide",
             Self::Wobble => "reshape.wobble",
+            Self::NewMelody => "reshape.new_melody",
         }
     }
 
@@ -140,6 +147,7 @@ impl ToolKind {
                 | Self::Pattern
                 | Self::Slide
                 | Self::Wobble
+                | Self::NewMelody
         )
     }
 
@@ -152,6 +160,7 @@ impl ToolKind {
                 Self::Pattern => "Drums have no chords to play in turn.",
                 Self::Slide => "Drums cannot slide.",
                 Self::Wobble => "Drums cannot wobble.",
+                Self::NewMelody => "Drums have no tune to write.",
                 _ => "Drums have no chords to strum.",
             });
         }
@@ -193,6 +202,7 @@ impl ToolKind {
             Self::SwapRound => Tool::Swap(Swap::default()),
             Self::Slide => Tool::Slide(Slide::default()),
             Self::Wobble => Tool::Wobble(Wobble::default()),
+            Self::NewMelody => Tool::Melody(Melody::default()),
         }
     }
 }
@@ -305,6 +315,7 @@ pub enum Tool {
     Swap(Swap),
     Slide(Slide),
     Wobble(Wobble),
+    Melody(Melody),
 }
 
 impl Tool {
@@ -326,6 +337,7 @@ impl Tool {
             Self::Swap(_) => ToolKind::SwapRound,
             Self::Slide(_) => ToolKind::Slide,
             Self::Wobble(_) => ToolKind::Wobble,
+            Self::Melody(_) => ToolKind::NewMelody,
         }
     }
 
@@ -339,6 +351,7 @@ impl Tool {
                 | Self::Pattern(_)
                 | Self::Split(_)
                 | Self::Fill(_)
+                | Self::Melody(_)
                 | Self::Swap(Swap { shuffle: true, .. })
                 | Self::Wobble(Wobble {
                     shape: movements::Waveform::Random,
@@ -355,7 +368,7 @@ impl Tool {
 
     /// Whether the notes that it adds are chosen after it, in place of those they came from.
     pub fn chooses_added(self) -> bool {
-        matches!(self, Self::Pattern(_) | Self::Split(_))
+        matches!(self, Self::Pattern(_) | Self::Split(_) | Self::Melody(_))
     }
 }
 
@@ -364,6 +377,8 @@ pub struct Chosen<'a> {
     pub notes: &'a [(NoteId, Note)],
     /// The part's other notes. A note's end stops at them.
     pub others: &'a [(NoteId, Note)],
+    /// Whether the notes were picked out, rather than being all of them.
+    pub picked: bool,
     pub grid: GridSize,
     /// The end of the part, in ticks.
     pub end: i64,
@@ -421,7 +436,11 @@ impl Outcome {
         let added = (new_id.number()..).map(NoteId::new);
         let placed = chosen.iter().filter(|(id, _)| !removed.contains(id));
         let placed = placed.map(|(id, note)| (*id, *changed.get(id).unwrap_or(note)));
+        // New melody also shortens a note that it was not given.
+        let given: BTreeSet<_> = chosen.iter().map(|(id, _)| *id).collect();
+        let beside = self.changed.iter().filter(|(id, _)| !given.contains(id));
         let placed: Vec<_> = placed
+            .chain(beside.copied())
             .chain(added.zip(self.added.iter().copied()))
             .collect();
         let kept = all.iter().filter(|(id, _)| !removed.contains(id));
@@ -496,7 +515,9 @@ impl From<Vec<Made>> for Change {
 }
 
 pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
-    if chosen.notes.is_empty() || chosen.drums && !tool.kind().works_on_drums() {
+    // A melody can be written where there are no notes yet.
+    let nothing = chosen.notes.is_empty() && tool.kind() != ToolKind::NewMelody;
+    if nothing || chosen.drums && !tool.kind().works_on_drums() {
         return Outcome::default();
     }
     // Chance goes by this order, so that the same notes give the same result.
@@ -528,6 +549,7 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
         Tool::Swap(swap) => ornaments::swap(&notes, chosen, swap, &mut random),
         Tool::Slide(slide) => movements::slide(&notes, chosen, slide),
         Tool::Wobble(wobble) => movements::wobble(&notes, chosen, wobble),
+        Tool::Melody(melody) => melody::melody(chosen, melody, &mut random),
     };
     settle(chosen.notes, change)
 }
@@ -817,6 +839,7 @@ pub(super) mod tests {
         pub(crate) chosen: BTreeSet<NoteId>,
         pub(crate) drums: bool,
         pub(crate) grid: GridSize,
+        pub(crate) picked: bool,
         pub(crate) seed: u64,
         pub(crate) key: Option<Key>,
     }
@@ -829,6 +852,7 @@ pub(super) mod tests {
                 chosen: all.iter().map(|(id, _)| *id).collect(),
                 all,
                 drums: false,
+                picked: true,
                 grid: GridSize::Sixteenth,
                 seed: 1,
                 key: None,
@@ -842,6 +866,12 @@ pub(super) mod tests {
 
         pub(crate) fn in_key(mut self, key: Key) -> Self {
             self.key = Some(key);
+            self
+        }
+
+        /// None was picked out, so the tool is given them all.
+        pub(crate) fn none_picked(mut self) -> Self {
+            self.picked = false;
             self
         }
 
@@ -863,6 +893,7 @@ pub(super) mod tests {
             let chosen = Chosen {
                 notes: &notes,
                 others: &others,
+                picked: self.picked,
                 grid: self.grid,
                 end: END,
                 drums: self.drums,

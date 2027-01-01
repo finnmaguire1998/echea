@@ -628,15 +628,24 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
+                let writes = kind == ToolKind::NewMelody;
+                let keyless = writes && self.clip_key().is_none();
                 let roll = self.roll();
                 let drums = roll.is_drums();
+                let keyless = keyless && !drums;
                 let refusal = kind.refusal(&notes, drums);
+                let refusal = refusal.or(keyless.then_some("Choose a key first."));
                 let reason = match refusal {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    Some(refusal) if !notes.is_empty() || drums => refusal,
+                    Some(refusal) if !notes.is_empty() || drums || keyless => refusal,
                     _ => NO_NOTES,
                 };
-                (roll.can(NoteAction::Reshape) && refusal.is_none(), reason)
+                // The others change the notes there are.
+                let something = writes || !notes.is_empty();
+                (
+                    roll.can(NoteAction::Reshape) && refusal.is_none() && something,
+                    reason,
+                )
             }
             ActionId::AddTrack(_) | ActionId::AddSound => {
                 let count = self.song().tracks().count();
