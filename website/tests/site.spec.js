@@ -564,8 +564,10 @@ test('the header links to the roadmap and the changelog', async ({ page }) => {
 });
 
 test('the changelog page shows every line of CHANGELOG.md, in its order', async ({ page }) => {
-  const written = readFileSync('../CHANGELOG.md', 'utf8').split('\n').filter((line) => line.startsWith('- '));
+  // Everything under the first version's heading, but the closing pointer to the full list.
+  const log = readFileSync('../CHANGELOG.md', 'utf8');
+  const written = log.slice(log.search(/^## /m)).split('\n').filter((line) => line && !/^(## |\[)/.test(line));
   expect(written.length).toBeGreaterThan(0);
   await page.goto('./changelog/');
-  await expect(page.locator('.log li')).toHaveText(written.map((line) => line.slice(2)));
+  await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
 });
