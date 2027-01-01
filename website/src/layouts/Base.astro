@@ -160,7 +160,8 @@ const sections=[...links.map(a=>document.getElementById(a.hash.slice(1))),docume
 let queued=false;
 const mark=()=>{queued=false;header.classList.toggle('scrolled',scrollY>4);
   const line=innerHeight*.4;
-  const now=sections.findLastIndex(s=>s&&s.querySelector('h2').getBoundingClientRect().top<line);
+  // The end of the page has no link, and may be too short to reach the line with its heading.
+  const now=sections.findLastIndex((s,i)=>s&&(i<links.length?s.querySelector('h2'):s).getBoundingClientRect().top<line);
   links.forEach((a,i)=>i===now?a.setAttribute('aria-current','true'):a.removeAttribute('aria-current'))};
 const later=()=>{if(!queued){queued=true;requestAnimationFrame(mark)}};
 addEventListener('scroll',later,{passive:true});addEventListener('resize',later);mark();
