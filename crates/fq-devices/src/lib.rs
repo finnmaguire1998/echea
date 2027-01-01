@@ -13,6 +13,7 @@ pub mod effect_presets;
 pub mod equaliser;
 pub mod filter;
 mod level;
+pub mod limiter;
 mod lines;
 pub mod one_drum;
 pub mod phrases;
@@ -42,6 +43,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         equaliser::ID => Box::new(equaliser::Equaliser::new()),
         drive::ID => Box::new(drive::Drive::new()),
         compressor::ID => Box::new(compressor::Compressor::new()),
+        limiter::ID => Box::new(limiter::Limiter::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
@@ -66,6 +68,7 @@ mod tests {
             equaliser::ID,
             drive::ID,
             compressor::ID,
+            limiter::ID,
             reverb::ID,
             crush::ID,
         ] {
