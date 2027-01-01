@@ -29,7 +29,7 @@ const MAIN_WIDTH: f32 = 88.0;
 /// How far down a cell its menu is, so that it lines up with the dials.
 const MENU_TOP: f32 = (CELL - look::CONTROL_HEIGHT) / 2.0;
 /// A level this low is silent, and says so.
-const SILENT_DB: f32 = -60.0;
+pub const SILENT_DB: f32 = -60.0;
 /// The unit of a number that stands for a key of the keyboard.
 const KEY: &str = "";
 

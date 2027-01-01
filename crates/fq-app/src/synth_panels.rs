@@ -1,0 +1,686 @@
+//! The synth's panels: which of them show for a sound, and what each thing that people do with
+//! them changes.
+//!
+//! Nothing here knows about widgets. Every change is made to a copy of the sound, and
+//! [`commands`] finds the edits that lead to it.
+//!
+//! Brightness, the Movement dial and Softness change what other controls do. The first two
+//! have no widgets any more, so the widgets show a [`view`] of the sound, in which Cutoff,
+//! Vibrato and the filter's sweep are as they are heard. [`turn`] takes a value from that view.
+
+use std::sync::{Arc, LazyLock};
+
+use fq_devices::{
+    controls::*,
+    synth::{Synth, heard},
+};
+use fq_engine::device::{Device, DeviceDescriptor, ParameterDescriptor, ParameterId};
+use fq_model::{Command, ControlId, DeviceId, Sound};
+
+static SYNTH: LazyLock<Arc<DeviceDescriptor>> = LazyLock::new(|| Synth::new().descriptor());
+
+/// How far the filter sweeps when a sweep is chosen while there is none, in octaves.
+const FIRST_SWEEP: f32 = 1.2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Movement,
+    Filter,
+    Spread,
+    Slide,
+}
+
+/// Whether a panel shows, and whether it is heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Hidden,
+    Off,
+    On,
+}
+
+impl Panel {
+    /// In the order that they always have.
+    pub const ALL: [Self; 4] = [Self::Movement, Self::Filter, Self::Spread, Self::Slide];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Movement => "Movement",
+            Self::Filter => "Filter",
+            Self::Spread => "Spread",
+            Self::Slide => "Slide",
+        }
+    }
+
+    /// The control that says whether it is there.
+    pub fn choice(self) -> ParameterId {
+        match self {
+            Self::Movement => MOVEMENT_PANEL,
+            Self::Filter => FILTER_PANEL,
+            Self::Spread => SPREAD_PANEL,
+            Self::Slide => SLIDE_PANEL,
+        }
+    }
+
+    /// What goes back to its default when the panel goes. Of the two with a part in an old
+    /// simple dial, [`remove`] sees to that part.
+    fn controls(self) -> &'static [ParameterId] {
+        match self {
+            Self::Movement => &[VIBRATO, LFO_SPEED, LFO_WAVE],
+            Self::Filter => &[
+                BRIGHTNESS,
+                CUTOFF,
+                RESONANCE,
+                FOLLOW_PITCH,
+                SHAPE_AMOUNT,
+                TOUCH_BRIGHTNESS,
+                FILTER_ATTACK,
+                FILTER_DECAY,
+                FILTER_SUSTAIN,
+                FILTER_RELEASE,
+                SWEEP_WAVE,
+                SWEEP_SPEED,
+                WOBBLE,
+            ],
+            Self::Spread => &[THICKNESS, WIDTH, SPREAD],
+            Self::Slide => &[ONE_NOTE, GLIDE, ALWAYS_GLIDE],
+        }
+    }
+}
+
+/// Every control of the synth, in the order of its own list.
+pub fn parameters() -> &'static [ParameterDescriptor] {
+    &SYNTH.parameters
+}
+
+pub fn parameter(id: ParameterId) -> &'static ParameterDescriptor {
+    let found = parameters().iter().find(|p| p.id == id);
+    found.expect("the synth has this control")
+}
+
+/// The value that the synth uses.
+pub fn value(sound: &Sound, id: ParameterId) -> f32 {
+    let parameter = parameter(id);
+    let value = sound.control(ControlId(id.0));
+    let value = value.and_then(|value| parameter.limit(value));
+    value.unwrap_or(parameter.default_value())
+}
+
+fn is_default(sound: &Sound, id: ParameterId) -> bool {
+    value(sound, id) == parameter(id).default_value()
+}
+
+/// Gives a control this value, or the nearest that it can have. The default is stored as
+/// nothing, so that equal sounds are equal.
+fn set(sound: &mut Sound, id: ParameterId, value: f32) {
+    let parameter = parameter(id);
+    let value = parameter.limit(value);
+    let value = value.filter(|value| *value != parameter.default_value());
+    // A song that is full of unknown controls refuses this, and then refuses the edit too.
+    let _ = sound.set_control(ControlId(id.0), value);
+}
+
+fn reset(sound: &mut Sound, ids: &[ParameterId]) {
+    for id in ids {
+        set(sound, *id, parameter(*id).default_value());
+    }
+}
+
+fn listen(sound: &Sound) -> fq_devices::synth::Heard {
+    heard(|id| sound.control(ControlId(id.0)))
+}
+
+pub fn state(panel: Panel, sound: &Sound) -> State {
+    let choice = value(sound, panel.choice());
+    if choice == PANEL_REMOVED {
+        return State::Hidden;
+    }
+    let shows = choice != PANEL_AS_CONTROLS
+        || match panel {
+            Panel::Filter => true,
+            // The speed and the wave may be there only for a sweep of the filter.
+            Panel::Movement => listen(sound).vibrato > 0.0,
+            Panel::Spread | Panel::Slide => {
+                let mut controls = panel.controls().iter();
+                controls.any(|id| !is_default(sound, *id))
+            }
+        };
+    let is_off = choice == PANEL_OFF || panel == Panel::Slide && value(sound, ONE_NOTE) == 0.0;
+    match (shows, is_off) {
+        (false, _) => State::Hidden,
+        (true, true) => State::Off,
+        (true, false) => State::On,
+    }
+}
+
+/// The sound with Cutoff, Vibrato and the filter's sweep as they are heard, for the widgets to
+/// show. What they no longer show is at its default.
+pub fn view(sound: &Sound) -> Sound {
+    let mut view = sound.clone();
+    if !(is_default(sound, BRIGHTNESS) && is_default(sound, SOFTNESS)) {
+        set(&mut view, CUTOFF, listen(sound).cutoff_hertz);
+        reset(&mut view, &[BRIGHTNESS]);
+    }
+    take_over_movement(&mut view);
+    own_sweep(&mut view);
+    view
+}
+
+/// Stores the vibrato and the sweep as they are heard, and puts the old Movement dial back.
+fn take_over_movement(sound: &mut Sound) {
+    if !is_default(sound, MOVEMENT) {
+        let heard = listen(sound);
+        set(sound, VIBRATO, heard.vibrato);
+        set(sound, WOBBLE, heard.sweep);
+        reset(sound, &[MOVEMENT]);
+    }
+}
+
+/// Gives the filter a sweep of its own, which goes as the one of Movement does now.
+fn own_sweep(sound: &mut Sound) {
+    if value(sound, SWEEP_WAVE) == 0.0 {
+        let [wave, speed] = [LFO_WAVE, LFO_SPEED].map(|id| value(sound, id));
+        set(sound, SWEEP_WAVE, wave + 1.0);
+        set(sound, SWEEP_SPEED, speed);
+    }
+}
+
+/// Gives a control a value that a widget shows, which is one of the [`view`].
+pub fn turn(sound: &mut Sound, id: ParameterId, to: f32) {
+    match id {
+        CUTOFF => {
+            // Softness closes the filter by up to an octave.
+            set(sound, CUTOFF, to * (value(sound, SOFTNESS) / 100.0).exp2());
+            reset(sound, &[BRIGHTNESS]);
+        }
+        VIBRATO | WOBBLE => {
+            take_over_movement(sound);
+            set(sound, id, to);
+        }
+        SWEEP_SPEED => {
+            own_sweep(sound);
+            set(sound, id, to);
+        }
+        SWEEP_WAVE => {
+            own_sweep(sound);
+            set(sound, id, to);
+            if listen(sound).sweep == 0.0 {
+                turn(sound, WOBBLE, FIRST_SWEEP);
+            }
+        }
+        _ => set(sound, id, to),
+    }
+}
+
+/// Puts a control back, where `usual` is the value that the ready-made sound has for each.
+pub fn put_back(sound: &mut Sound, id: ParameterId, usual: impl Fn(ParameterId) -> f32) {
+    match id {
+        CUTOFF => {
+            reset(sound, &[BRIGHTNESS]);
+            set(sound, CUTOFF, usual(CUTOFF));
+        }
+        SWEEP_SPEED if usual(SWEEP_WAVE) == 0.0 => {
+            turn(sound, SWEEP_SPEED, usual(LFO_SPEED));
+            let same = value(sound, SWEEP_WAVE) == value(sound, LFO_WAVE) + 1.0
+                && value(sound, SWEEP_SPEED) == value(sound, LFO_SPEED);
+            if same {
+                // It goes with Movement again.
+                reset(sound, &[SWEEP_WAVE, SWEEP_SPEED]);
+            }
+        }
+        _ => turn(sound, id, usual(id)),
+    }
+}
+
+/// Makes a panel show that does not, with something to hear.
+pub fn add(sound: &mut Sound, panel: Panel) {
+    if state(panel, sound) != State::Hidden {
+        return;
+    }
+    clear(sound, panel);
+    set(sound, panel.choice(), PANEL_AS_CONTROLS);
+    match panel {
+        Panel::Movement => turn(sound, VIBRATO, 15.0),
+        Panel::Filter => {}
+        Panel::Spread => set(sound, SPREAD, 60.0),
+        Panel::Slide => set(sound, ONE_NOTE, 1.0),
+    }
+}
+
+/// Turns a panel off, or on again. It keeps its settings.
+pub fn switch(sound: &mut Sound, panel: Panel) {
+    let before = sound.clone();
+    let choice = panel.choice();
+    let turns_on = state(panel, sound) != State::On;
+    if turns_on {
+        set(sound, choice, PANEL_AS_CONTROLS);
+    }
+    if panel == Panel::Slide {
+        set(sound, ONE_NOTE, f32::from(turns_on));
+    } else if !turns_on {
+        set(sound, choice, PANEL_OFF);
+    }
+    keep(&before, sound);
+}
+
+/// Takes a panel away. What it does goes too, and nothing else changes.
+pub fn remove(sound: &mut Sound, panel: Panel) {
+    clear(sound, panel);
+    // Only the Filter shows by itself. Without the others, the synth is as it is without
+    // their choice.
+    let removed = match panel {
+        Panel::Filter => PANEL_REMOVED,
+        _ => PANEL_AS_CONTROLS,
+    };
+    set(sound, panel.choice(), removed);
+}
+
+/// Puts the controls of a panel back. Those that another panel uses stay.
+fn clear(sound: &mut Sound, panel: Panel) {
+    let filter = value(sound, FILTER_PANEL) != PANEL_REMOVED;
+    match panel {
+        Panel::Movement => {
+            take_over_movement(sound);
+            let is_usual = is_default(sound, LFO_SPEED) && is_default(sound, LFO_WAVE);
+            if filter && value(sound, WOBBLE) > 0.0 && !is_usual {
+                own_sweep(sound);
+            }
+        }
+        Panel::Filter => {
+            take_over_movement(sound);
+            if state(Panel::Movement, sound) == State::Hidden {
+                // They were only for the sweep.
+                reset(sound, &[LFO_SPEED, LFO_WAVE]);
+            }
+        }
+        Panel::Spread | Panel::Slide => {}
+    }
+    reset(sound, panel.controls());
+}
+
+/// A panel that showed still does, even if nothing in it is different from the default now.
+pub fn keep(before: &Sound, after: &mut Sound) {
+    for panel in Panel::ALL {
+        if state(panel, before) != State::Hidden && state(panel, after) == State::Hidden {
+            set(after, panel.choice(), PANEL_ON);
+        }
+    }
+}
+
+/// The edits that lead from one sound to another. What goes back to its default comes first,
+/// so that a song full of values has room for the rest.
+pub fn commands(before: &Sound, after: &Sound, synth: DeviceId) -> Vec<Command> {
+    let ids = || parameters().iter().map(|p| ControlId(p.id.0));
+    let differs = |id: &ControlId| before.control(*id) != after.control(*id);
+    let edit = |id| Command::SetControl(synth, id, after.control(id));
+    let clears = ids().filter(|id| after.control(*id).is_none());
+    let sets = ids().filter(|id| after.control(*id).is_some());
+    clears.chain(sets).filter(differs).map(edit).collect()
+}
+
+/// A choice of the filter's "Each note".
+pub struct NoteShape {
+    pub name: &'static str,
+    /// Amount, attack, decay, sustain and release. `None` only turns the amount off.
+    values: Option<[f32; 5]>,
+}
+
+const SHAPED: [ParameterId; 5] = [
+    SHAPE_AMOUNT,
+    FILTER_ATTACK,
+    FILTER_DECAY,
+    FILTER_SUSTAIN,
+    FILTER_RELEASE,
+];
+
+const fn note_shape(name: &'static str, values: [f32; 5]) -> NoteShape {
+    NoteShape {
+        name,
+        values: Some(values),
+    }
+}
+
+pub const NOTE_SHAPES: [NoteShape; 5] = [
+    NoteShape {
+        name: "None",
+        values: None,
+    },
+    note_shape("Pluck", [3.0, 2.0, 300.0, 0.0, 160.0]),
+    note_shape("Bite", [2.4, 2.0, 63.0, 45.0, 100.0]),
+    note_shape("Swell", [2.6, 760.0, 630.0, 80.0, 630.0]),
+    note_shape("Dip", [-2.4, 16.0, 400.0, 0.0, 100.0]),
+];
+
+/// Which of [`NOTE_SHAPES`] the filter has now, if it is one of them.
+pub fn note_shape_of(sound: &Sound) -> Option<usize> {
+    if value(sound, SHAPE_AMOUNT) == 0.0 {
+        return Some(0);
+    }
+    let now = SHAPED.map(|id| value(sound, id));
+    NOTE_SHAPES
+        .iter()
+        .position(|shape| shape.values == Some(now))
+}
+
+pub fn choose_note_shape(sound: &mut Sound, place: usize) {
+    match NOTE_SHAPES.get(place).map(|shape| shape.values) {
+        Some(Some(values)) => {
+            for (id, value) in SHAPED.into_iter().zip(values) {
+                set(sound, id, value);
+            }
+        }
+        Some(None) => set(sound, SHAPE_AMOUNT, 0.0),
+        None => {}
+    }
+}
+
+/// Whether Wave 2 makes any sound, apart from what Spread does.
+pub fn hears_wave_2(sound: &Sound) -> bool {
+    listen(sound).waves[1] > 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use fq_devices::presets::PRESETS;
+    use fq_engine::{
+        device::{
+            DeviceEvent, EventBuffer, NoteKey, ParameterKind, ProcessConfig, ProcessContext,
+            TimedEvent, Transport,
+        },
+        plan::StereoMut,
+    };
+
+    use super::*;
+
+    fn sound(values: &[(ParameterId, f32)]) -> Sound {
+        let mut sound = Sound::default();
+        for (id, value) in values {
+            sound.set_control(ControlId(id.0), Some(*value)).unwrap();
+        }
+        sound
+    }
+
+    fn states(sound: &Sound) -> [State; 4] {
+        Panel::ALL.map(|panel| state(panel, sound))
+    }
+
+    /// Numbers that look random but are the same each time, from 0 to 1.
+    struct Numbers(u32);
+
+    impl Numbers {
+        fn next(&mut self) -> f32 {
+            self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (self.0 >> 8) as f32 / 16_777_216.0
+        }
+    }
+
+    use State::{Hidden, Off, On};
+
+    #[test]
+    fn a_new_sound_has_only_the_filter() {
+        assert_eq!(states(&Sound::default()), [Hidden, On, Hidden, Hidden]);
+    }
+
+    #[test]
+    fn a_ready_made_sound_shows_what_it_uses() {
+        for preset in PRESETS {
+            let sound = sound(preset.values);
+            let heard = listen(&sound);
+            let spreads = value(&sound, SPREAD) != 0.0;
+            let slides = [GLIDE, ALWAYS_GLIDE, ONE_NOTE].map(|id| !is_default(&sound, id));
+            let when = |shows| if shows { On } else { Hidden };
+            let slide = match slides {
+                [.., true] => On,
+                [false, false, _] => Hidden,
+                _ => Off,
+            };
+            let filter = when(preset.name != "Plain waves");
+            let expected = [when(heard.vibrato > 0.0), filter, when(spreads), slide];
+            assert_eq!(states(&sound), expected, "{}", preset.name);
+        }
+    }
+
+    #[test]
+    fn a_control_that_differs_shows_its_panel() {
+        for parameter in parameters() {
+            let id = parameter.id;
+            let other = match parameter.kind {
+                ParameterKind::Number { max, default, .. } if max != default => max,
+                ParameterKind::Number { min, .. } => min,
+                _ => 1.0 - parameter.default_value().min(1.0),
+            };
+            let found = states(&sound(&[(id, other)]));
+            let mut expected = [Hidden, On, Hidden, Hidden];
+            match id {
+                MOVEMENT | VIBRATO | MOVEMENT_PANEL => expected[0] = On,
+                THICKNESS | WIDTH | SPREAD | SPREAD_PANEL => expected[2] = On,
+                ONE_NOTE => expected[3] = On,
+                // It was never heard, so it is off.
+                GLIDE | ALWAYS_GLIDE | SLIDE_PANEL => expected[3] = Off,
+                _ => {}
+            }
+            assert_eq!(found, expected, "{}", parameter.name);
+        }
+        let sweep = sound(&[(WOBBLE, 2.0), (LFO_SPEED, 0.2)]);
+        assert_eq!(state(Panel::Movement, &sweep), Hidden);
+    }
+
+    #[test]
+    fn a_panel_can_be_added_turned_off_and_removed() {
+        for panel in Panel::ALL {
+            let mut now = Sound::default();
+            remove(&mut now, panel);
+            let without = now.clone();
+            assert_eq!(state(panel, &now), Hidden);
+            add(&mut now, panel);
+            let added = now.clone();
+            assert_eq!(state(panel, &now), On);
+            add(&mut now, panel);
+            assert_eq!(now, added, "it is there already");
+            switch(&mut now, panel);
+            assert_eq!(state(panel, &now), Off);
+            switch(&mut now, panel);
+            assert_eq!(now, added);
+            switch(&mut now, panel);
+            remove(&mut now, panel);
+            assert_eq!(now, without);
+        }
+        let mut now = sound(&[(FILTER_PANEL, PANEL_REMOVED)]);
+        for (panel, id, expected) in [
+            (Panel::Movement, VIBRATO, 15.0),
+            (Panel::Filter, CUTOFF, 2_500.0),
+            (Panel::Spread, SPREAD, 60.0),
+            (Panel::Slide, ONE_NOTE, 1.0),
+        ] {
+            add(&mut now, panel);
+            assert_eq!(value(&now, id), expected);
+        }
+        assert_eq!(states(&now), [On; 4]);
+    }
+
+    #[test]
+    fn a_panel_stays_while_it_is_used() {
+        for (id, panel) in [
+            (VIBRATO, Panel::Movement),
+            (SPREAD, Panel::Spread),
+            (GLIDE, Panel::Slide),
+        ] {
+            let before = sound(&[(id, 20.0)]);
+            let mut after = before.clone();
+            turn(&mut after, id, parameter(id).default_value());
+            assert_eq!(state(panel, &after), Hidden);
+            keep(&before, &mut after);
+            assert_ne!(state(panel, &after), Hidden);
+        }
+        // Slide has nothing but its own switch.
+        let mut now = sound(&[(ONE_NOTE, 1.0)]);
+        switch(&mut now, Panel::Slide);
+        assert_eq!(state(Panel::Slide, &now), Off);
+    }
+
+    #[test]
+    fn a_sweep_goes_on_without_movement() {
+        for dial in [0.0, 40.0] {
+            let mut now = sound(&[
+                (VIBRATO, 20.0),
+                (WOBBLE, 1.0),
+                (LFO_SPEED, 0.5),
+                (LFO_WAVE, 2.0),
+                (MOVEMENT, dial),
+            ]);
+            let before = listen(&now).sweep;
+            remove(&mut now, Panel::Movement);
+            assert_eq!(listen(&now).sweep, before);
+            assert_eq!(listen(&now).vibrato, 0.0);
+            assert_eq!(value(&now, SWEEP_WAVE), 3.0);
+            assert_eq!(value(&now, SWEEP_SPEED), 0.5);
+            assert_eq!(states(&now), [Hidden, On, Hidden, Hidden]);
+        }
+    }
+
+    #[test]
+    fn removing_the_filter_leaves_the_vibrato() {
+        let mut now = sound(&[(VIBRATO, 20.0), (LFO_SPEED, 2.0), (MOVEMENT, 50.0)]);
+        let before = listen(&now).vibrato;
+        remove(&mut now, Panel::Filter);
+        assert_eq!(listen(&now).vibrato, before);
+        assert_eq!(value(&now, LFO_SPEED), 2.0);
+        assert_eq!(states(&now), [On, Hidden, Hidden, Hidden]);
+        let mut now = sound(&[(WOBBLE, 1.0), (LFO_SPEED, 2.0)]);
+        remove(&mut now, Panel::Filter);
+        assert_eq!(now, sound(&[(FILTER_PANEL, PANEL_REMOVED)]));
+    }
+
+    #[test]
+    fn choosing_a_sweep_makes_it_heard() {
+        let mut now = Sound::default();
+        turn(&mut now, SWEEP_WAVE, 2.0);
+        assert_eq!(listen(&now).sweep, 1.2);
+        turn(&mut now, WOBBLE, 2.0);
+        turn(&mut now, SWEEP_WAVE, 4.0);
+        assert_eq!(listen(&now).sweep, 2.0);
+    }
+
+    #[test]
+    fn a_choice_of_each_note_is_found_again() {
+        for place in (0..NOTE_SHAPES.len()).rev() {
+            let mut now = Sound::default();
+            assert_eq!(note_shape_of(&now), None);
+            choose_note_shape(&mut now, place);
+            assert_eq!(note_shape_of(&now), Some(place));
+        }
+        let mut now = sound(&[(FILTER_DECAY, 90.0)]);
+        choose_note_shape(&mut now, 0);
+        assert_eq!(value(&now, FILTER_DECAY), 90.0);
+    }
+
+    /// A held chord.
+    fn samples(sound: &Sound) -> Vec<f32> {
+        let mut synth = Synth::new();
+        synth.prepare(&ProcessConfig {
+            sample_rate: 48_000.0,
+            max_frames: 256,
+        });
+        let controls = sound.controls().map(|(id, value)| DeviceEvent::SetParameter {
+            id: ParameterId(id.0),
+            value,
+        });
+        let notes = [48, 64].map(|pitch| DeviceEvent::NoteOn {
+            key: NoteKey(pitch.into()),
+            pitch,
+            velocity: 90,
+        });
+        let events = controls.chain(notes);
+        let events: Vec<_> = events.map(|event| TimedEvent { frame: 0, event }).collect();
+        let mut all = Vec::new();
+        for block in 0..24 {
+            let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+            synth.process(ProcessContext {
+                inputs: &[],
+                output: StereoMut {
+                    left: &mut left,
+                    right: &mut right,
+                },
+                events: if block == 0 { &events } else { &[] },
+                sent: &mut EventBuffer::new(16),
+                transport: Transport {
+                    playing: false,
+                    bpm: 120.0,
+                    position: 0.0,
+                },
+            });
+            all.extend(left.into_iter().chain(right));
+        }
+        all
+    }
+
+    fn close(a: &Sound, b: &Sound) -> bool {
+        let pairs = samples(a).into_iter().zip(samples(b));
+        pairs.fold(0.0_f32, |most, (a, b)| most.max((a - b).abs())) < 2e-4
+    }
+
+    #[test]
+    fn a_new_widget_takes_over_from_the_old_dials() {
+        let mut numbers = Numbers(7);
+        for round in 0..40 {
+            let mut random = |from: f32, to: f32| from + (to - from) * numbers.next();
+            let old = sound(&[
+                (BRIGHTNESS, random(-60.0, 60.0)),
+                (SOFTNESS, random(-60.0, 60.0)),
+                (MOVEMENT, random(-100.0, 100.0)),
+                (VIBRATO, random(0.0, 100.0)),
+                (WOBBLE, random(0.0, 2.0)),
+                (CUTOFF, random(300.0, 1_500.0)),
+                (LFO_SPEED, random(0.2, 9.0)),
+                (LFO_WAVE, (round % 4) as f32),
+            ]);
+            let shown = view(&old);
+            for id in [CUTOFF, VIBRATO, WOBBLE, SWEEP_SPEED, SWEEP_WAVE] {
+                // To what it shows already, so nothing may change.
+                let mut now = old.clone();
+                turn(&mut now, id, value(&shown, id));
+                assert!(close(&old, &now), "{id:?} in round {round}");
+                // The widgets then show the same.
+                for other in parameters() {
+                    let [a, b] = [&shown, &view(&now)].map(|s| value(s, other.id));
+                    assert!((a - b).abs() <= 1e-4 * a.abs(), "{}", other.name);
+                }
+                // To something else, which changes only that.
+                let mut now = old.clone();
+                turn(&mut now, id, value(&shown, id) * 0.5 + 0.1);
+                for other in parameters().iter().filter(|p| p.id != id) {
+                    let [a, b] = [&shown, &view(&now)].map(|s| value(s, other.id));
+                    assert!((a - b).abs() <= 1e-4 * a.abs(), "{}", other.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_view_of_a_ready_made_sound_is_the_sound() {
+        for preset in PRESETS {
+            let sound = sound(preset.values);
+            let view = view(&sound);
+            for (id, expected) in preset.values.iter().filter(|(id, _)| *id != SWEEP_WAVE) {
+                assert_eq!(value(&view, *id), *expected, "{}", preset.name);
+            }
+            assert!(close(&sound, &view), "{}", preset.name);
+        }
+    }
+
+    #[test]
+    fn a_control_goes_back_to_the_ready_made_sound() {
+        for preset in PRESETS {
+            let start = sound(preset.values);
+            for id in [CUTOFF, WOBBLE, SWEEP_SPEED, VIBRATO, RESONANCE] {
+                let mut now = start.clone();
+                turn(&mut now, id, 3.0);
+                put_back(&mut now, id, |id| value(&start, id));
+                assert!(
+                    commands(&now, &start, DeviceId::new(0)).is_empty(),
+                    "{}, {id:?}",
+                    preset.name
+                );
+            }
+        }
+    }
+}

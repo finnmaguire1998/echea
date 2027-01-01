@@ -1,4 +1,4 @@
-//! A synth with two tones, a filter, two envelopes and slow movement.
+//! A synth with two waves, a filter, two envelopes and slow movement.
 //!
 //! Most settings are worked out once every 16 samples, which costs far less than
 //! doing so for each one. These steps count from `prepare` or `reset`, so that the
@@ -9,7 +9,8 @@ use std::array;
 use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
-use fq_dsp::envelope::{Envelope, EnvelopeSettings};
+use fq_dsp::envelope::Envelope;
+pub use fq_dsp::envelope::EnvelopeSettings;
 use fq_dsp::filter::Filter;
 use fq_dsp::lfo::{Lfo, LfoShape};
 use fq_dsp::oscillator::{Oscillator, Waveform};
@@ -42,7 +43,7 @@ const VOICE_GAIN: f32 = 0.15;
 /// `Envelope` allows no longer time.
 const LONGEST_SECONDS: f32 = 60.0;
 
-/// Two tones, a filter, two envelopes and slow movement. Plays up to 16 notes.
+/// Two waves, a filter, two envelopes and slow movement. Plays up to 16 notes.
 pub struct Synth {
     descriptor: Arc<DeviceDescriptor>,
     /// What each control is set to.

@@ -155,13 +155,7 @@ pub struct Shown {
 
 impl Shown {
     pub fn add_picture(&mut self, tree: &mut Tree, parent: WidgetId, picture: Picture) -> WidgetId {
-        let (label, ends) = picture.words();
-        let graph = Graph::new(label, ends);
-        let graph = match picture.marks() {
-            Some(marks) => graph.anywhere(marks),
-            None => graph,
-        };
-        let id = tree.add(parent, graph);
+        let id = tree.add(parent, picture.graph());
         self.pictures.push((id, picture));
         let keys = Graph::add_keys(tree, id, picture.most_points());
         let keys = keys.into_iter().enumerate();
@@ -1149,7 +1143,7 @@ impl Instrument {
     fn add_controls(&mut self, tree: &mut Tree, device: &DeviceDescriptor) -> Body {
         let id = self.card;
         let pictures = if self.kind.as_deref() == Some(Track::SYNTH) {
-            [Picture::Tone, Picture::Note]
+            [Picture::Kept, Picture::Note]
                 .map(|picture| self.shown.add_picture(tree, id, picture))
                 .into()
         } else {

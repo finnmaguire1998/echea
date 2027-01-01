@@ -58,6 +58,7 @@ mod sound;
 mod sound_panel;
 mod starter;
 mod steps;
+mod synth_panels;
 mod studio;
 mod theme_file;
 mod timeline;
