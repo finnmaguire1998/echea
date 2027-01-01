@@ -24,6 +24,7 @@ use crate::{
     pictures::Picture,
     song_area::draw_text,
     sound_panel::Shown,
+    usual_names::also_called,
 };
 
 /// One type of filter, as its icon and the sentence show it.
@@ -149,12 +150,15 @@ impl Parts {
         shown.controls.push(Control::new(row, kind));
         let types = names.into_iter().zip(description.types);
         let types: Vec<_> = types
-            .map(|(name, kind)| tree.add(row, TypeButton::new(name, kind.curve)))
+            .map(|(name, kind_of)| {
+                let also = also_called(&device.id, kind.id).unwrap_or_default();
+                tree.add(row, TypeButton::new(name, kind_of.curve, also))
+            })
             .collect();
         let sentence_widget = tree.get_mut::<Sentence>(sentence);
         sentence_widget.expect("this widget is the sentence").types = types.clone();
         let dials = description.dials.iter().map(|id| {
-            let (cell, control) = Cell::new(tree, card, parameter(*id));
+            let (cell, control) = Cell::new(tree, card, &device.id, parameter(*id));
             shown.controls.push(control);
             match cell {
                 Cell::Dial(id) | Cell::Main(id) => id,
@@ -377,6 +381,8 @@ impl Widget for TypeRow {
 pub struct TypeButton {
     name: String,
     curve: &'static [[f32; 2]],
+    /// The usual name for the types. Can be empty.
+    also: &'static str,
     chosen: bool,
     /// Knows when it is pressed.
     button: Button,
@@ -388,11 +394,12 @@ impl TypeButton {
         self.chosen
     }
 
-    fn new(name: String, curve: &'static [[f32; 2]]) -> Self {
+    fn new(name: String, curve: &'static [[f32; 2]], also: &'static str) -> Self {
         Self {
             button: Button::new(name.clone()),
             name,
             curve,
+            also,
             chosen: false,
         }
     }
@@ -451,6 +458,7 @@ impl Widget for TypeButton {
     fn help(&self) -> Option<Help> {
         Some(Help {
             name: self.name.clone(),
+            also: self.also.into(),
             ..Help::default()
         })
     }
