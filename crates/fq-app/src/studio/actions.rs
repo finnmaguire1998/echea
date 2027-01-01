@@ -974,6 +974,10 @@ impl<O: Output> Studio<O> {
             self.clip_action(note, text);
             return true;
         }
+        // Anything but listening keeps a sound that is being tried.
+        if !matches!(action, ActionId::Play | ActionId::PlayOn) {
+            self.keep_tried();
+        }
         match action {
             ActionId::Play => {
                 self.toggle_playing();
