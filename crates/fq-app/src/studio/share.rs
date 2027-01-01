@@ -128,7 +128,10 @@ impl<O: Output> Studio<O> {
     }
 
     /// Where the Mac's sharing menu opens from, in the studio's points.
-    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only the Mac has it"))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only the Mac has it")
+    )]
     pub fn share_anchor(&self) -> [f32; 2] {
         let place = self.tree.rect(self.ids.share_menu);
         [place.x, place.y]

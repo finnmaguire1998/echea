@@ -55,8 +55,8 @@ use crate::{
     rail::Rail,
     reshape_panel,
     shell::{
-        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
-        SHARE_WIDTH, START_EMPTY_WIDTH, Shell, SongMenu,
+        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
+        START_EMPTY_WIDTH, Shell, SongMenu,
     },
     sound::{Output, Sound, known_instrument},
     sound_panel::SoundPanel,
@@ -2783,11 +2783,11 @@ mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]
+mod share_tests;
+#[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]
 mod sound_tests;
-#[cfg(test)]
-mod share_tests;
 #[cfg(test)]
 mod starter_tests;
 #[cfg(test)]

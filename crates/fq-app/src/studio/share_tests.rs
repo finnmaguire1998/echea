@@ -5,12 +5,7 @@ use std::{fs, time::Instant};
 
 use fq_ui::tree::Key;
 
-use super::{
-    file_tests::Folder,
-    share::Share,
-    tests::Test,
-    *,
-};
+use super::{file_tests::Folder, share::Share, tests::Test, *};
 
 /// The places in the menu.
 const UPLOAD: usize = 0;
@@ -46,10 +41,16 @@ impl Test {
     }
 
     fn share_items(&mut self) -> Vec<String> {
-        let menu = self.studio.tree.get::<MenuButton>(self.studio.ids.share_menu);
+        let menu = self
+            .studio
+            .tree
+            .get::<MenuButton>(self.studio.ids.share_menu);
         let menu = menu.expect("this widget is a menu");
         assert!(menu.is_open(), "the menu is not open");
-        menu.items().iter().map(|item| item.label().into()).collect()
+        menu.items()
+            .iter()
+            .map(|item| item.label().into())
+            .collect()
     }
 
     fn choose_share(&mut self, item: usize) {
@@ -195,7 +196,10 @@ fn the_file_menu_and_find_offer_the_last_export() {
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.share_items().len(), 3);
     t.choose_share(REVEAL);
-    assert_eq!(t.share_asked(), Some(Share::Reveal(folder.join("Tune.wav"))));
+    assert_eq!(
+        t.share_asked(),
+        Some(Share::Reveal(folder.join("Tune.wav")))
+    );
     assert!(t.choose_in_box(ActionId::ShareLast));
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.share_items().len(), 3);
@@ -222,7 +226,10 @@ fn only_a_finished_export_can_be_shared() {
     assert!(!t.shows_share());
     t.studio.run(ActionId::ShareLast, false, &mut t.text);
     t.choose_share(REVEAL);
-    assert_eq!(t.share_asked(), Some(Share::Reveal(folder.join("First.wav"))));
+    assert_eq!(
+        t.share_asked(),
+        Some(Share::Reveal(folder.join("First.wav")))
+    );
 }
 
 #[test]

@@ -62,11 +62,12 @@ mod macos {
         let item: Retained<AnyObject> = Retained::into_super(Retained::into_super(file_url(file)));
         let items = NSArray::from_vec(vec![item]);
         // SAFETY: We are on the main thread, and the items are valid.
-        let picker =
-            unsafe { NSSharingServicePicker::initWithItems(main.alloc(), &items) };
+        let picker = unsafe { NSSharingServicePicker::initWithItems(main.alloc(), &items) };
         let place = NSRect::new(NSPoint::new(point[0], point[1]), NSSize::new(1.0, 1.0));
         // SAFETY: The view is live, and the place is in its own points.
-        unsafe { picker.showRelativeToRect_ofView_preferredEdge(place, view, NSRectEdge::NSMinYEdge) };
+        unsafe {
+            picker.showRelativeToRect_ofView_preferredEdge(place, view, NSRectEdge::NSMinYEdge)
+        };
         PICKER.with(|kept| *kept.borrow_mut() = Some(picker));
     }
 }
