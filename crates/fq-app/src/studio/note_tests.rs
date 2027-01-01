@@ -1966,7 +1966,18 @@ fn more_shows_what_can_be_used() {
     t.click(127, 0);
     let mut expected = NoteAction::ALL.to_vec();
     // Join needs two notes of one pitch, and this one does not move.
-    expected.retain(|action| ![Paste, OctaveUp, Join, ToKey, ClearMoves, OpenUp].contains(action));
+    let faint = [
+        Paste,
+        OctaveUp,
+        Join,
+        ToKey,
+        ClearMoves,
+        OpenUp,
+        // One note has no spacing to stretch.
+        StretchLonger,
+        StretchShorter,
+    ];
+    expected.retain(|action| !faint.contains(action));
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
@@ -1992,6 +2003,8 @@ fn every_item_in_more_works_like_its_keys() {
             NoteAction::Join
             | NoteAction::ToKey
             | NoteAction::ClearMoves
+            | NoteAction::StretchLonger
+            | NoteAction::StretchShorter
             | NoteAction::OpenUp
             | NoteAction::MarkCrowded => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
@@ -2006,6 +2019,8 @@ fn every_item_in_more_works_like_its_keys() {
         if matches!(
             action,
             NoteAction::Join
+                | NoteAction::StretchLonger
+                | NoteAction::StretchShorter
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp

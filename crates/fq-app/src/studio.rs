@@ -2755,6 +2755,8 @@ mod starter_tests;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
+mod stretch_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod theme_tests;

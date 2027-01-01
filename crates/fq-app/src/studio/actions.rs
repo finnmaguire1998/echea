@@ -243,6 +243,8 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::ToKey => "Move to the key",
         NoteAction::OctaveUp => "Octave up",
         NoteAction::OctaveDown => "Octave down",
+        NoteAction::StretchLonger => "Stretch longer",
+        NoteAction::StretchShorter => "Stretch shorter",
         NoteAction::Fit => "Show the whole clip",
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
@@ -638,6 +640,13 @@ impl<O: Output> Studio<O> {
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
                     NoteAction::OpenUp => "No low notes crowd each other.",
+                    NoteAction::StretchLonger | NoteAction::StretchShorter
+                        if roll.shows_steps() =>
+                    {
+                        "Turn steps off first."
+                    }
+                    NoteAction::StretchLonger => "Choose notes that can stretch further.",
+                    NoteAction::StretchShorter => "Choose notes that can stretch closer.",
                     _ if !roll.has_chosen() => CHOOSE,
                     NoteAction::OctaveUp | NoteAction::OctaveDown if roll.is_drums() => {
                         "Drums have no octaves."

@@ -245,6 +245,8 @@ impl Widget for PianoRoll {
             .filter(|_| ctx.hovered() || self.drag.is_some());
         self.paint_names(roll, [keyboard, pointer], theme, scene);
         self.paint_numbers(roll, theme, scene);
+        // Under the end of the part, so that its flag stays in sight.
+        self.paint_handles(roll, theme, scene);
         self.paint_end(roll, ctx.hovered(), theme, scene);
         // What there is to see can end before the grid does.
         let right = self.x(grid, self.length).min(grid.x + grid.w);
@@ -354,7 +356,10 @@ impl Widget for PianoRoll {
             return self.held_shape();
         }
         let roll = size.area();
-        if self.is_on_end(roll, point) || self.is_on_side(size, point) {
+        if self.handle_at(roll, point).is_some()
+            || self.is_on_end(roll, point)
+            || self.is_on_side(size, point)
+        {
             PointerShape::Sideways
         } else if self.lane_area(roll).contains(point) {
             self.lane_shape(roll, point)
@@ -368,7 +373,7 @@ impl Widget for PianoRoll {
                 Some(DragKind::Start | DragKind::End) => PointerShape::Sideways,
                 Some(DragKind::Move) => PointerShape::Grab,
                 Some(DragKind::Draw) if self.draws => PointerShape::Cross,
-                Some(DragKind::Draw) | None => PointerShape::Usual,
+                Some(DragKind::Draw | DragKind::Stretch(_)) | None => PointerShape::Usual,
             }
         }
     }

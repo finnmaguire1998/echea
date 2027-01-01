@@ -24,6 +24,8 @@ impl PianoRoll {
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
+            NoteAction::StretchLonger => self.can_stretch(true),
+            NoteAction::StretchShorter => self.can_stretch(false),
             _ if self.chosen.is_empty() => false,
             NoteAction::Join => !self.is_drums() && !self.joined().is_empty(),
             NoteAction::OctaveUp => can_move_octave && *pitches().end() > 0,
@@ -111,6 +113,8 @@ impl PianoRoll {
             NoteAction::OctaveUp => self.nudge_octave(true),
             NoteAction::OctaveDown => self.nudge_octave(false),
             NoteAction::Fit => self.fit(),
+            NoteAction::StretchLonger => self.stretch_by_step(true),
+            NoteAction::StretchShorter => self.stretch_by_step(false),
             NoteAction::Quantise => self.quantise(),
             NoteAction::OpenUp => self.open_up(),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
