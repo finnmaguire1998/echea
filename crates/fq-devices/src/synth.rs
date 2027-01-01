@@ -110,11 +110,14 @@ impl Synth {
         self.values.0[place] = value;
         let mut sound = self.sound.as_mut();
         match id {
-            ONE_NOTE => self.voices.set_one_at_a_time(value > 0.0, |change| {
-                if let Some(sound) = &mut sound {
-                    sound.apply(change, &self.values, &self.wheels);
-                }
-            }),
+            ONE_NOTE | SLIDE_PANEL => {
+                let on = self.values.get(ONE_NOTE) * plays(self.values.get(SLIDE_PANEL)) > 0.0;
+                self.voices.set_one_at_a_time(on, |change| {
+                    if let Some(sound) = &mut sound {
+                        sound.apply(change, &self.values, &self.wheels);
+                    }
+                });
+            }
             ALWAYS_GLIDE => self.voices.set_always_glide(value > 0.0),
             BEND_RANGE => self.move_wheels(),
             _ => {
@@ -258,12 +261,13 @@ impl Values {
 
     /// A simple dial, from -1 to 1.
     fn dial(&self, id: ParameterId) -> Dial {
-        let x = self.get(id) / 100.0;
-        Dial {
-            x,
-            up: x.max(0.0),
-            down: 1.0 + x.min(0.0),
-        }
+        Dial::new(self.get(id) / 100.0)
+    }
+
+    /// The vibrato with the Movement dial included, but not the modulation wheel.
+    fn vibrato_cents(&self) -> f32 {
+        let movement = self.dial(MOVEMENT);
+        self.get(VIBRATO) * movement.down + 15.0 * movement.up
     }
 
     fn release_seconds(&self) -> f32 {
@@ -279,13 +283,48 @@ struct Dial {
     down: f32,
 }
 
-/// The value that a control glides towards: octaves for frequencies, and otherwise
-/// the control's own unit.
+impl Dial {
+    fn new(x: f32) -> Self {
+        Self {
+            x,
+            up: x.max(0.0),
+            down: 1.0 + x.min(0.0),
+        }
+    }
+}
+
+/// How much of a panel plays, for its choice.
+fn plays(choice: f32) -> f32 {
+    f32::from(choice < PANEL_OFF)
+}
+
+/// The value that a control glides towards: octaves for frequencies, how much of it plays for
+/// a panel, and otherwise the control's own unit.
 fn glides_to(place: usize, value: f32) -> f32 {
     match CONTROLS[place].id {
-        CUTOFF | LFO_SPEED => value.log2(),
+        CUTOFF | LFO_SPEED | SWEEP_SPEED => value.log2(),
+        FILTER_PANEL | MOVEMENT_PANEL | SLIDE_PANEL | SPREAD_PANEL => plays(value),
         TUNING_1 | TUNING_2 => value.round(),
         _ => value,
+    }
+}
+
+/// The value of [`LFO_WAVE`].
+fn lfo_shape(wave: u8) -> LfoShape {
+    match wave {
+        0 => LfoShape::Sine,
+        1 => LfoShape::Triangle,
+        2 => LfoShape::RampDown,
+        _ => LfoShape::Square,
+    }
+}
+
+/// This part of the way, which is exact at both ends.
+fn towards_part(from: f32, to: f32, part: f32) -> f32 {
+    if part >= 1.0 {
+        to
+    } else {
+        from + (to - from) * part
     }
 }
 
@@ -314,8 +353,12 @@ struct Settings {
     shape_amount: f32,
     filter: EnvelopeSettings,
     volume: EnvelopeSettings,
+    /// How much of the sound goes through the filter. The rest goes past it.
+    filtered: f32,
     lfo_shape: LfoShape,
     lfo_hertz: f32,
+    /// The shape and speed of the filter's own sweep, or `None` if it goes with the vibrato.
+    sweep: Option<(LfoShape, f32)>,
     /// In semitones.
     vibrato: f32,
     /// In octaves.
@@ -333,8 +376,9 @@ impl Settings {
         let softness = v.dial(SOFTNESS);
         let length = v.dial(LENGTH);
         let movement = v.dial(MOVEMENT);
-        let thickness = v.dial(THICKNESS);
-        let width = v.dial(WIDTH);
+        let spreads = v.get(SPREAD_PANEL);
+        let thickness = Dial::new(v.dial(THICKNESS).x * spreads);
+        let width = Dial::new(v.dial(WIDTH).x * spreads);
 
         let first = amplitude(v.get(LEVEL_1));
         let second = amplitude(v.get(LEVEL_2));
@@ -349,12 +393,14 @@ impl Settings {
         } else {
             (before / after).sqrt().min(2.0)
         };
-        let amplitudes = [first * scale, thicker * scale];
-        let spread = (v.get(SPREAD) / 100.0 * width.down + width.up).min(1.0);
+        // Without Wave 2, Wave 1 is as loud as it was, and in the middle.
+        let amplitudes = [first * scale, thicker * scale * v.get(WAVE_2_ON)];
+        let spread = (v.get(SPREAD) * spreads / 100.0 * width.down + width.up).min(1.0);
         let angles = spread_angles(amplitudes, spread);
         // The filter raises the peak, so turn its input down by half as much.
         let resonance = v.get(RESONANCE);
-        let drive = 10_f32.powf(-resonance / 40.0);
+        let filtered = v.get(FILTER_PANEL);
+        let drive = towards_part(1.0, 10_f32.powf(-resonance / 40.0), filtered);
         let tones = array::from_fn(|i| {
             let (right, left) = (FRAC_PI_4 + angles[i]).sin_cos();
             [amplitudes[i] * drive * left, amplitudes[i] * drive * right]
@@ -379,14 +425,13 @@ impl Settings {
             shape_amount: v.get(SHAPE_AMOUNT),
             filter: shape(FILTER_ATTACK, FILTER_DECAY, FILTER_SUSTAIN, FILTER_RELEASE),
             volume: shape(VOLUME_ATTACK, VOLUME_DECAY, VOLUME_SUSTAIN, VOLUME_RELEASE),
-            lfo_shape: match v.get(LFO_WAVE) as u8 {
-                0 => LfoShape::Sine,
-                1 => LfoShape::Triangle,
-                2 => LfoShape::RampDown,
-                _ => LfoShape::Square,
-            },
+            filtered,
+            lfo_shape: lfo_shape(v.get(LFO_WAVE) as u8),
             lfo_hertz: v.get(LFO_SPEED).exp2(),
-            vibrato: (v.get(VIBRATO) * movement.down + 15.0 * movement.up) / 100.0,
+            sweep: (v.get(SWEEP_WAVE) as u8)
+                .checked_sub(1)
+                .map(|wave| (lfo_shape(wave), v.get(SWEEP_SPEED).exp2())),
+            vibrato: v.vibrato_cents() / 100.0 * v.get(MOVEMENT_PANEL),
             wobble: v.get(WOBBLE) * movement.down + 1.5 * movement.up,
             touch_volume: v.get(TOUCH_VOLUME),
             touch_brightness: v.get(TOUCH_BRIGHTNESS),
@@ -395,14 +440,22 @@ impl Settings {
     }
 }
 
-/// What the filter does and how each note goes, once the six simple dials have had their
-/// say. For drawing. The filter shape, the slow movement and how hard a key is hit change
-/// the cutoff further during a note, and are left out.
+/// What the filter does, how each note goes and what moves, once the six simple dials have had
+/// their say. For drawing, and for the controls that show it. How hard a key is hit changes the
+/// cutoff further, and is left out. So is whether each panel is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Heard {
     pub cutoff_hertz: f32,
     pub q: f32,
     pub volume: EnvelopeSettings,
+    /// How the filter moves during each note.
+    pub filter: EnvelopeSettings,
+    /// In cents.
+    pub vibrato: f32,
+    /// How far the filter sweeps up and down, in octaves.
+    pub sweep: f32,
+    /// How loud each wave is. 0 is silent.
+    pub waves: [f32; 2],
 }
 
 /// `value` gives the value of a control, or `None` for its default. Values are limited as
@@ -410,7 +463,10 @@ pub struct Heard {
 pub fn heard(value: impl Fn(ParameterId) -> Option<f32>) -> Heard {
     let values = Values(array::from_fn(|place| {
         let control = &CONTROLS[place];
-        let value = value(control.id).and_then(|value| control.limit(value));
+        let value = match control.id {
+            FILTER_PANEL | MOVEMENT_PANEL | SPREAD_PANEL | SLIDE_PANEL => None,
+            id => value(id).and_then(|value| control.limit(value)),
+        };
         glides_to(place, value.unwrap_or(control.default_value()))
     }));
     let settings = Settings::new(&values);
@@ -418,6 +474,10 @@ pub fn heard(value: impl Fn(ParameterId) -> Option<f32>) -> Heard {
         cutoff_hertz: settings.cutoff.exp2().clamp(20.0, 20_000.0),
         q: settings.q,
         volume: settings.volume,
+        filter: settings.filter,
+        vibrato: values.vibrato_cents(),
+        sweep: settings.wobble,
+        waves: settings.tones.map(|[left, right]| left.hypot(right)),
     }
 }
 
@@ -539,6 +599,8 @@ struct Sound {
     /// How loud each tone is on the left and right.
     tones: [[Ramp; 2]; 2],
     output: Ramp,
+    /// How much of the sound goes through the filter.
+    filtered: Ramp,
     /// How far notes are bent, in semitones.
     bend: Smoother,
     /// The vibrato from the modulation wheel, in semitones.
@@ -564,6 +626,8 @@ impl Sound {
                 let seconds = match CONTROLS[i].id {
                     // `Envelope` glides to a new level itself.
                     FILTER_SUSTAIN | VOLUME_SUSTAIN => 0.0,
+                    // These would click.
+                    WAVE_2_ON | FILTER_PANEL | MOVEMENT_PANEL | SPREAD_PANEL => FADE_SECONDS,
                     _ => CONTROLS[i].smoothing_seconds(),
                 };
                 Smoother::new(step_rate, seconds, 0.0)
@@ -580,6 +644,7 @@ impl Sound {
             fade_steps: ((FADE_SECONDS * step_rate).ceil() as u32).max(1),
             tones: Default::default(),
             output: Ramp::default(),
+            filtered: Ramp::default(),
             bend: Smoother::new(step_rate, WHEEL_SECONDS, 0.0),
             vibrato: Smoother::new(step_rate, WHEEL_SECONDS, 0.0),
             pull: Pull::default(),
@@ -624,6 +689,7 @@ impl Sound {
             }
         }
         self.output.jump(self.settings.output);
+        self.filtered.jump(self.settings.filtered);
         self.pull = Pull {
             bend: wheels.semitones(values),
             vibrato: wheels.vibrato(),
@@ -802,6 +868,7 @@ impl Sound {
             }
         }
         self.output.advance(self.settings.output);
+        self.filtered.advance(self.settings.filtered);
         self.pull = Pull {
             bend: self.bend.next_sample(),
             vibrato: self.vibrato.next_sample(),
@@ -839,8 +906,12 @@ impl Sound {
         // The voices share these, so work them out once.
         let at = |ramp: Ramp| array::from_fn(|i| ramp.at(self.sample + i));
         let gains = self.tones.map(|tone| tone.map(at));
+        let Ramp { from, to } = self.filtered;
+        let all = from == 1.0 && to == 1.0;
+        let filtered = (!all).then(|| at(self.filtered));
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
-            voice.render(left, right, &gains, self.sample, self.clock);
+            let (sample, now) = (self.sample, self.clock);
+            voice.render(left, right, &gains, filtered.as_ref(), sample, now);
             voice.stop_if_silent();
         }
         for (i, (left, right)) in left.iter_mut().zip(right).enumerate() {
@@ -933,6 +1004,10 @@ struct Voice {
     lfo: Lfo,
     /// Rounds off the jumps in the LFO's waves.
     lfo_level: Smoother,
+    /// The same two for the sweep of the filter. They do what the LFO does until the sweep has a
+    /// wave of its own, and then carry on from there.
+    sweep: Lfo,
+    sweep_level: Smoother,
     starting: bool,
     /// From how hard the key was pressed, and how loud the note is by itself.
     gain: Ramp,
@@ -985,6 +1060,8 @@ impl Voice {
             fresh_filter_shape: filter_shape,
             lfo: Lfo::new(step_rate),
             lfo_level: Smoother::new(step_rate, FADE_SECONDS, 0.0),
+            sweep: Lfo::new(step_rate),
+            sweep_level: Smoother::new(step_rate, FADE_SECONDS, 0.0),
             starting: false,
             gain: Ramp::default(),
             still: Still::default(),
@@ -1026,6 +1103,7 @@ impl Voice {
             filter.reset();
         }
         self.lfo.reset(0.0);
+        self.sweep.reset(0.0);
         self.volume.set(settings.volume);
         self.volume.press();
         self.filter_shape.set(settings.filter);
@@ -1167,12 +1245,23 @@ impl Voice {
         self.lfo.set_shape(settings.lfo_shape);
         self.lfo.set_frequency(settings.lfo_hertz);
         let lfo = self.lfo.next_sample();
+        let sweep = if let Some((shape, hertz)) = settings.sweep {
+            self.sweep.set_shape(shape);
+            self.sweep.set_frequency(hertz);
+            self.sweep.next_sample()
+        } else {
+            self.sweep.clone_from(&self.lfo);
+            lfo
+        };
         if std::mem::take(&mut self.starting) {
             self.lfo_level.jump(lfo);
+            self.sweep_level.jump(sweep);
         } else {
             self.lfo_level.set_target(lfo);
+            self.sweep_level.set_target(sweep);
         }
         let lfo = self.lfo_level.next_sample();
+        let sweep = self.sweep_level.next_sample();
 
         let vibrato = (settings.vibrato + pull.vibrato) * lfo;
         let bent = self.pitch + pull.bend;
@@ -1192,7 +1281,7 @@ impl Voice {
         let softer = 1.0 - self.velocity;
         let cutoff = settings.cutoff
             + self.filter_shape.next_sample() * settings.shape_amount
-            + lfo * settings.wobble
+            + sweep * settings.wobble
             - softer * settings.touch_brightness
             + (bent - 60.0) * settings.follow_pitch;
         let gain = if self.velocity == 0.0 {
@@ -1218,12 +1307,14 @@ impl Voice {
         }
     }
 
-    /// `gains` are for each tone, then each side, then each sample.
+    /// `gains` are for each tone, then each side, then each sample. `filtered` is how much of
+    /// each sample goes through the filter, or `None` for all of it.
     fn render(
         &mut self,
         left: &mut [f32],
         right: &mut [f32],
         gains: &[[[f32; STEP]; 2]; 2],
+        filtered: Option<&[f32; STEP]>,
         sample: usize,
         now: u64,
     ) {
@@ -1241,7 +1332,7 @@ impl Voice {
                 }
             };
             let (left, right) = (&mut left[..bending], &mut right[..bending]);
-            self.render_part(left, right, gains, 0, sample, slide);
+            self.render_part(left, right, gains, filtered, 0, sample, slide);
             self.hertz = hertz;
             let now = now + bending as u64;
             if self.lines.pitch.left(now) == 0 {
@@ -1250,7 +1341,7 @@ impl Voice {
         }
         if bending < left.len() {
             let (left, right) = (&mut left[bending..], &mut right[bending..]);
-            self.render_part(left, right, gains, bending, sample, |_| {});
+            self.render_part(left, right, gains, filtered, bending, sample, |_| {});
         }
         let frames = left.len() as u64;
         self.attack_left = self.attack_left.saturating_sub(frames);
@@ -1266,6 +1357,7 @@ impl Voice {
         left: &mut [f32],
         right: &mut [f32],
         gains: &[[[f32; STEP]; 2]; 2],
+        filtered: Option<&[f32; STEP]>,
         earlier: usize,
         sample: usize,
         mut tune: impl FnMut(&mut [Oscillator; 2]),
@@ -1281,8 +1373,15 @@ impl Voice {
             let gain = self.volume_level * self.gain.at(sample + i) * self.cut_gain();
             let side = |side: usize| first * gains[0][side][i] + second * gains[1][side][i];
             let (l, r) = (side(0), side(1));
-            *left += self.filters[0].process(l) * gain;
-            *right += self.filters[1].process(r) * gain;
+            // They always run, so that the sound is there when it goes through them again.
+            let (mut low_l, mut low_r) = (self.filters[0].process(l), self.filters[1].process(r));
+            if let Some(filtered) = filtered {
+                let part = filtered[i];
+                low_l = low_l * part + l * (1.0 - part);
+                low_r = low_r * part + r * (1.0 - part);
+            }
+            *left += low_l * gain;
+            *right += low_r * gain;
         }
     }
 }
@@ -1478,7 +1577,7 @@ mod tests {
                     let (mut left, mut right) = ([0.0; STEP], [0.0; STEP]);
                     let gains = [[[1.0; STEP]; 2]; 2];
                     let now = sound.clock;
-                    sound.voices[place].render(&mut left, &mut right, &gains, 0, now);
+                    sound.voices[place].render(&mut left, &mut right, &gains, None, 0, now);
                     heard.extend(left.into_iter().chain(right));
                 }
                 sound.clock += STEP as u64;

@@ -22,14 +22,23 @@ pub const WAVE_2: ParameterId = ParameterId(20);
 pub const TUNING_2: ParameterId = ParameterId(21);
 pub const FINE_2: ParameterId = ParameterId(22);
 pub const LEVEL_2: ParameterId = ParameterId(23);
+/// Whether Wave 2 sounds. A switch, on by default.
+pub const WAVE_2_ON: ParameterId = ParameterId(24);
 pub const CUTOFF: ParameterId = ParameterId(30);
 pub const RESONANCE: ParameterId = ParameterId(31);
 pub const FOLLOW_PITCH: ParameterId = ParameterId(32);
 pub const SHAPE_AMOUNT: ParameterId = ParameterId(33);
+/// One of [`PANEL_CHOICES`], as for each of the other three panels.
+pub const FILTER_PANEL: ParameterId = ParameterId(34);
 pub const FILTER_ATTACK: ParameterId = ParameterId(40);
 pub const FILTER_DECAY: ParameterId = ParameterId(41);
 pub const FILTER_SUSTAIN: ParameterId = ParameterId(42);
 pub const FILTER_RELEASE: ParameterId = ParameterId(43);
+/// The filter's own sweep. 0 follows Movement, and each other value is one more than that of
+/// the same wave in [`LFO_WAVE`].
+pub const SWEEP_WAVE: ParameterId = ParameterId(44);
+/// Not used while the wave is "As Movement".
+pub const SWEEP_SPEED: ParameterId = ParameterId(45);
 pub const VOLUME_ATTACK: ParameterId = ParameterId(50);
 pub const VOLUME_DECAY: ParameterId = ParameterId(51);
 pub const VOLUME_SUSTAIN: ParameterId = ParameterId(52);
@@ -38,26 +47,42 @@ pub const LFO_WAVE: ParameterId = ParameterId(60);
 pub const LFO_SPEED: ParameterId = ParameterId(61);
 pub const VIBRATO: ParameterId = ParameterId(62);
 pub const WOBBLE: ParameterId = ParameterId(63);
+pub const MOVEMENT_PANEL: ParameterId = ParameterId(64);
 pub const ONE_NOTE: ParameterId = ParameterId(70);
 pub const GLIDE: ParameterId = ParameterId(71);
 pub const ALWAYS_GLIDE: ParameterId = ParameterId(72);
 pub const BEND_RANGE: ParameterId = ParameterId(73);
+pub const SLIDE_PANEL: ParameterId = ParameterId(74);
 pub const TOUCH_VOLUME: ParameterId = ParameterId(80);
 pub const TOUCH_BRIGHTNESS: ParameterId = ParameterId(81);
 pub const SPREAD: ParameterId = ParameterId(90);
 pub const OUTPUT_LEVEL: ParameterId = ParameterId(91);
+pub const SPREAD_PANEL: ParameterId = ParameterId(92);
+
+/// Values of the choice of each panel. With the first two, the panel's controls play. With the
+/// others, the synth sounds as if the panel were not there.
+pub const PANEL_AS_CONTROLS: f32 = 0.0;
+pub const PANEL_ON: f32 = 1.0;
+pub const PANEL_OFF: f32 = 2.0;
+pub const PANEL_REMOVED: f32 = 3.0;
 
 /// The lowest setting of a level, which is silent.
 pub(crate) const SILENT_DB: f32 = -60.0;
 
 const WAVES: [&str; 4] = ["Sine", "Triangle", "Saw", "Square"];
 const LFO_WAVES: [&str; 4] = ["Sine", "Triangle", "Falling", "Square"];
+/// Permanent. Add names only at the end.
+const SWEEP_WAVES: [&str; 5] = ["As Movement", "Sine", "Triangle", "Falling", "Square"];
+/// Permanent.
+const PANEL_CHOICES: [&str; 4] = ["As the controls say", "On", "Off", "Removed"];
+
+const PANEL_HELP: &str = "Whether this part of the synth shapes the sound.";
 
 /// The sampler has this control too.
 pub(crate) const BEND_RANGE_HELP: &str = "How far the pitch wheel bends notes, up and down.";
 
 /// How many controls there are.
-pub(crate) const COUNT: usize = 38;
+pub(crate) const COUNT: usize = 45;
 
 pub(crate) struct Control {
     pub(crate) id: ParameterId,
@@ -127,25 +152,27 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
     control(MOVEMENT, "Simple", "Movement", number("%", -100.0, 100.0, 0.0, Linear, 20.0),
         "Still, to wobbling and alive."),
     control(THICKNESS, "Simple", "Thickness", number("%", -100.0, 100.0, 0.0, Linear, 20.0),
-        "One thin tone, to two rich ones."),
+        "One thin wave, to two rich ones."),
     control(WIDTH, "Simple", "Width", number("%", -100.0, 100.0, 0.0, Linear, 20.0),
         "In the middle, to spread between the speakers."),
-    control(WAVE_1, "Tone 1", "Wave", Kind::Choice(&WAVES, 2),
-        "The basic character of this tone. Sine is the plainest, and saw the brightest."),
-    control(TUNING_1, "Tone 1", "Tuning", number("semitones", -24.0, 24.0, 0.0, Linear, 20.0),
-        "Moves this tone up or down in semitones. 12 is an octave."),
-    control(FINE_1, "Tone 1", "Fine tuning", number("cents", -100.0, 100.0, 0.0, Linear, 20.0),
-        "Moves this tone by a small part of a semitone. A slight difference between the tones sounds richer."),
-    control(LEVEL_1, "Tone 1", "Level", number("dB", -60.0, 0.0, 0.0, Linear, 20.0),
-        "How loud this tone is. The lowest setting is silent."),
-    control(WAVE_2, "Tone 2", "Wave", Kind::Choice(&WAVES, 2),
-        "The basic character of this tone. Sine is the plainest, and saw the brightest."),
-    control(TUNING_2, "Tone 2", "Tuning", number("semitones", -24.0, 24.0, 0.0, Linear, 20.0),
-        "Moves this tone up or down in semitones. 12 is an octave."),
-    control(FINE_2, "Tone 2", "Fine tuning", number("cents", -100.0, 100.0, 2.0, Linear, 20.0),
-        "Moves this tone by a small part of a semitone. A slight difference between the tones sounds richer."),
-    control(LEVEL_2, "Tone 2", "Level", number("dB", -60.0, 0.0, -6.0, Linear, 20.0),
-        "How loud this tone is. The lowest setting is silent."),
+    control(WAVE_1, "Wave 1", "Wave", Kind::Choice(&WAVES, 2),
+        "The basic character of this wave. Sine is the plainest, and saw the brightest."),
+    control(TUNING_1, "Wave 1", "Tuning", number("semitones", -24.0, 24.0, 0.0, Linear, 20.0),
+        "Moves this wave up or down in semitones. 12 is an octave."),
+    control(FINE_1, "Wave 1", "Fine tuning", number("cents", -100.0, 100.0, 0.0, Linear, 20.0),
+        "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
+    control(LEVEL_1, "Wave 1", "Level", number("dB", -60.0, 0.0, 0.0, Linear, 20.0),
+        "How loud this wave is. The lowest setting is silent."),
+    control(WAVE_2, "Wave 2", "Wave", Kind::Choice(&WAVES, 2),
+        "The basic character of this wave. Sine is the plainest, and saw the brightest."),
+    control(TUNING_2, "Wave 2", "Tuning", number("semitones", -24.0, 24.0, 0.0, Linear, 20.0),
+        "Moves this wave up or down in semitones. 12 is an octave."),
+    control(FINE_2, "Wave 2", "Fine tuning", number("cents", -100.0, 100.0, 2.0, Linear, 20.0),
+        "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
+    control(LEVEL_2, "Wave 2", "Level", number("dB", -60.0, 0.0, -6.0, Linear, 20.0),
+        "How loud this wave is. The lowest setting is silent."),
+    control(WAVE_2_ON, "Wave 2", "On", Kind::Switch(true),
+        "Whether this wave sounds."),
     control(CUTOFF, "Filter", "Cutoff", number("Hz", 20.0, 20000.0, 2500.0, Exponential, 20.0),
         "The filter takes away what is higher than this. Lower is darker."),
     control(RESONANCE, "Filter", "Resonance", number("dB", 0.0, 24.0, 2.0, Linear, 20.0),
@@ -154,6 +181,7 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Opens the filter for higher notes, so that they do not sound dull."),
     control(SHAPE_AMOUNT, "Filter", "Shape amount", number("octaves", -6.0, 6.0, 1.0, Linear, 20.0),
         "How far the filter shape moves the cutoff during each note."),
+    control(FILTER_PANEL, "Filter", "Filter panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
     control(FILTER_ATTACK, "Filter shape", "Attack", number("ms", 1.0, 10000.0, 2.0, Exponential, 0.0),
         "How long the filter takes to rise when a note starts."),
     control(FILTER_DECAY, "Filter shape", "Decay", number("ms", 5.0, 10000.0, 400.0, Exponential, 0.0),
@@ -162,6 +190,10 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Where the filter stays while a note is held."),
     control(FILTER_RELEASE, "Filter shape", "Release", number("ms", 5.0, 10000.0, 150.0, Exponential, 0.0),
         "How long the filter takes to fall when a note ends."),
+    control(SWEEP_WAVE, "Filter sweep", "Wave", Kind::Choice(&SWEEP_WAVES, 0),
+        "The path that the sweep of the filter follows."),
+    control(SWEEP_SPEED, "Filter sweep", "Speed", number("Hz", 0.05, 20.0, 5.0, Exponential, 20.0),
+        "How fast the filter sweeps up and down."),
     control(VOLUME_ATTACK, "Volume shape", "Attack", number("ms", 1.0, 10000.0, 5.0, Exponential, 0.0),
         "How long the volume takes to rise when a note starts."),
     control(VOLUME_DECAY, "Volume shape", "Decay", number("ms", 5.0, 10000.0, 400.0, Exponential, 0.0),
@@ -178,6 +210,7 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "How far the pitch moves up and down."),
     control(WOBBLE, "Movement", "Filter wobble", number("octaves", 0.0, 4.0, 0.0, Linear, 20.0),
         "How far the brightness moves up and down."),
+    control(MOVEMENT_PANEL, "Movement", "Movement panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
     control(ONE_NOTE, "Playing", "One note at a time", Kind::Switch(false),
         "For bass lines and leads. Overlapping notes slide into each other."),
     control(GLIDE, "Playing", "Glide", number("ms", 0.0, 1000.0, 60.0, Linear, 0.0),
@@ -186,19 +219,21 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Slides between all notes, and not only overlapping ones. Works with one note at a time."),
     control(BEND_RANGE, "Playing", "Bend range", number("semitones", 0.0, 24.0, 2.0, Linear, 10.0),
         BEND_RANGE_HELP),
+    control(SLIDE_PANEL, "Playing", "Slide panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
     control(TOUCH_VOLUME, "Touch", "Volume", number("dB", 0.0, 40.0, 18.0, Linear, 20.0),
         "How much quieter the softest notes are."),
     control(TOUCH_BRIGHTNESS, "Touch", "Brightness", number("octaves", 0.0, 4.0, 1.0, Linear, 20.0),
         "How much darker the softest notes are."),
     control(SPREAD, "Output", "Stereo spread", number("%", 0.0, 100.0, 0.0, Linear, 20.0),
-        "Moves the two tones apart, towards the left and right speakers."),
+        "Moves the two waves apart, towards the left and right speakers."),
     control(OUTPUT_LEVEL, "Output", "Level", number("dB", -60.0, 6.0, 0.0, Linear, 20.0),
         "How loud the whole synth is. The lowest setting is silent."),
+    control(SPREAD_PANEL, "Output", "Spread panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
 ];
 
 /// For each id, its place in [`CONTROLS`]. Others have a place past the end.
-static PLACES: [u8; 92] = {
-    let mut places = [u8::MAX; 92];
+static PLACES: [u8; 93] = {
+    let mut places = [u8::MAX; 93];
     let mut i = 0;
     while i < COUNT {
         places[CONTROLS[i].id.0 as usize] = i as u8;
@@ -317,30 +352,31 @@ mod tests {
                 "-100.0 to 100.0 %, 0.0, Linear, 20.0",
             ),
             (6, "Simple: Width", "-100.0 to 100.0 %, 0.0, Linear, 20.0"),
-            (10, "Tone 1: Wave", "Sine Triangle Saw Square, 2"),
+            (10, "Wave 1: Wave", "Sine Triangle Saw Square, 2"),
             (
                 11,
-                "Tone 1: Tuning",
+                "Wave 1: Tuning",
                 "-24.0 to 24.0 semitones, 0.0, Linear, 20.0",
             ),
             (
                 12,
-                "Tone 1: Fine tuning",
+                "Wave 1: Fine tuning",
                 "-100.0 to 100.0 cents, 0.0, Linear, 20.0",
             ),
-            (13, "Tone 1: Level", "-60.0 to 0.0 dB, 0.0, Linear, 20.0"),
-            (20, "Tone 2: Wave", "Sine Triangle Saw Square, 2"),
+            (13, "Wave 1: Level", "-60.0 to 0.0 dB, 0.0, Linear, 20.0"),
+            (20, "Wave 2: Wave", "Sine Triangle Saw Square, 2"),
             (
                 21,
-                "Tone 2: Tuning",
+                "Wave 2: Tuning",
                 "-24.0 to 24.0 semitones, 0.0, Linear, 20.0",
             ),
             (
                 22,
-                "Tone 2: Fine tuning",
+                "Wave 2: Fine tuning",
                 "-100.0 to 100.0 cents, 2.0, Linear, 20.0",
             ),
-            (23, "Tone 2: Level", "-60.0 to 0.0 dB, -6.0, Linear, 20.0"),
+            (23, "Wave 2: Level", "-60.0 to 0.0 dB, -6.0, Linear, 20.0"),
+            (24, "Wave 2: On", "switch, on"),
             (
                 30,
                 "Filter: Cutoff",
@@ -356,6 +392,11 @@ mod tests {
                 33,
                 "Filter: Shape amount",
                 "-6.0 to 6.0 octaves, 1.0, Linear, 20.0",
+            ),
+            (
+                34,
+                "Filter: Filter panel",
+                "As the controls say On Off Removed, 0",
             ),
             (
                 40,
@@ -376,6 +417,16 @@ mod tests {
                 43,
                 "Filter shape: Release",
                 "5.0 to 10000.0 ms, 150.0, Exponential, 0.0",
+            ),
+            (
+                44,
+                "Filter sweep: Wave",
+                "As Movement Sine Triangle Falling Square, 0",
+            ),
+            (
+                45,
+                "Filter sweep: Speed",
+                "0.05 to 20.0 Hz, 5.0, Exponential, 20.0",
             ),
             (
                 50,
@@ -413,6 +464,11 @@ mod tests {
                 "Movement: Filter wobble",
                 "0.0 to 4.0 octaves, 0.0, Linear, 20.0",
             ),
+            (
+                64,
+                "Movement: Movement panel",
+                "As the controls say On Off Removed, 0",
+            ),
             (70, "Playing: One note at a time", "switch, off"),
             (71, "Playing: Glide", "0.0 to 1000.0 ms, 60.0, Linear, 0.0"),
             (72, "Playing: Always glide", "switch, off"),
@@ -420,6 +476,11 @@ mod tests {
                 73,
                 "Playing: Bend range",
                 "0.0 to 24.0 semitones, 2.0, Linear, 10.0",
+            ),
+            (
+                74,
+                "Playing: Slide panel",
+                "As the controls say On Off Removed, 0",
             ),
             (80, "Touch: Volume", "0.0 to 40.0 dB, 18.0, Linear, 20.0"),
             (
@@ -433,6 +494,11 @@ mod tests {
                 "0.0 to 100.0 %, 0.0, Linear, 20.0",
             ),
             (91, "Output: Level", "-60.0 to 6.0 dB, 0.0, Linear, 20.0"),
+            (
+                92,
+                "Output: Spread panel",
+                "As the controls say On Off Removed, 0",
+            ),
         ];
         let found = descriptor().parameters;
         assert_eq!(found.len(), expected.len());
@@ -476,7 +542,7 @@ mod tests {
                 assert_eq!(CONTROLS[i].limit(value), parameter.limit(value));
             }
         }
-        for id in [0, 7, 92, u32::MAX] {
+        for id in [0, 7, 93, u32::MAX] {
             assert_eq!(place(ParameterId(id)), None);
         }
     }

@@ -1969,6 +1969,23 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        id: PresetId(223),
+        name: "Plain waves",
+        category: Category::Keys,
+        about: "Simple, clean",
+        also: "basic init start empty scratch sine triangle",
+        values: &[
+            (WAVE_1, 0.0),
+            (WAVE_2, 1.0),
+            (TUNING_2, 12.0),
+            (FINE_2, 0.0),
+            (LEVEL_2, -9.0),
+            (FILTER_PANEL, PANEL_REMOVED),
+            (VOLUME_DECAY, 600.0),
+            (VOLUME_SUSTAIN, 40.0),
+        ],
+    },
+    Preset {
         id: PresetId(13),
         name: "Village Hall",
         category: Category::Organ,
@@ -3924,8 +3941,8 @@ mod tests {
         let groups = [
             Bass, Lead, Pluck, Bells, Keys, Organ, Pad, Strings, Brass, Effects,
         ];
-        assert_eq!(groups.map(count), [21, 18, 14, 10, 11, 6, 17, 8, 8, 8]);
-        assert_eq!(PRESETS.len(), 121);
+        assert_eq!(groups.map(count), [21, 18, 14, 10, 12, 6, 17, 8, 8, 8]);
+        assert_eq!(PRESETS.len(), 122);
     }
 
     #[test]

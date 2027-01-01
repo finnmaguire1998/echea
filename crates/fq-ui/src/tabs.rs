@@ -14,6 +14,9 @@ use crate::{
 const GAP: f32 = 4.0;
 /// The line below the chosen tab.
 const LINE: f32 = 1.0;
+/// The dot after a name that is marked, and the space before it.
+const DOT: f32 = 4.0;
+const DOT_GAP: f32 = 4.0;
 
 // What moves by itself.
 const LINE_X: u8 = 0;
@@ -25,6 +28,8 @@ const BRIGHT: u8 = 2;
 pub struct Tabs {
     label: String,
     names: Vec<String>,
+    /// Which names have a dot. Any that are missing have none.
+    marked: Vec<bool>,
     shaped: Vec<TextLayout>,
     selected: usize,
     height: f32,
@@ -40,6 +45,7 @@ impl Tabs {
         Self {
             label: label.into(),
             names: tabs.iter().map(|name| (*name).to_owned()).collect(),
+            marked: Vec::new(),
             shaped: Vec::new(),
             selected: 0,
             height: look::CONTROL_HEIGHT,
@@ -63,6 +69,15 @@ impl Tabs {
         if index < self.names.len() {
             self.selected = index;
         }
+    }
+
+    /// Puts a small dot after the names of these tabs. Returns whether that is a change.
+    pub fn mark(&mut self, marked: &[bool]) -> bool {
+        let changed = self.marked != marked;
+        if changed {
+            self.marked = marked.to_vec();
+        }
+        changed
     }
 
     /// Changes the words on the tabs. There must be as many as before.
@@ -178,6 +193,11 @@ impl Widget for Tabs {
                 ],
                 color: theme.faint_text().mix(theme.text(), bright),
             });
+            if self.marked.get(index) == Some(&true) {
+                let x = row.x + x + self.padding + name.width() + DOT_GAP;
+                let dot = Rect::new(x, row.y + (row.h - DOT) / 2.0, DOT, DOT);
+                scene.fill(dot, DOT / 2.0, theme.accent());
+            }
         }
     }
 
@@ -281,6 +301,31 @@ mod tests {
             actions(f.down([x, row.y + 1.0], 1, NONE)),
             [Action::Selected(1)]
         );
+    }
+
+    #[test]
+    fn a_marked_tab_has_a_dot_after_its_name() {
+        let (mut f, id) = three();
+        f.clear_focus();
+        let count = f.painted().len();
+        let tabs = f.tree.get_mut::<Tabs>(id).unwrap();
+        assert!(tabs.mark(&[false, true, false]));
+        assert!(!tabs.mark(&[false, true, false]));
+        let [x, width] = tabs.places().nth(1).unwrap();
+        let row = f.tree.rect(id);
+        let painted = f.painted();
+        assert_eq!(painted.len(), count + 1);
+        let dots = painted.into_iter().filter_map(|item| match item {
+            Primitive::Quad { rect, fill, .. } if rect.w == DOT => Some((rect, fill)),
+            _ => None,
+        });
+        let dots: Vec<_> = dots.collect();
+        let [(dot, color)] = dots[..] else {
+            panic!("{dots:?}");
+        };
+        assert_eq!(color, f.tree.theme().accent());
+        let end = row.x + x + width;
+        assert!(dot.x > end - look::PADDING && dot.x + dot.w < end);
     }
 
     fn three() -> (Fixture, WidgetId) {
