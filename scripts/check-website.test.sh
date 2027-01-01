@@ -20,8 +20,9 @@ site() {
 <a href="/echea/">Home</a> <a href="/echea/#features">Features</a>
 <img src="img/a.webp" alt="">
 <button data-track="drums">Drums</button>
-<button data-clip="fx-echo">Echo</button>
 PAGE
+  mkdir "$tmp/site/features"
+  echo '<button data-clip="fx-echo">Echo</button>' >"$tmp/site/features/index.html"
 }
 
 # Usage: run <name> <expected status> [text expected in the report]
@@ -50,9 +51,8 @@ site; add '<img srcset="//example.com/a.webp 2x">'; run "a picture from elsewher
 site; add '<style>body{background:url("https://example.com/a.png")}</style>'; run "a style that loads from elsewhere" 1 "another site"
 site; add '<style>@import "https://example.com/a.css";</style>'; run "an imported style sheet" 1 "another site"
 site; add '<script>fetch("https://example.com/")</script>'; run "a request from the script" 1 "another site"
-site; sed -i.bak '/data-track/d' "$tmp/site/index.html"; run "no tracks" 1 "no page has tracks"
-site; sed -i.bak '/data-clip/d' "$tmp/site/index.html"; run "no effects" 1 "no page has effects"
-site; sed -i.bak '/data-clip/d' "$tmp/site/index.html"; mkdir "$tmp/site/features"; echo '<button data-clip="fx-echo">Echo</button>' >"$tmp/site/features/index.html"; run "effects on another page" 0
+site; sed -i.bak '/data-track/d' "$tmp/site/index.html"; run "no tracks" 1 "index.html has no tracks"
+site; rm "$tmp/site/features/index.html"; run "no effects" 1 "features/index.html has no effects"
 site; add '<img src=https://example.com/a.png>'; run "an unquoted address elsewhere" 1 "another site"
 site; add '<img src=img/missing.png>'; run "an unquoted missing picture" 1 "img/missing.png"
 site; add '<img alt="a>b" src="https://example.com/a.png">'; run "a bracket in an attribute" 1 "another site"

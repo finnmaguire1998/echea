@@ -139,7 +139,7 @@ footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-s
 </head>
 <body>
 <header><div class="in">
-<a class="name" href={base} data-page="" aria-current={current('')}>Echea</a>
+<a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}>Echea</a>
 <nav aria-label="Pages">
 {pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
 </nav>

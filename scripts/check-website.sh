@@ -58,8 +58,8 @@ for my $source (@sources) {
         # The sounds the script fetches are named by the buttons that play them.
         my @tracks = $markup =~ /\sdata-track="([^"]+)"/g;
         my @clips = $markup =~ /\sdata-clip="([^"]+)"/g;
-        $tracks_seen += @tracks;
-        $clips_seen += @clips;
+        $tracks_seen ||= @tracks && $name eq 'index.html';
+        $clips_seen ||= @clips && $name eq 'features/index.html';
         push @files, map { "$BASE/audio/$_.mp3" } @tracks, @clips;
     }
 
@@ -89,8 +89,8 @@ for my $source (@sources) {
     }
 }
 
-$problems{'no page has tracks (data-track)'} = 1 unless $tracks_seen;
-$problems{'no page has effects (data-clip)'} = 1 unless $clips_seen;
+$problems{'index.html has no tracks (data-track)'} = 1 unless $tracks_seen;
+$problems{'features/index.html has no effects (data-clip)'} = 1 unless $clips_seen;
 print "$_\n" for sort keys %problems;
 exit(%problems ? 1 : 0);
 PERL

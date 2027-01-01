@@ -150,11 +150,20 @@ test('each header link opens its page, which it then marks', async ({ page }) =>
   for (const [path, heading] of [...pages.slice(1), pages[0]]) {
     const link = page.locator(`header a[data-page="${path}"]`);
     await link.click();
-    await expect(page).toHaveURL(new RegExp(`/echea/${path}$`));
+    // The home page's own name link stays on the page, so that the song keeps playing.
+    await expect(page).toHaveURL(new RegExp(`/echea/${path}(#top)?$`));
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
     await expect(link).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('header a[aria-current]')).toHaveCount(1);
   }
+});
+
+test('the name in the header does not stop the song on the home page', async ({ page }) => {
+  const play = page.locator('#play');
+  await play.click();
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('header .name').click();
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the header links to the code on GitHub, and everything in it is easy to tap', async ({ page }) => {
