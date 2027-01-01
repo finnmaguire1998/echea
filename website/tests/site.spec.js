@@ -416,3 +416,8 @@ test('the header links to Help, and marks it on every help page', async ({ page 
     await expect(link).toHaveAttribute('aria-current', 'page');
   }
 });
+
+test('the first beat guide keeps its own opening sentence', async ({ page }) => {
+  await page.goto('./help/first-beat/');
+  await expect(page.locator('article .lead')).toHaveText('You will make a two-bar beat with a bass line, and save it as a sound file.');
+});
