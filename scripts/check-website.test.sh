@@ -69,6 +69,8 @@ site; mkdir "$tmp/site/help"; echo '<img src="../img/a.webp">' >"$tmp/site/help/
 site; mkdir "$tmp/site/help"; echo '<img src="img/a.webp">' >"$tmp/site/help/index.html"; run "a wrong path in a page in a folder" 1 "help/index.html"
 site; echo 'fetch("https://example.com/")' >"$tmp/site/a.js"; run "a script file that loads from elsewhere" 1 "another site"
 site; echo 'body{background:url(img/missing.png)}' >"$tmp/site/a.css"; run "a style sheet naming a missing file" 1 "img/missing.png"
+site; add '<code>git clone https://example.com/a</code>'; run "an address shown as a command to type" 0
+site; add '<code><img src="https://example.com/a.png"></code>'; run "a picture from elsewhere inside code" 1 "another site"
 count=$((count + 1))
 site
 if ! "$check" "$tmp/site/" >"$tmp/out" 2>&1; then
