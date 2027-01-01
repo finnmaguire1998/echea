@@ -170,8 +170,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - A new drum track has sixteen pads, with a drum on six of them. Add more drums to the empty ones, and use the arrows to reach further pads.
 - Give each pad its own effects, volume and pan. Mute it, or hear it alone.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
-- Drag a pad to move it, or to swap it with another. Its notes go with it.
-- Right-click a pad to rename it, change its colour or remove it.
+- Drag a pad to move it, or to swap it with another. Its notes go with it. From the keyboard, hold ⌥ and press an arrow, or find "Move the pad".
+- Right-click a pad to rename it, change its colour or remove it. Find also changes the colour of the chosen pad.
 - Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.

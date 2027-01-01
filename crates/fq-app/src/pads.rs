@@ -72,6 +72,36 @@ impl Choice {
     ];
 }
 
+/// A way a pad moves from the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Way {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Up, Self::Down];
+
+    /// How many pads to the right and up that is.
+    pub fn steps(self) -> (isize, isize) {
+        match self {
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+            Self::Up => (0, 1),
+            Self::Down => (0, -1),
+        }
+    }
+}
+
+/// The place this far to the right and up from another, if there is a pad there.
+pub fn place_beside(place: usize, (right, up): (isize, isize)) -> Option<usize> {
+    let column = (place % ACROSS).checked_add_signed(right)?;
+    let line = (place / ACROSS).checked_add_signed(up)?;
+    (column < ACROSS && line < ACROSS).then_some(line * ACROSS + column)
+}
+
 /// What someone asked of a pad.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Asked {
@@ -83,8 +113,10 @@ pub enum Asked {
     Drag([f32; 2]),
     /// It was let go there, or put back if it is `None`.
     Drop(Option<[f32; 2]>),
-    /// The keyboard goes to the pad this far to the right and up.
-    Step(isize, isize),
+    /// The keyboard goes to the pad this way.
+    Step(Way),
+    /// The pad goes that way, and swaps with one that is there.
+    Move(Way),
 }
 
 /// What a pad shows. An empty one has no name.
@@ -302,16 +334,22 @@ impl Widget for DrumPad {
                 key,
                 modifiers,
                 repeat,
-            } if !modifiers.command => {
-                let step = match key {
-                    Key::Left => Some((-1, 0)),
-                    Key::Right => Some((1, 0)),
-                    Key::Up => Some((0, 1)),
-                    Key::Down => Some((0, -1)),
+                // Where Option is Control, it counts as both.
+            } if !modifiers.command || modifiers.word => {
+                let way = match key {
+                    Key::Left => Some(Way::Left),
+                    Key::Right => Some(Way::Right),
+                    Key::Up => Some(Way::Up),
+                    Key::Down => Some(Way::Down),
                     _ => None,
                 };
-                if let Some((right, up)) = step {
-                    self.ask(Asked::Step(right, up), ctx);
+                if let Some(way) = way {
+                    let asked = if modifiers.word {
+                        Asked::Move(way)
+                    } else {
+                        Asked::Step(way)
+                    };
+                    self.ask(asked, ctx);
                     return Handled::Yes;
                 }
                 match key {
