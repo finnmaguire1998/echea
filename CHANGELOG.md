@@ -16,7 +16,7 @@ The first version. It runs on macOS.
 
 ### Instruments and sounds
 
-- 121 synth sounds, and a synth with simple dials or every control.
+- 122 synth sounds, and a synth with simple dials or every control.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
