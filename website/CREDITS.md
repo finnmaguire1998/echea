@@ -8,3 +8,13 @@ Everything here was made with Echea itself, using the demo song "Evening walk", 
 | `public/img/steps-*.webp`, `public/img/sound-*.webp`, `public/img/pads-*.webp`, `public/img/mixer-*.webp` | Parts of the window | GPL-3.0-or-later |
 | `public/audio/drums.mp3`, `bass.mp3`, `keys.mp3`, `melody.mp3`, `air.mp3` | The five tracks of the demo song | CC0 |
 | `public/audio/fx-*.mp3` | The melody with no effect, echo, reverb, filter and tone | CC0 |
+
+The GitHub mark in the header is `mark-github` from [Octicons](https://github.com/primer/octicons), used under the MIT licence:
+
+> Copyright (c) 2026 GitHub Inc.
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
