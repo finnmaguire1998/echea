@@ -394,6 +394,7 @@ impl<O: Output> Studio<O> {
             ActionId::WindowZoomOut => "Zoom the window out",
             ActionId::WindowZoomReset => "Window at actual size",
             ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
+            ActionId::MatchMac => "Theme: Match the Mac",
             ActionId::RestoreShortcuts => "Restore all shortcuts",
             ActionId::Louder => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Louder",
@@ -1122,6 +1123,7 @@ impl<O: Output> Studio<O> {
                 self.zoom_window(action);
             }
             ActionId::Theme(theme) => self.choose_theme(theme),
+            ActionId::MatchMac => self.match_mac(),
             ActionId::Louder | ActionId::Quieter => {
                 let louder = action == ActionId::Louder;
                 self.roll().change_lane(louder, !repeat);

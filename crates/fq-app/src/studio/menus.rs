@@ -17,6 +17,7 @@ impl<O: Output> Studio<O> {
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,
             theme: self.theme(),
+            follows_mac: self.follows_mac(),
             exporting: self.is_exporting(),
             full_screen,
         };

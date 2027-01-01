@@ -285,6 +285,10 @@ impl Ids {
 pub struct Studio<O> {
     tree: Tree,
     ids: Ids,
+    /// The theme chosen, and whether it follows the Mac.
+    chosen_theme: theme_file::Saved,
+    /// The Mac is dark, as far as the window has said.
+    mac_is_dark: bool,
     /// Where the theme is remembered, if anywhere.
     folder: Option<PathBuf>,
     /// How large everything in the window is.
@@ -423,8 +427,8 @@ impl<O: Output> Studio<O> {
         let shortcuts = Shortcuts::with(&chosen.shortcuts);
         let clicks = click_file::load(folder);
         let mut tree = Tree::new(Shell::new());
-        let theme = theme_file::load(folder);
-        tree.set_theme(theme);
+        let chosen_theme = theme_file::load_saved(folder);
+        tree.set_theme(chosen_theme.theme);
         // Only a key brings it.
         tree.hide_ring();
         let root = tree.root();
@@ -534,6 +538,8 @@ impl<O: Output> Studio<O> {
         let mut studio = Self {
             tree,
             ids,
+            chosen_theme,
+            mac_is_dark: true,
             folder: folder.map(Path::to_path_buf),
             clipboard: Box::new(clipboard),
             clipboard_error: None,
@@ -640,8 +646,44 @@ impl<O: Output> Studio<O> {
 
     /// Changes every colour, and remembers that. Draw again afterwards.
     fn choose_theme(&mut self, theme: Theme) {
+        self.chosen_theme.theme = theme;
+        self.chosen_theme.follows = false;
+        if theme.is_dark() {
+            self.chosen_theme.dark = theme;
+        }
         self.tree.set_theme(theme);
-        theme_file::save(self.folder.as_deref(), theme);
+        theme_file::save_saved(self.folder.as_deref(), self.chosen_theme);
+    }
+
+    /// Whether the app turns light and dark with the Mac. The window must not be told its
+    /// appearance then, or it would only say that back.
+    pub fn follows_mac(&self) -> bool {
+        self.chosen_theme.follows
+    }
+
+    /// The window says whether the Mac is dark. Returns whether to draw again.
+    pub fn set_mac_dark(&mut self, dark: bool) -> bool {
+        self.mac_is_dark = dark;
+        self.follows_mac() && self.show_theme()
+    }
+
+    fn match_mac(&mut self) {
+        self.chosen_theme.follows = true;
+        self.chosen_theme.theme = self.chosen_theme.dark;
+        theme_file::save_saved(self.folder.as_deref(), self.chosen_theme);
+        self.show_theme();
+    }
+
+    /// Takes the theme that suits the Mac. Returns whether that is a change.
+    fn show_theme(&mut self) -> bool {
+        let theme = if self.mac_is_dark {
+            self.chosen_theme.dark
+        } else {
+            Theme::Light
+        };
+        let changed = self.tree.theme() != theme;
+        self.tree.set_theme(theme);
+        changed
     }
 
     /// How much to enlarge everything in a window of this many of the system's points.

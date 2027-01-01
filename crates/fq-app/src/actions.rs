@@ -150,6 +150,8 @@ pub enum ActionId {
     WindowZoomReset,
     /// The colours of the whole window.
     Theme(Theme),
+    /// Light when the Mac is light, and dark when it is dark.
+    MatchMac,
     RestoreShortcuts,
     Louder,
     Quieter,
@@ -279,6 +281,7 @@ pub fn all() -> Vec<ActionId> {
         Theme(look::Theme::Charcoal),
         Theme(look::Theme::Black),
         Theme(look::Theme::Light),
+        MatchMac,
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
         Note(NoteAction::Cut),
@@ -419,6 +422,7 @@ impl ActionId {
             Self::Theme(Theme::Charcoal) => "theme.charcoal",
             Self::Theme(Theme::Black) => "theme.black",
             Self::Theme(Theme::Light) => "theme.light",
+            Self::MatchMac => "theme.match",
             Self::RestoreShortcuts => "view.restore_shortcuts",
             Self::Louder => "notes.louder",
             Self::Quieter => "notes.quieter",
@@ -571,6 +575,7 @@ impl ActionId {
             | Self::WindowZoomOut
             | Self::WindowZoomReset
             | Self::Theme(_)
+            | Self::MatchMac
             | Self::RestoreShortcuts => "View",
             Self::SendFeedback => "Help",
             Self::Note(_)
@@ -672,6 +677,7 @@ impl ActionId {
             Self::WindowZoomReset => "usual 100% scale interface text size",
             Self::Theme(theme) if theme.is_dark() => "colours colors appearance dark mode",
             Self::Theme(_) => "colours colors appearance bright mode",
+            Self::MatchMac => "colours colors appearance system automatic light dark mode",
             Self::RestoreShortcuts => "reset default",
             Self::Louder | Self::Quieter => "velocity volume",
             Self::Steps => "step sequencer drums beat pattern boxes",
@@ -1308,6 +1314,7 @@ mod tests {
             "theme.charcoal",
             "theme.black",
             "theme.light",
+            "theme.match",
             "view.restore_shortcuts",
             "notes.choose_all",
             "notes.cut",

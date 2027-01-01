@@ -188,6 +188,8 @@ struct App {
     menu_bar: Option<fq_platform::menu::MenuBar>,
     /// The theme that the title bar matches.
     theme: Theme,
+    /// The title bars were last left to follow the Mac.
+    follows_mac: bool,
     /// The window that files were last held over.
     files_in: Place,
     /// Files that were dropped and are not with the studio yet.
@@ -230,6 +232,12 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         self.watch_typing(&window);
+        // Before the first frame, so that it is not in the other theme.
+        if self.studio.follows_mac() {
+            self.follows_mac = true;
+            self.ask_the_mac(&window);
+            self.theme = self.studio.theme();
+        }
         let window = Arc::new(window);
         let size = window.inner_size();
         let gpu = WindowRenderer::new(window.clone(), size.width, size.height)?;
@@ -269,6 +277,15 @@ impl App {
         // Waking only fails when the app is closing.
         let wake = move || drop(messages.send_event(Message::Text));
         self.typing.watch(window, wake);
+    }
+
+    /// Lets a window follow the Mac again, and hears from it whether that is dark.
+    fn ask_the_mac(&mut self, window: &Window) {
+        window.set_theme(None);
+        if let Some(theme) = window.theme() {
+            self.studio
+                .set_mac_dark(theme == winit::window::Theme::Dark);
+        }
     }
 
     /// Opens or closes the windows of the sections, as the studio wants them.
@@ -354,7 +371,7 @@ impl App {
             .with_title(own_title(place, &self.studio.title().0))
             .with_inner_size(LogicalSize::<f32>::from(place.first_size()))
             .with_min_inner_size(LogicalSize::<f32>::from(place.smallest_size()))
-            .with_theme(Some(title_bar_style(self.theme)))
+            .with_theme((!self.follows_mac).then(|| title_bar_style(self.theme)))
             // Until it is in its place.
             .with_visible(false);
         let window = event_loop
@@ -498,12 +515,20 @@ impl App {
             return;
         };
         let buttons = window::window_buttons(&main.window);
+        let follows = self.studio.follows_mac();
+        let turned = std::mem::replace(&mut self.follows_mac, follows) != follows;
+        if turned && follows {
+            let windows: Vec<_> = self.panes.iter().map(|pane| pane.window.clone()).collect();
+            for window in windows {
+                self.ask_the_mac(&window);
+            }
+        }
         let theme = self.studio.theme();
         let themed = std::mem::replace(&mut self.theme, theme) != theme;
         let mut main_size = Size::new(0.0, 0.0);
         let mut zoomed = false;
         for pane in &mut self.panes {
-            if themed {
+            if !follows && (themed || turned) {
                 pane.window.set_theme(Some(title_bar_style(theme)));
             }
             let size = pane.size();
@@ -908,6 +933,12 @@ impl ApplicationHandler<Message> for App {
                 self.save_at = Some(Instant::now() + SETTLED);
             }
             WindowEvent::Occluded(false) => pane.window.request_redraw(),
+            WindowEvent::ThemeChanged(theme) => {
+                let dark = *theme == winit::window::Theme::Dark;
+                if self.studio.set_mac_dark(dark) {
+                    self.show_change();
+                }
+            }
             WindowEvent::RedrawRequested => self.draw(event_loop, place),
             WindowEvent::HoveredFile(path) => {
                 self.files_in = place;
@@ -1108,6 +1139,7 @@ fn run() -> Result<(), String> {
         smoke_test: options.smoke_test,
         sound_stats: options.sound_stats,
         theme: studio.theme(),
+        follows_mac: false,
         studio,
         watch: None,
         watched: false,

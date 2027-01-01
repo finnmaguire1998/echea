@@ -35,12 +35,12 @@ The first version. It runs on macOS.
 - Make up a melody in the song's key.
 - Move or copy a drum pad to a track of its own.
 - A mixer with volume, pan, mute, solo and level meters.
-- Open the Mixer in a window of its own, beside the notes or on another screen.
+- Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
 
 ### The app
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
-- Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
 - Send feedback from the app, as a ready-filled email.
 
 ### Instrument maker
