@@ -46,6 +46,7 @@ use crate::{
     midi::Keyboards,
     mixer::Mixer,
     move_lane::Lane,
+    new_sound_file::{self, NewSound},
     outputs::Outputs,
     pack_window::PackWindow,
     packs::Library,
@@ -78,11 +79,13 @@ mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
 mod instrument;
+mod kept;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod mixing;
+mod new_sound;
 #[cfg(test)]
 mod pack_tests;
 mod packs;
@@ -347,6 +350,10 @@ pub struct Studio<O> {
     try_once_read: Option<fq_devices::presets::PresetId>,
     rail: Rail,
     browser: browser::Browser,
+    /// The searches that are kept, and what is being done with one.
+    searches: kept::Searches,
+    /// The sound that new synth tracks start with, if one was chosen.
+    new_sound: Option<NewSound>,
     /// The sound that is being dragged from the panel, and where it would land.
     dragged: Option<panel::Dragged>,
     /// The sounds that are being tried on a track.
@@ -573,6 +580,8 @@ impl<O: Output> Studio<O> {
             try_once_read: None,
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
+            searches: kept::Searches::load(folder),
+            new_sound: new_sound_file::load(folder),
             dragged: None,
             trying: None,
             reshape: reshape_widgets,
@@ -630,6 +639,8 @@ impl<O: Output> Studio<O> {
         studio.roll().set_marks_crowded(marks);
         studio.load_heights();
         studio.start_browser();
+        studio.show_searches();
+        studio.show_new_sound();
         studio.show_song();
         studio.refresh();
         studio
@@ -889,6 +900,7 @@ impl<O: Output> Studio<O> {
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
         self.follow_typing_length(event);
+        self.follow_naming_search(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
@@ -937,10 +949,10 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if let Some(asked) = self.instruments.asked(&self.tree, id, &action) {
-                if asked == crate::instruments::Request::Files {
-                    self.use_files_tab(id, &action, text);
-                } else {
-                    self.use_instruments(asked, text);
+                match asked {
+                    crate::instruments::Request::Files => self.use_files_tab(id, &action, text),
+                    crate::instruments::Request::Kept => self.use_kept(id, &action, text),
+                    asked => self.use_instruments(asked, text),
                 }
                 redraw = true;
                 continue;
@@ -1045,6 +1057,7 @@ impl<O: Output> Studio<O> {
         if let Event::SecondaryDown { point, .. } = *event {
             redraw |= self.open_context(point, outcome.used, text);
         }
+        redraw |= self.open_context_by_key(event, text);
         self.edit_notes();
         self.change_sound(sound_edits);
         if matches!(event, Event::PointerUp { .. } | Event::PointerCancel) {
@@ -2708,6 +2721,8 @@ mod instrument_tests;
 #[cfg(test)]
 mod keep_tests;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod key_tests;
 #[cfg(test)]
 mod lane_tests;
@@ -2727,6 +2742,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod new_sound_tests;
 #[cfg(test)]
 mod note_move_tests;
 #[cfg(test)]

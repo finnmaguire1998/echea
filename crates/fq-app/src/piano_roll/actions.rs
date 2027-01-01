@@ -12,8 +12,8 @@ impl PianoRoll {
             NoteAction::Fit => true,
             _ if self.is_dragging() => false,
             NoteAction::ChooseAll | NoteAction::Quantise => self.reachable().next().is_some(),
-            // A synth part with no notes can be given a melody.
-            NoteAction::Reshape => !self.is_drums() || self.reachable().next().is_some(),
+            // A part with no notes can be given a melody, or a rhythm if it has drums.
+            NoteAction::Reshape => !self.is_drums() || !self.drums().is_empty(),
             NoteAction::Paste => !self.copied.is_empty(),
             NoteAction::Cut
             | NoteAction::Copy

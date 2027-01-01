@@ -19,7 +19,7 @@ use fq_engine::channel::{Channel, ChannelControls};
 use fq_engine::dealer::{DealerControls, PadControls, PadLine};
 use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
 use fq_engine::engine::Controller;
-use fq_engine::meter::Peak;
+use fq_engine::meter::{Peak, Reading};
 use fq_engine::nodes::Mix;
 use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
@@ -338,6 +338,14 @@ impl Rack {
         peaks.fold(Peak::default(), Peak::max)
     }
 
+    /// What this effect of a pad heard and did since the last call, while watched. `None` if
+    /// it never says, or is not here.
+    pub fn take_reading(&self, id: DeviceId) -> Option<Reading> {
+        let places = self.places.iter();
+        let readings = places.filter_map(|place| place.row.take_reading(id));
+        readings.reduce(Reading::and)
+    }
+
     /// Frees what the engine no longer uses.
     pub fn collect_garbage(&mut self) {
         self.dealer.collect_garbage();
@@ -579,7 +587,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use fq_devices::drum::DrumKind;
-    use fq_devices::{drum_kit, echo, filter, one_drum, reverb, sampler, synth};
+    use fq_devices::{compressor, drum_kit, echo, filter, one_drum, reverb, sampler, synth};
     use fq_engine::device::{DeviceEvent, DeviceKind, NoteKey};
     use fq_engine::live::live_queue;
     use fq_engine::player::{LiveAction, LiveKey, LiveNote, Played};
@@ -1953,6 +1961,46 @@ mod tests {
             assert_eq!(take(snare), expected);
             assert_eq!(take(effect), expected / 2.0);
             assert_eq!((take(clap), take(snare)), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_compressor_on_a_pad_says_what_it_did() {
+        let (mut song, track) = song(Track::RACK);
+        let snare = add_sound(&mut song, track, 38, Some(zone(SNARE, 9_000)));
+        add_note(&mut song, track, 38, 0, 127);
+        let effect = add_effect(&mut song, Chain::Pad(snare), compressor::ID);
+        // The same one on the whole track has readings of its own.
+        let whole = add_effect(&mut song, Chain::Track(track), compressor::ID);
+        let quieter = Command::SetControl(whole, ControlId(compressor::STRENGTH.0), Some(1.0));
+        song.apply(quieter).unwrap();
+        let sounds = sounds();
+        // All of the sound, and a bit more, which is silent.
+        let played = recording(0, 9_000);
+        let energy: f64 = played.iter().map(|s| 2.0 * f64::from(*s).powi(2)).sum();
+        for watched in [None, Some(track)] {
+            let mut playback = playback(RATE, 256, built_in);
+            playback.band.watch_levels(watched);
+            playback.band.play_from(0);
+            let mut heard = Vec::new();
+            for _ in 0..40 {
+                playback.band.update(&song, &sounds).unwrap();
+                heard.extend(hear(&mut playback, 256));
+            }
+            let readings = [effect, whole].map(|id| playback.band.take_device_reading(id));
+            if watched.is_none() {
+                assert_eq!(readings, [None, None]);
+                continue;
+            }
+            let [pad, whole] = readings.map(Option::unwrap);
+            assert_eq!(pad.level, peak(&played));
+            assert!(pad.down_db > 1.0, "{pad:?}");
+            let same = |a: f64, b: f64| (10.0 * (a / b).log10()).abs() < 0.01;
+            assert!(same(pad.energy_in, energy), "{pad:?}, {energy}");
+            let energy: f64 = heard.iter().map(|s| 2.0 * f64::from(*s).powi(2)).sum();
+            assert!(same(pad.energy_out, energy), "{pad:?}, {energy}");
+            assert!(same(whole.energy_in, energy), "{whole:?}, {energy}");
+            assert_eq!((whole.level, whole.down_db), (peak(&heard), 0.0));
         }
     }
 

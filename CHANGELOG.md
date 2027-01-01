@@ -31,6 +31,7 @@ The first version. It runs on macOS.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
+- Spread hits evenly over a drum row, or make another version of a beat.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.

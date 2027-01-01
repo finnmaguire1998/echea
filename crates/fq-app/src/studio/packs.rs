@@ -21,6 +21,9 @@ pub struct Coming {
     item: Item,
     /// The track that gets it. `None` makes a new one.
     on: Option<TrackId>,
+    /// It is for "Add track", which shows the new track's notes, and adds one with the
+    /// usual sound if this cannot be read.
+    added: bool,
     /// It is being tried, so it can be given back.
     tried: bool,
     /// The step of the try before it, which was kept while this one was being read.
@@ -98,7 +101,12 @@ impl<O: Output> Studio<O> {
             };
             match result {
                 Ok(files) => self.put_on_track(&coming, files),
-                Err(why) => self.note_message = Some(why),
+                Err(why) => {
+                    if coming.added {
+                        self.add_usual();
+                    }
+                    self.note_message = Some(why);
+                }
             }
             *text_changed = true;
         }
@@ -139,6 +147,7 @@ impl<O: Output> Studio<O> {
             token: self.packs_token,
             item,
             on: (!new).then_some(self.tracks.chosen),
+            added: false,
             tried: false,
             over: None,
         });
@@ -146,6 +155,13 @@ impl<O: Output> Studio<O> {
         // A large one takes a moment to copy.
         self.note_message = Some(format!("Reading “{}”…", item.name));
         true
+    }
+
+    /// The sound that is being read is for "Add track".
+    pub(super) fn mark_coming_as_added(&mut self) {
+        if let Some(coming) = &mut self.coming {
+            coming.added = true;
+        }
     }
 
     pub(super) fn mark_coming_as_tried(&mut self) {
@@ -250,7 +266,11 @@ impl<O: Output> Studio<O> {
             }
         }
         self.note_message = None;
-        self.try_once_read = Some(coming.item.id);
+        // "Add track" is quiet, as it is with the usual sound.
+        self.try_once_read = (!coming.added).then_some(coming.item.id);
         self.show_song();
+        if coming.added {
+            self.show_panel(NOTES, true);
+        }
     }
 }

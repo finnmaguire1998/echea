@@ -332,6 +332,17 @@ impl Theme {
     pub fn track(self, place: u8) -> Color {
         self.pick(track_hex(place))
     }
+
+    /// The colour of one of a synth's two waves, on a track with this place in the palette.
+    /// The first has the track's own, and the second is closer to the colour of words.
+    pub fn wave(self, place: u8, wave: usize) -> Color {
+        let track = self.track(place);
+        if wave == 0 {
+            track
+        } else {
+            track.mix(self.text(), 0.65)
+        }
+    }
 }
 
 /// [`Theme::track`] in each theme.
@@ -536,6 +547,24 @@ mod tests {
             assert_eq!(theme.track(TRACKS), theme.track(0));
             assert!(contrast(theme.text(), theme.chosen_row()) >= 4.5);
             assert!(contrast(theme.faint_text(), theme.card()) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn both_waves_are_easy_to_read_and_to_tell_apart() {
+        for theme in Theme::ALL {
+            for place in 0..TRACKS {
+                let waves = [0, 1].map(|wave| theme.wave(place, wave));
+                assert_eq!(waves[0], theme.track(place));
+                for wave in waves {
+                    for back in [theme.window(), theme.panel(), theme.card(), theme.control()] {
+                        let contrast = contrast(wave, back);
+                        assert!(contrast >= 4.5, "{theme:?}, {place}: {contrast}");
+                    }
+                }
+                let apart = apart(waves[0], waves[1]);
+                assert!(apart >= 0.06, "{theme:?}, {place}: {apart}");
+            }
         }
     }
 
