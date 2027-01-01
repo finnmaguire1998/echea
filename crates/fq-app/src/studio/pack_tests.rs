@@ -483,3 +483,73 @@ fn a_download_waits_for_another_app_and_can_be_cancelled_meanwhile() {
     t.settle_packs();
     assert!(names(&sounds).contains(&"orchestra".to_owned()));
 }
+
+#[test]
+fn a_new_track_takes_a_chosen_instrument_of_a_pack_and_the_usual_sound_once_it_has_gone() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.resize((1280.0, 800.0));
+    let sounds = t.sounds_folder(&folder, &Server::new(Does::Send));
+    let file = folder.join("orchestra.zip");
+    fs::write(&file, orchestra()).unwrap();
+    t.studio.drop_files(vec![file], None);
+    t.settle_packs();
+    let flute = t.recorded_item("Flute, plain").unwrap();
+    t.studio.choose_new_sound(Some(flute));
+    let usual = crate::sound_panel::sound_name(t.first_track());
+    let add = |t: &mut Test| {
+        t.studio.add_track(Track::SYNTH, &mut t.text);
+        t.settle_packs();
+    };
+    add(&mut t);
+    assert_eq!(t.studio.song().tracks().count(), 2);
+    assert_eq!(t.current().kind(), Track::RECORDED);
+    assert_eq!(t.current().recorded().unwrap().name, "Flute, plain");
+    assert!(t.undo(), "one step");
+    assert_eq!(t.studio.song().tracks().count(), 1);
+
+    // Another one, which has never been copied into the song, cannot be read.
+    let violin = t.recorded_item("Solo violin, short").unwrap();
+    t.studio.choose_new_sound(Some(violin));
+    let recording = files_in(&sounds).into_iter().find(|path| {
+        let violin = path.to_string_lossy().contains("violin-short");
+        violin && path.extension().is_some_and(|ending| ending == "wav")
+    });
+    let recording = recording.expect("the violin has a recording");
+    let bytes = fs::read(&recording).unwrap();
+    fs::remove_file(&recording).unwrap();
+    add(&mut t);
+    assert_eq!(t.studio.song().tracks().count(), 2);
+    assert_eq!(t.sound_of_chosen(), usual);
+    assert!(!t.status().is_empty(), "it says why");
+    assert!(t.undo());
+    fs::write(&recording, bytes).unwrap();
+    t.studio.choose_new_sound(t.recorded_item("Flute, plain"));
+
+    t.open_window();
+    t.press_pack(Act::Remove);
+    t.press_pack(Act::Removed);
+    t.settle_packs();
+    t.studio
+        .follow_pack_window(crate::pack_window::Asked::Close);
+    add(&mut t);
+    assert_eq!(t.studio.song().tracks().count(), 2);
+    assert_eq!(t.sound_of_chosen(), usual);
+    assert!(
+        t.status().starts_with("“Flute, plain” is not here"),
+        "{}",
+        t.status()
+    );
+}
+
+/// Every file below a folder.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let paths = entries.map(|entry| entry.path());
+    paths
+        .flat_map(|path| match path.is_dir() {
+            true => files_in(&path),
+            false => vec![path],
+        })
+        .collect()
+}
