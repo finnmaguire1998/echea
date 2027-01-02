@@ -98,3 +98,16 @@ fn lfo_frequencies_are_accurate_and_limited() {
         assert!(level.abs() < 0.001, "{set} Hz: {level}");
     }
 }
+
+#[test]
+fn an_lfo_says_where_it_is_in_its_cycle() {
+    let mut lfo = Lfo::new(1_000.0);
+    lfo.set_frequency(2.0);
+    lfo.reset(0.0);
+    for place in [0.0, 0.25, 0.5, 0.75, 0.0] {
+        // The step is rounded down, so it may still be just before the end.
+        let off = (lfo.place() - place + 0.5).rem_euclid(1.0) - 0.5;
+        assert!(off.abs() < 1e-5, "{place}: {}", lfo.place());
+        (0..125).for_each(|_| _ = lfo.next_sample());
+    }
+}

@@ -15,6 +15,7 @@ pub mod oscillator;
 pub mod oversample;
 pub mod resample;
 pub mod smoother;
+pub mod spectrum;
 
 mod phase;
 

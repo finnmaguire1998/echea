@@ -21,6 +21,7 @@ use crate::note_stage::{NoteStage, StageFull};
 use crate::phrase::{self, Phrase, PhrasePlace, Phrasing};
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::sample::{Recordings, Runs, Sample, free_unused};
+use crate::scope::Scope;
 pub use crate::slides::PatternSlide;
 use crate::slides::Slides;
 use crate::song_time::SongTime;
@@ -696,6 +697,8 @@ pub struct PlayerControls {
     latency: u32,
     /// The sound of the device.
     level: Arc<Tap>,
+    /// Where the device sends its sound for a picture, if it does.
+    scope: Option<Arc<Scope>>,
     /// Whether the last cue has started.
     cue_started: Arc<AtomicBool>,
     /// The last phrase that was sent.
@@ -723,6 +726,11 @@ impl PlayerControls {
     /// The highest level of the device since the last call, while watched. Never busy.
     pub fn take_peak(&self) -> Peak {
         self.level.take()
+    }
+
+    /// Where the device sends its sound for a picture. `None` if it never does.
+    pub fn scope(&self) -> Option<&Arc<Scope>> {
+        self.scope.as_ref()
     }
 
     /// Changes the notes, the movements, the end, the loop or the tempo. While playing, the
@@ -1223,6 +1231,7 @@ impl Player {
             note_descriptor,
             latency: device.latency_samples(),
             level: Arc::clone(&level),
+            scope: device.scope(),
             cue_started: Arc::clone(&cue_started),
             phrase: None,
             phrase_news: Arc::clone(&phrase_news),

@@ -55,6 +55,11 @@ impl Lfo {
         self.phase.reset(phase);
     }
 
+    /// The place in the cycle of the next sample, from 0 up to 1.
+    pub fn place(&self) -> f32 {
+        self.phase.place()
+    }
+
     /// From -1 to 1.
     pub fn next_sample(&mut self) -> f32 {
         // From 0 up to, but never reaching, 1.

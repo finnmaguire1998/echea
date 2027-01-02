@@ -1,0 +1,200 @@
+//! How a device sends its sound to the screen, for a picture of it.
+
+use std::iter;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+/// How many of the newest samples can be read. At 192 kHz that is still 85 ms.
+pub const KEPT: usize = 16_384;
+/// How many numbers a device can send beside its sound.
+pub const NUMBERS: usize = 8;
+
+/// The newest samples of a device before and after what it does, and a few numbers that say
+/// where it is, such as how far a filter is open. It only costs anything while someone watches.
+/// The device and the screen share one: the audio thread writes, and one other thread watches
+/// and reads.
+///
+/// Nobody ever waits. New samples go over the oldest, so the picture is never behind.
+#[derive(Default)]
+pub struct Scope {
+    watched: AtomicBool,
+    /// The bits of two `f32`, before and after. Made when someone first watches, away from the
+    /// audio thread.
+    samples: OnceLock<Box<[AtomicU64]>>,
+    /// How many samples were ever written. It wraps round after thousands of years.
+    written: AtomicU64,
+    /// The same when someone last started to watch.
+    from: AtomicU64,
+    /// What they mean is up to the device.
+    numbers: [AtomicU32; NUMBERS],
+}
+
+impl Scope {
+    /// Whether anyone wants to see it. Real-time safe.
+    pub fn is_watched(&self) -> bool {
+        // Relaxed: this value stands alone.
+        self.watched.load(Ordering::Relaxed)
+    }
+
+    /// Adds these samples. Does nothing until someone has watched. Real-time safe. Only one
+    /// thread may call it.
+    pub fn write(&self, before: &[f32], after: &[f32]) {
+        self.add(before.iter().copied().zip(after.iter().copied()));
+    }
+
+    /// Adds this many silent samples. Real-time safe, as [`write`](Self::write).
+    pub fn write_silence(&self, count: usize) {
+        self.add(iter::repeat_n((0.0, 0.0), count));
+    }
+
+    fn add(&self, samples: impl Iterator<Item = (f32, f32)>) {
+        let Some(ring) = self.samples.get() else {
+            return;
+        };
+        // Relaxed: only this thread changes it.
+        let mut written = self.written.load(Ordering::Relaxed);
+        for (before, after) in samples {
+            let bits = u64::from(before.to_bits()) << 32 | u64::from(after.to_bits());
+            // Relaxed: `written` tells the other thread about it.
+            ring[written as usize % KEPT].store(bits, Ordering::Relaxed);
+            written = written.wrapping_add(1);
+        }
+        // Release, so that whoever sees the number sees these samples too.
+        self.written.store(written, Ordering::Release);
+    }
+
+    /// Sends these numbers in place of the last. Each can be read before the next has arrived,
+    /// so none may need another to make sense. Real-time safe.
+    pub fn note(&self, numbers: [f32; NUMBERS]) {
+        for (place, number) in self.numbers.iter().zip(numbers) {
+            // Relaxed: each stands alone.
+            place.store(number.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Starts or stops watching. What was heard before is forgotten. Not for the audio thread.
+    pub fn watch(&self, on: bool) {
+        if on {
+            self.samples
+                .get_or_init(|| iter::repeat_with(AtomicU64::default).take(KEPT).collect());
+            if !self.is_watched() {
+                // Relaxed: only this thread uses `from`.
+                let written = self.written.load(Ordering::Relaxed);
+                self.from.store(written, Ordering::Relaxed);
+                self.note([0.0; NUMBERS]);
+            }
+        }
+        // Relaxed: the memory is announced by itself, and the rest stands alone.
+        self.watched.store(on, Ordering::Relaxed);
+    }
+
+    /// Fills both with the newest samples, oldest first. What was not heard yet is silent.
+    /// Returns how many samples there ever were, which stands still while the device is not
+    /// running.
+    pub fn read(&self, before: &mut [f32], after: &mut [f32]) -> u64 {
+        before.fill(0.0);
+        after.fill(0.0);
+        // Acquire: see `add`.
+        let written = self.written.load(Ordering::Acquire);
+        let Some(ring) = self.samples.get() else {
+            return written;
+        };
+        // Relaxed: only this thread changes it.
+        let heard = written.wrapping_sub(self.from.load(Ordering::Relaxed));
+        let most = before.len().min(after.len()).min(KEPT);
+        let count = heard.min(most as u64) as usize;
+        let (before, after) = (before.iter_mut().rev(), after.iter_mut().rev());
+        for (back, (before, after)) in (1..=count as u64).zip(before.zip(after)) {
+            // Relaxed: see `add`. A writer that laps this reader gives newer samples, which are
+            // still whole.
+            let place = written.wrapping_sub(back) as usize % KEPT;
+            let bits = ring[place].load(Ordering::Relaxed);
+            *before = f32::from_bits((bits >> 32) as u32);
+            *after = f32::from_bits(bits as u32);
+        }
+        written
+    }
+
+    /// The last numbers that the device sent. All are 0 before the first.
+    pub fn numbers(&self) -> [f32; NUMBERS] {
+        // Relaxed: each stands alone.
+        let read = |number: &AtomicU32| f32::from_bits(number.load(Ordering::Relaxed));
+        self.numbers.each_ref().map(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use super::*;
+    use crate::engine::tests::heap_calls;
+
+    fn read<const N: usize>(scope: &Scope) -> ([f32; N], [f32; N]) {
+        let (mut before, mut after) = ([9.0; N], [9.0; N]);
+        scope.read(&mut before, &mut after);
+        (before, after)
+    }
+
+    #[test]
+    fn the_newest_samples_can_be_read_and_older_ones_make_way() {
+        let scope = Scope::default();
+        scope.write(&[1.0], &[1.0]);
+        assert_eq!(read::<2>(&scope), ([0.0; 2], [0.0; 2]), "nobody watched");
+        scope.watch(true);
+        let calls = heap_calls(|| {
+            scope.write(&[1.0, 2.0, 3.0], &[-1.0, -2.0, -3.0]);
+            scope.write_silence(1);
+            scope.note([5.0; NUMBERS]);
+        });
+        assert_eq!(calls, 0);
+        let expected = ([0.0, 1.0, 2.0, 3.0, 0.0], [0.0, -1.0, -2.0, -3.0, 0.0]);
+        assert_eq!(read::<5>(&scope), expected);
+        assert_eq!(scope.numbers(), [5.0; NUMBERS]);
+        // More than fits, in odd blocks.
+        let count = 2 * KEPT + 7;
+        let long: Vec<f32> = (0..count).map(|i| i as f32).collect();
+        long.chunks(333).for_each(|part| scope.write(part, part));
+        let (mut before, mut after) = (vec![0.0; KEPT], vec![0.0; KEPT]);
+        scope.read(&mut before, &mut after);
+        assert_eq!(before, long[count - KEPT..]);
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn watching_again_starts_afresh() {
+        let scope = Scope::default();
+        scope.watch(true);
+        scope.write(&[1.0; 4], &[1.0; 4]);
+        // Watching on changes nothing.
+        scope.watch(true);
+        assert_eq!(read::<2>(&scope).0, [1.0; 2]);
+        scope.watch(false);
+        assert!(!scope.is_watched());
+        scope.watch(true);
+        assert_eq!(read::<2>(&scope).0, [0.0; 2]);
+        scope.write(&[2.0], &[2.0]);
+        assert_eq!(read::<2>(&scope).0, [0.0, 2.0]);
+    }
+
+    #[test]
+    fn two_threads_never_see_half_a_sample() {
+        // Fewer under Miri, which is very slow.
+        let blocks = if cfg!(miri) { 20 } else { 20_000 };
+        let scope = Scope::default();
+        scope.watch(true);
+        thread::scope(|threads| {
+            let writing = threads.spawn(|| {
+                for block in 0..blocks {
+                    let sound = [block as f32; 64];
+                    scope.write(&sound, &sound.map(|sample| -sample));
+                }
+            });
+            while !writing.is_finished() {
+                let (before, after) = read::<256>(&scope);
+                assert!(before.iter().zip(after).all(|(a, b)| *a == -b));
+            }
+        });
+        assert_eq!(read::<1>(&scope).0, [(blocks - 1) as f32]);
+    }
+}

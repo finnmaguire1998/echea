@@ -8,7 +8,9 @@ use std::f64::consts::PI;
 use common::{RATE, RATES, check_safety, db, noise, prepare, run, set, sine, size_of};
 use fq_devices::filter::{CUTOFF, Filter, ID, RESONANCE, TYPE, response};
 use fq_dsp::filter::{Filter as Plain, FilterMode};
+use fq_dsp::spectrum::Spectrum;
 use fq_engine::device::{Curve, Device, DeviceKind, ParameterId, ParameterKind, Tail};
+use fq_engine::scope::KEPT;
 
 const HIGHS: f32 = 0.0;
 const LOWS: f32 = 1.0;
@@ -266,4 +268,70 @@ fn it_says_how_long_it_rings() {
 #[test]
 fn it_is_safe() {
     check_safety(|| Box::new(Filter::new()), 1.3);
+}
+
+/// For the picture of its sound.
+#[test]
+fn someone_who_watches_gets_the_sound_before_and_after() {
+    let sound = (noise(20_000, 5), noise(20_000, 6));
+    let events = [set(7_003, CUTOFF, 400.0), set(9_000, RESONANCE, 12.0)];
+    let play = |watched: bool| {
+        let mut filter = Filter::new();
+        let scope = filter.scope().unwrap();
+        scope.watch(watched);
+        prepare(&mut filter, RATE, 1_000);
+        let out = run(&mut filter, &sound, &events, &[256, 1, 1_000, 63]);
+        let (mut before, mut after) = (vec![0.0; KEPT], vec![0.0; KEPT]);
+        let heard = scope.read(&mut before, &mut after);
+        (out, before, after, heard)
+    };
+    let middle = |(left, right): &(Vec<f32>, Vec<f32>)| -> Vec<f32> {
+        let both = left.iter().zip(right);
+        both.map(|(left, right)| 0.5 * (left + right)).collect()
+    };
+    let (out, before, after, heard) = play(true);
+    assert_eq!(heard, 20_000);
+    assert!(before == middle(&sound)[20_000 - KEPT..]);
+    assert!(after == middle(&out)[20_000 - KEPT..]);
+    // Watching changes no sample, and nothing is sent while nobody does.
+    let unwatched = play(false);
+    assert!(unwatched.0 == out);
+    assert_eq!(unwatched.3, 0);
+}
+
+/// Its picture must not show that it takes something away when it does not.
+#[test]
+fn fully_open_the_two_sounds_look_the_same() {
+    for rate in RATES {
+        let mut filter = Filter::with_values(&[(CUTOFF, 20_000.0), (RESONANCE, 0.0)]);
+        let scope = filter.scope().unwrap();
+        scope.watch(true);
+        prepare(&mut filter, rate, 256);
+        run(
+            &mut filter,
+            &(noise(20_000, 7), noise(20_000, 8)),
+            &[],
+            &[256],
+        );
+        let mut spectrum = Spectrum::new(4_096);
+        let (mut before, mut after) = ([0.0; 4_096], [0.0; 4_096]);
+        scope.read(&mut before, &mut after);
+        spectrum.measure([&before, &after]);
+        // A quarter of an octave wide each.
+        for place in 0..=30 {
+            let low = 50.0 * (place as f32 / 4.0).exp2();
+            let [before, after] = spectrum.between(low, low * 0.25_f32.exp2(), rate as f32);
+            assert!((before - after).abs() < 1.0, "{low} Hz: {before}, {after}");
+        }
+    }
+}
+
+#[test]
+fn it_is_safe_while_someone_watches() {
+    let make = || {
+        let filter = Filter::new();
+        filter.scope().unwrap().watch(true);
+        Box::new(filter) as Box<dyn Device>
+    };
+    check_safety(make, 1.3);
 }

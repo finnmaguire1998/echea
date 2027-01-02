@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::meter::Readings;
 use crate::plan::{Stereo, StereoMut};
 use crate::sample::{Recordings, Runs, Sample};
+use crate::scope::Scope;
 
 /// An instrument or effect.
 ///
@@ -44,6 +45,11 @@ pub trait Device: Send {
     /// Where it reports what it does to the sound, if it does. Always the same one. Not for
     /// the audio thread.
     fn readings(&self) -> Option<Arc<Readings>> {
+        None
+    }
+    /// Where it sends its sound for a picture, if it does. Always the same one. Not for the
+    /// audio thread.
+    fn scope(&self) -> Option<Arc<Scope>> {
         None
     }
 }
