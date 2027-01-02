@@ -1,17 +1,11 @@
 //! What the app was asked to do when it was started.
 
-use std::{
-    ffi::{OsStr, OsString},
-    path::PathBuf,
-};
+use std::{ffi::OsString, path::PathBuf};
 
-/// Closes the app after the first frame, so scripts can check that it starts.
-const SMOKE_TEST: &str = "--smoke-test";
+use fq_shell::options;
+
 /// Reports how punctual the sound was when the app closes.
 const SOUND_STATS: &str = "--sound-stats";
-/// Keeps the app's own files in the folder that follows, so that trying the app
-/// never touches the user's songs.
-const DATA_FOLDER: &str = "--data-folder";
 /// Loses the graphics device every few seconds, to try recovering from it by hand.
 /// Only debug builds have it.
 const LOSE_GRAPHICS: &str = "--lose-graphics";
@@ -36,44 +30,19 @@ impl Options {
         args: impl IntoIterator<Item = OsString>,
         real: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<Self, String> {
-        let (mut smoke_test, mut sound_stats, mut trial) = (false, false, None);
-        let mut lose_graphics = false;
-        let mut args = args.into_iter();
-        while let Some(arg) = args.next() {
-            if arg == SMOKE_TEST {
-                smoke_test = true;
-            } else if arg == SOUND_STATS {
-                sound_stats = true;
-            } else if cfg!(debug_assertions) && arg == LOSE_GRAPHICS {
-                lose_graphics = true;
-            } else if arg == DATA_FOLDER {
-                let path = args
-                    .next()
-                    .filter(|path| !path.is_empty() && !is_flag(path));
-                let path = path.ok_or(format!("{DATA_FOLDER} needs a folder after it"))?;
-                trial = Some(PathBuf::from(path));
-            } else if is_flag(&arg) {
-                // A spelling mistake must not end in the user's own folder.
-                return Err(format!("there is no option {}", arg.display()));
-            }
-            // macOS adds others of its own, such as `-psn_0_1234`.
-        }
-        let folder = match trial {
-            None if smoke_test => None,
-            None => real(),
-            trial => trial,
+        let own: &[_] = if cfg!(debug_assertions) {
+            &[SOUND_STATS, LOSE_GRAPHICS]
+        } else {
+            &[SOUND_STATS]
         };
+        let read = options::Options::read(args, own, real)?;
         Ok(Self {
-            smoke_test,
-            sound_stats,
-            lose_graphics,
-            folder,
+            smoke_test: read.smoke_test,
+            sound_stats: read.flags.contains(&SOUND_STATS),
+            lose_graphics: read.flags.contains(&LOSE_GRAPHICS),
+            folder: read.folder,
         })
     }
-}
-
-fn is_flag(arg: &OsStr) -> bool {
-    arg.as_encoded_bytes().starts_with(b"--")
 }
 
 #[cfg(test)]

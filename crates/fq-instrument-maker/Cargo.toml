@@ -1,0 +1,24 @@
+[package]
+name = "fq-instrument-maker"
+description = "Turns recordings into an instrument for Echea. A working name"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "instrument-maker"
+path = "src/main.rs"
+
+[dependencies]
+fq-gfx = { workspace = true }
+fq-platform = { workspace = true }
+fq-shell = { workspace = true }
+fq-ui = { workspace = true }
+fq-window = { workspace = true }
+winit = { workspace = true }
+
+[lints]
+workspace = true

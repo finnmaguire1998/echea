@@ -20,8 +20,15 @@ use fq_ui::{
 };
 
 use crate::{
-    effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, row_height::Height, synth_panels::Panel, track_list::Choice,
+    effect_row,
+    move_lane::Lane,
+    pads::{Choice as PadChoice, Way},
+    part_length,
+    piano_roll::NoteAction,
+    reshape::ToolKind,
+    row_height::Height,
+    synth_panels::Panel,
+    track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -235,6 +242,8 @@ pub enum ActionId {
     AddDrum(u8),
     /// Do this to the pad that shows.
     Pad(PadChoice),
+    /// Move the pad that shows one pad over, or swap the two.
+    MovePad(Way),
 }
 
 /// Every action that is the same in every song, in the order to list them.
@@ -366,6 +375,7 @@ pub fn all() -> Vec<ActionId> {
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
     let pad = [
+        PadChoice::Color,
         PadChoice::Mute,
         PadChoice::Solo,
         PadChoice::MoveOut,
@@ -373,6 +383,7 @@ pub fn all() -> Vec<ActionId> {
         PadChoice::Remove,
     ];
     all.extend(pad.map(Pad));
+    all.extend(Way::ALL.map(MovePad));
     all
 }
 
@@ -521,13 +532,20 @@ impl ActionId {
                 return Some(format!("pads.add.{name}"));
             }
             Self::Pad(choice) => match choice {
+                PadChoice::Color => "pads.colour",
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
                 PadChoice::MoveOut => "pads.to_track",
                 PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
                 // It is the same as `ReplaceSound`.
-                PadChoice::Rename | PadChoice::Color | PadChoice::Replace => return None,
+                PadChoice::Rename | PadChoice::Replace => return None,
+            },
+            Self::MovePad(way) => match way {
+                Way::Left => "pads.move_left",
+                Way::Right => "pads.move_right",
+                Way::Up => "pads.move_up",
+                Way::Down => "pads.move_down",
             },
             Self::ChooseTrack(_) | Self::ShowEffect(_) => return None,
             Self::Grid(size) => return Some(format!("grid.{}", size.name())),
@@ -613,7 +631,7 @@ impl ActionId {
             | Self::PartLengthOther
             | Self::DoublePart
             | Self::Reshape(_) => "Notes",
-            Self::AddDrum(_) | Self::Pad(_) => "Drum pads",
+            Self::AddDrum(_) | Self::Pad(_) | Self::MovePad(_) => "Drum pads",
             Self::AddTrack(_)
             | Self::AddSound
             | Self::ReplaceSound
@@ -787,7 +805,9 @@ impl ActionId {
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
             Self::AddDrum(_) => "new pad sound",
+            Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
+            Self::MovePad(_) => "drum swap rearrange reorder",
             Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
             Self::Preset(id) => {
                 let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
@@ -820,6 +840,13 @@ impl ActionId {
         };
         Some(match self {
             Self::Play => Keys::Fixed("Space"),
+            // A pad that has the keyboard handles these.
+            Self::MovePad(way) => Keys::Fixed(match way {
+                Way::Left => "⌥ ←",
+                Way::Right => "⌥ →",
+                Way::Up => "⌥ ↑",
+                Way::Down => "⌥ ↓",
+            }),
             Self::PlayOn => Keys::Fixed("⇧ Space"),
             Self::Record => letter('r'),
             Self::Keep => shifted('r'),
@@ -1388,6 +1415,8 @@ mod tests {
             "reshape.new_melody",
             "reshape.spread",
             "reshape.vary",
+            "reshape.add_notes",
+            "reshape.drum_fill",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1505,11 +1534,16 @@ mod tests {
                 "add.closed_hat",
                 "add.open_hat",
                 "add.tom",
+                "colour",
                 "mute",
                 "solo",
                 "to_track",
                 "copy_to_track",
                 "remove",
+                "move_left",
+                "move_right",
+                "move_up",
+                "move_down",
             ]
             .map(|pad| format!("pads.{pad}")),
         );
