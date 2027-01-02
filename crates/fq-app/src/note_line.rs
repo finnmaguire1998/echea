@@ -4,6 +4,7 @@
 //! The song only has points, joined by straight lines. A bent line is written as points along
 //! it, which are read back as one bend. So what is drawn is exactly what is heard.
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use crate::tidy::tidied;
@@ -194,11 +195,23 @@ pub fn set_bend(nodes: &mut [Node], i: usize, bend: i32, values: &RangeInclusive
 /// The points after a free drawing over some time, tidied into a few that stay within `near`
 /// of it. What the line did before and after that time stays.
 pub fn drawn(old: &[(i64, i16)], drawing: &[(i64, i16)], length: i64, near: f64) -> Points {
-    // Of two at one time, the one that was drawn last counts.
-    let mut line = drawing.to_vec();
-    line.reverse();
-    line.sort_by_key(|(tick, _)| *tick);
-    line.dedup_by_key(|(tick, _)| *tick);
+    // What is drawn last counts, all the way from where the pointer was before.
+    let mut over = BTreeMap::new();
+    let mut before = None;
+    for &(tick, value) in drawing {
+        if let Some(before) = before {
+            // Strictly between the two, which are both kept.
+            let (low, high) = (tick.min(before), tick.max(before));
+            let crossed = over.range(low + 1..high.max(low + 1));
+            let gone: Vec<i64> = crossed.map(|(t, _)| *t).collect();
+            for t in gone {
+                over.remove(&t);
+            }
+        }
+        over.insert(tick, value);
+        before = Some(tick);
+    }
+    let line: Points = over.into_iter().collect();
     let (Some(&(from, _)), Some(&(to, _))) = (line.first(), line.last()) else {
         return old.to_vec();
     };
@@ -308,6 +321,18 @@ mod tests {
             assert_eq!(value_at(&new, tick), 100.0, "{tick}");
         }
         assert!(new.is_sorted_by(|a, b| a.0 < b.0));
+    }
+
+    #[test]
+    fn drawing_back_over_a_stretch_replaces_it() {
+        let forth = (2_000..=6_000).step_by(100).map(|t| (t, 100));
+        let back = (4_000..=6_000).rev().step_by(130).map(|t| (t, 500));
+        let drawing: Points = forth.chain(back).collect();
+        let new = drawn(&[], &drawing, 10_000, 5.0);
+        assert!(new.len() <= 8, "{new:?}");
+        for (tick, value) in [(3_000, 100.0), (4_500, 500.0), (5_900, 500.0)] {
+            assert_eq!(value_at(&new, tick), value, "{new:?}");
+        }
     }
 
     #[test]

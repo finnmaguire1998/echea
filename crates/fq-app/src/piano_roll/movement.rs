@@ -219,6 +219,11 @@ impl PianoRoll {
         (tick, value as i16)
     }
 
+    #[cfg(test)]
+    pub fn movement_grid_in(&self, roll: Rect) -> Rect {
+        self.grid(roll)
+    }
+
     /// Where the points are drawn.
     #[cfg(test)]
     pub fn movement_nodes_in(&self, roll: Rect) -> Vec<[f32; 2]> {
@@ -349,6 +354,8 @@ impl PianoRoll {
             }
             return Some(Handled::Yes);
         };
+        // Command may already be down.
+        self.movement_free = modifiers.command;
         let open = self.movement.as_mut()?;
         open.cursor = tick;
         open.held = Some(Held {
@@ -574,7 +581,22 @@ impl PianoRoll {
         self.message = Some(said(kind, cursor, note.length, value));
         self.movement.as_mut()?.cursor = cursor;
         self.set_line(points);
+        self.reveal_value(note, kind, cursor, value);
         Some(Handled::Yes)
+    }
+
+    /// Scrolls just far enough to show a point of the open note, so that the keyboard never
+    /// leaves the view.
+    fn reveal_value(&mut self, note: Note, kind: NoteMoveKind, tick: i64, value: f64) {
+        let Some(row) = self.rows.row(note.pitch) else {
+            return;
+        };
+        let rows_each = self.unit(kind) / self.down.scale();
+        let place = row as f64 + 0.5 - value / 100.0 * rows_each;
+        let time = (note.start + tick) as f64;
+        let across = self.across.show(time..time + 1.0);
+        let down = self.down.show(place - 0.5..place + 0.5);
+        self.moved(across, down);
     }
 
     /// The open note: its ground, the line and its points.

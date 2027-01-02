@@ -89,6 +89,14 @@ impl Test {
         one
     }
 
+    fn point_is_on_the_grid(&self) {
+        let roll = self.studio.tree.rect(self.studio.ids.roll);
+        let grid = self.roll_of().movement_grid_in(roll);
+        for point in self.handles() {
+            assert!(grid.contains(point), "{point:?} is outside {grid:?}");
+        }
+    }
+
     fn press_with(&mut self, point: [f32; 2], clicks: u32, modifiers: Modifiers) {
         self.send(Event::PointerDown {
             point,
@@ -179,6 +187,51 @@ fn command_leaves_the_pitch_between_semitones() {
     t.move_and_release(up(handle, 0.5 * semitone));
     let cents = t.pitch_line()[0].1;
     assert!((30..70).contains(&cents), "{cents}");
+}
+
+#[test]
+fn command_held_before_the_press_leaves_the_pitch_between_semitones() {
+    let mut t = opened();
+    let middle = t.on_line(0.5);
+    t.drag(middle, middle);
+    let semitone = t.semitone();
+    let handle = t.handles()[0];
+    let command = Modifiers {
+        command: true,
+        ..Modifiers::default()
+    };
+    t.press_with(handle, 1, command);
+    t.move_and_release(up(handle, 0.5 * semitone));
+    let cents = t.pitch_line()[0].1;
+    assert!((30..70).contains(&cents), "{cents}");
+}
+
+#[test]
+fn the_grid_follows_the_keyboard_to_a_far_value_in_the_smallest_window() {
+    let mut t = with(&[60]);
+    t.click(60, 4);
+    t.resize((640.0, 420.0));
+    t.choose_action(NoteAction::DrawMovement);
+    t.focus(t.studio.ids.roll);
+    for _ in 0..30 {
+        t.key(Key::Up);
+    }
+    t.point_is_on_the_grid();
+    for _ in 0..60 {
+        t.key(Key::Down);
+    }
+    t.point_is_on_the_grid();
+    // Loudness reaches four rows either way, which fit as they are.
+    t.pick_item(t.studio.movement_bar.kind, 2);
+    t.focus(t.studio.ids.roll);
+    for _ in 0..20 {
+        t.key(Key::Up);
+    }
+    t.point_is_on_the_grid();
+    for _ in 0..40 {
+        t.key(Key::Down);
+    }
+    t.point_is_on_the_grid();
 }
 
 #[test]
