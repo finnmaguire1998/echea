@@ -79,6 +79,11 @@ impl Chain {
         !same
     }
 
+    /// What adds a card, if the chain has a place for it.
+    pub fn add_shown(&self) -> Option<WidgetId> {
+        self.add.filter(|_| !self.add_elsewhere.get())
+    }
+
     /// Brings a card into view.
     pub fn reveal(&mut self, card: usize) {
         self.reveal = Some(card);

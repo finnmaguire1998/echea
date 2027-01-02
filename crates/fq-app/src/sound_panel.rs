@@ -34,6 +34,7 @@ use fq_ui::{
     tree::{Action, LayoutCtx, Size, Tree, Widget, WidgetId},
 };
 
+use crate::reflow::Reflow;
 use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
@@ -54,6 +55,7 @@ use crate::{
     synth_panels::{self, State},
     tool::{Face, Tool},
 };
+use fq_format::SongId;
 
 /// What the list calls a sound that this version does not have.
 const UNKNOWN_SOUND: &str = "Unknown sound";
@@ -98,6 +100,15 @@ const DRIFT: f32 = 900.0;
 /// After a longer wait, they carry on as if it had been this long.
 const LONGEST_FRAME: Duration = Duration::from_millis(50);
 
+/// What a card is for, however the widgets are dealt.
+#[derive(PartialEq)]
+enum CardKey {
+    Effect(DeviceId),
+    Instrument,
+    Other(WidgetId),
+    Add,
+}
+
 /// The Sound tab's widgets. The song decides what they show.
 pub struct SoundPanel {
     /// Holds the pads of a drum rack, and the cards.
@@ -139,6 +150,7 @@ pub struct SoundPanel {
     item: Option<usize>,
     /// Enough for every track that has been shown.
     effects: Vec<EffectCard>,
+    reflow: Reflow<CardKey, (SongId, TrackId, Option<PadId>)>,
     /// Which of them each effect of the track has, in order.
     row: Vec<usize>,
     /// Where the effect is that changes the notes, whose card is before the instrument.
@@ -431,6 +443,7 @@ impl SoundPanel {
         area_widget.expect("this widget is the area").parts = [board_holder, map, chain];
         let pad_card = PadCard::new(tree, chain);
         let mut panel = Self {
+            reflow: Reflow::default(),
             area,
             chain,
             board,
@@ -881,6 +894,30 @@ impl SoundPanel {
         let (notes, effects) = self.effect_cards();
         let first = notes.into_iter().chain(pad).chain(instrument);
         first.chain(panels).chain(effects).collect()
+    }
+
+    /// Slides the cards that have changed places. Call it after each layout. `song` is
+    /// `None` while the tab does not show.
+    pub fn follow(&mut self, tree: &mut Tree, song: Option<SongId>) {
+        let instrument = self
+            .has_instrument()
+            .then(|| self.instruments[self.shown].card);
+        let cards = self.cards_shown().into_iter().map(|card| {
+            let effect = self.effects.iter().find(|effect| effect.card == card);
+            let key = match effect.and_then(|effect| effect.effect) {
+                Some(device) => CardKey::Effect(device),
+                // Another instrument takes the same place.
+                None if Some(card) == instrument => CardKey::Instrument,
+                None => CardKey::Other(card),
+            };
+            (key, vec![card])
+        });
+        let add = tree.get::<Chain>(self.chain).and_then(Chain::add_shown);
+        let cards = cards
+            .chain(add.map(|add| (CardKey::Add, vec![add])))
+            .collect();
+        let context = song.map(|song| (song, self.track, self.pad));
+        self.reflow.follow(tree, context, cards);
     }
 
     /// Whether the track is a drum rack.

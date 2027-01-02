@@ -1461,3 +1461,45 @@ fn a_full_song_takes_no_more_echoes_or_reverbs() {
     assert_eq!(t.effects().len(), 1);
     assert_eq!(t.studio.refusal(ActionId::AddEffect(filter::ID)), None);
 }
+
+/// The cards of a row of three echoes, drawn where things may move.
+fn moving_cards() -> (Test, std::time::Instant) {
+    let mut t = Test::with_effects(3);
+    let start = std::time::Instant::now();
+    t.studio.set_motion(Motion::Full);
+    draw_in(&mut t, start);
+    (t, start)
+}
+
+#[test]
+fn cards_slide_into_the_place_of_a_removed_one() {
+    let (mut t, start) = moving_cards();
+    let second_card = t.studio.tree.rect(t.studio.sound_panel.card(1)).x;
+    let first = t.ids_in_row()[0];
+    t.studio.apply(Command::RemoveEffect(first));
+    draw_in(&mut t, start);
+    // The echo that was second is now first, and still drawn where it was.
+    let left = t.studio.sound_panel.card(0);
+    let [x, y] = t.studio.tree.drawn_offset(left);
+    assert_eq!((t.studio.tree.rect(left).x + x, y), (second_card, 0.0));
+    draw_in(&mut t, start + std::time::Duration::from_millis(220));
+    assert_eq!(t.studio.tree.drawn_offset(left), [0.0, 0.0]);
+}
+
+#[test]
+fn choosing_another_track_slides_no_cards() {
+    let (mut t, start) = moving_cards();
+    t.add_track();
+    draw_in(&mut t, start);
+    t.click_on(t.row(0)[0]);
+    draw_in(&mut t, start);
+    let card = t.studio.sound_panel.card(0);
+    assert_eq!(t.studio.tree.drawn_offset(card), [0.0, 0.0]);
+}
+
+/// Draws a frame at this time in this test's window.
+fn draw_in(t: &mut Test, now: std::time::Instant) {
+    t.studio.set_time(now);
+    t.studio.layout(t.size, &mut t.text);
+    t.studio.paint(&mut Scene::default());
+}

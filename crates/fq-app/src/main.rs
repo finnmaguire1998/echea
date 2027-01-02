@@ -56,6 +56,7 @@ mod rack;
 mod rail;
 mod recent_file;
 mod recorder;
+mod reflow;
 mod reshape;
 mod reshape_panel;
 mod route_map;
