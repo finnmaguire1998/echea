@@ -463,3 +463,19 @@ fn it_does_not_use_the_heap_and_stays_within_bounds() {
         assert_eq!(calls, 0, "{rate}");
     }
 }
+
+#[test]
+fn a_note_that_slides_far_past_hearing_stays_within_bounds() {
+    for (pitch, semitones) in [(103, 47.23), (108, 48.0), (127, 48.0)] {
+        let slide = DeviceEvent::MoveNote {
+            key: NoteKey(1),
+            control: NoteControl::Pitch,
+            from: 0.0,
+            to: semitones,
+            samples: 4_800.0,
+        };
+        let events = [on(0, 1, pitch, 127), event(0, slide)];
+        let sound = render(&mut ready(RATE), &events, 9_600, &[256]).0;
+        assert!(peak(&sound) < 2.0, "{pitch}: {}", peak(&sound));
+    }
+}

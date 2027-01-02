@@ -22,6 +22,7 @@ use fq_engine::device::{
 
 use crate::level::amplitude;
 use crate::lines::{self, Line, Lines, towards};
+use crate::percussion::without_tiny;
 use crate::synth::{STEP, WHEEL_SECONDS};
 
 /// Permanent. Saved songs will use it.
@@ -85,6 +86,12 @@ enum State {
     Cut,
 }
 
+/// How far round a tone goes with each sample. A tone that would be too high to make, after
+/// a long slide, stays just below.
+fn angle(hertz: f64, rate: f64) -> f64 {
+    (TAU * hertz / rate).min(3.0)
+}
+
 /// A point that turns round a circle. Its height is a sine.
 #[derive(Clone, Copy)]
 struct Turning {
@@ -103,7 +110,7 @@ impl Turning {
     };
 
     fn set_speed(&mut self, hertz: f64, rate: f64) {
-        (self.sin, self.cos) = (TAU * hertz / rate).min(3.0).sin_cos();
+        (self.sin, self.cos) = angle(hertz, rate).sin_cos();
     }
 
     fn turn(&mut self) -> f32 {
@@ -303,7 +310,7 @@ impl Playing {
         let hard = voice.hard * voice.hard * voice.hard;
         voice.drive = LEAST_DRIVE + MOST_DRIVE * growl * hard * reach * brightness;
         voice.makes_up = (1.0 + 0.25 * voice.drive * voice.drive).sqrt() / voice.drive;
-        voice.per_change = (0.5 / (TAU * 0.5 * hertz / rate).sin()) as f32;
+        voice.per_change = (0.5 / (0.5 * angle(hertz, rate)).sin()) as f32;
         // The bell grows with touch too, so that a hard note is brighter even without any
         // growl.
         voice.bell_share = BELL_LEVEL * (0.25 + 0.75 * voice.hard) * brightness;
@@ -452,7 +459,7 @@ impl Playing {
                 *sum += (heard + ting) * size;
                 voice.attack = (voice.attack + self.attack_step).min(1.0);
                 voice.left *= voice.fall;
-                voice.bell_left *= voice.bell_fall;
+                voice.bell_left = without_tiny(voice.bell_left * voice.bell_fall);
                 if is_cut {
                     voice.cut = (voice.cut - self.cut_step).max(0.0);
                 }
