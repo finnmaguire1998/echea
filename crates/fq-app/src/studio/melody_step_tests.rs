@@ -507,3 +507,16 @@ fn enter_on_a_row_outside_the_key_replaces_no_note() {
     }
     assert_eq!(t.note_ids(), before);
 }
+
+#[test]
+fn a_step_cut_short_by_a_dotted_grid_takes_a_note_that_fills_it() {
+    let mut t = Test::new();
+    t.steps_on();
+    t.perform(ActionId::Grid(GridSize::QuarterDotted));
+    // The third step of the bar is the short one before the bar line.
+    t.click(C3, 12);
+    assert_eq!(t.note_ticks(), [(C3, 12 * STEP, 4 * STEP)]);
+    // It is no long note, so the same click takes it away again.
+    t.click(C3, 12);
+    assert_eq!(t.note_ticks(), []);
+}

@@ -162,3 +162,16 @@ fn the_name_of_a_row_has_a_menu_by_mouse_and_by_keyboard() {
     t.key(Key::Enter);
     assert_eq!(starts(&t), [STEPS - 1]);
 }
+
+#[test]
+fn a_dotted_grid_is_filled_and_turned_line_by_line() {
+    let mut t = drums(&[]);
+    let grid = ActionId::Grid(fq_time::grid::GridSize::QuarterDotted);
+    t.studio.run(grid, false, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    run(&mut t, RowChoice::Fill(1));
+    // Each bar of sixteen sixteenths starts its lines again.
+    assert_eq!(starts(&t), [0, 6, 12, 16, 22, 28]);
+    run(&mut t, RowChoice::Later);
+    assert_eq!(starts(&t), [0, 6, 12, 16, 22, 28]);
+}
