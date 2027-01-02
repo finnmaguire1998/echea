@@ -267,6 +267,25 @@ impl<O: Output> Studio<O> {
                 }
                 self.history.end_step();
             }
+            Asked::ShowWave(wave) => {
+                self.sound_panel.go_to_wave(wave);
+                self.show_sound();
+            }
+            Asked::AddWave | Asked::SwitchWave(_) | Asked::RemoveWave(_) => {
+                let place = (self.song(), self.tracks.chosen);
+                let edits = self.sound_panel.panel_edits(asked, place);
+                let added = self.sound_panel.next_wave();
+                self.history.end_step();
+                match asked {
+                    Asked::AddWave => added.into_iter().for_each(|wave| {
+                        self.sound_panel.go_to_wave(wave);
+                    }),
+                    Asked::RemoveWave(_) => next = self.sound_panel.add_wave(),
+                    _ => {}
+                }
+                self.change_sound(edits);
+                self.history.end_step();
+            }
             Asked::Move(from, to) => {
                 if let Some(id) = self.effect_at(from) {
                     self.change_row(Command::MoveEffect(id, to), Some(id));
