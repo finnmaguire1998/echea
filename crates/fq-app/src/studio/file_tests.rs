@@ -1655,7 +1655,7 @@ fn a_crash_never_leaves_part_of_an_action() {
     let rect = t.studio.tree.rect(t.studio.ids.start_empty);
     let button = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
     drag(&mut t, button, button);
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     // A long note, then a short one moved onto it, which changes both.
     let points = [t.point(64, 4, 0.5), t.point(64, 7, 0.5)];
     drag(&mut t, points[0], points[1]);
