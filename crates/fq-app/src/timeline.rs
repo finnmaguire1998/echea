@@ -118,6 +118,9 @@ pub enum Asked {
 
 pub type Shared = Rc<RefCell<Timeline>>;
 
+mod clip_movement;
+pub use clip_movement::Origin;
+
 /// What the ruler and the rows show.
 pub struct Timeline {
     across: Axis,
@@ -150,6 +153,8 @@ pub struct Timeline {
     view_glide: Option<AxisGlide>,
     /// What may move by itself. Nothing, until the window says.
     motion: Motion,
+    /// What clips do after an edit.
+    clips: clip_movement::Clips,
     head: Head,
     /// How loud each track is, and was.
     loudness: Loudness,
@@ -267,6 +272,7 @@ impl Timeline {
             playing: Playing::default(),
             view_glide: None,
             motion: Motion::Off,
+            clips: clip_movement::Clips::default(),
             head: Head::default(),
             loudness: Loudness::default(),
             drag: None,
@@ -398,6 +404,7 @@ impl Timeline {
         self.loop_range = song.loop_range();
         self.set_content();
         self.cursor = self.cursor.min(self.content());
+        self.bring_out_copies();
     }
 
     /// Starts again at the beginning of another song. Show it afterwards.
@@ -418,6 +425,8 @@ impl Timeline {
         self.whole = true;
         self.left_at = None;
         self.view_glide = None;
+        self.clips.clear();
+        self.clips.clear();
         // This fits it in the next layout, when its length is known.
         self.width = 0.0;
     }
@@ -459,6 +468,7 @@ impl Timeline {
     /// What may move by itself.
     pub fn set_motion(&mut self, motion: Motion) {
         self.motion = motion;
+        self.clips.set_motion(motion);
         if motion != Motion::Full {
             self.land();
         }
@@ -523,7 +533,7 @@ impl Timeline {
                 self.view_glide = AxisGlide::new(&before, &mut self.across, movement::TURN);
             }
         }
-        let glided = self.follow_view(now);
+        let glided = self.follow_view(now) | self.follow_clips(now);
         turned || glided || faded || old != position
     }
 
@@ -610,7 +620,10 @@ impl Timeline {
 
     /// Whether clips still fade, or a line still falls.
     pub fn is_fading(&self) -> bool {
-        self.playing.is_moving() || self.loudness.is_moving() || self.view_glide.is_some()
+        self.playing.is_moving()
+            || self.loudness.is_moving()
+            || self.view_glide.is_some()
+            || self.clips.is_moving()
     }
 
     #[cfg(test)]
@@ -1289,6 +1302,10 @@ impl Timeline {
             return;
         };
         self.set_content();
+        if drag.moved && !drag.copy {
+            let others = drag.with.iter().map(|(id, ..)| *id);
+            self.clips.settle(drag.id.into_iter().chain(others));
+        }
         if !drag.moved {
             // The second press of a double click was let go where it was.
             if drag.id.is_none() {
@@ -1445,6 +1462,14 @@ impl Timeline {
             Some(drag) if !drag.copy => landings.iter().filter_map(|(id, ..)| *id).collect(),
             _ => BTreeSet::new(),
         };
+        // Those on their way are drawn over the rows, by `paint_moving`.
+        let away: BTreeSet<ClipId> = row
+            .ids
+            .iter()
+            .copied()
+            .filter(|id| self.is_away(*id))
+            .collect();
+        let gone: BTreeSet<ClipId> = gone.union(&away).copied().collect();
         let look = |at: usize| {
             let id = row.ids[at];
             let mut look = Self::clip_look(theme, row, self.is_chosen(id), hush);
@@ -1483,6 +1508,7 @@ impl Timeline {
                     scene.fill(Lane::area_of(covered, &view), look::NOTE_RADIUS, color);
                 }
             }
+            let view = self.lifted(*times, view, self.clips.risen(), scene);
             // What is held looks like itself, in the colours of where it would land.
             let looks = Self::clip_look(theme, row, true, hush);
             let source = id.and_then(|id| {
@@ -1952,6 +1978,8 @@ impl Widget for RowView {
         // As high as the row, so that it is one line through every track.
         timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
+        // A clip on its way can be partly outside its row.
+        timeline.paint_moving(place, inside, theme, hush, scene);
         if ctx.shows_ring() {
             let reach = look::RING_REACH;
             scene.push_clip(Rect::new(

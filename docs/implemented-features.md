@@ -249,6 +249,7 @@ A second app beside Echea. Its name is a working one.
 
 ## Window and appearance
 
+- What an edit changed glides or fades into place, so you can follow it, and so does the view when it fits the song. With "Reduce motion" on in System Settings, nothing slides.
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.
 - Drag the line above the Notes and Sound tabs to share out the height.

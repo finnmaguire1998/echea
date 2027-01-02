@@ -402,3 +402,79 @@ fn a_new_note_grows_unless_less_movement_is_wanted() {
         }
     }
 }
+
+/// The clips of the first track: what is as large as its first clip, from the left.
+fn clips(scene: &Scene, like: Rect) -> Vec<Rect> {
+    let same = |rect: &Rect| {
+        (rect.w - like.w).abs() < 0.5 && (rect.h - like.h).abs() < 0.5 && rect.w > 40.0
+    };
+    let found = quads(scene).filter(|(rect, fill)| fill.0[3] > 0.0 && same(rect));
+    let mut found: Vec<Rect> = found.map(|(rect, _)| rect).collect();
+    found.sort_by(|a, b| a.x.total_cmp(&b.x));
+    // One clip can be more than one quad in the same place.
+    found.dedup_by(|a, b| (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5);
+    found
+}
+
+/// Where the first clip of the first track is drawn.
+fn first_clip(m: &Moving, scene: &Scene) -> Rect {
+    let point = m.t.clip_point(0);
+    let under = quads(scene).filter(|(rect, _)| rect.contains(point) && rect.h > 10.0);
+    under
+        .filter(|(rect, _)| rect.w > 40.0)
+        .last()
+        .expect("a clip")
+        .0
+}
+
+#[test]
+fn a_duplicate_clip_slides_out_of_its_original() {
+    let mut m = Moving::new(Test::new());
+    m.t.click_clip(0);
+    let scene = m.settle();
+    let original = first_clip(&m, &scene);
+    let scene = run(&mut m, ActionId::Note(NoteAction::Duplicate));
+    assert_eq!(
+        clips(&scene, original).len(),
+        1,
+        "it starts at the original"
+    );
+    assert!(m.is_moving());
+    let scene = m.frame(60);
+    let [_, between] = clips(&scene, original)[..] else {
+        panic!("two clips");
+    };
+    let scene = m.settle();
+    let [_, there] = clips(&scene, original)[..] else {
+        panic!("two clips");
+    };
+    assert!(original.x < between.x && between.x < there.x);
+    assert!(!m.is_moving());
+}
+
+#[test]
+fn a_dragged_clip_rises_and_settles() {
+    for motion in [Motion::Full, Motion::Off] {
+        let mut m = Moving::with(Test::new(), motion);
+        m.t.click_clip(0);
+        let scene = m.settle();
+        let at_rest = first_clip(&m, &scene);
+        let from = m.t.clip_point(0);
+        let to = [from[0] + 2.0 * at_rest.w, from[1]];
+        m.t.down(from);
+        m.t.send(Event::PointerMove { point: to });
+        m.frame(0);
+        let held = m.frame(200);
+        let moved = |rect: &Rect| rect.x > at_rest.x + at_rest.w;
+        let held: Vec<Rect> = clips(&held, at_rest).into_iter().filter(moved).collect();
+        assert!(!held.is_empty(), "{motion:?}");
+        let up = held.iter().any(|rect| rect.y < at_rest.y - 1.0);
+        assert_eq!(up, motion == Motion::Full);
+        m.t.send(Event::PointerUp { point: to });
+        let scene = m.settle();
+        let there = clips(&scene, at_rest);
+        assert_eq!(there.len(), 1);
+        assert_eq!(there[0].y, at_rest.y);
+        assert!(!m.is_moving());
+    }
+}

@@ -28,6 +28,10 @@ pub const COPY: Duration = Duration::from_millis(220);
 pub const OUTLINE: Duration = Duration::from_millis(1_000);
 pub const OUTLINE_FADE: Duration = Duration::from_millis(300);
 
+/// A held clip rises, and settles when let go.
+pub const RISE: Duration = Duration::from_millis(140);
+pub const SETTLE: Duration = Duration::from_millis(200);
+
 /// How much what is outside the loop is covered while it is on.
 pub const OUTSIDE_LOOP: f32 = 0.5;
 
