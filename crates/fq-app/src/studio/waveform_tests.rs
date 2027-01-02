@@ -979,6 +979,21 @@ fn the_picture_fits_in_every_window() {
                     let dial = t.studio.tree.rect(*dial);
                     assert!(area.intersect(dial).is_empty(), "{what} {dial:?}");
                 }
+                // Nothing on the card is cut off by it, or overlaps.
+                let panel = &t.studio.sound_panel;
+                let [name, about] = panel.file().unwrap();
+                let mut parts = vec![wave, panel.name(None), name, about];
+                parts.push(panel.replace().unwrap());
+                parts.extend(&dials);
+                let card = t.studio.tree.rect(panel.cards()[0]);
+                let areas: Vec<_> = parts.iter().map(|id| t.studio.tree.rect(*id)).collect();
+                for (place, area) in areas.iter().enumerate() {
+                    assert_eq!(area.intersect(card), *area, "{what} {card:?}");
+                    for other in &areas[..place] {
+                        let shared = area.intersect(*other);
+                        assert!(shared.is_empty(), "{what} {area:?} {other:?}");
+                    }
+                }
                 // One line of main dials.
                 let top = t.studio.tree.rect(dials[0]).y;
                 for dial in &dials[..4] {
