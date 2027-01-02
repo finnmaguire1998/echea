@@ -8,9 +8,10 @@ use std::{
 };
 
 use fq_compiler::{FileLoop, FilePlay, FileStart};
+use fq_devices::sampler;
 use fq_engine::{player::Place, sample::SoundData};
 use fq_media::Info;
-use fq_model::TrackId;
+use fq_model::{Track, TrackId};
 use fq_time::Tempo;
 use fq_ui::{
     scroll::ScrollArea,
@@ -73,11 +74,20 @@ pub(super) struct Browser {
     asked: Option<AskedAt>,
     /// The menu gets the keyboard once it has been laid out.
     to_menu: bool,
-    /// The folder that the menu is about.
-    menu_folder: Option<PathBuf>,
+    /// What the menu is about.
+    menu_about: Option<MenuAbout>,
     /// The search box gets it once it has been laid out.
     to_search: bool,
 }
+
+/// What the menu of the list was opened on.
+enum MenuAbout {
+    Folder(PathBuf),
+    File(Arc<File>),
+}
+
+/// What can be done with a file, in the order of the menu.
+const FILE_ITEMS: [&str; 2] = ["Put in the song", "Play it with notes"];
 
 /// What can be done with a folder, in the order of [`Choice`].
 const FOLDER_ITEMS: [&str; 2] = ["Look again", "Remove from the list"];
@@ -100,7 +110,7 @@ impl Browser {
             keys: file_key::Chosen::load(folder),
             asked: None,
             to_menu: false,
-            menu_folder: None,
+            menu_about: None,
             to_search: false,
         }
     }
@@ -232,12 +242,8 @@ impl<O: Output> Studio<O> {
         };
         let files = one(file.full_path());
         let can_keep = self.files.media().is_some();
-        let (plan, words) = drop::plan(
-            self.song(),
-            &files,
-            Some(Over::Track(self.tracks.chosen)),
-            can_keep,
-        );
+        let over = self.return_over();
+        let (plan, words) = drop::plan(self.song(), &files, Some(over), can_keep);
         match plan {
             drop::Plan::Nothing => words,
             _ => format!("Return: {words}"),
@@ -418,12 +424,22 @@ impl<O: Output> Studio<O> {
         if id == menu {
             // The keyboard goes back to the list, unless something else took it.
             let kept = self.tree.focused().is_none_or(|id| id == menu);
-            let folder = self.browser.menu_folder.take();
-            if let (Some(folder), Action::Chosen(item)) = (folder, action) {
-                match [Choice::LookAgain, Choice::Remove][*item] {
-                    Choice::LookAgain => self.look_again(folder),
-                    Choice::Remove => self.remove_folder(&folder),
+            let about = self.browser.menu_about.take();
+            match (about, action) {
+                (Some(MenuAbout::Folder(folder)), Action::Chosen(item)) => {
+                    match [Choice::LookAgain, Choice::Remove][*item] {
+                        Choice::LookAgain => self.look_again(folder),
+                        Choice::Remove => self.remove_folder(&folder),
+                    }
                 }
+                (Some(MenuAbout::File(file)), Action::Chosen(item)) => {
+                    let over = match *item {
+                        0 => self.song_over(),
+                        _ => Over::Track(self.tracks.chosen),
+                    };
+                    self.use_file(&file, Some(over));
+                }
+                _ => {}
             }
             if !kept {
                 return;
@@ -450,10 +466,13 @@ impl<O: Output> Studio<O> {
                 self.ask_files();
             }
             Asked::Use(file) => {
-                let chosen = self.tracks.chosen;
-                self.use_file(&file, Some(Over::Track(chosen)));
+                let over = self.return_over();
+                self.use_file(&file, Some(over));
             }
-            Asked::Add(file) => self.use_file(&file, None),
+            Asked::Add(file) => {
+                let over = Over::Time(None, self.tracks.list.timeline().cursor());
+                self.use_file(&file, Some(over));
+            }
             Asked::Dragged(file, point) => self.drag_file(file, point),
             Asked::Dropped(keep) => {
                 let drag = self.browser.drag.take();
@@ -473,15 +492,49 @@ impl<O: Output> Studio<O> {
             }
             Asked::Hear(file) => self.hear(file.full_path()),
             Asked::Silence => self.silence(),
-            Asked::Menu(folder) => {
-                let menu = self.instruments.menu();
-                let folder_menu = self.tree.get_mut::<MenuButton>(menu);
-                let items = FOLDER_ITEMS.map(MenuItem::new).into();
-                folder_menu.expect("this widget is the menu").open_at(items);
-                self.browser.menu_folder = Some(folder);
-                self.browser.to_menu = true;
-            }
+            Asked::Menu(folder) => self.open_list_menu(FOLDER_ITEMS, MenuAbout::Folder(folder)),
+            Asked::FileMenu(file) => self.open_list_menu(FILE_ITEMS, MenuAbout::File(file)),
         }
+    }
+
+    fn open_list_menu(&mut self, items: [&str; 2], about: MenuAbout) {
+        let id = self.instruments.menu();
+        let menu = self.tree.get_mut::<MenuButton>(id);
+        let items = items.map(MenuItem::new).into();
+        menu.expect("this widget is the menu").open_at(items);
+        self.browser.menu_about = Some(about);
+        self.browser.to_menu = true;
+    }
+
+    /// Where "Put in the song" puts a file: at the cursor, on the chosen track if that
+    /// plays sound files.
+    fn song_over(&mut self) -> Over {
+        let cursor = self.tracks.list.timeline().cursor();
+        let chosen = self.tracks.chosen;
+        let sound = self.song().track(chosen).is_some_and(Track::is_sound);
+        Over::Time(sound.then_some(chosen), cursor)
+    }
+
+    /// Where Return puts a file. A drum track and a track that plays one file by notes
+    /// take it for themselves.
+    fn return_over(&mut self) -> Over {
+        let chosen = self.tracks.chosen;
+        let takes = self
+            .song()
+            .track(chosen)
+            .is_some_and(|track| track.kind() == Track::RACK || track.kind() == sampler::ID);
+        if takes {
+            Over::Track(chosen)
+        } else {
+            self.song_over()
+        }
+    }
+
+    /// Asks for files to put in the song at the cursor, each on a new track.
+    pub(super) fn put_chosen_files(&mut self) {
+        let cursor = self.tracks.list.timeline().cursor();
+        self.files
+            .ask_for_sounds(Some(Over::Time(None, cursor)), true);
     }
 
     /// The point of a drag is measured from the list.

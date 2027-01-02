@@ -93,7 +93,7 @@ impl Test {
         song
     }
 
-    fn clip_starts(&self, place: usize) -> Vec<i64> {
+    fn track_clip_starts(&self, place: usize) -> Vec<i64> {
         let track = self.studio.track_at(place).unwrap();
         let clips = self.studio.song().track(track).unwrap().clips();
         clips.map(|(_, clip)| clip.times().start).collect()
@@ -147,7 +147,7 @@ fn a_part_dragged_out_is_written_as_the_song_would_be_with_only_it() {
     let expected = t.whole(t.only(0, &[0]), &folder.join("expected.wav"));
     assert!(sound(&folder.join(&name)) == expected);
     // Nothing moved.
-    assert_eq!(t.clip_starts(0), [0, bar_start(4)]);
+    assert_eq!(t.track_clip_starts(0), [0, bar_start(4)]);
 
     // The same again gets a number, and leaves the first alone.
     let (promise, told) = self::promise();
@@ -245,7 +245,7 @@ fn let_go_inside_the_window_it_is_an_ordinary_move() {
     t.send(Event::ModifiersChanged(OUT));
     t.send(Event::PointerUp { point: to });
     // Moved, not copied, and on the grid.
-    assert_eq!(t.clip_starts(0), [bar_start(2), bar_start(4)]);
+    assert_eq!(t.track_clip_starts(0), [bar_start(2), bar_start(4)]);
 
     // Command or Option alone drag nothing out.
     for modifiers in [

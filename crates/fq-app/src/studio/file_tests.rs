@@ -149,7 +149,7 @@ impl Test {
         name
     }
 
-    fn choose_project(&mut self, path: Option<PathBuf>) {
+    pub fn choose_project(&mut self, path: Option<PathBuf>) {
         assert_eq!(self.studio.next_request(), Some(Request::ChooseProject));
         self.reply(Reply::Path(path));
     }
