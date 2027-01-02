@@ -48,6 +48,7 @@ use crate::{
     keys::Keys,
     label::Label,
     loader::{Loader, Wait},
+    marks_window::MarksWindow,
     midi::Keyboards,
     mixer::Mixer,
     move_lane::Lane,
@@ -87,6 +88,9 @@ mod checking;
 #[cfg(test)]
 mod chord_tests;
 mod context;
+mod marks;
+#[cfg(test)]
+mod marks_tests;
 mod share;
 pub use share::Share;
 mod dropping;
@@ -287,6 +291,7 @@ struct Ids {
     /// The window of sound packs.
     packs: WidgetId,
     check: WidgetId,
+    marks: WidgetId,
 }
 
 impl Ids {
@@ -365,6 +370,7 @@ impl Ids {
             feedback: self.feedback,
             packs: self.packs,
             check: self.check,
+            marks: self.marks,
             words_full: self.words_full,
         }
     }
@@ -428,6 +434,8 @@ pub struct Studio<O> {
     mixer_drag: Option<mixer_effects::Held>,
     check_window: CheckWindow,
     checking: Option<checking::Checking>,
+    marks_window: MarksWindow,
+    marks_open: Option<marks::Reading>,
     /// Where the song first went over full level when it was last played.
     over_at: Option<i64>,
     /// The songs whose muted tracks are not mentioned before an export.
@@ -571,6 +579,7 @@ impl<O: Output> Studio<O> {
         let mut rail = None;
         let mut pack_window = None;
         let mut check_window = None;
+        let mut marks_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -681,6 +690,7 @@ impl<O: Output> Studio<O> {
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
             check: check_window.insert(CheckWindow::new(&mut tree, root)).id(),
+            marks: marks_window.insert(MarksWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
             words_full: {
                 let panel = words_panel.expect("the panel was just added");
@@ -731,6 +741,8 @@ impl<O: Output> Studio<O> {
             mixer_drag: None,
             check_window: check_window.expect("the window was just added"),
             checking: None,
+            marks_window: marks_window.expect("the window was just added"),
+            marks_open: None,
             over_at: None,
             unmentioned: muted_file::load(folder),
             option_held: false,
@@ -1155,6 +1167,11 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
                 self.follow_pack_window(asked);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.marks_window.asked(id, &action) {
+                self.follow_marks_window(asked, text);
                 redraw = true;
                 continue;
             }
@@ -2134,6 +2151,7 @@ impl<O: Output> Studio<O> {
         self.mixer.clear_peaks(&mut self.tree);
         self.over_at = None;
         self.close_check();
+        self.close_marks();
         self.choose_first();
         self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);

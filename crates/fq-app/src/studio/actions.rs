@@ -478,6 +478,8 @@ impl<O: Output> Studio<O> {
             ActionId::LoopClip => "Loop the chosen clip",
             ActionId::AddBars => "Add empty bars here",
             ActionId::RemoveBars => "Remove these bars",
+            ActionId::MarkProblem => "Mark a problem here",
+            ActionId::ShowMarks => "Show the marks",
             ActionId::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "Move the loop on",
                 LoopEdit::Earlier => "Move the loop back",
@@ -1270,7 +1272,10 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        if self.shell().is_feedback_open() || self.shell().is_check_open() {
+        if self.shell().is_feedback_open()
+            || self.shell().is_check_open()
+            || self.shell().is_marks_open()
+        {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1457,6 +1462,8 @@ impl<O: Output> Studio<O> {
             ActionId::LoopClip => self.loop_clip(),
             ActionId::AddBars => self.add_bars(text),
             ActionId::RemoveBars => self.remove_bars(text),
+            ActionId::MarkProblem => self.mark_here(),
+            ActionId::ShowMarks => self.open_marks(None, text),
             ActionId::LoopEdit(edit) => {
                 self.cancel_drag(text);
                 self.edit_loop(edit);

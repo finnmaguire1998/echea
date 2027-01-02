@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange, Mark,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, WordLine, Zone, words::Splice,
+    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Sounding, Swing, Timing,
+    Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,9 @@ const MAIN_OUTPUT: &str = "main";
 /// a file without it, and say that some of the track was left out, as they do whenever that
 /// list is not empty. So the version number stays as it was.
 const OWN_SWING: &str = "swing";
+/// In the list of scenes of a song that has marks, for the same reason: an older version says
+/// that some of the song was left out, and does not lose the marks without a word.
+const HAS_MARKS: &str = "marks";
 
 /// Times are in ticks, with 80,640 to a quarter note. A song is always in 4/4 in this
 /// version, so the file does not say so.
@@ -82,8 +85,12 @@ struct SongData {
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     words: Vec<WordData>,
-    /// The rows of the live grid. Always empty for now.
-    scenes: [(); 0],
+    /// Things to come back to. Left out while there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<MarkData>,
+    /// The rows of the live grid. Nothing is in them yet, and the only thing that can be
+    /// in this list is [`HAS_MARKS`].
+    scenes: Vec<&'static str>,
     tracks: Vec<TrackData>,
 }
 
@@ -111,6 +118,60 @@ impl WordData {
 
     pub fn line(self) -> WordLine {
         WordLine::new(self.line, self.sung_at)
+    }
+}
+
+/// A mark.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MarkData {
+    at: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    said: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    done: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sounding: Vec<SoundingData>,
+}
+
+/// A track that was sounding at a mark.
+#[derive(Debug, Serialize, Deserialize)]
+struct SoundingData {
+    on_track: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pitches: Vec<u8>,
+}
+
+impl MarkData {
+    pub fn new(mark: &Mark) -> Self {
+        Self {
+            at: mark.at,
+            said: mark.words.clone(),
+            done: mark.done,
+            sounding: mark
+                .sounding
+                .iter()
+                .map(|one| SoundingData {
+                    on_track: one.track.clone(),
+                    pitches: one.notes.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn mark(self) -> Mark {
+        Mark {
+            at: self.at,
+            words: self.said,
+            done: self.done,
+            sounding: self
+                .sounding
+                .into_iter()
+                .map(|one| Sounding {
+                    track: one.on_track,
+                    notes: one.pitches,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -1053,7 +1114,11 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .collect(),
         words: song.words().iter().map(WordData::new).collect(),
         swing: SwingData::new(song.swing()),
-        scenes: [],
+        marks: song.marks().iter().map(MarkData::new).collect(),
+        scenes: (!song.marks().is_empty())
+            .then_some(HAS_MARKS)
+            .into_iter()
+            .collect(),
         tracks: song
             .tracks()
             .map(|(id, track)| TrackData::new(id, track))
@@ -1098,6 +1163,11 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
         None => {}
     }
     reader.swing = value.get("swing").map(SwingData::deserialize);
+    match value.get("marks").map(|marks| marks.as_array()) {
+        Some(Some(marks)) => marks.iter().for_each(|mark| reader.add_mark(mark)),
+        Some(None) => reader.unread_mark = true,
+        None => {}
+    }
     let list = |name| value.get(name).and_then(Value::as_array);
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
@@ -1105,7 +1175,8 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            if value.get("scenes") != Some(&json!([])) {
+            let scenes = value.get("scenes");
+            if scenes != Some(&json!([])) && scenes != Some(&json!([HAS_MARKS])) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
                                it was left out.";
                 reader.problems.push(unknown.into());
@@ -1509,6 +1580,7 @@ pub fn with_low_ids(song: &Song) -> Song {
             remove: 0,
             insert: song.words().to_vec(),
         }),
+        Command::SetMarks(song.marks().to_vec()),
     ];
     let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
     for command in whole.into_iter().chain(rest) {
@@ -1833,6 +1905,9 @@ struct Reader {
     words: Vec<WordLine>,
     /// A line of the words could not be read.
     unread_word: bool,
+    marks: Vec<Mark>,
+    /// A mark could not be read.
+    unread_mark: bool,
     /// `None` until there is a track.
     song: Option<Song>,
     problems: Vec<String>,
@@ -1914,6 +1989,14 @@ impl Reader {
         match line.filter(|line| line.is_allowed() && self.words.len() < WordLine::MOST) {
             Some(line) => self.words.push(line),
             None => self.unread_word = true,
+        }
+    }
+
+    fn add_mark(&mut self, value: &Value) {
+        let mark = MarkData::deserialize(value).ok().map(MarkData::mark);
+        match mark.filter(|mark| mark.is_allowed() && self.marks.len() < Mark::MOST) {
+            Some(mark) => self.marks.push(mark),
+            None => self.unread_mark = true,
         }
     }
 
@@ -3036,6 +3119,12 @@ impl Reader {
         let _ = song.apply(Command::SpliceWords(words));
         if self.unread_word {
             let problem = "Some of the words could not be read, so they were left out.";
+            loaded.problems.push(problem.into());
+        }
+        // Each mark was checked as it was read.
+        let _ = song.apply(Command::SetMarks(self.marks));
+        if self.unread_mark {
+            let problem = "Some of the marks could not be read, so they were left out.";
             loaded.problems.push(problem.into());
         }
         let good = match self.swing {

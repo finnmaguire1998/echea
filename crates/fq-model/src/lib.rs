@@ -16,6 +16,7 @@ mod effect;
 mod find_key;
 mod history;
 mod key;
+mod marks;
 mod moves;
 mod note_moves;
 mod pad;
@@ -46,6 +47,7 @@ pub use effect::Effect;
 pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
 pub use key::{Key, Scale, sharp_name};
+pub use marks::{Mark, Sounding};
 pub use moves::MoveKind;
 pub use note_moves::{NoteMoveKind, NoteMoves};
 pub use pad::{Pad, PadId, PadInfo};
@@ -191,6 +193,8 @@ pub enum Command {
     ChangePad(PadId, PadInfo),
     /// Replaces some lines of the words.
     SpliceWords(words::Splice),
+    /// Replaces the marks.
+    SetMarks(Vec<Mark>),
 }
 
 /// Why a command was refused. The song has not changed.
@@ -198,6 +202,8 @@ pub enum Command {
 pub enum EditError {
     /// A line of the words is not allowed, there are too many, or they are not there.
     BadWords,
+    /// A mark is not allowed, or there are too many.
+    BadMarks,
     /// There is no such note.
     MissingNote,
     /// There is no such track.
@@ -288,6 +294,7 @@ impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::BadWords => "the words cannot be changed like that",
+            Self::BadMarks => "the marks cannot be changed like that",
             Self::MissingNote => "that note no longer exists",
             Self::MissingTrack => "that track no longer exists",
             Self::MissingClip => "that clip no longer exists",
@@ -345,6 +352,8 @@ pub struct Song {
     loop_range: LoopRange,
     /// Shared, so that a copy of the song costs little.
     words: Arc<Vec<WordLine>>,
+    /// From the start of the song on. Shared, as the words are.
+    marks: Arc<Vec<Mark>>,
     /// From top to bottom. Never empty.
     tracks: Vec<(TrackId, Track)>,
     /// The clip that each note is in, so that no edit has to look for it.
@@ -368,6 +377,7 @@ impl PartialEq for Song {
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
             && self.words == other.words
+            && self.marks == other.marks
     }
 }
 
@@ -389,6 +399,7 @@ impl Default for Song {
             },
             tracks: vec![(TrackId(0), track)],
             words: Arc::default(),
+            marks: Arc::default(),
             clip_of: HashMap::new(),
             next_track: 1,
             next_clip: 1,
@@ -662,6 +673,7 @@ impl Song {
     pub fn apply(&mut self, command: Command) -> Result<Command, EditError> {
         Ok(match command {
             Command::SpliceWords(splice) => Command::SpliceWords(self.splice_words(splice)?),
+            Command::SetMarks(marks) => Command::SetMarks(self.set_marks(marks)?),
             Command::AddTrack(id, place, track) => {
                 self.add_track(id, place, *track)?;
                 Command::RemoveTrack(id)
@@ -2173,7 +2185,7 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(60) {
+        match below(61) {
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
@@ -2270,6 +2282,14 @@ pub(crate) mod tests {
                 let grid = GridSize::ALL[2 + below(3) as usize];
                 let late = below(4) as i64 * 5_000;
                 Command::SetTrackSwing(id, (below(3) > 0).then_some(Swing { grid, late }))
+            }
+            60 => {
+                // Some are refused.
+                let mark = Mark {
+                    at: below(5) as i64 * 40_000 - 40_000,
+                    ..Mark::default()
+                };
+                Command::SetMarks((0..below(3)).map(|_| mark.clone()).collect())
             }
             58 => Command::SetSwing(Swing {
                 // Some are refused.

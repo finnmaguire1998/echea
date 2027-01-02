@@ -250,6 +250,10 @@ pub enum ActionId {
     /// Adds as many empty bars as the loop is long.
     AddBars,
     RemoveBars,
+    /// Marks what is heard now, to come back to.
+    MarkProblem,
+    /// Opens the list of marks.
+    ShowMarks,
     /// Move or resize the loop.
     LoopEdit(LoopEdit),
     DeleteClip,
@@ -369,6 +373,8 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         AddBars,
         RemoveBars,
+        MarkProblem,
+        ShowMarks,
         DeleteClip,
         SplitClips,
         FindSound,
@@ -553,6 +559,8 @@ impl ActionId {
             Self::LoopClip => "song.loop_clip",
             Self::AddBars => "song.add_bars",
             Self::RemoveBars => "song.remove_bars",
+            Self::MarkProblem => "song.mark_problem",
+            Self::ShowMarks => "song.marks",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "song.loop_later",
                 LoopEdit::Earlier => "song.loop_earlier",
@@ -771,6 +779,8 @@ impl ActionId {
             | Self::LoopClip
             | Self::AddBars
             | Self::RemoveBars
+            | Self::MarkProblem
+            | Self::ShowMarks
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
@@ -892,6 +902,8 @@ impl ActionId {
             Self::LoopClip => "repeat cycle around",
             Self::AddBars => "insert time section measures",
             Self::RemoveBars => "delete cut time section measures",
+            Self::MarkProblem => "marker flag note bookmark fix later",
+            Self::ShowMarks => "markers flags notes bookmarks list todo",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "repeat cycle forward next later",
                 LoopEdit::Earlier => "repeat cycle previous earlier",
@@ -1124,6 +1136,7 @@ impl ActionId {
             Self::Loop => letter('l'),
             Self::LoopClip => shifted('l'),
             Self::SplitClips => letter('t'),
+            Self::MarkProblem => shifted('m'),
             Self::Find => letter('k'),
             Self::SearchPanel => letter('f'),
             Self::ShowNotes => letter('1'),
@@ -1630,6 +1643,8 @@ mod tests {
             "song.loop_end",
             "song.add_bars",
             "song.remove_bars",
+            "song.mark_problem",
+            "song.marks",
             "clip.delete",
             "clip.split",
             "clip.find_file",

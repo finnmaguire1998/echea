@@ -299,6 +299,7 @@ impl History {
                 let now = self.song.words().get(splice.at..end);
                 now.is_some_and(|now| now == splice.insert)
             }
+            Command::SetMarks(marks) => self.song.marks() == marks.as_slice(),
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)
@@ -443,6 +444,8 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
         (Command::SetTempo(_), Command::SetTempo(_))
+        // The first of them already brings every mark back.
+        | (Command::SetMarks(_), Command::SetMarks(_))
         | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,

@@ -44,6 +44,8 @@ use crate::{
 pub const RULER: f32 = 24.0;
 /// The part of the ruler for the numbers. The loop is below them.
 const NUMBERS: f32 = 14.0;
+/// How wide a mark's flag is.
+const FLAG: f32 = 7.0;
 const LOOP: f32 = 7.0;
 const LOOP_RADIUS: f32 = 2.0;
 /// How strong the loop's colour is while it is off.
@@ -123,6 +125,8 @@ pub enum Asked {
     },
     /// Give the timeline the keyboard.
     Focus,
+    /// The flag of the mark at this place was pressed.
+    Mark(usize),
     /// A right-click on a clip of a track, or on an empty part of it.
     MenuOn {
         clip: Option<ClipId>,
@@ -185,6 +189,8 @@ pub struct Timeline {
     scrolled_at: Option<Instant>,
     /// The tracks that are soloed.
     solo: BTreeSet<TrackId>,
+    /// Where each mark is, and whether it is ticked off.
+    marks: Vec<(i64, bool)>,
     /// The tracks that are left out of the list.
     hidden: BTreeSet<TrackId>,
     /// Clips that are chosen besides the one whose notes show.
@@ -341,6 +347,7 @@ impl Timeline {
             others: BTreeSet::new(),
             solo: BTreeSet::new(),
             hidden: BTreeSet::new(),
+            marks: Vec::new(),
             range: None,
             box_drag: None,
             asked: Vec::new(),
@@ -502,6 +509,7 @@ impl Timeline {
         if song.end() < self.end {
             self.reach = 0;
         }
+        self.marks = song.marks().iter().map(|m| (m.at, m.done)).collect();
         self.end = song.end();
         self.loop_range = song.loop_range();
         self.set_content();
@@ -1230,6 +1238,37 @@ impl Timeline {
             Some(Part::End)
         } else {
             (start..end).contains(&x).then_some(Part::Body)
+        }
+    }
+
+    /// The mark whose flag is at this point of the ruler.
+    fn flag_at(&self, x: f32, y: f32) -> Option<usize> {
+        if y >= NUMBERS {
+            return None;
+        }
+        let near = self.marks.iter().enumerate().map(|(index, (at, _))| {
+            let from = f64::from(x) - self.across.place(*at as f64);
+            (index, from)
+        });
+        let near = near.filter(|(_, from)| (-2.0..=f64::from(FLAG) + 2.0).contains(from));
+        near.min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .map(|(index, _)| index)
+    }
+
+    /// A small flag where each mark is, faint once it is ticked off.
+    fn paint_marks(&self, area: Rect, theme: Theme, scene: &mut Scene) {
+        for (at, done) in &self.marks {
+            let x = area.x + self.across.place(*at as f64) as f32;
+            if x < area.x - FLAG || x > area.x + area.w {
+                continue;
+            }
+            let color = if *done {
+                theme.faint_text()
+            } else {
+                theme.text()
+            };
+            scene.fill(Rect::new(x, area.y + 1.0, 1.0, NUMBERS), 0.0, color);
+            scene.fill(Rect::new(x, area.y + 1.0, FLAG, FLAG - 2.0), 1.0, color);
         }
     }
 
@@ -2008,10 +2047,15 @@ impl Widget for Ruler {
         let timeline = &mut *self.0.borrow_mut();
         match *event {
             Event::PointerDown {
-                point: [x, _],
+                point: [x, y],
                 modifiers,
                 ..
             } => {
+                if let Some(mark) = timeline.flag_at(x, y) {
+                    timeline.asked.push(Asked::Mark(mark));
+                    ctx.redraw();
+                    return Handled::Yes;
+                }
                 let Some(part) = timeline.part_at(x) else {
                     return timeline.use_empty(event, 0.0, ctx);
                 };
@@ -2073,6 +2117,7 @@ impl Widget for Ruler {
         let color = theme.accent().with_opacity(strength);
         scene.fill(bar, LOOP_RADIUS.min(bar.w / 2.0), color);
         let leaving = timeline.playhead_strength(ctx);
+        timeline.paint_marks(area, theme, scene);
         timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
     }

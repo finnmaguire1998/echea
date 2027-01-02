@@ -28,7 +28,16 @@ fn bars_are_added_and_removed_from_the_menu_of_the_bar_numbers_and_from_find() {
     let before = t.studio.song().clone();
     let length = before.loop_range().length;
     t.right_click_ruler();
-    assert_eq!(names(&t), ["Add empty bars here", "Remove these bars"]);
+    assert_eq!(
+        names(&t),
+        [
+            "Add empty bars here",
+            "Remove these bars",
+            "-",
+            "Mark a problem here",
+            "Show the marks",
+        ]
+    );
     t.choose_context("Add empty bars here");
     let clip = t.studio.song().tracks().next().unwrap().1.clips().next();
     assert_eq!(clip.unwrap().1.times().start, length);
@@ -50,7 +59,16 @@ fn without_a_loop_there_are_no_bars_to_add_or_remove() {
     t.run_action(ActionId::Loop);
     let before = t.studio.song().clone();
     t.right_click_ruler();
-    assert_eq!(names(&t), ["(Add empty bars here)", "(Remove these bars)"]);
+    assert_eq!(
+        names(&t),
+        [
+            "(Add empty bars here)",
+            "(Remove these bars)",
+            "-",
+            "Mark a problem here",
+            "Show the marks",
+        ]
+    );
     t.key(Key::Escape);
     t.run_action(ActionId::AddBars);
     t.run_action(ActionId::RemoveBars);

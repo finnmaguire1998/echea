@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
+        ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MarkData, MovesData,
         MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
         SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text, pad_ids,
     },
@@ -30,7 +30,7 @@ use crate::{
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
 /// no clips of sound, version 19 no swing, version 20 no words, and version 21 no swing of a
-/// single track. Edits that follow recovered
+/// single track and no marks. Edits that follow recovered
 /// ones go into the same file, so lines of this version can come after a first line that says an
 /// older one.
 const VERSION: u32 = 22;
@@ -139,6 +139,9 @@ enum Line {
     },
     Loop(LoopData),
     /// Lines of the words taken out and put in.
+    Marks {
+        marks: Vec<MarkData>,
+    },
     Words {
         at: usize,
         remove: usize,
@@ -287,6 +290,9 @@ impl Line {
                 Command::SetPartKey(ClipId::new(clip), key)
             }
             Self::Loop(range) => Command::SetLoop(range.range()),
+            Self::Marks { marks } => {
+                Command::SetMarks(marks.into_iter().map(MarkData::mark).collect())
+            }
             Self::Words { at, remove, insert } => Command::SpliceWords(Splice {
                 at,
                 remove,
@@ -457,6 +463,9 @@ fn line(edit: &Command) -> Line {
         Command::SetKey(key) => Line::Key(key_text(*key)),
         Command::SetPartKey(clip, key) => Line::PartKey(clip.number(), key.map(key_text)),
         Command::SetLoop(range) => Line::Loop(LoopData::new(*range)),
+        Command::SetMarks(marks) => Line::Marks {
+            marks: marks.iter().map(MarkData::new).collect(),
+        },
         Command::SpliceWords(splice) => Line::Words {
             at: splice.at,
             remove: splice.remove,

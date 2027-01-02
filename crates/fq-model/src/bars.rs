@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use crate::arrange::NewIds;
 use crate::{
-    Clip, ClipId, ClipTimes, Command, EditError, Note, NoteMoves, Song, SoundClip, SoundTimes,
-    TrackId, WordLine, words::Splice,
+    Clip, ClipId, ClipTimes, Command, EditError, Mark, Note, NoteMoves, Song, SoundClip,
+    SoundTimes, TrackId, WordLine, words::Splice,
 };
 
 /// A piece of a clip of notes or of sound, as it will be.
@@ -94,7 +94,8 @@ impl Song {
             Some(line) if line >= at => Some(line + length),
             other => other,
         });
-        commands.finish(words)
+        let marks = self.moved_marks(|mark| if mark >= at { mark + length } else { mark });
+        commands.finish(words, marks)
     }
 
     /// The commands that take out `length` from `at` on, and move everything later back to
@@ -122,7 +123,15 @@ impl Song {
             Some(line) if line >= gone.end => Some(line - length),
             other => other,
         });
-        commands.finish(words)
+        // A mark whose bar has gone is still something to look at, where the gap closes.
+        let marks = self.moved_marks(|mark| {
+            if mark >= gone.end {
+                mark - length
+            } else {
+                mark.min(gone.start)
+            }
+        });
+        commands.finish(words, marks)
     }
 
     fn remove_from_notes(
@@ -362,6 +371,15 @@ impl Song {
         (ticks.max(0) as f64 * clip.samples_per_tick(self.tempo())).floor() as u64
     }
 
+    /// The marks at these places instead, if any of them moves.
+    fn moved_marks(&self, place: impl Fn(i64) -> i64) -> Option<Vec<Mark>> {
+        let mut marks = self.marks().to_vec();
+        for mark in &mut marks {
+            mark.at = place(mark.at).min(Song::LONGEST - 1);
+        }
+        (marks != self.marks()).then_some(marks)
+    }
+
     /// The change to the words that gives every line this place, if any moves.
     fn moved_words(&self, place: impl Fn(Option<i64>) -> Option<i64>) -> Option<Splice> {
         let old = self.words();
@@ -427,13 +445,18 @@ impl Commands {
         self.remove.contains(&Command::RemoveClip(id))
     }
 
-    fn finish(self, words: Option<Splice>) -> Result<Vec<Command>, EditError> {
+    fn finish(
+        self,
+        words: Option<Splice>,
+        marks: Option<Vec<Mark>>,
+    ) -> Result<Vec<Command>, EditError> {
         let mut all = self.remove;
         all.extend(self.trim);
         all.extend(self.moves.into_iter().map(|(_, command)| command));
         all.extend(self.grow);
         all.extend(self.add);
         all.extend(words.map(Command::SpliceWords));
+        all.extend(marks.map(Command::SetMarks));
         Ok(all)
     }
 }
@@ -560,6 +583,22 @@ mod tests {
         assert_eq!(heard(&song), moved);
         let words: Vec<_> = song.words().iter().map(|line| line.at).collect();
         assert_eq!(words, [Some(0), Some(4 * BAR)]);
+    }
+
+    #[test]
+    fn marks_move_with_their_bars_and_one_in_a_removed_bar_stays_at_the_seam() {
+        let mut song = song();
+        let mark = |at| Mark {
+            at,
+            ..Mark::default()
+        };
+        let marks = vec![mark(BAR), mark(2 * BAR + STEP), mark(5 * BAR)];
+        song.apply(Command::SetMarks(marks)).unwrap();
+        let places = |song: &Song| song.marks().iter().map(|m| m.at).collect::<Vec<_>>();
+        add_bars(&mut song, 2, 2);
+        assert_eq!(places(&song), [BAR, 4 * BAR + STEP, 7 * BAR]);
+        remove_bars(&mut song, 4, 1);
+        assert_eq!(places(&song), [BAR, 4 * BAR, 6 * BAR]);
     }
 
     #[test]

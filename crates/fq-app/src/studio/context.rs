@@ -85,6 +85,8 @@ enum Does {
     AddPlayed,
     AddBars,
     RemoveBars,
+    MarkProblem,
+    ShowMarks,
     FindFile,
     Rename,
     Mute,
@@ -487,6 +489,11 @@ impl<O: Output> Studio<O> {
                 menu.add("Add empty bars here", Does::AddBars, action, can);
                 let action = Some(ActionId::RemoveBars);
                 menu.add("Remove these bars", Does::RemoveBars, action, can);
+                menu.line();
+                let action = Some(ActionId::MarkProblem);
+                menu.add("Mark a problem here", Does::MarkProblem, action, true);
+                let action = Some(ActionId::ShowMarks);
+                menu.add("Show the marks", Does::ShowMarks, action, true);
             }
             Subject::TrackSwing(id) => {
                 let own = self.song().track(id).and_then(Track::swing);
@@ -775,6 +782,8 @@ impl<O: Output> Studio<O> {
             Subject::Bars => match does {
                 Does::AddBars => self.add_bars(text),
                 Does::RemoveBars => self.remove_bars(text),
+                Does::MarkProblem => self.mark_here(),
+                Does::ShowMarks => self.open_marks(None, text),
                 _ => {}
             },
             Subject::TrackSwing(id) => {

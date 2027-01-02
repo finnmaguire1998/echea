@@ -1496,6 +1496,9 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         };
         edit(&mut song, Command::SpliceWords(words));
     }
+    if song.marks() != to.marks() {
+        edit(&mut song, Command::SetMarks(to.marks().to_vec()));
+    }
     debug_assert!(song == *to, "the edits led to another song");
     edits
 }

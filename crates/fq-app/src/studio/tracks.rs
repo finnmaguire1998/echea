@@ -607,6 +607,7 @@ impl<O: Output> Studio<O> {
                 }
                 timeline::Asked::Group { moves, copy } => self.move_clips(&moves, copy),
                 timeline::Asked::Focus => self.tracks.focus_timeline = true,
+                timeline::Asked::Mark(place) => self.open_marks(Some(place), text),
                 timeline::Asked::MenuOn { clip, track, at } => {
                     self.context.clicked = Some(match clip {
                         Some(under) => {

@@ -280,6 +280,11 @@ fn check_every_button(t: &mut Test) {
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
+    // The list of marks is about what is in it, and the actions have "Show the marks".
+    left_out.extend(t.studio.marks_window.buttons());
+    for place in 0..crate::marks_window::ROWS {
+        left_out.extend(t.studio.marks_window.row(place));
+    }
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);
