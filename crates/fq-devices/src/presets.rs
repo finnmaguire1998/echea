@@ -5,7 +5,7 @@
 
 use fq_engine::device::ParameterId;
 
-use crate::{controls::*, drum_kit, synth};
+use crate::{controls::*, deep_bass, drum_kit, synth};
 
 /// Permanent. Never reuse or renumber one, because saved songs refer to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3980,11 +3980,111 @@ pub const KITS: &[Preset] = &[
     },
 ];
 
+/// The deep bass's sounds. The first is the one it starts with, and has no values.
+pub const DEEP_BASSES: &[Preset] = &[
+    Preset {
+        id: PresetId(801),
+        name: "Round Floor",
+        category: Category::Bass,
+        about: "Low, soft",
+        also: "sub 808 trap",
+        values: &[],
+    },
+    Preset {
+        id: PresetId(802),
+        name: "Iron Hammer",
+        category: Category::Bass,
+        about: "Hard, punchy",
+        also: "808 knock",
+        values: &[
+            (deep_bass::HIT, 90.0),
+            (deep_bass::LENGTH, 1.2),
+            (deep_bass::DRIVE, 45.0),
+        ],
+    },
+    Preset {
+        id: PresetId(803),
+        name: "Long Fall",
+        category: Category::Bass,
+        about: "Long, sliding",
+        also: "glide trap 808",
+        values: &[
+            (deep_bass::SLIDE, 220.0),
+            (deep_bass::LENGTH, 6.0),
+            (deep_bass::HIT, 30.0),
+        ],
+    },
+    Preset {
+        id: PresetId(804),
+        name: "Hot Wire",
+        category: Category::Bass,
+        about: "Growling, loud",
+        also: "distorted 808",
+        values: &[
+            (deep_bass::DRIVE, 75.0),
+            (deep_bass::TONE, 75.0),
+            (deep_bass::LEVEL, -3.0),
+        ],
+    },
+    Preset {
+        id: PresetId(805),
+        name: "Velvet Cellar",
+        category: Category::Bass,
+        about: "Smooth, dark",
+        also: "sub dub",
+        values: &[
+            (deep_bass::HIT, 0.0),
+            (deep_bass::DRIVE, 5.0),
+            (deep_bass::TONE, 30.0),
+            (deep_bass::LENGTH, 5.0),
+        ],
+    },
+    Preset {
+        id: PresetId(806),
+        name: "Short Stub",
+        category: Category::Bass,
+        about: "Short, tight",
+        also: "808 staccato",
+        values: &[
+            (deep_bass::LENGTH, 0.4),
+            (deep_bass::HIT, 60.0),
+            (deep_bass::DRIVE, 35.0),
+        ],
+    },
+    Preset {
+        id: PresetId(807),
+        name: "Quick Bend",
+        category: Category::Bass,
+        about: "Snappy, sliding",
+        also: "drill glide",
+        values: &[
+            (deep_bass::SLIDE, 35.0),
+            (deep_bass::HIT, 55.0),
+            (deep_bass::DRIVE, 50.0),
+            (deep_bass::LENGTH, 1.8),
+        ],
+    },
+    Preset {
+        id: PresetId(808),
+        name: "Broken Speaker",
+        category: Category::Bass,
+        about: "Fuzzy, harsh",
+        also: "distorted",
+        values: &[
+            (deep_bass::DRIVE, 100.0),
+            (deep_bass::TONE, 90.0),
+            (deep_bass::HIT, 70.0),
+            (deep_bass::LEVEL, -6.0),
+        ],
+    },
+];
+
 /// The sounds that come with this kind of instrument. Empty if it has none.
 pub fn of(kind: &str) -> &'static [Preset] {
     match kind {
         synth::ID => PRESETS,
         drum_kit::ID => KITS,
+        deep_bass::ID => DEEP_BASSES,
         _ => &[],
     }
 }
@@ -4065,6 +4165,30 @@ mod tests {
     }
 
     #[test]
+    fn the_deep_bass_has_about_eight_sounds_with_their_own_numbers() {
+        let descriptor = crate::deep_bass::DeepBass::new().descriptor();
+        assert_eq!(of(deep_bass::ID).len(), 8);
+        assert!(DEEP_BASSES[0].values.is_empty());
+        let others: Vec<_> = PRESETS.iter().chain(KITS).collect();
+        for (i, preset) in DEEP_BASSES.iter().enumerate() {
+            let name = preset.name;
+            assert_eq!(preset.category, Category::Bass);
+            for other in DEEP_BASSES[..i].iter().chain(others.iter().copied()) {
+                assert_ne!(other.id, preset.id, "{name}");
+                assert_ne!(other.name, name);
+            }
+            for (id, value) in preset.values {
+                let mut all = descriptor.parameters.iter();
+                let control = all
+                    .find(|p| p.id == *id)
+                    .expect("the bass has this control");
+                assert_eq!(control.limit(*value), Some(*value), "{name}: {id:?}");
+                assert_ne!(control.default_value(), *value, "{name}: {id:?}");
+            }
+        }
+    }
+
+    #[test]
     fn presets_follow_their_rules() {
         assert!(PRESETS[0].values.is_empty());
         for (i, preset) in PRESETS.iter().enumerate() {
@@ -4085,7 +4209,7 @@ mod tests {
 
     #[test]
     fn every_sound_says_what_it_is_like_in_two_words() {
-        let all = || PRESETS.iter().chain(KITS);
+        let all = || PRESETS.iter().chain(KITS).chain(DEEP_BASSES);
         for preset in all() {
             let Preset { name, about, .. } = preset;
             let words = about.split_once(", ");

@@ -6,8 +6,8 @@
 //! do into [`Request`]s.
 
 use fq_devices::{
-    drum_kit,
-    presets::{Category, KITS, PRESETS, PresetId},
+    deep_bass, drum_kit,
+    presets::{Category, DEEP_BASSES, KITS, PRESETS, PresetId},
 };
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_model::{Track, TrackInfo};
@@ -143,7 +143,12 @@ pub fn items(recorded: &[Item]) -> Vec<Item> {
     };
     let kits = KITS.iter().map(|kit| item(drum_kit::ID, kit));
     let synth = PRESETS.iter().map(|preset| item(Track::SYNTH, preset));
-    let mut items: Vec<_> = kits.chain(recorded.iter().copied()).chain(synth).collect();
+    let basses = DEEP_BASSES.iter().map(|preset| item(deep_bass::ID, preset));
+    let all = kits
+        .chain(recorded.iter().copied())
+        .chain(synth)
+        .chain(basses);
+    let mut items: Vec<_> = all.collect();
     let group = |item: &Item| GROUPS.iter().position(|group| *group == item.category);
     // This keeps the order within a group.
     items.sort_by_key(group);
@@ -1918,7 +1923,7 @@ mod tests {
     #[test]
     fn every_sound_is_listed_once_by_group() {
         let items = items(&[]);
-        assert_eq!(items.len(), KITS.len() + PRESETS.len());
+        assert_eq!(items.len(), KITS.len() + PRESETS.len() + DEEP_BASSES.len());
         let mut groups: Vec<_> = items.iter().map(|item| item.category).collect();
         groups.dedup();
         // Only packs have guitars and woodwind.
@@ -1997,6 +2002,15 @@ mod tests {
         assert_eq!(names(&search("piano", &[])), piano);
         assert_eq!(names(&search("kick", &[])), names(&search("drums", &[])));
         assert_eq!(search("kick", &[]).len(), 16);
-        assert_eq!(names(&search("808 bass", &[])), ["Deep Water", "Long Fuse"]);
+        let bass = [
+            "Deep Water",
+            "Long Fuse",
+            "Round Floor",
+            "Iron Hammer",
+            "Long Fall",
+            "Hot Wire",
+            "Short Stub",
+        ];
+        assert_eq!(names(&search("808 bass", &[])), bass);
     }
 }

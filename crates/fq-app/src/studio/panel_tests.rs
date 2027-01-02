@@ -1,6 +1,6 @@
 //! The Instruments panel.
 
-use fq_devices::presets::{KITS, PRESETS};
+use fq_devices::presets::{DEEP_BASSES, KITS, PRESETS};
 use fq_model::Track;
 use fq_ui::{scroll::ScrollArea, tree::Key};
 
@@ -332,7 +332,10 @@ fn typing_searches_and_plays_no_note_and_escape_clears() {
     assert!(!t.hears_a_note(), "a letter is text");
     t.lift('a');
     t.key(Key::Escape);
-    assert_eq!(t.listed_names().len(), KITS.len() + PRESETS.len());
+    assert_eq!(
+        t.listed_names().len(),
+        KITS.len() + PRESETS.len() + DEEP_BASSES.len()
+    );
     assert_eq!(t.studio.song(), &before);
 }
 
@@ -675,11 +678,11 @@ fn up_and_down_skip_folded_groups() {
     // The last bass, with Keys and Organ between it and the first lead.
     t.click_group("Keys");
     t.click_group("Organ");
-    t.pick_sound("Three Storeys");
+    t.pick_sound("Broken Speaker");
     t.key(Key::Down);
     assert_eq!(t.sound_of_chosen(), "Paper Kite");
     t.key(Key::Up);
-    assert_eq!(t.sound_of_chosen(), "Three Storeys");
+    assert_eq!(t.sound_of_chosen(), "Broken Speaker");
 }
 
 #[test]
@@ -875,4 +878,16 @@ fn nothing_is_drawn_again_after_the_list_has_scrolled() {
     for _ in 0..5 {
         assert!(!t.studio.update());
     }
+}
+
+#[test]
+fn a_deep_bass_has_six_dials_and_its_own_sounds() {
+    let mut t = Test::wide();
+    t.pick_sound("Iron Hammer");
+    assert_eq!(t.sound_of_chosen(), "Iron Hammer");
+    let (_, track) = t.studio.song().tracks().next().unwrap();
+    assert_eq!(track.kind(), fq_devices::deep_bass::ID);
+    let controls = t.studio.sound_panel.controls();
+    let names: Vec<_> = controls.map(|(_, control)| control.name.as_ref()).collect();
+    assert_eq!(names, ["Hit", "Length", "Slide", "Drive", "Tone", "Level"]);
 }

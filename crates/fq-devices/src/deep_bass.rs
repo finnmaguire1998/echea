@@ -55,36 +55,79 @@ const FLUSH: usize = 4_800;
 const KEYS: usize = 16;
 
 fn descriptor() -> DeviceDescriptor {
-    let number = |id, name: &'static str, unit: &'static str, range: [f32; 3], curve, help: &'static str| {
-        let [min, max, default] = range;
-        ParameterDescriptor {
-            id,
-            name: name.into(),
-            group: "Bass".into(),
-            main: true,
-            help: Some(help.into()),
-            kind: ParameterKind::Number {
-                unit: unit.into(),
-                min,
-                max,
-                default,
-                curve,
-                smoothing_ms: GLIDE_SECONDS * 1_000.0,
-            },
-        }
-    };
+    let number =
+        |id, name: &'static str, unit: &'static str, range: [f32; 3], curve, help: &'static str| {
+            let [min, max, default] = range;
+            ParameterDescriptor {
+                id,
+                name: name.into(),
+                group: "Bass".into(),
+                main: true,
+                help: Some(help.into()),
+                kind: ParameterKind::Number {
+                    unit: unit.into(),
+                    min,
+                    max,
+                    default,
+                    curve,
+                    smoothing_ms: GLIDE_SECONDS * 1_000.0,
+                },
+            }
+        };
     let linear = Curve::Linear;
     DeviceDescriptor {
         id: ID.into(),
         name: "Deep bass".into(),
         kind: DeviceKind::Instrument,
         parameters: vec![
-            number(HIT, "Hit", "%", [0.0, 100.0, 40.0], linear, "How hard each note starts: it falls into its pitch."),
-            number(LENGTH, "Length", "s", [0.1, 10.0, 2.5], Curve::Exponential, "How long a held note rings."),
-            number(SLIDE, "Slide", "ms", [0.0, 500.0, 80.0], linear, "How long the pitch takes to reach a note that overlaps the one before."),
-            number(DRIVE, "Drive", "%", [0.0, 100.0, 25.0], linear, "Adds growl, which also lets small speakers play the bass."),
-            number(TONE, "Tone", "%", [0.0, 100.0, 60.0], linear, "Darker, to brighter."),
-            number(LEVEL, "Level", "dB", [-24.0, 12.0, 0.0], linear, "How loud it is."),
+            number(
+                HIT,
+                "Hit",
+                "%",
+                [0.0, 100.0, 40.0],
+                linear,
+                "How hard each note starts: it falls into its pitch.",
+            ),
+            number(
+                LENGTH,
+                "Length",
+                "s",
+                [0.1, 10.0, 2.5],
+                Curve::Exponential,
+                "How long a held note rings.",
+            ),
+            number(
+                SLIDE,
+                "Slide",
+                "ms",
+                [0.0, 500.0, 80.0],
+                linear,
+                "How long the pitch takes to reach a note that overlaps the one before.",
+            ),
+            number(
+                DRIVE,
+                "Drive",
+                "%",
+                [0.0, 100.0, 25.0],
+                linear,
+                "Adds growl, which also lets small speakers play the bass.",
+            ),
+            number(
+                TONE,
+                "Tone",
+                "%",
+                [0.0, 100.0, 60.0],
+                linear,
+                "Darker, to brighter.",
+            ),
+            number(
+                LEVEL,
+                "Level",
+                "dB",
+                [-24.0, 12.0, 0.0],
+                linear,
+                "How loud it is.",
+            ),
         ],
     }
 }
@@ -247,7 +290,8 @@ impl DeepBass {
 
     fn value(&self, id: ParameterId) -> f32 {
         let mut all = self.descriptor.parameters.iter().zip(&self.values);
-        all.find(|(p, _)| p.id == id).map_or(0.0, |(_, value)| *value)
+        all.find(|(p, _)| p.id == id)
+            .map_or(0.0, |(_, value)| *value)
     }
 
     /// Where Drive, Tone and Level are heading: push, ease, pace and level.

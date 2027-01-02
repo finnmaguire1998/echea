@@ -34,7 +34,10 @@ fn play(device: &mut DeepBass, frames: usize, events: &[TimedEvent], blocks: &[u
     let mut now = Vec::with_capacity(events.len());
     while start < frames {
         let end = (start + sizes.next().unwrap()).min(frames);
-        let count = waiting.iter().take_while(|event| event.frame <= end).count();
+        let count = waiting
+            .iter()
+            .take_while(|event| event.frame <= end)
+            .count();
         now.clear();
         now.extend(waiting[..count].iter().map(|event| TimedEvent {
             frame: event.frame - start,
@@ -168,12 +171,7 @@ fn a_slide_never_clicks_at_any_speed_and_block_size() {
     };
     let most = steady(60) * 1.05;
     for slide in [0.0, 1.0, 10.0, 80.0, 500.0] {
-        let values = [
-            (HIT, 0.0),
-            (DRIVE, 100.0),
-            (TONE, 100.0),
-            (SLIDE, slide),
-        ];
+        let values = [(HIT, 0.0), (DRIVE, 100.0), (TONE, 100.0), (SLIDE, slide)];
         let events = [
             on(0, 1, 24),
             on(5_003, 2, 60),
@@ -203,7 +201,13 @@ fn the_middle_holds_the_bass_and_each_control_changes_it() {
     };
     let usual = render(&[]);
     assert!(usual.iter().any(|sample| sample.abs() > 0.1));
-    for (id, value) in [(HIT, 100.0), (LENGTH, 0.2), (DRIVE, 100.0), (TONE, 0.0), (LEVEL, -12.0)] {
+    for (id, value) in [
+        (HIT, 100.0),
+        (LENGTH, 0.2),
+        (DRIVE, 100.0),
+        (TONE, 0.0),
+        (LEVEL, -12.0),
+    ] {
         assert_ne!(render(&[(id, value)]), usual, "{id:?}");
     }
 }
@@ -264,15 +268,21 @@ fn false_tones(pitch: u8, drive: f32, rate: f64) -> f64 {
     const FRAMES: usize = 1 << 16;
     let values = [(HIT, 0.0), (DRIVE, drive), (LENGTH, 10.0), (TONE, 100.0)];
     let start = rate as usize / 4;
-    let sound = play(&mut bass(&values, rate), start + FRAMES, &[on(0, 1, pitch)], &[512]).0;
+    let sound = play(
+        &mut bass(&values, rate),
+        start + FRAMES,
+        &[on(0, 1, pitch)],
+        &[512],
+    )
+    .0;
     let mut real: Vec<f64> = sound[start..]
         .iter()
         .enumerate()
         .map(|(i, sample)| {
             // A four-term Blackman-Harris window, whose leaks are 92 dB down.
             let x = TAU * i as f64 / FRAMES as f64;
-            let window = 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos()
-                - 0.01168 * (3.0 * x).cos();
+            let window =
+                0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos();
             f64::from(*sample) * window
         })
         .collect();
