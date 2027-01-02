@@ -284,8 +284,11 @@ impl Recorded {
                 }
             }
             // There is no vibrato for the modulation wheel to add to.
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::Pressure { .. } => {
-            }
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Pressure { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept => {}
             DeviceEvent::MoveNote {
                 key,
                 control,

@@ -669,7 +669,14 @@ fn line_up(notes: &[(NoteId, Note)], chosen: &Chosen, what: What, percent: i64) 
         }
         if what != What::Starts && percent > 0 {
             let line = chosen.grid.nearest(note.end());
-            let line = line.max(note.start + chosen.grid.ticks()).min(chosen.end);
+            // A whole step at least. On a dotted grid the next line can be nearer than that.
+            let grid = chosen.grid;
+            let least = if grid.line(grid.index(note.start)) == note.start {
+                grid.after(note.start)
+            } else {
+                note.start + grid.ticks()
+            };
+            let line = line.max(least).min(chosen.end);
             note.length = (part(note.end(), line) - note.start).max(1);
         }
         (*id, Some(note))
@@ -1032,6 +1039,17 @@ pub(super) mod tests {
         assert_eq!(whole, [at(60, 0, 200), at(62, 400, 500)]);
         let both = Given::new(&[at(60, 40, 240)]).notes(line_up(What::Both, 100));
         assert_eq!(both, [at(60, 0, 200)]);
+    }
+
+    #[test]
+    fn line_up_ends_stay_on_a_dotted_grids_lines() {
+        let size = GridSize::QuarterDotted;
+        // The last line of the first bar, whose step is shorter than the others.
+        let last = size.line(size.index(END / 2) - 1);
+        let mut given = Given::new(&[note(60, last, last + 100)]);
+        given.grid = size;
+        let lined = given.notes(line_up(What::Ends, 100));
+        assert_eq!(lined[0].end(), size.after(last));
     }
 
     #[test]

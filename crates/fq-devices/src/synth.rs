@@ -250,8 +250,11 @@ impl Synth {
                     sound.pressure = self.wheels.pressure;
                 }
             }
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::Pressure { .. } => {
-            }
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Pressure { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept => {}
             DeviceEvent::NoteOn {
                 key,
                 pitch,

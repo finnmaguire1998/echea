@@ -17,6 +17,8 @@ impl Long {
     /// The one note is given in steps.
     fn new(start: i64, length: i64) -> Self {
         let mut roll = PianoRoll::new(&Song::default(), TrackId::new(0), Some(ClipId::new(0)));
+        // The song's part is shorter than this roll, and is not what is tested here.
+        roll.growth = None;
         roll.set_length(bar_start(BARS));
         let note = Note {
             pitch: 60,

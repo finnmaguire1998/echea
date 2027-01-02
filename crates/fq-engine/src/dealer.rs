@@ -431,6 +431,8 @@ impl Dealer {
             // It has no parameters. Drums ignore both wheels, pressure and how single notes
             // move, as in the drum kit.
             DeviceEvent::SetParameter { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept
             | DeviceEvent::Bend { .. }
             | DeviceEvent::Wheel { .. }
             | DeviceEvent::Pressure { .. }
@@ -794,6 +796,8 @@ mod tests {
                     DeviceEvent::NoteOff { .. } => 1,
                     DeviceEvent::Cut => 2,
                     DeviceEvent::SetParameter { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
                     | DeviceEvent::Pressure { .. }

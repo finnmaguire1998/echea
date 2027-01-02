@@ -20,6 +20,8 @@ impl Test {
         for step in (0..32).step_by(4) {
             t.click(SNARE, step);
             t.click(OTHER, step + 2);
+            // The app's sound goes on between clicks, and takes what each one played.
+            t.listen(64);
         }
         t.rest();
         t
@@ -320,4 +322,21 @@ fn what_the_playhead_jumps_over_is_kept() {
     t.wait(STEP);
     // Only the one at the fifth step, which it had passed.
     assert_eq!(t.notes().len(), before - 1);
+}
+
+#[test]
+fn a_note_held_in_the_view_is_heard_while_rubbing_out() {
+    let mut t = Test::with_keys();
+    t.click(60, 16);
+    t.rest();
+    t.start_rubbing();
+    let cell = t.cell(60, 16);
+    let point = [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0];
+    t.send(Event::PointerDown {
+        point,
+        clicks: 1,
+        modifiers: Modifiers::default(),
+    });
+    assert!(t.listen(STEP) > 0.01);
+    t.send(Event::PointerUp { point });
 }

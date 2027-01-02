@@ -1387,6 +1387,51 @@ impl Midi {
 }
 
 #[test]
+fn a_midi_keyboard_gives_its_pitch_to_the_chosen_notes() {
+    let mut midi = Midi::new();
+    midi.t.click(48, 0);
+    let id = midi.t.studio.song().notes().next().unwrap().0;
+    midi.t.studio.roll().choose_these(&[id]);
+    let action = ActionId::Note(crate::piano_roll::NoteAction::PitchFromKeys);
+    midi.t.studio.run(action, false, &mut midi.t.text);
+    midi.down(64);
+    midi.t.wait(1_024);
+    midi.up(64);
+    midi.t.wait(1_024);
+    assert_eq!(midi.t.notes(), [(64, 0, 1)]);
+}
+
+/// With an arpeggiator that keeps going.
+fn going() -> Midi {
+    let mut midi = Midi::new();
+    let add = ActionId::AddEffect(fq_devices::arpeggiator::ID);
+    midi.t.studio.run(add, false, &mut midi.t.text);
+    let song = midi.t.studio.song();
+    let (_, track) = song.tracks().next().unwrap();
+    let id = track.effects().next().unwrap().0;
+    let keep = fq_model::ControlId(fq_devices::arpeggiator::KEEP_GOING.0);
+    let set = fq_model::Command::SetControl(id, keep, Some(1.0));
+    midi.t.studio.apply(set);
+    midi.t.studio.refresh();
+    midi
+}
+
+impl Midi {
+    fn tap_key(&mut self, note: u8) {
+        self.down(note);
+        self.t.wait(STEP);
+        self.up(note);
+        self.t.wait(STEP);
+    }
+
+    /// Whether anything is still heard after a second.
+    fn goes_on(&mut self) -> bool {
+        self.t.wait(48_000);
+        self.t.listen(24_000) > 0.001
+    }
+}
+
+#[test]
 fn pressing_harder_is_heard_and_goes_with_the_key() {
     let ways: [fn(&Midi, u8); 2] = [Midi::press, |midi, value| midi.press_key(48, value)];
     for way in ways {
@@ -1510,4 +1555,54 @@ fn another_song_starts_at_full() {
         midi.t.wait(2_400);
         assert!(midi.t.listen(4_800) > 0.01, "{closes}");
     }
+}
+
+#[test]
+fn the_pedal_adds_and_takes_away_notes_of_an_arpeggio() {
+    let mut midi = going();
+    midi.tap_key(60);
+    assert!(midi.goes_on());
+    midi.pedal(true);
+    midi.tap_key(64);
+    // Both notes leave, and with the last of them the arpeggio stops.
+    midi.tap_key(60);
+    assert!(midi.goes_on(), "the E is left");
+    midi.tap_key(64);
+    midi.pedal(false);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn an_arpeggio_stops_when_its_keyboard_is_unplugged() {
+    let mut midi = going();
+    midi.tap_key(60);
+    assert!(midi.goes_on());
+    midi.disconnect(PIANO);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn choosing_another_track_leaves_an_arpeggio_going_until_the_keyboard_is_unplugged() {
+    let mut midi = going();
+    midi.tap_key(60);
+    let add = ActionId::AddTrack(fq_model::Track::SYNTH);
+    midi.t.studio.run(add, false, &mut midi.t.text);
+    midi.t.studio.refresh();
+    midi.t.studio.update();
+    assert!(midi.goes_on(), "the keyboard is still there");
+    midi.disconnect(PIANO);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn unplugging_a_keyboard_leaves_an_arpeggio_that_the_letters_started() {
+    let mut midi = going();
+    midi.t.command_shift_k();
+    midi.t.play('a');
+    midi.t.wait(STEP);
+    midi.t.lift('a');
+    midi.t.wait(STEP);
+    assert!(midi.goes_on(), "before");
+    midi.disconnect(PIANO);
+    assert!(midi.goes_on());
 }

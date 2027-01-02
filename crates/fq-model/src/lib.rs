@@ -10,6 +10,7 @@ mod arrange;
 mod arrange_sound;
 mod change_key;
 mod chord;
+mod chord_name;
 mod clip;
 mod details;
 mod effect;
@@ -44,6 +45,7 @@ pub use arrange::{Placed, What};
 pub use arrange_sound::{PlacedSound, WhatSound};
 pub use change_key::{OutOfRange, change_key, semitones};
 pub use chord::{Chord, ChordKind, Spread, Voicing};
+pub use chord_name::played_name;
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use details::{Cover, Details, MOST_CHARACTERS};
 pub use effect::Effect;
@@ -2293,7 +2295,7 @@ pub(crate) mod tests {
                 Command::AddMovingNote(clip, song.new_note_id(), new, Box::new(moves))
             }
             48 | 49 => {
-                let grid = GridSize::ALL[below(9) as usize];
+                let grid = GridSize::ALL[below(GridSize::ALL.len() as u64) as usize];
                 // Some are refused.
                 let strength = [0, 50, 75, 100][below(4) as usize];
                 let timing = (below(4) > 0).then_some(Timing { grid, strength });

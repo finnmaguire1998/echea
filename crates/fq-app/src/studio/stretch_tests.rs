@@ -129,6 +129,17 @@ fn stretching_to_twice_and_back_gives_the_first_notes() {
 }
 
 #[test]
+fn stretching_past_the_end_says_how_long_the_part_grows() {
+    let mut t = Test::with_notes(&[(60, 24 * STEP, 26 * STEP), (64, 28 * STEP, 30 * STEP)]);
+    t.shortcut('a');
+    let (from, to) = (t.handle(true), t.along(true, 4 * STEP));
+    t.down(from);
+    t.send(Event::PointerMove { point: to });
+    assert_eq!(t.stretch_said().as_deref(), Some("Part grows to 3 bars."));
+    t.send(Event::PointerUp { point: to });
+}
+
+#[test]
 fn it_moves_by_the_grid_and_freely_with_command() {
     let mut t = Test::with_phrase();
     t.stretch(true, STEP * 13 / 10);
@@ -158,11 +169,11 @@ fn escape_during_the_drag_puts_the_notes_back() {
 
 #[test]
 fn the_drag_stops_at_the_ends_of_the_loop() {
-    let mut t = Test::with_phrase();
+    let mut t = Test::with_phrase().walled();
     t.stretch(false, -100 * STEP);
     assert_eq!(t.ticks()[0].1, 0);
     assert_eq!(t.ticks()[1].2, 5 * STEP);
-    let mut t = Test::with_phrase();
+    let mut t = Test::with_phrase().walled();
     let far = [t.grid().x + t.grid().w + 400.0, t.handle(true)[1]];
     t.drag(t.handle(true), far);
     assert_eq!(t.ticks()[1].2, t.studio.song().loop_length());

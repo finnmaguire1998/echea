@@ -52,28 +52,40 @@ mod actions;
 mod chords;
 mod crowding;
 mod edits;
+mod from_keys;
+mod grow;
 mod in_key;
 mod keyboard;
 mod lane_keys;
 mod lower_lane;
 mod note_drag;
+mod others;
 mod paint;
 mod part_end;
+mod row_edit;
 mod rows;
+mod run;
 mod step_drag;
 mod stretch;
 #[cfg(test)]
 mod tests;
+mod tidy;
+mod used;
+mod values;
 mod widget;
 
 pub use chords::ChordChange;
 pub use edits::Cause;
+use grow::Growth;
 use keyboard::is_edit;
 use lower_lane::{bend_control, loudness_text};
 use note_drag::{Taken, beneath, earliest, keep_apart};
 use paint::Look;
 pub use paint::{grid_lines, shape_numbers};
+pub use row_edit::RowChoice;
 use rows::{Rows, near_pitch};
+use run::Run;
+pub use values::Value;
 
 const MIDDLE_C: u8 = 60;
 const OCTAVE: usize = 12;
@@ -154,6 +166,7 @@ const AFTER_NOTE: i64 = TICKS_PER_SIXTEENTH / 2;
 pub const KEY_ZOOM: f32 = 1.25;
 const NO_CLIP: &str = "Choose a clip to see its notes.";
 pub const FULL: &str = "The song has no room for more notes.";
+const LONGER: &str = "This note is longer than a step. Turn steps off to change it.";
 const TOO_SHORT_TO_CUT: &str = "This note is too short to cut.";
 /// Copies of notes that move by themselves can be too much for the song.
 pub const FULL_OF_MOVES: &str = "The song has no room for more notes that change by themselves.";
@@ -210,15 +223,33 @@ pub enum NoteAction {
     StretchShorter,
     /// Chosen notes, or all of them, move on to the key.
     ToKey,
+    /// Switches "Pitch from keys" on or off.
+    PitchFromKeys,
     Fit,
     /// Only in the menu while its button does not fit.
     Quantise,
     /// Opens or closes the panel. Only in the menu while its button does not fit.
     Reshape,
+    /// Opens or closes the panel that chooses notes by what they are.
+    Choose,
+    /// Chooses every note on the keyboard's row.
+    ChooseRow,
+    /// The same, as well as those chosen already.
+    AddRow,
+    /// Plays the chosen notes and nothing else.
+    PlayChosen,
+    /// Shows or hides the notes of other tracks behind this part.
+    ShowOthers,
+    /// Goes to the part of a faint note.
+    SwitchPart,
     /// The upper of two low notes that crowd each other goes up an octave.
     OpenUp,
     /// Shows or hides the marks under crowded low notes.
     MarkCrowded,
+    /// Finds doubled and very short notes, to mend them if asked.
+    Tidy,
+    /// Something to do with the drum row that the keyboard is on.
+    Row(RowChoice),
     /// Whether a click places a whole chord.
     Chords,
     /// Three, four or five notes in the next chord.
@@ -235,8 +266,11 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 32] = [
         Self::ChooseAll,
+        Self::Choose,
+        Self::ChooseRow,
+        Self::AddRow,
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -251,8 +285,13 @@ impl NoteAction {
         Self::StretchShorter,
         Self::EditLane,
         Self::ToKey,
+        Self::PlayChosen,
+        Self::ShowOthers,
+        Self::SwitchPart,
+        Self::PitchFromKeys,
         Self::OpenUp,
         Self::MarkCrowded,
+        Self::Tidy,
         Self::Chords,
         Self::ChordSize,
         Self::ChordTurn,
@@ -267,6 +306,7 @@ impl NoteAction {
 struct View {
     rows: Rows,
     steps: bool,
+    kept_rows: u128,
     across: Axis,
     down: Axis,
     first_middle: Option<f64>,
@@ -294,6 +334,8 @@ struct EndDrag {
 pub struct PianoRoll {
     /// The last right-click on a note or hit, until it is taken.
     pointed: Option<Pointed>,
+    /// The last right-click on the name of a drum row, until it is taken.
+    pointed_row: Option<u8>,
     track: TrackId,
     /// The track's place in the palette.
     color: u8,
@@ -301,6 +343,13 @@ pub struct PianoRoll {
     views: BTreeMap<(TrackId, Option<ClipId>), View>,
     /// The drum tracks that show notes, not steps, whichever clip is chosen.
     without_steps: BTreeSet<TrackId>,
+    /// The other tracks that show steps, not notes.
+    with_steps: BTreeSet<TrackId>,
+    /// The tracks that show only the rows in use. Drum tracks never do.
+    used_tracks: BTreeSet<TrackId>,
+    /// The rows that show while only those in use do. One bit for each pitch. It only grows
+    /// until it is chosen again, so that no row goes while the part is written.
+    kept_rows: u128,
     /// The clip being shown, if there is one.
     clip: Option<ClipId>,
     /// Says so without one.
@@ -352,7 +401,7 @@ pub struct PianoRoll {
     draws: bool,
     /// Whether the instrument can change the brightness of one note.
     brightens: bool,
-    /// Whether this track shows steps, if it is for drums.
+    /// Whether this track shows steps.
     steps: bool,
     /// The length and velocity for the next note to be added.
     last: (i64, u8),
@@ -410,6 +459,18 @@ pub struct PianoRoll {
     end_drag: Option<EndDrag>,
     /// The length that the part was dragged to.
     new_length: Option<i64>,
+    /// How the part can be made longer, if it can.
+    growth: Option<Growth>,
+    /// The part repeats, so notes cannot make it longer.
+    repeats: bool,
+    /// The view was scrolled or zoomed out past the end of a part that can grow.
+    sees_past_end: bool,
+    /// What was last said about a drag and the part's length.
+    growth_label: Option<String>,
+    /// How fast the view scrolls under a note or a hit that is held near a side, in points a
+    /// second.
+    side_speed: f32,
+    side_scrolled_at: Option<Instant>,
     /// The numbers of the bars in sight, with each bar counted from 0.
     numbers: Vec<(i64, TextLayout)>,
     /// Whether to show a lane below the grid, if there is room.
@@ -420,12 +481,24 @@ pub struct PianoRoll {
     lane: Lane,
     /// The name of each lane.
     lane_names: Vec<TextLayout>,
+    /// Notes that tidying would change, to outline.
+    untidy: BTreeSet<NoteId>,
     /// Notes as they were before a change that is not kept yet, to draw faintly.
     ghosts: Vec<Note>,
     /// Which low notes are too close, as the song was when the studio last looked.
     crowding: Crowding,
     /// Whether to mark them.
     marks_crowded: bool,
+    /// Whether other tracks' notes show behind the part.
+    show_others: bool,
+    /// What other tracks play while this part does.
+    behind: Vec<others::Behind>,
+    /// The part of the faint note that the pointer went down on, until it goes up.
+    behind_press: Option<(TrackId, ClipId)>,
+    asked_part: Option<(TrackId, ClipId)>,
+    /// Each key that is played gives its pitch to the chosen notes.
+    from_keys: bool,
+    pitching: Option<from_keys::Pitching>,
     /// Loudness that is being changed with the pointer, and what to go back to.
     loudness: Option<(velocity::Drag, Before)>,
     /// What each pedal and wheel does, in the order of [`MoveKind::ALL`]. Counted from rest.
@@ -497,6 +570,8 @@ struct Drag {
     free: bool,
     /// Option is held, so the notes stay and copies move.
     copy: bool,
+    /// The run of notes that is being painted, for [`DragKind::Paint`].
+    run: Option<Run>,
     before: Before,
 }
 
@@ -557,6 +632,8 @@ enum DragKind {
     End,
     /// Sets the length of a new note.
     Draw,
+    /// Paints a run of new notes.
+    Paint,
     /// Makes the whole group longer or shorter, from this end, which stays.
     Stretch(Edge),
 }
@@ -575,10 +652,14 @@ impl PianoRoll {
         let rows = Rows::Pitches;
         let mut roll = Self {
             pointed: None,
+            pointed_row: None,
             track,
             color: 0,
             views: BTreeMap::new(),
             without_steps: BTreeSet::new(),
+            with_steps: BTreeSet::new(),
+            used_tracks: BTreeSet::new(),
+            kept_rows: 0,
             clip,
             no_clip: None,
             notes: Vec::new(),
@@ -608,7 +689,7 @@ impl PianoRoll {
             grid_height: 0.0,
             snap: true,
             draws: false,
-            steps: true,
+            steps: false,
             brightens: true,
             last: (GridSize::default().ticks(), VELOCITY),
             chosen: BTreeSet::new(),
@@ -643,6 +724,12 @@ impl PianoRoll {
             resizable: false,
             end_drag: None,
             new_length: None,
+            growth: None,
+            repeats: false,
+            growth_label: None,
+            side_speed: 0.0,
+            side_scrolled_at: None,
+            sees_past_end: false,
             numbers: Vec::new(),
             shows_lane: false,
             lane_fits: false,
@@ -665,8 +752,15 @@ impl PianoRoll {
             chords_stale: true,
             asked_chord: None,
             ghosts: Vec::new(),
+            untidy: BTreeSet::new(),
             crowding: Crowding::default(),
             marks_crowded: true,
+            show_others: false,
+            behind: Vec::new(),
+            behind_press: None,
+            asked_part: None,
+            from_keys: false,
+            pitching: None,
         };
         roll.show(song);
         roll.first_middle = Some(roll.middle_of_notes());
@@ -695,9 +789,11 @@ impl PianoRoll {
         // Another clip's notes are just there.
         self.cause = Some(Cause::Still);
         self.lane_place = None;
+        self.sees_past_end = false;
         let new = View {
             rows: self.rows,
-            steps: true,
+            steps: self.steps,
+            kept_rows: 0,
             across: self.across.clone(),
             down: self.down.clone(),
             first_middle: None,
@@ -714,6 +810,7 @@ impl PianoRoll {
         let old = View {
             rows: std::mem::replace(&mut self.rows, new.rows),
             steps: std::mem::replace(&mut self.steps, new.steps),
+            kept_rows: std::mem::replace(&mut self.kept_rows, new.kept_rows),
             across: std::mem::replace(&mut self.across, new.across),
             down: std::mem::replace(&mut self.down, new.down),
             first_middle: std::mem::replace(&mut self.first_middle, new.first_middle),
@@ -724,7 +821,7 @@ impl PianoRoll {
         self.views.insert((self.track, self.clip), old);
         (self.track, self.clip) = (track, clip);
         // It may have changed while another clip of this track was chosen.
-        let steps = !self.without_steps.contains(&track);
+        let steps = self.wants_steps();
         if self.is_drums() && (is_new || steps != self.steps) {
             self.down = self.rows.axis(steps);
         }
@@ -746,6 +843,7 @@ impl PianoRoll {
         let (snap, draws) = (self.snap, self.draws);
         let (shows_lane, lane) = (self.shows_lane, self.lane);
         let marks = self.marks_crowded;
+        let others = self.show_others;
         let motion = self.glides.motion();
         let copied = std::mem::take(&mut self.copied);
         let copied_moves = std::mem::take(&mut self.copied_moves);
@@ -757,6 +855,7 @@ impl PianoRoll {
         (self.copied, self.shows_lane, self.lane) = (copied, shows_lane, lane);
         self.copied_moves = copied_moves;
         self.marks_crowded = marks;
+        self.show_others = others;
         self.glides.set_motion(motion);
         self.set_grid(grid);
         self.auto = auto;
@@ -799,6 +898,14 @@ impl PianoRoll {
             // As the instrument does.
             self.bend_range = range.unwrap_or_default().round();
         }
+        // The instrument, and so the rows, may have changed.
+        let steps = self.wants_steps();
+        if steps != self.steps {
+            self.steps = steps;
+            if self.is_drums() {
+                self.down = self.rows.axis(steps);
+            }
+        }
         let per_second = song.tempo().samples_per_tick(1.0).recip();
         self.move_step = ((per_second * MOVE_TIME) as i64).max(1);
         let clip = self.clip.and_then(|id| song.clip(id));
@@ -839,7 +946,15 @@ impl PianoRoll {
         if rows != self.rows && (self.is_drums() || rows.are_drums()) {
             self.first_middle = Some(self.middle_of_notes());
         }
-        self.show_key_rows();
+        // Rows in use are those of notes within the part, so its length is needed first.
+        // `set_length` does the rest of the work for a new one, further down.
+        let old_length = std::mem::replace(&mut self.length, length);
+        self.show_pitched_rows();
+        self.length = old_length;
+        self.behind = match self.clip {
+            Some(clip) if self.show_others => others::behind(song, self.track, clip, length),
+            _ => Vec::new(),
+        };
         let has_row = |(_, note): &&(NoteId, Note)| self.rows.row(note.pitch).is_some();
         self.hidden = self.notes.len() - self.notes.iter().filter(has_row).count();
         self.new_id = song.new_note_id();
@@ -847,6 +962,8 @@ impl PianoRoll {
         self.spare = self.clip.map_or(0, |id| song.room_in(id));
         self.resizable = clip.is_some_and(|clip| part_length::can_change(clip.times()));
         self.spare_moves = self.clip.map_or(0, |id| song.spare_note_moves(id));
+        self.growth = self.clip.and_then(|id| Growth::of(song, self.track, id));
+        self.repeats = clip.is_some_and(|clip| clip.times().length > clip.times().loop_length);
         self.set_length(length);
         if !self.chosen.is_empty() {
             // One that is hidden now must not be changed with the others.
@@ -878,24 +995,45 @@ impl PianoRoll {
         self.rows.are_drums()
     }
 
-    /// Whether the track shows steps to click. Only drums have them.
+    /// Whether the track shows steps to click.
     pub fn shows_steps(&self) -> bool {
-        self.steps && self.is_drums()
+        self.steps
+    }
+
+    /// Drums start with steps, and the others with notes.
+    fn wants_steps(&self) -> bool {
+        if self.is_drums() {
+            !self.without_steps.contains(&self.track)
+        } else {
+            self.with_steps.contains(&self.track)
+        }
     }
 
     /// Shows steps on this track, or notes. Never changes the song.
     pub fn show_steps(&mut self, steps: bool) {
-        if steps == self.steps || !self.is_drums() {
+        if steps == self.steps {
             return;
         }
         self.cancel_drag();
         self.steps = steps;
-        if steps {
-            self.without_steps.remove(&self.track);
+        if self.is_drums() {
+            if steps {
+                self.without_steps.remove(&self.track);
+            } else {
+                self.without_steps.insert(self.track);
+            }
+            self.down = self.rows.axis(steps);
+        } else if steps {
+            self.with_steps.insert(self.track);
+            // Or the boxes would be too narrow to click.
+            let width = steps::FIRST_WIDTH / self.grid.ticks() as f64;
+            if !self.across.visible().is_empty() && self.across.scale() < width {
+                self.across.set_scale(width);
+                self.moved(true, false);
+            }
         } else {
-            self.without_steps.insert(self.track);
+            self.with_steps.remove(&self.track);
         }
-        self.down = self.rows.axis(steps);
     }
 
     /// How many notes on this track have no row.
@@ -905,8 +1043,20 @@ impl PianoRoll {
 
     /// The commands that put these notes in the clip.
     fn place_notes(&self, placed: &[(NoteId, Note)]) -> Vec<Command> {
-        let place = |clip| note_edits::place(clip, &self.notes, self.length, placed);
-        self.clip.map_or(Vec::new(), place)
+        let Some(clip) = self.clip else {
+            return Vec::new();
+        };
+        // Only a note that is new there makes the part longer. One that already ran past
+        // the end can change in other ways.
+        let end = placed.iter().filter(|(id, note)| {
+            let old = self.notes.iter().find(|(other, _)| other == id);
+            old.is_none_or(|(_, old)| note.end() > old.end())
+        });
+        let end = end.map(|(_, note)| note.end()).max();
+        let length = self.grown(end.unwrap_or(0));
+        let mut commands = self.growth_to(length);
+        commands.extend(note_edits::place(clip, &self.notes, length, placed));
+        commands
     }
 
     pub fn has_clip(&self) -> bool {
@@ -922,7 +1072,16 @@ impl PianoRoll {
             self.across.fit();
             self.keeps_whole = true;
         }
-        self.tick = self.tick.min(self.last_line());
+        // The keyboard can be just past the end, to add a note there.
+        self.tick = self.tick.min(self.last_add_line());
+        if self.tick >= length || self.sees_past_end {
+            self.see_past_end();
+        }
+    }
+
+    /// The last line that a note can be added on.
+    fn last_add_line(&self) -> i64 {
+        self.grid.before(self.add_end() - 1).max(0)
     }
 
     /// The last line that a note can start on.
@@ -1139,7 +1298,8 @@ impl PianoRoll {
         self.grid_height = grid.h;
         // While the end of the part is dragged, the scale holds still, or it could not be taken
         // past the side.
-        let first = self.first_middle.filter(|_| self.end_drag.is_none());
+        let held = self.end_drag.is_some() || self.drag.is_some() || self.step_drag.is_some();
+        let first = self.first_middle.filter(|_| !held);
         if let Some(middle) = first {
             self.across.fit();
             let first = if self.shows_steps() {
@@ -1226,7 +1386,7 @@ impl PianoRoll {
 
     /// Scrolls to the keyboard's place.
     fn reveal_keyboard(&mut self) {
-        self.reveal(self.pitch, self.tick..self.tick + self.grid.ticks());
+        self.reveal(self.pitch, self.tick..self.grid.after(self.tick));
     }
 
     /// Zooms time around the keyboard's place, or the middle if that is out of sight.
@@ -1239,7 +1399,11 @@ impl PianoRoll {
             (seen.start + seen.end) / 2.0
         };
         let around = self.across.place(around) as f32;
-        let zoomed = self.across.zoom(by, around);
+        let mut zoomed = self.across.zoom(by, around);
+        if !zoomed && by < 1.0 {
+            self.see_past_end();
+            zoomed = self.across.zoom(by, around);
+        }
         self.moved(zoomed, false);
     }
 
@@ -1294,6 +1458,8 @@ impl PianoRoll {
     /// Fits the clip across, with rows of the usual height.
     fn fit(&mut self) {
         let before = [self.across.clone(), self.down.clone()];
+        self.sees_past_end = false;
+        self.across.set_content(self.length as f64);
         let across = self.across.fit();
         let old = self.down.clone();
         let seen = self.down.visible();
@@ -1399,6 +1565,7 @@ impl PianoRoll {
 
     /// Puts everything back as it was before the drag. Returns whether there was one.
     fn cancel_drag(&mut self) -> bool {
+        self.behind_press = None;
         if self.end_drag.take().is_some() {
             self.fit_content();
             return true;
@@ -1415,12 +1582,14 @@ impl PianoRoll {
             return true;
         }
         if let Some(step) = self.step_drag.take() {
+            self.end_growth(true);
             self.go_back(step.before);
             return true;
         }
         let Some(drag) = self.drag.take() else {
             return false;
         };
+        self.end_growth(true);
         self.go_back(drag.before);
         true
     }
@@ -1648,7 +1817,7 @@ impl PianoRoll {
     /// The note at the keyboard's place. If several touch its step, the one that starts first.
     /// A hit belongs only to the step that it starts in, however late it was played.
     fn note_here(&self) -> Option<(NoteId, Note)> {
-        let end = self.tick + self.grid.ticks();
+        let end = self.grid.after(self.tick);
         let here = self.reachable().filter(|(_, note)| {
             let reaches = note.end() > self.tick;
             let starts = note.start >= self.tick;
@@ -1679,6 +1848,7 @@ impl PianoRoll {
         if self.shows_steps() {
             let (pitch, step) = self.step_at(size, self.pointer)?;
             let is_empty = self.hits_in(pitch, step).next().is_none();
+            let is_empty = is_empty && self.covering(pitch, step).is_none();
             let shows = is_empty && !self.pressed && self.spare > 0;
             return shows.then(|| self.new_hit(pitch, step));
         }
@@ -1698,7 +1868,7 @@ impl PianoRoll {
     }
 
     /// Presses a scroll bar, or beside one, if there is one here.
-    fn press_bar(&mut self, roll: Rect, [x, y]: [f32; 2]) {
+    fn press_bar(&mut self, roll: Rect, [x, y]: [f32; 2], keeps: bool) {
         let (grid, below) = (self.grid(roll), self.lane_area(roll).h);
         let (x, y) = (x - grid.x, y - grid.y);
         // Beside the bar, move by one view.
@@ -1708,7 +1878,13 @@ impl PianoRoll {
             Some((start, _)) => Ok(at - start),
             None => Err(false),
         };
-        if y >= grid.h + below && (0.0..grid.w).contains(&x) {
+        if x < 0.0 && (0.0..grid.h).contains(&y) {
+            let row = self.down.at(y).floor();
+            let pitch = self.rows.pitch(row.max(0.0) as usize);
+            if let Some(pitch) = pitch {
+                self.choose_row(pitch, keeps);
+            }
+        } else if y >= grid.h + below && (0.0..grid.w).contains(&x) {
             match page(&mut self.across, x, grid.w) {
                 Ok(held) => self.held_bar = Some(HeldBar::Across(held)),
                 Err(moved) => drop(self.moved(moved, false)),
@@ -1739,7 +1915,7 @@ impl PianoRoll {
             match drag.kind {
                 DragKind::Start | DragKind::End | DragKind::Stretch(_) => PointerShape::Sideways,
                 DragKind::Move => PointerShape::Grabbing,
-                DragKind::Draw => PointerShape::Cross,
+                DragKind::Draw | DragKind::Paint => PointerShape::Cross,
             }
         } else if self.step_drag.is_some() {
             PointerShape::Hand

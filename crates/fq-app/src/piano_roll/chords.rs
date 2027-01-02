@@ -1,6 +1,8 @@
 //! Whole chords in the note view: placing one with one click, naming those that are there, and
 //! changing the shape of one from its name.
 
+use std::collections::BTreeSet;
+
 use fq_model::{Chord, ChordKind, Spread};
 
 use super::*;
@@ -313,6 +315,8 @@ impl PianoRoll {
 
     /// The notes among these that are still in the clip.
     fn still_there(&self, ids: &[NoteId]) -> Vec<(NoteId, Note)> {
+        // A set, as thousands of notes may be chosen.
+        let ids: BTreeSet<NoteId> = ids.iter().copied().collect();
         let there = self.notes.iter().filter(|(id, _)| ids.contains(id));
         there.copied().collect()
     }

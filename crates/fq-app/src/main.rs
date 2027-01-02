@@ -9,6 +9,7 @@ mod card;
 mod carry_over;
 mod chain;
 mod check_window;
+mod choose_panel;
 mod clears;
 mod click_file;
 mod click_loudness;
@@ -66,6 +67,8 @@ mod movement;
 mod muted_file;
 mod new_sound_file;
 mod note_edits;
+mod note_rules;
+mod note_values;
 mod options;
 mod outputs;
 mod pack_window;
@@ -1208,6 +1211,9 @@ impl ApplicationHandler<Message> for App {
                 let events = pane.input.translate(event, scale, Instant::now());
                 let held = pane.input.held();
                 self.studio.set_scroll_source(pane.input.scroll_source());
+                if let WindowEvent::ModifiersChanged(held) = &event {
+                    self.studio.set_shift(held.state().shift_key());
+                }
                 for event in events {
                     self.take_input(place, event);
                 }

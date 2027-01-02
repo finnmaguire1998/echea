@@ -25,7 +25,7 @@ const FIRST_HINT: &str = "Click a step to add a hit, then press Space to play.";
 
 impl Test {
     /// The middle of a sixteenth.
-    fn step(&self, pitch: u8, step: i64) -> [f32; 2] {
+    pub(super) fn step(&self, pitch: u8, step: i64) -> [f32; 2] {
         let cell = self.cell(pitch, step);
         [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0]
     }
@@ -58,7 +58,7 @@ impl Test {
         });
     }
 
-    fn act(&mut self, action: ActionId) {
+    pub(super) fn act(&mut self, action: ActionId) {
         self.studio.run(action, false, &mut self.text);
         self.studio.refresh();
         self.studio.layout(self.size, &mut self.text);
@@ -388,7 +388,7 @@ fn a_full_song_takes_as_many_as_fit() {
 
 #[test]
 fn a_drag_past_the_edge_stops_at_the_last_step() {
-    let mut t = Test::with_steps();
+    let mut t = Test::with_steps().walled();
     let from = t.step(CLOSED, 29);
     t.drag(from, [from[0] + 2_000.0, from[1] + 300.0]);
     assert_eq!(t.notes(), [29, 30, 31].map(|step| (CLOSED, step, 1)));
@@ -440,6 +440,7 @@ fn each_drum_track_keeps_its_own_choice() {
     ] {
         t.act(ActionId::ChooseTrack(track));
         assert_eq!(t.shows_steps(), steps);
+        // A synth has them too, but in this window they are in More.
         assert_eq!(t.is_visible(button), is_drums);
         assert!(t.is_visible(draw));
     }
@@ -471,9 +472,10 @@ fn draw_and_snap_wait_while_steps_show() {
     t.click_on(snap);
     t.click_on(draw);
     assert_eq!(switches(&mut t), (!before.0, !before.1));
+    // A synth has steps too, and starts with notes.
     t.act(ActionId::ChooseTrack(TrackId::new(0)));
-    let refusal = t.studio.refusal(ActionId::Steps);
-    assert_eq!(refusal, Some("Only drum tracks have steps."));
+    assert_eq!(t.studio.refusal(ActionId::Steps), None);
+    assert!(!t.shows_steps());
 }
 
 #[test]

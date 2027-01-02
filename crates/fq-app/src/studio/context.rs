@@ -23,7 +23,7 @@ use crate::{
     instruments::{Item as Sound, Request as AskedOfPanel},
     knobs::Kind,
     knobs::Target,
-    piano_roll::{ChordChange, Pointed},
+    piano_roll::{ChordChange, Pointed, RowChoice},
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
 };
 
@@ -47,6 +47,11 @@ pub(super) enum Subject {
     Effect(DeviceId),
     /// A sound in the Instruments panel.
     Sound(Sound),
+    /// The name of a drum row on the step grid.
+    Row {
+        clip: ClipId,
+        pitch: u8,
+    },
     /// Keys suggested for the song. With a way to play, that starts once one is chosen.
     Keys(Option<PlayMode>),
     /// The notes of a chord, by their names.
@@ -61,6 +66,7 @@ pub(super) enum Subject {
         target: Target,
         place: Option<usize>,
     },
+    /// Notes, or with `steps` the hits of the step grid.
     Notes {
         clip: ClipId,
         ids: Vec<NoteId>,
@@ -91,6 +97,7 @@ enum Does {
     Change(Choice),
     Notes(NoteAction),
     CutInTwo,
+    Row(RowChoice),
     Effect(effect_row::Choice),
     PasteEffect,
     HearSound,
@@ -235,6 +242,9 @@ impl<O: Output> Studio<O> {
             shift: true,
             ..Modifiers::default()
         };
+        if matches!(event, Event::KeyDown { key: Key::F10, modifiers, .. } if *modifiers == shift) {
+            return self.open_row_menu_by_key(text);
+        }
         let list = self.instruments.sound_list();
         if !matches!(event, Event::KeyDown { key: Key::Enter, modifiers, .. } if *modifiers == shift)
             || self.tree.focused() != Some(list)
@@ -246,6 +256,18 @@ impl<O: Output> Studio<O> {
         let opened = self.open_context([area.x + x, area.y + y], true, text);
         self.context.by_key = opened;
         opened
+    }
+
+    /// Opens the menu of the drum row that the keyboard is on, beside its name.
+    fn open_row_menu_by_key(&mut self, text: &mut TextSystem) -> bool {
+        if self.tree.focused() != Some(self.ids.roll) {
+            return false;
+        }
+        let area = self.tree.rect(self.ids.roll);
+        let Some([x, y]) = self.roll().point_at_own_row(Size::new(area.w, area.h)) else {
+            return false;
+        };
+        self.open_context([area.x + x, area.y + y], true, text)
     }
 
     /// Opens the menu of what was right-clicked, at the pointer, and returns whether it did.
@@ -266,6 +288,7 @@ impl<O: Output> Studio<O> {
             .clicked
             .take()
             .or_else(|| self.clicked_note())
+            .or_else(|| self.clicked_row())
             .or_else(|| {
                 self.instruments
                     .take_pointed(&mut self.tree)
@@ -337,6 +360,14 @@ impl<O: Output> Studio<O> {
             under,
             tick,
             steps,
+        })
+    }
+
+    fn clicked_row(&mut self) -> Option<Subject> {
+        let pitch = self.roll().take_pointed_row()?;
+        Some(Subject::Row {
+            clip: self.tracks.clip?,
+            pitch,
         })
     }
 
@@ -530,6 +561,17 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::Row { pitch, .. } => {
+                let roll = self.roll();
+                for choice in RowChoice::ALL {
+                    if matches!(choice, RowChoice::Fill(2) | RowChoice::Clear) {
+                        menu.line();
+                    }
+                    let can = roll.can_change_row(pitch, choice);
+                    let action = Some(ActionId::Note(NoteAction::Row(choice)));
+                    menu.add(choice.name(), Does::Row(choice), action, can);
+                }
+            }
             Subject::Chord(ref ids) => {
                 if let Some(found) = self.roll().chord_of(ids) {
                     for kind in ChordKind::ALL {
@@ -697,7 +739,7 @@ impl<O: Output> Studio<O> {
             self.focus(widget, text);
         } else if matches!(
             subject,
-            Subject::Notes { .. } | Subject::Keys(_) | Subject::Chord(_)
+            Subject::Notes { .. } | Subject::Row { .. } | Subject::Keys(_) | Subject::Chord(_)
         ) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
@@ -842,6 +884,14 @@ impl<O: Output> Studio<O> {
                     Does::UsualValue => self.back_to_usual(&dial),
                     Does::KnobKind(kind) => self.choose_kind(&dial.target, kind),
                     _ => {}
+                }
+            }
+            Subject::Row { clip, pitch } => {
+                if let Does::Row(choice) = does
+                    && self.tracks.clip == Some(clip)
+                {
+                    self.roll().change_row(pitch, choice);
+                    self.edit_notes();
                 }
             }
             Subject::Notes {
