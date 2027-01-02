@@ -8,6 +8,7 @@ use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
+use crate::chance::{Chance, Chances, Line, UnderWay};
 use crate::conductor::{Beat, ConductorControls, Course, Span};
 use crate::cue::{Cue, Cueing, Due, Now};
 use crate::device::{
@@ -139,8 +140,11 @@ pub struct Pattern {
     /// notes start, and then they move by themselves.
     events: Vec<Event>,
     slides: Slides,
+    /// `None` if every note always plays.
+    chances: Option<Chances>,
     /// For each event, a bit for every pitch that ends before it starts again, from
-    /// that event on. So the audio thread does not have to search.
+    /// that event on. So the audio thread does not have to search. Empty with `chances`, which
+    /// know more.
     ending: Vec<u128>,
     /// For each event, where both wheels are just before it. One more is for the end. Empty if
     /// they never move.
@@ -167,13 +171,16 @@ struct Event {
 /// In the order that these happen at the same tick.
 #[derive(Clone, Copy, Debug)]
 enum What {
+    /// `note` is its place in the list that the pattern was made of.
     End {
         pitch: u8,
+        note: u32,
     },
     Move(Movement),
     Start {
         pitch: u8,
         velocity: u8,
+        note: u32,
     },
     /// A place in [`Pattern::slides`].
     Slide(u32),
@@ -203,6 +210,8 @@ pub enum PatternError {
     OutsideMidi,
     /// Two notes of one pitch overlap.
     Overlap,
+    /// There is not one chance for each note.
+    BadChances,
     /// A movement does not fit in the song, is out of range, or is of the pedal.
     BadMove,
     /// A movement of a single note does not fit in the song or is out of range.
@@ -216,6 +225,7 @@ impl fmt::Display for PatternError {
             Self::OutsideSong => "a note does not fit in the song",
             Self::OutsideMidi => "a note's pitch or velocity is out of range",
             Self::Overlap => "two notes of the same pitch overlap",
+            Self::BadChances => "every note needs a chance of its own",
             Self::BadMove => "a wheel cannot move like that",
             Self::BadSlide => "a note cannot move like that",
         })
@@ -238,6 +248,52 @@ impl Pattern {
         samples_per_tick: f64,
         ticks_per_quarter: i64,
     ) -> Result<Pattern, PatternError> {
+        Self::build(
+            notes,
+            None,
+            end,
+            repeat,
+            samples_per_tick,
+            ticks_per_quarter,
+        )
+    }
+
+    /// As [`new`](Self::new), with the chance of each note, in the same order. What plays is
+    /// decided again on each pass.
+    ///
+    /// A note that does not always play may start while another of its pitch sounds. If it
+    /// plays, the other ends there. If not, the other goes on. So it must not end before the
+    /// other would.
+    pub fn with_chances(
+        notes: &[PatternNote],
+        chances: &[Chance],
+        end: i64,
+        repeat: Option<Range<i64>>,
+        samples_per_tick: f64,
+        ticks_per_quarter: i64,
+    ) -> Result<Pattern, PatternError> {
+        if chances.len() != notes.len() {
+            return Err(PatternError::BadChances);
+        }
+        let chances = Some(chances).filter(|all| !all.iter().all(Chance::is_always));
+        Self::build(
+            notes,
+            chances,
+            end,
+            repeat,
+            samples_per_tick,
+            ticks_per_quarter,
+        )
+    }
+
+    fn build(
+        notes: &[PatternNote],
+        chances: Option<&[Chance]>,
+        end: i64,
+        repeat: Option<Range<i64>>,
+        samples_per_tick: f64,
+        ticks_per_quarter: i64,
+    ) -> Result<Pattern, PatternError> {
         let span = Span::new(end, repeat).ok_or(PatternError::BadTiming)?;
         let shortest = span.repeat().map_or(end, |repeat| repeat.length());
         let sensible = samples_per_tick > 0.0
@@ -247,7 +303,6 @@ impl Pattern {
         if !sensible {
             return Err(PatternError::BadTiming);
         }
-        let mut events = Vec::with_capacity(notes.len() * 2);
         for note in notes {
             let fits = note.start >= 0
                 && note.length > 0
@@ -259,31 +314,59 @@ impl Pattern {
             if note.pitch > 127 || !(1..=127).contains(&note.velocity) {
                 return Err(PatternError::OutsideMidi);
             }
-            events.push(Event {
-                tick: note.start,
-                what: What::Start {
-                    pitch: note.pitch,
-                    velocity: note.velocity,
-                },
-            });
-            events.push(Event {
-                tick: note.start + note.length,
-                what: What::End { pitch: note.pitch },
-            });
         }
-        let mut in_order: Vec<_> = notes.iter().collect();
-        in_order.sort_by_key(|note| (note.pitch, note.start));
+        let is_always = |i: usize| chances.is_none_or(|all| all[i].is_always());
+        let mut in_order: Vec<_> = notes.iter().enumerate().collect();
+        in_order.sort_by_key(|(i, note)| (note.pitch, note.start, note.length, !is_always(*i)));
         let overlap = in_order.windows(2).any(|pair| {
             // The notes fit in the song, so this cannot overflow.
-            pair[0].pitch == pair[1].pitch && pair[0].start + pair[0].length > pair[1].start
+            let [one, next] = [pair[0].1, pair[1].1];
+            let (one_end, next_end) = (one.start + one.length, next.start + next.length);
+            // Those before the first end no later than it does.
+            one.pitch == next.pitch
+                && one_end > next.start
+                && (is_always(pair[1].0) || next_end < one_end)
         });
         if overlap {
             return Err(PatternError::Overlap);
+        }
+        // Everything else stays in the order that it came in, but of two notes that start
+        // together at one pitch, the one that can take the place of the other goes last.
+        let mut listed: Vec<_> = (0..notes.len()).collect();
+        for same in in_order.chunk_by(|a, b| (a.1.pitch, a.1.start) == (b.1.pitch, b.1.start)) {
+            let mut places: Vec<_> = same.iter().map(|(i, _)| *i).collect();
+            places.sort_unstable();
+            for (place, (i, _)) in places.into_iter().zip(same) {
+                listed[place] = *i;
+            }
+        }
+        let mut events = Vec::with_capacity(notes.len() * 2);
+        for i in listed {
+            let PatternNote {
+                pitch,
+                velocity,
+                start,
+                length,
+            } = notes[i];
+            let note = u32::try_from(i).map_err(|_| PatternError::OutsideSong)?;
+            events.push(Event {
+                tick: start,
+                what: What::Start {
+                    pitch,
+                    velocity,
+                    note,
+                },
+            });
+            events.push(Event {
+                tick: start + length,
+                what: What::End { pitch, note },
+            });
         }
         events.sort_by_key(Event::order);
         let mut pattern = Self {
             events,
             slides: Slides::default(),
+            chances: chances.map(Chances::new),
             ending: Vec::new(),
             wheels: Vec::new(),
             oldest_first: false,
@@ -330,7 +413,7 @@ impl Pattern {
         if slides.is_empty() {
             return Ok(self);
         }
-        self.slides = Slides::new(slides);
+        self.slides = Slides::new(slides, self.chances.is_some());
         let places = (0..).zip(self.slides.iter());
         self.events.extend(places.map(|(place, slide)| Event {
             tick: slide.tick,
@@ -353,17 +436,17 @@ impl Pattern {
     /// time would slide back through the old ones as they end.
     pub fn ending_oldest_first(mut self) -> Pattern {
         self.oldest_first = true;
-        // Where the note of each pitch started.
-        let mut starts = [0; 128];
+        // Where each note started.
+        let mut starts = vec![0; self.events.len()];
         let events = self.events.iter().enumerate();
         let mut in_order: Vec<_> = events
             .map(|(place, event)| {
                 let since = match event.what {
-                    What::Start { pitch, .. } => {
-                        starts[usize::from(pitch)] = place;
+                    What::Start { note, .. } => {
+                        starts[note as usize] = place;
                         0
                     }
-                    What::End { pitch } => starts[usize::from(pitch)],
+                    What::End { note, .. } => starts[note as usize],
                     What::Move(_) | What::Slide(_) => 0,
                 };
                 (event.order(), since, *event)
@@ -377,15 +460,20 @@ impl Pattern {
 
     /// Works out from the events what the audio thread should not have to search for.
     fn prepare(&mut self) {
-        self.ending = vec![0; self.events.len()];
-        let mut bits = 0;
-        for (event, ending) in self.events.iter().zip(&mut self.ending).rev() {
-            match event.what {
-                What::Start { pitch, .. } => bits &= !bit(pitch),
-                What::End { pitch } => bits |= bit(pitch),
-                What::Move(_) | What::Slide(_) => {}
+        self.ending.clear();
+        if let Some(chances) = &mut self.chances {
+            chances.set_lines(lines(&self.events));
+        } else {
+            self.ending.resize(self.events.len(), 0);
+            let mut bits = 0;
+            for (event, ending) in self.events.iter().zip(&mut self.ending).rev() {
+                match event.what {
+                    What::Start { pitch, .. } => bits &= !bit(pitch),
+                    What::End { pitch, .. } => bits |= bit(pitch),
+                    What::Move(_) | What::Slide(_) => {}
+                }
+                *ending = bits;
             }
-            *ending = bits;
         }
         self.wheels.clear();
         let moves = |event: &Event| matches!(event.what, What::Move(_));
@@ -413,17 +501,28 @@ impl Pattern {
 
     /// The notes that began before this place and that someone who starts here should hear.
     /// That needs at least a sixteenth of them to be left, before they end or the song jumps
-    /// back or stops. Also where the wheels are, with what they do at this very place. Not for
-    /// the audio thread.
+    /// back or stops. Also where the wheels are, with what they do at this very place. Notes that
+    /// may not play are decided as on the first pass. Not for the audio thread.
     pub fn sounding_at(&self, tick: i64) -> Sounding {
+        if let Some(chances) = &self.chances {
+            let after = self.events.partition_point(|event| event.tick <= tick);
+            let mut sounding = Sounding {
+                wheels: self.wheels(after),
+                ..Sounding::default()
+            };
+            self.find_sounding(chances, tick, self.first_at(tick), 0, &mut sounding);
+            return sounding;
+        }
         let (past, coming) = self.events.split_at(self.first_at(tick));
         let mut under_way = Sounding::default();
         for event in past {
             match event.what {
-                What::Start { pitch, velocity } => {
+                What::Start {
+                    pitch, velocity, ..
+                } => {
                     under_way.velocities[usize::from(pitch)] = velocity;
                 }
-                What::End { pitch } => under_way.velocities[usize::from(pitch)] = 0,
+                What::End { pitch, .. } => under_way.velocities[usize::from(pitch)] = 0,
                 What::Move(_) | What::Slide(_) => {}
             }
         }
@@ -431,14 +530,13 @@ impl Pattern {
         let mut ends = [i64::MAX; 128];
         for event in coming.iter().rev() {
             // The last one here is the next to happen.
-            if let What::Start { pitch, .. } | What::End { pitch } = event.what {
+            if let What::Start { pitch, .. } | What::End { pitch, .. } = event.what {
                 ends[usize::from(pitch)] = event.tick;
             }
         }
         let edge = self.span.edge_after(tick);
         for (velocity, end) in under_way.velocities.iter_mut().zip(ends) {
-            let left = end.min(edge).saturating_sub(tick);
-            if left.saturating_mul(SIXTEENTHS_PER_QUARTER) < self.ticks_per_quarter {
+            if !self.is_enough(end.min(edge).saturating_sub(tick)) {
                 *velocity = 0;
             }
         }
@@ -447,16 +545,99 @@ impl Pattern {
         under_way
     }
 
+    /// Whether this much of a note that is under way is worth hearing. Real-time safe.
+    fn is_enough(&self, left: i64) -> bool {
+        left.saturating_mul(SIXTEENTHS_PER_QUARTER) >= self.ticks_per_quarter
+    }
+
+    /// The same as [`sounding_at`](Self::sounding_at) on any pass, if `next` is the first event
+    /// at this tick. Leaves the wheels alone. Real-time safe.
+    fn find_sounding(
+        &self,
+        chances: &Chances,
+        tick: i64,
+        next: usize,
+        pass: i64,
+        sounding: &mut Sounding,
+    ) {
+        let edge = self.span.edge_after(tick);
+        for (pitch, velocity) in (0..).zip(&mut sounding.velocities) {
+            let note = chances.under_way(next, pitch, pass);
+            let note =
+                note.filter(|note| self.is_enough(note.until.min(edge).saturating_sub(tick)));
+            *velocity = note.map_or(0, |note| note.velocity);
+        }
+    }
+
+    /// What is under way where the part that repeats starts, on this pass. Real-time safe.
+    fn sounding_at_repeat(&self, pass: i64) -> Sounding {
+        let mut sounding = self.repeat_sounding;
+        if let (Some(chances), Some(repeat)) = (&self.chances, self.span.repeat()) {
+            self.find_sounding(chances, repeat.start, self.repeat_next, pass, &mut sounding);
+        }
+        sounding
+    }
+
+    /// Whether this note plays on this pass. Real-time safe.
+    fn plays(&self, note: u32, pass: i64) -> bool {
+        let chances = self.chances.as_ref();
+        chances.is_none_or(|chances| chances.plays(note, pass))
+    }
+
     /// Where both wheels are, if `next` is the next event of all. Real-time safe.
     fn wheels(&self, next: usize) -> Wheels {
         self.wheels.get(next).copied().unwrap_or_default()
     }
 
-    /// The pitches whose next event is an end, if `next` is the next event of all.
-    /// Real-time safe.
-    fn ending(&self, next: usize) -> u128 {
-        self.ending.get(next).copied().unwrap_or(0)
+    /// Which of these pitches are under way, if `next` is the next event of all. Real-time safe.
+    fn ending(&self, pitches: u128, next: usize, pass: i64) -> u128 {
+        let Some(chances) = &self.chances else {
+            return pitches & self.ending.get(next).copied().unwrap_or(0);
+        };
+        let is_under_way = |pitch: &u8| chances.under_way(next, *pitch, pass).is_some();
+        let pitches = pitches_of(pitches).filter(is_under_way);
+        pitches.fold(0, |ending, pitch| ending | bit(pitch))
     }
+}
+
+/// Each note, with the places of its events.
+fn lines(events: &[Event]) -> Vec<Line> {
+    let mut ends = vec![(0, 0); events.len()];
+    for (place, event) in events.iter().enumerate() {
+        if let What::End { note, .. } = event.what {
+            ends[note as usize] = (place, event.tick);
+        }
+    }
+    let starts = events.iter().enumerate();
+    let lines = starts.filter_map(|(start, event)| match event.what {
+        What::Start {
+            pitch,
+            velocity,
+            note,
+        } => {
+            let (end, end_tick) = ends[note as usize];
+            Some(Line {
+                pitch,
+                velocity,
+                note,
+                start,
+                end,
+                start_tick: event.tick,
+                end_tick,
+            })
+        }
+        What::End { .. } | What::Move(_) | What::Slide(_) => None,
+    });
+    lines.collect()
+}
+
+/// The pitch of each bit. Real-time safe.
+fn pitches_of(mut bits: u128) -> impl Iterator<Item = u8> {
+    std::iter::from_fn(move || {
+        let pitch = (bits != 0).then(|| bits.trailing_zeros() as u8)?;
+        bits &= !bit(pitch);
+        Some(pitch)
+    })
 }
 
 /// Identifies one press of a key, chosen by the sender. It must not reuse one that is
@@ -1035,6 +1216,8 @@ pub struct Player {
     held: u128,
     /// The key of each note that `held` marks.
     held_keys: [NoteKey; 128],
+    /// Which note of the pattern it is. Only counts if that has chances.
+    held_notes: [u32; 128],
     /// Which of them were told to move by themselves, one bit each, for each control in the
     /// order of [`NoteControl::ALL`].
     slid: [u128; 3],
@@ -1262,6 +1445,7 @@ impl Player {
             count: None,
             held: 0,
             held_keys: [NoteKey(0); 128],
+            held_notes: [0; 128],
             slid: [0; 3],
             next_key: 0,
             preview: None,
@@ -1723,7 +1907,9 @@ impl Player {
                 let (from, count) = (clock.course.from(), -clock.course.total() as i64);
                 self.clock = self.new_clock(from, count, Some(&new));
             }
-            ending = (self.clock.as_ref()).map_or(0, |clock| new.ending(clock.next));
+            ending = (self.clock.as_ref()).map_or(0, |clock| {
+                new.ending(self.held, clock.next, clock.course.pass())
+            });
         }
         let has_runs = |pattern: &Pattern| pattern.runs.is_some();
         if has_runs(&new) || self.pattern.as_deref().is_some_and(has_runs) {
@@ -1737,6 +1923,14 @@ impl Player {
         // These are the old pattern's, so they end in its order.
         self.release(self.held & !ending, rest);
         self.oldest_first = oldest_first;
+        for pitch in pitches_of(self.held) {
+            // The new pattern counts its notes in another way.
+            if let Some(note) = self.under_way(pitch)
+                && let Some(held) = self.held_notes.get_mut(usize::from(pitch))
+            {
+                *held = note.note;
+            }
+        }
         self.find_wheels(rest);
         self.find_slides(rest);
     }
@@ -1881,8 +2075,16 @@ impl Player {
         pitches.fold(0, |rubbed, pitch| rubbed | bit(pitch))
     }
 
+    /// The note of this pitch that the pattern has at the place of the clock. `None` also if it
+    /// has no chances.
+    fn under_way(&self, pitch: u8) -> Option<UnderWay> {
+        let (clock, pattern) = (self.clock.as_ref()?, self.pattern.as_ref()?);
+        let chances = pattern.chances.as_ref()?;
+        chances.under_way(clock.next, pitch, clock.course.pass())
+    }
+
     /// Starts a note of the pattern, which `held` then marks.
-    fn hold(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) {
+    fn hold(&mut self, pitch: u8, velocity: u8, note: u32, rest: &mut Rest<'_>) {
         // Only if `play_from` was given what sounds in another pattern. It must not stick.
         self.release(self.held & bit(pitch), rest);
         if self.rubbed() & bit(pitch) != 0 {
@@ -1896,14 +2098,30 @@ impl Player {
         if let Some(held) = self.held_keys.get_mut(usize::from(pitch)) {
             *held = key;
         }
+        if let Some(held) = self.held_notes.get_mut(usize::from(pitch)) {
+            *held = note;
+        }
+    }
+
+    /// Whether the pattern holds this note now, and not another of its pitch. Without chances,
+    /// there is only ever one.
+    fn holds(&self, pitch: u8, note: u32) -> bool {
+        let has_chances = (self.pattern.as_ref()).is_some_and(|pattern| pattern.chances.is_some());
+        let held = self.held_notes.get(usize::from(pitch));
+        self.held & bit(pitch) != 0 && (!has_chances || held == Some(&note))
     }
 
     /// Moves the wheels to where they are, and starts the notes that are under way. The pattern
     /// must not be holding any.
     fn start(&mut self, sounding: &Sounding, rest: &mut Rest<'_>) {
         self.move_wheels(sounding.wheels, rest);
+        let has_chances = (self.pattern.as_ref()).is_some_and(|pattern| pattern.chances.is_some());
         for (pitch, velocity) in sounding.notes() {
-            self.hold(pitch, velocity, rest);
+            let note = self.under_way(pitch).map(|note| note.note);
+            // Without its note, nothing would end it.
+            if !has_chances || note.is_some() {
+                self.hold(pitch, velocity, note.unwrap_or(0), rest);
+            }
         }
         self.find_slides(rest);
     }
@@ -1914,7 +2132,7 @@ impl Player {
         let bit = bit(slide.pitch);
         let key = self.held_keys.get(usize::from(slide.pitch));
         if let (Some(clock), Some(key)) = (&self.clock, key)
-            && self.held & bit != 0
+            && self.holds(slide.pitch, slide.note)
         {
             let (tick, speed) = (clock.course.tick(), clock.course.samples_per_tick());
             let event = slide.event(*key, tick, speed);
@@ -1940,9 +2158,11 @@ impl Player {
         while left != 0 {
             let pitch = left.trailing_zeros() as u8;
             left &= !bit(pitch);
+            let held = self.held_notes.get(usize::from(pitch));
+            let note = held.copied().unwrap_or(0);
             for (control, slid) in NoteControl::ALL.into_iter().zip(self.slid) {
                 let pattern = self.pattern.as_ref();
-                let slide = pattern.and_then(|p| p.slides.at(pitch, control, tick));
+                let slide = pattern.and_then(|p| p.slides.at(pitch, note, control, tick));
                 if let Some(slide) = slide.copied() {
                     self.slide(&slide, rest);
                 } else if slid & bit(pitch) != 0
@@ -2111,7 +2331,8 @@ impl Player {
                 if left == 0 {
                     // Only what this pattern still holds here, in case it has changed.
                     let mut sounding = count.sounding;
-                    sounding.keep(pattern.ending(clock.next));
+                    let pass = clock.course.pass();
+                    sounding.keep(pattern.ending(u128::MAX, clock.next, pass));
                     // With whatever moves here, as in `sounding_at`.
                     let from = clock.course.from();
                     let after = pattern.events.partition_point(|event| event.tick <= from);
@@ -2146,9 +2367,21 @@ impl Player {
                 }
                 clock.next += 1;
                 match event.what {
-                    What::Start { pitch, velocity } => self.hold(pitch, velocity, rest),
-                    // The start may have been before playback began.
-                    What::End { pitch } => self.release(self.held & bit(pitch), rest),
+                    What::Start {
+                        pitch,
+                        velocity,
+                        note,
+                    } => {
+                        if pattern.plays(note, clock.course.pass()) {
+                            self.hold(pitch, velocity, note, rest);
+                        }
+                    }
+                    // The start may have been before playback began, or left out this time.
+                    What::End { pitch, note } => {
+                        if self.holds(pitch, note) {
+                            self.release(bit(pitch), rest);
+                        }
+                    }
                     What::Move(movement) => self.move_wheel(movement, rest),
                     What::Slide(place) => {
                         // If the next one starts on this sample too, only that is heard.
@@ -2167,7 +2400,7 @@ impl Player {
             }
             if clock.course.pass_edge(&pattern.span) {
                 clock.next = pattern.repeat_next;
-                let sounding = pattern.repeat_sounding;
+                let sounding = pattern.sounding_at_repeat(clock.course.pass());
                 self.release(self.held, rest);
                 self.start(&sounding, rest);
             } else {
@@ -2928,7 +3161,7 @@ mod tests {
                 let (mut seen, mut ending) = (0, 0);
                 for event in coming {
                     let (pitch, ends) = match event.what {
-                        What::End { pitch } => (pitch, true),
+                        What::End { pitch, .. } => (pitch, true),
                         What::Start { pitch, .. } => (pitch, false),
                         What::Move(_) | What::Slide(_) => panic!("there are none"),
                     };
@@ -2937,12 +3170,12 @@ mod tests {
                     }
                     seen |= bit(pitch);
                 }
-                assert_eq!(pattern.ending(next), ending);
+                assert_eq!(pattern.ending(u128::MAX, next, 0), ending);
                 found += ending.count_ones();
             }
         }
         assert!(found > enough);
-        assert_eq!(pattern(&[], 1).ending(0), 0);
+        assert_eq!(pattern(&[], 1).ending(u128::MAX, 0, 0), 0);
     }
 
     #[test]
@@ -4751,13 +4984,17 @@ mod tests {
         from: i64,
         samples_per_tick: f64,
         samples: f64,
+        chances: &[Chance],
     ) -> Vec<(u8, f64, f64)> {
         let mut heard = Vec::new();
-        let (mut place, mut ticks) = (from, 0);
+        let (mut place, mut ticks, mut pass) = (from, 0, 0);
         while ticks as f64 * samples_per_tick < samples {
             let repeat = repeat.clone().filter(|repeat| place < repeat.end);
             let edge = repeat.as_ref().map_or(end, |repeat| repeat.end);
-            for note in notes {
+            for (note, chance) in notes.iter().zip(chances) {
+                if !chance.plays(pass) {
+                    continue;
+                }
                 let (start, end) = (note.start.max(place), (note.start + note.length).min(edge));
                 let shortest = if note.start < place { SIXTEENTH } else { 1 };
                 if end - start >= shortest {
@@ -4766,6 +5003,7 @@ mod tests {
                 }
             }
             ticks += edge - place;
+            pass += 1;
             match repeat {
                 Some(repeat) => place = repeat.start,
                 None => break,
@@ -4788,7 +5026,16 @@ mod tests {
             let block = [1, 64, 256, 1_000, 4_096][random.below(5) as usize];
             let blocks = (60_000 / block).min(2_000);
 
-            let pattern = Pattern::new(&notes, end, repeat.clone(), speed, QUARTER).unwrap();
+            // In every other round, some notes do not always play.
+            let chances: Vec<_> = (0..notes.len() as u64)
+                .map(|i| match round % 2 {
+                    0 => Chance::ALWAYS,
+                    _ => percent(random.below(101) as u8, i),
+                })
+                .collect();
+            let pattern =
+                Pattern::with_chances(&notes, &chances, end, repeat.clone(), speed, QUARTER)
+                    .unwrap();
             let mut recording = Recording::new(Vec::new());
             let sounding = pattern.sounding_at(from);
             recording.controls.set_pattern(pattern).unwrap();
@@ -4799,7 +5046,15 @@ mod tests {
             let samples = blocks * block;
             let mut heard = recording.notes();
             heard.sort_unstable();
-            let expected = slowly(&notes, end, repeat.clone(), from, speed, samples as f64);
+            let expected = slowly(
+                &notes,
+                end,
+                repeat.clone(),
+                from,
+                speed,
+                samples as f64,
+                &chances,
+            );
             // Whether the very last ones are heard depends on how they are rounded.
             let sure = samples as f64 - 1.0;
             let sure_of = |pitch| {
@@ -5631,6 +5886,7 @@ mod tests {
                 from,
                 to,
                 note_end: note.start + note.length,
+                note: 0,
             };
             [
                 slide(0, 0, 1.0, 1.0),
@@ -5817,6 +6073,319 @@ mod tests {
             let [left, right] = &mut out;
             let calls = heap_calls(|| player.process(&[], StereoMut { left, right }));
             assert_eq!(calls, 0);
+        }
+    }
+
+    /// As `Pattern::new`, with these chances in percent.
+    fn by_chance(notes: &[PatternNote], chances: &[Chance], length: i64) -> Pattern {
+        let repeat = Some(0..length * TICKS);
+        Pattern::with_chances(
+            notes,
+            chances,
+            length * TICKS,
+            repeat,
+            SAMPLES_PER_TICK,
+            TICKS_PER_QUARTER,
+        )
+        .unwrap()
+    }
+
+    fn percent(percent: u8, note: u64) -> Chance {
+        Chance::new(percent, 1, note, 0)
+    }
+
+    #[test]
+    fn a_note_plays_only_on_the_passes_that_its_chance_gives_it() {
+        let notes = [
+            note(60, 0, 10),
+            note(61, 0, 10),
+            note(62, 20, 10),
+            note(63, 20, 10),
+        ];
+        let chances = [
+            percent(40, 0),
+            Chance::ALWAYS,
+            percent(0, 2),
+            percent(100, 3),
+        ];
+        let passes = if cfg!(miri) { 20 } else { 10_000 };
+        let mut recording = Recording::playing(by_chance(&notes, &chances, 50));
+        for _ in 0..passes / 10 {
+            recording.block(500);
+        }
+        let heard = recording.notes();
+        let passes_of = |pitch| -> Vec<_> {
+            let of_pitch = heard.iter().filter(|note| note.0 == pitch);
+            of_pitch.map(|note| note.1 / 50).collect()
+        };
+        let expected: Vec<_> = (0..passes)
+            .filter(|pass| chances[0].plays(*pass as i64))
+            .collect();
+        assert_eq!(passes_of(60), expected);
+        assert!(cfg!(miri) || (3_800..=4_200).contains(&expected.len()));
+        assert_eq!(passes_of(61).len(), passes);
+        assert_eq!(passes_of(62).len(), 0);
+        assert_eq!(passes_of(63).len(), passes);
+        // Each that starts also ends, where it should.
+        assert!(heard.iter().all(|note| note.2 == Some(note.1 + 10)));
+    }
+
+    /// The first pass from `from` on, on which these notes do this.
+    fn pass_where(chances: &[(Chance, bool)]) -> i64 {
+        let fits = |pass: &i64| {
+            chances
+                .iter()
+                .all(|(chance, on)| chance.plays(*pass) == *on)
+        };
+        (1..1_000).find(fits).expect("any of these can happen")
+    }
+
+    #[test]
+    fn a_note_that_is_left_out_does_not_end_one_that_sounds() {
+        // The pedal holds the first, and the others start while it does.
+        let notes = [note(60, 0, 80), note(60, 20, 60), note(60, 40, 50)];
+        let chances = [Chance::ALWAYS, percent(50, 1), percent(50, 2)];
+        let slides = [PatternSlide {
+            note: 1,
+            tick: 20 * TICKS,
+            until: 20 * TICKS,
+            note_end: 80 * TICKS,
+            ..bending(&notes[..1])[0]
+        }];
+        let pattern = || {
+            let pattern = by_chance(&notes, &chances, 100);
+            pattern.with_slides(&slides).unwrap()
+        };
+        for (second, third, expected) in [
+            (false, false, vec![(0, 80)]),
+            (true, false, vec![(0, 20), (20, 80)]),
+            (false, true, vec![(0, 40), (40, 90)]),
+            (true, true, vec![(0, 20), (20, 40), (40, 90)]),
+        ] {
+            let pass = pass_where(&[(chances[1], second), (chances[2], third)]);
+            // With an edit that changes nothing in the middle, or without.
+            for edit in [None, Some(30), Some(60), Some(85)] {
+                let mut recording = Recording::playing(pattern());
+                for _ in 0..pass {
+                    recording.block(100);
+                }
+                let (before, moved) = (recording.notes().len(), recording.events().len());
+                let first = edit.unwrap_or(50);
+                recording.block(first);
+                if edit.is_some() {
+                    recording.controls.set_pattern(pattern()).unwrap();
+                }
+                recording.block(100 - first);
+                recording.block(0);
+                let start = pass as usize * 100;
+                let heard: Vec<_> = recording.notes()[before..]
+                    .iter()
+                    .filter(|note| note.1 < start + 100)
+                    .map(|note| (note.1 - start, note.2.unwrap() - start))
+                    .collect();
+                assert_eq!(heard, expected, "{second} {third} {edit:?}");
+                // Only the note that it belongs to moves.
+                let moves = recording.events()[moved..]
+                    .iter()
+                    .any(|(_, event)| matches!(event, DeviceEvent::MoveNote { .. }));
+                assert_eq!(moves, second, "{second} {third} {edit:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_that_starts_within_a_note_asks_for_its_chance_each_time() {
+        // All are under way where the loop starts. The second cuts the first if it plays.
+        let notes = [note(60, 0, 90), note(60, 20, 70), note(64, 10, 80)];
+        let chances = [Chance::ALWAYS, percent(50, 1), percent(50, 2)];
+        // A quarter note of 40 samples, so that there is enough left to be heard.
+        let pattern = Pattern::with_chances(
+            &notes,
+            &chances,
+            100 * TICKS,
+            Some(50 * TICKS..100 * TICKS),
+            SAMPLES_PER_TICK,
+            40 * TICKS,
+        )
+        .unwrap();
+        let mut recording = Recording::new(Vec::new());
+        let sounding = pattern.sounding_at(50 * TICKS);
+        recording.controls.set_pattern(pattern).unwrap();
+        recording.controls.play_from(50 * TICKS, sounding).unwrap();
+        recording.block(5_000);
+        let heard = recording.notes();
+        for pass in 0..100 {
+            let of_pitch = |pitch| {
+                let at = pass as usize * 50;
+                let mut notes = heard.iter().filter(move |n| n.0 == pitch && n.1 == at);
+                let note = notes.next().copied();
+                assert_eq!(notes.next(), None);
+                assert!(note.is_none_or(|note| note.2 == Some(at + 40)));
+                note.is_some()
+            };
+            assert!(of_pitch(60), "{pass}: one of the two always sounds");
+            assert_eq!(of_pitch(64), chances[2].plays(pass), "{pass}");
+        }
+        assert!(heard.iter().all(|note| note.1 % 50 == 0));
+    }
+
+    #[test]
+    fn a_note_whose_chance_is_taken_away_ends_at_once() {
+        let notes = [note(60, 0, 900)];
+        let mut recording = Recording::playing(by_chance(&notes, &[Chance::ALWAYS], 1_000));
+        recording.block(200);
+        let edited = by_chance(&notes, &[percent(0, 1)], 1_000);
+        recording.controls.set_pattern(edited).unwrap();
+        recording.block(200);
+        // Given back, it waits for the next pass.
+        recording
+            .controls
+            .set_pattern(pattern(&notes, 1_000))
+            .unwrap();
+        recording.block(1_000);
+        assert_eq!(recording.notes(), [(60, 0, Some(200)), (60, 1_000, None)]);
+    }
+
+    #[test]
+    fn a_count_is_followed_by_what_plays_on_the_first_pass() {
+        for i in 0..20 {
+            let chances = [percent(50, i)];
+            let notes = [note(60, 0, 90)];
+            let pattern = Pattern::with_chances(
+                &notes,
+                &chances,
+                100 * TICKS,
+                None,
+                SAMPLES_PER_TICK,
+                40 * TICKS,
+            )
+            .unwrap();
+            let mut recording = Recording::new(Vec::new());
+            let sounding = pattern.sounding_at(30 * TICKS);
+            let controls = &mut recording.controls;
+            controls.set_pattern(pattern).unwrap();
+            controls
+                .count_in(30 * TICKS, sounding, 50 * TICKS, None)
+                .unwrap();
+            recording.block(200);
+            let expected = [(60, 50, Some(110))];
+            let plays = usize::from(chances[0].plays(0));
+            assert_eq!(recording.notes(), expected[..plays]);
+        }
+    }
+
+    #[test]
+    fn only_a_note_with_a_chance_may_start_while_another_sounds() {
+        let error = |second: PatternNote, chance| {
+            let notes = [note(60, 0, 50), second];
+            Pattern::with_chances(
+                &notes,
+                &[Chance::ALWAYS, chance],
+                100 * TICKS,
+                None,
+                SAMPLES_PER_TICK,
+                TICKS_PER_QUARTER,
+            )
+            .err()
+        };
+        assert_eq!(error(note(60, 20, 30), percent(99, 1)), None);
+        let overlap = Some(PatternError::Overlap);
+        assert_eq!(error(note(60, 20, 30), Chance::ALWAYS), overlap);
+        // It would leave a gap in the first.
+        assert_eq!(error(note(60, 20, 20), percent(99, 1)), overlap);
+        // Two at once can come in any order.
+        for swapped in [false, true] {
+            let mut notes = [note(60, 0, 50), note(60, 0, 60)];
+            let mut chances = [Chance::ALWAYS, percent(50, 3)];
+            if swapped {
+                notes.reverse();
+                chances.reverse();
+            }
+            let pass = pass_where(&[(percent(50, 3), true)]);
+            let mut recording = Recording::playing(by_chance(&notes, &chances, 100));
+            recording.block(100 * pass as usize + 99);
+            let last = recording.notes().last().copied().unwrap();
+            let start = 100 * pass as usize;
+            assert_eq!(last, (60, start, Some(start + 60)), "{swapped}");
+        }
+        let notes = [note(60, 0, 50); 1];
+        let too_many = [Chance::ALWAYS; 2];
+        let pattern = Pattern::with_chances(&notes, &too_many, 10_000, None, 0.01, 10);
+        assert_eq!(pattern.err(), Some(PatternError::BadChances));
+    }
+
+    /// Chances change what is heard, but never where the blocks begin or whether all ends.
+    #[test]
+    fn no_note_sticks_when_chances_change() {
+        let mut random = Random(0x1234_5678_9ABC_DEF1);
+        let end = 3_000;
+        let mut recording = Recording::new(Vec::new());
+        for round in 0..if cfg!(miri) { 20 } else { 1_000 } {
+            let notes = random.notes(end);
+            let chances: Vec<_> = (0..notes.len() as u64)
+                .map(|note| percent(random.below(101) as u8, note))
+                .collect();
+            let repeat = random.repeat(end);
+            let pattern = Pattern::with_chances(&notes, &chances, end, repeat, 10.0, QUARTER);
+            let pattern = pattern.unwrap();
+            let sounding = pattern.sounding_at(500);
+            recording.controls.set_pattern(pattern).unwrap();
+            if round % 2 == 0 {
+                recording.controls.play_from(500, sounding).unwrap();
+            }
+            recording.block(1 + random.below(40_000) as usize % MAX_FRAMES);
+            // This checks that no note ends twice.
+            let down = recording.notes().iter().filter(|n| n.2.is_none()).count();
+            assert_eq!(down, recording.player.held.count_ones() as usize, "{round}");
+        }
+        recording.controls.stop().unwrap();
+        recording.block(64);
+        let heard = recording.notes();
+        assert!(cfg!(miri) || heard.len() > 500, "{}", heard.len());
+        assert!(heard.iter().all(|note| note.2.is_some()));
+    }
+
+    #[test]
+    fn the_size_of_a_block_changes_no_chance() {
+        let notes: Vec<_> = (0..40)
+            .map(|i| note(50 + i % 5, i64::from(i) * 20, 15))
+            .collect();
+        let chances: Vec<_> = (0..40).map(|i| percent(50, i)).collect();
+        let heard = [7, 64, 1_000].map(|block| {
+            let mut recording = Recording::playing(by_chance(&notes, &chances, 800));
+            for _ in 0..7_000 / block {
+                recording.block(block);
+            }
+            let mut heard = recording.notes();
+            heard.retain(|note| note.1 < 6_000);
+            heard
+        });
+        assert!(heard[0].len() > 100);
+        assert_eq!(heard[0], heard[1]);
+        assert_eq!(heard[0], heard[2]);
+    }
+
+    #[test]
+    fn chances_never_use_the_heap() {
+        // Every note is under way where the loop starts, and many are left out in a row.
+        let notes: Vec<_> = (0..128_u8)
+            .flat_map(|pitch| (0..20).map(move |i| note(pitch, i, 900 - i)))
+            .collect();
+        let chances: Vec<_> = (0..notes.len() as u64).map(|i| percent(5, i)).collect();
+        let slides = bending(&notes[..1]);
+        let new = || {
+            let ticks = 1_000 * TICKS;
+            let repeat = Some(50 * TICKS..ticks);
+            let (speed, quarter) = (SAMPLES_PER_TICK, TICKS);
+            let pattern =
+                Pattern::with_chances(&notes, &chances, ticks, repeat, speed, quarter).unwrap();
+            pattern.with_slides(&slides).unwrap()
+        };
+        let (mut player, mut controls) = playing(new());
+        for _ in 0..4 {
+            controls.set_pattern(new()).unwrap();
+            // This checks the heap.
+            run(&mut player, 2_500, 500);
         }
     }
 }

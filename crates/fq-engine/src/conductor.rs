@@ -154,6 +154,11 @@ impl Course {
         self.play
     }
 
+    /// How often it has jumped back, as in [`Place::pass`].
+    pub(crate) fn pass(&self) -> i64 {
+        self.pass
+    }
+
     pub(crate) fn from(&self) -> i64 {
         self.from
     }

@@ -20,6 +20,8 @@ pub struct PatternSlide {
     pub to: f32,
     /// Where the note ends.
     pub note_end: i64,
+    /// The place of the note in the list that the pattern is made of.
+    pub note: u32,
 }
 
 impl PatternSlide {
@@ -33,10 +35,6 @@ impl PatternSlide {
             && self.note_end <= end
             && values.contains(&self.from)
             && values.contains(&self.to)
-    }
-
-    fn order(&self) -> (u8, NoteControl, i64) {
-        (self.pitch, self.control, self.tick)
     }
 
     /// What the device is told at this place in the song, which is during the slide or after it.
@@ -67,28 +65,34 @@ impl PatternSlide {
     }
 }
 
-/// The slides of a pattern, in order of pitch, then control, then time.
+/// The slides of a pattern, in order of their owner, then control, then time.
 #[derive(Debug, Default)]
-pub(crate) struct Slides(Vec<PatternSlide>);
+pub(crate) struct Slides {
+    slides: Vec<PatternSlide>,
+    /// The owner is the note, because several of one pitch may be under way. Otherwise it is
+    /// the pitch.
+    by_note: bool,
+}
 
 impl Slides {
-    pub fn new(slides: &[PatternSlide]) -> Self {
-        let mut slides = slides.to_vec();
-        slides.sort_by_key(PatternSlide::order);
-        Self(slides)
+    pub fn new(slides: &[PatternSlide], by_note: bool) -> Self {
+        let slides = slides.to_vec();
+        let mut new = Self { slides, by_note };
+        (new.slides).sort_by_key(|slide| (owner(slide, by_note), slide.control, slide.tick));
+        new
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.slides.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &PatternSlide> {
-        self.0.iter()
+        self.slides.iter()
     }
 
     /// Real-time safe.
     pub fn get(&self, place: u32) -> Option<&PatternSlide> {
-        self.0.get(place as usize)
+        self.slides.get(place as usize)
     }
 
     /// The next one of the same control of the same note, after the one at this place. Real-time
@@ -96,22 +100,39 @@ impl Slides {
     pub fn after(&self, place: u32) -> Option<&PatternSlide> {
         let this = self.get(place)?;
         let next = self.get(place.checked_add(1)?)?;
-        let of = |slide: &PatternSlide| (slide.pitch, slide.control, slide.note_end);
+        let of = |slide: &PatternSlide| {
+            let owner = owner(slide, self.by_note);
+            (owner, slide.control, slide.note_end)
+        };
         (of(this) == of(next)).then_some(next)
     }
 
-    /// The one that decides where a control of the note is that sounds here. `None` if nothing
+    /// The one that decides where a control is of the note that sounds here. `None` if nothing
     /// has moved it yet. Real-time safe.
-    pub fn at(&self, pitch: u8, control: NoteControl, tick: f64) -> Option<&PatternSlide> {
+    pub fn at(
+        &self,
+        pitch: u8,
+        note: u32,
+        control: NoteControl,
+        tick: f64,
+    ) -> Option<&PatternSlide> {
+        let wanted = (if self.by_note { note } else { pitch.into() }, control);
+        let of = |slide: &PatternSlide| (owner(slide, self.by_note), slide.control);
         let is_earlier = |slide: &PatternSlide| {
-            (slide.pitch, slide.control) < (pitch, control)
-                || (slide.pitch, slide.control) == (pitch, control) && slide.tick as f64 <= tick
+            of(slide) < wanted || of(slide) == wanted && slide.tick as f64 <= tick
         };
-        let next = self.0.partition_point(is_earlier);
-        let last = self.0.get(next.checked_sub(1)?)?;
+        let next = self.slides.partition_point(is_earlier);
+        let last = self.slides.get(next.checked_sub(1)?)?;
         // An earlier note of the same pitch says nothing about this one.
-        let is_of_note = last.pitch == pitch && last.control == control;
-        (is_of_note && tick < last.note_end as f64).then_some(last)
+        (of(last) == wanted && tick < last.note_end as f64).then_some(last)
+    }
+}
+
+fn owner(slide: &PatternSlide, by_note: bool) -> u32 {
+    if by_note {
+        slide.note
+    } else {
+        slide.pitch.into()
     }
 }
 
@@ -128,6 +149,7 @@ mod tests {
             from: 1.0,
             to: 3.0,
             note_end: 100,
+            note: 0,
         }
     }
 
@@ -167,9 +189,9 @@ mod tests {
             note_end: 200,
             ..slide(60, 150, 160)
         };
-        let slides = Slides::new(&[&all[..], &[brighter, later]].concat());
+        let slides = Slides::new(&[&all[..], &[brighter, later]].concat(), false);
         let at = |pitch, tick| {
-            let slide = slides.at(pitch, NoteControl::Pitch, tick);
+            let slide = slides.at(pitch, 0, NoteControl::Pitch, tick);
             slide.map(|slide| slide.tick)
         };
         for (pitch, tick, expected) in [
@@ -187,8 +209,8 @@ mod tests {
         ] {
             assert_eq!(at(pitch, tick), expected, "{pitch} at {tick}");
         }
-        let bright = slides.at(60, NoteControl::Brightness, 50.0);
+        let bright = slides.at(60, 0, NoteControl::Brightness, 50.0);
         assert_eq!(bright.map(|slide| slide.tick), Some(35));
-        assert_eq!(slides.at(60, NoteControl::Loudness, 50.0), None);
+        assert_eq!(slides.at(60, 0, NoteControl::Loudness, 50.0), None);
     }
 }
