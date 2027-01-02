@@ -374,3 +374,32 @@ fn typing_a_note_neither_plays_nor_runs_shortcuts_and_undo_takes_it_back() {
     let area = t.studio.tree.get::<fq_ui::text_area::TextArea>(notes);
     assert_eq!(area.unwrap().text(), "");
 }
+
+#[test]
+fn a_thing_to_do_is_ticked_and_the_window_closed_by_keyboard() {
+    let mut t = Test::new();
+    t.use_action(ActionId::SongNotes);
+    let tasks = t
+        .studio
+        .jot_window
+        .area(&t.studio.tree, Jot::Tasks)
+        .unwrap();
+    let [tick, close] = t.studio.jot_window.buttons();
+    let tab_to = |t: &mut Test, id| {
+        for _ in 0..8 {
+            if t.focused() == Some(id) {
+                return;
+            }
+            t.key(Key::Tab);
+        }
+        panic!("Tab does not reach it");
+    };
+    tab_to(&mut t, tasks);
+    t.send(Event::Text("Fix the bass".into()));
+    tab_to(&mut t, tick);
+    t.key(Key::Enter);
+    assert_eq!(t.note_of(Jot::Tasks), "✓ Fix the bass");
+    tab_to(&mut t, close);
+    t.key(Key::Enter);
+    assert!(!t.studio.shell().is_jots_open());
+}
