@@ -701,6 +701,11 @@ fn what_pressure_changes_is_chosen_on_each_notes_card() {
                 assert_eq!(menu.face_text(), choice);
                 let expected = (item > 0).then_some(item as f32);
                 assert_eq!(value(&t, controls::PRESSURE_CHANGES), expected);
+                // How much is faint while it does nothing.
+                let accent = super::super::tests::drawn(&t, t.studio.theme().accent());
+                let slider = t.studio.tree.rect(amount);
+                let is_lit = accent.iter().any(|rect| rect.intersect(slider) == *rect);
+                assert_eq!(is_lit, choice != "Nothing", "{choice}");
                 // The longest choice fits beside everything else.
                 assert!(t.is_visible(list), "{choice}");
                 let core = &t.studio.sound_panel.synth().core;

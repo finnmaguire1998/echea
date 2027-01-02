@@ -2786,32 +2786,29 @@ mod tests {
         playing.1 = 1_000_000;
         playing.0.speeds.clear();
         playing.0.set_speed(1_000_000.0, 0);
-        playing.down(1, 60, 100);
-        playing.down(2, 64, 110);
-        playing.act(1, LiveAction::Press(40), 300);
-        playing.act(1, LiveAction::Press(90), 400);
-        playing.act(1, LiveAction::Press(0), 600);
+        playing.down(1, 60, 90);
+        playing.down(2, 64, 100);
+        playing.act(2, LiveAction::Press(40), 300);
+        playing.act(2, LiveAction::Press(90), 400);
+        playing.act(2, LiveAction::Press(0), 600);
         playing.act(3, LiveAction::Press(50), 650);
         playing.up(1, 700);
         playing.up(2, 700);
-        let [(60, first), (64, second)] = &pressures(&mut playing)[..] else {
+        let [(60, other), (64, pressed)] = &pressures(&mut playing)[..] else {
             panic!("two notes");
         };
-        assert!(
-            second.is_empty(),
-            "only the key that was pressed: {second:?}"
-        );
+        assert!(other.is_empty(), "only the key that was pressed: {other:?}");
         // It stays where it was until each change, in ticks from the start of the note.
         let at = |tick| {
-            let after = first.iter().position(|point| point.0 > tick);
-            first[after.map_or(first.len(), |place| place) - 1].1
+            let after = pressed.iter().position(|point| point.0 > tick);
+            pressed[after.map_or(pressed.len(), |place| place) - 1].1
         };
-        assert_eq!(first[0], (0, 0));
+        assert_eq!(pressed[0], (0, 0));
         assert_eq!(
             [at(150), at(200), at(290), at(300), at(499), at(500)],
             [0, 40, 40, 90, 90, 0]
         );
-        assert!(first.is_sorted_by(|a, b| a.0 < b.0), "{first:?}");
+        assert!(pressed.is_sorted_by(|a, b| a.0 < b.0), "{pressed:?}");
     }
 
     #[test]
@@ -2954,5 +2951,9 @@ mod tests {
             move_commands(&song, &swell(true), Some(ids[1])),
             [set(ids[1], heard)]
         );
+        // Unless that has some of its own by now.
+        song.apply(Command::SetMoves(ids[1], SWELL, 5..6, vec![(5, 300)]))
+            .unwrap();
+        assert_eq!(move_commands(&song, &swell(true), Some(ids[1])), []);
     }
 }

@@ -1397,15 +1397,23 @@ fn the_sound_stays_where_the_pedal_left_it_until_the_pedal_moves() {
 
 #[test]
 fn another_song_starts_at_full() {
-    let mut midi = Midi::new();
-    midi.swell(0);
-    midi.t.wait(4_800);
-    midi.t
-        .studio
-        .replace_song(Some(Song::default()), &mut midi.t.text);
-    midi.t.command_shift_k();
-    midi.t.wait(1_024);
-    midi.t.play('a');
-    midi.t.wait(2_400);
-    assert!(midi.t.listen(4_800) > 0.01);
+    for closes in [false, true] {
+        let mut midi = Midi::new();
+        midi.swell(0);
+        midi.t.wait(4_800);
+        if closes {
+            midi.disconnect(PIANO);
+            midi.t.studio.set_window_active(false);
+            assert!(!midi.stays_open_for(SPARE_TIME));
+        }
+        midi.t
+            .studio
+            .replace_song(Some(Song::default()), &mut midi.t.text);
+        midi.t.studio.set_window_active(true);
+        midi.t.command_shift_k();
+        midi.t.wait(1_024);
+        midi.t.play('a');
+        midi.t.wait(2_400);
+        assert!(midi.t.listen(4_800) > 0.01, "{closes}");
+    }
 }

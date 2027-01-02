@@ -4677,6 +4677,13 @@ mod tests {
         hear(&mut player, 0, 64 * 127, 64 * 127);
         controls.play_from(0, swelling().sounding_at(0)).unwrap();
         hear(&mut player, 0, 64 * 127, 0);
+        // Stopped, the next note is heard where the pedal was left.
+        controls.stop().unwrap();
+        hear(&mut player, 0, 0, 0);
+        controls.play_live(live(1, 0, start(60))).unwrap();
+        hear(&mut player, 0, 0, 64 * 127);
+        controls.play_from(0, swelling().sounding_at(0)).unwrap();
+        hear(&mut player, 0, 64 * 127, 0);
         // A song without any leaves the sound where the pedal is.
         controls.set_pattern(pattern(&[], 10_000)).unwrap();
         controls.play_from(0, Sounding::default()).unwrap();
