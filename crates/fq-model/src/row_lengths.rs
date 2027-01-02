@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Note, NoteId};
+use crate::{Clip, ClipId, ClipTimes, Command, EditError, MIDI_MAX, Note, NoteId, Song};
 
 /// A note as it is heard in one time round a part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +56,142 @@ pub fn written_out(
         }
     }
     heard
+}
+
+/// The rows of a part that have their own length.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Rows {
+    pub lengths: BTreeMap<u8, i64>,
+    /// `None` while every row starts again with the part. With a number, they carry on, as if
+    /// they had already gone round for that many ticks when the clip starts.
+    pub keep_going: Option<i64>,
+}
+
+impl Rows {
+    pub fn check(&self) -> Result<(), EditError> {
+        let fits = |length: &i64| (ClipTimes::SHORTEST..=Song::LONGEST).contains(length);
+        let before = self.keep_going.unwrap_or(0);
+        let rows_fit = self.lengths.keys().all(|pitch| *pitch <= MIDI_MAX);
+        if !rows_fit || !self.lengths.values().all(fits) || !(0..=Song::LONGEST).contains(&before) {
+            return Err(EditError::OutOfRange);
+        }
+        Ok(())
+    }
+}
+
+impl Clip {
+    /// How long a row is, if it has its own length.
+    pub fn row_length(&self, pitch: u8) -> Option<i64> {
+        self.rows.lengths.get(&pitch).copied()
+    }
+
+    /// The rows that have their own length, by pitch.
+    pub fn row_lengths(&self) -> &BTreeMap<u8, i64> {
+        &self.rows.lengths
+    }
+
+    /// See [`Command::SetKeepGoing`].
+    pub fn keep_going(&self) -> Option<i64> {
+        self.rows.keep_going
+    }
+
+    /// The same clip with these rows. Checked when the clip joins a song.
+    pub fn with_rows(
+        mut self,
+        lengths: impl IntoIterator<Item = (u8, i64)>,
+        keep_going: Option<i64>,
+    ) -> Self {
+        self.rows = Rows {
+            lengths: lengths.into_iter().collect(),
+            keep_going,
+        };
+        self
+    }
+
+    /// How many ticks the rows have gone round for when a pass starts, counting passes from 0.
+    fn gone_round(&self, pass: usize) -> i64 {
+        let turns = (pass as i64).saturating_mul(self.times.loop_length);
+        let before = self.rows.keep_going;
+        before.map_or(0, |before| before.saturating_add(turns))
+    }
+
+    /// These notes of the clip as one pass through it hears them. See [`written_out`].
+    pub fn round(
+        &self,
+        notes: impl IntoIterator<Item = (NoteId, Note)>,
+        pass: usize,
+    ) -> Vec<RowNote> {
+        let part = self.times.loop_start..self.times.content_end();
+        written_out(notes, &self.rows.lengths, part, self.gone_round(pass))
+    }
+
+    /// The pass that is under way this many ticks after the clip starts.
+    pub(crate) fn pass_at(&self, place: i64) -> usize {
+        let first = self.times.content_end() - self.times.offset;
+        if place < first {
+            0
+        } else {
+            1 + ((place - first) / self.times.loop_length.max(1)) as usize
+        }
+    }
+
+    /// How many notes one pass plays, at most.
+    pub(crate) fn notes_in_a_pass(&self) -> u64 {
+        if self.rows.lengths.is_empty() {
+            return self.note_count() as u64;
+        }
+        let part = self.times.loop_length;
+        let copies = |(_, note): (NoteId, Note)| {
+            let row = self.row_length(note.pitch);
+            let place = note.start - self.times.loop_start;
+            match row {
+                Some(length) if (0..part).contains(&place) => {
+                    if place >= length {
+                        0
+                    } else {
+                        (part as u64).div_ceil(length.max(1) as u64)
+                    }
+                }
+                _ => 1,
+            }
+        };
+        self.notes().map(copies).sum()
+    }
+}
+
+impl Song {
+    /// See [`Command::SetRowLength`].
+    pub(crate) fn set_row_length(
+        &mut self,
+        id: ClipId,
+        pitch: u8,
+        length: Option<i64>,
+    ) -> Result<Command, EditError> {
+        let clip = self.clip(id).ok_or(EditError::MissingClip)?;
+        let old = clip.row_length(pitch);
+        let mut new = clip.clone();
+        match length {
+            Some(length) => new.rows.lengths.insert(pitch, length),
+            None => new.rows.lengths.remove(&pitch),
+        };
+        new.rows.check()?;
+        self.check_heard(new.heard().saturating_sub(clip.heard()))?;
+        self.clip_mut(id)?.rows = new.rows;
+        Ok(Command::SetRowLength(id, pitch, old))
+    }
+
+    /// See [`Command::SetKeepGoing`].
+    pub(crate) fn set_keep_going(
+        &mut self,
+        id: ClipId,
+        keep_going: Option<i64>,
+    ) -> Result<Command, EditError> {
+        let mut rows = self.clip(id).ok_or(EditError::MissingClip)?.rows.clone();
+        let old = std::mem::replace(&mut rows.keep_going, keep_going);
+        rows.check()?;
+        self.clip_mut(id)?.rows = rows;
+        Ok(Command::SetKeepGoing(id, old))
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +261,47 @@ mod tests {
         long.1.length = 10 * STEP;
         let heard = written_out([long], &row(42, 4), 0..8 * STEP, 0);
         assert!(heard.iter().all(|heard| heard.note.length == 4 * STEP));
+    }
+
+    #[test]
+    fn a_row_length_is_counted_undone_and_kept_by_a_copy() {
+        let bar = fq_time::bar_start(2);
+        let clip = Clip::new(ClipTimes::new(0, bar)).with_notes([(
+            NoteId::new(0),
+            Note {
+                pitch: 42,
+                start: 0,
+                length: ClipTimes::SHORTEST,
+                velocity: 100,
+            },
+        )]);
+        assert_eq!(clip.heard(), 1);
+        let seven = clip.with_rows([(42, 7 * ClipTimes::SHORTEST)], None);
+        assert_eq!(seven.heard(), 5);
+        assert_eq!(seven.check(), Ok(()));
+        assert_eq!(seven.clone().with_rows([(42, 1)], None).check(), Err(EditError::OutOfRange));
+    }
+
+    #[test]
+    fn rows_that_keep_going_start_each_pass_where_the_last_left_off() {
+        let step = ClipTimes::SHORTEST;
+        let times = ClipTimes::new(0, 16 * step).with_edges(0, 48 * step).unwrap();
+        let note = Note {
+            pitch: 42,
+            start: 0,
+            length: step,
+            velocity: 100,
+        };
+        let clip = Clip::new(times).with_rows([(42, 7 * step)], Some(0));
+        let starts = |pass| -> Vec<i64> {
+            let round = clip.round([(NoteId::new(0), note)], pass);
+            round.iter().map(|heard| heard.note.start / step).collect()
+        };
+        assert_eq!(starts(0), [0, 7, 14]);
+        assert_eq!(starts(1), [5, 12]);
+        assert_eq!(starts(2), [3, 10]);
+        assert_eq!(clip.pass_at(0), 0);
+        assert_eq!(clip.pass_at(16 * step), 1);
+        assert_eq!(clip.pass_at(47 * step), 2);
     }
 }

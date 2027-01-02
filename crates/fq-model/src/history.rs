@@ -297,6 +297,14 @@ impl History {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.timing() == *timing)
             }
+            Command::SetRowLength(id, pitch, length) => {
+                let clip = self.song.clip(*id);
+                clip.is_some_and(|clip| clip.row_length(*pitch) == *length)
+            }
+            Command::SetKeepGoing(id, keep_going) => {
+                let clip = self.song.clip(*id);
+                clip.is_some_and(|clip| clip.keep_going() == *keep_going)
+            }
             Command::SetKey(key) => self.song.key() == *key,
             Command::SpliceWords(splice) => {
                 let end = splice.at.saturating_add(splice.remove);
@@ -433,7 +441,11 @@ fn covers(earlier: &Command, later: &Command) -> bool {
             (a, x) == (b, y) && whole.start <= part.start && part.end <= whole.end
         }
         (Command::RemoveClip(a), Command::SetMoves(b, ..))
-        | (Command::SetTiming(a, _) | Command::RemoveClip(a), Command::SetTiming(b, _)) => a == b,
+        | (Command::SetTiming(a, _) | Command::RemoveClip(a), Command::SetTiming(b, _))
+        | (Command::SetKeepGoing(a, _) | Command::RemoveClip(a), Command::SetKeepGoing(b, _)) => {
+            a == b
+        }
+        (Command::SetRowLength(a, x, _), Command::SetRowLength(b, y, _)) => (a, x) == (b, y),
         (Command::ChangeTrack(a, _) | Command::RemoveTrack(a), Command::ChangeTrack(b, _))
         | (Command::MoveTrack(a, _) | Command::RemoveTrack(a), Command::MoveTrack(b, _)) => a == b,
         (Command::SetControl(a, x, _), Command::SetControl(b, y, _)) => (a, x) == (b, y),

@@ -156,6 +156,9 @@ enum Line {
     Key(String),
     /// The clip, and its own key. `null` follows the song's.
     PartKey(u64, Option<String>),
+    /// A clip, a pitch and the length of its row.
+    RowLength(u64, u8, Option<i64>),
+    KeepGoing(u64, Option<i64>),
     /// In the row of a track, or of a pad. Exactly one of them is there.
     AddEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,6 +283,12 @@ impl Line {
                 Command::SetTiming(ClipId::new(clip), timing)
             }
             Self::Key(key) => Command::SetKey(key_of_text(&key)?),
+            Self::RowLength(clip, pitch, length) => {
+                Command::SetRowLength(ClipId::new(clip), pitch, length)
+            }
+            Self::KeepGoing(clip, keep_going) => {
+                Command::SetKeepGoing(ClipId::new(clip), keep_going)
+            }
             Self::PartKey(clip, key) => {
                 let key = match key {
                     Some(key) => Some(key_of_text(&key)?),
@@ -458,6 +467,10 @@ fn line(edit: &Command) -> Line {
         }
         Command::SetKey(key) => Line::Key(key_text(*key)),
         Command::SetPartKey(clip, key) => Line::PartKey(clip.number(), key.map(key_text)),
+        Command::SetRowLength(clip, pitch, length) => {
+            Line::RowLength(clip.number(), *pitch, *length)
+        }
+        Command::SetKeepGoing(clip, keep_going) => Line::KeepGoing(clip.number(), *keep_going),
         Command::SetLoop(range) => Line::Loop(LoopData::new(*range)),
         Command::SpliceWords(splice) => Line::Words {
             at: splice.at,

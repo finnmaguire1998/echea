@@ -7,7 +7,7 @@ use fq_time::TICKS_PER_SIXTEENTH;
 
 use crate::{
     EditError, MIDI_MAX, Note, NoteId, NoteMoves, Song, Timing, moves::Moves, note_moves::ByNote,
-    sorted::Sorted,
+    row_lengths::Rows, sorted::Sorted,
 };
 
 /// Identifies a clip for as long as the song exists. Ids are never reused.
@@ -186,6 +186,7 @@ pub struct Clip {
     by_place: Sorted<u64, (i64, NoteId)>,
     pub(crate) moves: Moves,
     pub(crate) note_moves: ByNote,
+    pub(crate) rows: Rows,
     pub(crate) timing: Option<Timing>,
     /// `None` while it follows the song's.
     key: Option<Option<Key>>,
@@ -200,6 +201,7 @@ impl Clip {
             by_place: Sorted::new(),
             moves: Moves::default(),
             note_moves: ByNote::default(),
+            rows: Rows::default(),
             timing: None,
             key: None,
         }
@@ -308,12 +310,13 @@ impl Clip {
         }
         self.moves.check()?;
         self.timing.map_or(Ok(()), Timing::check)?;
+        self.rows.check()?;
         self.check_note_moves()
     }
 
     /// How many notes it plays, counting repeats. Only for times that are allowed.
     pub(crate) fn heard(&self) -> u64 {
-        self.notes.len() as u64 * self.times.pass_count()
+        self.notes_in_a_pass() * self.times.pass_count()
     }
 }
 

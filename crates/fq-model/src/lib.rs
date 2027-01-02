@@ -157,6 +157,12 @@ pub enum Command {
     /// Changes how much closer to the grid a clip sounds than it was played. Its notes stay
     /// where they are. `None` is as played.
     SetTiming(ClipId, Option<Timing>),
+    /// Gives a drum row of a clip its own length in ticks, after which it repeats, or with
+    /// `None` makes it as long as the part again.
+    SetRowLength(ClipId, u8, Option<i64>),
+    /// Has the rows with their own length carry on when the part goes round, or start again.
+    /// See [`Clip::keep_going`].
+    SetKeepGoing(ClipId, Option<i64>),
     SetTempo(Tempo),
     /// Changes how late every second step of the song sounds. The notes stay where they are.
     SetSwing(Swing),
@@ -802,6 +808,10 @@ impl Song {
             }
             Command::SetMoves(clip, kind, range, new) => self.set_moves(clip, kind, range, &new)?,
             Command::SetTiming(clip, timing) => self.set_timing(clip, timing)?,
+            Command::SetRowLength(clip, pitch, length) => {
+                self.set_row_length(clip, pitch, length)?
+            }
+            Command::SetKeepGoing(clip, keep_going) => self.set_keep_going(clip, keep_going)?,
             Command::SetKey(key) => Command::SetKey(std::mem::replace(&mut self.key, key)),
             Command::SetPartKey(clip, key) => self.set_part_key(clip, key)?,
             Command::SetTempo(tempo) => {

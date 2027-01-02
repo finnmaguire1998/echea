@@ -115,7 +115,11 @@ impl Song {
                     None => Command::RemoveClip(id),
                 });
                 for times in left {
-                    let piece = ids.copy(clip, times)?;
+                    let mut piece = ids.copy(clip, times)?;
+                    // Rows that keep going carry on across a cut.
+                    let pass = clip.pass_at(times.start - clip.times().start);
+                    let turns = pass as i64 * clip.times().loop_length;
+                    piece.rows.keep_going = piece.rows.keep_going.map(|before| before + turns);
                     let piece = Command::AddClip(*track, ids.next_clip()?, Box::new(piece));
                     split_off.push(piece);
                 }
@@ -382,6 +386,7 @@ impl NewIds {
     fn copy(&mut self, clip: &Clip, times: ClipTimes) -> Result<Clip, EditError> {
         let new = Clip::new(times)
             .with_moves_of(clip)
+            .with_rows(clip.row_lengths().clone(), clip.keep_going())
             .with_timing(clip.timing)
             .with_key(clip.own_key());
         let first = self.note.0;

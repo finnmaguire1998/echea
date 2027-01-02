@@ -462,6 +462,12 @@ pub struct ClipData {
     /// It is `null` if the clip is heard as it was played. It is there from version 13 on.
     #[serde(default)]
     timing: Option<TimingData>,
+    /// The drum rows with their own length in ticks, by pitch. Left out while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rows: Vec<(u8, i64)>,
+    /// See [`Clip::keep_going`]. Left out while the rows start again with the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keep_going: Option<i64>,
     notes: Vec<MovingNoteData>,
 }
 
@@ -912,6 +918,10 @@ impl ClipData {
     pub fn new(id: ClipId, clip: &Clip) -> Self {
         Self {
             place: PlaceData::new(id, clip.times()),
+            rows: (clip.row_lengths().iter())
+                .map(|(pitch, length)| (*pitch, *length))
+                .collect(),
+            keep_going: clip.keep_going(),
             pedal: MovesData::new(clip.moves(MoveKind::Pedal)),
             bend: MovesData::new(clip.moves(MoveKind::Bend)),
             wheel: MovesData::new(clip.moves(MoveKind::Wheel)),
@@ -950,6 +960,7 @@ impl ClipData {
             .with_moves(MoveKind::Wheel, self.wheel.points()?)
             .with_timing(timing)
             .with_key(own_key)
+            .with_rows(self.rows, self.keep_going)
             .with_notes(notes);
         for (id, moves) in moving {
             clip = clip.with_note_moves(id, moves);
@@ -1484,6 +1495,7 @@ pub fn with_low_ids(song: &Song) -> Song {
                 .with_moves_of(clip)
                 .with_timing(clip.timing())
                 .with_key(clip.own_key())
+                .with_rows(clip.row_lengths().clone(), clip.keep_going())
                 .with_notes(notes);
             for ((old, _), id) in &ids {
                 if let Some(moves) = clip.note_moves(*old) {
