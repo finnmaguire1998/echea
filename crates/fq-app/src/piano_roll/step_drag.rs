@@ -319,8 +319,21 @@ impl PianoRoll {
         let mut strengths = BTreeMap::new();
         // A step moves as the first of its hits that moves.
         let mut moving = BTreeMap::new();
+        // A step is marked if any of its hits may not play, and faint only if none of them
+        // plays this time.
+        let mut marked = BTreeSet::new();
+        let mut heard = BTreeSet::new();
+        let mut silent = BTreeSet::new();
         let hits = hits.into_iter().map(|(id, note, look)| {
             let step = (note.pitch, self.grid.before(note.start));
+            if self.chance(id) < NoteMoves::ALWAYS {
+                marked.insert(step);
+            }
+            if self.audible(id) < 1.0 {
+                silent.insert(step);
+            } else {
+                heard.insert(step);
+            }
             let drawn = self.moving_note(id);
             if drawn != Drawn::STILL {
                 moving.entry(step).or_insert(drawn);
@@ -354,7 +367,11 @@ impl PianoRoll {
             };
             let off: Vec<_> = lit.off.iter().map(|tick| self.x(grid, *tick)).collect();
             let strength = strengths.get(&(*pitch, *start)).copied();
-            let strength = strength.unwrap_or(1.0);
+            let mut strength = strength.unwrap_or(1.0);
+            let at = (*pitch, *start);
+            if silent.contains(&at) && !heard.contains(&at) {
+                strength *= 0.3;
+            }
             let place = step(row, *start);
             let drawn = moving.get(&(*pitch, *start)).copied();
             let drawn = drawn.unwrap_or(Drawn::STILL);
@@ -379,6 +396,9 @@ impl PianoRoll {
                 theme,
                 scene,
             );
+            if marked.contains(&(*pitch, *start)) {
+                chances::paint_corner(place, theme, scene);
+            }
             if drawn.outline > 0.0 {
                 paint::paint_mark(place, theme, drawn.outline, scene);
             }
@@ -414,8 +434,9 @@ impl PianoRoll {
                     chosen,
                     off: Vec::new(),
                 };
-                let shows = [self.strength(id), drawn.opacity];
+                let shows = [self.strength(id) * self.audible(id), drawn.opacity];
                 steps::paint_lit(area, &lit, &[], self.color, shows, theme, scene);
+                self.mark_chance(id, area, theme, scene);
             } else {
                 steps::paint_off(area, chosen, self.color, theme, scene);
             }

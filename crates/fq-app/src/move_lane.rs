@@ -24,6 +24,8 @@ const KEY_STEPS: f64 = 8.0;
 pub enum Lane {
     #[default]
     Loudness,
+    /// How likely each note is to play.
+    Chance,
     Pedal,
     Bend,
     Wheel,
@@ -31,21 +33,28 @@ pub enum Lane {
 
 impl Lane {
     /// In the order of the menu.
-    pub const ALL: [Self; 4] = [Self::Loudness, Self::Pedal, Self::Bend, Self::Wheel];
+    pub const ALL: [Self; 5] = [
+        Self::Loudness,
+        Self::Chance,
+        Self::Pedal,
+        Self::Bend,
+        Self::Wheel,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Loudness => "Loudness",
+            Self::Chance => "Chance",
             Self::Pedal => "Pedal",
             Self::Bend => "Bend",
             Self::Wheel => "Wheel",
         }
     }
 
-    /// The control that it shows, unless that is how loud the notes are.
+    /// The control that it shows, unless its bars are those of the notes.
     pub fn control(self) -> Option<MoveKind> {
         match self {
-            Self::Loudness => None,
+            Self::Loudness | Self::Chance => None,
             Self::Pedal => Some(MoveKind::Pedal),
             Self::Bend => Some(MoveKind::Bend),
             Self::Wheel => Some(MoveKind::Wheel),

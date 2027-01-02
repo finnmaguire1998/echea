@@ -74,6 +74,7 @@ pub struct Widgets {
     pub vary: WidgetId,
     pub time: WidgetId,
     pub loudness: WidgetId,
+    pub amount: WidgetId,
     pub speed: WidgetId,
     pub curves: curves::Controls,
     pub patterns: patterns::Controls,
@@ -155,6 +156,7 @@ impl Widgets {
             vary: tree.add(controls, percent("Vary", 0.0, 0.0)),
             time: tree.add(controls, percent("Time", 0.0, 25.0)),
             loudness: tree.add(controls, percent("Loudness", 0.0, 25.0)),
+            amount: tree.add(controls, percent("Amount", 0.0, 50.0)),
             speed: tree.add(controls, choice("Speed", Speed::ALL.map(Speed::name))),
             curves: curves::Controls::new(tree, controls),
             patterns: patterns::Controls::new(tree, controls),
@@ -180,6 +182,7 @@ impl Widgets {
             self.vary,
             self.time,
             self.loudness,
+            self.amount,
         ]
         .contains(&id)
             || self.curves.is_control(id)
@@ -230,6 +233,10 @@ impl Widgets {
                 turn(tree, self.time, time.into());
                 turn(tree, self.loudness, loudness.into());
                 ids.extend([self.time, self.loudness]);
+            }
+            Some(Tool::Chance { amount }) => {
+                turn(tree, self.amount, amount.into());
+                ids.push(self.amount);
             }
             Some(Tool::Speed(speed)) => {
                 choose_one(tree, self.speed, &Speed::ALL, speed);
@@ -318,6 +325,7 @@ impl Widgets {
             Tool::Lengths { vary, .. } if id == self.vary => *vary = whole as u32,
             Tool::Loosen { time, .. } if id == self.time => *time = whole as u32,
             Tool::Loosen { loudness, .. } if id == self.loudness => *loudness = whole as u32,
+            Tool::Chance { amount } if id == self.amount => *amount = whole as u32,
             Tool::Speed(speed) if id == self.speed => *speed = *Speed::ALL.get(whole as usize)?,
             _ => return None,
         }

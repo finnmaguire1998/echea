@@ -614,6 +614,7 @@ impl ActionId {
             Self::Snap => "notes.snap",
             Self::ShowLane(lane) => match lane {
                 Lane::Loudness => "notes.show_loudness",
+                Lane::Chance => "notes.show_chance",
                 Lane::Pedal => "notes.show_pedal",
                 Lane::Bend => "notes.show_bend",
                 Lane::Wheel => "notes.show_wheel",
@@ -960,6 +961,7 @@ impl ActionId {
             Self::Snap => "grid magnet",
             Self::ShowLane(lane) => match lane {
                 Lane::Loudness => "velocity volume lane",
+                Lane::Chance => "probability random lane",
                 Lane::Pedal => "sustain hold lane",
                 Lane::Bend => "pitch wheel lane",
                 Lane::Wheel => "modulation vibrato lane",
@@ -1770,6 +1772,7 @@ mod tests {
             "reshape.vary",
             "reshape.add_notes",
             "reshape.drum_fill",
+            "reshape.chance",
             "notes.steps",
             "notes.all_rows",
             "notes.used_rows",
@@ -1778,6 +1781,7 @@ mod tests {
             "notes.draw",
             "notes.snap",
             "notes.show_loudness",
+            "notes.show_chance",
             "notes.show_pedal",
             "notes.show_bend",
             "notes.show_wheel",

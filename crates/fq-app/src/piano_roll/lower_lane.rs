@@ -6,6 +6,7 @@ impl PianoRoll {
     /// Does what Louder and Quieter mean in the lane that shows. Not during a drag.
     pub fn change_lane(&mut self, up: bool, heard: bool) {
         match self.lane_for_keys().control() {
+            None if self.lane_for_keys() == Lane::Chance => self.change_chance(up),
             None => self.change_loudness(up, heard),
             Some(_) if self.is_dragging() => {}
             Some(kind) if self.lane_place.is_some() => self.step_lane_value(kind, up, false),
@@ -105,15 +106,57 @@ impl PianoRoll {
         self.commands.extend(commands);
     }
 
-    /// How loud each note in sight is, in the order to draw them.
+    /// Makes the chosen notes more or less likely to play by one step, each as far as it can
+    /// go. Not during a drag.
+    pub(super) fn change_chance(&mut self, up: bool) {
+        if self.is_dragging() {
+            return;
+        }
+        let by = if up { LIKELIER } else { -LIKELIER };
+        let group = self.targets();
+        let Some((_, first)) = earliest_id(&group) else {
+            return;
+        };
+        self.anchor = None;
+        let stepped = |roll: &Self, id| velocity::Scale::Chance.stepped(roll.chance(id), by);
+        let shown = stepped(self, first);
+        let changes = group.iter().map(|(id, _)| (*id, stepped(self, *id)));
+        let changes: Vec<_> = changes
+            .filter(|(id, new)| *new != self.chance(*id))
+            .map(|(id, new)| Command::SetChance(id, new))
+            .collect();
+        self.message = Some(chance_text(shown));
+        self.commands.extend(changes);
+    }
+
+    /// A note's chance of playing, in percent.
+    pub(super) fn chance(&self, id: NoteId) -> u8 {
+        let moves = self.moves.get(&id);
+        moves.map_or(NoteMoves::ALWAYS, |moves| moves.chance())
+    }
+
+    /// What the bars stand for.
+    pub(super) fn bar_scale(&self) -> velocity::Scale {
+        match self.lane() {
+            Lane::Chance => velocity::Scale::Chance,
+            _ => velocity::Scale::Loudness,
+        }
+    }
+
+    /// The bars of the notes in sight, in the order to draw them.
     pub(super) fn loudness_bars(&self, area: Rect) -> Vec<velocity::Bar> {
         let shown = self.shown().filter(|(.., look)| *look != Look::Removed);
         // As in `reachable`.
         let shown = shown
             .filter(|(_, note, _)| note.start < self.length && self.rows.row(note.pitch).is_some());
+        let scale = self.bar_scale();
         let bars = shown.map(|(id, note, look)| velocity::Bar {
             id,
-            velocity: note.velocity,
+            scale,
+            value: match scale {
+                velocity::Scale::Loudness => note.velocity,
+                velocity::Scale::Chance => self.chance(id),
+            },
             chosen: look == Look::Chosen,
             // Where the note itself is drawn.
             x: self.x(area, note.start) + NOTE_GAP,
@@ -133,6 +176,7 @@ impl PianoRoll {
         let before = self.before();
         let held = velocity::held(area, &self.loudness_bars(area), point);
         let held = held.and_then(|bar| self.notes.iter().find(|(id, _)| *id == bar.id));
+        let scale = self.bar_scale();
         let drag = if let Some((id, note)) = held.copied() {
             self.anchor = None;
             self.pasted_to_end = false;
@@ -141,10 +185,14 @@ impl PianoRoll {
                 self.chosen = BTreeSet::from([id]);
             }
             let group = self.group().into_iter();
-            let group = group.map(|(id, note)| (id, note.velocity)).collect();
-            velocity::Drag::hold(id, group, point[1])
+            let value = |(id, note): (NoteId, Note)| match scale {
+                velocity::Scale::Loudness => (id, note.velocity),
+                velocity::Scale::Chance => (id, self.chance(id)),
+            };
+            let group = group.map(value).collect();
+            velocity::Drag::hold(scale, id, group, point[1])
         } else {
-            velocity::Drag::sweep(point)
+            velocity::Drag::sweep(scale, point)
         };
         self.loudness = Some((drag, before));
         self.drag_loudness(size, point);
@@ -157,9 +205,13 @@ impl PianoRoll {
             return;
         };
         drag.move_to(area, &bars, point);
-        let shown = drag.last().and_then(|id| drag.velocity(id));
-        if let Some(velocity) = shown {
-            self.message = Some(loudness_text(velocity));
+        let scale = drag.scale;
+        let shown = drag.last().and_then(|id| drag.value(id));
+        if let Some(value) = shown {
+            self.message = Some(match scale {
+                velocity::Scale::Loudness => loudness_text(value),
+                velocity::Scale::Chance => chance_text(value),
+            });
         }
     }
 
@@ -170,15 +222,27 @@ impl PianoRoll {
         };
         let last = self.notes.iter().find(|(id, _)| Some(*id) == drag.last());
         let last = last.copied();
+        if drag.scale == velocity::Scale::Chance {
+            for (id, _) in &self.notes {
+                let new = drag.value(*id).filter(|new| *new != self.chance(*id));
+                let command = new.map(|new| Command::SetChance(*id, new));
+                self.commands.extend(command);
+            }
+            // A click means only this one, as it does in the grid.
+            if let Some((id, note)) = last.filter(|(id, _)| drag.value(*id).is_none()) {
+                self.choose(id, note);
+            }
+            return;
+        }
         for (id, note) in &self.notes {
-            let new = drag.velocity(*id);
+            let new = drag.value(*id);
             if let Some(velocity) = new.filter(|velocity| *velocity != note.velocity) {
                 let note = Note { velocity, ..*note };
                 self.commands.push(Command::ChangeNote(*id, note));
             }
         }
         let Some((id, note)) = last else { return };
-        if let Some(velocity) = drag.velocity(id) {
+        if let Some(velocity) = drag.value(id) {
             self.last.1 = velocity;
             self.hear_of(id, Note { velocity, ..note });
         } else {
@@ -365,4 +429,17 @@ pub(super) fn bend_control(kind: &str) -> Option<(ControlId, f32)> {
 
 pub(super) fn loudness_text(velocity: u8) -> String {
     format!("Loudness {velocity}")
+}
+
+/// How much a key changes a note's chance of playing, in percent.
+const LIKELIER: i32 = 10;
+
+fn chance_text(percent: u8) -> String {
+    format!("Chance {percent}%")
+}
+
+/// The first of some notes in time.
+fn earliest_id(group: &[(NoteId, Note)]) -> Option<(Note, NoteId)> {
+    let first = group.iter().min_by_key(|(_, note)| (note.start, note.pitch));
+    first.map(|(id, note)| (*note, *id))
 }

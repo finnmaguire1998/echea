@@ -18,11 +18,50 @@ const LOUDEST: f32 = HEIGHT - 6.0;
 /// How far outside a bar it can still be held.
 const REACH: f32 = 3.0;
 
-/// How loud one note is.
+/// What the height of a bar stands for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scale {
+    /// How loud a note is, its velocity.
+    #[default]
+    Loudness,
+    /// Its chance of playing, in percent.
+    Chance,
+}
+
+impl Scale {
+    /// What the highest bar stands for.
+    pub fn most(self) -> u8 {
+        match self {
+            Self::Loudness => MIDI_MAX,
+            Self::Chance => 100,
+        }
+    }
+
+    fn least(self) -> u8 {
+        match self {
+            Self::Loudness => 1,
+            Self::Chance => 0,
+        }
+    }
+
+    /// A value that is higher or lower, as far as there is.
+    pub fn stepped(self, value: u8, by: i32) -> u8 {
+        let stepped = (i32::from(value) + by).clamp(self.least().into(), self.most().into());
+        u8::try_from(stepped).unwrap_or(value)
+    }
+
+    /// How much more a point this much higher is.
+    fn from_height(self, height: f32) -> i32 {
+        (height / LOUDEST * f32::from(self.most())).round() as i32
+    }
+}
+
+/// How loud one note is, or how likely it is to play.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
     pub id: NoteId,
-    pub velocity: u8,
+    pub scale: Scale,
+    pub value: u8,
     pub chosen: bool,
     /// Its left edge.
     pub x: f32,
@@ -31,7 +70,7 @@ pub struct Bar {
 impl Bar {
     /// What can be held.
     pub fn rect(self, area: Rect) -> Rect {
-        let height = f32::from(self.velocity) / f32::from(MIDI_MAX) * LOUDEST;
+        let height = f32::from(self.value) / f32::from(self.scale.most()) * LOUDEST;
         Rect::new(self.x, area.y + area.h - height, WIDTH, height)
     }
 }
@@ -39,7 +78,7 @@ impl Bar {
 /// Puts the bars in the order to draw them. Chosen ones are in front of the others, and
 /// short ones in front of tall ones, so that a chord shows them all.
 pub fn sort(bars: &mut [Bar]) {
-    bars.sort_by_key(|bar| (bar.chosen, MIDI_MAX.saturating_sub(bar.velocity)));
+    bars.sort_by_key(|bar| (bar.chosen, bar.scale.most().saturating_sub(bar.value)));
 }
 
 /// Draws the bars of a track with this place in the palette.
@@ -73,19 +112,14 @@ pub fn held(area: Rect, bars: &[Bar], [x, y]: [f32; 2]) -> Option<Bar> {
 
 /// A velocity that is louder or softer, as far as there is.
 pub fn louder(velocity: u8, by: i32) -> u8 {
-    let louder = (i32::from(velocity) + by).clamp(1, MIDI_MAX.into());
-    u8::try_from(louder).unwrap_or(velocity)
+    Scale::Loudness.stepped(velocity, by)
 }
 
-/// How much louder a point this much higher is.
-fn from_height(height: f32) -> i32 {
-    (height / LOUDEST * f32::from(MIDI_MAX)).round() as i32
-}
-
-/// Loudness that is being changed with the pointer. The song has not changed yet.
+/// Loudness or chance that is being changed with the pointer. The song has not changed yet.
 pub struct Drag {
+    pub scale: Scale,
     kind: Kind,
-    /// How loud each note would be if the button were released now.
+    /// What each note would have if the button were released now.
     now: BTreeMap<NoteId, u8>,
     /// The note whose loudness to show and play.
     last: Option<NoteId>,
@@ -100,16 +134,18 @@ enum Kind {
 
 impl Drag {
     /// Holds the bar of a note, which is one of `group`.
-    pub fn hold(id: NoteId, group: Vec<(NoteId, u8)>, y: f32) -> Self {
+    pub fn hold(scale: Scale, id: NoteId, group: Vec<(NoteId, u8)>, y: f32) -> Self {
         Self {
+            scale,
             kind: Kind::Hold(y, group),
             now: BTreeMap::new(),
             last: Some(id),
         }
     }
 
-    pub fn sweep(point: [f32; 2]) -> Self {
+    pub fn sweep(scale: Scale, point: [f32; 2]) -> Self {
         Self {
+            scale,
             kind: Kind::Sweep(point),
             now: BTreeMap::new(),
             last: None,
@@ -117,11 +153,12 @@ impl Drag {
     }
 
     pub fn move_to(&mut self, area: Rect, bars: &[Bar], [x, y]: [f32; 2]) {
+        let scale = self.scale;
         match &mut self.kind {
             Kind::Hold(from, group) => {
-                let by = from_height(*from - y);
+                let by = scale.from_height(*from - y);
                 if by != 0 || !self.now.is_empty() {
-                    let changed = group.iter().map(|(id, old)| (*id, louder(*old, by)));
+                    let changed = group.iter().map(|(id, old)| (*id, scale.stepped(*old, by)));
                     self.now = changed.collect();
                 }
             }
@@ -145,7 +182,7 @@ impl Drag {
                     };
                     let y = old_y + (y - old_y) * along;
                     self.now
-                        .insert(bar.id, louder(0, from_height(area.y + area.h - y)));
+                        .insert(bar.id, scale.stepped(0, scale.from_height(area.y + area.h - y)));
                     if (x - at).abs() <= nearest {
                         nearest = (x - at).abs();
                         self.last = Some(bar.id);
@@ -155,8 +192,8 @@ impl Drag {
         }
     }
 
-    /// How loud a note would be, if this changes it.
-    pub fn velocity(&self, id: NoteId) -> Option<u8> {
+    /// What a note would have, if this changes it.
+    pub fn value(&self, id: NoteId) -> Option<u8> {
         self.now.get(&id).copied()
     }
 
@@ -182,7 +219,8 @@ mod tests {
     fn bar(id: u64, x: f32, velocity: u8) -> Bar {
         Bar {
             id: NoteId::new(id),
-            velocity,
+            scale: Scale::Loudness,
+            value: velocity,
             chosen: false,
             x,
         }
@@ -262,7 +300,7 @@ mod tests {
     #[test]
     fn a_group_gets_its_differences_back() {
         let group = vec![(NoteId::new(0), 20), (NoteId::new(1), 100)];
-        let mut drag = Drag::hold(NoteId::new(1), group, top(100));
+        let mut drag = Drag::hold(Scale::Loudness, NoteId::new(1), group, top(100));
         drag.move_to(AREA, &[], [0.0, top(100)]);
         assert!(drag.now.is_empty(), "a click changes nothing");
         drag.move_to(AREA, &[], [0.0, top(110)]);
@@ -283,7 +321,7 @@ mod tests {
             bar(2, 100.0, 5),
             bar(3, 160.0, 5),
         ];
-        let mut drag = Drag::sweep([40.0, top(20)]);
+        let mut drag = Drag::sweep(Scale::Loudness, [40.0, top(20)]);
         drag.move_to(AREA, &bars, [40.0, top(20)]);
         assert!(drag.now.is_empty() && drag.last().is_none());
         // One quick move passes two, on a line between its ends.
@@ -299,5 +337,21 @@ mod tests {
         drag.move_to(AREA, &bars, [-900.0, 900.0]);
         assert_eq!(velocities(&drag)[0], (0, 1));
         assert_eq!(drag.last(), Some(NoteId::new(0)));
+    }
+
+    #[test]
+    fn a_bar_of_chance_goes_from_nothing_to_a_hundred() {
+        let chance = |value| Bar {
+            scale: Scale::Chance,
+            ..bar(0, 40.0, value)
+        };
+        assert_eq!(chance(100).rect(AREA), bar(0, 40.0, 127).rect(AREA));
+        assert_eq!(chance(0).rect(AREA).h, 0.0);
+        let group = vec![(NoteId::new(0), 40)];
+        let mut drag = Drag::hold(Scale::Chance, NoteId::new(0), group, chance(40).rect(AREA).y);
+        drag.move_to(AREA, &[], [0.0, -500.0]);
+        assert_eq!(velocities(&drag), [(0, 100)]);
+        drag.move_to(AREA, &[], [0.0, 900.0]);
+        assert_eq!(velocities(&drag), [(0, 0)]);
     }
 }

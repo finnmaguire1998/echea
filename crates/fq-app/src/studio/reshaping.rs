@@ -252,17 +252,21 @@ impl<O: Output> Studio<O> {
             let moves = |(id, note): &(_, _)| Some((*note, Arc::clone(pending.moves.get(id)?)));
             cut = notes.iter().filter_map(moves).collect();
         }
-        // A copy of a note that is switched off is switched off too.
-        let off = |id: NoteId| {
+        // A copy of a note that is switched off is switched off too, and plays as often.
+        let copied = |id: NoteId| {
             let place = usize::try_from(id.number().checked_sub(new_id.number())?).ok()?;
             let source = outcome.copied_from.get(place)?;
-            let on = pending.moves.get(source)?.is_on();
-            (!on).then(|| NoteMoves::default().with_on(false))
+            let source = pending.moves.get(source)?;
+            let moves = NoteMoves::default()
+                .with_on(source.is_on())
+                .with_chance(source.chance());
+            (!moves.is_empty()).then_some(moves)
         };
         note_edits::add_moves(&mut commands, |id, note| match pending.moves.get(&id) {
             Some(moves) => Some(NoteMoves::clone(moves)),
-            None => note_edits::moves_of_part(&cut, note).or_else(|| off(id)),
+            None => note_edits::moves_of_part(&cut, note).or_else(|| copied(id)),
         });
+        crate::chance_seed::give(self.history.song(), &mut commands);
         // So many notes would take a while to be refused one by one.
         let count = pending.all.len() + outcome.added.len() - outcome.removed.len();
         let step = if count > Song::MOST_NOTES {

@@ -468,7 +468,7 @@ fn drums_have_no_lengths_or_opposites() {
     let faint: Vec<_> = items.items().iter().map(is_faint).collect();
     let expected = [
         false, true, false, false, false, true, true, false, false, true, false, false, false,
-        false, true, true, true, false, false, true, false,
+        false, true, true, true, false, false, true, false, false,
     ];
     assert_eq!(faint, expected);
     t.tool(ToolKind::LineUp);

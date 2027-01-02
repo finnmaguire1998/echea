@@ -131,7 +131,8 @@ impl PianoRoll {
                 continue;
             };
             if self.is_on(id) {
-                paint_box_of_note(area, fill.with_opacity(drawn.opacity), scene);
+                let shows = drawn.opacity * self.audible(id);
+                paint_box_of_note(area, fill.with_opacity(shows), scene);
             } else {
                 let color = match look {
                     Look::Chosen => theme.chosen_note_at(note.velocity),
@@ -139,6 +140,7 @@ impl PianoRoll {
                 };
                 paint_hollow(area, color.with_opacity(drawn.opacity), scene);
             }
+            self.mark_chance(id, area, theme, scene);
             if drawn.outline > 0.0 {
                 paint_mark(area, theme, drawn.outline, scene);
             }

@@ -5,6 +5,7 @@ mod about;
 mod actions;
 mod auto_grid;
 mod card;
+mod chance_seed;
 mod carry_over;
 mod chain;
 mod check_window;

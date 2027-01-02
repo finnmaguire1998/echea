@@ -93,16 +93,16 @@ fn the_menu_chooses_the_lane_and_says_what_is_in_use() {
     t.click_on(t.studio.ids.expand);
     assert!(t.is_visible(t.studio.ids.lane));
     assert_eq!(t.lane_menu().chosen(), Some(0));
-    let names = ["Loudness", "Pedal", "Bend", "Wheel"].map(MenuItem::new);
+    let names = ["Loudness", "Chance", "Pedal", "Bend", "Wheel"].map(MenuItem::new);
     assert_eq!(t.lanes(), names);
     t.choose_from_menu(Lane::Pedal);
-    assert_eq!(t.lane_menu().chosen(), Some(1));
+    assert_eq!(t.lane_menu().chosen(), Some(2));
     t.drag_in_lane((2.1, 0.5), (3.9, 0.5));
     assert_eq!(t.pedal(), [(2, 4)]);
-    assert_eq!(t.lanes()[1], MenuItem::new("Pedal, in use"));
+    assert_eq!(t.lanes()[2], MenuItem::new("Pedal, in use"));
     t.choose_from_menu(Lane::Wheel);
     t.drag_in_lane((2.1, 0.5), (3.9, 0.5));
-    assert_eq!(t.lanes()[3], MenuItem::new("Wheel, in use"));
+    assert_eq!(t.lanes()[4], MenuItem::new("Wheel, in use"));
     assert_eq!(t.pedal(), [(2, 4)]);
     assert!(t.undo() && t.undo());
     assert_eq!(t.lanes(), names);
@@ -132,6 +132,7 @@ fn every_tool_still_fits_with_the_menu() {
 fn find_shows_each_lane_and_expands_the_panel() {
     for (lane, name) in [
         (Lane::Loudness, "Show loudness"),
+        (Lane::Chance, "Show chance"),
         (Lane::Pedal, "Show pedal"),
         (Lane::Bend, "Show bend"),
         (Lane::Wheel, "Show wheel"),
@@ -146,21 +147,31 @@ fn find_shows_each_lane_and_expands_the_panel() {
 }
 
 #[test]
-fn drums_only_have_loudness_and_no_menu() {
+fn drums_have_loudness_and_chance_and_no_pedal_or_wheels() {
     let mut t = Test::with_lane(Lane::Bend);
     t.studio.add_track(drum_kit::ID, &mut t.text);
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.studio.roll().lane(), Lane::Loudness);
-    assert!(!t.is_visible(t.studio.ids.lane));
+    t.resize((1280.0, 800.0));
+    assert!(t.is_visible(t.studio.ids.lane));
+    let faint: Vec<_> = t.lanes().iter().map(|item| *item == item.clone().disabled()).collect();
+    assert_eq!(faint, [false, false, true, true, true]);
     assert_eq!(t.studio.name_of(ActionId::Louder), "Louder");
     let refused = t.reason(ActionId::ShowLane(Lane::Pedal));
-    assert_eq!(refused, Some("Drum tracks only have loudness."));
+    assert_eq!(refused, Some("Drums only have loudness and chance."));
     assert_eq!(t.reason(ActionId::ShowLane(Lane::Loudness)), None);
-    // The other track still shows its own.
+    // The choice before stays, for a track that has it.
+    t.choose_track(0);
+    assert_eq!(t.studio.roll().lane(), Lane::Bend);
+    t.choose_track(1);
+    t.studio.layout(t.size, &mut t.text);
+    t.choose_from_menu(Lane::Chance);
+    assert_eq!(t.studio.roll().lane(), Lane::Chance);
+    assert_eq!(t.studio.name_of(ActionId::Louder), "Likelier to play");
     t.choose_track(0);
     t.studio.layout(t.size, &mut t.text);
-    assert_eq!(t.studio.roll().lane(), Lane::Bend);
+    assert_eq!(t.studio.roll().lane(), Lane::Chance);
     assert!(t.is_visible(t.studio.ids.lane));
 }
 
@@ -423,3 +434,25 @@ fn another_song_keeps_the_lane_and_shows_its_own_movements() {
     assert_eq!(t.studio.roll().lane(), Lane::Pedal);
     assert_eq!(t.shapes().len(), 0);
 }
+
+#[test]
+fn dragging_and_the_keys_set_how_likely_a_note_is_to_play() {
+    let mut t = Test::with_notes(&[(60, 0, STEP)]);
+    t.click_on(t.studio.ids.expand);
+    t.choose_from_menu(Lane::Chance);
+    let note = t.studio.song().track(t.studio.tracks.chosen).unwrap();
+    let (_, clip) = note.clips().next().unwrap();
+    let id = clip.notes().next().unwrap().0;
+    assert_eq!(t.studio.song().chance(id), 100);
+    // A drag across the lower half of the bar's area sweeps it down.
+    t.drag_in_lane((2.0, 0.5), (0.0, 0.5));
+    let dragged = t.studio.song().chance(id);
+    assert!((30..=70).contains(&dragged), "{dragged}");
+    assert!(t.studio.song().has_chances());
+    t.click(60, 0);
+    t.studio.run(ActionId::Quieter, false, &mut t.text);
+    assert_eq!(t.studio.song().chance(id), dragged - 10);
+    assert!(t.undo() && t.undo());
+    assert_eq!(t.studio.song().chance(id), 100);
+}
+

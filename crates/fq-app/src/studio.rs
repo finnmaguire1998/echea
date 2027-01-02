@@ -1989,6 +1989,7 @@ impl<O: Output> Studio<O> {
             // An edit to a note keeps the result first.
             self.keep_reshape();
             self.song().keep_note_moves(&mut commands);
+            crate::chance_seed::give(self.song(), &mut commands);
             // The roll leaves out what cannot be done, apart from too many movements.
             match self.history.apply_to(self.note_step, &commands) {
                 Ok(step) => self.note_step = Some(step),
@@ -2365,11 +2366,17 @@ impl<O: Output> Studio<O> {
         let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
         let items = Lane::ALL.map(|lane| {
             let in_use = if roll.is_in_use(lane) { ", in use" } else { "" };
-            MenuItem::new(format!("{}{in_use}", lane.name()))
+            let item = MenuItem::new(format!("{}{in_use}", lane.name()));
+            // Drums have no pedal and no wheels.
+            if is_drums && lane.control().is_some() {
+                item.disabled()
+            } else {
+                item
+            }
         });
         let mut unused = Vec::new();
         unused.extend(is_drums.then_some(self.ids.rows));
-        unused.extend((is_drums || !is_expanded).then_some(self.ids.lane));
+        unused.extend((!is_expanded).then_some(self.ids.lane));
         self.shell().leave_out(unused);
         // Drum tracks have their steps where they can be seen.
         let pinned = is_drums.then_some(self.ids.steps);
@@ -2870,7 +2877,11 @@ impl<O: Output> Studio<O> {
         let quiet = heard.then(|| self.quiet_pitches());
         let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
         let position = position.and_then(|at| clip?.times().content_at(at));
-        self.roll().set_playhead(position, quiet, now) || changed
+        let place = position.and_then(|_| self.sound.place());
+        let silent = self.tracks.clip.zip(place);
+        let silent = silent.map(|(id, place)| fq_compiler::silent_notes(self.song(), id, place));
+        let faded = self.roll().set_silent(silent.unwrap_or_default());
+        self.roll().set_playhead(position, quiet, now) || changed || faded
     }
 
     /// The pitches of the chosen track's pads that are muted, or left out by a solo.

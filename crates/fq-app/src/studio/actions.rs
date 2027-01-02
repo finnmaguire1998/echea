@@ -581,12 +581,14 @@ impl<O: Output> Studio<O> {
             ActionId::RestoreShortcuts => "Restore all shortcuts",
             ActionId::Louder => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Louder",
+                Lane::Chance => "Likelier to play",
                 Lane::Pedal => "Hold the pedal",
                 Lane::Bend => "Bend up",
                 Lane::Wheel => "More wheel",
             },
             ActionId::Quieter => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Quieter",
+                Lane::Chance => "Less likely to play",
                 Lane::Pedal => "Lift the pedal",
                 Lane::Bend => "Bend down",
                 Lane::Wheel => "Less wheel",
@@ -886,8 +888,8 @@ impl<O: Output> Studio<O> {
                 (roll.has_target() || roll.lane_place().is_some(), CHOOSE)
             }
             ActionId::ShowLane(lane) => {
-                if lane != Lane::Loudness && self.roll().is_drums() {
-                    (false, "Drum tracks only have loudness.")
+                if lane.control().is_some() && self.roll().is_drums() {
+                    (false, "Drums only have loudness and chance.")
                 } else {
                     (self.shell().can_expand(), "The window is too small.")
                 }

@@ -54,10 +54,11 @@ pub enum ToolKind {
     Vary,
     AddNotes,
     DrumFill,
+    Chance,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::LineUp,
         Self::Lengths,
         Self::Loosen,
@@ -79,6 +80,7 @@ impl ToolKind {
         Self::Vary,
         Self::AddNotes,
         Self::DrumFill,
+        Self::Chance,
     ];
 
     pub fn name(self) -> &'static str {
@@ -86,6 +88,7 @@ impl ToolKind {
             Self::LineUp => "Line up",
             Self::Lengths => "Lengths",
             Self::Loosen => "Loosen",
+            Self::Chance => "Randomise chance",
             Self::Speed => "Speed",
             Self::Backwards => "Backwards",
             Self::UpsideDown => "Upside down",
@@ -113,6 +116,7 @@ impl ToolKind {
             Self::LineUp => "quantise quantize tighten",
             Self::Lengths => "legato staccato tenuto articulation",
             Self::Loosen => "humanise humanize",
+            Self::Chance => "randomize probability",
             Self::Speed => "double time half time stretch",
             Self::Backwards => "reverse retrograde",
             Self::UpsideDown => "invert inversion",
@@ -140,6 +144,7 @@ impl ToolKind {
             Self::LineUp => "reshape.line_up",
             Self::Lengths => "reshape.lengths",
             Self::Loosen => "reshape.loosen",
+            Self::Chance => "reshape.chance",
             Self::Speed => "reshape.speed",
             Self::Backwards => "reshape.backwards",
             Self::UpsideDown => "reshape.upside_down",
@@ -241,6 +246,7 @@ impl ToolKind {
             Self::Vary => Tool::Vary(Vary::default()),
             Self::AddNotes => Tool::AddNotes(AddNotes::default()),
             Self::DrumFill => Tool::DrumFill(DrumFill::default()),
+            Self::Chance => Tool::Chance { amount: 50 },
         }
     }
 }
@@ -358,6 +364,10 @@ pub enum Tool {
     Vary(Vary),
     AddNotes(AddNotes),
     DrumFill(DrumFill),
+    /// Gives each note a random chance of playing, no lower than 100% less `amount`.
+    Chance {
+        amount: u32,
+    },
 }
 
 impl Tool {
@@ -366,6 +376,7 @@ impl Tool {
             Self::LineUp { .. } => ToolKind::LineUp,
             Self::Lengths { .. } => ToolKind::Lengths,
             Self::Loosen { .. } => ToolKind::Loosen,
+            Self::Chance { .. } => ToolKind::Chance,
             Self::Speed(_) => ToolKind::Speed,
             Self::Backwards => ToolKind::Backwards,
             Self::UpsideDown => ToolKind::UpsideDown,
@@ -393,6 +404,7 @@ impl Tool {
             self,
             Self::Lengths { .. }
                 | Self::Loosen { .. }
+                | Self::Chance { .. }
                 | Self::Shape(_)
                 | Self::Pattern(_)
                 | Self::Split(_)
@@ -456,6 +468,8 @@ pub struct Outcome {
     pub removed: Vec<NoteId>,
     /// New movements of one kind for a note, in place of those it had.
     pub moves: Vec<Moved>,
+    /// New chances of playing, in percent.
+    pub chances: Vec<(NoteId, u8)>,
     /// How many notes met another, and how many they became.
     pub met: (usize, usize),
     /// How many there was no place for.
@@ -506,6 +520,8 @@ impl Outcome {
         commands.extend(note_edits::place(clip, &kept, end, &placed));
         let moves = self.moves.iter().cloned();
         commands.extend(moves.map(|(id, kind, points)| Command::SetNoteMoves(id, kind, points)));
+        let chances = self.chances.iter();
+        commands.extend(chances.map(|(id, percent)| Command::SetChance(*id, *percent)));
         commands
     }
 }
@@ -559,6 +575,7 @@ struct Change {
     added: Vec<Note>,
     removed: Vec<NoteId>,
     moves: Vec<Moved>,
+    chances: Vec<(NoteId, u8)>,
     notice: Option<&'static str>,
     /// New notes that there was no place for.
     left_out: usize,
@@ -597,6 +614,17 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
         Tool::Lengths { kind, adjust, vary } => {
             let made = lengths(&notes, chosen, kind, adjust, vary, &mut random);
             stopped(made, chosen).into()
+        }
+        Tool::Chance { amount } => {
+            let amount = u64::from(amount.min(100));
+            let chance = |(id, _): &(NoteId, Note)| {
+                let less = random.below(amount + 1) as u8;
+                (*id, 100 - less)
+            };
+            Change {
+                chances: notes.iter().map(chance).collect(),
+                ..Change::default()
+            }
         }
         Tool::Loosen { time, loudness } => {
             loosen(&notes, chosen, time, loudness, &mut random).into()
@@ -827,6 +855,7 @@ fn settle(old: &[(NoteId, Note)], change: Change) -> Outcome {
         notice,
         left_out,
         copied_from,
+        chances,
     } = change;
     let mut outcome = Outcome {
         removed,
@@ -834,6 +863,7 @@ fn settle(old: &[(NoteId, Note)], change: Change) -> Outcome {
         notice,
         left_out,
         copied_from,
+        chances,
         ..Outcome::default()
     };
     let ids = (NOT_YET..).map(NoteId::new);
@@ -1404,4 +1434,44 @@ pub(super) mod tests {
         }
         assert_eq!(checked, 20_000);
     }
+
+    #[test]
+    fn randomise_chance_goes_no_lower_than_the_amount_allows_and_goes_by_the_seed() {
+        let notes: Vec<_> = (0..200)
+            .map(|step| {
+                let note = Note {
+                    pitch: 60,
+                    start: step * TICKS_PER_SIXTEENTH,
+                    length: TICKS_PER_SIXTEENTH,
+                    velocity: 100,
+                };
+                (NoteId::new(step as u64), note)
+            })
+            .collect();
+        let chances = |amount, seed| {
+            let chosen = Chosen {
+                notes: &notes,
+                others: &[],
+                picked: false,
+                grid: GridSize::Sixteenth,
+                end: 200 * TICKS_PER_SIXTEENTH,
+                drums: true,
+                seed,
+                tempo: 120.0,
+                key: None,
+            };
+            let outcome = reshape(&Tool::Chance { amount }, &chosen);
+            assert!(outcome.changed.is_empty() && outcome.added.is_empty());
+            outcome.chances
+        };
+        let half = chances(50, 7);
+        assert_eq!(half.len(), 200);
+        assert!(half.iter().all(|(_, chance)| (50..=100).contains(chance)));
+        assert!(half.iter().any(|(_, chance)| *chance < 60));
+        assert!(half.iter().any(|(_, chance)| *chance > 90));
+        assert_eq!(half, chances(50, 7));
+        assert_ne!(half, chances(50, 8));
+        assert!(chances(0, 7).iter().all(|(_, chance)| *chance == 100));
+    }
 }
+

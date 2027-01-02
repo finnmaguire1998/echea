@@ -49,6 +49,7 @@ use crate::{
 };
 
 mod actions;
+mod chances;
 mod chords;
 mod crowding;
 mod edits;
@@ -412,6 +413,8 @@ pub struct PianoRoll {
     copied_moves: Moving,
     /// How some of `notes` do.
     moves: BTreeMap<NoteId, Arc<NoteMoves>>,
+    /// The notes that are left out by chance on the pass that plays.
+    silent: BTreeSet<NoteId>,
     /// Where some of `notes` start and are heard, if the clip's timing moves them.
     heard_starts: BTreeMap<NoteId, (i64, i64)>,
     /// Where the keyboard is. The tick is always on the grid.
@@ -696,6 +699,7 @@ impl PianoRoll {
             copied: Vec::new(),
             copied_moves: Vec::new(),
             moves: BTreeMap::new(),
+            silent: BTreeSet::new(),
             heard_starts: BTreeMap::new(),
             pitch: rows.first(),
             tick: 0,
@@ -1176,7 +1180,7 @@ impl PianoRoll {
 
     /// The lane that shows, or would if there were room.
     pub fn lane(&self) -> Lane {
-        if self.is_drums() {
+        if self.is_drums() && self.lane.control().is_some() {
             Lane::Loudness
         } else {
             self.lane
@@ -1851,7 +1855,9 @@ impl PianoRoll {
         if let Some(velocity) = step.and_then(|step| step.velocities.get(&id)) {
             return Some(*velocity);
         }
-        self.loudness.as_ref()?.0.velocity(id)
+        let drag = &self.loudness.as_ref()?.0;
+        let loudness = drag.scale == velocity::Scale::Loudness;
+        loudness.then(|| drag.value(id)).flatten()
     }
 
     /// Presses a scroll bar, or beside one, if there is one here.
