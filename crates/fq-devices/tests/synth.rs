@@ -1233,8 +1233,12 @@ fn phrase(values: &[(ParameterId, f32)]) -> (Vec<f32>, Vec<f32>) {
 fn a_panel_that_is_on_changes_no_sound() {
     for preset in PRESETS.iter().filter(|p| p.name != "Plain waves") {
         let before = phrase(preset.values);
+        // A few sounds use some of them.
+        let is_used = |id| preset.values.iter().any(|(other, _)| *other == id);
+        let mut unused = NEW.to_vec();
+        unused.retain(|(id, _)| !is_used(*id));
         assert!(
-            phrase(&with(preset.values, &NEW)) == before,
+            phrase(&with(preset.values, &unused)) == before,
             "{}",
             preset.name
         );
