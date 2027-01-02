@@ -853,7 +853,8 @@ impl Band {
                 pattern = notes.pattern();
             }
             if let Ok(pattern) = pattern {
-                changes.push((member.track, notes, pattern));
+                // By its own id: the metronome and the clock both have no track.
+                changes.push((member.player_id, notes, pattern));
             }
         }
         if let Some(bus) = &mut self.bus {
@@ -1673,7 +1674,7 @@ impl Band {
         &mut self,
         samples_per_tick: f64,
         part: Part,
-        changes: Vec<(Option<TrackId>, Notes, Pattern)>,
+        changes: Vec<(NodeId, Notes, Pattern)>,
     ) -> bool {
         let staying = self.members.iter();
         let mut staying = staying.filter(|member| !member.leaving);
@@ -1747,8 +1748,9 @@ impl Band {
             file.wish = Some(wish);
         }
         // The notes go first, so that playing starts with the right ones.
-        for (track, notes, pattern) in changes {
-            if let Some(member) = self.member_for(track) {
+        for (id, notes, pattern) in changes {
+            let mut members = self.members.iter_mut();
+            if let Some(member) = members.find(|member| member.player_id == id) {
                 let sounding = start.map(|tick| (tick, pattern.sounding_at(tick)));
                 member.player.set_pattern(pattern).expect(ROOM);
                 member.notes = Some(notes);

@@ -105,13 +105,13 @@ impl Bus {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{drive, echo, filter, reverb};
+    use fq_devices::{drive, echo, filter, reverb, utility};
     use fq_engine::device::{Device, ParameterId};
     use fq_engine::nodes::Synth;
     use fq_model::{
         Chain, ClipId, Command, ControlId, DeviceId, Effect, Note, Song, Track, TrackId,
     };
-    use fq_time::TICKS_PER_SIXTEENTH;
+    use fq_time::{TICKS_PER_SIXTEENTH, Tempo};
 
     use crate::band::{Playback, playback};
     use crate::{Sides, Sounds, render_offline, render_to_end};
@@ -223,6 +223,45 @@ mod tests {
         add(&mut changed, Chain::Main, echo::ID);
         add(&mut changed, Chain::Main, drive::ID);
         assert!(clicks(&changed, 100_000) == clicks(&Song::default(), 100_000));
+    }
+
+    /// The effects on the whole song have a player of their own for the time. It must not
+    /// take what is the metronome's, however often the song is sent.
+    #[test]
+    fn the_metronome_and_they_each_keep_their_own_time() {
+        let mut song = song();
+        song.apply(Command::SetTempo(Tempo::new(90.0).unwrap()))
+            .unwrap();
+        let mut changed = song.clone();
+        add(&mut changed, Chain::Main, utility::ID);
+        let heard = |song: &Song| {
+            let mut playback = playback(RATE, 256, synth);
+            playback.band.set_metronome(true);
+            playback.band.play_from(0);
+            settle(&mut playback, song);
+            let (mut left, mut right) = (vec![0.0; 200_192], vec![0.0; 200_192]);
+            for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+                playback.band.update(song, &Sounds::default()).unwrap();
+                playback.engine.render(left, right);
+                playback.band.collect_garbage();
+            }
+            left
+        };
+        assert!(heard(&changed) == heard(&song));
+    }
+
+    /// An echo's time is counted in beats, so it must hear the song's tempo.
+    #[test]
+    fn an_echo_on_the_whole_song_follows_the_tempo() {
+        let (mut on_track, mut on_main) = (song(), song());
+        for song in [&mut on_track, &mut on_main] {
+            song.apply(Command::SetTempo(Tempo::new(90.0).unwrap()))
+                .unwrap();
+        }
+        let chain = first(&on_track);
+        add(&mut on_track, chain, echo::ID);
+        add(&mut on_main, Chain::Main, echo::ID);
+        assert!(render(&on_main) == render(&on_track));
     }
 
     #[test]
