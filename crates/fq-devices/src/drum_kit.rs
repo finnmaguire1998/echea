@@ -25,7 +25,7 @@ pub struct Place {
     pub name: &'static str,
 }
 
-const fn place(kind: DrumKind, pitch: u8, name: &'static str) -> Place {
+pub(crate) const fn place(kind: DrumKind, pitch: u8, name: &'static str) -> Place {
     Place { kind, pitch, name }
 }
 

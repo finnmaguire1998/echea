@@ -16,7 +16,7 @@ use std::{
 };
 
 use fq_devices::presets::{Category, PresetId};
-use fq_format::pack::{self, Listed, Pack, PackError};
+use fq_format::pack::{self, Changes, Listed, Pack, PackError};
 use fq_model::{Recorded, Recording, SoundFile, Track};
 use fq_platform::download::{self, DownloadError};
 
@@ -385,7 +385,7 @@ fn why_not_kept(kind: std::io::ErrorKind) -> String {
 }
 
 /// Adds a pack file. `id` is what the list calls it, if it came from there.
-fn add_file(path: &Path, id: Option<&str>, folder: &Path) -> Result<(), String> {
+fn add_file(path: &Path, id: Option<&str>, changes: &Changes) -> Result<(), String> {
     let mut file = File::open(path).map_err(|_| NOT_A_PACK.to_owned())?;
     let id = id.map(str::to_owned).unwrap_or_else(|| {
         if let Some(own) = pack::own_id(&mut file) {
@@ -410,11 +410,28 @@ fn add_file(path: &Path, id: Option<&str>, folder: &Path) -> Result<(), String> 
         };
         known.map_or_else(stem, |(id, _, _)| (*id).to_owned())
     });
-    let added = pack::install(&mut file, &id, folder, check);
+    let added = changes.install(&mut file, &id, check);
     added.map(drop).map_err(|error| match error {
         PackError::Damaged => NOT_A_PACK.into(),
         PackError::NotKept(kind) => why_not_kept(kind),
     })
+}
+
+/// Adds a file that someone chose or dropped.
+fn open(path: &Path, folder: &Path) -> Result<(), String> {
+    // Nothing is made or waited for if it is plainly no pack.
+    let file = File::open(path).ok();
+    if file
+        .and_then(|mut file| pack::instrument_ids(&mut file))
+        .is_none()
+    {
+        return Err(NOT_A_PACK.into());
+    }
+    match Changes::wait(folder, &AtomicBool::new(false)) {
+        Ok(Some(changes)) => add_file(path, None, &changes),
+        Ok(None) => Ok(()),
+        Err(error) => Err(why_not_kept(error.kind())),
+    }
 }
 
 /// What a pack is being done to.
@@ -513,14 +530,7 @@ impl Library {
     pub fn open(&mut self, folder: &Path) {
         self.folder = Some(folder.to_owned());
         // What a crash left behind.
-        for one in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let name = one.file_name();
-            let name = name.to_string_lossy();
-            let ours = [".adding-", ".old-", ".download-", ".packs.json"];
-            if ours.iter().any(|start| name.starts_with(start)) {
-                let _ = fs::remove_dir_all(one.path()).or_else(|_| fs::remove_file(one.path()));
-            }
-        }
+        pack::clear_leftovers(folder);
         self.read();
     }
 
@@ -542,23 +552,23 @@ impl Library {
     pub fn ask_for_list(&mut self) {
         self.message.clear();
         self.removing = None;
-        let (Some(folder), false) = (&self.folder, matches!(self.list, List::Asking(_))) else {
+        let (Some(_), false) = (&self.folder, matches!(self.list, List::Asking(_))) else {
             return;
         };
         let (sender, result) = mpsc::channel();
         let (fetch, wake) = (self.fetch.clone(), self.wake.clone());
-        let to = folder.join(".packs.json");
-        let folder = folder.clone();
+        // Not into the folder of packs, which is only made when a pack is added.
+        static ASKED: AtomicU64 = AtomicU64::new(0);
+        let number = ASKED.fetch_add(1, Ordering::Relaxed);
+        let name = format!("echea-packs-{}-{number}.json", std::process::id());
+        let to = std::env::temp_dir().join(name);
         let work = move || {
-            let found = fs::create_dir_all(&folder)
-                .map_err(|_| NEEDS_CONNECTION)
-                .and_then(|()| {
-                    let (progress, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
-                    let fetched = fetch.fetch(LIST_ADDRESS, &to, &progress, &cancel);
-                    fetched.map_err(|error| match error {
-                        DownloadError::NotFound => NOT_AVAILABLE,
-                        _ => NEEDS_CONNECTION,
-                    })
+            let (progress, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+            let fetched = fetch.fetch(LIST_ADDRESS, &to, &progress, &cancel);
+            let found = fetched
+                .map_err(|error| match error {
+                    DownloadError::NotFound => NOT_AVAILABLE,
+                    _ => NEEDS_CONNECTION,
                 })
                 .and_then(|()| {
                     let list = fs::read(&to).ok().and_then(|bytes| pack::read_list(&bytes));
@@ -639,7 +649,7 @@ impl Library {
         let job = move || {
             let result = match work {
                 Work::Get(listed) => get(&*fetch, &listed, &folder, &theirs, &stop, &unpacks),
-                Work::Open(path) => add_file(&path, None, &folder),
+                Work::Open(path) => open(&path, &folder),
                 Work::Remove(id) => pack::remove(&folder, &id)
                     .map_err(|error| format!("It could not be removed: {error}.")),
             };
@@ -795,7 +805,11 @@ fn get(
     cancel: &AtomicBool,
     adding: &AtomicBool,
 ) -> Result<(), String> {
-    fs::create_dir_all(folder).map_err(|error| why_not_kept(error.kind()))?;
+    // Held from the start, so that no other app clears the half that has arrived.
+    let changes = Changes::wait(folder, cancel).map_err(|error| why_not_kept(error.kind()))?;
+    let Some(changes) = changes else {
+        return Ok(());
+    };
     let to = folder.join(format!(".download-{}.zip", listed.id));
     let _ = fs::remove_file(&to);
     let result = match fetch.fetch(&listed.url, &to, progress, cancel) {
@@ -804,7 +818,7 @@ fn get(
             let hash = File::open(&to).and_then(|mut file| pack::sha256(&mut file));
             match hash {
                 Ok(hash) if hash.eq_ignore_ascii_case(&listed.sha256) => {
-                    add_file(&to, Some(&listed.id), folder)
+                    add_file(&to, Some(&listed.id), &changes)
                 }
                 _ => Err(WRONG_FILE.into()),
             }

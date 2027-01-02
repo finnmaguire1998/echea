@@ -808,6 +808,7 @@ dependencies = [
  "fq-media",
  "fq-model",
  "fq-platform",
+ "fq-shell",
  "fq-time",
  "fq-ui",
  "fq-window",
@@ -863,6 +864,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fq-instrument-maker"
+version = "0.1.0"
+dependencies = [
+ "fq-compiler",
+ "fq-devices",
+ "fq-engine",
+ "fq-gfx",
+ "fq-maker",
+ "fq-media",
+ "fq-model",
+ "fq-platform",
+ "fq-shell",
+ "fq-ui",
+ "fq-window",
+ "winit",
+]
+
+[[package]]
 name = "fq-maker"
 version = "0.1.0"
 dependencies = [
@@ -897,6 +916,18 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-midi",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "fq-shell"
+version = "0.1.0"
+dependencies = [
+ "fq-engine",
+ "fq-gfx",
+ "fq-platform",
+ "fq-ui",
+ "fq-window",
+ "winit",
 ]
 
 [[package]]

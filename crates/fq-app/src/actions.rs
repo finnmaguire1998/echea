@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    compressor, crush, drive, drum_kit, echo, equaliser, filter,
+    compressor, crush, drive,
+    drum::DrumKind,
+    drum_kit, echo, equaliser, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -312,6 +314,9 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::ClearMoves),
         Note(NoteAction::OctaveUp),
         Note(NoteAction::OctaveDown),
+        Note(NoteAction::StretchLonger),
+        Note(NoteAction::StretchShorter),
+        Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
@@ -374,7 +379,7 @@ pub fn all() -> Vec<ActionId> {
     all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
-    all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
+    all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
         PadChoice::Color,
         PadChoice::Mute,
@@ -477,6 +482,9 @@ impl ActionId {
                 NoteAction::ClearMoves => "notes.clear_movements",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
+                NoteAction::StretchLonger => "notes.stretch_longer",
+                NoteAction::StretchShorter => "notes.stretch_shorter",
+                NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
                 NoteAction::Reshape => "notes.reshape",
             },
@@ -529,7 +537,7 @@ impl ActionId {
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum))?;
+                let place = one_drum::DRUMS.get(usize::from(drum))?;
                 let name = place.name.to_lowercase().replace(' ', "_");
                 return Some(format!("pads.add.{name}"));
             }
@@ -743,6 +751,9 @@ impl ActionId {
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
+                NoteAction::StretchLonger => "slower spread scale double time",
+                NoteAction::StretchShorter => "faster squeeze scale half time",
+                NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
                 NoteAction::Reshape => "transform change tools",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
@@ -809,7 +820,14 @@ impl ActionId {
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
-            Self::AddDrum(_) => "new pad sound",
+            Self::AddDrum(drum) => match one_drum::DRUMS.get(usize::from(drum)).map(|d| d.kind) {
+                Some(DrumKind::Rim) => "new pad sound percussion side stick",
+                Some(DrumKind::Shaker) => "new pad sound percussion maraca",
+                Some(DrumKind::Cowbell) => "new pad sound percussion",
+                Some(DrumKind::Crash | DrumKind::Ride) => "new pad sound cymbal",
+                Some(DrumKind::HandDrum) => "new pad sound percussion conga bongo",
+                _ => "new pad sound",
+            },
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
@@ -893,6 +911,9 @@ impl ActionId {
                 NoteAction::OctaveDown => Keys::Fixed("⇧ ↓"),
                 NoteAction::Quantise => letter('u'),
                 NoteAction::Join
+                | NoteAction::StretchLonger
+                | NoteAction::StretchShorter
+                | NoteAction::EditLane
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
@@ -1390,6 +1411,9 @@ mod tests {
             "notes.clear_movements",
             "notes.octave_up",
             "notes.octave_down",
+            "notes.stretch_longer",
+            "notes.stretch_shorter",
+            "notes.edit_lane",
             "notes.to_key",
             "notes.open_up",
             "notes.mark_crowded",
@@ -1420,6 +1444,8 @@ mod tests {
             "reshape.new_melody",
             "reshape.spread",
             "reshape.vary",
+            "reshape.add_notes",
+            "reshape.drum_fill",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1538,6 +1564,12 @@ mod tests {
                 "add.closed_hat",
                 "add.open_hat",
                 "add.tom",
+                "add.rim",
+                "add.shaker",
+                "add.cowbell",
+                "add.crash",
+                "add.ride",
+                "add.hand_drum",
                 "colour",
                 "mute",
                 "solo",

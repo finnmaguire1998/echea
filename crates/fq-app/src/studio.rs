@@ -80,10 +80,14 @@ mod effects;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
+#[cfg(test)]
+mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
 mod instrument;
+#[cfg(test)]
+mod interval_tests;
 mod kept;
 mod live;
 mod loop_edit;
@@ -581,7 +585,7 @@ impl<O: Output> Studio<O> {
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
-            zoom: Zoom::load(folder),
+            zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,
@@ -2845,6 +2849,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod lane_key_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod layout_tests;
@@ -2902,6 +2908,8 @@ mod sound_tests;
 mod starter_tests;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stretch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
