@@ -66,7 +66,7 @@ impl PianoRoll {
     pub(super) fn choose_near(&mut self, key: Key) {
         let steps = self.shows_steps();
         let span = |note: &Note| {
-            if steps {
+            if steps && !self.is_long(note) {
                 let start = self.grid.before(note.start);
                 start..start + self.grid.ticks()
             } else {
@@ -174,6 +174,7 @@ impl PianoRoll {
         let now = placed.iter().find(|(other, _)| *other == id);
         if let Some((_, now)) = now.filter(|(_, now)| now.pitch != old) {
             self.hear_of(id, *now);
+            self.say_moved(old, now.pitch);
         }
     }
 
@@ -221,6 +222,11 @@ impl PianoRoll {
             Key::Enter => {
                 (self.anchor, self.pasted_to_end, self.key_place) = (None, false, true);
                 let step = self.tick / self.grid.ticks();
+                if self.shows_steps() && self.is_longer_at(self.pitch, step) {
+                    self.message = Some(LONGER.into());
+                    self.reveal_keyboard();
+                    return true;
+                }
                 let hits = self.hits_in(self.pitch, step).map(|(id, _)| id);
                 let hits: Vec<_> = hits.filter(|_| self.shows_steps()).collect();
                 if !hits.is_empty() && hits.iter().all(|id| !self.is_on(*id)) {
@@ -230,6 +236,8 @@ impl PianoRoll {
                 } else if !hits.is_empty() {
                     self.commands
                         .extend(hits.into_iter().map(Command::RemoveNote));
+                } else if self.shows_steps() && !self.is_drums() {
+                    self.add_step(step);
                 } else if let Some((id, _)) = self.note_here() {
                     self.commands.push(Command::RemoveNote(id));
                 } else if let Some((id, note)) = self.new_note(self.kept(self.pitch), self.tick) {

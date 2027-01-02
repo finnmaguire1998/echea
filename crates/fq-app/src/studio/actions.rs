@@ -110,7 +110,17 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
     actions
 }
 
+/// What the items about rows stand for, in their order.
+const ROW_ACTIONS: [ActionId; 4] = [
+    ActionId::Rows(false),
+    ActionId::Rows(true),
+    ActionId::AddRow(true),
+    ActionId::AddRow(false),
+];
+const DRUM_ROWS: &str = "Drum tracks show every drum.";
+
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
+
 pub fn note_items(
     folded: [bool; 2],
     marks: bool,
@@ -435,6 +445,10 @@ impl<O: Output> Studio<O> {
             ActionId::Steps => {
                 return either(self.roll().shows_steps(), "Turn steps off", "Turn steps on");
             }
+            ActionId::Rows(false) => "Show all note rows",
+            ActionId::Rows(true) => "Show only used note rows",
+            ActionId::AddRow(true) => "Add a row above",
+            ActionId::AddRow(false) => "Add a row below",
             ActionId::Draw => {
                 return either(self.roll().draws(), "Turn draw off", "Turn draw on");
             }
@@ -645,7 +659,9 @@ impl<O: Output> Studio<O> {
             ),
             _ if self.zooms_song(action) => return None,
             ActionId::ZoomIn | ActionId::ZoomOut => (self.roll().has_clip(), CHOOSE_CLIP),
-            ActionId::Steps => (self.roll().is_drums(), "Only drum tracks have steps."),
+            ActionId::Rows(_) => (!self.roll().is_drums(), DRUM_ROWS),
+            ActionId::AddRow(_) if self.roll().is_drums() => (false, DRUM_ROWS),
+            ActionId::AddRow(_) => (self.roll().shows_used(), "Show only the used rows first."),
             ActionId::Draw | ActionId::Snap => {
                 (!self.roll().shows_steps(), "Turn steps off first.")
             }
@@ -868,12 +884,17 @@ impl<O: Output> Studio<O> {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
                 _ => Some(ActionId::ClickOnlyRecording),
             },
+            Action::Chosen(item) if id == ids.rows => ROW_ACTIONS.get(item).copied(),
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)
             }
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
+                let [steps, rows] = self.folded_views();
+                let actions = actions.chain(steps.then_some(ActionId::Steps));
+                let rows = rows.then_some(ROW_ACTIONS);
+                let actions = actions.chain(rows.into_iter().flatten());
                 actions.chain(TIMINGS.map(ActionId::Timing)).nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
@@ -1157,6 +1178,18 @@ impl<O: Output> Studio<O> {
                 let steps = !self.roll().shows_steps();
                 self.roll().show_steps(steps);
                 self.show_tools();
+            }
+            ActionId::Rows(used) => {
+                if self.roll().set_used(used) {
+                    self.show_song();
+                    if used {
+                        self.roll().reveal_all();
+                    }
+                }
+            }
+            ActionId::AddRow(above) => {
+                self.roll().add_row(above);
+                self.edit_notes();
             }
             ActionId::Draw => {
                 let draws = !self.roll().draws();

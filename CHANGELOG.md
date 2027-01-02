@@ -30,6 +30,7 @@ The first version. It runs on macOS.
 - Up to 16 synth and drum tracks, with clips on a timeline and a loop.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
 - Switch notes off without deleting them.
+- Write a melody by clicking steps, and show only the note rows a part uses.
 - Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.

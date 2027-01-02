@@ -661,6 +661,9 @@ fn the_tools_sit_beside_expand() {
         assert_eq!(tools.map(|id| t.is_visible(id)), shown, "{width}");
         let menu = t.studio.tree.get::<MenuButton>(note_menu).unwrap();
         let items = NoteAction::ALL.len() + usize::from(!shown[4]) + usize::from(!shown[5]);
+        // Steps and the four about rows go there before either.
+        let items = items + usize::from(!t.is_visible(t.studio.ids.steps));
+        let items = items + 4 * usize::from(!t.is_visible(t.studio.ids.rows));
         // And the four for Timing.
         assert_eq!(menu.items().len(), items + 4, "{width}");
     }
@@ -1285,7 +1288,7 @@ fn tab_visits_everything_in_order() {
     let add = t.studio.tracks.list.add();
     let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
-    let length = t.studio.ids.length;
+    let (steps, length) = (t.studio.ids.steps, t.studio.ids.length);
     let search = t.studio.instruments.field();
     let [instruments, files] = [0, 1].map(|tab| t.studio.rail.button(tab));
     let sounds = t.studio.instruments.list();
@@ -1318,6 +1321,7 @@ fn tab_visits_everything_in_order() {
         block,
         divider,
         tabs,
+        steps,
         length,
         grid,
         draw,

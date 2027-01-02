@@ -55,6 +55,7 @@ mod paint;
 mod part_end;
 mod rows;
 mod step_drag;
+mod used;
 #[cfg(test)]
 mod tests;
 mod widget;
@@ -145,6 +146,7 @@ const AFTER_NOTE: i64 = TICKS_PER_SIXTEENTH / 2;
 pub const KEY_ZOOM: f32 = 1.25;
 const NO_CLIP: &str = "Choose a clip to see its notes.";
 pub const FULL: &str = "The song has no room for more notes.";
+const LONGER: &str = "This note is longer than a step. Turn steps off to change it.";
 const TOO_SHORT_TO_CUT: &str = "This note is too short to cut.";
 /// Copies of notes that move by themselves can be too much for the song.
 pub const FULL_OF_MOVES: &str = "The song has no room for more notes that change by themselves.";
@@ -232,6 +234,7 @@ impl NoteAction {
 struct View {
     rows: Rows,
     steps: bool,
+    kept_rows: u128,
     across: Axis,
     down: Axis,
     first_middle: Option<f64>,
@@ -266,6 +269,13 @@ pub struct PianoRoll {
     views: BTreeMap<(TrackId, Option<ClipId>), View>,
     /// The drum tracks that show notes, not steps, whichever clip is chosen.
     without_steps: BTreeSet<TrackId>,
+    /// The other tracks that show steps, not notes.
+    with_steps: BTreeSet<TrackId>,
+    /// The tracks that show only the rows in use. Drum tracks never do.
+    used_tracks: BTreeSet<TrackId>,
+    /// The rows that show while only those in use do. One bit for each pitch. It only grows
+    /// until it is chosen again, so that no row goes while the part is written.
+    kept_rows: u128,
     /// The clip being shown, if there is one.
     clip: Option<ClipId>,
     /// Says so without one.
@@ -308,7 +318,7 @@ pub struct PianoRoll {
     draws: bool,
     /// Whether the instrument can change the brightness of one note.
     brightens: bool,
-    /// Whether this track shows steps, if it is for drums.
+    /// Whether this track shows steps.
     steps: bool,
     /// The length and velocity for the next note to be added.
     last: (i64, u8),
@@ -516,6 +526,9 @@ impl PianoRoll {
             color: 0,
             views: BTreeMap::new(),
             without_steps: BTreeSet::new(),
+            with_steps: BTreeSet::new(),
+            used_tracks: BTreeSet::new(),
+            kept_rows: 0,
             clip,
             no_clip: None,
             notes: Vec::new(),
@@ -540,7 +553,7 @@ impl PianoRoll {
             grid_height: 0.0,
             snap: true,
             draws: false,
-            steps: true,
+            steps: false,
             brightens: true,
             last: (GridSize::default().ticks(), VELOCITY),
             chosen: BTreeSet::new(),
@@ -613,7 +626,8 @@ impl PianoRoll {
         self.cancel_drag();
         let new = View {
             rows: self.rows,
-            steps: true,
+            steps: self.steps,
+            kept_rows: 0,
             across: self.across.clone(),
             down: self.down.clone(),
             first_middle: None,
@@ -630,6 +644,7 @@ impl PianoRoll {
         let old = View {
             rows: std::mem::replace(&mut self.rows, new.rows),
             steps: std::mem::replace(&mut self.steps, new.steps),
+            kept_rows: std::mem::replace(&mut self.kept_rows, new.kept_rows),
             across: std::mem::replace(&mut self.across, new.across),
             down: std::mem::replace(&mut self.down, new.down),
             first_middle: std::mem::replace(&mut self.first_middle, new.first_middle),
@@ -640,7 +655,7 @@ impl PianoRoll {
         self.views.insert((self.track, self.clip), old);
         (self.track, self.clip) = (track, clip);
         // It may have changed while another clip of this track was chosen.
-        let steps = !self.without_steps.contains(&track);
+        let steps = self.wants_steps();
         if self.is_drums() && (is_new || steps != self.steps) {
             self.down = self.rows.axis(steps);
         }
@@ -712,6 +727,14 @@ impl PianoRoll {
             // As the instrument does.
             self.bend_range = range.unwrap_or_default().round();
         }
+        // The instrument, and so the rows, may have changed.
+        let steps = self.wants_steps();
+        if steps != self.steps {
+            self.steps = steps;
+            if self.is_drums() {
+                self.down = self.rows.axis(steps);
+            }
+        }
         let per_second = song.tempo().samples_per_tick(1.0).recip();
         self.move_step = ((per_second * MOVE_TIME) as i64).max(1);
         let clip = self.clip.and_then(|id| song.clip(id));
@@ -750,7 +773,7 @@ impl PianoRoll {
         if rows != self.rows && (self.is_drums() || rows.are_drums()) {
             self.first_middle = Some(self.middle_of_notes());
         }
-        self.show_key_rows();
+        self.show_pitched_rows();
         let has_row = |(_, note): &&(NoteId, Note)| self.rows.row(note.pitch).is_some();
         self.hidden = self.notes.len() - self.notes.iter().filter(has_row).count();
         self.new_id = song.new_note_id();
@@ -789,24 +812,45 @@ impl PianoRoll {
         self.rows.are_drums()
     }
 
-    /// Whether the track shows steps to click. Only drums have them.
+    /// Whether the track shows steps to click.
     pub fn shows_steps(&self) -> bool {
-        self.steps && self.is_drums()
+        self.steps
+    }
+
+    /// Drums start with steps, and the others with notes.
+    fn wants_steps(&self) -> bool {
+        if self.is_drums() {
+            !self.without_steps.contains(&self.track)
+        } else {
+            self.with_steps.contains(&self.track)
+        }
     }
 
     /// Shows steps on this track, or notes. Never changes the song.
     pub fn show_steps(&mut self, steps: bool) {
-        if steps == self.steps || !self.is_drums() {
+        if steps == self.steps {
             return;
         }
         self.cancel_drag();
         self.steps = steps;
-        if steps {
-            self.without_steps.remove(&self.track);
+        if self.is_drums() {
+            if steps {
+                self.without_steps.remove(&self.track);
+            } else {
+                self.without_steps.insert(self.track);
+            }
+            self.down = self.rows.axis(steps);
+        } else if steps {
+            self.with_steps.insert(self.track);
+            // Or the boxes would be too narrow to click.
+            let width = steps::FIRST_WIDTH / self.grid.ticks() as f64;
+            if !self.across.visible().is_empty() && self.across.scale() < width {
+                self.across.set_scale(width);
+                self.moved(true, false);
+            }
         } else {
-            self.without_steps.insert(self.track);
+            self.with_steps.remove(&self.track);
         }
-        self.down = self.rows.axis(steps);
     }
 
     /// How many notes on this track have no row.
@@ -1504,6 +1548,7 @@ impl PianoRoll {
         if self.shows_steps() {
             let (pitch, step) = self.step_at(size, self.pointer)?;
             let is_empty = self.hits_in(pitch, step).next().is_none();
+            let is_empty = is_empty && self.covering(pitch, step).is_none();
             let shows = is_empty && !self.pressed && self.spare > 0;
             return shows.then(|| self.new_hit(pitch, step));
         }

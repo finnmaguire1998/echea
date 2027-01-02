@@ -103,7 +103,7 @@ pub struct Parts {
     /// a menu then.
     /// Goes next, so that the tools after it stay. Find still has what it offers.
     pub gives_way: WidgetId,
-    pub folding_tools: [WidgetId; 2],
+    pub folding_tools: [WidgetId; 4],
     /// Shows and hides the on-screen keys.
     pub show_keys: WidgetId,
     pub status: WidgetId,
@@ -138,6 +138,8 @@ pub struct Shell {
     both: Option<[f32; 2]>,
     /// Tools to leave out, because they mean nothing now.
     unused_tools: Vec<WidgetId>,
+    /// The ones of `Parts::folding_tools` that stay with the others for now.
+    pinned_tools: Vec<WidgetId>,
     /// The ones of `Parts::folding_tools` that the last layout had no room for.
     folded: Vec<WidgetId>,
     finder_open: bool,
@@ -170,6 +172,7 @@ impl Shell {
             song_height: SONG_HEIGHT,
             both: None,
             unused_tools: Vec::new(),
+            pinned_tools: Vec::new(),
             folded: Vec::new(),
             finder_open: false,
             packs_open: false,
@@ -305,6 +308,11 @@ impl Shell {
         self.wide
     }
 
+    /// Keeps these from being folded, and no others.
+    pub fn pin(&mut self, tools: Vec<WidgetId>) {
+        self.pinned_tools = tools;
+    }
+
     /// Leaves out these tools of a panel, and no others.
     pub fn leave_out(&mut self, tools: Vec<WidgetId>) {
         self.unused_tools = tools;
@@ -431,14 +439,16 @@ impl Shell {
         let mut tools = panel.map_or_else(Vec::new, |panel| panel.tools.clone());
         tools.retain(|tool| !self.unused_tools.contains(&tool.id));
         // The tabs move closer together before a tool that cannot be folded is lost.
-        let stays = |tool: &&BarItem| !parts.folding_tools.contains(&tool.id);
+        let mut folding_tools = parts.folding_tools.to_vec();
+        folding_tools.retain(|tool| !self.pinned_tools.contains(tool));
+        let stays = |tool: &&BarItem| !folding_tools.contains(&tool.id);
         let stay: Vec<_> = tools.iter().filter(stays).copied().collect();
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
         let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
         ctx.place_child(parts.tabs, margin, top);
         let fit = |tools: &[BarItem]| tabs.w + GAP + length(tools) <= room;
         self.folded.clear();
-        for folding in parts.folding_tools {
+        for &folding in &folding_tools {
             if !fit(&tools) {
                 tools.retain(|tool| tool.id != folding);
                 self.folded.push(folding);

@@ -112,9 +112,10 @@ impl Test {
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
-        let (notes, timing) = menu.unwrap().items().split_at(expected.len());
+        let (notes, rest) = menu.unwrap().items().split_at(expected.len());
         assert_eq!(notes, expected);
-        assert_eq!(timing.len(), 4);
+        // A small window has Steps and the rows here too, before the timing.
+        assert!([4, 9].contains(&rest.len()), "{rest:?}");
         let mut actions = note_actions(folded);
         actions.retain(|action| self.roll().can(*action));
         actions
