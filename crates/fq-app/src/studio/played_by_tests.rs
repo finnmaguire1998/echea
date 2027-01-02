@@ -11,7 +11,10 @@ use super::{
     midi_tests::{Midi, PIANO, notes_by_track},
     tests::Test,
 };
-use crate::{actions::ActionId, track_list::Choice as TrackChoice};
+use crate::{
+    actions::{ActionId, KeyChoice},
+    track_list::Choice as TrackChoice,
+};
 
 const ORGAN: MidiSourceId = MidiSourceId(-1_000);
 const STEPS: usize = 6_000;
@@ -317,4 +320,26 @@ fn samplers_recorded_instruments_and_drums_take_a_keyboard_of_their_own() {
         let notes = record(&mut midi, |midi| both(midi, 0, [60, 36]));
         assert_eq!(notes, [vec![60], vec![36]], "{kind}");
     }
+}
+
+#[test]
+fn drums_keep_their_own_notes_while_another_keyboard_plays_chords() {
+    let mut t = Test::new();
+    t.studio
+        .run(ActionId::AddTrack(drum_kit::ID), false, &mut t.text);
+    let mut midi = Midi::start(t);
+    midi.connect(PIANO, "Stage piano");
+    midi.connect(ORGAN, "Organ");
+    let ids: [TrackId; 2] = midi.t.ids().try_into().unwrap();
+    midi.t.studio.choose_place(0, &mut midi.t.text);
+    midi.t.studio.refresh();
+    for choice in [KeyChoice::Root(0), KeyChoice::Chords] {
+        midi.t
+            .studio
+            .run(ActionId::Key(choice), false, &mut midi.t.text);
+    }
+    pick(&mut midi, ids[1], ORGAN, None);
+    let notes = record(&mut midi, |midi| both(midi, 0, [60, 38]));
+    // The chord sits where chords are voiced, and the drum hit is the key that was pressed.
+    assert_eq!(notes, [vec![48, 52, 55], vec![38]]);
 }

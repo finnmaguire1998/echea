@@ -115,7 +115,10 @@ fn start_when_i_play_replaces_the_count_in_and_is_remembered() {
     let menu = t.studio.ids.click_menu;
     // The fourth item.
     t.keys_in_menu(menu, &[Key::Down, Key::Down, Key::Down, Key::Enter]);
-    assert_eq!(t.ticks_in(menu), ["Start when I play", "Nothing"]);
+    assert_eq!(
+        t.ticks_in(menu),
+        ["Start when I play", "Nothing", "Straight"]
+    );
     t.studio.close(&mut t.text);
     let mut t = folder.launch();
     assert!(t.studio.sound.clicks().start_on_note);
@@ -249,7 +252,8 @@ fn the_click_menu_chooses_parts_of_a_beat_and_strong_beats() {
     t.keys_in_menu(menu, &keys);
     assert_eq!(t.studio.sound.clicks().pattern.parts, 2);
     // The boxes are under the items. The first is lit, and each press goes on.
-    let mut keys = vec![Key::Down; 9];
+    // Past the nine clicks and the nine swings.
+    let mut keys = vec![Key::Down; 18];
     keys.extend([Key::Enter, Key::Right, Key::Enter, Key::Enter]);
     t.keys_in_menu(menu, &keys);
     let beats = t.studio.sound.clicks().pattern.beats;

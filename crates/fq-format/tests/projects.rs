@@ -84,7 +84,7 @@ fn the_file_can_be_read_and_compared() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let expected = r#"{
   "format": "freequency",
-  "version": 18,
+  "version": 19,
   "song_id": "ID",
   "created": 1798571825,
   "made_from": null,
@@ -98,6 +98,10 @@ fn the_file_can_be_read_and_compared() {
     "start": 0,
     "length": 645120,
     "on": true
+  },
+  "swing": {
+    "grid": 20160,
+    "late": 0
   },
   "scenes": [],
   "tracks": [
@@ -713,7 +717,7 @@ fn the_journal_is_written_in_a_form_that_people_can_read() {
     let (id, made_from) = (identity.id, identity.made_from.unwrap());
     let expected = [
         format!(
-            "{{\"journal\":20,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
+            "{{\"journal\":21,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
              \"created\":1798571825,\"made_from\":\"{made_from}\"}}\n"
         ),
         "{\"edits\":[{\"remove\":1},{\"tempo\":150.0}]}\n".into(),
@@ -901,8 +905,8 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["19", "999999999999999999999999", "18.5"] {
-        let newer = text().replacen(r#""version": 18"#, &format!(r#""version": {version}"#), 1);
+    for version in ["20", "999999999999999999999999", "19.5"] {
+        let newer = text().replacen(r#""version": 19"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
             let error = open_text(&text).err().unwrap();
@@ -924,7 +928,7 @@ fn a_newer_journal_is_kept_but_not_used() {
     drop(project);
     let journal = path.join("journal.log");
     let text = fs::read_to_string(&journal).unwrap();
-    fs::write(&journal, text.replacen(":20,", ":21,", 1)).unwrap();
+    fs::write(&journal, text.replacen(":21,", ":22,", 1)).unwrap();
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.unsaved, None);
     assert!(
@@ -3252,8 +3256,8 @@ fn a_project_from_before_song_ids_still_opens() {
         (None, None)
     );
 
-    // Saving without the edits adds the ID, room for sound files and that clips are heard as
-    // they were played. It changes nothing else.
+    // Saving without the edits adds the ID, room for sound files, that clips are heard as they
+    // were played and that the song is straight. It changes nothing else.
     let identity = opened.identity;
     let mut project = opened.project.unwrap();
     project.discard_unsaved().unwrap();
@@ -3261,11 +3265,13 @@ fn a_project_from_before_song_ids_still_opens() {
     drop(project);
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let lines = format!(
-        "\"version\": 18,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
+        "\"version\": 19,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
         identity.id
     );
     let text = text.replace(",\n        \"zones\": []", "");
     let text = text.replace("\"timing\": null,\n              ", "");
+    let straight = "  \"swing\": {\n    \"grid\": 20160,\n    \"late\": 0\n  },\n";
+    let text = text.replacen(straight, "", 1);
     assert_eq!(text, PROJECT.replacen("\"version\": 7,", &lines, 1));
     assert_eq!(Project::open(&path).unwrap().identity, identity);
 }
@@ -3826,7 +3832,7 @@ fn a_new_instrument_comes_back_from_the_journal() {
     drop(opened);
 
     // The version before had every line but this one, so its journals still open.
-    let older = whole.replacen(r#"{"journal":20,"#, r#"{"journal":10,"#, 1);
+    let older = whole.replacen(r#"{"journal":21,"#, r#"{"journal":10,"#, 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

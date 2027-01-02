@@ -3,7 +3,7 @@
 use fq_devices::drum_kit;
 
 use fq_engine::player::{Movement, PatternMove};
-use fq_model::{Clip, MoveKind, Note, NoteId, Song, Track, TrackId};
+use fq_model::{Clip, MoveKind, Note, NoteId, Song, Swing, Track, TrackId};
 
 /// Whether the pedal does anything to the notes of this track. Drums ring by themselves, so it
 /// does nothing to them.
@@ -49,38 +49,49 @@ pub(crate) fn held_notes(track: &Track, clip: &Clip, timed: &[(NoteId, Note)]) -
 ///
 /// Where a clip or a repeat starts, each goes straight to where it is there. At the end of the
 /// clip, it goes back to rest. Only the swell stays until the next clip starts, because what was
-/// swelled away may still ring, and must not come back.
+/// swelled away may still ring, and must not come back. The swing of the song moves all of them,
+/// as it does the notes.
 pub fn track_moves(song: &Song, track: TrackId) -> Vec<PatternMove> {
     let clips = song.track(track).into_iter().flat_map(Track::clips);
     let mut clips: Vec<_> = clips.map(|(_, clip)| clip).collect();
     // They never overlap.
     clips.sort_by_key(|clip| clip.times().start);
-    let mut all = wheel_moves(&clips, MoveKind::Bend, Movement::Bend);
-    all.extend(wheel_moves(&clips, MoveKind::Wheel, |value| {
-        // The model allows nothing else.
-        Movement::Wheel(u8::try_from(value).unwrap_or(0))
-    }));
+    let mut all = wheel_moves(&clips, song.swing(), MoveKind::Bend, Movement::Bend);
+    all.extend(wheel_moves(
+        &clips,
+        song.swing(),
+        MoveKind::Wheel,
+        |value| {
+            // The model allows nothing else.
+            Movement::Wheel(u8::try_from(value).unwrap_or(0))
+        },
+    ));
     // Drums have no pressure.
     if song.track(track).is_some_and(has_pedal) {
-        all.extend(wheel_moves(&clips, MoveKind::Pressure, |value| {
-            Movement::Pressure(u8::try_from(value).unwrap_or(0))
-        }));
+        let pressure = |value| Movement::Pressure(u8::try_from(value).unwrap_or(0));
+        all.extend(wheel_moves(
+            &clips,
+            song.swing(),
+            MoveKind::Pressure,
+            pressure,
+        ));
     }
-    all.extend(wheel_moves(&clips, MoveKind::Swell, |value| {
-        Movement::Swell(u16::try_from(value).unwrap_or(0))
-    }));
+    let swell = |value| Movement::Swell(u16::try_from(value).unwrap_or(0));
+    all.extend(wheel_moves(&clips, song.swing(), MoveKind::Swell, swell));
     all.sort_by_key(|new| new.tick);
     all
 }
 
 fn wheel_moves(
     clips: &[&Clip],
+    swing: Swing,
     kind: MoveKind,
     movement: impl Fn(i16) -> Movement,
 ) -> Vec<PatternMove> {
     let mut points: Vec<(i64, i16)> = Vec::new();
-    // Where two clips or repeats meet, only the later one counts.
+    // Where two clips or repeats meet, or swing puts two on one tick, only the later counts.
     let mut add = |tick: i64, value: i16| {
+        let tick = swing.heard(tick);
         if points.last().is_some_and(|last| last.0 == tick) {
             points.pop();
         }
@@ -524,5 +535,27 @@ mod tests {
         .unwrap();
         let ticks: Vec<_> = track_moves(&song, track).iter().map(|m| m.tick).collect();
         assert_eq!(ticks, [0, end - 1, end]);
+    }
+
+    #[test]
+    fn swing_moves_the_wheels_and_keeps_one_movement_on_each_tick() {
+        let mut song = Song::default();
+        let (track, clip) = first(&song);
+        // In the second half of a pair, where several land on one tick. The latest counts.
+        let points = (0..1_000).map(|i| (STEP + i, 1 + i as i16));
+        let all = 0..song.loop_length();
+        song.apply(Command::SetMoves(clip, Bend, all, points.collect()))
+            .unwrap();
+        song.apply(Command::SetSwing(fq_model::Swing {
+            grid: GridSize::Sixteenth,
+            late: STEP / 2,
+        }))
+        .unwrap();
+        let moves = track_moves(&song, track);
+        assert!(moves.windows(2).all(|pair| pair[0].tick < pair[1].tick));
+        // 999 ticks at half the speed, and the one that goes back to rest.
+        assert_eq!(moves[0].tick, STEP * 3 / 2);
+        assert_eq!(moves.len(), 502);
+        assert_eq!(moves[500].movement, Movement::Bend(1_000));
     }
 }

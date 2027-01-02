@@ -149,7 +149,10 @@ fn removals(song: &Song, track: TrackId, pitch: u8, places: &[Range<i64>]) -> Ve
             }
             // A clip that repeats plays a note more than once.
             let is_passed = times.passes().any(|pass| {
-                let at = pass.at + (note.start - pass.content.start);
+                // The playhead's places are those of what is heard.
+                let at = song
+                    .swing()
+                    .heard(pass.at + (note.start - pass.content.start));
                 pass.content.contains(&note.start) && places.iter().any(|range| range.contains(&at))
             });
             if is_passed {
