@@ -183,6 +183,9 @@ impl Test {
     }
 }
 
+/// In the menu of an empty pad, after twelve drums and the names of their two groups.
+const SOUND_FILE_ROW: usize = 14;
+
 #[test]
 fn a_dropped_sound_plays_from_the_keyboard() {
     let folder = Folder::new();
@@ -1972,12 +1975,12 @@ fn files_for_pads_are_chosen_with_their_menus_and_the_card() {
         t.wait_for_sounds();
     };
     t.tap_pad(EMPTY);
-    t.pick_pad_item(6);
+    t.pick_pad_item(SOUND_FILE_ROW);
     asked(&mut t, true);
     answer(&mut t, &[]);
     assert_eq!(t.own_sounds(), []);
     t.tap_pad(EMPTY);
-    t.pick_pad_item(6);
+    t.pick_pad_item(SOUND_FILE_ROW);
     asked(&mut t, true);
     answer(&mut t, &files);
     assert_eq!(t.own_sounds(), [(37, "A".into()), (40, "B".into())]);

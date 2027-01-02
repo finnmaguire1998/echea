@@ -32,6 +32,9 @@ impl PianoRoll {
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
+            NoteAction::EditLane => self.lane_for_keys().control().is_some(),
+            NoteAction::StretchLonger => self.can_stretch(true),
+            NoteAction::StretchShorter => self.can_stretch(false),
             _ if self.chosen.is_empty() => false,
             NoteAction::Join => !self.is_drums() && !self.joined().is_empty(),
             NoteAction::OctaveUp => can_move_octave && *pitches().end() > 0,
@@ -51,6 +54,8 @@ impl PianoRoll {
         }
         match action {
             NoteAction::ChooseAll => {
+                // The keys are for the notes again, which now look chosen.
+                self.lane_place = None;
                 self.chosen = self.reachable().map(|(id, _)| *id).collect();
             }
             NoteAction::Copy => self.copy(),
@@ -129,6 +134,9 @@ impl PianoRoll {
             NoteAction::OctaveUp => self.nudge_octave(true),
             NoteAction::OctaveDown => self.nudge_octave(false),
             NoteAction::Fit => self.fit(),
+            NoteAction::EditLane => self.enter_lane(),
+            NoteAction::StretchLonger => self.stretch_by_step(true),
+            NoteAction::StretchShorter => self.stretch_by_step(false),
             NoteAction::Quantise => self.quantise(),
             NoteAction::OpenUp => self.open_up(),
             NoteAction::Row(choice) => self.change_row(self.pitch, choice),

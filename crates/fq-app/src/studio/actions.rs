@@ -3,7 +3,7 @@
 use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
 use fq_devices::{
-    drum_kit,
+    drum_kit, one_drum,
     presets::{KITS, PRESETS},
     sampler,
 };
@@ -12,6 +12,8 @@ use fq_model::{Key, OutOfRange, Scale, change_key, semitones};
 use fq_model::{Timing, Track};
 use fq_time::bar_start;
 use fq_ui::finder::{Finder, Row};
+
+use crate::effect_row::ON_NOTES;
 
 use super::*;
 use crate::{
@@ -300,6 +302,9 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::ToKey => "Move to the key",
         NoteAction::OctaveUp => "Octave up",
         NoteAction::OctaveDown => "Octave down",
+        NoteAction::StretchLonger => "Stretch longer",
+        NoteAction::StretchShorter => "Stretch shorter",
+        NoteAction::EditLane => "Edit the lane with keys",
         NoteAction::Fit => "Show the whole clip",
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
@@ -540,6 +545,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
             ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
             ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
+            ActionId::AddEffect(kind) if kind == ON_NOTES.1 => "Add an arpeggiator",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
                 effect_row::Choice::Switch => {
@@ -557,7 +563,7 @@ impl<O: Output> Studio<O> {
             ActionId::MoreInstruments => "More instruments…",
             ActionId::ShowEffect(id) => return format!("Effect: {}", self.effect_name(id)),
             ActionId::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum));
+                let place = one_drum::DRUMS.get(usize::from(drum));
                 return format!("Add a pad: {}", place.map_or("", |place| place.name));
             }
             ActionId::Pad(choice) => {
@@ -703,7 +709,10 @@ impl<O: Output> Studio<O> {
             ActionId::Draw | ActionId::Snap => {
                 (!self.roll().shows_steps(), "Turn steps off first.")
             }
-            ActionId::Louder | ActionId::Quieter => (self.roll().has_target(), CHOOSE),
+            ActionId::Louder | ActionId::Quieter => {
+                let roll = self.roll();
+                (roll.has_target() || roll.lane_place().is_some(), CHOOSE)
+            }
             ActionId::ShowLane(lane) => {
                 if lane != Lane::Loudness && self.roll().is_drums() {
                     (false, "Drum tracks only have loudness.")
@@ -728,6 +737,14 @@ impl<O: Output> Studio<O> {
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
                     NoteAction::OpenUp => "No low notes crowd each other.",
+                    NoteAction::EditLane => "Show the pedal or a wheel first.",
+                    NoteAction::StretchLonger | NoteAction::StretchShorter
+                        if roll.shows_steps() =>
+                    {
+                        "Turn steps off first."
+                    }
+                    NoteAction::StretchLonger => "Choose notes that can stretch further.",
+                    NoteAction::StretchShorter => "Choose notes that can stretch closer.",
                     _ if !roll.has_chosen() => CHOOSE,
                     NoteAction::OctaveUp | NoteAction::OctaveDown if roll.is_drums() => {
                         "Drums have no octaves."
@@ -807,6 +824,12 @@ impl<O: Output> Studio<O> {
                     Choice::Delete => (count > 1, "A song needs at least one track."),
                 }
             }
+            ActionId::AddEffect(kind) if kind == ON_NOTES.1 && !self.sound_panel.is_synth() => {
+                (false, "Only the synth can have an arpeggiator.")
+            }
+            ActionId::AddEffect(kind) if kind == ON_NOTES.1 && self.effect_on_notes().is_some() => {
+                (false, "It is already added.")
+            }
             ActionId::AddEffect(kind) => {
                 if self.effect_ids().len() >= Track::MOST_EFFECTS {
                     (false, effect_row::FULL)
@@ -818,6 +841,16 @@ impl<O: Output> Studio<O> {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
                     (None, _) => (false, "Show an effect first."),
+                    (Some(place), effect_row::Choice::Duplicate)
+                        if self.effect_on_notes() == Some(place) =>
+                    {
+                        (false, "A track can have one arpeggiator.")
+                    }
+                    (Some(place), effect_row::Choice::Earlier | effect_row::Choice::Later)
+                        if self.effect_on_notes() == Some(place) =>
+                    {
+                        (false, "It is always before the instrument.")
+                    }
                     (Some(place), effect_row::Choice::Duplicate) => {
                         if count >= Track::MOST_EFFECTS {
                             (false, effect_row::FULL)
@@ -827,9 +860,10 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     (Some(place), effect_row::Choice::Earlier) => {
-                        (place > 0, "This is the first effect.")
+                        (self.standing(place).0 > 0, "This is the first effect.")
                     }
                     (Some(place), effect_row::Choice::Later) => {
+                        let (place, count) = self.standing(place);
                         (place + 1 < count, "This is the last effect.")
                     }
                     _ => return None,
