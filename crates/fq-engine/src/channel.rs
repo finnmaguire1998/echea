@@ -1,8 +1,9 @@
 //! The volume and pan of each track, and the final sound.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
+use crate::listen::{Listener, Listening};
 use crate::meter::{Meter, Peak};
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
@@ -20,7 +21,7 @@ fn checked_gain(gain: f32) -> Option<f32> {
 }
 
 /// Numbers that move to new ones in a straight line, all at once.
-struct Glide<const N: usize> {
+pub(crate) struct Glide<const N: usize> {
     now: [f32; N],
     target: [f32; N],
     /// How far each sample moves.
@@ -31,7 +32,7 @@ struct Glide<const N: usize> {
 }
 
 impl<const N: usize> Glide<N> {
-    fn new(sample_rate: f64, now: [f32; N]) -> Self {
+    pub(crate) fn new(sample_rate: f64, now: [f32; N]) -> Self {
         Self {
             now,
             target: now,
@@ -41,7 +42,11 @@ impl<const N: usize> Glide<N> {
         }
     }
 
-    fn go_to(&mut self, target: [f32; N]) {
+    pub(crate) fn target(&self) -> [f32; N] {
+        self.target
+    }
+
+    pub(crate) fn go_to(&mut self, target: [f32; N]) {
         for ((step, now), target) in self.step.iter_mut().zip(self.now).zip(target) {
             *step = (target - now) / self.length as f32;
         }
@@ -50,7 +55,7 @@ impl<const N: usize> Glide<N> {
     }
 
     /// The numbers for the next sample.
-    fn next(&mut self) -> [f32; N] {
+    pub(crate) fn next(&mut self) -> [f32; N] {
         self.skip(1);
         self.now
     }
@@ -67,7 +72,7 @@ impl<const N: usize> Glide<N> {
     }
 }
 
-fn samples(seconds: f64, sample_rate: f64) -> usize {
+pub(crate) fn samples(seconds: f64, sample_rate: f64) -> usize {
     ((seconds * sample_rate).round() as usize).max(1)
 }
 
@@ -285,6 +290,9 @@ fn finite_or_silent(sample: f32, bad: &mut u64) -> f32 {
 struct MainShared {
     /// The bits of an `f32`, which is never below 0.
     gain: AtomicU32,
+    /// A [`Listening`] as its number.
+    listening: AtomicU8,
+    dim: AtomicBool,
     meter: Meter,
 }
 
@@ -303,6 +311,20 @@ impl MainControls {
         }
     }
 
+    /// Listens in this way from now on. Never busy.
+    pub fn set_listening(&self, listening: Listening) {
+        // Relaxed: this value stands alone.
+        self.shared
+            .listening
+            .store(listening as u8, Ordering::Relaxed);
+    }
+
+    /// Turns what is heard down while this is on. Never busy.
+    pub fn set_dim(&self, dim: bool) {
+        // Relaxed: this value stands alone.
+        self.shared.dim.store(dim, Ordering::Relaxed);
+    }
+
     /// The highest level since the last call, after the volume and before the safety net.
     /// Above 1 is too loud. Never busy.
     pub fn take_peak(&self) -> Peak {
@@ -313,11 +335,13 @@ impl MainControls {
 /// Adds every node that it reads together, changes the volume, and keeps the result within
 /// full level. Sound up to 0.8 stays exactly as it is. Louder peaks are bent smoothly, and
 /// never pass 1. This is a safety net, not an effect. A change of volume glides over 10 ms.
+/// Last of all comes the chosen way of [`Listening`], which changes nothing unless asked to.
 ///
 /// **Never drop this on the audio thread**, because that frees memory.
 pub struct MainOutput {
     shared: Arc<MainShared>,
     gain: Glide<1>,
+    listener: Listener,
 }
 
 impl MainOutput {
@@ -334,11 +358,14 @@ impl MainOutput {
         let gain = checked_gain(gain).unwrap_or(0.0);
         let shared = Arc::new(MainShared {
             gain: AtomicU32::new(gain.to_bits()),
+            listening: AtomicU8::new(Listening::Normal as u8),
+            dim: AtomicBool::new(false),
             meter: Meter::default(),
         });
         let main = MainOutput {
             shared: Arc::clone(&shared),
             gain: Glide::new(sample_rate, [gain]),
+            listener: Listener::new(sample_rate),
         };
         (main, MainControls { shared })
     }
@@ -368,13 +395,17 @@ impl Node for MainOutput {
             *right *= gain;
         }
         self.shared.meter.note(Peak::of(left, right));
-        for sample in left.iter_mut().chain(right) {
+        for sample in left.iter_mut().chain(right.iter_mut()) {
             *sample = within_full_level(*sample);
         }
+        // Relaxed: each value stands alone.
+        let listening = Listening::from_number(self.shared.listening.load(Ordering::Relaxed));
+        let dim = self.shared.dim.load(Ordering::Relaxed);
+        self.listener.process(listening, dim, left, right);
     }
 }
 
-fn within_full_level(sample: f32) -> f32 {
+pub(crate) fn within_full_level(sample: f32) -> f32 {
     let size = sample.abs();
     if size <= KNEE {
         sample

@@ -3254,6 +3254,8 @@ mod loop_tests;
 #[cfg(test)]
 mod loudness_tests;
 #[cfg(test)]
+mod loudness_match_tests;
+#[cfg(test)]
 mod main_tests;
 #[cfg(test)]
 mod make_way_tests;
