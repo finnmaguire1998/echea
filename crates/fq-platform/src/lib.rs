@@ -5,6 +5,7 @@
 pub mod about_mac;
 pub mod about_window;
 pub mod audio;
+pub mod audio_group;
 pub mod clipboard;
 pub mod clock;
 pub mod control;

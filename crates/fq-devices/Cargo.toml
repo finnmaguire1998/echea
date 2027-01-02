@@ -36,5 +36,9 @@ harness = false
 name = "recorded"
 harness = false
 
+[[bench]]
+name = "full_song"
+harness = false
+
 [lints]
 workspace = true

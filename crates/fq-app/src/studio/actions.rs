@@ -631,6 +631,11 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
             ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(kind) if kind == fq_devices::compressor::ID => "Add a compressor",
+            ActionId::AddEffect(kind) if kind == fq_devices::equaliser::ID => "Add an equaliser",
+            ActionId::AddEffect(kind) if kind == fq_devices::soften_s::ID => "Add Soften S",
+            ActionId::AddEffect(kind) if kind == fq_devices::cloud::ID => "Add a cloud",
+            ActionId::AddEffect(kind) if kind == fq_devices::halo::ID => "Add a halo",
+            ActionId::AddEffect(kind) if kind == fq_devices::smear::ID => "Add a smear",
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 => "Add an arpeggiator",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {

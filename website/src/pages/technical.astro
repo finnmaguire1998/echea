@@ -59,7 +59,7 @@ import { version } from '../release.js';
 <div><dt>Samples</dt><dd><span>32-bit floating point, with 64-bit inside filters where they need the precision.</span></dd></div>
 <div><dt>Timing</dt><dd><span>Blocks split at loop points and jumps. Notes start on their exact sample.</span></dd></div>
 <div><dt>Drum racks</dt><dd><span>Each pad is its own node, with its own instrument, effects, volume and pan. One faulty pad does not silence the others.</span></dd></div>
-<div><dt>Several cores</dt><dd><span>The engine can render independent tracks in parallel. The app does not do this yet: it renders on one audio thread.</span></dd></div>
+<div><dt>Several cores</dt><dd><span>A large song’s tracks are rendered in parallel, on the audio thread and up to three more. A small song stays on one, which saves energy.</span></dd></div>
 </dl></div></div></section>
 
 <section id="time"><div class="in"><div class="head"><h2>One beat, divided exactly</h2><p class="lead">Musical time is a whole number: 80,640 steps to a quarter note. That divides evenly by 3, 4, 5 and 7, so nothing drifts from rounding. This shows how finely time is counted, not the grids you can choose.</p></div>

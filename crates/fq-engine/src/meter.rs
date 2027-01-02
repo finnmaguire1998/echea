@@ -1,6 +1,6 @@
 //! How loud a sound is, for the screen to show.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// The highest level on each side, where 1 is full level. It can be higher.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -139,6 +139,52 @@ impl Reading {
     }
 }
 
+/// A short piece of a sound that an effect has started to play again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    /// How long before now the sound that it starts with was heard, in seconds.
+    pub back: f32,
+    /// How long it plays, in seconds.
+    pub length: f32,
+    /// How many octaves higher it plays. Below 0, it is lower.
+    pub octave: i8,
+    pub backwards: bool,
+    /// From -1 for the left to 1 for the right.
+    pub pan: f32,
+}
+
+impl Piece {
+    /// How many parts of a second times are counted in.
+    const PARTS: f32 = 10_000.0;
+    /// How finely the place between the speakers is counted.
+    const PAN: f32 = 100.0;
+
+    /// As one number that is never 0. Limits what does not fit.
+    fn pack(self) -> u64 {
+        // `as` limits these to what fits, and makes 0 of what is not a number.
+        let [b0, b1] = ((self.back * Self::PARTS) as u16).to_le_bytes();
+        let [l0, l1] = ((self.length * Self::PARTS) as u16).to_le_bytes();
+        let [pan] = ((self.pan * Self::PAN).round() as i8).to_le_bytes();
+        let [octave] = self.octave.to_le_bytes();
+        u64::from_le_bytes([b0, b1, l0, l1, pan, octave, self.backwards.into(), 1])
+    }
+
+    /// `None` for 0, which stands for no piece.
+    fn unpack(packed: u64) -> Option<Self> {
+        let [b0, b1, l0, l1, pan, octave, backwards, is_there] = packed.to_le_bytes();
+        (is_there != 0).then(|| Self {
+            back: f32::from(u16::from_le_bytes([b0, b1])) / Self::PARTS,
+            length: f32::from(u16::from_le_bytes([l0, l1])) / Self::PARTS,
+            octave: i8::from_le_bytes([octave]),
+            backwards: backwards != 0,
+            pan: f32::from(i8::from_le_bytes([pan])) / Self::PAN,
+        })
+    }
+}
+
+/// How many pieces are kept until someone takes them. The oldest are replaced first.
+const PIECES: usize = 32;
+
 /// Adds up numbers until someone takes the sum. One thread adds, another takes.
 #[derive(Default)]
 struct Total {
@@ -183,6 +229,10 @@ pub struct Readings {
     down_db: Highest,
     energy_in: Total,
     energy_out: Total,
+    /// Each is a [`Piece`] as one number, or 0.
+    pieces: [AtomicU64; PIECES],
+    /// Where the next piece goes. Only the thread that notes uses it.
+    next_piece: AtomicUsize,
 }
 
 impl Readings {
@@ -203,11 +253,33 @@ impl Readings {
         }
     }
 
+    /// Adds a piece that starts now, if anyone watches. Real-time safe.
+    pub fn note_piece(&self, piece: Piece) {
+        if self.is_watched() {
+            // Relaxed: only this thread uses it, and each piece stands alone.
+            let next = self.next_piece.load(Ordering::Relaxed) % PIECES;
+            self.next_piece.store(next + 1, Ordering::Relaxed);
+            if let Some(place) = self.pieces.get(next) {
+                place.store(piece.pack(), Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The pieces that started since the last call, in no particular order. Not for the audio
+    /// thread.
+    pub fn take_pieces(&self) -> Vec<Piece> {
+        // Relaxed: each piece stands alone.
+        let pieces = self.pieces.iter();
+        let pieces = pieces.map(|piece| piece.swap(0, Ordering::Relaxed));
+        pieces.filter_map(Piece::unpack).collect()
+    }
+
     /// Starts or stops watching. What was noted before is forgotten.
     pub fn watch(&self, on: bool) {
         // Relaxed: this value stands alone.
         if self.watched.swap(on, Ordering::Relaxed) != on {
             self.take();
+            self.take_pieces();
         }
     }
 
@@ -382,6 +454,54 @@ mod tests {
             let off = |found: f64, noted: f64| (found / noted - 1.0).abs();
             assert!(off(after.energy_in, 0.000_5) < 0.001, "{after:?}");
             assert!(off(after.energy_out, 0.000_25) < 0.001, "{after:?}");
+        }
+    }
+
+    #[test]
+    fn pieces_come_back_as_they_were_and_only_once() {
+        let piece = |i: usize| Piece {
+            back: i as f32 / 20.0,
+            length: 0.18,
+            octave: i as i8 % 3 - 1,
+            backwards: i % 2 == 1,
+            pan: i as f32 / 40.0 - 0.5,
+        };
+        let is_near = |a: &Piece, b: Piece| {
+            (a.back - b.back).abs() < 2e-4
+                && (a.length - b.length).abs() < 2e-4
+                && (a.pan - b.pan).abs() < 0.01
+                && (a.octave, a.backwards) == (b.octave, b.backwards)
+        };
+        let readings = Readings::default();
+        readings.note_piece(piece(1));
+        assert!(readings.take_pieces().is_empty(), "nobody watches");
+        readings.watch(true);
+        // Enough to go round, and the first ones are replaced.
+        (0..PIECES + 5).for_each(|i| readings.note_piece(piece(i)));
+        let taken = readings.take_pieces();
+        assert_eq!(taken.len(), PIECES);
+        for i in 5..PIECES + 5 {
+            assert!(taken.iter().any(|it| is_near(it, piece(i))), "{i}");
+        }
+        assert!(readings.take_pieces().is_empty());
+        readings.note_piece(piece(2));
+        readings.watch(false);
+        readings.watch(true);
+        assert!(
+            readings.take_pieces().is_empty(),
+            "the old one is forgotten"
+        );
+        // What does not fit is limited.
+        for odd in [f32::NAN, f32::INFINITY, -1.0] {
+            readings.note_piece(Piece {
+                back: odd,
+                length: odd,
+                pan: odd,
+                ..piece(0)
+            });
+            let taken = readings.take_pieces();
+            assert!((0.0..=7.0).contains(&taken[0].back), "{odd}");
+            assert!((-1.3..=1.3).contains(&taken[0].pan), "{odd}");
         }
     }
 
