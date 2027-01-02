@@ -220,7 +220,7 @@ impl Widget for NewsCard {
             y,
             ICON_BUTTON_WIDTH,
         );
-        for line in lines.chunks_exact(2) {
+        for line in lines.as_chunks::<2>().0 {
             y += ROW + GAP;
             put(line[0], PADDING, y, inside - SHOW_WIDTH - GAP);
             put(line[1], width - PADDING - SHOW_WIDTH, y, SHOW_WIDTH);
