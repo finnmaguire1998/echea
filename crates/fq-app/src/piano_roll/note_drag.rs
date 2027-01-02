@@ -60,7 +60,11 @@ impl PianoRoll {
             }
             return;
         }
+        let behind = self.behind_press.take();
         if let Some(choice) = self.choice_box.take() {
+            if !choice.drawn {
+                self.asked_part = behind;
+            }
             self.finish_box(&choice);
         }
         self.finish_loudness();
@@ -257,7 +261,7 @@ impl PianoRoll {
             return;
         }
         if !grid.contains(point) {
-            self.press_bar(size.area(), point);
+            self.press_bar(size.area(), point, held.shift);
             return;
         }
         self.anchor = None;
@@ -276,6 +280,19 @@ impl PianoRoll {
         // Two quick clicks can be on different things, which is not a double click.
         let is_double = clicks == 2 && self.pressed_note == on;
         self.pressed_note = on;
+        // A faint note is not there to be changed. A click goes to its part, and a drag
+        // from it draws a box.
+        if old.is_none() && !held.shift {
+            let (row, tick) = self.place(size, point);
+            let pitch = usize::try_from(row).ok();
+            let pitch = pitch.and_then(|row| self.rows.pitch(row));
+            let behind = pitch.and_then(|pitch| self.behind_at(pitch, tick.floor() as i64));
+            if behind.is_some() {
+                self.press_box(size, point, false);
+                self.behind_press = behind;
+                return;
+            }
+        }
         let adds = self.draws || is_double;
         match old {
             Some(target) if held.shift => {

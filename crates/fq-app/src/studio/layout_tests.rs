@@ -592,11 +592,23 @@ fn the_tools_sit_beside_expand() {
         snap,
         quantise,
         reshape,
+        choose_notes,
+        others,
         note_menu,
         expand,
         ..
     } = t.studio.ids;
-    let tools = [length, grid, draw, snap, quantise, reshape, note_menu];
+    let tools = [
+        length,
+        grid,
+        draw,
+        snap,
+        quantise,
+        reshape,
+        choose_notes,
+        others,
+        note_menu,
+    ];
     // There is something to quantise.
     t.click(60, 0);
     for (size, expands) in [((1280.0, 800.0), true), (SMALLEST, false)] {
@@ -604,12 +616,13 @@ fn the_tools_sit_beside_expand() {
         let rect = |id| t.studio.tree.rect(id);
         // The smallest window has no room for Reshape beside the tabs, so it is in More.
         let mut shown = tools.to_vec();
-        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 28.0];
-        if !expands {
-            shown.remove(5);
-            widths.remove(5);
-            assert!(!t.is_visible(reshape));
-        }
+        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 76.0, 100.0, 28.0];
+        // With the buttons for steps and rows as well, Choose and Other tracks are in the
+        // menu at the first window size, and Reshape too in the smallest one.
+        let folded = if expands { 6..8 } else { 5..8 };
+        shown.drain(folded.clone());
+        widths.drain(folded);
+        assert_eq!(t.is_visible(reshape), expands);
         assert_eq!(
             shown.iter().map(|id| rect(*id).w).collect::<Vec<_>>(),
             widths
@@ -629,9 +642,12 @@ fn the_tools_sit_beside_expand() {
             assert_eq!(rect(id).y, rect(tabs).y + 8.0);
         }
     }
-    // Reshape goes first and then Quantise, and both are in the menu then. After that, the
+    // Other tracks, Choose, the rows, Steps, Reshape and Quantise go first, in that order,
+    // and all are in the menu then. After that, the
     // one at the right goes first, and never over the tabs.
     // Before a tool that cannot be folded goes, the tabs close up as far as they can.
+    // The widest of these would open the list of instruments, which takes room.
+    t.close_instruments();
     t.resize((420.0, 420.0));
     let close = t.studio.tree.rect(tabs).w;
     t.resize((1280.0, 800.0));
@@ -646,26 +662,34 @@ fn the_tools_sit_beside_expand() {
         (close, 316.0),
         (usual, 394.0),
         (usual, 474.0),
+        // Steps and the choice of rows come back between Reshape and Choose. A window this
+        // wide also has the rail down its left side.
+        (usual, 742.0 + crate::rail::WIDTH),
+        (usual, 850.0 + crate::rail::WIDTH),
     ]
     .map(width);
-    let [one, two, three, four, five, six, all] = widths;
-    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6].map(|i| &shown[i..=i] == "x");
+    let [one, two, three, four, five, six, seven, eight, all] = widths;
+    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|i| &shown[i..=i] == "x");
     for (width, shown) in [
-        (all, "xxxxxxx"),
-        (all - 1.0, "xxxxx.x"),
-        (six, "xxxxx.x"),
-        (six - 1.0, "xxxx..x"),
-        (five, "xxxx..x"),
-        (five - 1.0, "xxxx..."),
-        (four, "xxxx..."),
-        (four - 1.0, "xxx...."),
-        (three, "xxx...."),
-        (three - 1.0, "xx....."),
-        (two, "xx....."),
-        (two - 1.0, "x......"),
-        (one, "x......"),
-        (one - 1.0, "......."),
-        (all, "xxxxxxx"),
+        (all, "xxxxxxxxx"),
+        (all - 1.0, "xxxxxxx.x"),
+        (eight, "xxxxxxx.x"),
+        (eight - 1.0, "xxxxxx..x"),
+        (seven, "xxxxxx..x"),
+        (seven - 1.0, "xxxxx...x"),
+        (six, "xxxxx...x"),
+        (six - 1.0, "xxxx....x"),
+        (five, "xxxx....x"),
+        (five - 1.0, "xxxx....."),
+        (four, "xxxx....."),
+        (four - 1.0, "xxx......"),
+        (three, "xxx......"),
+        (three - 1.0, "xx......."),
+        (two, "xx......."),
+        (two - 1.0, "x........"),
+        (one, "x........"),
+        (one - 1.0, "........."),
+        (all, "xxxxxxxxx"),
     ] {
         let shown = shows(shown);
         t.resize((width, 420.0));

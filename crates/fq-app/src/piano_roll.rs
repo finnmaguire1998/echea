@@ -54,6 +54,7 @@ mod keyboard;
 mod lane_keys;
 mod lower_lane;
 mod note_drag;
+mod others;
 mod paint;
 mod part_end;
 mod row_edit;
@@ -220,6 +221,18 @@ pub enum NoteAction {
     Quantise,
     /// Opens or closes the panel. Only in the menu while its button does not fit.
     Reshape,
+    /// Opens or closes the panel that chooses notes by what they are.
+    Choose,
+    /// Chooses every note on the keyboard's row.
+    ChooseRow,
+    /// The same, as well as those chosen already.
+    AddRow,
+    /// Plays the chosen notes and nothing else.
+    PlayChosen,
+    /// Shows or hides the notes of other tracks behind this part.
+    ShowOthers,
+    /// Goes to the part of a faint note.
+    SwitchPart,
     /// The upper of two low notes that crowd each other goes up an octave.
     OpenUp,
     /// Shows or hides the marks under crowded low notes.
@@ -232,8 +245,11 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 25] = [
         Self::ChooseAll,
+        Self::Choose,
+        Self::ChooseRow,
+        Self::AddRow,
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -248,6 +264,9 @@ impl NoteAction {
         Self::StretchShorter,
         Self::EditLane,
         Self::ToKey,
+        Self::PlayChosen,
+        Self::ShowOthers,
+        Self::SwitchPart,
         Self::OpenUp,
         Self::MarkCrowded,
         Self::Tidy,
@@ -431,6 +450,13 @@ pub struct PianoRoll {
     crowding: Crowding,
     /// Whether to mark them.
     marks_crowded: bool,
+    /// Whether other tracks' notes show behind the part.
+    show_others: bool,
+    /// What other tracks play while this part does.
+    behind: Vec<others::Behind>,
+    /// The part of the faint note that the pointer went down on, until it goes up.
+    behind_press: Option<(TrackId, ClipId)>,
+    asked_part: Option<(TrackId, ClipId)>,
     /// Loudness that is being changed with the pointer, and what to go back to.
     loudness: Option<(velocity::Drag, Before)>,
     /// What the pedal and each wheel do, in the order of [`MoveKind::ALL`].
@@ -663,6 +689,10 @@ impl PianoRoll {
             untidy: BTreeSet::new(),
             crowding: Crowding::default(),
             marks_crowded: true,
+            show_others: false,
+            behind: Vec::new(),
+            behind_press: None,
+            asked_part: None,
         };
         roll.show(song);
         roll.first_middle = Some(roll.middle_of_notes());
@@ -740,6 +770,7 @@ impl PianoRoll {
         let (snap, draws) = (self.snap, self.draws);
         let (shows_lane, lane) = (self.shows_lane, self.lane);
         let marks = self.marks_crowded;
+        let others = self.show_others;
         let copied = std::mem::take(&mut self.copied);
         let copied_moves = std::mem::take(&mut self.copied_moves);
         let mut playing = std::mem::take(&mut self.playing);
@@ -750,6 +781,7 @@ impl PianoRoll {
         (self.copied, self.shows_lane, self.lane) = (copied, shows_lane, lane);
         self.copied_moves = copied_moves;
         self.marks_crowded = marks;
+        self.show_others = others;
         self.set_grid(grid);
         self.auto = auto;
         (self.keep_in_key, self.only_key) = in_key;
@@ -841,6 +873,10 @@ impl PianoRoll {
         let old_length = std::mem::replace(&mut self.length, length);
         self.show_pitched_rows();
         self.length = old_length;
+        self.behind = match self.clip {
+            Some(clip) if self.show_others => others::behind(song, self.track, clip, length),
+            _ => Vec::new(),
+        };
         let has_row = |(_, note): &&(NoteId, Note)| self.rows.row(note.pitch).is_some();
         self.hidden = self.notes.len() - self.notes.iter().filter(has_row).count();
         self.new_id = song.new_note_id();
@@ -1386,6 +1422,7 @@ impl PianoRoll {
 
     /// Puts everything back as it was before the drag. Returns whether there was one.
     fn cancel_drag(&mut self) -> bool {
+        self.behind_press = None;
         if self.end_drag.take().is_some() {
             self.fit_content();
             return true;
@@ -1669,7 +1706,7 @@ impl PianoRoll {
     }
 
     /// Presses a scroll bar, or beside one, if there is one here.
-    fn press_bar(&mut self, roll: Rect, [x, y]: [f32; 2]) {
+    fn press_bar(&mut self, roll: Rect, [x, y]: [f32; 2], keeps: bool) {
         let (grid, below) = (self.grid(roll), self.lane_area(roll).h);
         let (x, y) = (x - grid.x, y - grid.y);
         // Beside the bar, move by one view.
@@ -1679,7 +1716,13 @@ impl PianoRoll {
             Some((start, _)) => Ok(at - start),
             None => Err(false),
         };
-        if y >= grid.h + below && (0.0..grid.w).contains(&x) {
+        if x < 0.0 && (0.0..grid.h).contains(&y) {
+            let row = self.down.at(y).floor();
+            let pitch = self.rows.pitch(row.max(0.0) as usize);
+            if let Some(pitch) = pitch {
+                self.choose_row(pitch, keeps);
+            }
+        } else if y >= grid.h + below && (0.0..grid.w).contains(&x) {
             match page(&mut self.across, x, grid.w) {
                 Ok(held) => self.held_bar = Some(HeldBar::Across(held)),
                 Err(moved) => drop(self.moved(moved, false)),

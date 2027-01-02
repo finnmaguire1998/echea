@@ -340,6 +340,9 @@ pub fn all() -> Vec<ActionId> {
         MatchMac,
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
+        Note(NoteAction::Choose),
+        Note(NoteAction::ChooseRow),
+        Note(NoteAction::AddRow),
         Note(NoteAction::Cut),
         Note(NoteAction::Copy),
         Note(NoteAction::Paste),
@@ -354,6 +357,9 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::StretchShorter),
         Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
+        Note(NoteAction::PlayChosen),
+        Note(NoteAction::ShowOthers),
+        Note(NoteAction::SwitchPart),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
         Note(NoteAction::Tidy),
@@ -557,6 +563,12 @@ impl ActionId {
                     RowChoice::Clear => "notes.row_clear",
                 },
                 NoteAction::Reshape => "notes.reshape",
+                NoteAction::Choose => "notes.choose",
+                NoteAction::ChooseRow => "notes.choose_row",
+                NoteAction::AddRow => "notes.add_row",
+                NoteAction::PlayChosen => "notes.play_chosen",
+                NoteAction::ShowOthers => "notes.show_other_tracks",
+                NoteAction::SwitchPart => "notes.switch_track",
             },
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
@@ -854,6 +866,12 @@ impl ActionId {
                 NoteAction::Tidy => "clean doubled double short stray mistakes",
                 NoteAction::Row(_) => "drum turn rotate shift repeat empty pattern",
                 NoteAction::Reshape => "transform change tools",
+                NoteAction::Choose => "select alike similar every loudness length",
+                NoteAction::ChooseRow => "select pitch note name drum",
+                NoteAction::AddRow => "select also more",
+                NoteAction::PlayChosen => "hear listen selection preview",
+                NoteAction::ShowOthers => "ghost faint tracks behind",
+                NoteAction::SwitchPart => "ghost faint go to track",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
@@ -1024,6 +1042,12 @@ impl ActionId {
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
+                | NoteAction::Choose
+                | NoteAction::ChooseRow
+                | NoteAction::AddRow
+                | NoteAction::PlayChosen
+                | NoteAction::ShowOthers
+                | NoteAction::SwitchPart
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
                 | NoteAction::Tidy
@@ -1521,6 +1545,9 @@ mod tests {
             "theme.match",
             "view.restore_shortcuts",
             "notes.choose_all",
+            "notes.choose",
+            "notes.choose_row",
+            "notes.add_row",
             "notes.cut",
             "notes.copy",
             "notes.paste",
@@ -1535,6 +1562,9 @@ mod tests {
             "notes.stretch_shorter",
             "notes.edit_lane",
             "notes.to_key",
+            "notes.play_chosen",
+            "notes.show_other_tracks",
+            "notes.switch_track",
             "notes.open_up",
             "notes.mark_crowded",
             "notes.tidy",

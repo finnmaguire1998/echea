@@ -136,7 +136,10 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Fill makes the last beat or bar of a drum part busier, with new hits that grow louder. Dice gives another fill, and with hits chosen only their drums are filled.
 - Add a second note above or below each one, up to two octaves away, at a loudness of its own. In a part with a key, it counts in steps of the key.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
-- Hear a note as you add or move it.
+- Hear a note as you add or move it, for as long as you hold it.
+- Choose notes that are alike with "Choose…": by note name or drum, loudness, length, every 2nd to 8th one, or where they fall in the bar, and turn the choice round. A click on a row's name chooses the whole row.
+- Show the notes of other tracks faintly behind the ones you are writing, and click one to go to its clip. Drums are left out.
+- Play only the chosen notes.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
 - See the chosen note's start, length, pitch and loudness above the notes, and type new ones. With several notes, "+3" or "-10" moves them all.
 - "Tidy up notes…" shows double hits and very short, soft notes, and removes the ones you leave ticked.

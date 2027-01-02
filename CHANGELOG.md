@@ -50,6 +50,8 @@ The first version. It runs on macOS.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
 - Add a second note above or below each one, for octaves, fifths and thirds.
+- Choose notes that are alike, such as every second kick, and click a row's name to choose the row.
+- See other tracks' notes behind yours, and play only the chosen notes.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.

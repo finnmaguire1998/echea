@@ -109,7 +109,7 @@ impl Test {
         let folded = tools.map(|tool| !self.is_visible(tool));
         let expected = note_items(
             folded,
-            self.roll().marks_crowded(),
+            [self.roll().marks_crowded(), self.roll().shows_others()],
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
@@ -825,13 +825,16 @@ fn an_outline_shows_what_a_click_would_add() {
 fn each_new_pitch_is_heard_once_while_dragging() {
     let mut t = Test::with_notes(&[(60, 4 * STEP, 8 * STEP)]);
     t.down(t.at(60, 6 * STEP));
-    assert_eq!(t.listen(1_000), 0.0);
+    // The note is heard for as long as it is held.
+    assert!(t.listen(4_800) > 0.05);
     let up = t.at(64, 6 * STEP);
     t.to(up);
     assert!(t.listen(4_800) > 0.05);
     t.listen(20_000);
     t.to([up[0] + 60.0, up[1]]);
     t.up([up[0] + 60.0, up[1]]);
+    // It fades, and is not played again.
+    t.listen(20_000);
     assert_eq!(t.listen(4_800), 0.0, "letting go does not play it again");
 }
 
@@ -2041,11 +2044,12 @@ fn more_shows_what_can_be_used() {
     let mut t = Test::new();
     // Wide enough for Reshape to have its own button, so More does not list it.
     t.resize((1280.0, 700.0));
-    assert_eq!(t.usable(), [MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [ShowOthers, MarkCrowded, Fit]);
     t.click(127, 0);
     let mut expected = NoteAction::ALL.to_vec();
     // Join needs two notes of one pitch, and this one does not move.
     let faint = [
+        SwitchPart,
         Paste,
         OctaveUp,
         Join,
@@ -2062,7 +2066,20 @@ fn more_shows_what_can_be_used() {
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
-    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Tidy, Fit]);
+    assert_eq!(
+        t.usable(),
+        [
+            ChooseAll,
+            Choose,
+            ChooseRow,
+            AddRow,
+            Paste,
+            ShowOthers,
+            MarkCrowded,
+            Tidy,
+            Fit
+        ]
+    );
     t.click(0, 4);
     assert!(t.usable().contains(&OctaveUp) && !t.usable().contains(&OctaveDown));
     t.shortcut('a');
@@ -2089,7 +2106,13 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::StretchShorter
             | NoteAction::EditLane
             | NoteAction::OpenUp
-            | NoteAction::MarkCrowded => unreachable!("it is passed over below"),
+            | NoteAction::MarkCrowded
+            | NoteAction::Choose
+            | NoteAction::ChooseRow
+            | NoteAction::AddRow
+            | NoteAction::PlayChosen
+            | NoteAction::ShowOthers
+            | NoteAction::SwitchPart => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
             NoteAction::OctaveDown => return t.key(Key::PageDown),
@@ -2109,6 +2132,12 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp
+                | NoteAction::Choose
+                | NoteAction::ChooseRow
+                | NoteAction::AddRow
+                | NoteAction::PlayChosen
+                | NoteAction::ShowOthers
+                | NoteAction::SwitchPart
                 | NoteAction::MarkCrowded
                 | NoteAction::Tidy
         ) {
@@ -2825,7 +2854,7 @@ impl Test {
     }
 
     /// The same on a drum track.
-    fn opened_drums_with(notes: &[(u8, i64, i64)]) -> Self {
+    pub(super) fn opened_drums_with(notes: &[(u8, i64, i64)]) -> Self {
         let mut t = Self::as_opened(None);
         t.run(ActionId::AddTrack(drum_kit::ID));
         t.run(ActionId::Steps);

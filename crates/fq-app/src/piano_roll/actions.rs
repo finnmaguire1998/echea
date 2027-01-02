@@ -1,6 +1,7 @@
 //! What the menus and shortcuts do with notes: cutting, copying, quantising and the like.
 
 use super::*;
+use crate::note_rules::Rules;
 
 impl PianoRoll {
     /// Whether an action would do anything now.
@@ -12,11 +13,19 @@ impl PianoRoll {
             NoteAction::Fit => true,
             _ if self.is_dragging() => false,
             NoteAction::Row(choice) => self.can_change_row(self.pitch, choice),
-            NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Tidy => {
-                self.reachable().next().is_some()
-            }
+            NoteAction::ChooseAll
+            | NoteAction::Choose
+            | NoteAction::Quantise
+            | NoteAction::Tidy => self.reachable().next().is_some(),
             // A part with no notes can be given a melody, or a rhythm if it has drums.
             NoteAction::Reshape => !self.is_drums() || !self.drums().is_empty(),
+            NoteAction::ChooseRow | NoteAction::AddRow => {
+                let pitch = self.pitch;
+                self.reachable().any(|(_, note)| note.pitch == pitch)
+            }
+            NoteAction::ShowOthers => self.can_show_others(),
+            NoteAction::SwitchPart => self.seen_behind().next().is_some(),
+            NoteAction::PlayChosen => !self.chosen.is_empty(),
             NoteAction::Paste => !self.copied.is_empty(),
             NoteAction::Cut
             | NoteAction::Copy
@@ -48,7 +57,13 @@ impl PianoRoll {
         }
         if !matches!(
             action,
-            NoteAction::Fit | NoteAction::Reshape | NoteAction::MarkCrowded | NoteAction::Tidy
+            NoteAction::Fit
+                | NoteAction::Reshape
+                | NoteAction::MarkCrowded
+                | NoteAction::Tidy
+                | NoteAction::ShowOthers
+                | NoteAction::PlayChosen
+                | NoteAction::Choose
         ) {
             self.anchor = None;
         }
@@ -142,9 +157,52 @@ impl PianoRoll {
             NoteAction::OpenUp => self.open_up(),
             NoteAction::Row(choice) => self.change_row(self.pitch, choice),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
-            // The studio does this.
-            NoteAction::Reshape | NoteAction::Tidy => {}
+            NoteAction::ChooseRow => self.choose_row(self.pitch, false),
+            NoteAction::AddRow => self.choose_row(self.pitch, true),
+            NoteAction::ShowOthers => self.show_others = !self.show_others,
+            NoteAction::SwitchPart => self.ask_for_part(),
+            // The studio does these.
+            NoteAction::Reshape
+            | NoteAction::Tidy
+            | NoteAction::Choose
+            | NoteAction::PlayChosen => {}
         }
+    }
+
+    /// Chooses exactly the notes that fit these rules.
+    pub fn choose_matching(&mut self, rules: &Rules) {
+        if self.is_dragging() {
+            return;
+        }
+        self.chosen = rules.matching(self.reachable());
+        (self.anchor, self.key_place) = (None, false);
+    }
+
+    /// The drum rows, from the top, if the rows are drums.
+    pub fn drum_rows(&self) -> Option<Vec<(u8, String)>> {
+        let rows = 0..self.rows.len();
+        let rows = rows.filter_map(|row| Some((self.rows.pitch(row)?, self.row_name(row))));
+        self.is_drums().then(|| rows.collect())
+    }
+
+    /// Chooses every note on this row, as well as those chosen already if `keeps`.
+    pub(super) fn choose_row(&mut self, pitch: u8, keeps: bool) {
+        let rules = Rules {
+            pitches: 1_u128.checked_shl(pitch.into()),
+            ..Rules::default()
+        };
+        let row = rules.matching(self.reachable());
+        if !keeps {
+            self.chosen.clear();
+        }
+        self.chosen.extend(row);
+        self.anchor = None;
+    }
+
+    /// Puts the keyboard's place on this row.
+    #[cfg(test)]
+    pub fn set_keyboard_pitch(&mut self, pitch: u8) {
+        self.pitch = pitch;
     }
 
     /// Remembers a right-click, for the menu.
