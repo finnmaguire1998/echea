@@ -53,7 +53,7 @@ use crate::{
     pack_window::PackWindow,
     packs::Library,
     panel_file, part_length,
-    piano_roll::{NoteAction, PianoRoll},
+    piano_roll::{Cause, NoteAction, PianoRoll},
     rail::Rail,
     record_file, reshape_panel,
     shell::{
@@ -817,6 +817,8 @@ impl<O: Output> Studio<O> {
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
+        self.tracks.list.timeline().set_motion(motion);
+        self.roll().set_motion(motion);
     }
 
     /// The time that the next frame shows.
@@ -1983,6 +1985,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         let undone = self.history.undo();
         if undone {
+            self.roll().expect(Cause::History);
             self.choose_after(&before);
             self.show_song();
             self.choose_again(&before, chosen);
@@ -2004,6 +2007,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         let redone = self.history.redo();
         if redone {
+            self.roll().expect(Cause::History);
             self.choose_after(&before);
             self.show_song();
             self.choose_again(&before, chosen);
@@ -2649,7 +2653,11 @@ fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
     };
     let button = icon_button(Icon::Record, name, ActionId::Record, shortcuts)
         .about("Records the notes you play, on your computer keyboard or a MIDI keyboard.");
-    lit_if(recording, button)
+    if recording {
+        lit_if(recording, button).swelling()
+    } else {
+        button
+    }
 }
 
 /// Lit while the metronome is on.
@@ -3058,6 +3066,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod movement_tests;
 #[cfg(test)]
 mod new_sound_tests;
 #[cfg(test)]

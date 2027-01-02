@@ -75,6 +75,10 @@ impl PianoRoll {
         if drag.removes && !drag.changed {
             return self.commands.push(Command::RemoveNote(drag.id));
         }
+        // They are already where the drag showed them.
+        if !drag.commands.is_empty() {
+            self.expect(Cause::Still);
+        }
         self.commands.extend(drag.commands);
         if matches!(drag.kind, DragKind::Stretch(_)) {
             // The same notes stay chosen.
@@ -273,6 +277,7 @@ impl PianoRoll {
         if kind == DragKind::Draw {
             self.hear(note);
             commands = self.place_notes(&[(id, note)]);
+            self.glides.grow(id);
             self.chosen.clear();
         } else {
             if !self.chosen.contains(&id) {

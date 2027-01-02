@@ -274,6 +274,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 ## Window and appearance
 
+- What an edit changed glides or fades into place, so you can follow it, and so does the view when it fits the song. With "Reduce motion" on in System Settings, nothing slides.
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
 - "Match the Mac", beside the themes, turns the app light and dark with the Mac. In the dark it uses Charcoal or Black, whichever you used last.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.

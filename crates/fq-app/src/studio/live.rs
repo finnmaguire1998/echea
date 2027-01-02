@@ -637,6 +637,7 @@ impl<O: Output> Studio<O> {
         }
         if changed {
             // Unlike other new notes, these were just heard, so they need no preview.
+            self.roll().expect(Cause::Still);
             self.show_notes();
         }
         changed
@@ -845,6 +846,7 @@ impl<O: Output> Studio<O> {
         }
         self.roll().follow();
         self.tracks.list.timeline().follow();
+        self.roll().expect(Cause::Still);
         self.show_notes();
         self.show_played(pitch);
         self.note_message = Some(message);
