@@ -306,17 +306,20 @@ impl<O: Output> Studio<O> {
         if !whole {
             self.put_loop_back(&take);
         }
+        // Notes do not change under a held pointer, so what is left is added when it lets go,
+        // and still needs to know what take it was.
+        if !self.live.finished.is_empty() {
+            self.live.ending = Some(take);
+        }
     }
 
     /// Gives a take of set length its part, which is as long as the take, before the first
     /// note that has nowhere to go.
     pub(super) fn add_take_clip(&mut self, pass: Pass, note: &RecordedNote) {
-        let Some(take) = self.live.set.as_ref().or(self.live.ending.as_ref()) else {
+        let takes = [self.live.set.as_ref(), self.live.ending.as_ref()];
+        let Some(take) = takes.into_iter().flatten().find(|take| take.pass == pass) else {
             return;
         };
-        if take.pass != pass {
-            return;
-        }
         let window = take.start..take.start + take.length;
         let song = self.history.song();
         let Some((clip, commands)) = recorder::take_clip(song, note, window) else {

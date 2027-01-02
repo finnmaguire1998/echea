@@ -568,7 +568,12 @@ impl<O: Output> Studio<O> {
         self.live.recorder.catch_up(now_nanos());
         self.take_finished();
         let rubbed = self.rub_out();
-        self.add_finished() || rubbed
+        let changed = self.add_finished();
+        // Once its notes are in, a take that has ended is done with.
+        if self.live.finished.is_empty() {
+            self.live.ending = None;
+        }
+        changed || rubbed
     }
 
     /// Keeps what was played for Keep, unless Record takes it.
@@ -759,6 +764,7 @@ impl<O: Output> Studio<O> {
         self.live.midi_held.clear();
         self.forget_rubbing();
         self.live.set = None;
+        self.live.ending = None;
         self.live.recorder.clear();
         self.live.recorder.release_controls();
         self.live.memory.clear();

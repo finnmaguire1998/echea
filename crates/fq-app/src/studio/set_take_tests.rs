@@ -353,29 +353,63 @@ fn until_i_stop_records_as_before() {
 
 #[test]
 fn it_goes_round_without_a_gap_or_a_stuck_note() {
-    let mut t = Test::set_to(1).with_no_part();
-    t.shortcut('r');
-    t.wait(STEP);
-    t.play('a');
-    t.wait(BAR);
-    assert!(!t.is_recording());
-    t.lift('a');
-    // The playhead goes on at the same speed as it passes where the loop starts again.
-    let mut last = t.studio.sound.position().unwrap();
-    let mut wraps = 0;
-    for _ in 0..2 * BAR / STEP {
+    // From stopped, and while playing, where the loop is set as the song runs.
+    for playing in [false, true] {
+        let mut t = Test::set_to(1).with_no_part();
+        if playing {
+            t.studio.toggle_playing();
+            t.wait(STEP);
+        }
+        t.shortcut('r');
         t.wait(STEP);
-        let now = t.studio.sound.position().unwrap();
-        let passed = (now - last).rem_euclid(bar_start(1));
-        assert!((passed - STEP_TICKS).abs() <= 2, "{last} to {now}");
-        wraps += i32::from(now < last);
-        last = now;
+        let mut last = t.studio.sound.position().unwrap();
+        let mut wraps = 0;
+        // The take begins at once from stopped, and at the next bar line while playing.
+        let down = if playing { 20 } else { 8 };
+        for step in 0..4 * BAR / STEP {
+            // Down inside the take, and still held as it first goes round.
+            if step == down {
+                t.play('a');
+            }
+            if step == down + 20 {
+                assert!(!t.is_recording(), "{playing}");
+                t.lift('a');
+            }
+            t.wait(STEP);
+            let now = t.studio.sound.position().unwrap();
+            let passed = (now - last).rem_euclid(bar_start(1));
+            assert!(
+                (passed - STEP_TICKS).abs() <= 2,
+                "{playing}: {last} to {now}"
+            );
+            wraps += i32::from(now < last);
+            last = now;
+        }
+        assert!(wraps >= 2, "{playing}");
+        assert_eq!(t.all_notes().len(), 1, "{playing}");
+        // With the notes taken out, nothing is left sounding.
+        t.shortcut('z');
+        t.wait(2 * BAR);
+        assert!(t.listen(STEP) < 1e-4, "{playing}: nothing still sounds");
     }
-    assert_eq!(wraps, 2);
-    // With the notes taken out, nothing is left sounding.
-    t.shortcut('z');
+}
+
+#[test]
+fn a_take_that_ends_under_a_held_pointer_still_has_its_whole_part() {
+    let mut t = Test::set_to(4).with_no_part();
+    t.shortcut('r');
+    t.wait(2 * BAR + STEP);
+    t.play('a');
+    let point = t.middle(t.studio.ids.time);
+    t.down(point);
     t.wait(2 * BAR);
-    assert!(t.listen(STEP) < 1e-4, "nothing still sounds");
+    assert!(!t.is_recording());
+    t.send(Event::PointerCancel);
+    t.lift('a');
+    t.wait(STEP);
+    assert_eq!(t.all_notes().len(), 1);
+    assert_eq!(t.part_times(), [(0, bar_start(4))]);
+    assert_eq!(t.loop_now(), whole(4));
 }
 
 #[test]
