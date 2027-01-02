@@ -16,13 +16,14 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::SystemTime,
 };
 
 use fq_compiler::Sounds;
 use fq_devices::{recorded, sampler, sound_track};
 use fq_engine::sample::{LongSound, Side, SmallSound, SoundData, free_unused};
 use fq_format::Media;
-use fq_media::{Audio, Overview, Refused, Samples, peaks::Peaks};
+use fq_media::{Audio, LongAudio, Overview, Refused, Samples, peaks::Peaks};
 use fq_model::{Song, SoundFile};
 
 use crate::{
@@ -56,7 +57,7 @@ pub struct Prepared {
 /// A file that was read and kept, and is not in the song yet.
 pub struct Added {
     pub sound: SoundFile,
-    pub data: Prepared,
+    pub data: Ready,
     /// For its track or pad.
     pub name: String,
     /// The whole file, in case it has to be kept somewhere else after all.
@@ -68,6 +69,8 @@ pub struct Batch {
     /// What to do with them.
     pub plan: Plan,
     pub added: Vec<Added>,
+    /// All of the files, whether or not they have been read.
+    pub paths: Vec<PathBuf>,
     /// A sentence for each file that was refused.
     pub refused: Vec<String>,
     /// How many files there were.
@@ -93,9 +96,12 @@ enum Form {
 /// A file by its name in `media/`, and what it is read for.
 type Key = (String, Form);
 
+/// How a file's bytes become a sound that is ready, with its sample rate.
+type Decode = fn(&[u8]) -> Result<(u32, Ready), Refused>;
+
 /// A file that is ready to play, in the form that was asked for. Copies share it.
 #[derive(Clone)]
-enum Ready {
+pub enum Ready {
     Sampler(Prepared),
     Recording(Option<(u64, u64)>, SmallSound),
     Timeline(LongSound, Arc<Overview>),
@@ -145,6 +151,10 @@ enum Job {
     Bring(u64, Vec<PathBuf>, Media),
     /// Read a file that someone chose, and keep a copy.
     Add(PathBuf, Media),
+    /// The same for the timeline.
+    AddLong(PathBuf, Media),
+    /// Find out how long a file is, for the outline of where it would go.
+    Measure(PathBuf),
     /// Keep a copy here too.
     Keep(Arc<Vec<u8>>, String, Media),
     /// Read a sound of the song, which says that it has this many frames.
@@ -154,6 +164,7 @@ enum Job {
 enum Done {
     Brought(u64, Result<Vec<String>, String>),
     Added(Result<Added, String>),
+    Measured(PathBuf, Result<Length, String>),
     Kept(Result<(), String>),
     Loaded(Key, Result<Ready, Trouble>),
 }
@@ -185,6 +196,12 @@ pub struct Loader {
     peaks: BTreeMap<String, Arc<Peaks>>,
     /// What the sounds of the timeline look like.
     overviews: BTreeMap<String, Arc<Overview>>,
+    /// How many seconds each file that was measured lasts, or `None` while it is read or if
+    /// it cannot be.
+    lengths: BTreeMap<PathBuf, Option<Result<Length, String>>>,
+    measuring: usize,
+    /// How each file that was refused looked then.
+    refused: BTreeMap<PathBuf, Stamp>,
     /// Every sound in `sounds` and its length, from the oldest.
     known: Vec<(Key, u64)>,
     troubles: BTreeMap<Key, Trouble>,
@@ -211,6 +228,9 @@ impl Loader {
             sounds: Sounds::default(),
             peaks: BTreeMap::new(),
             overviews: BTreeMap::new(),
+            lengths: BTreeMap::new(),
+            measuring: 0,
+            refused: BTreeMap::new(),
             known: Vec::new(),
             troubles: BTreeMap::new(),
             #[cfg(test)]
@@ -224,7 +244,6 @@ impl Loader {
     }
 
     /// Where this sound of the timeline is loud and where it is quiet, once it is ready.
-    #[cfg_attr(not(test), expect(dead_code, reason = "#106 draws it"))]
     pub fn overview(&self, file: &str) -> Option<&Arc<Overview>> {
         self.overviews.get(file)
     }
@@ -232,6 +251,44 @@ impl Loader {
     /// Why this sound cannot be played, if it was tried.
     pub fn trouble(&self, file: &str) -> Option<Trouble> {
         trouble(&self.troubles, file)
+    }
+
+    /// How many seconds this file lasts. The first call asks the thread to find out.
+    pub fn length(&mut self, path: &Path) -> Option<f64> {
+        // A file that was refused may have been mended since.
+        let stale = matches!(self.lengths.get(path), Some(Some(Err(_))))
+            && self.refused.get(path) != Some(&stamp(path));
+        if let Some(found) = self.lengths.get(path)
+            && !stale
+        {
+            return found
+                .as_ref()
+                .and_then(|found| found.as_ref().ok())
+                .map(|found| found.seconds);
+        }
+        self.lengths.insert(path.to_owned(), None);
+        self.measuring += 1;
+        self.send(Job::Measure(path.to_owned()));
+        None
+    }
+
+    /// What the file that has been measured holds, as a sound kept with a song is named.
+    pub fn print(&self, path: &Path) -> Option<&str> {
+        let found = self.lengths.get(path)?.as_ref()?;
+        found.as_ref().ok().map(|found| found.print.as_str())
+    }
+
+    /// How many samples the file that has been measured has.
+    pub fn frames(&self, path: &Path) -> Option<u64> {
+        let found = self.lengths.get(path)?.as_ref()?;
+        found.as_ref().ok().map(|found| found.frames)
+    }
+
+    /// Why this file would be refused on the timeline, once [`length`](Self::length) has
+    /// asked and the answer has come.
+    pub fn why_not(&self, path: &Path) -> Option<&str> {
+        let found = self.lengths.get(path)?.as_ref()?;
+        found.as_ref().err().map(String::as_str)
     }
 
     /// What the Sound tab says about this sound.
@@ -254,7 +311,8 @@ impl Loader {
 
     /// Whether [`poll`](Self::poll) will have news.
     pub fn is_busy(&self) -> bool {
-        !self.batches.is_empty() || !self.loading.is_empty() || self.bringing > 0
+        let busy = !self.batches.is_empty() || !self.loading.is_empty() || self.bringing > 0;
+        busy || self.measuring > 0
     }
 
     /// The name of the file that is being read, if any.
@@ -262,6 +320,11 @@ impl Loader {
         let mut left = self.batches.iter().flat_map(|batch| &batch.left);
         let next = left.next().map(|path| file_name(path));
         next.or_else(|| self.loading.values().next().cloned())
+    }
+
+    /// What is being read or waits to go in the song, in order.
+    pub fn waiting(&self) -> impl Iterator<Item = &Batch> {
+        self.batches.iter()
     }
 
     /// Reads these files and keeps copies here. `folders` more were refused already.
@@ -272,11 +335,19 @@ impl Loader {
             refused: vec![FOLDER.into(); folders],
             total: paths.len() + folders,
             left: paths.iter().cloned().collect(),
+            paths: paths.clone(),
             failed: Vec::new(),
             keeping: 0,
         });
+        let long = matches!(
+            self.batches.back().map(|batch| &batch.plan),
+            Some(Plan::Clip(..) | Plan::SoundTracks(..) | Plan::Find(_))
+        );
         for path in paths {
-            self.send(Job::Add(path, media.clone()));
+            self.send(match long {
+                true => Job::AddLong(path, media.clone()),
+                false => Job::Add(path, media.clone()),
+            });
         }
     }
 
@@ -318,10 +389,14 @@ impl Loader {
     }
 
     /// A sound is in the song now, or was found again.
-    pub fn insert(&mut self, file: String, sound: Prepared) {
+    pub fn insert(&mut self, file: String, data: Ready) {
         // If it was missing, other forms of it can be read now too.
         self.troubles.retain(|(other, _), _| *other != file);
-        self.add_ready((file, Form::Sampler), Ready::Sampler(sound));
+        let form = match data {
+            Ready::Timeline(..) => Form::Timeline,
+            _ => Form::Sampler,
+        };
+        self.add_ready((file, form), data);
     }
 
     fn add_ready(&mut self, key: Key, ready: Ready) {
@@ -437,6 +512,9 @@ impl Loader {
         self.bringing = 0;
         self.brought.clear();
         self.loading.clear();
+        self.lengths.clear();
+        self.refused.clear();
+        self.measuring = 0;
         self.troubles.clear();
         self.known.clear();
         self.sounds = Sounds::default();
@@ -499,6 +577,13 @@ impl Loader {
             Done::Brought(token, result) => {
                 self.bringing = self.bringing.saturating_sub(1);
                 self.brought.push_back((token, result));
+            }
+            Done::Measured(path, length) => {
+                self.measuring = self.measuring.saturating_sub(1);
+                if length.is_err() {
+                    self.refused.insert(path.clone(), stamp(&path));
+                }
+                self.lengths.insert(path, Some(length));
             }
             Done::Added(result) => {
                 let mut batches = self.batches.iter_mut();
@@ -642,7 +727,8 @@ fn refusal(name: &str, why: &str) -> String {
 /// The result of a job that was never done.
 fn fault(job: Job) -> Done {
     match job {
-        Job::Add(..) => Done::Added(Err(Refused::Damaged.to_string())),
+        Job::Add(..) | Job::AddLong(..) => Done::Added(Err(Refused::Damaged.to_string())),
+        Job::Measure(path) => Done::Measured(path, Err(Refused::Damaged.to_string())),
         Job::Bring(token, ..) => Done::Brought(token, Err(Refused::Damaged.to_string())),
         Job::Keep(..) => Done::Kept(Err(not_kept(&io::ErrorKind::Other.into()))),
         Job::Load(key, ..) => Done::Loaded(key, Err(Trouble::Damaged)),
@@ -653,7 +739,8 @@ fn fault(job: Job) -> Done {
 fn work(generation: u64, job: Job, matters: &Matters) -> Option<Done> {
     let is_open = || matters.now.load(Ordering::Relaxed) == generation;
     let matters = match &job {
-        Job::Add(..) | Job::Keep(..) | Job::Bring(..) => is_open(),
+        Job::Add(..) | Job::AddLong(..) | Job::Keep(..) | Job::Bring(..) => is_open(),
+        Job::Measure(_) => true,
         Job::Load(..) => generation >= matters.oldest.load(Ordering::Relaxed),
     };
     if !matters {
@@ -663,7 +750,13 @@ fn work(generation: u64, job: Job, matters: &Matters) -> Option<Done> {
     // Nothing that it leaves behind is used again.
     let result = match &job {
         Job::Add(path, media) => catch_unwind(AssertUnwindSafe(|| {
-            add(path, media, is_open).map(Done::Added)
+            add(path, media, is_open, decode).map(Done::Added)
+        })),
+        Job::AddLong(path, media) => catch_unwind(AssertUnwindSafe(|| {
+            add(path, media, is_open, decode_long).map(Done::Added)
+        })),
+        Job::Measure(path) => catch_unwind(AssertUnwindSafe(|| {
+            Some(Done::Measured(path.clone(), measure(path)))
         })),
         Job::Bring(token, files, media) => catch_unwind(AssertUnwindSafe(|| {
             bring(files, media, is_open).map(|names| Done::Brought(*token, names))
@@ -690,7 +783,7 @@ fn bring(
         if !is_open() {
             return None;
         }
-        let copied = read_file(path).and_then(|bytes| {
+        let copied = read_recording(path).and_then(|bytes| {
             let ending = ending(path, &bytes);
             media
                 .add_recording(&bytes, &ending)
@@ -704,8 +797,24 @@ fn bring(
     Some(Ok(names))
 }
 
+/// Reads a recording of an added pack. Never follows a link, because nobody chose this file:
+/// the pack named it.
+fn read_recording(path: &Path) -> Result<Vec<u8>, String> {
+    fq_format::pack::read_recording(path, fq_media::MOST_BYTES).map_err(|error| {
+        match error.kind() {
+            io::ErrorKind::NotFound => "This file is not there any more.".to_owned(),
+            _ => format!("This file could not be opened: {error}."),
+        }
+    })
+}
+
 /// `None` if another song was opened meanwhile, so that nothing is left in its folder.
-fn add(path: &Path, media: &Media, is_open: impl Fn() -> bool) -> Option<Result<Added, String>> {
+fn add(
+    path: &Path,
+    media: &Media,
+    is_open: impl Fn() -> bool,
+    decode: Decode,
+) -> Option<Result<Added, String>> {
     let read = read_file(path).and_then(|bytes| {
         let (rate, data) = decode(&bytes).map_err(|why| why.to_string())?;
         Ok((bytes, rate, data))
@@ -725,7 +834,7 @@ fn add(path: &Path, media: &Media, is_open: impl Fn() -> bool) -> Option<Result<
                 file,
                 name: file_name(path),
                 sample_rate,
-                frames: data.data.frames() as u64,
+                frames: data.frames(),
             },
             data,
             name: track_name(path),
@@ -775,6 +884,10 @@ fn read_long(bytes: &[u8], frames: u64) -> Option<Ready> {
     if !is_as_long(audio.left.len(), frames) {
         return None;
     }
+    ready_long(audio)
+}
+
+fn ready_long(audio: LongAudio) -> Option<Ready> {
     let overview = Arc::new(Overview::new(&audio));
     let side = |samples| match samples {
         Samples::Whole(samples) => Side::Whole(samples.into()),
@@ -797,10 +910,68 @@ pub fn other_side(left: &[f32], right: Option<Vec<f32>>) -> Option<Vec<f32>> {
     right.filter(|right| right != left)
 }
 
-fn decode(bytes: &[u8]) -> Result<(u32, Prepared), Refused> {
+fn decode(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
     let audio = fq_media::read(bytes)?;
     let sample_rate = audio.sample_rate;
-    Ok((sample_rate, prepare(audio).ok_or(Refused::Empty)?))
+    let data = prepare(audio).ok_or(Refused::Empty)?;
+    Ok((sample_rate, Ready::Sampler(data)))
+}
+
+/// The longest a file on the timeline can be, at whatever rate it was recorded. One at a
+/// higher rate than 48,000 reaches the limit on its samples first.
+pub const LONGEST_SECONDS: u32 = 600;
+
+/// A file's size and when it was last written, to see whether it has changed.
+type Stamp = Option<(u64, SystemTime)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let about = fs::metadata(path).ok()?;
+    Some((about.len(), about.modified().ok()?))
+}
+
+/// What measuring a file found.
+pub struct Length {
+    seconds: f64,
+    frames: u64,
+    print: String,
+}
+
+fn read_timeline(bytes: &[u8]) -> Result<LongAudio, Refused> {
+    // Below 48,000 a second, its count of samples is longer than ten minutes.
+    let audio = fq_media::read_long(bytes).map_err(|why| match why {
+        Refused::TooLong { seconds, most } => Refused::TooLong {
+            seconds,
+            most: most.min(LONGEST_SECONDS),
+        },
+        why => why,
+    })?;
+    let seconds = audio.left.len().div_ceil(audio.sample_rate.max(1) as usize);
+    let over = audio.left.len() > LONGEST_SECONDS as usize * audio.sample_rate as usize;
+    if over {
+        return Err(Refused::TooLong {
+            seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
+            most: LONGEST_SECONDS,
+        });
+    }
+    Ok(audio)
+}
+
+/// As [`decode`], for the timeline.
+fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
+    let audio = read_timeline(bytes)?;
+    let sample_rate = audio.sample_rate;
+    Ok((sample_rate, ready_long(audio).ok_or(Refused::Empty)?))
+}
+
+/// How many seconds a file lasts.
+fn measure(path: &Path) -> Result<Length, String> {
+    let bytes = read_file(path)?;
+    let audio = read_timeline(&bytes).map_err(|why| why.to_string())?;
+    Ok(Length {
+        seconds: audio.left.len() as f64 / f64::from(audio.sample_rate.max(1)),
+        frames: audio.left.len() as u64,
+        print: fq_format::fingerprint(&bytes),
+    })
 }
 
 fn prepare(audio: Audio) -> Option<Prepared> {
@@ -888,7 +1059,9 @@ mod tests {
         for (right, is_stereo) in [(&left, false), (&other, true)] {
             let mut file = Vec::new();
             fq_format::wav::write_stereo(&mut file, 48_000, &left, right).unwrap();
-            let (_, added) = decode(&file).unwrap();
+            let (_, Ready::Sampler(added)) = decode(&file).unwrap() else {
+                panic!("it was asked for a sampler")
+            };
             let kept = project.media().add(&file, "wav").unwrap();
             let key = (kept, Form::Sampler);
             let Ready::Sampler(opened) = load(&key, 1_000, &project.media()).unwrap() else {
@@ -901,6 +1074,32 @@ mod tests {
                 assert_eq!(data.data.frames(), 1_000);
             }
         }
+        project.close().unwrap();
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    /// A pack's recordings are named by a file in a folder that anyone can change.
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_of_a_pack_is_never_copied_through_a_link() {
+        let place = std::env::temp_dir().join(format!("fq-pack-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&place);
+        let flute = place.join("Packs").join("orchestra").join("flute");
+        fs::create_dir_all(&flute).unwrap();
+        fs::write(place.join("private"), b"secret").unwrap();
+        fs::write(flute.join("060.ogg"), b"sound").unwrap();
+        std::os::unix::fs::symlink(place.join("private"), flute.join("061.ogg")).unwrap();
+        let identity = Identity::new(SystemTime::now());
+        let song = place.join("Song.echea");
+        let project = Project::create(&song, &Song::default(), &identity, None).unwrap();
+        let media = project.media();
+
+        let real = bring(&[flute.join("060.ogg")], &media, || true).unwrap();
+        assert_eq!(real.map(|names| names.len()), Ok(1));
+        let linked = bring(&[flute.join("061.ogg")], &media, || true).unwrap();
+        assert!(linked.is_err(), "{linked:?}");
+        let kept = fs::read_dir(song.join("media")).unwrap().count();
+        assert_eq!(kept, 1, "only the real recording is in the song");
         project.close().unwrap();
         fs::remove_dir_all(place).unwrap();
     }

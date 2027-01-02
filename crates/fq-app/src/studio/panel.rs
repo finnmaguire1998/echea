@@ -104,9 +104,15 @@ impl<O: Output> Studio<O> {
     }
 
     /// Tries this sound on the chosen track, and lets it be heard.
-    fn use_sound(&mut self, item: Item, text: &mut TextSystem) {
+    pub(super) fn use_sound(&mut self, item: Item, text: &mut TextSystem) {
         self.stop_phrase();
         self.drop_stale_try();
+        // A track of sound has no instrument, so this goes on a track of its own.
+        if self.holds_sound() {
+            self.keep_tried();
+            self.add_sound(item, text);
+            return;
+        }
         let Some(track) = self.song().track(self.tracks.chosen) else {
             return;
         };
@@ -331,7 +337,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Puts this sound on a new track, below the others.
-    fn add_sound(&mut self, item: Item, text: &mut TextSystem) {
+    pub(super) fn add_sound(&mut self, item: Item, text: &mut TextSystem) {
         if self.song().tracks().count() >= Song::MOST_TRACKS {
             self.note_message = Some(track_list::FULL.into());
             return;
@@ -422,7 +428,12 @@ impl<O: Output> Studio<O> {
             Some(Landing::Track(place)) => {
                 let track = self.song().tracks().nth(place);
                 let track = track.map_or(String::new(), |(_, track)| short_name(track.info()));
-                format!("Let go to use {name} on {track}.")
+                let sound = self.song().tracks().nth(place);
+                if sound.is_some_and(|(_, track)| track.is_sound()) {
+                    format!("Let go for a new track with {name}.")
+                } else {
+                    format!("Let go to use {name} on {track}.")
+                }
             }
             Some(Landing::New) if self.song().tracks().count() >= Song::MOST_TRACKS => {
                 track_list::FULL.into()
@@ -506,6 +517,9 @@ impl<O: Output> Studio<O> {
         let full = song.tracks().count() >= Song::MOST_TRACKS;
         let info = track.map(Track::info);
         self.instruments.show(&mut self.tree, lit, full, info);
+        let holds_sound = track.is_some_and(Track::is_sound);
+        let note = if holds_sound { NEW_TRACK } else { "" };
+        self.instruments.say_sounds(&mut self.tree, note);
         let trying = self.trying.filter(|trying| {
             trying.track == self.tracks.chosen
                 && trying.step.is_none_or(|step| self.history.is_latest(step))
@@ -515,6 +529,9 @@ impl<O: Output> Studio<O> {
         self.show_rail();
     }
 }
+
+/// Said below the instruments while the chosen track holds sound.
+pub const NEW_TRACK: &str = "Choosing one adds a new track.";
 
 /// A track with this sound, which is not in the song.
 fn tried(song: &Song, item: Item) -> Track {
