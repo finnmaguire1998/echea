@@ -35,11 +35,14 @@ The first version. It runs on macOS.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
+- Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
+- Add a second note above or below each one, for octaves, fifths and thirds.
 - Move or copy a drum pad to a track of its own.
+- Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
@@ -49,5 +52,9 @@ The first version. It runs on macOS.
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
 - Send feedback from the app, as a ready-filled email.
+
+### Instrument maker
+
+- A second app opens beside Echea, with the same themes and zoom. It is the start of turning recordings into instruments, and cannot read them yet. Its name is a working one.
 
 [What you can do today](docs/implemented-features.md) has the whole list.

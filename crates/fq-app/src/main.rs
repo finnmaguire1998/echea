@@ -42,7 +42,6 @@ mod new_sound_file;
 mod note_edits;
 mod options;
 mod outputs;
-mod pacer;
 mod pack_window;
 mod packs;
 mod pad;
@@ -70,7 +69,6 @@ mod steps;
 mod studio;
 mod synth_cards;
 mod synth_panels;
-mod theme_file;
 mod timeline;
 mod tool;
 mod track_list;
@@ -79,10 +77,8 @@ mod velocity;
 mod wave_button;
 mod waveform;
 mod windows;
-mod zoom;
 
 use std::{
-    path::PathBuf,
     process::ExitCode,
     sync::Arc,
     thread,
@@ -97,11 +93,16 @@ use fq_platform::{
     dialogs,
     midi::{MidiError, MidiInput, SystemMidi},
     outputs::{OutputList, OutputWatch, watch_outputs},
-    reduces_motion,
+};
+use fq_shell::{
+    drops::Drops,
+    theme_file,
+    window::{self, MainWindow, motion, title_bar_style},
+    zoom,
 };
 use fq_ui::{
     look::Theme,
-    tree::{Event, Motion, PointerShape, Size},
+    tree::{Event, PointerShape, Size},
 };
 use fq_window::{TextInput, WindowClipboard};
 use winit::{
@@ -110,10 +111,12 @@ use winit::{
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{ModifiersState, PhysicalKey},
-    window::{CursorIcon, Window, WindowAttributes, WindowId},
+    window::{Window, WindowId},
 };
 
 use files::{Reply, Request};
+#[cfg(test)]
+use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
 use studio::{KeyChange, Studio, Wake};
@@ -129,8 +132,6 @@ const LOSE_GRAPHICS_EVERY: Duration = Duration::from_secs(5);
 
 /// Any smaller, and the top bar or the grid would not fit.
 const SMALLEST_WINDOW: (f32, f32) = (640.0, 420.0);
-/// Room for the three buttons that macOS draws over the top left corner.
-const WINDOW_BUTTONS: f32 = 84.0;
 
 /// Wakes the app from outside its window's own events.
 enum Message {
@@ -186,10 +187,8 @@ struct App {
     theme: Theme,
     /// The window that files were last held over.
     files_in: Place,
-    /// Files that were dropped and are not with the studio yet. Each comes by itself.
-    dropped: Vec<PathBuf>,
-    /// Where they were dropped, if the system says.
-    dropped_at: Option<[f32; 2]>,
+    /// Files that were dropped and are not with the studio yet.
+    dropped: Drops,
     /// Where the window was when its top bar was last pressed.
     pressed_at: Option<PhysicalPosition<i32>>,
     /// The open project's name, and whether it is all saved, as last shown.
@@ -203,26 +202,16 @@ struct App {
 
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
-        let attributes = Window::default_attributes()
-            .with_title("Echea")
-            .with_inner_size(LogicalSize::new(1280.0, 800.0))
-            .with_min_inner_size(LogicalSize::<f32>::from(SMALLEST_WINDOW))
-            .with_theme(Some(title_bar_style(self.theme)))
-            // The window's view is changed below, which must come first.
-            .with_visible(false);
-        let attributes = blend_title_bar(attributes);
-        // Each of the app's windows stays a window, whatever the system's settings say.
-        #[cfg(target_os = "macos")]
-        winit::platform::macos::ActiveEventLoopExtMacOS::set_allows_automatic_window_tabbing(
-            event_loop, false,
-        );
-        let window = event_loop
-            .create_window(attributes)
-            .map_err(|e| format!("could not open a window: {e}"))?;
-        // Both extend the class of the window's view. This one must find it
-        // unchanged, and the other builds on whatever it finds.
-        stop_system_drags(&window);
-        keep_window_buttons_centred(&window);
+        let window = window::open_main(
+            event_loop,
+            &MainWindow {
+                title: "Echea",
+                size: (1280.0, 800.0),
+                smallest: SMALLEST_WINDOW,
+                theme: self.theme,
+                bar_height: shell::BAR_HEIGHT,
+            },
+        )?;
         #[cfg(target_os = "macos")]
         {
             let messages = self.messages.clone();
@@ -239,7 +228,7 @@ impl App {
             // This only fails when the app is closing.
             let chosen = move |id| drop(messages.send_event(Message::Menu(id)));
             // SAFETY: The view was just taken from a live `winit` window.
-            self.menu_bar = unsafe { fq_platform::menu::MenuBar::new(view, chosen) };
+            self.menu_bar = unsafe { fq_platform::menu::MenuBar::new(view, "Echea", chosen) };
         }
         window.set_visible(true);
         self.studio.set_motion(motion());
@@ -374,26 +363,18 @@ impl App {
 
     /// Where the pointer is while files are held over a window, in the studio's points.
     fn files_at(&self) -> Option<[f32; 2]> {
-        #[cfg(target_os = "macos")]
-        if let Some(pane) = self.pane(self.files_in)
-            && let Some(view) = fq_window::view(&pane.window)
-        {
-            // SAFETY: The view was just taken from a live `winit` window.
-            let [x, y] = unsafe { fq_platform::drag::pointer(view) }?;
-            let [x, y] = zoom::to_studio([x as f32, y as f32], pane.zoom);
-            let [left, top] = pane.place.corner();
-            return Some([x + left, y + top]);
-        }
-        None
+        let pane = self.pane(self.files_in)?;
+        let [x, y] = window::pointer_while_dragging(&pane.window, pane.zoom)?;
+        let [left, top] = pane.place.corner();
+        Some([x + left, y + top])
     }
 
     /// Passes on files that were dropped together.
     fn drop_files(&mut self) {
-        if self.dropped.is_empty() {
+        let Some((paths, at)) = self.dropped.take() else {
             return;
-        }
-        let paths = std::mem::take(&mut self.dropped);
-        self.studio.drop_files(paths, self.dropped_at.take());
+        };
+        self.studio.drop_files(paths, at);
         if let Some(pane) = self.pane(self.files_in) {
             // The other app is still in front, and the letters should play this one.
             pane.window.focus_window();
@@ -423,19 +404,7 @@ impl App {
         let Some(window) = self.window().cloned() else {
             return true;
         };
-        if window.fullscreen().is_some() {
-            return true;
-        }
-        // Clicks are counted by their place in the window, which stays the same
-        // when the window moves. Two quick moves are not a double click.
-        let place = window.outer_position().ok();
-        let moved = std::mem::replace(&mut self.pressed_at, place) != place;
-        if clicks % 2 == 0 && !moved {
-            window.set_maximized(!window.is_maximized());
-        } else {
-            // Not every system can do this. Then the window stays where it is.
-            let _ = window.drag_window();
-        }
+        window::press_title_bar(&window, *clicks, &mut self.pressed_at);
         true
     }
 
@@ -444,8 +413,7 @@ impl App {
         let Some(main) = self.panes.first() else {
             return;
         };
-        // The system hides its buttons in full screen.
-        let covered = cfg!(target_os = "macos") && main.window.fullscreen().is_none();
+        let buttons = window::window_buttons(&main.window);
         let theme = self.studio.theme();
         let themed = std::mem::replace(&mut self.theme, theme) != theme;
         let mut main_size = Size::new(0.0, 0.0);
@@ -477,7 +445,6 @@ impl App {
         }
         let zoom = self.panes[0].zoom;
         // They stay the same size, so they are fewer of the studio's points.
-        let buttons = if covered { WINDOW_BUTTONS } else { 0.0 };
         self.studio.set_window_buttons(buttons / zoom);
         self.studio.set_time(now);
         self.studio.layout(main_size, &mut self.text);
@@ -502,10 +469,8 @@ impl App {
             self.pointer = shape;
         }
         let (place, shape) = (self.pointer_in, self.pointer);
-        let pane = self.panes.iter_mut().find(|pane| pane.place == place);
-        if let Some(pane) = pane.filter(|pane| pane.pointer != shape) {
-            pane.pointer = shape;
-            pane.window.set_cursor(cursor(shape));
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.place == place) {
+            pane.show_pointer(shape);
         }
     }
 
@@ -539,22 +504,26 @@ impl App {
         }
         let shown = painted.unwrap_or(began);
         let pane = &mut self.panes[index];
-        let Some(gpu) = &mut pane.gpu else { return };
         if place == Place::Main {
-            centre_window_buttons(&pane.window, pane.zoom);
+            window::centre_window_buttons(&pane.window, shell::BAR_HEIGHT, pane.zoom);
         }
         #[cfg(debug_assertions)]
         if let Some(time) = self.lose_graphics.as_mut().filter(|time| **time <= began) {
             *time = began + LOSE_GRAPHICS_EVERY;
             eprintln!("Losing the graphics device");
-            gpu.lose_device();
+            if let Some(gpu) = &pane.gpu {
+                gpu.lose_device();
+            }
         }
-        let scale = zoom::scale(pane.window.scale_factor(), pane.zoom) as f32;
         let background = self.theme.window();
-        match gpu.draw_from(&self.scene, place.corner(), scale, background) {
+        let Some(drawn) = pane.draw(&self.scene, place.corner(), background) else {
+            return;
+        };
+        match drawn {
             Ok(Frame::Drawn(_)) if self.smoke_test => {
                 let ms = self.started.elapsed().as_millis();
-                println!("first frame after {ms} ms on {}", gpu.adapter_name());
+                let name = pane.gpu.as_ref().map(WindowRenderer::adapter_name);
+                println!("first frame after {ms} ms on {}", name.unwrap_or_default());
                 // Another redraw may already be queued, so report only once.
                 self.smoke_test = false;
                 event_loop.exit();
@@ -562,16 +531,7 @@ impl App {
             Ok(Frame::Drawn(_)) => {
                 // By the time of this frame, so that one always follows with everything
                 // where it ends up.
-                if self.studio.wake_at(shown) != Wake::NextFrame {
-                    pane.screen_frame = None;
-                } else if let Some(time) = gpu.last_frame() {
-                    let window = &pane.window;
-                    let frame = pane
-                        .screen_frame
-                        .get_or_insert_with(|| screen_frame(window));
-                    let preparing = time.asked.duration_since(began);
-                    pane.next_draw = Some(time.ready + pacer::pause(preparing, *frame));
-                }
+                pane.pace(began, self.studio.wake_at(shown) == Wake::NextFrame);
                 self.start_midi();
                 self.watch_outputs();
             }
@@ -864,10 +824,9 @@ impl ApplicationHandler<Message> for App {
             }
             WindowEvent::DroppedFile(path) => {
                 self.files_in = place;
-                if self.dropped.is_empty() {
-                    self.dropped_at = self.files_at();
-                }
-                self.dropped.push(path.clone());
+                let mut dropped = std::mem::take(&mut self.dropped);
+                dropped.add(path.clone(), || self.files_at());
+                self.dropped = dropped;
             }
             event => {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
@@ -972,97 +931,9 @@ impl ApplicationHandler<Message> for App {
     }
 }
 
-fn cursor(shape: PointerShape) -> CursorIcon {
-    match shape {
-        PointerShape::Usual => CursorIcon::Default,
-        PointerShape::Hand => CursorIcon::Pointer,
-        PointerShape::Grab => CursorIcon::Grab,
-        PointerShape::Grabbing => CursorIcon::Grabbing,
-        PointerShape::Sideways => CursorIcon::EwResize,
-        PointerShape::UpDown => CursorIcon::NsResize,
-        PointerShape::Text => CursorIcon::Text,
-        PointerShape::Cross => CursorIcon::Crosshair,
-    }
-}
-
 /// The title of the Mixer's own window, for a song of this name.
 fn mixer_title(song: &str) -> String {
     format!("Mixer – {song}")
-}
-
-/// What may move, as chosen in the system's settings.
-fn motion() -> Motion {
-    if reduces_motion() {
-        Motion::FadesOnly
-    } else {
-        Motion::Full
-    }
-}
-
-/// Matches the window's own buttons to the studio's colours.
-fn title_bar_style(theme: Theme) -> winit::window::Theme {
-    if theme.is_dark() {
-        winit::window::Theme::Dark
-    } else {
-        winit::window::Theme::Light
-    }
-}
-
-/// How long the window's screen shows each frame, if it says.
-fn screen_frame(window: &Window) -> Option<Duration> {
-    let rate = window.current_monitor()?.refresh_rate_millihertz()?;
-    (rate > 0).then(|| Duration::from_secs_f64(1_000.0 / f64::from(rate)))
-}
-
-/// Draws the studio right up to the top of the window, under its buttons.
-#[cfg(target_os = "macos")]
-fn blend_title_bar(attributes: WindowAttributes) -> WindowAttributes {
-    use winit::platform::macos::WindowAttributesExtMacOS;
-    attributes
-        .with_titlebar_transparent(true)
-        .with_title_hidden(true)
-        .with_fullsize_content_view(true)
-}
-
-#[cfg(target_os = "macos")]
-fn stop_system_drags(window: &Window) {
-    if let Some(view) = fq_window::view(window) {
-        // SAFETY: `window` is alive, and this is its view. `App::open` calls
-        // this straight after making the window, before anything else uses it
-        // and while it is still hidden.
-        unsafe { fq_platform::title_bar::stop_system_drags(view) };
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn stop_system_drags(_: &Window) {}
-
-#[cfg(target_os = "macos")]
-fn keep_window_buttons_centred(window: &Window) {
-    if let Some(view) = fq_window::view(window) {
-        // SAFETY: `window` is alive, and this is its view.
-        unsafe { fq_platform::title_bar::keep_buttons_centred(view, shell::BAR_HEIGHT.into()) };
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn keep_window_buttons_centred(_: &Window) {}
-
-#[cfg(target_os = "macos")]
-fn centre_window_buttons(window: &Window, zoom: f32) {
-    if let Some(view) = fq_window::view(window) {
-        let height = f64::from(shell::BAR_HEIGHT * zoom);
-        // SAFETY: `window` is alive, and this is its view.
-        unsafe { fq_platform::title_bar::centre_buttons(view, height) };
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn centre_window_buttons(_: &Window, _: f32) {}
-
-#[cfg(not(target_os = "macos"))]
-fn blend_title_bar(attributes: WindowAttributes) -> WindowAttributes {
-    attributes
 }
 
 fn run() -> Result<(), String> {
@@ -1070,7 +941,8 @@ fn run() -> Result<(), String> {
     // Only a run that uses the user's own folder looks for it, or moves anything.
     let mut users = None;
     let real = || {
-        let found = carry_over::folders(&dialogs::data_folder()?);
+        let library = dialogs::library_folder();
+        let found = carry_over::folders(&dialogs::data_folder()?, library.as_deref());
         let data = found.data.clone();
         users = Some(found);
         Some(data)
@@ -1090,8 +962,8 @@ fn run() -> Result<(), String> {
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
-    // Beside the app's own folder, so that other apps of the suite find the packs. A trial
-    // run keeps them in its own folder.
+    // In the library, so that people and other apps of the suite find the packs. A trial run
+    // keeps them in its own folder.
     let sounds = match users {
         Some(users) => Some(users.sounds),
         None => options.folder.as_ref().map(|folder| folder.join("Sounds")),
@@ -1121,8 +993,7 @@ fn run() -> Result<(), String> {
         pointer_in: Place::Main,
         pointer: PointerShape::Usual,
         files_in: Place::Main,
-        dropped: Vec::new(),
-        dropped_at: None,
+        dropped: Drops::default(),
         #[cfg(target_os = "macos")]
         menu_bar: None,
         pressed_at: None,
