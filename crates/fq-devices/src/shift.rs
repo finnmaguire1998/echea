@@ -8,6 +8,7 @@
 //! shift it stays on the middle one exactly.
 
 use std::f64::consts::TAU;
+use std::hint::black_box;
 use std::sync::Arc;
 
 use fq_dsp::resample::{Reader, Stretch};
@@ -139,10 +140,12 @@ struct Kept {
 
 impl Kept {
     fn new(length: usize) -> Self {
-        Self {
-            sound: vec![0.0; 2 * length],
-            length,
-        }
+        let mut sound = vec![0.0; 2 * length];
+        // The system only finds the memory when it is first written to, which can be slow.
+        // So write to it here, and not on the audio thread. `black_box` stops the compiler
+        // from leaving this out.
+        black_box(sound.as_mut_slice()).fill(0.0);
+        Self { sound, length }
     }
 
     fn write(&mut self, at: usize, sample: f32) {

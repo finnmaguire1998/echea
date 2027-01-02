@@ -12,6 +12,7 @@
 //! The place in the pattern comes from the place in the song, so it is the same wherever
 //! playing starts.
 
+use std::hint::black_box;
 use std::sync::Arc;
 
 use fq_engine::device::{
@@ -153,9 +154,15 @@ struct Kept {
 
 impl Kept {
     fn new(length: usize) -> Self {
+        let [mut left, mut right] = [vec![0.0; length], vec![0.0; length]];
+        // The system only finds the memory when it is first written to, which can be slow.
+        // So write to it here, and not on the audio thread. `black_box` stops the compiler
+        // from leaving this out.
+        black_box(left.as_mut_slice()).fill(0.0);
+        black_box(right.as_mut_slice()).fill(0.0);
         Self {
-            left: vec![0.0; length],
-            right: vec![0.0; length],
+            left,
+            right,
             next: 0,
             held: 0,
         }
