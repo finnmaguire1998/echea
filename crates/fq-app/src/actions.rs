@@ -113,6 +113,8 @@ pub enum ActionId {
     Play,
     /// Play from the place where the song last stopped.
     PlayOn,
+    /// Stop the song and everything that still rings.
+    StopAll,
     Record,
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     RecordFor(u8),
@@ -277,6 +279,7 @@ pub fn all() -> Vec<ActionId> {
     let mut all = vec![
         Play,
         PlayOn,
+        StopAll,
         Record,
         RecordFor(0),
         RecordFor(1),
@@ -436,6 +439,7 @@ impl ActionId {
         let id = match self {
             Self::Play => "song.play",
             Self::PlayOn => "song.play_on",
+            Self::StopAll => "song.stop_all",
             Self::Record => "song.record",
             Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
             Self::RubOut => "song.rub_out",
@@ -626,6 +630,7 @@ impl ActionId {
         match self {
             Self::Play
             | Self::PlayOn
+            | Self::StopAll
             | Self::Record
             | Self::RecordFor(_)
             | Self::RubOut
@@ -733,6 +738,7 @@ impl ActionId {
         match self {
             Self::Play => "start pause",
             Self::PlayOn => "carry on resume continue",
+            Self::StopAll => "panic silence quiet hang stuck howl echo reverb ring",
             Self::Record => "capture",
             Self::RecordFor(_) => "record length loop",
             Self::RubOut => "erase delete remove notes hits",
@@ -939,6 +945,8 @@ impl ActionId {
                 Way::Down => "⌥ ↓",
             }),
             Self::PlayOn => Keys::Fixed("⇧ Space"),
+            // What a Mac uses to call something off.
+            Self::StopAll => letter('.'),
             Self::Record => letter('r'),
             Self::Keep => shifted('r'),
             Self::Undo => letter('z'),
@@ -1414,6 +1422,7 @@ mod tests {
         let mut ids: Vec<_> = [
             "song.play",
             "song.play_on",
+            "song.stop_all",
             "song.record",
             "song.record_for_0",
             "song.record_for_1",

@@ -387,6 +387,7 @@ impl<O: Output> Studio<O> {
         let name = match action {
             ActionId::Play => return either(self.is_playing(), "Stop", "Play"),
             ActionId::PlayOn => "Play from where it stopped",
+            ActionId::StopAll => "Stop all sound",
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
@@ -1150,6 +1151,10 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        // See `is_stop_all`.
+        if action == ActionId::StopAll {
+            return self.run(action, repeat, text);
+        }
         if self.shell().is_feedback_open() {
             return false;
         }
@@ -1249,7 +1254,10 @@ impl<O: Output> Studio<O> {
             return true;
         }
         // Anything but listening keeps a sound that is being tried.
-        if !matches!(action, ActionId::Play | ActionId::PlayOn) {
+        if !matches!(
+            action,
+            ActionId::Play | ActionId::PlayOn | ActionId::StopAll
+        ) {
             self.keep_tried();
         }
         match action {
@@ -1261,6 +1269,7 @@ impl<O: Output> Studio<O> {
                 self.play_on();
                 return false;
             }
+            ActionId::StopAll => self.stop_all_sound(),
             ActionId::Record => {
                 self.toggle_recording();
                 return false;

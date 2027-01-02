@@ -604,6 +604,34 @@ impl<O: Output> Sound<O> {
         self.explain_fault(self.fault(), song);
     }
 
+    /// Ends everything that can be heard, at once. The song must have been stopped. Nothing of it
+    /// is heard later, even if the device is still opening, and a key that is down is silent
+    /// until it is pressed again.
+    pub fn stop_all(&mut self, song: &Song) {
+        self.forget_phrase();
+        self.file = None;
+        // The engine ends its own, so the ends that waited are no use either.
+        self.forget_waiting();
+        if let Some(link) = &mut self.link {
+            link.band.silence();
+            link.unsent = true;
+        }
+        self.send(song);
+        if self.is_opening() && !self.is_awaited() {
+            self.close();
+        }
+    }
+
+    /// Forgets the live notes that are down, and everything that no engine could take yet.
+    fn forget_waiting(&mut self) {
+        self.midi.discard();
+        self.live.clear();
+        self.unsent_notes.clear();
+        self.unsent_midi_ends.clear();
+        self.unsent_preview = None;
+        self.unsent_audition = None;
+    }
+
     /// The song stops, and so does a loop in time with it, or a file that waits for its bar.
     fn stop_file_with_song(&mut self, song: &Song) {
         let file = self.file.as_ref().filter(|file| file.in_time);
@@ -1302,12 +1330,7 @@ impl<O: Output> Sound<O> {
             link.band.stop_file();
         }
         if self.is_waiting_for_engine() {
-            self.midi.discard();
-            self.live.clear();
-            self.unsent_notes.clear();
-            self.unsent_midi_ends.clear();
-            self.unsent_preview = None;
-            self.unsent_audition = None;
+            self.forget_waiting();
         }
         if let Some(link) = &mut self.link {
             link.another_song = true;

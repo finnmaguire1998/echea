@@ -53,6 +53,8 @@ const MAIN: NodeId = NodeId(1);
 const MESSAGES: usize = 3;
 /// Every bar is 4/4 for now.
 const BEATS_PER_BAR: i64 = 4;
+/// How long the fade takes that ends all sound.
+const SILENCE_SECONDS: f64 = 0.01;
 
 /// Makes the instrument for a track, unless that is a drum rack.
 type MakeDevice = Box<dyn FnMut(TrackId, &Track) -> Box<dyn Device> + Send>;
@@ -155,6 +157,7 @@ pub(crate) fn playback_with(
         conductor_wish: 0,
         samples_per_tick: None,
         part: None,
+        silence_again: false,
         open_ended: false,
         rubbing: false,
         least_end: 0,
@@ -226,6 +229,8 @@ pub struct Band {
     samples_per_tick: Option<f64>,
     /// The part of the song that the conductor has.
     part: Option<Part>,
+    /// The engine has to end all sound once more, when it has the latest list of nodes.
+    silence_again: bool,
     /// See [`set_open_ended`](Self::set_open_ended).
     open_ended: bool,
     /// See [`set_rubbing`](Self::set_rubbing).
@@ -651,6 +656,7 @@ impl Band {
         self.set_main_gain(volume(song.main_volume_db()));
         self.find_members(song);
         self.find_files();
+        let silencing = self.is_silencing();
         let playing_plan = self.sent_plans - self.waiting_plans.len() as u64;
         let mut rows_done = true;
         let mut changes = Vec::new();
@@ -727,7 +733,9 @@ impl Band {
                 let send = |id, value| player.set_parameter(id, value).is_ok();
                 let sound = audition.track.instrument().1;
                 let mut sent = send_controls(&mut member.controls, sound, send);
-                if sent && let Some(play) = audition.play {
+                if silencing && audition.play.is_some() {
+                    sent = false;
+                } else if sent && let Some(play) = audition.play {
                     let player = &mut member.player;
                     sent = match play {
                         Play::Note(pitch, velocity) => player.preview(pitch, velocity),
@@ -779,13 +787,17 @@ impl Band {
             self.send_plan();
         }
         // Playing starts with the right sound, so the controls and the samples go first.
-        let sent = controlled && self.send(samples_per_tick, part, changes);
+        // All sound may have to end first, or it would end this too.
+        let sent = controlled && !silencing && self.send(samples_per_tick, part, changes);
         // They start in time with what was just sent.
         let mut cued = sent;
         for file in self.files.iter_mut().filter(|_| sent) {
             cued &= file.send_cue();
         }
         let planned = self.send_plan();
+        if planned && std::mem::take(&mut self.silence_again) {
+            self.end_sound();
+        }
         self.files.iter().for_each(HeardFile::fade_old);
         // The effects were told just now, so all of it happens together.
         self.set_waits();
@@ -906,6 +918,35 @@ impl Band {
         self.playing = None;
         self.count = 0;
         self.wish += 1;
+    }
+
+    /// Stops the song and everything else that can be heard, within 50 ms and without a click:
+    /// every note, echo and reverb, the click, and sounds that are being tried. Nothing of it is
+    /// heard later. It changes no setting, so a solo stays. This needs no
+    /// [`update`](Self::update), but what starts after it does. A key that is down is silent
+    /// until it is pressed again.
+    pub fn silence(&mut self) {
+        self.stop();
+        self.stop_phrase();
+        self.phrase = None;
+        if let Some(audition) = &mut self.audition {
+            audition.play = None;
+        }
+        self.stop_file();
+        // Notes may already wait in a track that the engine does not have yet.
+        self.silence_again = self.plan_unsent;
+        self.end_sound();
+    }
+
+    fn end_sound(&mut self) {
+        // The cast is safe, because no rate is that high.
+        let fade = (f64::from(self.sample_rate) * SILENCE_SECONDS) as u32;
+        self.controller.silence(fade);
+    }
+
+    /// Whether what starts now could still be ended by [`silence`](Self::silence).
+    fn is_silencing(&self) -> bool {
+        self.silence_again || self.controller.is_silencing()
     }
 
     /// While true, the song plays on past its end, up to [`Song::LONGEST`], such as while
@@ -1068,6 +1109,9 @@ impl Band {
     ) -> Result<(), PlayerBusy> {
         self.stop_phrase();
         self.phrase = None;
+        if self.is_silencing() {
+            return Err(PlayerBusy);
+        }
         // Without a tempo, there was no song yet.
         let samples_per_tick = self.samples_per_tick.ok_or(PlayerBusy)?;
         let member = self.member(track).filter(|member| !member.leaving);
@@ -1152,8 +1196,11 @@ impl Band {
         std::mem::take(&mut self.file_failed)
     }
 
-    /// Plays one short note on this track.
+    /// Plays one short note on this track. This is busy until [`silence`](Self::silence) is over.
     pub fn preview(&mut self, track: TrackId, pitch: u8, velocity: u8) -> Result<(), PlayerBusy> {
+        if self.is_silencing() {
+            return Err(PlayerBusy);
+        }
         let member = self.member(track).filter(|member| !member.leaving);
         member.ok_or(PlayerBusy)?.player.preview(pitch, velocity)
     }
@@ -1758,6 +1805,9 @@ pub(crate) fn check(song: &Song, sample_rate: u32) -> Result<(), PatternError> {
             .map(drop)
     })
 }
+
+#[cfg(test)]
+mod silence_tests;
 
 #[cfg(test)]
 mod tests {

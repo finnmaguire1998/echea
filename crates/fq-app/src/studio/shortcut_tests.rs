@@ -468,6 +468,20 @@ fn fixed_keys_tracks_and_effects_say_why_they_cannot_change() {
 }
 
 #[test]
+fn the_keys_that_stop_all_sound_can_change_and_be_given_away() {
+    let mut t = Test::new();
+    // While the box asks for new keys, they are an answer.
+    t.start(ActionId::Export);
+    t.shortcut('.');
+    assert_ne!(t.status(), "All sound stopped.");
+    t.key(Key::Enter);
+    assert_eq!(t.keys_of(ActionId::Export), "⌘.");
+    t.key(Key::Escape);
+    t.shortcut('.');
+    assert_ne!(t.status(), "All sound stopped.");
+}
+
+#[test]
 fn every_action_but_the_fixed_ones_can_have_other_keys() {
     let fixed = all().into_iter().filter(|action| !action.can_change_keys());
     let fixed: Vec<_> = fixed.collect();

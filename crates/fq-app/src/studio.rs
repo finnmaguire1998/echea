@@ -983,7 +983,7 @@ impl<O: Output> Studio<O> {
         if self.leaves_search(event, text) {
             return true;
         }
-        let mut outcome = if self.is_space_for_play(event) {
+        let mut outcome = if self.is_space_for_play(event) || self.is_stop_all(event) {
             Outcome::default()
         } else {
             let mut services = Services {
@@ -995,6 +995,16 @@ impl<O: Output> Studio<O> {
         self.skip_other_tracks(event, &mut outcome, text);
         // What the box said may be gone, even if nothing else changed.
         self.respond(event, outcome, text) || added || said || option_changed
+    }
+
+    /// Whether these are the keys that stop all sound. A sound that howls cannot wait until a
+    /// box or a menu is closed, so nothing else gets them.
+    fn is_stop_all(&self, event: &Event) -> bool {
+        let Event::KeyDown { key, modifiers, .. } = *event else {
+            return false;
+        };
+        let keys = crate::actions::Keys::pressed(key, modifiers);
+        keys.and_then(|keys| self.shortcuts.action(keys)) == Some(ActionId::StopAll)
     }
 
     /// Whether Space must play or stop, even if what has the keyboard would use it. After
@@ -1702,6 +1712,20 @@ impl<O: Output> Studio<O> {
             // This is also the cure if one ever sticks.
             self.end_midi();
         }
+    }
+
+    /// Stops the song as Stop does, and everything else that can be heard as well: echoes and
+    /// reverbs, held notes, and sounds that are being tried. Nothing in the song changes.
+    fn stop_all_sound(&mut self) {
+        if self.sound.is_playing() {
+            self.toggle_playing();
+        }
+        self.end_held_now();
+        // The panels show that these have stopped.
+        self.stop_phrase();
+        self.silence();
+        self.sound.stop_all(self.history.song());
+        self.note_message = Some("All sound stopped.".into());
     }
 
     /// Plays from where the song last stopped, or as Play does if there is no such place.
@@ -3126,6 +3150,8 @@ mod starter_tests;
 mod steadiness_tests;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stop_all_tests;
 #[cfg(test)]
 mod stretch_tests;
 #[cfg(test)]
