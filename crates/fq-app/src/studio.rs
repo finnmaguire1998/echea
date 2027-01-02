@@ -77,6 +77,9 @@ use crate::{
 
 mod actions;
 mod arrange;
+mod bars;
+#[cfg(test)]
+mod bars_tests;
 mod browser;
 #[cfg(test)]
 mod browser_tests;

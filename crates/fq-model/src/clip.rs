@@ -102,7 +102,7 @@ impl ClipTimes {
     }
 
     /// Brings a place that is outside the content into its loop.
-    fn in_content(&self, place: i64) -> Option<i64> {
+    pub(crate) fn in_content(&self, place: i64) -> Option<i64> {
         if (0..self.content_end()).contains(&place) {
             return Some(place);
         }

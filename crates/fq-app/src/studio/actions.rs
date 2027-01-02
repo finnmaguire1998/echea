@@ -476,6 +476,8 @@ impl<O: Output> Studio<O> {
                 return either(on, "Turn the loop off", "Turn the loop on");
             }
             ActionId::LoopClip => "Loop the chosen clip",
+            ActionId::AddBars => "Add empty bars here",
+            ActionId::RemoveBars => "Remove these bars",
             ActionId::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "Move the loop on",
                 LoopEdit::Earlier => "Move the loop back",
@@ -743,6 +745,7 @@ impl<O: Output> Studio<O> {
                 let notes = self.tracks.clip.and_then(|id| self.song().clip(id));
                 (notes.is_some(), CHOOSE_CLIP)
             }
+            ActionId::AddBars | ActionId::RemoveBars => self.marks_bars(),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
@@ -1446,6 +1449,8 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
+            ActionId::AddBars => self.add_bars(text),
+            ActionId::RemoveBars => self.remove_bars(text),
             ActionId::LoopEdit(edit) => {
                 self.cancel_drag(text);
                 self.edit_loop(edit);

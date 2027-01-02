@@ -247,6 +247,9 @@ pub enum ActionId {
     Loop,
     /// Put the loop around the chosen clip.
     LoopClip,
+    /// Adds as many empty bars as the loop is long.
+    AddBars,
+    RemoveBars,
     /// Move or resize the loop.
     LoopEdit(LoopEdit),
     DeleteClip,
@@ -357,6 +360,8 @@ pub fn all() -> Vec<ActionId> {
         GoToBar,
         Loop,
         LoopClip,
+        AddBars,
+        RemoveBars,
         DeleteClip,
         SplitClips,
         FindSound,
@@ -535,6 +540,8 @@ impl ActionId {
             Self::Swing(choice) => return Some(format!("song.swing_{}", choice.id())),
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
+            Self::AddBars => "song.add_bars",
+            Self::RemoveBars => "song.remove_bars",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "song.loop_later",
                 LoopEdit::Earlier => "song.loop_earlier",
@@ -747,6 +754,8 @@ impl ActionId {
             | Self::Swing(_)
             | Self::Loop
             | Self::LoopClip
+            | Self::AddBars
+            | Self::RemoveBars
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
@@ -862,6 +871,8 @@ impl ActionId {
             Self::Swing(_) => "shuffle groove feel triplet late",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
+            Self::AddBars => "insert space time section measures",
+            Self::RemoveBars => "delete cut time section measures",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "repeat cycle forward next later",
                 LoopEdit::Earlier => "repeat cycle previous earlier",
@@ -1594,6 +1605,8 @@ mod tests {
             "song.loop_shorter",
             "song.loop_start",
             "song.loop_end",
+            "song.add_bars",
+            "song.remove_bars",
             "clip.delete",
             "clip.split",
             "clip.find_file",

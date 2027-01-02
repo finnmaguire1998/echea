@@ -170,6 +170,7 @@ fn paint_edge(edge: Rect, color: Color, line: Option<Line>, scene: &mut Scene) {
 /// needed are hidden. A row belongs to a place in the list, not to a track.
 pub struct TrackList {
     song: WidgetId,
+    ruler: WidgetId,
     scroll: WidgetId,
     rows_area: WidgetId,
     rows: Vec<Row>,
@@ -226,6 +227,7 @@ impl TrackList {
         });
         Self {
             song,
+            ruler,
             scroll,
             rows_area,
             rows,
@@ -245,6 +247,11 @@ impl TrackList {
     /// The widget that holds all the others.
     pub fn id(&self) -> WidgetId {
         self.song
+    }
+
+    /// The bar numbers above the timeline.
+    pub fn ruler(&self) -> WidgetId {
+        self.ruler
     }
 
     pub fn field(&self) -> WidgetId {

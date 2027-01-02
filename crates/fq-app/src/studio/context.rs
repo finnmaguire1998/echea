@@ -44,6 +44,8 @@ pub(super) enum Subject {
     Track(TrackId),
     /// The swings that a track can have.
     TrackSwing(TrackId),
+    /// The bar numbers.
+    Bars,
     /// The card of an effect.
     Effect(DeviceId),
     /// A sound in the Instruments panel.
@@ -81,6 +83,8 @@ enum Does {
     AddTrack(&'static str),
     AddSound,
     AddPlayed,
+    AddBars,
+    RemoveBars,
     FindFile,
     Rename,
     Mute,
@@ -251,6 +255,7 @@ impl<O: Output> Studio<O> {
                     .map(Subject::Sound)
             })
             .or_else(|| self.clicked_effect(point, used))
+            .or_else(|| self.clicked_ruler(point))
             .or_else(|| self.clicked_track(point, used));
         let Some(subject) = subject.or_else(|| knob.take()) else {
             return false;
@@ -345,6 +350,11 @@ impl<O: Output> Studio<O> {
             holds(&self.tree, card, hit)
         })?;
         self.effect_at(place).map(Subject::Effect)
+    }
+
+    fn clicked_ruler(&self, point: [f32; 2]) -> Option<Subject> {
+        let hit = self.tree.hit_test(point)?;
+        (hit == self.tracks.list.ruler()).then_some(Subject::Bars)
     }
 
     fn clicked_track(&mut self, point: [f32; 2], used: bool) -> Option<Subject> {
@@ -449,6 +459,13 @@ impl<O: Output> Studio<O> {
                     menu.line();
                 }
                 item(&mut menu, Choice::Delete, "Delete");
+            }
+            Subject::Bars => {
+                let can = self.marks_bars().0;
+                let action = Some(ActionId::AddBars);
+                menu.add("Add empty bars here", Does::AddBars, action, can);
+                let action = Some(ActionId::RemoveBars);
+                menu.add("Remove these bars", Does::RemoveBars, action, can);
             }
             Subject::TrackSwing(id) => {
                 let own = self.song().track(id).and_then(Track::swing);
@@ -727,6 +744,11 @@ impl<O: Output> Studio<O> {
                     self.edit_notes();
                 }
             }
+            Subject::Bars => match does {
+                Does::AddBars => self.add_bars(text),
+                Does::RemoveBars => self.remove_bars(text),
+                _ => {}
+            },
             Subject::TrackSwing(id) => {
                 if let Does::Swing(choice) = does
                     && self.song().track(id).is_some()

@@ -8,6 +8,7 @@
 
 mod arrange;
 mod arrange_sound;
+mod bars;
 mod change_key;
 mod chord;
 mod clip;

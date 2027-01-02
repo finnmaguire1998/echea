@@ -359,8 +359,8 @@ impl Song {
 
 /// Hands out ids that the song has not used.
 pub(crate) struct NewIds {
-    clip: ClipId,
-    note: NoteId,
+    pub(crate) clip: ClipId,
+    pub(crate) note: NoteId,
 }
 
 impl NewIds {
@@ -379,7 +379,7 @@ impl NewIds {
     }
 
     /// A clip with everything that is in this one, at another place.
-    fn copy(&mut self, clip: &Clip, times: ClipTimes) -> Result<Clip, EditError> {
+    pub(crate) fn copy(&mut self, clip: &Clip, times: ClipTimes) -> Result<Clip, EditError> {
         let new = Clip::new(times)
             .with_moves_of(clip)
             .with_timing(clip.timing)
