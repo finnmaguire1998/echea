@@ -576,6 +576,8 @@ impl<O: Output> Studio<O> {
                 return match choice {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),
+                    PadChoice::Copy => "Copy the pad".into(),
+                    PadChoice::Paste => "Paste onto the pad".into(),
                     PadChoice::Color => "Change the pad's colour".into(),
                     PadChoice::MoveOut => "Move the pad to its own track".into(),
                     PadChoice::CopyOut => "Copy the pad to its own track".into(),
@@ -684,6 +686,9 @@ impl<O: Output> Studio<O> {
                 let count = self.song().tracks().count();
                 (count < Song::MOST_TRACKS, track_list::FULL)
             }
+            ActionId::Pad(PadChoice::Paste) if self.copied_pad.is_none() => {
+                (false, "Copy a pad first.")
+            }
             ActionId::Pad(_) => (self.sound_panel.pad().is_some(), "Choose a pad first."),
             ActionId::MovePad(way) => match self.sound_panel.pad() {
                 Some(pad) => (
@@ -723,6 +728,16 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::Note(note) if self.acts_on_clips(action) => self.can_arrange(note),
+            ActionId::Note(note) if self.pad_with_keys(action).is_some() => {
+                let pad = self
+                    .pad_with_keys(action)
+                    .and_then(|note| self.pad_on(note));
+                if note == NoteAction::Copy {
+                    (pad.is_some(), "This pad is empty.")
+                } else {
+                    (self.copied_pad.is_some(), "Copy a pad first.")
+                }
+            }
             ActionId::Note(action) => {
                 let roll = self.roll();
                 let reason = match action {
@@ -1112,7 +1127,10 @@ impl<O: Output> Studio<O> {
     pub(super) fn grid_has_keys(&mut self, action: ActionId) -> bool {
         let is_typing = self.is_in_text() || self.tree.focused() == Some(self.ids.tempo);
         !is_typing
-            && (self.notes_have_keys() || self.zooms_song(action) || self.acts_on_clips(action))
+            && (self.notes_have_keys()
+                || self.zooms_song(action)
+                || self.acts_on_clips(action)
+                || self.pad_with_keys(action).is_some())
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1135,6 +1153,18 @@ impl<O: Output> Studio<O> {
             && self.acts_on_clips(action)
         {
             self.clip_action(note, text);
+            return true;
+        }
+        if let ActionId::Note(asked) = action
+            && let Some(note) = self.pad_with_keys(action)
+        {
+            if asked == NoteAction::Copy {
+                if let Some(pad) = self.pad_on(note) {
+                    self.copy_pad(pad);
+                }
+            } else if let Some(copied) = self.copied_pad.clone() {
+                self.paste_pad(&copied, note);
+            }
             return true;
         }
         // Anything but listening keeps a sound that is being tried.

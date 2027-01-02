@@ -130,6 +130,8 @@ pub struct SoundPanel {
     pad_note_of: Option<u8>,
     /// The pads that are soloed.
     pub solo: BTreeSet<PadId>,
+    /// A pad has been copied, so that it can be pasted.
+    pub can_paste: bool,
     /// The track that is shown.
     track: TrackId,
     /// The effect that was chosen last, or `None` for the instrument. It is not part of the
@@ -452,6 +454,7 @@ impl SoundPanel {
             pad_device: None,
             pad_note_of: None,
             solo: BTreeSet::new(),
+            can_paste: false,
             track,
             chosen: None,
             reveal: false,
@@ -885,7 +888,11 @@ impl SoundPanel {
         for (place, id) in self.board.pads.into_iter().enumerate() {
             let note = self.bank + place as u8;
             let found = track.pads().find(|(_, pad)| pad.info().note == note);
-            let face = found.map_or_else(PadFace::default, |(id, pad)| {
+            let empty = || PadFace {
+                can_paste: self.can_paste,
+                ..PadFace::default()
+            };
+            let face = found.map_or_else(empty, |(id, pad)| {
                 let info = pad.info();
                 PadFace {
                     name: Some(info.name.clone()),
@@ -896,6 +903,7 @@ impl SoundPanel {
                     several: self.is_several() && (self.pad == Some(id) || self.also.contains(&id)),
                     cut: !info.cut_by.is_empty(),
                     no_room,
+                    can_paste: self.can_paste,
                 }
             });
             let widget = tree.get_mut::<crate::pads::DrumPad>(id);

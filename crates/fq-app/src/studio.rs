@@ -344,6 +344,10 @@ pub struct Studio<O> {
     clip_step: Option<StepId>,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
+    /// The drum pad that was copied.
+    copied_pad: Option<pads::CopiedPad>,
+    /// How many songs have been opened after the first, so that a copy says which it is from.
+    song_number: u64,
     /// The pointer's button is down, so there may be a drag.
     pressed: bool,
     files: Files,
@@ -593,6 +597,8 @@ impl<O: Output> Studio<O> {
             note_step: None,
             clip_step: None,
             copied: Vec::new(),
+            copied_pad: None,
+            song_number: 0,
             pressed: false,
             files,
             keyboards: Keyboards::default(),
@@ -1828,6 +1834,7 @@ impl<O: Output> Studio<O> {
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
+        self.song_number += 1;
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
@@ -2888,6 +2895,8 @@ mod note_off_tests;
 mod note_tests;
 #[cfg(test)]
 mod output_tests;
+#[cfg(test)]
+mod pad_copy_tests;
 #[cfg(test)]
 mod pad_group_tests;
 #[cfg(test)]

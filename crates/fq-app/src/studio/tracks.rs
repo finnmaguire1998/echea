@@ -89,7 +89,7 @@ fn copy_name(song: &Song, name: &str) -> String {
 }
 
 /// The name with a number after it, cut so that both fit.
-fn numbered(name: &str, number: u64) -> String {
+pub(super) fn numbered(name: &str, number: u64) -> String {
     let number = format!(" {number}");
     let room = TrackInfo::MOST_NAME - number.len();
     let start: String = name.chars().take(room).collect();

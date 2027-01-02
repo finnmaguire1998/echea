@@ -46,6 +46,7 @@ const KIT_DIAL: f32 = 44.0;
 
 /// What the menu of an empty pad has after the drums.
 const SOUND_FILE: &str = "Sound file…";
+const PASTE: &str = "Paste";
 
 /// What can go on an empty pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub enum Fill {
     /// The one at this place in [`DRUMS`].
     Drum(usize),
     SoundFile,
+    /// The pad that was copied.
+    Paste,
 }
 
 /// The rows of the menu of an empty pad. The names of the two groups choose nothing.
@@ -74,6 +77,10 @@ fn fills() -> impl Iterator<Item = (MenuItem, Option<Fill>)> {
 
 /// What this row of the menu of an empty pad puts there.
 pub fn fill_at(row: usize) -> Option<Fill> {
+    // "Paste" follows the others, when there is something to paste.
+    if row == fills().count() {
+        return Some(Fill::Paste);
+    }
     fills().nth(row)?.1
 }
 
@@ -88,6 +95,10 @@ pub enum Choice {
     Rename,
     /// Choose a sound file for it.
     Replace,
+    /// Keep a copy of it, to paste somewhere.
+    Copy,
+    /// Give it the sound of the copy.
+    Paste,
     Color,
     Mute,
     Solo,
@@ -99,9 +110,11 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Rename,
         Self::Replace,
+        Self::Copy,
+        Self::Paste,
         Self::Color,
         Self::Mute,
         Self::Solo,
@@ -149,10 +162,11 @@ pub enum Asked {
     Press(bool),
     /// Plays it.
     Play,
-    /// It is being dragged, to this point measured from its own top left corner.
-    Drag([f32; 2]),
+    /// It is being dragged, to this point measured from its own top left corner. With
+    /// `true`, Option was held as it was pressed, so a copy of it goes there.
+    Drag([f32; 2], bool),
     /// It was let go there, or put back if it is `None`.
-    Drop(Option<[f32; 2]>),
+    Drop(Option<[f32; 2]>, bool),
     /// The keyboard goes to the pad this way.
     Step(Way),
     /// The pad goes that way, and swaps with one that is there.
@@ -169,6 +183,8 @@ pub struct PadFace {
     pub chosen: bool,
     /// It is one of several that are chosen.
     pub several: bool,
+    /// A pad has been copied.
+    pub can_paste: bool,
     pub cut: bool,
     /// The song has no room for another track.
     pub no_room: bool,
@@ -185,6 +201,8 @@ pub struct DrumPad {
     pressed: Option<([f32; 2], bool)>,
     /// Shift or Command was held at that press.
     joins: bool,
+    /// Option was held at that press.
+    copies: bool,
     asked: Option<Asked>,
     shaped: Option<(Option<TextLayout>, f32)>,
     letter: Option<TextLayout>,
@@ -192,7 +210,8 @@ pub struct DrumPad {
 
 fn menu_items(face: &PadFace) -> Vec<MenuItem> {
     if face.name.is_none() {
-        return fills().map(|(item, _)| item).collect();
+        let paste = face.can_paste.then(|| MenuItem::new(PASTE).line_above());
+        return fills().map(|(item, _)| item).chain(paste).collect();
     }
     Choice::ALL
         .iter()
@@ -200,6 +219,8 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
             let item = MenuItem::new(match choice {
                 Choice::Rename => "Rename",
                 Choice::Replace => "Replace",
+                Choice::Copy => "Copy",
+                Choice::Paste => PASTE,
                 Choice::Color => "Change colour",
                 Choice::Mute if face.muted => "Unmute",
                 Choice::Mute => "Mute",
@@ -220,6 +241,7 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
                 Choice::MoveOut | Choice::CopyOut if face.no_room => {
                     item.shortcut("16 tracks").disabled()
                 }
+                Choice::Paste if !face.can_paste => item.disabled(),
                 _ => item,
             }
         })
@@ -237,6 +259,7 @@ impl DrumPad {
             menu,
             pressed: None,
             joins: false,
+            copies: false,
             asked: None,
             shaped: None,
             letter: None,
@@ -339,6 +362,7 @@ impl Widget for DrumPad {
             } => {
                 ctx.request_focus();
                 self.joins = modifiers.shift || modifiers.command;
+                self.copies = modifiers.word;
                 self.pressed = Some((point, false));
                 Handled::Yes
             }
@@ -349,13 +373,13 @@ impl Widget for DrumPad {
                 let far = (point[0] - start[0]).hypot(point[1] - start[1]) > DRAG;
                 if filled && (dragging || far) {
                     self.pressed = Some((start, true));
-                    self.ask(Asked::Drag(point), ctx);
+                    self.ask(Asked::Drag(point, self.copies), ctx);
                 }
                 Handled::Yes
             }
             Event::PointerUp { point } => {
                 match self.pressed.take() {
-                    Some((_, true)) => self.ask(Asked::Drop(Some(point)), ctx),
+                    Some((_, true)) => self.ask(Asked::Drop(Some(point), self.copies), ctx),
                     Some(_) if ctx.contains(point) => {
                         if filled {
                             self.ask(Asked::Press(self.joins), ctx);
@@ -369,14 +393,12 @@ impl Widget for DrumPad {
             }
             Event::PointerCancel => {
                 if let Some((_, true)) = self.pressed.take() {
-                    self.ask(Asked::Drop(None), ctx);
+                    self.ask(Asked::Drop(None, false), ctx);
                 }
                 Handled::Yes
             }
             Event::SecondaryDown { .. } => {
-                if filled {
-                    self.open_menu(ctx);
-                }
+                self.open_menu(ctx);
                 Handled::Yes
             }
             Event::KeyDown {
