@@ -146,6 +146,12 @@ fn click_and_knock_change_only_the_start_of_a_note() {
         let added: Vec<_> = sound.iter().zip(&plain).map(|(a, b)| a - b).collect();
         assert!(peak(&added[..2_000]) > 0.02, "{dial:?}");
         assert!(peak(&added[most_after..]) < 1e-4, "{dial:?}");
+        if dial == CLICK {
+            // A tick of noise, and not only a quicker start: it changes far faster than the
+            // tone does.
+            let fast = added[..300].windows(2).map(|s| (s[1] - s[0]).abs());
+            assert!(fast.fold(0.0, f32::max) > 0.03);
+        }
     }
 }
 

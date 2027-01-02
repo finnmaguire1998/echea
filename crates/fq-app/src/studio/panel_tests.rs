@@ -877,3 +877,17 @@ fn nothing_is_drawn_again_after_the_list_has_scrolled() {
         assert!(!t.studio.update());
     }
 }
+
+#[test]
+fn find_names_the_organ_s_sounds_and_says_which_tracks_have_them() {
+    let mut t = Test::new();
+    for sound in ORGANS {
+        let action = ActionId::Preset(sound.id);
+        assert_eq!(t.studio.name_of(action), format!("Sound: {}", sound.name));
+        // The first track is a synth.
+        assert_eq!(
+            t.studio.refusal(action),
+            Some("Only organ tracks have these sounds.")
+        );
+    }
+}

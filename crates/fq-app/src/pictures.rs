@@ -1549,4 +1549,31 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_organ_s_picture_adds_up_the_tones_that_are_up() {
+        let draw = |up: &[(usize, f32)]| {
+            let value = |id| {
+                let tone = up.iter().find(|(tone, _)| organ::SLIDERS[*tone] == id);
+                tone.map_or(0.0, |(_, value)| *value)
+            };
+            let Drawing::Around(points, 0.5) = tones(&value) else {
+                panic!("a line around the middle");
+            };
+            points.into_iter().map(|[_, y]| y - 0.5).collect::<Vec<_>>()
+        };
+        let rises = |line: &[f32]| {
+            line.windows(2)
+                .filter(|w| w[0] <= 1e-4 && w[1] > 1e-4)
+                .count()
+        };
+        assert!(draw(&[]).iter().all(|y| *y == 0.0));
+        // The deepest tone goes round once, and the main note twice.
+        let (low, main) = (draw(&[(0, 100.0)]), draw(&[(1, 100.0)]));
+        assert_eq!((rises(&low), rises(&main)), (1, 2));
+        let both = draw(&[(0, 100.0), (1, 100.0)]);
+        for ((both, low), main) in both.iter().zip(&low).zip(&main) {
+            assert!((both - (low + main) / 2.0).abs() < 1e-5);
+        }
+    }
 }
