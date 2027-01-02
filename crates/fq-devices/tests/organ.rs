@@ -264,19 +264,11 @@ fn it_sounds_the_same_at_any_block_size_and_after_a_reset() {
 }
 
 #[test]
-fn processing_never_uses_the_heap() {
-    use common::Random;
+fn turning_controls_never_uses_the_heap() {
+    // Playing is checked with every other instrument, in `safety.rs`.
     let mut organ = Organ::new();
-    prepare(&mut organ, RATE, 256);
-    let silence = (vec![0.0; 256], vec![0.0; 256]);
     let ids: Vec<_> = organ.descriptor().parameters.iter().map(|p| p.id).collect();
     common::never_uses_the_heap(&mut organ, &ids);
-    // And with keys.
-    let mut random = Random(3);
-    let events: Vec<_> = (0..40)
-        .map(|i| on(i, i as u32, random.below(128) as u8, 100))
-        .collect();
-    run(&mut organ, &silence, &events, &[256]);
 }
 
 #[test]
