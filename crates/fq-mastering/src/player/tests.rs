@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use fq_master::{Aim, Finished, LIMITER, Song, Source, UTILITY, finish, render};
 
 use super::*;
+use crate::sound::Sound;
 use crate::testing::{memory_uses, song};
 
 const FRAMES: usize = 48_000;
@@ -414,6 +415,17 @@ fn every_card_control_is_heard_within_50_ms_without_a_click() {
     for (name, effect, control, value) in changes {
         let mut changed = start.clone();
         changed.song.effects[effect].values.insert(control.0, value);
+        // Low bass that is opposite on the two sides, for bringing it to the middle.
+        let mut start = start.clone();
+        if name == "Bass in middle" {
+            let low = song(60.0, 0.3, 1.0);
+            let sound = Sound {
+                right: low.left.iter().map(|sample| -sample).collect(),
+                left: low.left.clone(),
+            };
+            start.sound = Arc::new(sound);
+            changed.sound = start.sound.clone();
+        }
         let commands = turns(&start, &changed).expect(name);
 
         let mut rig = Rig::new();
@@ -434,8 +446,7 @@ fn every_card_control_is_heard_within_50_ms_without_a_click() {
             let part = a[14_400..].iter().zip(&b[14_400..]);
             part.fold(0.0_f32, |m, (a, b)| m.max((a - b).abs())) > 0.001
         });
-        // Bass that is the same on both sides has nothing to move.
-        assert!(differs || name == "Bass in middle", "{name} is not heard");
+        assert!(differs, "{name} is not heard");
         let most = step(&as_it_was.left).max(step(&rig.left[18_000..]));
         assert!(step(&rig.left) <= most * 1.2, "{name} clicks");
     }
