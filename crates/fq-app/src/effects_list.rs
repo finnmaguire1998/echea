@@ -16,7 +16,7 @@ use fq_ui::{
     },
 };
 
-use crate::effect_row::{EFFECTS, names};
+use crate::effect_row::{EFFECTS, known_effect, names};
 
 /// How tall each heading and effect is.
 pub const ROW: f32 = 28.0;
@@ -81,8 +81,7 @@ fn entries<'a>(
     let entries = row.iter().zip(names).enumerate();
     entries
         .map(|(place, ((id, effect), name))| {
-            // One that this version does not have is called the same as in its card otherwise.
-            let known = EFFECTS.iter().any(|(_, kind)| *kind == effect.kind());
+            let known = known_effect(effect.kind()).is_some();
             let entry = Entry {
                 id: *id,
                 track,
@@ -150,13 +149,25 @@ pub fn rows(song: &Song, letters: &str, by_kind: bool) -> Vec<Row> {
         })
         .collect();
     let mut rows = Vec::new();
-    let kinds = EFFECTS.iter().map(|(name, kind)| (*name, Some(*kind)));
-    for (name, kind) in kinds.chain([(NOT_AVAILABLE, None)]) {
+    // Those of "+ Effect" in its order, then any other that this version can play.
+    let mut kinds: Vec<(String, Option<&str>)> = EFFECTS
+        .iter()
+        .map(|(name, kind)| ((*name).into(), Some(*kind)))
+        .collect();
+    for (_, kind) in &all {
+        if !kinds.iter().any(|(_, listed)| *listed == Some(*kind))
+            && let Some(device) = known_effect(kind)
+        {
+            kinds.push((device.descriptor().name.to_string(), Some(*kind)));
+        }
+    }
+    kinds.push((NOT_AVAILABLE.into(), None));
+    for (name, kind) in kinds {
         let of_kind: Vec<_> = all
             .iter()
             .filter(|(_, other)| match kind {
                 Some(kind) => *other == kind,
-                None => !EFFECTS.iter().any(|(_, known)| known == other),
+                None => known_effect(other).is_none(),
             })
             .collect();
         if !of_kind.is_empty() {
@@ -647,7 +658,11 @@ impl Widget for EffectsList {
             text(scene, (&entry.detail, false), x, y, theme.faint_text());
             let over = self.press.and_then(|press| press.over);
             if over == Some(entry.id) {
-                let line = Rect::new(area.x, y, whole.w, 2.0);
+                // Dragged down, it lands after this one.
+                let dragged = self.press.and_then(|press| self.entry(press.id));
+                let below = dragged.is_some_and(|dragged| dragged.place < entry.place);
+                let top = if below { y + ROW - 2.0 } else { y };
+                let line = Rect::new(area.x, top, whole.w, 2.0);
                 scene.fill(line, 0.0, theme.accent());
             }
             if ctx.shows_ring() && self.cursor == Some(entry.id) {

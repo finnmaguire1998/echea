@@ -100,7 +100,7 @@ pub enum Request {
 }
 
 /// An effect of this type, or `None` if this version has none.
-fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
+pub fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
     fq_devices::create(kind).filter(|device| device.descriptor().kind == DeviceKind::Effect)
 }
 

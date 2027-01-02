@@ -131,12 +131,13 @@ fn the_buttons_above_the_tracks_clear_too() {
 #[test]
 fn solo_is_not_an_edit() {
     let mut t = Test::soloing();
-    let steps = t.studio.history.can_undo();
+    t.click_on(t.mute_of(0));
     t.option_click(t.solo_button(1));
-    assert_eq!(t.studio.history.can_undo(), steps);
     let [clear_solo, _] = t.studio.mixer.clears();
     t.click_on(clear_solo);
-    assert_eq!(t.studio.history.can_undo(), steps);
+    // The mute is still the last step, so solo added none.
+    t.undo();
+    assert_eq!(t.muted(), [false; 3]);
 }
 
 #[test]

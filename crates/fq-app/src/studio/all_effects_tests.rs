@@ -295,3 +295,56 @@ fn time_to_scroll_a_large_song() {
     );
     assert!(at(50) < Duration::from_millis(16));
 }
+
+#[test]
+fn the_effects_of_a_pad_are_listed_opened_moved_and_removed() {
+    let mut t = Test::new();
+    t.add_with(1);
+    let track = t.studio.tracks.chosen;
+    let song = t.studio.history.song();
+    let (pad, _) = song.track(track).unwrap().pads().next().unwrap();
+    let name = t.studio.song().pad(pad).unwrap().info().name.clone();
+    let add = |t: &mut Test, kind: &str| {
+        let id = t.studio.song().new_device_id();
+        let effect = Box::new(Effect::new(kind));
+        let add = Command::AddEffect(Chain::Pad(pad), id, usize::MAX, effect);
+        t.studio.one_step(vec![add]);
+        id
+    };
+    let first = add(&mut t, echo::ID);
+    let second = add(&mut t, reverb::ID);
+    t.open_effects();
+    let listed = t.on_list();
+    assert_eq!(&listed[listed.len() - 2..], ["Echo", "Reverb"]);
+    let heading = listed[listed.len() - 3].clone();
+    assert!(heading.contains(&name.to_uppercase()), "{heading}");
+
+    let of_pad = |t: &Test| {
+        let pad = t.studio.history.song().pad(pad).unwrap();
+        pad.effects().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    let from = t.in_list(first, EMPTY);
+    let to = t.in_list(second, EMPTY);
+    t.drag(from, to);
+    assert_eq!(of_pad(&t), [second, first], "dragged down");
+    t.press_row(first, EMPTY, Modifiers::default());
+    t.key(Key::Delete);
+    assert_eq!(of_pad(&t), [second]);
+    t.press_row(second, NAME, Modifiers::default());
+    assert_eq!(t.studio.shell().shown_panel(), SOUND);
+    assert_eq!(t.studio.sound_panel.pad(), Some(pad));
+    assert_eq!(t.studio.sound_panel.chosen(), Some(second));
+}
+
+#[test]
+fn an_effect_that_plays_but_is_not_offered_keeps_its_name() {
+    let mut t = Test::with_three();
+    t.add_effect(0, fq_devices::compressor::ID);
+    t.add_effect(0, fq_devices::equaliser::ID);
+    let song = t.studio.history.song();
+    let listed = words(&rows(song, "", false));
+    assert_eq!(listed, ["A", "Compressor", "Equaliser", "B", "C"]);
+    let by_kind = words(&rows(song, "", true));
+    let expected = ["COMPRESSOR (1)", "Compressor", "EQUALISER (1)", "Equaliser"];
+    assert_eq!(by_kind, expected);
+}
