@@ -461,3 +461,56 @@ fn play_misses_nothing_of_a_sound_that_starts_at_the_cursor() {
     assert_eq!(t.studio.heard_from(3 * step), 3 * step);
     assert_eq!(t.studio.heard_from(5 * step), 5 * step + step / 3);
 }
+
+#[test]
+fn rubbing_out_takes_the_notes_that_are_heard_while_the_key_is_down() {
+    // The note on step 5 is heard a third of a step later.
+    for (from, to, left) in [(51, 56, 0), (45, 52, 1), (51, 53, 1)] {
+        let mut t = Test::with_keys();
+        t.click(48, 5);
+        t.choose_swing(TRIPLET);
+        t.key(Key::Space);
+        t.wait(STEP / 2);
+        t.studio.run(ActionId::RubOut, false, &mut t.text);
+        assert!(t.studio.is_rubbing());
+        t.wait(from * STEP / 10 - STEP / 2);
+        t.play('a');
+        t.wait((to - from) * STEP / 10);
+        t.lift('a');
+        t.wait(3 * STEP);
+        assert_eq!(t.all_notes().len(), left, "{from} to {to}");
+    }
+}
+
+#[test]
+fn a_set_number_of_bars_is_heard_back_where_it_was_played() {
+    let played = |choice| {
+        let mut t = Test::with_keys();
+        t.studio.choose_record_length(1);
+        t.choose_swing(choice);
+        t.shortcut('r');
+        for (letter, wait, hold) in [
+            ('a', STEP * 5 / 4, STEP / 2),
+            ('s', STEP * 2 / 3, STEP * 2),
+            // Held past the end of the bar.
+            ('d', STEP * 7 / 3, STEP * 12),
+        ] {
+            t.wait(wait);
+            t.play(letter);
+            t.wait(hold);
+            t.lift(letter);
+        }
+        assert!(!t.is_recording());
+        t.heard_times()
+    };
+    let straight = played(Choice::Straight);
+    assert_eq!(straight.len(), 3);
+    for choice in Choice::all().skip(1) {
+        let heard = played(choice);
+        assert_eq!(heard.len(), 3);
+        for (new, old) in heard.iter().zip(&straight) {
+            let away = (new.0 - old.0).abs().max((new.1 - old.1).abs());
+            assert!(away <= 2, "{choice:?}: {new:?} for {old:?}");
+        }
+    }
+}

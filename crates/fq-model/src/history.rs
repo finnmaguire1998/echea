@@ -21,6 +21,12 @@ pub struct History {
     /// The last step that [`apply_to`](Self::apply_to) made, and how many steps there
     /// were with it. It is the latest one while there are still that many.
     joinable: Option<(StepId, usize)>,
+    /// The steps that [`remove_in`](Self::remove_in) made, with their places in `undo`. Any
+    /// other change forgets them.
+    removals: Vec<(StepId, usize)>,
+    /// The step that [`apply_beneath`](Self::apply_beneath) last put changes under, and
+    /// the step that holds them.
+    beneath: Option<(StepId, StepId)>,
     /// For the next [`StepId`].
     next_step: u64,
     /// What was done to the song since it was last asked about.
@@ -55,6 +61,7 @@ impl History {
         }
         self.changes.push(command);
         self.redo.clear();
+        self.removals.clear();
         if !self.open {
             self.open = true;
             self.undo.push(Vec::new());
@@ -108,6 +115,7 @@ impl History {
         };
         if !made.is_empty() {
             self.redo.clear();
+            self.removals.clear();
         }
         for (command, inverse) in made {
             self.changes.push(command);
@@ -115,6 +123,73 @@ impl History {
                 add_inverse(step, inverse);
             }
         }
+        Ok(id)
+    }
+
+    /// Removes notes in `step`, if nothing but such removals has changed the song since it
+    /// was made, and otherwise in a new step. Returns the step they are in. Unlike
+    /// [`apply_to`](Self::apply_to), other steps made this way may lie on top of it, because
+    /// removals of different notes can be taken back in any order. Only for
+    /// [`Command::RemoveNote`]. If one is refused, none are made.
+    pub fn remove_in(
+        &mut self,
+        step: Option<StepId>,
+        commands: &[Command],
+    ) -> Result<StepId, EditError> {
+        debug_assert!(
+            commands
+                .iter()
+                .all(|command| matches!(command, Command::RemoveNote(_)))
+        );
+        let mut removals = std::mem::take(&mut self.removals);
+        let below = removals.iter().find(|(id, _)| Some(*id) == step).copied();
+        let Some((id, place)) = below else {
+            let made = self.apply_to(None, commands);
+            if let Ok(id) = made {
+                removals.push((id, self.undo.len().saturating_sub(1)));
+            }
+            self.removals = removals;
+            return made;
+        };
+        let before = self.undo.len();
+        let made = self.apply_to(None, commands);
+        if made.is_ok() && self.undo.len() > before {
+            // Move what was just made down into its step.
+            let new = self.undo.pop().unwrap_or_default();
+            if let Some(into) = self.undo.get_mut(place) {
+                into.extend(new);
+            }
+        }
+        // The latest step is whichever it was before.
+        self.joinable = None;
+        self.removals = removals;
+        made.map(|_| id)
+    }
+
+    /// Like [`apply_to`](Self::apply_to), but leaves `over` as the latest step, if it still
+    /// is, and puts these changes in a step beneath it. This is for changes that arrive
+    /// while something else is being done, and must not split it, such as notes that are
+    /// recorded while a knob turns. The two must not change the same things.
+    pub fn apply_beneath(
+        &mut self,
+        over: StepId,
+        step: Option<StepId>,
+        commands: &[Command],
+    ) -> Result<StepId, EditError> {
+        self.end_step();
+        if !self.is_latest(over) {
+            return self.apply_to(step, commands);
+        }
+        let Some(top) = self.undo.pop() else {
+            return self.apply_to(step, commands);
+        };
+        let under = self.beneath.filter(|(other, _)| *other == over);
+        self.joinable = under.map(|(_, id)| (id, self.undo.len()));
+        let made = self.apply_to(step, commands);
+        self.undo.push(top);
+        self.joinable = Some((over, self.undo.len()));
+        let id = made?;
+        self.beneath = Some((over, id));
         Ok(id)
     }
 
@@ -163,6 +238,15 @@ impl History {
     /// Whether `step` is the latest one, so that more changes can join it.
     pub fn is_latest(&self, step: StepId) -> bool {
         !self.open && self.joinable == Some((step, self.undo.len()))
+    }
+
+    /// Lets the next changes join `step` again, if it is still the latest one. This is for
+    /// changes that belong together but arrive apart, with others in between, such as the
+    /// turning of a knob.
+    pub fn reopen(&mut self, step: StepId) {
+        if self.is_latest(step) {
+            self.open = true;
+        }
     }
 
     /// Makes the next change start a new step.
@@ -280,6 +364,7 @@ impl History {
             return false;
         };
         self.joinable = None;
+        self.removals.clear();
         let step = self.take_back(step);
         self.redo.push(step);
         true
@@ -293,6 +378,7 @@ impl History {
             return false;
         };
         self.joinable = None;
+        self.removals.clear();
         let step = self.take_back(step);
         self.undo.push(step);
         true
@@ -393,6 +479,53 @@ mod tests {
         Command::SetTempo(Tempo::new(bpm).unwrap())
     }
 
+    /// Notes are rubbed out key by key, and two keys can be down at once.
+    #[test]
+    fn notes_can_be_removed_into_a_step_below_others_of_the_same_kind() {
+        let mut history = History::default();
+        let notes: Vec<_> = (0..4)
+            .map(|i| add(&mut history, note(60 + i, 0, 1)))
+            .collect();
+        history.end_step();
+        let full = history.song().clone();
+        let remove = |history: &mut History, step, place: usize| {
+            let command = [Command::RemoveNote(notes[place])];
+            history.remove_in(step, &command).unwrap()
+        };
+        let snare = remove(&mut history, None, 0);
+        let hat = remove(&mut history, None, 1);
+        assert_ne!(snare, hat);
+        assert_eq!(remove(&mut history, Some(snare), 2), snare);
+        assert_eq!(remove(&mut history, Some(hat), 3), hat);
+        assert_eq!(history.song().notes().count(), 0);
+        assert!(history.undo());
+        let left: Vec<_> = history.song().notes().map(|(id, _)| id).collect();
+        assert_eq!(left, [notes[1], notes[3]], "the later key comes back first");
+        assert!(history.undo());
+        assert_eq!(history.song(), &full);
+    }
+
+    #[test]
+    fn after_another_change_a_removal_starts_a_new_step() {
+        let mut history = History::default();
+        let notes: Vec<_> = (0..3)
+            .map(|i| add(&mut history, note(60 + i, 0, 1)))
+            .collect();
+        history.end_step();
+        let remove = |history: &mut History, step, place: usize| {
+            let command = [Command::RemoveNote(notes[place])];
+            history.remove_in(step, &command).unwrap()
+        };
+        let first = remove(&mut history, None, 0);
+        history.apply(tempo(100.0)).unwrap();
+        history.end_step();
+        let second = remove(&mut history, Some(first), 1);
+        assert_ne!(first, second);
+        // Nor does it join across an undo.
+        history.undo();
+        assert_ne!(remove(&mut history, Some(second), 2), second);
+    }
+
     #[test]
     fn the_latest_step_can_be_replaced_however_it_was_made() {
         let mut history = History::default();
@@ -472,6 +605,69 @@ mod tests {
         assert!(history.apply(Command::RemoveNote(id)).is_err());
         assert!(history.redo());
         assert_eq!(history.song().note(id), Some(note(62, 0, 1)));
+    }
+
+    #[test]
+    fn changes_made_beneath_a_step_do_not_split_it() {
+        // The tempo stands for a knob, and new notes for recorded ones.
+        let add = |history: &History, pitch| {
+            let id = history.song().new_note_id();
+            [Command::AddNote(first_clip(), id, note(pitch, 0, 1))]
+        };
+        let mut history = History::default();
+        let before = history.song().notes().count();
+        history.apply(tempo(100.0)).unwrap();
+        let turn = history.latest_step().unwrap();
+        let commands = add(&history, 60);
+        let first = history.apply_beneath(turn, None, &commands).unwrap();
+        assert!(history.is_latest(turn));
+        history.reopen(turn);
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        let commands = add(&history, 62);
+        let second = history.apply_beneath(turn, Some(first), &commands);
+        assert_eq!(second, Ok(first), "they join one another");
+        assert!(history.undo());
+        assert_eq!(history.song().tempo(), Song::default().tempo());
+        assert_eq!(history.song().notes().count(), before + 2);
+        assert!(history.undo());
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.undo());
+        assert!(history.redo() && history.redo());
+        assert_eq!(history.song().notes().count(), before + 2);
+        assert_eq!(history.song().tempo(), Tempo::new(90.0).unwrap());
+    }
+
+    #[test]
+    fn a_step_can_be_reopened_while_it_is_the_latest() {
+        let mut history = History::default();
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.reopen(step);
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        assert!(history.is_latest(step), "it is still the same one");
+        assert!(history.undo());
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.undo());
+        // Once another step follows it, it stays shut.
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        history.reopen(step);
+        history.apply(tempo(80.0)).unwrap();
+        assert!(history.undo());
+        assert_eq!(history.song().tempo(), Tempo::new(90.0).unwrap());
+        // One that comes back to where it began is not kept.
+        let mut history = History::default();
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.reopen(step);
+        history.apply(tempo(120.0)).unwrap();
+        history.end_step();
+        assert!(!history.is_latest(step));
+        assert!(!history.can_undo());
     }
 
     #[test]

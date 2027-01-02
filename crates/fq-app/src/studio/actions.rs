@@ -16,6 +16,7 @@ use fq_ui::finder::{Finder, Row};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
     drop::Over,
@@ -266,6 +267,17 @@ pub fn timing_items(
     items.into()
 }
 
+/// What "More" beside the notes has after the timings, one for each touch of a MIDI
+/// keyboard. The chosen one has a tick.
+pub fn touch_items(chosen: Touch, shortcuts: &Shortcuts) -> Vec<MenuItem> {
+    let mut items = Touch::ALL.map(|touch| {
+        let item = MenuItem::new(touch.name()).ticked(touch == chosen);
+        with_keys(item, ActionId::Touch(touch), shortcuts)
+    });
+    items[0] = items[0].clone().line_above();
+    items.into()
+}
+
 fn timing_name(strength: Option<u8>) -> String {
     match strength {
         None => "Timing: as played".into(),
@@ -281,6 +293,15 @@ fn with_keys(item: MenuItem, action: ActionId, shortcuts: &Shortcuts) -> MenuIte
 }
 
 /// What a menu calls a count-in of this many bars.
+/// For the list of the menu beside Record, and the box that finds actions.
+pub(super) fn record_for_name(bars: u8) -> String {
+    match bars {
+        0 => "Record until I stop".into(),
+        1 => "Record 1 bar".into(),
+        bars => format!("Record {bars} bars"),
+    }
+}
+
 pub(super) fn count_in_name(bars: u8) -> String {
     match bars {
         0 => "No count-in".into(),
@@ -369,6 +390,10 @@ impl<O: Output> Studio<O> {
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
+            ActionId::RecordFor(bars) => return record_for_name(bars),
+            ActionId::RubOut => {
+                return either(self.live.rub.is_on(), "Stop rubbing out", "Rub out");
+            }
             ActionId::Keep => "Keep what you just played",
             ActionId::Undo => "Undo",
             ActionId::Redo => "Redo",
@@ -422,6 +447,7 @@ impl<O: Output> Studio<O> {
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
+            ActionId::ShareLast => "Share last export",
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
@@ -488,6 +514,9 @@ impl<O: Output> Studio<O> {
             ActionId::Note(NoteAction::Fit) if self.zooms_song(action) => "Show the whole song",
             ActionId::Note(action) => note_name(action),
             ActionId::Timing(strength) => return timing_name(strength),
+            ActionId::Touch(touch) => touch.name(),
+            ActionId::ConnectKnob => "Connect a knob",
+            ActionId::DisconnectKnob => "Disconnect knob",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -626,8 +655,13 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::RubOut => (
+                self.live.rub.is_on() || self.sound.is_playing(),
+                "Play the song first.",
+            ),
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
+            ActionId::ShareLast => (self.can_share(), "Export the song first."),
             ActionId::Export => {
                 let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
@@ -680,6 +714,8 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 (!self.sound_panel.has_panel(panel), "It is already added.")
             }
+            ActionId::ConnectKnob => return self.knob_refusal(false),
+            ActionId::DisconnectKnob => return self.knob_refusal(true),
             ActionId::AddWave if !self.sound_panel.is_synth() => {
                 (false, "Only the synth has waves.")
             }
@@ -950,11 +986,13 @@ impl<O: Output> Studio<O> {
                 let buttons = [
                     (ids.play, ActionId::Play),
                     (ids.record, ActionId::Record),
+                    (ids.rub, ActionId::RubOut),
                     (ids.keep, ActionId::Keep),
                     (ids.click, ActionId::Metronome),
                     (ids.undo, ActionId::Undo),
                     (ids.redo, ActionId::Redo),
                     (ids.export, ActionId::Export),
+                    (ids.share, ActionId::ShareLast),
                     (ids.find, ActionId::Find),
                     (ids.start_empty, ActionId::StartEmpty),
                     (ids.steps, ActionId::Steps),
@@ -994,6 +1032,14 @@ impl<O: Output> Studio<O> {
                 let auto = || Auto::ALL.get(item - GridSize::ALL.len()).copied();
                 size.or_else(|| auto().map(ActionId::AutoGrid))
             }
+            Action::Chosen(item) if id == ids.record_menu => {
+                let bars = record_file::BARS
+                    .get(item)
+                    .copied()
+                    .map(ActionId::RecordFor);
+                // The menu has Rub out after the lengths, where the bar has no room for it.
+                Some(bars.unwrap_or(ActionId::RubOut))
+            }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
                 _ => {
@@ -1011,7 +1057,10 @@ impl<O: Output> Studio<O> {
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
-                actions.chain(TIMINGS.map(ActionId::Timing)).nth(item)
+                let mut actions = actions
+                    .chain(TIMINGS.map(ActionId::Timing))
+                    .chain(Touch::ALL.map(ActionId::Touch));
+                actions.nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
                 ToolKind::ALL.get(item).copied().map(ActionId::Reshape)
@@ -1211,6 +1260,8 @@ impl<O: Output> Studio<O> {
                 self.toggle_recording();
                 return false;
             }
+            ActionId::RecordFor(bars) => self.choose_record_length(bars),
+            ActionId::RubOut => self.toggle_rubbing(),
             ActionId::Keep => return self.keep(text),
             ActionId::Undo => return self.undo(text),
             ActionId::Redo => return self.redo(text),
@@ -1251,6 +1302,7 @@ impl<O: Output> Studio<O> {
                 self.export_or_cancel();
                 return false;
             }
+            ActionId::ShareLast => self.open_share_menu(),
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
@@ -1376,6 +1428,9 @@ impl<O: Output> Studio<O> {
                     self.double_part(clip);
                 }
             }
+            ActionId::Touch(touch) => self.choose_touch(touch),
+            ActionId::ConnectKnob => self.knob_action(false),
+            ActionId::DisconnectKnob => self.knob_action(true),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);

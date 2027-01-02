@@ -55,7 +55,7 @@ pub struct RecordedMoves {
 
 impl RecordedMoves {
     /// The part of it in this range, or `None` if there is none.
-    fn part(&self, range: &Range<i64>) -> Option<Self> {
+    pub fn part(&self, range: &Range<i64>) -> Option<Self> {
         let range = self.range.start.max(range.start)..self.range.end.min(range.end);
         if range.is_empty() {
             return None;
@@ -256,6 +256,19 @@ impl Recorder {
             start: now_nanos,
             stop: None,
         });
+    }
+
+    /// Ends the take here, and every movement with it, the pedal's too. Notes that are still
+    /// held are forgotten.
+    pub fn end_take(&mut self, now_nanos: u64) {
+        self.stop(now_nanos);
+        if let Some(last) = self.last {
+            let place = self.shifted(last, self.ticks_between(self.last_nanos, now_nanos));
+            self.follow_controls(place, now_nanos);
+            self.finish_moves(place, |_| true);
+            self.sort();
+        }
+        self.held.clear();
     }
 
     /// Notes that began before this still finish.
@@ -827,6 +840,34 @@ impl Recorder {
 pub fn clip_at<'a>(song: &'a Song, note: &RecordedNote) -> Option<(ClipId, &'a Clip)> {
     let mut clips = song.track(note.track)?.clips();
     clips.find(|(_, clip)| clip.times().content_at(note.start).is_some())
+}
+
+/// The part for a note of a take over `window` that has no part yet: as much of the window as
+/// is free around it. `None` if there is a part already.
+pub fn take_clip(
+    song: &Song,
+    note: &RecordedNote,
+    window: Range<i64>,
+) -> Option<(ClipId, [Command; 1])> {
+    if clip_at(song, note).is_some() {
+        return None;
+    }
+    let clips = song.track(note.track)?.clips();
+    let (mut start, mut end) = (window.start, window.end);
+    for (_, clip) in clips {
+        let times = clip.times();
+        if times.end() <= note.start {
+            start = start.max(times.end());
+        } else if times.start > note.start {
+            end = end.min(times.start);
+        }
+    }
+    if end - start < ClipTimes::SHORTEST {
+        return None;
+    }
+    let id = song.new_clip_id();
+    let clip = Box::new(Clip::new(ClipTimes::new(start, end - start)));
+    Some((id, [Command::AddClip(note.track, id, clip)]))
 }
 
 /// The commands that add this note to a track. They may add a clip, or make one longer. Empty
