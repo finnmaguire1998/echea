@@ -66,6 +66,12 @@ impl PianoRoll {
         self.movement.as_ref().map(|open| open.kind)
     }
 
+    /// Whether a press on the grid or the keys is still held.
+    #[cfg(test)]
+    pub fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
     /// The note that would open: the one that is chosen, or under the keyboard.
     pub fn note_to_open(&self) -> Option<(NoteId, Note)> {
         if self.is_drums() {
@@ -277,14 +283,14 @@ impl PianoRoll {
             Event::ModifiersChanged(modifiers) => {
                 self.drag_movement(size, self.pointer, Some(modifiers.command))
             }
+            // A press on the keys or a scroll bar is let go where every other one is.
             Event::PointerUp { .. } => {
+                self.movement.as_ref()?.held.as_ref()?;
                 self.release_movement();
                 Some(Handled::Yes)
             }
             Event::PointerCancel => {
-                if let Some(open) = &mut self.movement {
-                    open.held = None;
-                }
+                self.movement.as_mut()?.held.take()?;
                 Some(Handled::Yes)
             }
             Event::KeyDown { key, modifiers, .. } => self.movement_key(key, modifiers),
@@ -509,7 +515,9 @@ impl PianoRoll {
         let mut cursor = cursor;
         match key {
             Key::Left | Key::Right if modifiers.shift => {
-                let i = here?;
+                let Some(i) = here else {
+                    return Some(Handled::Yes);
+                };
                 let by = (note.length / FINE_STEPS).max(1);
                 let to = cursor + if key == Key::Left { -by } else { by };
                 let value = nodes[i].value;
@@ -532,7 +540,9 @@ impl PianoRoll {
             Key::End => cursor = note.length,
             Key::Up | Key::Down if modifiers.shift => {
                 let after = nodes.partition_point(|node| node.tick <= cursor);
-                let start = after.checked_sub(1).filter(|_| after < nodes.len())?;
+                let Some(start) = after.checked_sub(1).filter(|_| after < nodes.len()) else {
+                    return Some(Handled::Yes);
+                };
                 let by = if key == Key::Up { by } else { -by };
                 let bend = nodes[start].bend + by;
                 note_line::set_bend(&mut nodes, start, bend, &values);
@@ -549,7 +559,11 @@ impl PianoRoll {
                     note_line::add(&mut nodes, cursor, line);
                 }
             },
-            Key::Delete | Key::Backspace => note_line::remove(&mut nodes, here?),
+            // With no point there, nothing is removed, and never the note itself.
+            Key::Delete | Key::Backspace => match here {
+                Some(i) => note_line::remove(&mut nodes, i),
+                None => return Some(Handled::Yes),
+            },
             _ => return None,
         }
         let points = note_line::points(&nodes);

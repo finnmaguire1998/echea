@@ -274,6 +274,33 @@ fn everything_works_by_keyboard() {
 }
 
 #[test]
+fn keys_with_no_point_under_them_leave_the_note_alone() {
+    let mut t = opened();
+    t.focus(t.studio.ids.roll);
+    t.key(Key::Right);
+    let before: Vec<_> = t.studio.song().notes().map(|(_, note)| note).collect();
+    t.key(Key::Delete);
+    t.key(Key::Backspace);
+    t.held_key(Key::Left, true, false);
+    t.held_key(Key::Up, true, false);
+    let after: Vec<_> = t.studio.song().notes().map(|(_, note)| note).collect();
+    assert_eq!(after, before);
+    assert!(t.pitch_line().is_empty());
+}
+
+#[test]
+fn a_press_on_the_keys_is_let_go_while_a_note_is_open() {
+    let mut t = opened();
+    let [_, y] = t.point(60, 0, 0.5);
+    let roll = t.studio.tree.rect(t.studio.ids.roll);
+    let key = [roll.x + 10.0, y];
+    t.press_with(key, 1, Modifiers::default());
+    assert!(t.roll_of().is_pressed());
+    t.send(Event::PointerUp { point: key });
+    assert!(!t.roll_of().is_pressed());
+}
+
+#[test]
 fn the_menu_chooses_loudness_and_the_movement_is_copied_to_other_notes() {
     let mut t = with(&[60, 64]);
     t.click(60, 4);

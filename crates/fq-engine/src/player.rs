@@ -2770,6 +2770,14 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_of_a_moved_note_never_uses_the_heap() {
+        let (mut player, mut controls) = synth_player();
+        controls.preview_moving(60, 100, [2.0, 0.5, -0.5]).unwrap();
+        // `run` counts the calls to the heap.
+        assert!(peak(&run(&mut player, 13_000, 64)) > 0.0);
+    }
+
+    #[test]
     fn a_new_preview_replaces_the_last() {
         let (mut player, mut controls) = synth_player();
         controls.preview(60, 100).unwrap();
