@@ -192,7 +192,7 @@ impl Memory {
         };
         match note.action {
             LiveAction::Start { pitch, velocity } => {
-                self.end(note, stamp);
+                self.end(track, note, stamp);
                 let order = self.order;
                 let stretch = self.stretch_for(track, repeat, place);
                 stretch.notes.push(Note {
@@ -206,10 +206,11 @@ impl Memory {
                 });
                 self.forget_oldest();
             }
-            LiveAction::End => self.end(note, stamp),
+            LiveAction::End => self.end(track, note, stamp),
             LiveAction::Press(pressure) => {
                 let order = self.order;
                 let held = self.stretches.iter_mut().rev();
+                let held = held.filter(|stretch| stretch.track == track);
                 let held = held.filter_map(|stretch| stretch.held(note.key)).next();
                 if let Some(held) = held.filter(|held| held.presses.len() < MOST_MOVES) {
                     held.presses.push((order, pressure, stamp));
@@ -222,7 +223,7 @@ impl Memory {
     /// Something cuts what comes next off from what came before: the song starts, stops or
     /// jumps, or another track is chosen. Held notes can still end.
     pub fn interrupt(&mut self) {
-        if let Some(stretch) = self.stretches.last_mut() {
+        for stretch in &mut self.stretches {
             stretch.open = false;
         }
     }
@@ -290,9 +291,10 @@ impl Memory {
         self.interrupt();
     }
 
-    fn end(&mut self, live: LiveNote, stamp: Stamp) {
+    fn end(&mut self, track: TrackId, live: LiveNote, stamp: Stamp) {
         let order = self.order;
         let held = self.stretches.iter_mut().rev();
+        let held = held.filter(|stretch| stretch.track == track);
         if let Some(note) = held.filter_map(|stretch| stretch.held(live.key)).next() {
             note.end = Some((order, stamp));
         }
@@ -303,9 +305,9 @@ impl Memory {
         let Some((kind, at_rest)) = kind(movement) else {
             return;
         };
-        if let Some(stretch) = self.stretches.last_mut()
+        let mut latest = self.stretches.iter_mut().rev();
+        if let Some(stretch) = latest.find(|stretch| stretch.track == track)
             && stretch.open
-            && stretch.track == track
             && stretch.playing == stamp.place.is_some()
         {
             if stretch.moves.len() >= MOST_MOVES
@@ -335,14 +337,20 @@ impl Memory {
         place: Option<Place>,
     ) -> &mut Stretch {
         let total = place.map_or(0, |place| place.total);
-        let joins = self.stretches.last().is_some_and(|last| {
+        // Another track may have been played since, at the same time.
+        let latest = self.stretches.iter().rposition(|last| last.track == track);
+        let joins = latest.filter(|place_of| {
+            let last = &self.stretches[*place_of];
             last.open
-                && last.track == track
                 && last.repeat == repeat
                 && last.playing == place.is_some()
                 && total >= last.total
         });
-        if !joins {
+        if let Some(latest) = joins {
+            // Keep takes what was played last.
+            let stretch = self.stretches.remove(latest);
+            self.stretches.push(stretch);
+        } else {
             let controls = self.controls.iter();
             let before = controls
                 .filter(|((other, _), _)| *other == track)

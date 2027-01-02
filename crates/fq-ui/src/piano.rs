@@ -11,6 +11,19 @@ use crate::{
     tree::{Event, EventCtx, Handled, LayoutCtx, PaintCtx, PointerShape, Pointing, Size, Widget},
 };
 
+/// How loud a click is at the top of a key or pad, and at the bottom.
+const SOFTEST: u8 = 40;
+const LOUDEST: u8 = 120;
+/// How strongly the softest click lights a key, where 1 is fully.
+const FAINTEST: f32 = 0.4;
+
+/// How loud a click is at this height, on a key or pad that covers `key`. Low is loud,
+/// because that is where a finger has the most force on a real key.
+pub fn click_loudness(key: Rect, y: f32) -> u8 {
+    let down = ((y - key.y) / key.h.max(1.0)).clamp(0.0, 1.0);
+    SOFTEST + (down * f32::from(LOUDEST - SOFTEST)).round() as u8
+}
+
 /// The highest pitch there is.
 const HIGHEST: u8 = 127;
 /// C3, the first key at first.
@@ -56,8 +69,12 @@ pub fn name(pitch: u8) -> String {
 /// Something the pointer did to a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
-    /// It went down on the key with this pitch. This also ends the last one.
-    Down(u8),
+    /// It went down on the key with this pitch. This also ends the last one. `loudness`
+    /// is `None` if every click is to be as loud.
+    Down {
+        pitch: u8,
+        loudness: Option<u8>,
+    },
     Up,
 }
 
@@ -75,6 +92,10 @@ pub struct Piano {
     /// The key under the pointer while its button is down. This is `Some(None)` when
     /// the pointer was dragged off the keys.
     pointed: Option<Option<u8>>,
+    /// Whether a click is louder the lower it is on a key.
+    by_place: bool,
+    /// How loud the pointer's press is, if it goes by where it is.
+    heard: Option<u8>,
     /// The arrow under the pointer. `true` is the one that goes up, here and below.
     over: Option<bool>,
     /// The arrow that the pointer pressed, until its button comes up.
@@ -102,6 +123,8 @@ impl Piano {
             first: FIRST,
             lit: 0,
             pointed: None,
+            by_place: true,
+            heard: None,
             over: None,
             pressed: None,
             lettered: None,
@@ -199,6 +222,14 @@ impl Piano {
         keys.find(|pitch| self.key_rect(body, *pitch).contains(point))
     }
 
+    /// The key at a point and its area, both measured from the top left corner of the
+    /// widget.
+    fn key_under(&self, size: Size, point: [f32; 2]) -> Option<(u8, Rect)> {
+        let body = self.body(size.area());
+        let pitch = self.pitch_at(size, point)?;
+        Some((pitch, self.key_rect(body, pitch)))
+    }
+
     /// The arrow at a point measured from the top left corner of the widget.
     fn arrow_at(&self, size: Size, point: [f32; 2]) -> Option<bool> {
         let mut arrows = [false, true].into_iter();
@@ -261,15 +292,48 @@ impl Piano {
         std::mem::take(&mut self.presses)
     }
 
-    /// Follows the pointer to the key or pad with this pitch, or to none, while its button
-    /// is down. Something else that is drawn in place of the keys can use this too.
-    pub fn point_at(&mut self, pitch: Option<u8>) {
+    /// Whether a click is louder the lower it is on a key.
+    pub fn goes_by_place(&self) -> bool {
+        self.by_place
+    }
+
+    /// Makes a click louder the lower it is, or every click alike.
+    pub fn go_by_place(&mut self, by_place: bool) {
+        self.by_place = by_place;
+    }
+
+    /// How loud the key or pad under the pointer was pressed, if that goes by the place.
+    pub fn heard(&self) -> Option<u8> {
+        self.heard
+    }
+
+    /// How strongly this key or pad is lit, from 0 to 1, if it is lit.
+    pub fn strength(&self, pitch: u8) -> f32 {
+        match self.heard {
+            Some(loudness) if self.pointed == Some(Some(pitch)) => {
+                let up = f32::from(loudness - SOFTEST) / f32::from(LOUDEST - SOFTEST);
+                FAINTEST + (1.0 - FAINTEST) * up
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// Follows the pointer to the key or pad under it, or to none, while its button is
+    /// down. `under` is its pitch and area, and `y` the pointer's height there. Something
+    /// else that is drawn in place of the keys can use this too.
+    pub fn point_at(&mut self, under: Option<(u8, Rect)>, y: f32) {
+        let pitch = under.map(|(pitch, _)| pitch);
         let before = self.pointed.replace(pitch).flatten();
         if before == pitch {
             return;
         }
+        let by_place = self.by_place;
+        self.heard = under
+            .filter(|_| by_place)
+            .map(|(_, key)| click_loudness(key, y));
+        let loudness = self.heard;
         self.presses.push(match pitch {
-            Some(pitch) => Press::Down(pitch),
+            Some(pitch) => Press::Down { pitch, loudness },
             None => Press::Up,
         });
     }
@@ -277,6 +341,7 @@ impl Piano {
     /// The pointer's button came up.
     pub fn let_go(&mut self) {
         self.pressed = None;
+        self.heard = None;
         if self.pointed.take().flatten().is_some() {
             self.presses.push(Press::Up);
         }
@@ -308,7 +373,7 @@ impl Widget for Piano {
                         ctx.redraw();
                     }
                 } else {
-                    self.point_at(self.pitch_at(ctx.size(), point));
+                    self.point_at(self.key_under(ctx.size(), point), point[1]);
                 }
             }
             Event::PointerMove { point } => {
@@ -318,7 +383,7 @@ impl Widget for Piano {
                 if self.pointed.is_none() {
                     return Handled::No;
                 }
-                self.point_at(self.pitch_at(ctx.size(), point));
+                self.point_at(self.key_under(ctx.size(), point), point[1]);
             }
             Event::PointerUp { .. } | Event::PointerCancel => {
                 if self.pressed.is_some() {
@@ -345,11 +410,19 @@ impl Widget for Piano {
                 key.w = (key.w - GAP).max(0.0);
             }
             let lit = self.lit & (1 << pitch) != 0;
-            let (fill, ink) = match (lit, black) {
-                (true, _) => (theme.accent(), theme.on_accent()),
-                (false, true) => (theme.black_key(), theme.white_key()),
-                (false, false) => (theme.white_key(), theme.black_key()),
+            let (mut fill, mut ink) = if black {
+                (theme.black_key(), theme.white_key())
+            } else {
+                (theme.white_key(), theme.black_key())
             };
+            if lit {
+                let strength = self.strength(pitch);
+                fill = fill.mix(theme.accent(), strength);
+                // A faint light leaves the key's own colour for the letter to stand on.
+                if strength >= 0.7 {
+                    ink = theme.on_accent();
+                }
+            }
             // A key that is lit already stands out.
             let edge = theme.white_key_edge().filter(|_| !lit && !black);
             scene.push(Primitive::Quad {

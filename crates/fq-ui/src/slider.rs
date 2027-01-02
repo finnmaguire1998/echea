@@ -296,6 +296,15 @@ impl Slider {
 }
 
 impl Turn for Slider {
+    fn step(&mut self, steps: i32) -> Option<Action> {
+        if self.disabled {
+            return None;
+        }
+        let to = self.steps_away(f64::from(steps));
+        self.set_value(to)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
     fn place(&self) -> f64 {
         let (min, max) = (*self.range.start(), *self.range.end());
         // A range of a single value has no length to divide by.

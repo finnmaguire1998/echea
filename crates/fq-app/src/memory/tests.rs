@@ -460,3 +460,35 @@ fn pressure_and_swells_come_with_the_notes() {
     assert!(moves.contains(&(MoveKind::Pressure, 60)), "{moves:?}");
     assert!(moves.contains(&(MoveKind::Swell, 3_000)), "{moves:?}");
 }
+
+/// Two people play two tracks at once. Each Keep takes the whole of one track.
+#[test]
+fn playing_on_two_tracks_at_once_is_not_cut_into_single_notes() {
+    let mut p = Player::looping(BAR);
+    let other = TrackId::new(2);
+    for (at, on) in [(1, track()), (2, other), (3, track()), (4, other)] {
+        // The same key, as from one keyboard that two tracks chose.
+        for (action, tick) in [
+            (
+                LiveAction::Start {
+                    pitch: 40 + at as u8,
+                    velocity: 100,
+                },
+                at * STEP,
+            ),
+            (LiveAction::End, at * STEP + STEP),
+        ] {
+            let note = LiveNote {
+                key: LiveKey(7),
+                time_nanos: nanos(tick),
+                action,
+            };
+            let place = p.place(tick);
+            let played = Played::Note { note, place };
+            p.memory.played(on, played, p.repeat.clone());
+        }
+    }
+    assert_eq!(p.keep(BAR), [(42, 2, 1), (44, 4, 1)]);
+    assert_eq!(p.keep(BAR), [(41, 1, 1), (43, 3, 1)]);
+    assert!(p.memory.is_empty());
+}

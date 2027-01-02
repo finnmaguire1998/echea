@@ -79,12 +79,13 @@ const NAME_IN_STATUS: usize = 24;
 pub const FULL: &str = "A song can have 16 tracks for now.";
 
 /// What a row's menu has, in its order.
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 6] = [
     Choice::Rename,
     Choice::Duplicate,
     Choice::Up,
     Choice::Down,
     Choice::Delete,
+    Choice::PlayedBy,
 ];
 
 /// What "Add track" has, in its order: the name and type of each instrument.
@@ -100,6 +101,8 @@ pub enum Choice {
     Up,
     Down,
     Delete,
+    /// Which keyboard plays the track.
+    PlayedBy,
 }
 
 /// What someone asked for. Tracks are given by their place in the list.
@@ -663,6 +666,7 @@ pub fn can_choose(choice: Choice, place: usize, count: usize, can_copy: bool) ->
         Choice::Up => place > 0,
         Choice::Down => place + 1 < count,
         Choice::Delete => count > 1,
+        Choice::PlayedBy => true,
     }
 }
 
@@ -684,6 +688,7 @@ fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
             Choice::Up => "Move up",
             Choice::Down => "Move down",
             Choice::Delete => "Delete",
+            Choice::PlayedBy => "Played by…",
         };
         let item = MenuItem::new(name);
         let can = can_choose(choice, place, count, can_copy);

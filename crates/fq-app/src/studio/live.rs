@@ -17,6 +17,7 @@ use set_take::SetTake;
 
 use super::*;
 use crate::{
+    click_loudness,
     keys::{Keys, Letter, Press},
     memory::{Kept, Memory},
     midi::{self, Change, MIDI_KEYS},
@@ -271,13 +272,13 @@ impl<O: Output> Studio<O> {
                 }
                 _ if self.keys().rack_pitch(letter).is_some() => {
                     if let Some(pitch) = self.keys().rack_pitch(letter).flatten() {
-                        self.start_live(Source::Letter(letter), pitch);
+                        self.start_live(Source::Letter(letter), pitch, None);
                     }
                 }
                 Letter::Other(_) => {}
                 Letter::Note(semitones) => {
                     if let Some(pitch) = self.keys().pitch(semitones) {
-                        self.start_live(Source::Letter(letter), pitch);
+                        self.start_live(Source::Letter(letter), pitch, None);
                     }
                 }
                 Letter::OctaveDown => redraw = self.press_octave(false),
@@ -330,6 +331,7 @@ impl<O: Output> Studio<O> {
                     self.from_keyboard.unplugged(id);
                 }
             }
+            self.send_routes();
             self.keep_ready();
         }
     }
@@ -377,12 +379,13 @@ impl<O: Output> Studio<O> {
         self.sound.set_ready(ready, self.history.song());
     }
 
-    fn start_live(&mut self, source: Source, pitch: u8) {
+    /// `loudness` is that of a click, if it has its own.
+    fn start_live(&mut self, source: Source, pitch: u8, loudness: Option<u8>) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
         let key = LiveKey(self.live.next_key);
         self.live.next_key = self.live.next_key.wrapping_add(1);
-        let velocity = self.keys().velocity();
+        let velocity = loudness.unwrap_or_else(|| self.keys().velocity());
         let action = LiveAction::Start { pitch, velocity };
         let note = LiveNote {
             key,
@@ -425,7 +428,7 @@ impl<O: Output> Studio<O> {
     /// Holds or lets go of a pad's note, which only rubbing out does.
     pub(super) fn hold_pad(&mut self, pitch: Option<u8>) {
         match pitch {
-            Some(pitch) if self.live.rub.is_on() => self.start_live(Source::Pad, pitch),
+            Some(pitch) if self.live.rub.is_on() => self.start_live(Source::Pad, pitch, None),
             Some(_) => {}
             None => self.end_live(Source::Pad, self.live.input_time),
         }
@@ -435,10 +438,28 @@ impl<O: Output> Studio<O> {
     pub(super) fn play_presses(&mut self) {
         for press in self.keys().take_presses() {
             match press {
-                Press::Down(pitch) => self.start_live(Source::Pointer, pitch),
+                Press::Down { pitch, loudness } => {
+                    self.start_live(Source::Pointer, pitch, loudness);
+                }
                 Press::Up => self.end_live(Source::Pointer, self.live.input_time),
             }
         }
+    }
+
+    /// Switches between clicks that go by their height and clicks that are all alike.
+    pub(super) fn toggle_click_loudness(&mut self) {
+        let keys = self.keys();
+        let on = !keys.goes_by_place();
+        keys.go_by_place(on);
+        click_loudness::save(self.folder.as_deref(), on);
+        self.note_message = Some(
+            if on {
+                "A click is loud low on a key or pad, and soft high up."
+            } else {
+                "Every click is as loud as the letters."
+            }
+            .into(),
+        );
     }
 
     pub(super) fn keys(&mut self) -> &mut Keys {
