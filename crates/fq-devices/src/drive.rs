@@ -21,6 +21,9 @@ pub const TONE: ParameterId = ParameterId(3);
 pub const CLEAN_BASS: ParameterId = ParameterId(4);
 pub const MIX: ParameterId = ParameterId(5);
 pub const LEVEL: ParameterId = ParameterId(6);
+pub const GROWL: ParameterId = ParameterId(7);
+
+const CONTROLS: usize = 7;
 
 /// How one shape bends the sound, and how loud that leaves it.
 struct Shape {
@@ -88,9 +91,48 @@ const TAIL_SECONDS: f32 = 0.25;
 /// The loudest sound that is bent: 60 dB over full level. More would sound the same.
 const MOST: f32 = 1_000.0;
 
+/// Growl sends what was bent back in, through a filter that rings here while Tone is in the
+/// middle. Tone moves it by up to 1.2 octaves.
+const RING_HERTZ: f64 = 700.0;
+/// How narrow that filter is. Narrower rings longer, and growls less.
+const RING_Q: f64 = 2.0;
+/// How many samples later the sound comes back. With a few, the processor can work on the next
+/// samples in the meantime.
+const BACK_AFTER: usize = 2;
+/// How much later still it is, in samples. Worked out by listening to every shape at every rate,
+/// so that the growl rings at the same pitch.
+const BACK_MORE: f64 = 0.15;
+/// How much louder a little ringing is after one round, with all of Growl. Above 1, it rings by
+/// itself.
+const MOST_ROUND: f32 = 4.0;
+/// The ringing that comes back is at most this much of the sound that goes in, so that it is
+/// as loud beside a quiet sound as beside a loud one, and goes when the sound does.
+const MOST_BACK: f32 = 0.7;
+/// How much stronger the filter's sound is sent back, before it is limited to that.
+const SENT_BACK: f32 = MOST_ROUND / (MOST_BACK * RING_Q as f32);
+/// The growl adds to the sound, so it is turned down by this much, in dB, with all of Growl.
+const GROWL_EVENS_OUT: f32 = 3.0;
+/// The most that the sound counts as, once it is pushed: a full sound with the most push.
+/// Without this, the growl of a far louder one would last too long.
+const MOST_SIZE: f32 = 80.0;
+/// Added to the size of the sound, so that silence does not ring.
+const HARDLY_ANY: f32 = 1e-5;
+/// Far too quiet to hear.
+const SILENT: f32 = 1e-12;
+/// How many samples pass before the filter follows Tone again.
+const RING_EVERY: usize = 8;
+const GROWL_RISE_SECONDS: f32 = 0.002;
+const GROWL_FALL_SECONDS: f32 = 0.045;
+/// Limiting a lopsided wave leaves a constant offset, which this takes away.
+const GROWL_CENTRE_HERTZ: f32 = 30.0;
+/// How long the growl lasts at most once the sound stops.
+const GROWL_TAIL_SECONDS: f32 = 0.5;
+/// With Growl, peaks above this are rounded off, and never reach full level.
+const ROUND_FROM: f64 = 0.8;
+
 /// Bends a sound, which makes it warmer, fuller or ragged.
 pub struct Drive {
-    controls: Controls<6>,
+    controls: Controls<CONTROLS>,
     /// Made by `prepare`.
     sound: Option<Sound>,
 }
@@ -170,8 +212,8 @@ struct Bend {
 }
 
 impl Bend {
-    /// `shares` is how much of each shape is heard. `drive` and `clean_bass` go from 0 to 1.
-    fn new(shares: [f32; 3], drive: f32, clean_bass: f32) -> Self {
+    /// `shares` is how much of each shape is heard. The others go from 0 to 1.
+    fn new(shares: [f32; 3], drive: f32, clean_bass: f32, growl: f32) -> Self {
         let place = 10.0 * drive.clamp(0.0, 1.0);
         let (mut push, mut evens_out, mut lean, mut hump) = (0.0, 0.0, 0.0, 0.0);
         for (share, shape) in shares.into_iter().zip(&SHAPES) {
@@ -187,7 +229,7 @@ impl Bend {
             lean,
             hump,
             rest: bent(lean, lean, hump),
-            evens_out: f64::from(times(evens_out)),
+            evens_out: f64::from(times(evens_out - GROWL_EVENS_OUT * growl)),
         }
     }
 
@@ -204,6 +246,136 @@ impl Bend {
             }
         }
     }
+}
+
+/// How the sound comes back round for Growl.
+#[derive(Clone, Copy, Default)]
+struct Ring {
+    /// The tangent of half the angle that the filter's middle turns in a sample.
+    tangent: f32,
+    /// One over what the filter divides by.
+    share: f32,
+}
+
+impl Ring {
+    /// `root` is how many times higher than usual it rings, and `angle` is how far [`RING_HERTZ`] turns in half a sample.
+    fn new(root: f64, angle: f64) -> Self {
+        let angle = angle * root;
+        // The sound comes back late, which alone would make it ring lower. The filter is moved
+        // up until both together are in step at the wanted pitch.
+        let late = tangent(angle * (2.0 * (BACK_AFTER as f64 + BACK_MORE))) * (0.5 / RING_Q);
+        let square = late * late;
+        // Nearly the square root of `1 + square`, which is at most 1.03.
+        let root = 1.0 + square * (0.5 - 0.125 * square);
+        let tangent = tangent(angle) * (late + root);
+        Self {
+            tangent: tangent as f32,
+            share: (1.0 / (1.0 + tangent * (tangent + 1.0 / RING_Q))) as f32,
+        }
+    }
+}
+
+/// The tangent of a small angle. Below 0.52, which is the most here, it is right to 1 in 10,000.
+/// It is far quicker than the exact one, and the same on every processor.
+fn tangent(angle: f64) -> f64 {
+    let square = angle * angle;
+    let rest = 2.0 / 15.0 + square * (17.0 / 315.0 + square * (62.0 / 2_835.0));
+    angle * (1.0 + square * (1.0 / 3.0 + square * rest))
+}
+
+/// What goes round on one side.
+#[derive(Clone, Copy, Default)]
+struct Round {
+    /// Where the filter is.
+    memory: [f32; 2],
+    /// What comes back with the next samples, the soonest first.
+    waiting: [f32; BACK_AFTER],
+    /// How far what comes back is from the middle, which is taken away from it.
+    centre: f32,
+    /// What came back last.
+    last: f32,
+    /// How large the pushed sound is: what that goes to, and where it is.
+    peak: f32,
+    size: f32,
+}
+
+impl Round {
+    /// Bends the samples that one sample became, with what comes back added. `last` is the one
+    /// before them, without that.
+    #[inline]
+    fn apply(
+        &mut self,
+        bend: &Bend,
+        step: &RoundStep,
+        paces: Paces,
+        sound: &mut [f32],
+        last: &mut f32,
+    ) {
+        let first = sound.first().copied().unwrap_or(0.0);
+        let now = (first * bend.push).abs().min(MOST_SIZE);
+        // Never quite 0, because numbers extremely close to it can slow the processor down.
+        self.peak = now.max(self.peak * paces.fall).max(SILENT);
+        self.size += paces.rise * (self.peak - self.size);
+
+        let [next, later] = self.waiting;
+        let back = next * self.size;
+        self.centre = without_tiny_one(self.centre + paces.centring * (back - self.centre));
+        let back = back - self.centre;
+        // There are 8 or 4.
+        let times = if sound.len() == 8 { 0.125 } else { 0.25 };
+        let (mut added, each) = (self.last, (back - self.last) * times);
+        self.last = back;
+        let mut before = *last + added;
+        let mut sum = 0.0;
+        for four in sound.as_chunks_mut::<4>().0 {
+            let plain = four.map(|sample| sample * bend.push + bend.lean);
+            let now: [f32; 4] = std::array::from_fn(|i| plain[i] + (added + each * (i + 1) as f32));
+            let befores = [before, now[0], now[1], now[2]];
+            for i in 0..4 {
+                four[i] = bent(befores[i], now[i], bend.hump) - bend.rest;
+            }
+            (before, *last) = (now[3], plain[3]);
+            added += 4.0 * each;
+            sum += (four[0] + four[1]) + (four[2] + four[3]);
+        }
+
+        // The filter keeps only what is near its middle, so a constant offset never comes back.
+        let Ring { tangent, share } = step.ring;
+        let [first, second] = self.memory;
+        let middle = share * (first + tangent * (sum * times - second));
+        let low = second + tangent * middle;
+        self.memory = [2.0 * middle - first, 2.0 * low - second].map(without_tiny_one);
+        // What the curve makes of a sound of this size is about `size / (1 + size)`. Against
+        // that, the ringing is equally strong at every loudness.
+        let part = middle * SENT_BACK * (1.0 + self.size) / (self.size + HARDLY_ANY);
+        let new = step.growl * MOST_BACK * softly_limited(part);
+        self.waiting = [later, new];
+    }
+}
+
+/// Goes up to 1 and no further, and hardly changes a small number.
+#[inline]
+fn softly_limited(value: f32) -> f32 {
+    let value = value.clamp(-1.5, 1.5);
+    value - value * value * value * (4.0 / 27.0)
+}
+
+/// What both sides need to send one sample round.
+#[derive(Clone, Copy, Default)]
+struct RoundStep {
+    ring: Ring,
+    /// From 0 to 1. At 0, nothing comes back.
+    growl: f32,
+}
+
+/// How much of the way Growl goes with each sample.
+#[derive(Clone, Copy)]
+struct Paces {
+    /// To the loudness of the sound, as it rises. Then how much of it is left as it falls.
+    rise: f32,
+    fall: f32,
+    /// Back to the middle.
+    centring: f32,
 }
 
 /// How many times louder this many dB are.
@@ -235,6 +407,8 @@ fn bent(before: f32, now: f32, hump: f32) -> f32 {
 /// cheap to move.
 #[derive(Clone, Copy, Default)]
 struct Shelf {
+    /// How many times higher than usual the growl rings.
+    root: f64,
     /// How many times louder the highs get.
     gain: f64,
     /// How much of the way to the sound its low part goes in half a sample.
@@ -248,6 +422,7 @@ impl Shelf {
         let root = f64::from(times(db / 2.0));
         let pace = middle * root;
         Self {
+            root,
             gain: root * root,
             pace: pace / (1.0 + pace),
         }
@@ -267,6 +442,22 @@ fn without_tiny(value: f64) -> f64 {
     if value.abs() < 1e-20 { 0.0 } else { value }
 }
 
+/// The same for the smaller numbers of Growl.
+fn without_tiny_one(value: f32) -> f32 {
+    if value.abs() < 1e-15 { 0.0 } else { value }
+}
+
+/// Leaves quiet samples as they are, and rounds off louder ones so that they stay below 1.
+fn rounded_off(sample: f64) -> f64 {
+    let over = (sample.abs() - ROUND_FROM) * (1.0 / (1.0 - ROUND_FROM));
+    if over <= 0.0 {
+        return sample;
+    }
+    // At most 0.999, because the nearest number that fits could be 1.
+    let size = ROUND_FROM + (0.999 - ROUND_FROM) * (over / (1.0 + over));
+    size.copysign(sample)
+}
+
 /// Everything that `prepare` makes.
 struct Sound {
     rate: f32,
@@ -279,6 +470,17 @@ struct Sound {
     mix: Smoother,
     /// How many times louder the sound gets.
     level: Smoother,
+    growl: Smoother,
+    /// How much of the sound is rounded off: all of it once Growl is on.
+    rounding: Smoother,
+    /// Growl is above 0, or soon will be.
+    growls: bool,
+    ring: Ring,
+    /// How many samples of glides of Tone went by, below [`RING_EVERY`].
+    ring_waits: usize,
+    /// As [`Ring::new`] needs it.
+    ring_angle: f64,
+    paces: Paces,
     bend: Bend,
     sides: [Side; 2],
     shelf: Shelf,
@@ -297,6 +499,7 @@ struct Side {
     early: Late<f32>,
     oversampler: Oversampler,
     last: f32,
+    round: Round,
     /// How far the driven sound is from the middle.
     centre: f64,
     /// The low part of the driven sound, for Tone.
@@ -349,6 +552,7 @@ impl Side {
             waiting: Late::new(oversampler.latency_samples() as usize),
             oversampler,
             last: 0.0,
+            round: Round::default(),
             centre: 0.0,
             low: 0.0,
         }
@@ -364,6 +568,7 @@ impl Side {
         self.waiting.reset();
         self.oversampler.reset();
         self.last = lean;
+        self.round = Round::default();
         self.centre = 0.0;
         self.low = 0.0;
     }
@@ -373,7 +578,9 @@ impl Side {
         &mut self,
         sound: &mut [f32],
         steps: &[SoundStep],
+        rounds: Option<&[RoundStep]>,
         centring: f64,
+        paces: Paces,
     ) -> [Parts; MOST_FRAMES] {
         let mut parts = [Parts::default(); MOST_FRAMES];
         for ((sample, step), part) in sound.iter_mut().zip(steps).zip(&mut parts) {
@@ -384,10 +591,16 @@ impl Side {
             let late = self.waiting.swap([input, bass]);
             [part.dry, part.bass] = late.map(f64::from);
         }
-        let last = &mut self.last;
+        let (last, round) = (&mut self.last, &mut self.round);
         self.oversampler.process(sound, |place, sound| {
             if let Some(step) = steps.get(place) {
-                step.bend.apply(sound, last);
+                let around = rounds.and_then(|rounds| rounds.get(place));
+                if let Some(around) = around.filter(|around| around.growl > 0.0) {
+                    round.apply(&step.bend, around, paces, sound, last);
+                } else {
+                    *round = Round::default();
+                    step.bend.apply(sound, last);
+                }
             }
         });
         for ((sample, step), part) in sound.iter().zip(steps).zip(&mut parts) {
@@ -418,7 +631,7 @@ struct SoundStep {
 }
 
 impl Sound {
-    fn new(rate: f32, values: [f32; 6]) -> Self {
+    fn new(rate: f32, values: [f32; CONTROLS]) -> Self {
         let glide = || Smoother::new(rate, GLIDE_MS / 1_000.0, 0.0);
         let mut sound = Self {
             rate,
@@ -428,6 +641,17 @@ impl Sound {
             clean_bass: glide(),
             mix: glide(),
             level: glide(),
+            growl: glide(),
+            rounding: glide(),
+            growls: false,
+            ring: Ring::default(),
+            ring_waits: 0,
+            ring_angle: std::f64::consts::PI * RING_HERTZ / f64::from(rate),
+            paces: Paces {
+                rise: 1.0 - (-1.0 / (GROWL_RISE_SECONDS * rate)).exp(),
+                fall: (-1.0 / (GROWL_FALL_SECONDS * rate)).exp(),
+                centring: std::f32::consts::TAU * GROWL_CENTRE_HERTZ / rate,
+            },
             bend: Bend::default(),
             sides: [Side::new(rate), Side::new(rate)],
             shelf: Shelf::default(),
@@ -440,7 +664,7 @@ impl Sound {
     }
 
     /// The values are in the order of the descriptor.
-    fn follow(&mut self, [shape, drive, tone, clean_bass, mix, level]: [f32; 6]) {
+    fn follow(&mut self, [shape, drive, tone, growl, clean_bass, mix, level]: [f32; CONTROLS]) {
         let fresh = self.fresh;
         let go = |smoother: &mut Smoother, value| {
             if fresh {
@@ -457,8 +681,14 @@ impl Sound {
         go(&mut self.clean_bass, clean_bass);
         go(&mut self.mix, mix / 100.0);
         go(&mut self.level, times(level));
+        go(&mut self.growl, growl / 100.0);
+        go(&mut self.rounding, f32::from(growl > 0.0));
+        if growl > 0.0 && !self.growls {
+            self.ring = Ring::new(self.shelf.root, self.ring_angle);
+        }
+        self.growls = growl > 0.0;
         if fresh {
-            self.move_bend(clean_bass);
+            self.move_bend(clean_bass, growl / 100.0);
             self.move_tone();
             for side in &mut self.sides {
                 side.last = self.bend.lean;
@@ -466,22 +696,29 @@ impl Sound {
         }
     }
 
-    fn reset(&mut self, values: [f32; 6]) {
+    fn reset(&mut self, values: [f32; CONTROLS]) {
         self.fresh = true;
+        self.ring_waits = 0;
         self.follow(values);
         for side in &mut self.sides {
             side.reset(self.bend.lean);
         }
     }
 
-    fn move_bend(&mut self, clean_bass: f32) {
+    fn move_bend(&mut self, clean_bass: f32, growl: f32) {
         let [warm, strong, fuzz] = &mut self.shares;
         let shares = [warm.next_sample(), strong.next_sample(), fuzz.next_sample()];
-        self.bend = Bend::new(shares, self.drive.next_sample(), clean_bass);
+        self.bend = Bend::new(shares, self.drive.next_sample(), clean_bass, growl);
     }
 
     fn move_tone(&mut self) {
         self.shelf = Shelf::new(self.tone.next_sample(), self.middle);
+        // Only Growl needs the rest. So small a part of a glide moves too little to be heard.
+        self.ring_waits = (self.ring_waits + 1) % RING_EVERY;
+        let is_due = self.ring_waits == 0 || !self.tone.is_moving();
+        if is_due && (self.growls || self.growl.is_moving()) {
+            self.ring = Ring::new(self.shelf.root, self.ring_angle);
+        }
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -497,29 +734,47 @@ impl Sound {
     fn render_part(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.fresh = false;
         let mut steps = [SoundStep::default(); MOST_FRAMES];
-        for (step, _) in steps.iter_mut().zip(&*left) {
+        let growls = self.growls || self.growl.is_moving();
+        let mut rounds = [RoundStep::default(); MOST_FRAMES];
+        for ((step, around), _) in steps.iter_mut().zip(&mut rounds).zip(&*left) {
             let bend_moves = self.drive.is_moving()
                 || self.clean_bass.is_moving()
+                || self.growl.is_moving()
                 || self.shares.iter().any(Smoother::is_moving);
             step.clean_bass = self.clean_bass.next_sample();
+            let growl = self.growl.next_sample();
             if bend_moves {
-                self.move_bend(step.clean_bass);
+                self.move_bend(step.clean_bass, growl);
             }
             if self.tone.is_moving() {
                 self.move_tone();
             }
             step.bend = self.bend;
             step.shelf = self.shelf;
+            if growls {
+                around.ring = self.ring;
+                around.growl = growl;
+            }
         }
+        let rounds = growls.then_some(&rounds[..]);
         let [first, second] = &mut self.sides;
-        let first = first.process(left, &steps, self.centring);
-        let second = second.process(right, &steps, self.centring);
+        let first = first.process(left, &steps, rounds, self.centring, self.paces);
+        let second = second.process(right, &steps, rounds, self.centring, self.paces);
         let parts = first.into_iter().zip(second);
         for ((left, right), (first, second)) in left.iter_mut().zip(right).zip(parts) {
             let mix = f64::from(self.mix.next_sample());
             let level = f64::from(self.level.next_sample());
-            let mixed =
-                |Parts { dry, bass, driven }| narrowed((dry + mix * (bass + driven - dry)) * level);
+            let rounding = f64::from(self.rounding.next_sample());
+            let mixed = |Parts { dry, bass, driven }| {
+                let plain = (dry + mix * (bass + driven - dry)) * level;
+                if rounding == 0.0 {
+                    narrowed(plain)
+                } else if rounding == 1.0 {
+                    rounded_off(plain) as f32
+                } else {
+                    narrowed(plain + rounding * (rounded_off(plain) - plain))
+                }
+            };
             *left = mixed(first);
             *right = mixed(second);
         }
@@ -531,7 +786,13 @@ impl Sound {
     }
 
     fn tail(&self) -> u64 {
-        (TAIL_SECONDS * self.rate).ceil() as u64
+        let growls = self.growls || self.growl.is_moving();
+        let seconds = if growls {
+            GROWL_TAIL_SECONDS
+        } else {
+            TAIL_SECONDS
+        };
+        (seconds * self.rate).ceil() as u64
     }
 }
 
@@ -587,6 +848,13 @@ fn descriptor() -> DeviceDescriptor {
                 "Makes the driven sound darker or brighter.",
             ),
             control(
+                GROWL,
+                "Growl",
+                true,
+                number("%", 0.0, 100.0, 0.0),
+                "Feeds some of the sound back into itself, until it snarls and rings.",
+            ),
+            control(
                 CLEAN_BASS,
                 "Keep bass clean",
                 false,
@@ -608,5 +876,47 @@ fn descriptor() -> DeviceDescriptor {
                 "How loud the sound is after this effect.",
             ),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A constant offset going round would push the curve to one side, and use up its room.
+    #[test]
+    fn what_goes_round_has_no_constant_offset() {
+        const RATE: f32 = 48_000.0;
+        // A bass note, one that leans to one side, and a constant offset.
+        let waves: [fn(f32) -> f32; 3] = [
+            |turns| turns.fract() * 1.6 - 0.8,
+            |turns| if turns.fract() < 0.2 { 0.8 } else { -0.2 },
+            |turns| 0.3 + 0.3 * (turns * std::f32::consts::TAU).sin(),
+        ];
+        for shape in 0..3 {
+            for (drive, tone) in [(30.0, 0.0), (100.0, -100.0), (100.0, 100.0)] {
+                for (which, wave) in waves.iter().enumerate() {
+                    let values = [shape as f32, drive, tone, 100.0, 0.0, 100.0, 0.0];
+                    let mut sound = Sound::new(RATE, values);
+                    let (mut sum, mut most) = (0.0_f64, 0.0_f32);
+                    let frames = 10 * RATE as usize;
+                    for frame in 0..frames {
+                        // A whole number of turns in a second keeps the sums exact enough.
+                        let turns = (frame % RATE as usize) as f32 * 55.0 / RATE;
+                        let sample = wave(turns);
+                        sound.render(&mut [sample], &mut [sample]);
+                        let [Side { round, .. }, _] = &sound.sides;
+                        sum += f64::from(round.last);
+                        most = most.max(round.last.abs());
+                    }
+                    // Next to a full sound, once it is pushed as hard as this one.
+                    let average = (sum / frames as f64).abs() / f64::from(sound.bend.push);
+                    let db = 20.0 * average.log10();
+                    println!("{shape} {drive}% {tone}% {which}: {db:.1} dB, peak {most:.2}");
+                    assert!(most > 0.01, "nothing goes round");
+                    assert!(db < -80.0, "{shape} {drive}% {tone}% {which}: {db}");
+                }
+            }
+        }
     }
 }

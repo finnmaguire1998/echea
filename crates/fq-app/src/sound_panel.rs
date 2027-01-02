@@ -40,6 +40,7 @@ use crate::{
     chain::Chain,
     compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
+    dimming::Dimming,
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     label::Label,
     level::Level,
@@ -999,6 +1000,10 @@ impl SoundPanel {
             let card = &mut self.effects[*place];
             let Some(effect) = card.effect else { continue };
             changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
+            if let Some(dimming) = &mut card.dimming {
+                let reading = read(effect).filter(|_| card.on);
+                changed |= dimming.follow(tree, reading, now);
+            }
             let Some(parts) = &mut card.compressor else {
                 continue;
             };
@@ -1041,8 +1046,12 @@ impl SoundPanel {
         })
     }
 
-    /// Whether a meter is still falling.
+    /// Whether a meter is still falling, or a picture is still dim.
     pub fn levels_move(&self, tree: &Tree) -> bool {
+        let mut dimmings = self.effects.iter().filter_map(|card| card.dimming.as_ref());
+        if dimmings.any(Dimming::is_dim) {
+            return true;
+        }
         let meters = self.meters();
         let mut meters = meters.into_iter().filter_map(|id| tree.get::<Level>(id));
         meters.any(Level::is_up)
@@ -1908,6 +1917,13 @@ impl SoundPanel {
         self.effects[self.row[place]].compressor.clone().unwrap()
     }
 
+    /// Whether the picture of the effect at this place is dimmed.
+    #[cfg(test)]
+    pub fn is_dim(&self, place: usize) -> bool {
+        let dimming = self.effects[self.row[place]].dimming.as_ref();
+        dimming.is_some_and(Dimming::is_dim)
+    }
+
     /// Each picture of the effect at this place, and what the keyboard moves in it.
     #[cfg(test)]
     pub fn point_keys(&self, place: usize) -> Vec<(WidgetId, Vec<WidgetId>)> {
@@ -2208,6 +2224,7 @@ mod tests {
             let cell = |cell: &Cell| match *cell {
                 Cell::Main(id) | Cell::Dial(id) => vec![id],
                 Cell::Menu { name, id } => vec![name, id],
+                Cell::Pair(both) => both.into_iter().flatten().collect(),
             };
             match body {
                 Body::Empty => {}

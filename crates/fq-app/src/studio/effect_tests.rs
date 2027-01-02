@@ -227,7 +227,7 @@ impl Test {
         // The controls are those of the chosen device, with its values.
         let place = self.shown_place();
         let count = self.studio.sound_panel.controls().count();
-        assert_eq!(count == 9, place.is_some());
+        assert_eq!(count == 11, place.is_some());
         if let Some(place) = place {
             let controls = self.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
@@ -1001,25 +1001,33 @@ fn no_words_of_the_other_effects_are_cut_in_the_smallest_window() {
 }
 
 #[test]
-fn every_control_of_an_echo_works_in_the_smallest_window() {
-    for by in BOTH {
-        let mut t = Test::with_effects(1);
+fn every_control_of_the_fullest_cards_works_in_the_smallest_window() {
+    let kinds = [echo::ID, fq_devices::reverb::ID, fq_devices::drive::ID];
+    for (kind, by) in kinds.into_iter().flat_map(|kind| BOTH.map(|by| (kind, by))) {
+        let mut t = Test::with_effects(0);
+        t.add_kind(kind, Mouse);
         t.resize(crate::SMALLEST_WINDOW);
         for (widget, is_dial) in t.controls() {
             let before = t.effects();
             t.reach(widget);
             assert!(t.is_visible(widget));
+            // Some start at an end, and come back to it.
+            let mut changes = 0;
             match (is_dial, by) {
                 (true, Mouse) => {
                     for up in [-5_000.0, 60.0, 5_000.0] {
                         t.turn(widget, up);
                         t.words_fit(widget);
+                        changes += usize::from(t.effects() != before);
                     }
                 }
                 (true, Keyboard) => {
                     t.focus(widget);
-                    t.key(Key::Up);
-                    t.words_fit(widget);
+                    for key in [Key::Up, Key::Down, Key::Down] {
+                        t.key(key);
+                        t.words_fit(widget);
+                        changes += usize::from(t.effects() != before);
+                    }
                 }
                 (false, _) => {
                     let list = t.studio.tree.get::<MenuButton>(widget).unwrap();
@@ -1027,10 +1035,11 @@ fn every_control_of_an_echo_works_in_the_smallest_window() {
                         t.pick(widget, choice, by);
                         assert_eq!(t.value_of(widget), choice as f32);
                         t.words_fit(widget);
+                        changes += usize::from(t.effects() != before);
                     }
                 }
             }
-            assert_ne!(t.effects(), before);
+            assert!(changes > 0);
         }
     }
 }

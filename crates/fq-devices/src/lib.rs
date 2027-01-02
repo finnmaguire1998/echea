@@ -15,6 +15,7 @@ pub mod equaliser;
 pub mod filter;
 mod level;
 mod lines;
+pub mod make_way;
 pub mod one_drum;
 mod percussion;
 pub mod phrases;

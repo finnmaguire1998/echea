@@ -19,6 +19,7 @@ use crate::{
     card::{Body, Card, Header, Name, Switch},
     compressor_panel,
     control::{Cell, Control},
+    dimming::Dimming,
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
@@ -32,6 +33,9 @@ const UNKNOWN: &str = "This version of Echea cannot play this effect. It is kept
 pub const FULL: &str = "A track can have 8 effects for now.";
 /// Says the same as [`Song::MOST_ECHOES_AND_REVERBS`].
 pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
+/// Three lines of three. With more controls than this, two lists that follow each other share
+/// the room of one, from the last, so that the card is no wider.
+const MOST_CELLS: usize = 9;
 /// What the list calls a setting that this version does not have.
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
@@ -204,6 +208,8 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// Dims the picture of an Echo or a Reverb while it makes way.
+    pub dimming: Option<Dimming>,
     /// The effect is on.
     pub on: bool,
 }
@@ -233,6 +239,7 @@ impl EffectCard {
         let mut shown = Shown::default();
         let mut panel = None;
         let mut compressor = None;
+        let mut dimming = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -253,6 +260,9 @@ impl EffectCard {
                     _ => None,
                 };
                 let pictures = picture.map(|picture| shown.add_picture(tree, card, picture));
+                if let Some(Picture::Echo | Picture::Room) = picture {
+                    dimming = pictures.map(Dimming::new);
+                }
                 let pictures = pictures.into_iter().collect();
                 // Tone's three dials are the reason to have it, so they are large.
                 let large = &*device.id == tone::ID;
@@ -265,8 +275,14 @@ impl EffectCard {
                     shown.controls.push(control);
                     cell
                 });
+                let mut cells: Vec<_> = cells.collect();
+                for first in (0..cells.len()).rev() {
+                    if cells.len() > MOST_CELLS {
+                        Cell::pair(&mut cells, first);
+                    }
+                }
                 Body::Controls {
-                    cells: cells.collect(),
+                    cells,
                     pictures,
                     blocks: Vec::new(),
                     more: false,
@@ -301,6 +317,7 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            dimming,
             on: true,
         }
     }
@@ -399,8 +416,12 @@ impl EffectCard {
         changed
     }
 
-    /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
+    /// Empties the picture of what was heard, if it has one, and lights up one that was dim.
+    /// Returns whether that is a change.
     pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
+        if let Some(dimming) = &mut self.dimming {
+            return dimming.rest(tree);
+        }
         let Some(parts) = &mut self.compressor else {
             return false;
         };

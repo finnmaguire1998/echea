@@ -10,6 +10,7 @@ mod clip_drag;
 mod compressor_panel;
 mod control;
 mod crowded;
+mod dimming;
 mod drop;
 mod edge_scroll;
 mod effect_row;

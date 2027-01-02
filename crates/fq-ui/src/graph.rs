@@ -26,6 +26,8 @@ pub const WORDS: f32 = 20.0;
 const FINE: f32 = 10.0;
 /// How strong the colour below a line is.
 const FILL: f32 = 0.26;
+/// How much of the colour of its picture goes when it is as dim as it gets.
+const DIMMEST: f32 = 0.75;
 /// How thick a mark for a note is.
 const NOTE: f32 = 5.0;
 
@@ -138,6 +140,8 @@ pub struct Graph {
     upright: bool,
     /// It shows something that is not heard now.
     faint: bool,
+    /// How far the picture is dimmed, from 0 to 1. Its points never are.
+    dim: f32,
     /// Which of a synth's waves it has the colour of. 0 is the track's own.
     wave: usize,
     shaped_marks: Vec<TextLayout>,
@@ -160,6 +164,7 @@ impl Graph {
             marks: None,
             upright: false,
             faint: false,
+            dim: 0.0,
             wave: 0,
             shaped_marks: Vec::new(),
             keys: Vec::new(),
@@ -191,6 +196,12 @@ impl Graph {
     /// change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Dims the picture and leaves its points as they are, because what it shows is turned
+    /// down at the moment. `dim` goes from 0 to 1. Returns whether that is a change.
+    pub fn set_dim(&mut self, dim: f32) -> bool {
+        std::mem::replace(&mut self.dim, dim) != dim
     }
 
     /// Gives it the colour of one of a synth's waves, where 0 has the track's own. Returns
@@ -418,12 +429,13 @@ impl Widget for Graph {
                 }
             }
         }
+        let drawn = color.mix(back, DIMMEST * self.dim);
         draw(
             scene,
             &self.drawing,
             inner(picture),
-            color,
-            back.mix(color, FILL),
+            drawn,
+            back.mix(drawn, FILL),
         );
         let bottom = picture.y + picture.h;
         if !matches!(self.drawing, Drawing::Wave(_)) {
