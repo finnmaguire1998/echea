@@ -606,7 +606,11 @@ fn every_reason_comes_and_goes() {
     // Effects.
     let mut t = with_effects();
     for change in Change::ALL {
-        assert_eq!(new.reason(Effect(change)), Some("Show an effect first."));
+        let none = match change {
+            crate::effect_row::Choice::CopyAll => "This track has no effects.",
+            _ => "Show an effect first.",
+        };
+        assert_eq!(new.reason(Effect(change)), Some(none));
         assert_eq!(t.reason(Effect(change)), None);
     }
     let (first, last) = (t.studio.effect_at(0), t.studio.effect_at(2));
