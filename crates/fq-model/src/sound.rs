@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::EditError;
+use crate::automation::Lines;
 
 /// Identifies an instrument or effect for as long as the song exists. Ids are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,6 +35,8 @@ pub struct PresetId(pub u32);
 pub struct Sound {
     controls: BTreeMap<ControlId, f32>,
     preset: Option<PresetId>,
+    /// How its controls move by themselves.
+    lines: Lines,
 }
 
 impl Sound {
@@ -73,6 +76,21 @@ impl Sound {
         }
         // Adding zero turns -0.0 into 0.0, so that equal songs are saved alike.
         Ok(self.controls.insert(id, value + 0.0))
+    }
+
+    /// How its controls move by themselves.
+    pub fn lines(&self) -> &Lines {
+        &self.lines
+    }
+
+    pub(crate) fn lines_mut(&mut self) -> &mut Lines {
+        &mut self.lines
+    }
+
+    /// For reading a saved song.
+    pub fn with_lines(mut self, lines: Lines) -> Self {
+        self.lines = lines;
+        self
     }
 
     /// Returns the preset it named before.

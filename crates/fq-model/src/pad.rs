@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::automation::Lines;
 use crate::track::is_good_kind;
 use crate::{DeviceId, EditError, Effect, Sound, Track, TrackInfo, Zone};
 
@@ -68,6 +69,8 @@ pub struct Pad {
     /// The pads that this one stopped before it was removed, so that undo can put that
     /// back. Always empty while the pad is in a song.
     pub(crate) cuts: BTreeSet<PadId>,
+    /// How its volume and pan move by themselves.
+    pub(crate) lines: Lines,
 }
 
 impl Pad {
@@ -81,6 +84,7 @@ impl Pad {
             zone: None,
             effects: Vec::new(),
             cuts: BTreeSet::new(),
+            lines: Lines::default(),
         }
     }
 
@@ -113,6 +117,16 @@ impl Pad {
     pub fn with_cuts(mut self, cuts: impl IntoIterator<Item = PadId>) -> Self {
         self.cuts = cuts.into_iter().collect();
         self
+    }
+
+    /// How its volume and pan move. Checked when the pad joins a song.
+    pub fn with_lines(mut self, lines: Lines) -> Self {
+        self.lines = lines;
+        self
+    }
+
+    pub fn lines(&self) -> &Lines {
+        &self.lines
     }
 
     pub fn info(&self) -> &PadInfo {
@@ -161,6 +175,7 @@ impl Pad {
         if self.kind == Track::RACK {
             return Err(EditError::BadPad);
         }
+        self.lines.check_mix()?;
         if let Some(zone) = &self.zone {
             zone.check()?;
         }

@@ -311,6 +311,7 @@ impl History {
                 let sound = self.song.sound(*device);
                 sound.is_some_and(|sound| sound.control(*id) == *value)
             }
+            Command::SetPoints(target, range, new) => self.song.has_points(*target, range, new),
             Command::SetPreset(device, preset) => {
                 let sound = self.song.sound(*device);
                 sound.is_some_and(|sound| sound.preset() == *preset)
@@ -432,6 +433,9 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         (Command::ChangeTrack(a, _) | Command::RemoveTrack(a), Command::ChangeTrack(b, _))
         | (Command::MoveTrack(a, _) | Command::RemoveTrack(a), Command::MoveTrack(b, _)) => a == b,
         (Command::SetControl(a, x, _), Command::SetControl(b, y, _)) => (a, x) == (b, y),
+        (Command::SetPoints(a, whole, _), Command::SetPoints(b, part, _)) => {
+            a == b && whole.start <= part.start && part.end <= whole.end
+        }
         (Command::SetPreset(a, _), Command::SetPreset(b, _))
         | (Command::SetZone(a, _), Command::SetZone(b, _))
         | (Command::SwitchEffect(a, _) | Command::RemoveEffect(a), Command::SwitchEffect(b, _))

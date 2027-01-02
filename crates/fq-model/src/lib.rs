@@ -8,6 +8,7 @@
 
 mod arrange;
 mod arrange_sound;
+pub mod automation;
 mod change_key;
 mod chord;
 mod clip;
@@ -35,6 +36,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use fq_time::{TICKS_PER_QUARTER, Tempo};
+
+use automation::{Point, Target};
 
 pub use arrange::{Placed, What};
 pub use arrange_sound::{PlacedSound, WhatSound};
@@ -170,6 +173,10 @@ pub enum Command {
     /// Sets a control of an instrument or effect, in its real unit. `None` goes back
     /// to the default.
     SetControl(DeviceId, ControlId, Option<f32>),
+    /// Replaces every point of a control's line in this part of the song. They must be in order
+    /// of time, and a line without points is gone. Works for any control, as
+    /// [`SetControl`](Self::SetControl) does, and never changes what that one sets.
+    SetPoints(Target, Range<i64>, Vec<Point>),
     /// Says which preset the sound came from. `None` is the one that new tracks
     /// start with. This only names it. [`SetControl`](Self::SetControl) changes
     /// the sound.
@@ -259,6 +266,11 @@ pub enum EditError {
     BadSwing,
     /// A control's value is not a finite number.
     NotANumber,
+    /// A point of a line has a time, value or bend that is not allowed, or they are not in
+    /// order.
+    BadPoints,
+    /// The song already has [`Song::MOST_POINTS`].
+    TooManyPoints,
     /// The sound already has [`Sound::MOST_CONTROLS`].
     TooManyControls,
     /// A name, place or length in a zone is not allowed.
@@ -317,6 +329,8 @@ impl fmt::Display for EditError {
             Self::BadTiming => "a clip cannot have that timing",
             Self::BadSwing => "a song cannot have that swing",
             Self::NotANumber => "a control cannot have that value",
+            Self::BadPoints => "a control cannot move like that",
+            Self::TooManyPoints => "the song has no room for more automation",
             Self::TooManyControls => "the sound has no room for more controls",
             Self::BadZone => "an instrument cannot play that part of a sound",
             Self::BadRecording => "an instrument cannot play those recordings",
@@ -805,6 +819,7 @@ impl Song {
                 }
                 let next = id.0.checked_add(1).ok_or(EditError::OutOfRange)?;
                 effect.check()?;
+                self.check_points(effect.sound.lines().point_count())?;
                 let row = self.row_mut(chain)?;
                 if row.len() >= Track::MOST_EFFECTS {
                     return Err(EditError::TooManyEffects);
@@ -834,6 +849,7 @@ impl Song {
                 let old = self.sound_mut(device)?.set_control(id, value)?;
                 Command::SetControl(device, id, old)
             }
+            Command::SetPoints(target, range, new) => self.set_points(target, range, new)?,
             Command::SetPreset(device, preset) => {
                 Command::SetPreset(device, self.sound_mut(device)?.set_preset(preset))
             }
@@ -944,6 +960,7 @@ impl Song {
         if self.tracks.len() >= Self::MOST_TRACKS {
             return Err(EditError::TooManyTracks);
         }
+        self.check_points(track.check_lines()?)?;
         let (next_clip, next_note) = self.check_clips(&track.clips)?;
         let mut pairs = track.clips.windows(2);
         if pairs.any(|pair| pair[0].1.times.overlap(&pair[1].1.times)) {
@@ -1002,6 +1019,8 @@ impl Song {
         }
         let old = Some(track.instrument_id);
         self.check_sounds(&new.zone, new.recorded.as_deref(), old)?;
+        let points = |sound: &Sound| sound.lines().point_count();
+        self.check_points(points(&new.sound).saturating_sub(points(&track.sound)))?;
         self.next_device = self.next_device.max(next);
         let track = &mut self.tracks[place].1;
         let old = Instrument {
@@ -1085,6 +1104,7 @@ impl Song {
             return Err(EditError::BadPad);
         }
         self.check_sounds(pad.zone(), None, None)?;
+        self.check_points(pad.point_count())?;
         let cuts = std::mem::take(&mut pad.cuts);
         let pads = &mut self.tracks[place].1.pads;
         for (other, rest) in pads.iter_mut() {
@@ -2125,6 +2145,8 @@ pub(crate) mod tests {
         assert_eq!(song.clip(CLIP).unwrap().times(), short);
     }
 
+    use crate::automation::Owner;
+
     /// An edit of any kind, which the song may refuse.
     pub fn random_command(song: &Song, mut below: impl FnMut(u64) -> u64) -> Command {
         let new = note(58 + below(6) as u8, below(33) as i64, below(6) as i64);
@@ -2168,7 +2190,18 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(59) {
+        match below(62) {
+            59..62 => {
+                let owner = [Owner::Track(id), Owner::Pad(pad), Owner::Device(device)];
+                let control = ControlId(1 + below(3) as u32);
+                let target = Target::new(owner[below(3) as usize], control);
+                let start = below(8) as i64;
+                // Some are refused.
+                let points = (0..below(4))
+                    .map(|i| Point::new(start + 2 * i as i64, below(3) as f32))
+                    .collect();
+                Command::SetPoints(target, start..start + 1 + below(8) as i64, points)
+            }
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
@@ -2335,13 +2368,13 @@ pub(crate) mod tests {
     fn undoing_random_edits_restores_the_song() {
         let mut below = random_numbers(0x2545_F491_4F6C_DD1D);
         let (mut pad_edits, mut moves, mut in_notes, mut timings) = (0, 0, 0, 0);
-        let mut sound_edits = 0;
+        let (mut sound_edits, mut line_edits) = (0, 0);
         for _ in 0..50 {
             let mut song = Song::default();
             add(&mut song, note(60, 0, 4)).unwrap();
             let original = song.clone();
             let mut undo = Vec::new();
-            for _ in 0..200 {
+            for _ in 0..250 {
                 let command = random_command(&song, &mut below);
                 let done = song.apply(command);
                 pad_edits += usize::from(matches!(
@@ -2355,6 +2388,7 @@ pub(crate) mod tests {
                     Ok(Command::SetNoteMoves(..) | Command::AddMovingNote(..))
                 ));
                 sound_edits += usize::from(matches!(done, Ok(Command::ChangeSoundClip(..))));
+                line_edits += usize::from(matches!(done, Ok(Command::SetPoints(..))));
                 undo.extend(done);
             }
             assert!(undo.len() > 50, "too few edits were accepted to mean much");
@@ -2363,6 +2397,7 @@ pub(crate) mod tests {
             }
             assert_eq!(song, original);
         }
+        assert!(line_edits > 100, "{line_edits}");
         assert!(pad_edits > 100 && moves > 100, "{pad_edits} {moves}");
         assert!(in_notes > 100 && timings > 100, "{in_notes} {timings}");
         assert!(sound_edits > 50, "{sound_edits}");

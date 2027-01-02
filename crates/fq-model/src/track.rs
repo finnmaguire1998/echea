@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::automation::Lines;
 use crate::{
     Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Zone,
 };
@@ -112,6 +113,8 @@ pub struct Track {
     pub(crate) sound_clips: Vec<(ClipId, SoundClip)>,
     /// In order of their notes. Only a drum rack has any.
     pub(crate) pads: Vec<(PadId, Pad)>,
+    /// How its volume and pan move by themselves.
+    pub(crate) lines: Lines,
 }
 
 impl Track {
@@ -141,6 +144,7 @@ impl Track {
             clips: Vec::new(),
             sound_clips: Vec::new(),
             pads: Vec::new(),
+            lines: Lines::default(),
         }
     }
 
