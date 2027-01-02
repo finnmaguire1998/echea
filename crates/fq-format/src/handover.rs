@@ -9,6 +9,7 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -152,6 +153,34 @@ pub fn send(
     Ok(true)
 }
 
+/// A second name for a mix, so that it stays while it is read, whatever is saved meanwhile.
+/// Dropping this removes the name.
+pub struct Held(PathBuf);
+
+impl Held {
+    pub fn new(mix: &Path) -> io::Result<Self> {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".hold-{}-{number}.wav", std::process::id());
+        let place = mix.with_file_name(name);
+        // Some drives have no second names, so there it is copied.
+        if fs::hard_link(mix, &place).is_err() {
+            fs::copy(mix, &place)?;
+        }
+        Ok(Self(place))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Removes the sound files of this folder, and unfinished files, except the one to keep.
 fn remove_files(inside: &Path, keep: Option<&str>) {
     for entry in fs::read_dir(inside).into_iter().flatten().flatten() {
@@ -160,7 +189,9 @@ fn remove_files(inside: &Path, keep: Option<&str>) {
         let old = is_mix_name(name) && Some(name) != keep;
         // What an app left behind when it stopped part way.
         let unfinished = name.starts_with(".mix") && name.ends_with(".part");
-        if old || unfinished {
+        // What was held by an app that stopped. One that runs lets go itself.
+        let held = keep.is_none() && name.starts_with(".hold-");
+        if old || unfinished || held {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -386,6 +417,21 @@ mod tests {
             assert!(refused());
         }
         assert_eq!(read(&folder.0, "../.."), Err(Unusable::Missing));
+    }
+
+    #[test]
+    fn a_held_mix_stays_while_newer_ones_are_sent() {
+        let folder = Folder::new("held");
+        send_one(&folder.0, 0.25).unwrap();
+        let (_, first) = read(&folder.0, ID).unwrap();
+        let bytes = fs::read(&first).unwrap();
+
+        let held = Held::new(&first).unwrap();
+        send_one(&folder.0, 0.5).unwrap();
+
+        assert_eq!(fs::read(held.path()).unwrap(), bytes);
+        drop(held);
+        assert_eq!(names(&folder.0.join(ID)).len(), 2);
     }
 
     #[test]

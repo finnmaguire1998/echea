@@ -1462,6 +1462,8 @@ impl<O: Output> Studio<O> {
     pub fn reply(&mut self, reply: Reply, text: &mut TextSystem) -> bool {
         self.settle_playing(text);
         let song = self.files.reply(reply, self.history.song());
+        // Before another song takes the place of one that was saved on the way to it.
+        self.follow_saves();
         let changed = self.replace_song(song, text);
         self.keep_heights();
         if let Some(place) = self.files.take_export_place() {
@@ -1501,7 +1503,7 @@ impl<O: Output> Studio<O> {
         // This cancels it. The song comes first, because it matters more.
         self.export_wait = None;
         self.export = None;
-        self.finishing.stop();
+        self.finish_the_mix();
         // Last, so that a slow device cannot delay the files.
         self.sound.shutdown();
     }

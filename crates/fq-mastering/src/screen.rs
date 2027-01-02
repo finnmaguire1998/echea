@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use fq_format::handover::Held;
 use fq_gfx::{Scene, TextSystem};
 use fq_master::{Aim, BANDS, EffectSettings, Finished, LIMITER, MOST_SONGS, Song, Source};
 use fq_shell::{theme_file, zoom::Zoom};
@@ -164,6 +165,8 @@ struct Running {
     /// The settings that it is worked out for.
     settings: Settings,
     read: Option<InMemory>,
+    /// For a mix from Echea, which one is to be read.
+    mix_saved: Option<u64>,
 }
 
 struct Ids {
@@ -605,10 +608,9 @@ impl Screen {
             .filter(|memory| memory.rate == self.player.rate())
             .map(|memory| (Arc::clone(&memory.sound), Arc::clone(&memory.played)));
         let tone = known.is_none_or(|known| known.tone.is_none());
-        let from = self.echea.source(&song).map(|(path, saved)| {
-            self.echea.reading(id, saved);
-            path
-        });
+        let found = self.echea.source(&song);
+        let mix_saved = found.as_ref().ok().and_then(|(_, saved)| *saved);
+        let from = found.map(|(path, _)| path);
         self.tickets += 1;
         self.running = Some(Running {
             ticket: self.tickets,
@@ -616,6 +618,7 @@ impl Screen {
             aim,
             settings: Settings::of(&song),
             read: memory.cloned(),
+            mix_saved,
         });
         self.worker.start(Job {
             ticket: self.tickets,
@@ -663,6 +666,7 @@ impl Screen {
                     };
                     running.read = Some(memory.clone());
                     self.echea.sound_read(id);
+                    self.echea.reading(id, running.mix_saved);
                     if self.chosen == Some(id) {
                         self.in_memory = Some(memory);
                     }
@@ -1158,6 +1162,10 @@ impl Screen {
 
     /// How the song came out, if that is still how it is set.
     fn current(&self, song: &Song) -> Option<Finished> {
+        // It was worked out from an older mix than the one there is.
+        if self.echea.result_is_old(song.id) {
+            return None;
+        }
         let worked_out = self.known.get(&song.id)?.worked_out.as_ref()?;
         let current =
             worked_out.aim == self.doc.release().aim && worked_out.settings == Settings::of(song);
@@ -1195,11 +1203,23 @@ impl Screen {
             .iter()
             .enumerate()
             .filter(|(_, song)| ticked.contains(&song.id))
-            .map(|(place, song)| Wanted {
-                song: song.clone(),
-                from: self.echea.source(song).ok().map(|(path, _)| path),
-                finished: self.current(song),
-                place,
+            .map(|(place, song)| {
+                let found = self.echea.source(song).ok();
+                let (from, saved) = found.map_or((None, None), |(path, saved)| (Some(path), saved));
+                // A mix from Echea is held, so that a newer save cannot take it away.
+                let held = saved
+                    .and(from.as_deref())
+                    .and_then(|mix| Held::new(mix).ok());
+                let from = held.as_ref().map(|held| held.path().to_owned()).or(from);
+                // A newer mix may be there that has not been looked at yet.
+                let same = self.echea.is_as_read(song.id, saved);
+                Wanted {
+                    song: song.clone(),
+                    from,
+                    _held: held,
+                    finished: self.current(song).filter(|_| same),
+                    place,
+                }
             })
             .collect();
         let request = Request {

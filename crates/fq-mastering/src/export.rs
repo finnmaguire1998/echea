@@ -13,6 +13,7 @@ use std::{
 };
 
 use fq_format::{
+    handover::Held,
     wav,
     whole::{Part, flushed},
 };
@@ -29,6 +30,8 @@ pub struct Wanted {
     pub song: Song,
     /// Where its mix is, if it can be found.
     pub from: Option<PathBuf>,
+    /// Keeps a mix from Echea in place until it has been read.
+    pub _held: Option<Held>,
     /// How it came out in the window, if that is still how it is set.
     pub finished: Option<Finished>,
     /// Its place in the list, from 0, which its number comes from.
@@ -331,6 +334,7 @@ mod tests {
         Wanted {
             song: Song::new(place as u64 + 1, name, Source::File(file.clone())),
             from: Some(file),
+            _held: None,
             finished: None,
             place,
         }

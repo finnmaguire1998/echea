@@ -76,7 +76,12 @@ impl Echea {
         }
     }
 
-    /// The mix of this song that is being read.
+    /// Whether this is the mix that was last read for the song.
+    pub fn is_as_read(&self, id: u64, saved: Option<u64>) -> bool {
+        self.saved.get(&id).copied() == saved
+    }
+
+    /// The mix of this song that has been read.
     pub fn reading(&mut self, id: u64, saved: Option<u64>) {
         if let Some(saved) = saved {
             self.saved.insert(id, saved);
@@ -143,10 +148,16 @@ impl Screen {
             return true;
         }
         let shared = self.echea.shared.as_deref();
-        let mix = shared.map(|shared| handover::read(shared, &request.id));
-        let Some(Ok((mix, _))) = mix else {
-            self.news = Some(NO_SONG.into());
-            return true;
+        let mix = match shared.map(|shared| handover::read(shared, &request.id)) {
+            Some(Ok((mix, _))) => mix,
+            Some(Err(Unusable::Refused(why))) => {
+                self.news = Some(format!("Couldn't open the song from Echea: {why}."));
+                return true;
+            }
+            _ => {
+                self.news = Some(NO_SONG.into());
+                return true;
+            }
         };
         match self.doc.add_from_echea(mix.name, request.song, request.id) {
             Some(id) => self.pick(id),

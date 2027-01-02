@@ -21,6 +21,14 @@ use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice
 
 use crate::{drop::Over, export, recent_file, starter};
 
+/// A song as it was saved.
+pub struct SavedNow {
+    pub song: Song,
+    pub id: SongId,
+    pub place: PathBuf,
+    pub name: String,
+}
+
 /// How long to wait before the journal is forced to the disk again.
 const DISK_REST: Duration = Duration::from_millis(200);
 /// How many problems to list. More would not fit on the screen.
@@ -174,7 +182,7 @@ pub struct Files {
     recent: Vec<PathBuf>,
     /// The recent song to open.
     /// Set by each save that worked.
-    saved_now: bool,
+    saved_now: Option<SavedNow>,
     chosen_recent: Option<PathBuf>,
     /// Whether a starting song is kept. Kept here so that the menus do not look on the disk
     /// each time.
@@ -226,7 +234,7 @@ impl Files {
             last_song: folder.map(|folder| folder.join(LAST_SONG)),
             own_folder: folder.map(Path::to_owned),
             recent: recent_file::load(folder),
-            saved_now: false,
+            saved_now: None,
             chosen_recent: None,
             has_start: folder.is_some_and(|folder| is_there(&folder.join(START_SONG))),
             reopen: None,
@@ -952,13 +960,18 @@ impl Files {
         self.notice = unkept.then_some(NOT_KEPT);
         self.earlier_of = None;
         self.look_for_earlier();
-        self.saved_now = true;
+        self.saved_now = Some(SavedNow {
+            song: song.clone(),
+            id: self.identity.id,
+            place: self.place.clone().unwrap_or_default(),
+            name: self.name(),
+        });
         true
     }
 
-    /// Whether the song has been saved since this was last asked.
-    pub fn take_saved_now(&mut self) -> bool {
-        std::mem::take(&mut self.saved_now)
+    /// What has been saved since this was last asked. Another song may be open by now.
+    pub fn take_saved_now(&mut self) -> Option<SavedNow> {
+        self.saved_now.take()
     }
 
     /// The folder of the open song, once it has one.

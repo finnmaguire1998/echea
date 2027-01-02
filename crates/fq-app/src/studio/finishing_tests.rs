@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf, thread};
 use fq_format::handover::{self, App, Request};
 
 use super::{file_tests::Folder, tests::Test, *};
+use crate::files::Reply;
 
 struct Shared {
     folder: Folder,
@@ -169,7 +170,8 @@ fn a_request_with_unsaved_changes_asks_as_always() {
 
     t.studio.open_request(&mut t.text);
 
-    assert!(t.studio.files.is_asking() || t.studio.files.place() == Some(shared.place.as_path()));
+    assert!(t.studio.files.is_asking(), "the changes are asked about");
+    assert_eq!(t.studio.files.place(), Some(other.as_path()));
 }
 
 #[test]
@@ -190,4 +192,100 @@ fn a_song_that_is_gone_is_said_to_be_missing() {
         Some("The song can’t be found.")
     );
     assert!(fs::metadata(shared.folder.join("Gone.echea")).is_err());
+}
+
+/// A song that has been sent, saved, with nothing left to do.
+fn sent(shared: &Shared) -> Test {
+    let mut t = shared.start();
+    t.save_as(shared.place.clone());
+    t.finish_song();
+    t.send_mix();
+    t.studio.take_wants_mastering();
+    handover::take(&shared.shared(), App::Mastering);
+    t
+}
+
+#[test]
+fn saving_on_the_way_to_another_song_still_sends_the_mix() {
+    let shared = Shared::new();
+    let mut t = sent(&shared);
+    let id = t.id();
+    let (first, _) = handover::read(&shared.shared(), &id).unwrap();
+
+    t.click(64, 8);
+    t.command('n', false);
+    t.reply(Reply::Button(0)); // Save.
+    t.send_mix();
+
+    assert_ne!(t.id(), id, "another song is open");
+    let (second, _) = handover::read(&shared.shared(), &id).unwrap();
+    assert_ne!(second.file, first.file);
+    assert_eq!(second.name, "Tune");
+}
+
+#[test]
+fn closing_just_after_a_save_still_sends_the_mix() {
+    let shared = Shared::new();
+    let mut t = sent(&shared);
+    let (first, _) = handover::read(&shared.shared(), &t.id()).unwrap();
+
+    t.click(64, 8);
+    t.command('s', false);
+    t.studio.close(&mut t.text);
+
+    let (second, _) = handover::read(&shared.shared(), &t.id()).unwrap();
+    assert_ne!(second.file, first.file);
+}
+
+#[test]
+fn a_save_while_the_song_is_being_finished_still_opens_it() {
+    let shared = Shared::new();
+    let mut t = shared.start();
+    t.save_as(shared.place.clone());
+
+    t.finish_song();
+    t.click(64, 8);
+    t.command('s', false);
+    t.send_mix();
+
+    assert!(t.studio.take_wants_mastering());
+    assert!(handover::take(&shared.shared(), App::Mastering).is_some());
+
+    // The mix that was sent is the one of the newer save.
+    let sent = |t: &Test| fs::read(handover::read(&shared.shared(), &t.id()).unwrap().1).unwrap();
+    let opened = sent(&t);
+    t.finish_song();
+    t.send_mix();
+    assert!(opened == sent(&t), "the older mix was opened");
+}
+
+#[test]
+fn a_copy_of_a_song_is_sent_apart_from_it() {
+    let shared = Shared::new();
+    let mut t = sent(&shared);
+    let first = t.id();
+
+    t.save_as(shared.folder.join("Copy.echea"));
+    t.finish_song();
+    t.send_mix();
+
+    assert_ne!(t.id(), first);
+    assert!(handover::sent(&shared.shared(), &first));
+    assert!(handover::sent(&shared.shared(), &t.id()));
+}
+
+#[test]
+fn a_mix_that_cannot_be_written_is_said() {
+    let shared = Shared::new();
+    // A file where the folder should be.
+    fs::write(shared.shared(), b"in the way").unwrap();
+    let mut t = shared.start();
+    t.save_as(shared.place.clone());
+
+    t.finish_song();
+    t.send_mix();
+
+    let said = t.studio.note_message.clone().unwrap();
+    assert!(said.starts_with("The mix could not be sent."), "{said}");
+    assert!(!t.studio.take_wants_mastering());
 }

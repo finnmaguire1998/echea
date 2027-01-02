@@ -131,6 +131,14 @@ impl Export {
         })
     }
 
+    /// Waits for it to end, without cancelling.
+    pub fn wait(mut self) {
+        if let Some(thread) = self.thread.take() {
+            // The app is closing, so nobody is left to tell.
+            let _ = thread.join();
+        }
+    }
+
     /// Where the file goes.
     pub fn place(&self) -> &Path {
         &self.place

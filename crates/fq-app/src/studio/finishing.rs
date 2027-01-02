@@ -10,6 +10,7 @@ use fq_model::Song;
 use super::Studio;
 use crate::{
     export::{Ended, Export},
+    files::SavedNow,
     sound::Output,
 };
 
@@ -55,10 +56,16 @@ impl Finishing {
         self.pending = None;
         self.after_save = false;
     }
+}
 
-    pub fn stop(&mut self) {
-        self.pending = None;
-        self.job = None;
+impl Finishing {
+    /// Whether a mix of this song is waiting or being written.
+    fn is_sending(&self, id: &str) -> bool {
+        let running = self.job.as_ref().map(|(_, wanted)| wanted);
+        self.pending
+            .iter()
+            .chain(running)
+            .any(|wanted| wanted.id == id)
     }
 }
 
@@ -77,23 +84,38 @@ impl<O: Output> Studio<O> {
         self.finish_typing_length(true);
         // As Save does.
         self.record();
-        if self.files.place().is_some() && self.files.is_saved(self.history.song()) {
-            self.send_mix(true);
-        } else {
-            self.finishing.after_save = true;
-            self.files.save(self.history.song());
+        match self.files.place() {
+            Some(place) if self.files.is_saved(self.history.song()) => {
+                let saved = SavedNow {
+                    song: self.song().clone(),
+                    id: self.files.song_id(),
+                    place: place.to_owned(),
+                    name: self.files.name(),
+                };
+                self.send_mix(saved, true);
+            }
+            _ => {
+                self.finishing.after_save = true;
+                self.files.save(self.history.song());
+            }
         }
     }
 
-    fn send_mix(&mut self, open: bool) {
-        let Some(place) = self.files.place() else {
-            return;
-        };
+    fn send_mix(&mut self, saved: SavedNow, open: bool) {
+        let id = saved.id.to_string();
+        // A newer save of a song that is still to be opened is to be opened too.
+        let waiting = self.finishing.pending.as_ref();
+        let running = self.finishing.job.as_ref().map(|(_, wanted)| wanted);
+        let open = open
+            || waiting
+                .into_iter()
+                .chain(running)
+                .any(|old| old.open && old.id == id);
         let wanted = Wanted {
-            song: self.song().clone(),
-            id: self.files.song_id().to_string(),
-            place: place.to_owned(),
-            name: self.files.name(),
+            song: saved.song,
+            id,
+            place: saved.place,
+            name: saved.name,
             open,
         };
         // A newer save makes the older mix useless.
@@ -103,6 +125,34 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(SENDING.into());
         }
         self.start_mix();
+    }
+
+    /// Takes in a save, and starts its mix if one is wanted.
+    pub(super) fn follow_saves(&mut self) {
+        let Some(saved) = self.files.take_saved_now() else {
+            return;
+        };
+        let shared = self.finishing.shared.as_deref();
+        let id = saved.id.to_string();
+        if std::mem::take(&mut self.finishing.after_save) {
+            self.send_mix(saved, true);
+        } else if self.finishing.is_sending(&id)
+            || shared.is_some_and(|folder| handover::sent(folder, &id))
+        {
+            // Only a song that is in a release, or on its way there, has anything here.
+            self.send_mix(saved, false);
+        }
+    }
+
+    /// The app is closing. A mix of what was saved is finished first, or the mastering app
+    /// would go on with an old one and not say so.
+    pub(super) fn finish_the_mix(&mut self) {
+        self.follow_saves();
+        self.start_mix();
+        self.finishing.pending = None;
+        if let Some((export, _)) = self.finishing.job.take() {
+            export.wait();
+        }
     }
 
     /// Starts the pending mix, once every sound of the song has been read.
@@ -136,16 +186,8 @@ impl<O: Output> Studio<O> {
 
     /// Takes in saves and finished mixes.
     pub(super) fn follow_finishing(&mut self) {
-        if self.files.take_saved_now() {
-            let id = self.files.song_id().to_string();
-            let shared = self.finishing.shared.as_deref();
-            if std::mem::take(&mut self.finishing.after_save) {
-                self.send_mix(true);
-            } else if shared.is_some_and(|folder| handover::sent(folder, &id)) {
-                // Only a song that is in a release has anything here.
-                self.send_mix(false);
-            }
-        } else if self.finishing.after_save && !self.files.is_asking() {
+        self.follow_saves();
+        if self.finishing.after_save && !self.files.is_asking() {
             // The save was given up, or failed and the user was told.
             self.finishing.after_save = false;
         }

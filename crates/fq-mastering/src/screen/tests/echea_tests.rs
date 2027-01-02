@@ -212,3 +212,102 @@ fn a_mix_that_another_release_uses_stays() {
 
     assert!(handover::sent(&shared.folder(), ID));
 }
+
+fn written(out: &Path) -> Vec<u8> {
+    let release = fs::read_dir(out).unwrap().next().unwrap().unwrap().path();
+    fs::read(release.join("1 Low tide.wav")).unwrap()
+}
+
+impl App {
+    fn export_into(&mut self, out: &Path) {
+        fs::create_dir(out).unwrap();
+        self.screen.choose(Choice::Export);
+        self.screen.export_to(Some(out.to_owned()));
+    }
+
+    fn wait_for_export(&mut self) {
+        for _ in 0..6_000 {
+            self.draw();
+            if self.screen.export.is_none() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("it never finished");
+    }
+}
+
+#[test]
+fn an_export_just_after_a_new_mix_is_as_loud_as_it_should_be() {
+    // Noticed or not, by the time Export is pressed.
+    for noticed in [false, true] {
+        let shared = Shared::new(if noticed { "late-a" } else { "late-b" });
+        shared.send(0.05, 2.0);
+        let mut app = shared.app();
+        shared.finish_in_echea();
+        app.look();
+
+        shared.send(0.4, 2.0);
+        if noticed {
+            app.screen.look_now();
+            app.screen.update(Instant::now());
+        }
+        let out = shared.0.path().join("out");
+        app.export_into(&out);
+        app.wait_for_export();
+
+        // 24-bit samples after a 44-byte header. The aim is a tone of about this height.
+        let highest = written(&out)[44..]
+            .chunks(3)
+            .map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8).abs())
+            .max()
+            .unwrap();
+        let highest = highest as f32 / 8_388_608.0;
+        assert!((0.1..0.45).contains(&highest), "{highest}");
+    }
+}
+
+#[test]
+fn a_save_in_echea_during_an_export_does_not_take_the_song_away() {
+    let shared = Shared::new("during");
+    shared.send(0.2, 2.0);
+    let mut app = shared.app();
+    // A long song ahead of it, so that the mix has not been read when the saves arrive.
+    let long = shared.0.path().join("long.wav");
+    fs::write(&long, wav(&song(200.0, 0.2, 60.0), 48_000)).unwrap();
+    app.add(&[long]);
+    shared.finish_in_echea();
+    app.look();
+    app.key(Key::Space, Modifiers::default());
+
+    let out = shared.0.path().join("out");
+    app.export_into(&out);
+    shared.send(0.3, 2.0);
+    shared.send(0.4, 2.0);
+    app.wait_for_export();
+
+    let release = fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+    let songs = fs::read_dir(release).unwrap().count();
+    assert_eq!(songs, 2, "{}", app.status());
+    // Playing went on, and nothing that was held is left.
+    assert!(app.screen.player.playing());
+    let left = fs::read_dir(shared.folder().join(ID)).unwrap().count();
+    assert_eq!(left, 2);
+}
+
+#[test]
+fn a_damaged_mix_is_refused_in_words() {
+    let shared = Shared::new("damaged");
+    shared.send(0.2, 2.0);
+    fs::write(shared.folder().join(ID).join("mix.json"), b"{ not").unwrap();
+    let mut app = shared.app();
+    shared.finish_in_echea();
+
+    app.look();
+
+    assert!(app.names().is_empty());
+    assert_eq!(
+        app.status(),
+        "Couldn't open the song from Echea: its description is damaged."
+    );
+}
