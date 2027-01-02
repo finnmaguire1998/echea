@@ -417,6 +417,11 @@ impl Timeline {
         self.preview = preview;
     }
 
+    #[cfg(test)]
+    pub fn preview(&self) -> Option<(ClipId, ClipTimes)> {
+        self.preview
+    }
+
     pub fn cursor(&self) -> i64 {
         self.cursor
     }
@@ -1941,6 +1946,75 @@ mod tests {
                     assert!(new.start >= 0 && new.length >= STEP, "{part:?} {by}");
                 }
             }
+        }
+    }
+
+    /// The picture on the timeline draws each note where playing and exporting, which go
+    /// through the passes of the clip, hear it start.
+    #[test]
+    fn the_picture_starts_each_note_where_the_passes_do_for_random_clips() {
+        const POINTS: f64 = 40.0;
+        let mark_color = fq_gfx::Color::hex(0x010203);
+        let mut random = 0x2545_F491_4F6C_DD1D_u64;
+        let mut below = |limit: i64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            (random % limit as u64) as i64
+        };
+        for round in 0..1_000 {
+            let (loop_start, loop_length) = (below(3) * below(8), 4 + below(24));
+            let times = ClipTimes {
+                start: below(8) * STEP,
+                length: (1 + below(64)) * STEP,
+                offset: below(loop_start + loop_length) * STEP,
+                loop_start: loop_start * STEP,
+                loop_length: loop_length * STEP,
+            };
+            let starts: Vec<i64> = (0..loop_start + loop_length)
+                .filter(|_| below(3) == 0)
+                .map(|step| step * STEP)
+                .collect();
+            let mark = |&start| lanes::Mark {
+                start,
+                length: STEP,
+                height: 0.5,
+            };
+            let marks = starts.iter().map(mark).collect();
+            let lane = Lane::new(vec![lanes::Clip::new(lane_times(times), marks)]);
+            let view = lanes::View {
+                area: Rect::new(0.0, 0.0, 4_000.0, 60.0),
+                start: 0.0,
+                scale: POINTS / STEP as f64,
+            };
+            let look = Look {
+                fill: fq_gfx::Color::TRANSPARENT,
+                edge: None,
+                marks: mark_color,
+                repeats: fq_gfx::Color::TRANSPARENT,
+            };
+            let mut scene = Scene::default();
+            lane.paint(&view, |_| look, |_| None, &mut scene);
+            let mut drawn: Vec<i64> = scene
+                .items()
+                .filter_map(|(item, _)| match item {
+                    fq_gfx::Primitive::Quad { rect, fill, .. } if *fill == mark_color => {
+                        Some((f64::from(rect.x) / POINTS).round() as i64)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut heard: Vec<i64> = times
+                .passes()
+                .flat_map(|pass| {
+                    let content = pass.content.clone();
+                    let notes = starts.iter().filter(move |at| content.contains(at));
+                    notes.map(move |at| (pass.at + at - pass.content.start) / STEP)
+                })
+                .collect();
+            drawn.sort_unstable();
+            heard.sort_unstable();
+            assert_eq!(drawn, heard, "round {round}: {times:?} {starts:?}");
         }
     }
 }

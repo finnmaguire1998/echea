@@ -3123,6 +3123,8 @@ mod row_tests;
 #[cfg(test)]
 mod rub_tests;
 #[cfg(test)]
+mod ruler_tests;
+#[cfg(test)]
 mod set_take_tests;
 #[cfg(test)]
 mod share_tests;
