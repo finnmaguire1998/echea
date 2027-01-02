@@ -35,6 +35,16 @@ impl Reach {
         Self { since, at }
     }
 
+    /// Where it starts, which is not part of it.
+    pub fn since(self) -> i64 {
+        self.since
+    }
+
+    /// Where it ends.
+    pub fn at(self) -> i64 {
+        self.at
+    }
+
     /// Whether something from `start` up to `end` sounds now, or began since the last frame.
     pub fn hears(self, start: i64, end: i64) -> bool {
         start <= self.at && (end > self.at || start > self.since)

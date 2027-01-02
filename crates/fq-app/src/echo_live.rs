@@ -80,17 +80,77 @@ impl Sent {
         self.notes.retain(|[_, end]| end + longest >= since);
         Some(Reach::new(since, self.clock))
     }
+}
 
-    /// Which of these repeats, each so many nanoseconds after its note, are heard now.
-    pub fn heard(&self, reach: Reach, delays: &[i64]) -> BTreeSet<usize> {
-        let delays = delays.iter().enumerate();
-        delays
-            .filter(|(_, delay)| {
-                let mut notes = self.notes.iter();
-                notes.any(|[start, end]| reach.hears(start + **delay, end + **delay))
-            })
-            .map(|(bar, _)| bar)
-            .collect()
+/// One way that a note goes round an echo: how long it waits each time, in nanoseconds, and
+/// the bar of the picture that it brings, if any.
+pub type Hops = Vec<(i64, Option<usize>)>;
+
+/// What an echo has done with one note.
+#[derive(Debug, Default)]
+struct Round {
+    /// When each repeat so far went back into the echo, for each chain.
+    gone: Vec<Vec<i64>>,
+    /// The echo never took it in.
+    missed: bool,
+}
+
+/// What one echo has done with the notes, and how its bars fade.
+#[derive(Debug, Default)]
+struct Card {
+    playing: Playing<usize>,
+    /// For each note, by where it starts and ends on the clock.
+    rounds: BTreeMap<[i64; 2], Round>,
+}
+
+impl Card {
+    /// Which bars are heard now. A repeat goes back into the echo when it sounds, so from
+    /// then on its time is settled, and only the next one follows a new tempo or Time.
+    /// `takes` says that new notes go into this echo, and `late` is how much later Nudge
+    /// makes what is heard.
+    fn heard(
+        &mut self,
+        sent: &Sent,
+        reach: Reach,
+        chains: &[Hops],
+        late: i64,
+        takes: bool,
+    ) -> BTreeSet<usize> {
+        let mut heard = BTreeSet::new();
+        self.rounds.retain(|note, _| sent.notes.contains(note));
+        for note in &sent.notes {
+            let [start, end] = *note;
+            let round = self.rounds.entry(*note).or_insert_with(|| Round {
+                gone: Vec::new(),
+                missed: !takes,
+            });
+            if reach.hears(start, end) {
+                heard.insert(0);
+            }
+            if round.missed {
+                continue;
+            }
+            round.gone.resize(chains.len(), Vec::new());
+            for (chain, gone) in chains.iter().zip(&mut round.gone) {
+                let mut from = start;
+                for (hop, (wait, bar)) in chain.iter().enumerate() {
+                    let due = gone.get(hop).copied().unwrap_or(from + wait);
+                    let at = due + late;
+                    if reach.hears(at, at + end - start) {
+                        heard.extend(*bar);
+                    }
+                    if hop == gone.len() {
+                        // A shorter Time can put it in the past, where it is never heard.
+                        if due > reach.at() || due < reach.since() {
+                            break;
+                        }
+                        gone.push(due);
+                    }
+                    from = due;
+                }
+            }
+        }
+        heard
     }
 }
 
@@ -138,7 +198,7 @@ pub struct EchoLive {
     /// Whose notes these are: a track's, or one of its pads'.
     of: Option<(TrackId, Option<PadId>)>,
     pub sent: Sent,
-    cards: BTreeMap<DeviceId, Playing<usize>>,
+    cards: BTreeMap<DeviceId, Card>,
     /// Changes happen at once.
     pub at_once: bool,
 }
@@ -171,26 +231,32 @@ impl EchoLive {
         self.cards.retain(|device, _| devices.contains(device));
     }
 
-    /// Fades the bars of one echo. `heard` is `None` while its picture stays still. Returns
-    /// the strength of each of its `bars`.
+    /// Fades the bars of one echo, which has these `chains`. Without a `reach`, or while
+    /// it is not `heard`, its picture stays still. Returns the strength of each of its
+    /// `bars`.
+    #[allow(clippy::too_many_arguments)]
     pub fn strengths(
         &mut self,
         device: DeviceId,
         bars: usize,
-        heard: Option<&BTreeSet<usize>>,
+        reach: Option<Reach>,
+        (chains, late): (&[Hops], i64),
+        (takes, heard): (bool, bool),
         now: Instant,
     ) -> Vec<f32> {
-        let playing = self.cards.entry(device).or_default();
-        playing.set_at_once(self.at_once);
-        playing.follow(heard, now);
+        let card = self.cards.entry(device).or_default();
+        let sounding = reach.map(|reach| card.heard(&self.sent, reach, chains, late, takes));
+        card.playing.set_at_once(self.at_once);
+        card.playing
+            .follow(sounding.as_ref().filter(|_| heard), now);
         (0..bars)
-            .map(|bar| playing.strength(bar, RESTING))
+            .map(|bar| card.playing.strength(bar, RESTING))
             .collect()
     }
 
     /// Whether a bar still fades, so that another frame must follow.
     pub fn is_moving(&self) -> bool {
-        self.cards.values().any(Playing::is_moving)
+        self.cards.values().any(|card| card.playing.is_moving())
     }
 }
 
@@ -209,6 +275,7 @@ mod tests {
     /// A song with these notes, followed from tick to tick.
     struct Song {
         sent: Sent,
+        card: Card,
         notes: Vec<[i64; 2]>,
         looped: bool,
     }
@@ -217,6 +284,7 @@ mod tests {
         fn new(notes: &[[i64; 2]]) -> Self {
             Self {
                 sent: Sent::default(),
+                card: Card::default(),
                 notes: notes
                     .iter()
                     .map(|note| note.map(|tick| tick * UNIT))
@@ -236,11 +304,11 @@ mod tests {
                     let notes = notes.iter().filter(|[start, _]| window.contains(start));
                     notes.copied().collect()
                 });
-            let delays = [0, QUARTER, 2 * QUARTER];
-            self.sent
-                .heard(reach.unwrap(), &delays)
-                .into_iter()
-                .collect()
+            let chains = [vec![(QUARTER, Some(1)), (QUARTER, Some(2))]];
+            let heard = self
+                .card
+                .heard(&self.sent, reach.unwrap(), &chains, 0, true);
+            heard.into_iter().collect()
         }
 
         /// Plays from one tick to another in steps, and says when each bar began to sound.

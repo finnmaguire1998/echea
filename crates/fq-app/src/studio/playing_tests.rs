@@ -544,3 +544,30 @@ fn a_bar_that_has_stepped_back_is_drawn_so() {
     p.settle();
     assert!(!p.filled(stepped_back).is_empty());
 }
+
+#[test]
+fn a_tempo_change_after_a_repeat_moves_the_ones_after_it() {
+    let (mut p, _) = echoing();
+    p.press_space();
+    // 750 ms after the note, so the first repeat has sounded, at 500 ms.
+    p.play_to(6.0);
+    p.t.studio
+        .apply(Command::SetTempo(Tempo::new(60.0).unwrap()));
+    // The second comes 1 s after the first, which is 3 sixteenths from here.
+    p.play_to(9.2);
+    p.settle();
+    assert_eq!(p.bars_heard(), [2]);
+}
+
+#[test]
+fn what_is_played_while_an_echo_is_off_never_comes_back() {
+    let (mut p, echo) = echoing();
+    p.t.studio.apply(Command::SwitchEffect(echo, false));
+    p.press_space();
+    p.play_to(2.0);
+    p.t.studio.apply(Command::SwitchEffect(echo, true));
+    p.frame(0);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0]);
+}

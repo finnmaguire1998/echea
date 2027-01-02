@@ -41,7 +41,7 @@ use crate::{
     chain::Chain,
     compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
-    echo_live::{self, EchoLive},
+    echo_live::{self, EchoLive, Hops},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     label::Label,
     level::Level,
@@ -1072,7 +1072,7 @@ impl SoundPanel {
         // In nanoseconds.
         let per_tick = song.tempo().samples_per_tick(1e9);
         let per_beat = per_tick * TICKS_PER_QUARTER as f64;
-        // Each echo, with how long after a note each of its bars is heard.
+        // Each echo, with how a note goes round it.
         let mut echoes = Vec::new();
         for (place, (id, effect)) in self.row.iter().zip(row_of(track, pad)) {
             let card = &self.effects[*place];
@@ -1081,27 +1081,27 @@ impl SoundPanel {
                 continue;
             };
             let value = |parameter| card.shown.value(effect.sound(), parameter);
-            let nudge = f64::from(value(echo::NUDGE)) * 1e6;
-            let beats = pictures::echo_beats(&value);
-            let delays: Vec<_> = beats
+            let late = (f64::from(value(echo::NUDGE)) * 1e6).round() as i64;
+            let bars = pictures::echo_beats(&value).len();
+            let chains: Vec<Hops> = pictures::echo_chains(&value)
                 .into_iter()
-                .map(|beat| {
-                    let wait = f64::from(beat) * per_beat;
-                    // The first bar is the note itself.
-                    let nudge = if beat > 0.0 { nudge } else { 0.0 };
-                    (wait + nudge).round() as i64
+                .map(|chain| {
+                    let hops = chain.into_iter();
+                    hops.map(|(beat, bar)| ((f64::from(beat) * per_beat).round() as i64, bar))
+                        .collect()
                 })
                 .collect();
-            let sounds = effect.is_on() && value(echo::AMOUNT) > 0.0 && value(echo::HOLD) < 0.5;
-            echoes.push((id, *graph, delays, audible && sounds));
+            // Nothing new goes into an echo that is off or held.
+            let takes = effect.is_on() && value(echo::HOLD) < 0.5;
+            let sounds = takes && value(echo::AMOUNT) > 0.0;
+            echoes.push((id, *graph, bars, chains, late, (takes, audible && sounds)));
         }
         let loop_range = song.loop_range();
         let repeat = loop_range.start..loop_range.start + loop_range.length;
         let repeat = loop_range.on.then_some(repeat);
-        let delays = echoes.iter().flat_map(|(_, _, delays, _)| delays);
-        // At least the whole picture, so that a longer Time finds the notes still there.
-        let picture = (4.0 * per_beat) as i64;
-        let longest = delays.copied().max().unwrap_or(0).max(picture);
+        let sums = echoes.iter().flat_map(|(_, _, _, chains, ..)| chains);
+        let sums = sums.map(|chain| chain.iter().map(|(wait, _)| wait).sum::<i64>());
+        let longest = sums.max().unwrap_or(0).max((4.0 * per_beat) as i64);
         let note = pad.map(|pad| pad.info().note);
         let muted = note.is_some_and(|note| quiet & (1_u128 << (note & 127)) != 0);
         let wanted = |pitch| match note {
@@ -1120,10 +1120,11 @@ impl SoundPanel {
         self.echo
             .keep_only(&echoes.iter().map(|(id, ..)| *id).collect());
         let mut changed = false;
-        for (id, graph, delays, sounds) in echoes {
-            let heard = reach.filter(|_| sounds && !muted);
-            let heard = heard.map(|reach| self.echo.sent.heard(reach, &delays));
-            let strengths = self.echo.strengths(id, delays.len(), heard.as_ref(), now);
+        for (id, graph, bars, chains, late, (takes, sounds)) in echoes {
+            let heard = (takes, sounds && !muted);
+            let strengths = self
+                .echo
+                .strengths(id, bars, reach, (&chains, late), heard, now);
             let graph = tree.get_mut::<Graph>(graph);
             changed |= graph
                 .expect("this widget is a picture")

@@ -891,6 +891,36 @@ fn echo_parts(value: Values) -> ([[f32; 2]; 2], Vec<[f32; 2]>) {
     (points, std::iter::once([0.0, 1.0]).chain(all).collect())
 }
 
+/// The waits of an echo, in beats, one list for each way that a note goes round: each side
+/// on its own, or both in turn. With each wait, which bar of the picture it brings, if any.
+pub fn echo_chains(value: Values) -> Vec<Vec<(f32, Option<usize>)>> {
+    let beats = |choice: usize| ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
+    let left = beats(value(echo::TIME).max(0.0) as usize);
+    // The first choice is "Same".
+    let right = (value(echo::RIGHT_TIME).max(0.0) as usize).checked_sub(1);
+    let right = right.map_or(left, beats);
+    let sides = if value(echo::SIDE_TO_SIDE) >= 0.5 {
+        vec![[left, right]]
+    } else if right == left {
+        vec![[left; 2]]
+    } else {
+        vec![[left; 2], [right; 2]]
+    };
+    let bars = echo_beats(value);
+    sides
+        .into_iter()
+        .map(|waits| {
+            let mut beat = 0.0;
+            let hops = waits.into_iter().cycle().map_while(|wait| {
+                beat += wait;
+                let bar = bars.iter().position(|bar| *bar == beat);
+                (beat <= LAST_BEAT).then_some((wait, bar))
+            });
+            hops.collect()
+        })
+        .collect()
+}
+
 /// How many beats after a note each bar of an echo's picture is heard.
 pub fn echo_beats(value: Values) -> Vec<f32> {
     let (_, bars) = echo_parts(value);
