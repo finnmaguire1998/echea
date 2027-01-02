@@ -132,6 +132,9 @@ pub struct Timeline {
     end: i64,
     loop_range: LoopRange,
     cursor: i64,
+    /// Where the cursor was last put, which can be far past the end of the song. The view
+    /// reaches there until the song gets shorter.
+    reach: i64,
     playhead: Option<i64>,
     /// Which clips are heard, and how far the others have stepped back.
     playing: Playing<ClipId>,
@@ -246,6 +249,7 @@ impl Timeline {
             end: 0,
             loop_range: Song::default().loop_range(),
             cursor: 0,
+            reach: 0,
             playhead: None,
             playing: Playing::default(),
             head: Head::default(),
@@ -371,10 +375,13 @@ impl Timeline {
         {
             self.clip_drag = None;
         }
+        // Undo can make the song much shorter, and the cursor must not be left far out.
+        if song.end() < self.end {
+            self.reach = 0;
+        }
         self.end = song.end();
         self.loop_range = song.loop_range();
         self.set_content();
-        // Undo can make the song much shorter.
         self.cursor = self.cursor.min(self.content());
     }
 
@@ -383,6 +390,7 @@ impl Timeline {
         self.loudness.clear();
         (self.above, self.below) = (0.0, 0.0);
         self.cursor = 0;
+        self.reach = 0;
         self.drag = None;
         self.clip_drag = None;
         self.pointed_empty = false;
@@ -409,9 +417,18 @@ impl Timeline {
     /// Moves the cursor, and scrolls just far enough to show it.
     pub fn set_cursor(&mut self, at: i64) {
         self.cursor = at;
+        self.reach = at;
+        self.set_content();
         self.jumping = self.playhead.is_some();
         let at = at as f64;
         if self.across.show(at..at) {
+            self.whole = false;
+        }
+    }
+
+    /// Scrolls just far enough to show this.
+    pub fn reveal(&mut self, ticks: std::ops::Range<i64>) {
+        if self.across.show(ticks.start as f64..ticks.end as f64) {
             self.whole = false;
         }
     }
@@ -693,7 +710,11 @@ impl Timeline {
         // Recording can take the song past everything in it.
         let playing = self.playhead.unwrap_or(0);
         let end = self.end.max(start + length).max(dragged).max(playing);
-        (end + bar_start(BARS_AFTER)).min(Song::LONGEST)
+        let mut content = end + bar_start(BARS_AFTER);
+        if self.reach > content {
+            content = self.reach + bar_start(BARS_AFTER);
+        }
+        content.min(Song::LONGEST)
     }
 
     fn set_content(&mut self) {

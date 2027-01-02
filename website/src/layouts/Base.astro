@@ -153,12 +153,58 @@ main:has(>section)+footer{margin-top:0}
 .show.figure{padding:28px}.show .big{font-size:clamp(60px,7vw,92px);font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
 .show .budget{margin-top:20px}.show .time{height:72px;background:var(--bg)}.show .ends{font-size:15px}.show .figure-note{margin-top:16px;color:var(--faint)}
 .show h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}.show li{padding-block:11px;border-top:1px solid var(--line)}
-.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.plan>section{--pad:0px;padding:28px;border-radius:18px;background:var(--tile)}
-.plan h2{font-size:24px;letter-spacing:-.02em;padding-bottom:12px}
-.plan li{padding-block:11px;border-top:1px solid var(--line)}
-.log .lead{margin-top:18px;font-size:19px}.log h3{font-size:20px;margin-top:32px}.log ul{margin-top:8px;max-width:40em}.log li{padding-block:8px;color:var(--faint);border-top:1px solid var(--line)}
-@media(max-width:900px){.plan{grid-template-columns:minmax(0,1fr)}}
+/* The roadmap and the changelog are timelines, with a colour for each part of the app.
+   The roadmap's glance has a column for each stage, paler the further off it is. */
+.glance .cols,.glance .tracks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.glance .cols{font-size:13px;color:var(--faint);padding-bottom:6px}
+.glance .tracks{border-top:1px solid var(--line);padding-block:8px}.glance .tracks span{display:grid;align-content:start;gap:4px}
+.glance .tracks i{height:12px;border-radius:4px;background:var(--c)}
+.glance .tracks span:nth-child(2) i{opacity:.6}.glance .tracks span:nth-child(3) i{opacity:.32}
+.glance ul{margin-top:20px}.glance li{display:grid;gap:6px;padding-block:9px;border-top:1px solid var(--line);font-size:15px}
+.glance li span:first-child{display:flex;justify-content:space-between;gap:12px}
+.blocks{display:flex;flex-wrap:wrap;gap:3px}.blocks i{width:18px;height:12px;border-radius:3px;background:var(--c)}
+
+/* Stages run left to right from today, and each part of the app keeps to its own lane. */
+.key{display:none}
+.stages{display:grid;gap:36px 14px;position:relative}
+.era{display:grid;align-content:start;gap:14px;position:relative}
+.era h2{font-size:24px;letter-spacing:-.02em}
+.lane{display:grid;align-content:start;gap:6px}
+.lane h3{display:flex;align-items:center;gap:8px;font-size:14px;letter-spacing:0;color:var(--faint);font-weight:500}
+.lane h3::before{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:var(--c)}
+.lane ul{display:grid;gap:6px}
+.clip{padding:11px 14px;border-radius:10px;background:color-mix(in srgb,var(--c) 20%,var(--tile));border-left:4px solid var(--c);font-size:15.5px;line-height:1.35}
+.era[data-at="1"] .clip{background:color-mix(in srgb,var(--c) 9%,var(--tile))}
+.era[data-at="2"] .clip{background:var(--tile);border-left-color:color-mix(in srgb,var(--c) 45%,transparent)}
+@media(min-width:861px){
+/* The lanes of all three stages line up, as tracks do in the app, with their names down the left. */
+.stages{grid-template-columns:150px repeat(3,minmax(0,1fr));grid-template-rows:auto repeat(var(--rows),auto);row-gap:0}
+.era{grid-column:var(--col);grid-row:1/-1;grid-template-rows:subgrid}
+.era h2{grid-row:1;padding-bottom:12px;border-bottom:2px solid var(--line)}
+.lane{grid-row:var(--row);padding-block:7px}
+.key{display:flex;align-items:start;gap:8px;grid-column:1;grid-row:var(--row);padding-top:17px;font-size:14px;line-height:1.35;color:var(--faint)}
+.key:not(.today)::before{content:"";width:9px;height:9px;margin-top:5px;flex:none;border-radius:50%;background:var(--c)}
+.key.today{grid-row:1;justify-content:end;padding:6px 10px 0 0;font-weight:600;color:var(--ac)}
+/* Read out, but not shown: the names are down the left. */
+.lane h3{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* The line the song has played up to. */
+.stages::before{content:"";grid-column:2;grid-row:1/-1;justify-self:start;width:2px;margin-left:-9px;background:var(--ac)}
+}
+/* On a phone the road runs down the page. */
+@media(max-width:860px){
+.stages{padding-left:26px}.stages::before{content:"";position:absolute;left:4px;top:8px;bottom:0;width:2px;background:var(--line)}
+.era::before{content:"";position:absolute;left:-26px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--ac)}
+.era[data-at="1"]::before{opacity:.6}.era[data-at="2"]::before{background:var(--bg);box-shadow:inset 0 0 0 2px var(--ac)}
+}
+
+/* A version, with a card for each part that changed. */
+.entry{margin-top:clamp(24px,3vw,36px);border-left:2px solid var(--line);padding-left:clamp(18px,3vw,36px);position:relative}
+.entry::before{content:"";position:absolute;left:-8px;top:4px;width:14px;height:14px;border-radius:50%;background:var(--ac)}
+.entry .lead{font-size:19px;margin-bottom:24px}
+.cards{columns:2;column-gap:18px}
+.card{break-inside:avoid;margin-bottom:18px;padding:26px 28px;border-radius:18px;background:var(--tile);border-top:4px solid var(--c)}
+.card h3{font-size:20px;padding-bottom:12px}.card li{padding-block:9px;color:var(--faint);border-top:1px solid var(--line);font-size:16px}
+@media(max-width:900px){.cards{columns:1}.card{padding:20px}}
 @media(max-width:860px){.aside{grid-template-columns:minmax(0,1fr)}.aside h1{font-size:40px}}
 
 /* A link to a section puts its heading, not its padding, just below the header. */

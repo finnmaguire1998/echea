@@ -12,6 +12,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Make a new song (⌘N), open one (⌘O), save it (⌘S) or save it under another name (⇧⌘S).
 - File, then "Open Recent", or typing a song's name in Find, opens one of the last ten songs you opened or saved. "Clear this list" empties the list and touches no song.
 - A song is saved as a folder ending in `.echea`.
+- "Use this song for new songs", in the song menu, the File menu or Find, keeps a copy of the song and its sounds. New then starts from that copy, until you choose "Start new songs blank again".
 - Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
 - The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
 - Each save that changes something keeps the song as it was before, up to 10 times. "Earlier saves", in the song menu or in Find, lists them by date and time. The one you choose opens as an unsaved song, with its sounds.
@@ -24,6 +25,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+
+## MIDI files
+
+- Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.
+- "Save clip as MIDI file…" and "Save song as MIDI file…" write the notes as they are heard. Pedal and wheel movements are left out.
+- A file that cannot be used, or would need more than 16 tracks, leaves the song as it was, and the app says why.
 
 ## Export
 
@@ -38,7 +45,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
-- See the current bar, beat and step in the top bar.
+- See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
+- Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
 - Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
@@ -95,6 +103,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose several notes by dragging a box across empty space, or with ⇧ and a click.
 - Choose all (⌘A), cut (⌘X), copy (⌘C), paste (⌘V), duplicate (⌘D) or delete (⌫).
 - Hold ⌥ while dragging to move copies.
+- Switch notes off (⇧⌘D) to leave them out of what you hear and export, without deleting them. They show faint and hollow, and the same again switches them back on. A click on the hollow box of a drum step does that too.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
 - Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
 - Double a clip from the same menu, which copies its notes into the new half.
@@ -102,6 +111,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, or 1/4, 1/8 and 1/16 triplets.
 - Choose "Automatic" or "Automatic triplets" in the Grid menu and the grid size follows the zoom. "Finer grid" and "Coarser grid" in Find step one size at a time.
 - Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
+- Tick "Move notes with the key" in the Key menu, and choosing another note or scale moves the notes of every synth and sampled part with it, as one step to undo. Drums stay where they are.
 - "Keep notes in key" makes new and dragged notes land on the key, and "Show only the key's notes" hides the other rows. "Move to the key" mends notes that are outside it. Reshape then counts in steps of the key too.
 - A thin line marks low notes that sit so close together that they can sound muddy, in one clip or on two synth tracks. Resting the pointer on one says which note it is close to, and "Open up low notes" moves the upper one up an octave. The marks can be hidden.
 - Turn Snap on or off, or hold ⌘ while dragging to ignore the grid.

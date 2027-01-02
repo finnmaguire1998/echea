@@ -47,6 +47,15 @@ impl PianoRoll {
         }
         self.pasted_to_end = false;
         let Some((pitch, step)) = place else { return };
+        // A click on a step whose hits are all off switches them on, as they were.
+        let is_off = !hits.is_empty() && hits.iter().all(|(id, _)| !self.is_on(*id));
+        if !held.shift && is_off {
+            for (id, note) in hits {
+                self.commands.push(Command::SwitchNote(id, true));
+                self.hear(note);
+            }
+            return;
+        }
         if held.shift {
             let are_chosen = hits.iter().all(|(id, _)| self.chosen.contains(id));
             for (id, note) in hits {
@@ -177,7 +186,7 @@ impl PianoRoll {
             let velocity = held.velocities.get(&id).copied();
             let velocity = velocity.unwrap_or(note.velocity);
             self.last.1 = velocity;
-            self.hear(Note { velocity, ..note });
+            self.hear_of(id, Note { velocity, ..note });
         }
     }
 
@@ -196,9 +205,16 @@ impl PianoRoll {
         let hits = self
             .shown()
             .filter(|(_, note, look)| *look != Look::Removed && (first..end).contains(&note.start));
+        // Those that are off light no step. A step with no other is a hollow box.
+        let (hits, off_hits): (Vec<_>, Vec<_>) = hits.partition(|(id, ..)| self.is_on(*id));
+        let mut hollow = BTreeMap::new();
+        for (_, note, look) in off_hits {
+            let step = (note.pitch, self.grid.before(note.start));
+            *hollow.entry(step).or_insert(false) |= look == Look::Chosen;
+        }
         // A step shows as strongly as the strongest of its hits.
         let mut strengths = BTreeMap::new();
-        let hits = hits.map(|(id, note, look)| {
+        let hits = hits.into_iter().map(|(id, note, look)| {
             let step = (note.pitch, self.grid.before(note.start));
             let strength = strengths.entry(step).or_insert(0.0_f32);
             *strength = strength.max(self.strength(id));
@@ -231,6 +247,12 @@ impl PianoRoll {
             let strength = strength.unwrap_or(1.0);
             let place = step(row, *start);
             steps::paint_lit(place, lit, &off, self.color, strength, theme, scene);
+        }
+        for ((pitch, start), chosen) in hollow {
+            let row = self.rows.row(pitch);
+            if let Some(row) = row.filter(|_| !lit.contains_key(&(pitch, start))) {
+                steps::paint_off(step(row, start), chosen, self.color, theme, scene);
+            }
         }
         let pointed = outline.and_then(|note| Some((self.rows.row(note.pitch)?, note.start)));
         if let Some((row, start)) = pointed {

@@ -250,7 +250,7 @@ fn nothing_in_the_top_bar_moves() {
         let position = t.studio.ids.position;
         let mut width = 0.0;
         for text in ["1.1.1", "128.4.4"] {
-            let label = t.studio.tree.get_mut::<Label>(position).unwrap();
+            let label = t.studio.tree.get_mut::<Position>(position).unwrap();
             label.set(text);
             t.studio.layout(t.size, &mut t.text);
             assert_eq!(bar_rects(&t), before);
@@ -1255,6 +1255,7 @@ fn tab_visits_everything_in_order() {
     let Ids {
         play,
         record,
+        position,
         tempo,
         key,
         click,
@@ -1296,6 +1297,7 @@ fn tab_visits_everything_in_order() {
         song_menu,
         play,
         record,
+        position,
         tempo,
         key,
         click,
@@ -1334,6 +1336,7 @@ fn tab_visits_everything_in_order() {
         song_menu,
         play,
         record,
+        position,
         tempo,
         key,
         click,
@@ -1562,11 +1565,18 @@ fn the_songs_menu_does_what_the_buttons_did() {
     t.studio.set_window_buttons(crate::WINDOW_BUTTONS);
     for size in [SMALLEST, (1280.0, 800.0)] {
         t.resize(size);
-        let names = ["New", "Open", "Save", "Earlier saves", "Export"];
-        let keys = ["⌘N", "⌘O", "⌘S", "Save first", "⌘E"];
-        let mut items = [0, 1, 2, 3, 4].map(|i| MenuItem::new(names[i]).shortcut(keys[i]));
-        items[3] = items[3].clone().disabled();
-        items[4] = items[4].clone().line_above();
+        let item = |name, keys| MenuItem::new(name).shortcut(keys);
+        let items = [
+            item("New", "⌘N"),
+            item("Open", "⌘O"),
+            item("Save", "⌘S"),
+            item("Earlier saves", "Save first").disabled(),
+            MenuItem::new("Import MIDI file…").line_above(),
+            MenuItem::new("Save clip as MIDI file…").disabled(),
+            MenuItem::new("Save song as MIDI file…").disabled(),
+            MenuItem::new("Use this song for new songs").line_above(),
+            item("Export", "⌘E").line_above(),
+        ];
         assert_eq!(t.studio.song_menu().menu.items(), items);
         let choose = |t: &mut Test, item: usize| {
             t.focus(t.studio.ids.song_menu);
