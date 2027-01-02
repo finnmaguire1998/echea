@@ -29,6 +29,8 @@ mod swing;
 mod timing;
 mod track;
 pub mod words;
+mod borrow;
+mod jottings;
 mod zone;
 
 use std::collections::{BTreeSet, HashMap};
@@ -59,6 +61,7 @@ pub use sound_clip::{SoundClip, SoundTimes};
 pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
+pub use jottings::{Jot, Jottings, Retype};
 pub use words::WordLine;
 pub use zone::{SoundFile, Zone};
 
@@ -198,6 +201,8 @@ pub enum Command {
     SetKitDials(TrackId, KitDials),
     /// Replaces some lines of the words.
     SpliceWords(words::Splice),
+    /// Changes what is written about the song, a track or a clip.
+    Jot(Retype),
 }
 
 /// Why a command was refused. The song has not changed.
@@ -355,6 +360,8 @@ pub struct Song {
     loop_range: LoopRange,
     /// Shared, so that a copy of the song costs little.
     words: Arc<Vec<WordLine>>,
+    /// Shared for the same reason.
+    jottings: Arc<Jottings>,
     /// From top to bottom. Never empty.
     tracks: Vec<(TrackId, Track)>,
     /// The clip that each note is in, so that no edit has to look for it.
@@ -378,6 +385,7 @@ impl PartialEq for Song {
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
             && self.words == other.words
+            && self.jottings == other.jottings
     }
 }
 
@@ -399,6 +407,7 @@ impl Default for Song {
             },
             tracks: vec![(TrackId(0), track)],
             words: Arc::default(),
+            jottings: Arc::default(),
             clip_of: HashMap::new(),
             next_track: 1,
             next_clip: 1,
@@ -672,6 +681,7 @@ impl Song {
     pub fn apply(&mut self, command: Command) -> Result<Command, EditError> {
         Ok(match command {
             Command::SpliceWords(splice) => Command::SpliceWords(self.splice_words(splice)?),
+            Command::Jot(change) => Command::Jot(self.retype(change)?),
             Command::AddTrack(id, place, track) => {
                 self.add_track(id, place, *track)?;
                 Command::RemoveTrack(id)
@@ -2200,7 +2210,7 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(59) {
+        match below(61) {
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
@@ -2292,6 +2302,17 @@ pub(crate) mod tests {
                 zone.start = below(3) * 7_499_999;
                 zone.loop_end -= below(3) * 7_499_999;
                 Command::SetZone(device, (below(3) > 0).then(|| Box::new(zone)))
+            }
+            59 | 60 => {
+                let of = [Jot::Title, Jot::Notes, Jot::Track(id)][below(3) as usize];
+                let old = song.jot(of);
+                let new = ["", "a", "é\n", "a word"][below(4) as usize];
+                Command::Jot(Retype::between(of, old, new).unwrap_or(Retype {
+                    of,
+                    at: 0,
+                    remove: 0,
+                    insert: String::new(),
+                }))
             }
             58 => Command::SetSwing(Swing {
                 // Some are refused.

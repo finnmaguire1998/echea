@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, KitDials,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Jot, Key, KitDials,
     LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
-    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing,
-    Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
+    Recorded, Recording, Retype, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing,
+    Timing, Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,10 @@ struct SongData {
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     words: Vec<WordData>,
+    /// What people have written about the song, its tracks and its clips. Left out while there
+    /// is nothing. [`marks`] tells older versions of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    jottings: Vec<JotData>,
     /// The rows of the live grid. There are none yet, so it only holds marks for older
     /// versions: see [`marks`].
     scenes: Vec<&'static str>,
@@ -108,6 +112,66 @@ impl WordData {
 
     pub fn line(self) -> WordLine {
         WordLine::new(self.line, self.sung_at)
+    }
+}
+
+/// Which piece of writing this is. No name in it is that of something else in the file.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct JotName {
+    jot: String,
+    /// The track or clip that it is about, if it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jot_of: Option<u64>,
+}
+
+impl JotName {
+    pub fn new(of: Jot) -> Self {
+        let (jot, jot_of) = match of {
+            Jot::Title => ("title", None),
+            Jot::Artist => ("artist", None),
+            Jot::Notes => ("notes", None),
+            Jot::Tasks => ("tasks", None),
+            Jot::Track(id) => ("track", Some(id.number())),
+            Jot::Clip(id) => ("clip", Some(id.number())),
+        };
+        Self {
+            jot: jot.into(),
+            jot_of,
+        }
+    }
+
+    /// `None` if this version knows no such writing.
+    pub fn of(&self) -> Option<Jot> {
+        let id = self.jot_of.filter(|id| *id < LARGEST_ID);
+        match (&*self.jot, id) {
+            ("title", None) => Some(Jot::Title),
+            ("artist", None) => Some(Jot::Artist),
+            ("notes", None) => Some(Jot::Notes),
+            ("tasks", None) => Some(Jot::Tasks),
+            ("track", Some(id)) => Some(Jot::Track(TrackId::new(id))),
+            ("clip", Some(id)) => Some(Jot::Clip(ClipId::new(id))),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct JotData {
+    #[serde(flatten)]
+    name: JotName,
+    written: String,
+}
+
+impl JotData {
+    /// `None` if it cannot be used.
+    fn change(value: &Value) -> Option<Retype> {
+        let data = Self::deserialize(value).ok()?;
+        Some(Retype {
+            of: data.name.of()?,
+            at: 0,
+            remove: 0,
+            insert: data.written,
+        })
     }
 }
 
@@ -1077,6 +1141,13 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .into_iter()
             .collect(),
         words: song.words().iter().map(WordData::new).collect(),
+        jottings: song
+            .jottings()
+            .map(|(of, written)| JotData {
+                name: JotName::new(of),
+                written: written.to_owned(),
+            })
+            .collect(),
         swing: SwingData::new(song.swing()),
         scenes: marks(song),
         tracks: song
@@ -1099,6 +1170,10 @@ const LOCKS: &str = "locks";
 /// is not empty. So the version number stays as it was.
 const KIT_DIALS: &str = "kit-dials";
 
+/// In the list of scenes when something is written about the song. Older versions of the app
+/// open such a file without it, as they do for the other marks.
+const JOTTINGS: &str = "jottings";
+
 /// The dials of a whole kit that change what a track plays: only a rack hears them.
 fn heard_dials(track: &Track) -> Option<KitDials> {
     let kit = track.kit();
@@ -1115,6 +1190,7 @@ fn marks(song: &Song) -> Vec<&'static str> {
     locks
         .into_iter()
         .chain(turned.then_some(KIT_DIALS))
+        .chain(song.jottings().next().map(|_| JOTTINGS))
         .collect()
 }
 
@@ -1152,6 +1228,11 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
         None => {}
     }
     reader.swing = value.get("swing").map(SwingData::deserialize);
+    match value.get("jottings").map(|list| list.as_array()) {
+        Some(Some(list)) => list.iter().for_each(|jot| reader.add_jot(jot)),
+        Some(None) => reader.unread_jot = true,
+        None => {}
+    }
     let list = |name| value.get(name).and_then(Value::as_array);
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
@@ -1159,7 +1240,11 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            let known = |mark: &Value| *mark == json!(LOCKS) || *mark == json!(KIT_DIALS);
+            let known = |mark: &Value| {
+                [LOCKS, KIT_DIALS, JOTTINGS]
+                    .iter()
+                    .any(|known| *mark == json!(known))
+            };
             let scenes = value.get("scenes").and_then(Value::as_array);
             if !scenes.is_some_and(|scenes| scenes.iter().all(known)) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
@@ -1509,6 +1594,15 @@ pub fn with_low_ids(song: &Song) -> Song {
         .flat_map(|(_, track)| track.pads().map(|(id, _)| id))
         .zip((0..).map(PadId::new))
         .collect();
+    let track_ids = (song.tracks().zip(0..))
+        .map(|((id, _), new)| (Jot::Track(id), Jot::Track(TrackId::new(new))));
+    let clip_ids = song.tracks().flat_map(|(_, track)| {
+        let clips = track.clips().map(|(id, _)| id);
+        clips.chain(track.sound_clips().map(|(id, _)| id))
+    });
+    let clip_ids =
+        (clip_ids.zip(0..)).map(|(id, new)| (Jot::Clip(id), Jot::Clip(ClipId::new(new))));
+    let jot_ids: BTreeMap<Jot, Jot> = track_ids.chain(clip_ids).collect();
     let mut tracks = (0..).zip(song.tracks()).map(|(number, (_, track))| {
         let mut new = Track::new(track.info().clone(), device())
             .with_kind(track.kind())
@@ -1566,7 +1660,20 @@ pub fn with_low_ids(song: &Song) -> Song {
         }),
     ];
     let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
-    for command in whole.into_iter().chain(rest) {
+    // Writing about what is no longer in the song goes.
+    let jottings = song.jottings().filter_map(|(of, written)| {
+        let of = match of {
+            Jot::Track(_) | Jot::Clip(_) => *jot_ids.get(&of)?,
+            whole => whole,
+        };
+        Some(Command::Jot(Retype {
+            of,
+            at: 0,
+            remove: 0,
+            insert: written.to_owned(),
+        }))
+    });
+    for command in whole.into_iter().chain(rest).chain(jottings) {
         low.apply(command).expect("only the ids are different");
     }
     low
@@ -1889,6 +1996,9 @@ struct Reader {
     words: Vec<WordLine>,
     /// A line of the words could not be read.
     unread_word: bool,
+    jottings: Vec<Retype>,
+    /// Something that was written could not be read.
+    unread_jot: bool,
     /// `None` until there is a track.
     song: Option<Song>,
     problems: Vec<String>,
@@ -1972,6 +2082,13 @@ impl Reader {
         match line.filter(|line| line.is_allowed() && self.words.len() < WordLine::MOST) {
             Some(line) => self.words.push(line),
             None => self.unread_word = true,
+        }
+    }
+
+    fn add_jot(&mut self, value: &Value) {
+        match JotData::change(value) {
+            Some(change) => self.jottings.push(change),
+            None => self.unread_jot = true,
         }
     }
 
@@ -3102,6 +3219,16 @@ impl Reader {
         };
         // Each line was checked as it was read.
         let _ = song.apply(Command::SpliceWords(words));
+        let mut unread_jot = self.unread_jot;
+        for change in self.jottings {
+            // Twice the same would run them together.
+            let is_new = song.jot(change.of).is_empty();
+            unread_jot |= !is_new || song.apply(Command::Jot(change)).is_err();
+        }
+        if unread_jot {
+            let problem = "Some of the song's notes could not be read, so they were left out.";
+            loaded.problems.push(problem.into());
+        }
         if self.unread_word {
             let problem = "Some of the words could not be read, so they were left out.";
             loaded.problems.push(problem.into());

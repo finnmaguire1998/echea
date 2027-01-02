@@ -216,6 +216,17 @@ impl Song {
         let mut new = track.clone();
         new.info.name = name;
         new.locked = false;
+        let new = self.with_new_ids(&new)?;
+        let id = self.new_track_id();
+        Ok(Command::AddTrack(id, place + 1, Box::new(new)))
+    }
+
+    /// The same track with an id that nothing here has had for everything in it.
+    pub(crate) fn with_new_ids(
+        &self,
+        track: &crate::Track,
+    ) -> Result<crate::Track, EditError> {
+        let mut new = track.clone();
         let mut device = self.new_device_id().0;
         let mut next_device = || {
             let next = device.checked_add(1).ok_or(EditError::OutOfRange)?;
@@ -249,8 +260,7 @@ impl Song {
         for (clip_id, _) in &mut new.sound_clips {
             *clip_id = ids.next_clip()?;
         }
-        let id = self.new_track_id();
-        Ok(Command::AddTrack(id, place + 1, Box::new(new)))
+        Ok(new)
     }
 
     /// The command that adds, below this track, another with the same sound, effects and

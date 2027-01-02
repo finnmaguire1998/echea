@@ -6,7 +6,7 @@
 //! by halves.
 
 use fq_model::{
-    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundTimes,
+    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Retype, Song, SoundTimes,
     TrackId, words::Splice,
 };
 use fq_time::Tempo;
@@ -16,9 +16,10 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, EffectData, InfoData, InstrumentData, KitData, LoopData, MovesData,
-        MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
-        SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text, pad_ids,
+        ClipData, ControlData, EffectData, InfoData, InstrumentData, JotName, KitData, LoopData,
+        MovesData, MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData,
+        SoundClipData, SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text,
+        pad_ids,
     },
 };
 
@@ -29,10 +30,10 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, version 19 no swing, version 20 no words, version 21 no locks, and version
-/// 22 no dials for a whole drum kit. Edits that follow recovered ones go into the same file, so
+/// no clips of sound, version 19 no swing, version 20 no words, version 21 no locks, version
+/// 22 no dials for a whole drum kit, and version 23 no notes about the song. Edits that follow recovered ones go into the same file, so
 /// lines of this version can come after a first line that says an older one.
-const VERSION: u32 = 23;
+const VERSION: u32 = 40;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -132,6 +133,14 @@ enum Line {
         moves: MovesData,
     },
     Loop(LoopData),
+    /// A change to what is written about the song, a track or a clip.
+    Jot {
+        #[serde(flatten)]
+        name: JotName,
+        at: usize,
+        remove: usize,
+        insert: String,
+    },
     /// Lines of the words taken out and put in.
     Words {
         at: usize,
@@ -280,6 +289,17 @@ impl Line {
                 Command::SetPartKey(ClipId::new(clip), key)
             }
             Self::Loop(range) => Command::SetLoop(range.range()),
+            Self::Jot {
+                name,
+                at,
+                remove,
+                insert,
+            } => Command::Jot(Retype {
+                of: name.of()?,
+                at,
+                remove,
+                insert,
+            }),
             Self::Words { at, remove, insert } => Command::SpliceWords(Splice {
                 at,
                 remove,
@@ -451,6 +471,12 @@ fn line(edit: &Command) -> Line {
         Command::SetKey(key) => Line::Key(key_text(*key)),
         Command::SetPartKey(clip, key) => Line::PartKey(clip.number(), key.map(key_text)),
         Command::SetLoop(range) => Line::Loop(LoopData::new(*range)),
+        Command::Jot(change) => Line::Jot {
+            name: JotName::new(change.of),
+            at: change.at,
+            remove: change.remove,
+            insert: change.insert.clone(),
+        },
         Command::SpliceWords(splice) => Line::Words {
             at: splice.at,
             remove: splice.remove,

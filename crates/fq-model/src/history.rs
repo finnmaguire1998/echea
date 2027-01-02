@@ -335,6 +335,11 @@ impl History {
                 let now = self.song.words().get(splice.at..end);
                 now.is_some_and(|now| now == splice.insert)
             }
+            Command::Jot(change) => {
+                let end = change.at.saturating_add(change.remove);
+                let now = self.song.jot(change.of).get(change.at..end);
+                now == Some(change.insert.as_str())
+            }
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)
