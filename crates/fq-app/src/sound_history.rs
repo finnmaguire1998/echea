@@ -433,7 +433,12 @@ impl Widget for HistoryPicture {
             if let Some(held) = self.shaped_held.as_ref().filter(|_| !self.held.is_empty()) {
                 let x = area.x + area.w - PADDING - held.width();
                 let y = area.y + area.h - PADDING / 2.0 - held.height();
-                words(held, x, y, theme.faint_text());
+                let color = match self.shows {
+                    Shows::Turn => theme.faint_text(),
+                    // It can be over a strong bar.
+                    Shows::SharpMoments => theme.text(),
+                };
+                words(held, x, y, color);
             }
         } else if let Some(nothing) = &self.shaped_nothing {
             let x = area.x + (area.w - nothing.width()) / 2.0;

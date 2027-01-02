@@ -216,6 +216,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
 - **Utility:** level, width and keeping the bass in the middle.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
+- **Soften S:** calms sharp S and T sounds in a voice, only while they last. Its picture marks each sharp moment of the last two seconds. Set how far to turn them down, where the sharp sounds start and how sharp a sound must be, and press "Hear what goes" to hear only what is taken away.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.
 
