@@ -13,13 +13,16 @@ use std::thread::{self, JoinHandle};
 use fq_engine::workers::{Recall, Returned, Worker, WorkerHandle};
 use fq_platform::audio_group::{AudioGroup, most_helpers};
 
+/// A thread, and how to call it back.
+type Hired = (JoinHandle<()>, Recall);
+
 /// Starts the threads. Clones start the same number for the same device. Not for the audio
 /// thread.
 #[derive(Clone)]
 pub struct Crew {
     group: AudioGroup,
     size: usize,
-    threads: Arc<Mutex<Vec<(JoinHandle<()>, Recall)>>>,
+    threads: Arc<Mutex<Vec<Hired>>>,
 }
 
 impl Crew {
@@ -29,7 +32,7 @@ impl Crew {
     }
 
     fn of(size: usize, group: &AudioGroup) -> Self {
-        let threads = Arc::new(Mutex::new(Vec::<(JoinHandle<()>, Recall)>::new()));
+        let threads = Arc::new(Mutex::new(Vec::<Hired>::new()));
         let told = Arc::clone(&threads);
         // They come back to join the new device, or to leave the old one.
         group.on_change(move || {

@@ -1253,11 +1253,24 @@ mod tests {
 
     #[test]
     fn neither_side_touches_the_heap() {
+        neither_touches_the_heap(None);
+        // Help comes partway through each block.
+        let clock = || PRETEND.replace(PRETEND.get() + 1);
+        neither_touches_the_heap(Some(Alone {
+            clock,
+            nanos_per_frame: 0.01,
+        }));
+    }
+
+    fn neither_touches_the_heap(alone: Option<Alone>) {
         let (handles, recalls, threads) = spawn(2, |mut worker| {
             let calls = heap_calls(|| assert_eq!(worker.run(), Returned::Recalled));
             (calls, worker.run())
         });
         let (mut engine, mut control) = Engine::with_workers(64, handles);
+        if let Some(alone) = alone {
+            engine.set_alone(alone);
+        }
         let mut out = [0.0; 128];
         // Meeting forces both workers to join in.
         let inside = Arc::new(AtomicUsize::new(0));
