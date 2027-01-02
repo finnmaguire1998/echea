@@ -1,6 +1,7 @@
 //! Built-in instruments and effects. They also build for WebAssembly.
 
 pub mod arpeggiator;
+pub mod chop;
 pub mod click;
 pub mod cloud;
 pub mod compressor;
@@ -63,6 +64,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         smear::ID => Box::new(smear::Smear::new()),
         punch::ID => Box::new(punch::Punch::new()),
         shift::ID => Box::new(shift::Shift::new()),
+        chop::ID => Box::new(chop::Chop::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -96,6 +98,7 @@ mod tests {
             smear::ID,
             punch::ID,
             shift::ID,
+            chop::ID,
             arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
