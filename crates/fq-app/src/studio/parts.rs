@@ -489,13 +489,14 @@ impl<O: Output> Studio<O> {
             }
         };
         // Only a new track needs the part's sounds, which go in before it does.
-        if onto.is_none() && after.sound_files().next().is_some() {
-            if let Err(error) = self.files.take_sounds(&after, &from) {
-                self.note_message = Some(format!(
-                    "The sounds of this part could not be copied. {error}."
-                ));
-                return;
-            }
+        if onto.is_none()
+            && after.sound_files().next().is_some()
+            && let Err(error) = self.files.take_sounds(&after, &from)
+        {
+            self.note_message = Some(format!(
+                "The sounds of this part could not be copied. {error}."
+            ));
+            return;
         }
         self.keep_typed_names();
         self.history.end_step();
