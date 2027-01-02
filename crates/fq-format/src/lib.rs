@@ -23,6 +23,7 @@ mod safe_file;
 mod settings;
 mod song_file;
 mod versions;
+mod tags;
 pub mod wav;
 
 use std::fmt;
@@ -33,6 +34,7 @@ pub use identity::{Identity, SongId};
 pub use media::Media;
 pub use project::{OpenError, Opened, Project};
 pub use settings::{Settings, SettingsFile};
+pub use tags::Tags;
 pub use versions::{Version, versions};
 
 /// The ending of a project folder's name.

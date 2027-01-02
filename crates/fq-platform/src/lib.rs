@@ -18,6 +18,7 @@ pub mod menu;
 pub mod midi;
 mod motion;
 pub mod outputs;
+pub mod picture;
 pub mod text_input;
 pub mod title_bar;
 
