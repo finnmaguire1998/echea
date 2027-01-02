@@ -114,7 +114,7 @@ fn a_file_that_cannot_be_played_is_explained() {
         assert!(t.studio.loader.overview(&file).is_none());
         let says = format!("“Guitar.wav” is {word}, so “Guitars” plays without it.");
         assert_eq!(t.status(), says);
-        t.export();
+        t.export_anyway();
         t.export_to(folder.join("Tune.wav"));
         t.finish();
         let why = t.press("There is nothing to export", "OK");
@@ -124,7 +124,7 @@ fn a_file_that_cannot_be_played_is_explained() {
         t.studio.choose_place(0, &mut t.text);
         t.studio.show_panel(NOTES, true);
         t.click(60, 0);
-        t.export();
+        t.export_anyway();
         t.export_to(folder.join("Tune.wav"));
         t.finish();
         let says = format!("Exported without “Guitar.wav”, because it is {word}.");

@@ -279,6 +279,9 @@ fn check_every_button(t: &mut Test) {
     left_out.extend(t.studio.pack_window.buttons());
     // The list of knobs and buttons is about the links that it shows.
     left_out.extend(t.studio.links_window.all());
+    // The list before an export is about what it found, and the actions have "Check the song".
+    left_out.extend(t.studio.check_window.buttons());
+    left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);

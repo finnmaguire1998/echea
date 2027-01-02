@@ -325,6 +325,8 @@ pub struct MenuButton {
     level: Option<Level>,
     /// Shows nothing but the arrow.
     arrow_only: bool,
+    /// Shows no arrow, where there is no room for one.
+    no_arrow: bool,
     /// Shows one of the items as chosen.
     is_choice: bool,
     chosen: Option<usize>,
@@ -380,6 +382,7 @@ impl MenuButton {
             boxes: None,
             level: None,
             arrow_only: false,
+            no_arrow: false,
             is_choice: false,
             chosen: None,
             shows: None,
@@ -474,6 +477,12 @@ impl MenuButton {
     /// What [`set_face`](Self::set_face) was last given.
     pub fn face(&self) -> Option<&str> {
         self.text.as_deref()
+    }
+
+    /// Shows the words without the arrow, in a button too narrow for both.
+    pub fn without_arrow(mut self) -> Self {
+        self.no_arrow = true;
+        self
     }
 
     /// Shows only the arrow, for a menu that belongs to the button before it. The label then only
@@ -1230,7 +1239,12 @@ impl Widget for MenuButton {
             let color = theme.faint_text().mix(theme.text(), over.max(pressed));
             return icon.paint(scene, middle, color);
         }
-        let mut left = rect.x + look::PADDING;
+        let padding = if self.no_arrow {
+            look::BUTTON_PADDING
+        } else {
+            look::PADDING
+        };
+        let mut left = rect.x + padding;
         if let Some(icon) = self.before {
             let color = theme.faint_text().mix(theme.text(), over.max(pressed));
             let middle = rect.y + rect.h / 2.0;
@@ -1248,7 +1262,11 @@ impl Widget for MenuButton {
         } else if let Some(face) = &self.face {
             let note = self.note_face.as_ref();
             let beside = note.map_or(0.0, |note| NOTE_GAP + note.width());
-            let end = (arrow - ARROW_GAP - beside).max(left);
+            let end = if self.no_arrow {
+                rect.x + rect.w - padding
+            } else {
+                (arrow - ARROW_GAP - beside).max(left)
+            };
             let ink = if self.faint {
                 theme.faint_text()
             } else {
@@ -1264,6 +1282,10 @@ impl Widget for MenuButton {
         }
         let (rounding, middle) = (1.0, rect.y + rect.h / 2.0);
         let (top, bottom) = (middle - 1.5, middle + 2.0);
+        if self.no_arrow {
+            scene.pop_clip();
+            return;
+        }
         scene.push(Primitive::Triangle {
             corners: [
                 [arrow + rounding, top],
@@ -2111,6 +2133,16 @@ mod tests {
         assert_eq!(highlighted(&f, id), Some(2));
         f.key(Key::Escape, NONE);
         assert!(!is_open(&f, id));
+    }
+
+    #[test]
+    fn a_menu_can_do_without_its_arrow() {
+        let (f, _) = Fixture::with(MenuButton::new("More", Vec::new()).without_arrow());
+        let scene = painted(&f);
+        let triangles = scene
+            .items()
+            .filter(|(item, _)| matches!(item, Primitive::Triangle { .. }));
+        assert_eq!(triangles.count(), 0);
     }
 
     #[test]

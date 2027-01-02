@@ -1,6 +1,5 @@
 ---
 import Base from '../layouts/Base.astro';
-import Next from '../components/Next.astro';
 
 const figures = [
 ['Opening','0.16 s','After the first time, which took 0.68 s.'],
@@ -28,5 +27,4 @@ import { version } from '../release.js';
 <div><dt>{what}</dt><dd><b>{figure}</b><span>{more}</span></dd></div>
 ))}</dl>
 <p class="small note">Measured on 1 January 2027 on a MacBook Air with an M3 chip and 16 GB of memory, with its screen locked. Your Mac and your songs may differ.</p></div></section>
-<Next path="technical/" name="Technical" about="How Echea keeps time and makes sound." />
 </Base>

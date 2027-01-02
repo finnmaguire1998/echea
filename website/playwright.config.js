@@ -32,6 +32,7 @@ export default defineConfig({
         use: {
           ...devices[browser === 'webkit' ? 'Desktop Safari' : 'Desktop Chrome'],
           viewport,
+          hasTouch: size === 'phone',
           colorScheme,
           // Most tests look at the page with its movement off. The movement has its own.
           contextOptions: { reducedMotion: 'reduce' },
