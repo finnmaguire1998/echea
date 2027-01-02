@@ -947,6 +947,9 @@ version = "0.1.0"
 dependencies = [
  "block2 0.5.1",
  "block2 0.6.2",
+ "fq-engine",
+ "fq-format",
+ "fq-media",
  "objc2 0.5.3",
  "objc2-app-kit",
  "objc2-core-audio",

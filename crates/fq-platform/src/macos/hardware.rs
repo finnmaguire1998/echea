@@ -1,4 +1,4 @@
-//! The CoreAudio calls that output needs.
+//! The CoreAudio calls that output and input need.
 //!
 //! They sit behind a trait so that tests can use a pretend device.
 
@@ -175,16 +175,7 @@ impl Hardware for CoreAudio {
     }
 
     fn outputs(&self) -> Vec<AudioObjectID> {
-        let system = kAudioObjectSystemObject as AudioObjectID;
-        let mut devices: Vec<AudioObjectID> =
-            get_all(system, global(kAudioHardwarePropertyDevices)).unwrap_or_default();
-        devices.retain(|device| {
-            let streams = get_all::<AudioObjectID>(*device, output(kAudioDevicePropertyStreams));
-            let offered = output(kAudioDevicePropertyDeviceCanBeDefaultDevice);
-            streams.is_ok_and(|streams| !streams.is_empty())
-                && get::<u32>(*device, offered).is_ok_and(|offered| offered != 0)
-        });
-        devices
+        offered(output)
     }
 
     fn name(&self, device: AudioObjectID) -> Option<String> {
@@ -232,13 +223,7 @@ impl Hardware for CoreAudio {
     }
 
     fn takes_floats(&self, device: AudioObjectID) -> Result<bool, AudioError> {
-        let streams: Vec<AudioObjectID> = get_all(device, output(kAudioDevicePropertyStreams))?;
-        for stream in &streams {
-            if !is_native_float(&get(*stream, global(kAudioStreamPropertyVirtualFormat))?) {
-                return Ok(false);
-            }
-        }
-        Ok(!streams.is_empty())
+        has_floats(device, output(kAudioDevicePropertyStreams))
     }
 
     fn buffer_frames(&self, device: AudioObjectID) -> Result<u32, AudioError> {
@@ -305,12 +290,11 @@ impl Hardware for CoreAudio {
         io_proc: AudioDeviceIOProc,
         client: *mut c_void,
     ) -> Result<AudioDeviceIOProcID, AudioError> {
-        let mut id: AudioDeviceIOProcID = None;
-        // SAFETY: `id` is a valid place for the result, and the caller vouches
-        // for `client`.
-        check("connect to the device", unsafe {
-            AudioDeviceCreateIOProcID(device, io_proc, client, NonNull::from(&mut id))
-        })?;
+        // SAFETY: the caller vouches for `client`.
+        let id = unsafe { connect(device, io_proc, client) }?;
+        // A device that also has inputs would use them too, and macOS would ask for the
+        // microphone although nobody records.
+        turn_off_streams(device, id, input(kAudioDevicePropertyIOProcStreamUsage));
         Ok(id)
     }
 
@@ -331,6 +315,91 @@ impl Hardware for CoreAudio {
             AudioDeviceDestroyIOProcID(device, id);
         }
     }
+}
+
+/// Registers a function that the device calls for each block.
+///
+/// # Safety
+///
+/// `client` must be what `io_proc` requires, for ever.
+pub(super) unsafe fn connect(
+    device: AudioObjectID,
+    io_proc: AudioDeviceIOProc,
+    client: *mut c_void,
+) -> Result<AudioDeviceIOProcID, AudioError> {
+    let mut id: AudioDeviceIOProcID = None;
+    // SAFETY: `id` is a valid place for the result, and the caller vouches
+    // for `client`.
+    check("connect to the device", unsafe {
+        AudioDeviceCreateIOProcID(device, io_proc, client, NonNull::from(&mut id))
+    })?;
+    Ok(id)
+}
+
+/// Tells the device that this function does not need the streams on one side of it. `usage` is
+/// [`kAudioDevicePropertyIOProcStreamUsage`] for that side. If the device refuses, they stay
+/// on, which does no harm to the sound.
+pub(super) fn turn_off_streams(
+    device: AudioObjectID,
+    id: AudioDeviceIOProcID,
+    mut usage: AudioObjectPropertyAddress,
+) {
+    let streams = AudioObjectPropertyAddress {
+        mSelector: kAudioDevicePropertyStreams,
+        ..usage
+    };
+    let count = get_all::<AudioObjectID>(device, streams).map_or(0, |streams| streams.len());
+    let Some(id) = id.filter(|_| count > 0) else {
+        return;
+    };
+    // An `AudioHardwareIOProcStreamUsage`: the function in 8 bytes, the number of streams in 4,
+    // and 4 for each stream, which are 0 for off. Every Mac stores the low bytes first.
+    let mut value = vec![0_u64; 2 + count.div_ceil(2)];
+    value[0] = id as usize as u64;
+    value[1] = count as u64;
+    let size = 12 + 4 * count;
+    // SAFETY: `value` holds at least `size` bytes, in the layout that the property needs.
+    unsafe {
+        AudioObjectSetPropertyData(
+            device,
+            NonNull::from(&mut usage),
+            0,
+            ptr::null(),
+            size as u32,
+            NonNull::from(value.as_mut_slice()).cast(),
+        );
+    }
+}
+
+/// Whether every stream on one side of the device has interleaved 32-bit floats. `streams` is
+/// [`kAudioDevicePropertyStreams`] for that side.
+pub(super) fn has_floats(
+    device: AudioObjectID,
+    streams: AudioObjectPropertyAddress,
+) -> Result<bool, AudioError> {
+    let streams: Vec<AudioObjectID> = get_all(device, streams)?;
+    for stream in &streams {
+        if !is_native_float(&get(*stream, global(kAudioStreamPropertyVirtualFormat))?) {
+            return Ok(false);
+        }
+    }
+    Ok(!streams.is_empty())
+}
+
+/// The devices that the Mac offers on one side, in its order. `side` is [`input`] or [`output`].
+pub(super) fn offered(
+    side: fn(AudioObjectPropertySelector) -> AudioObjectPropertyAddress,
+) -> Vec<AudioObjectID> {
+    let system = kAudioObjectSystemObject as AudioObjectID;
+    let mut devices: Vec<AudioObjectID> =
+        get_all(system, global(kAudioHardwarePropertyDevices)).unwrap_or_default();
+    devices.retain(|device| {
+        let streams = get_all::<AudioObjectID>(*device, side(kAudioDevicePropertyStreams));
+        let offered = side(kAudioDevicePropertyDeviceCanBeDefaultDevice);
+        streams.is_ok_and(|streams| !streams.is_empty())
+            && get::<u32>(*device, offered).is_ok_and(|offered| offered != 0)
+    });
+    devices
 }
 
 /// The sample rate as a whole number, if it can be right. Rates are whole in
@@ -359,9 +428,11 @@ fn is_native_float(format: &AudioStreamBasicDescription) -> bool {
 /// # Safety
 ///
 /// Every pattern of bytes must be a valid value.
-unsafe trait PropertyValue: Copy {}
+pub(super) unsafe trait PropertyValue: Copy {}
 // SAFETY: any bytes make a valid integer.
 unsafe impl PropertyValue for u32 {}
+// SAFETY: any bytes make a valid float.
+unsafe impl PropertyValue for f32 {}
 // SAFETY: any bytes make a valid float.
 unsafe impl PropertyValue for f64 {}
 // SAFETY: any bytes make a valid raw pointer. Using it is another matter.
@@ -371,7 +442,7 @@ unsafe impl PropertyValue for AudioValueRange {}
 // SAFETY: it holds only numbers.
 unsafe impl PropertyValue for AudioStreamBasicDescription {}
 
-fn global(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+pub(super) fn global(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         mSelector: selector,
         mScope: kAudioObjectPropertyScopeGlobal,
@@ -379,15 +450,22 @@ fn global(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     }
 }
 
-fn output(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+pub(super) fn output(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         mScope: kAudioObjectPropertyScopeOutput,
         ..global(selector)
     }
 }
 
+pub(super) fn input(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress {
+        mScope: kAudioObjectPropertyScopeInput,
+        ..global(selector)
+    }
+}
+
 /// Reads a property that holds one value.
-fn get<T: PropertyValue>(
+pub(super) fn get<T: PropertyValue>(
     object: AudioObjectID,
     address: AudioObjectPropertyAddress,
 ) -> Result<T, AudioError> {
@@ -456,7 +534,7 @@ unsafe fn get_qualified<T: PropertyValue>(
 }
 
 /// Reads a property that holds a list.
-fn get_all<T: PropertyValue>(
+pub(super) fn get_all<T: PropertyValue>(
     object: AudioObjectID,
     mut address: AudioObjectPropertyAddress,
 ) -> Result<Vec<T>, AudioError> {
@@ -495,7 +573,7 @@ fn get_all<T: PropertyValue>(
     Ok(values)
 }
 
-fn set<T: PropertyValue>(
+pub(super) fn set<T: PropertyValue>(
     object: AudioObjectID,
     mut address: AudioObjectPropertyAddress,
     mut value: T,

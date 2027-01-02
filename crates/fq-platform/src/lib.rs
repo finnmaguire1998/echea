@@ -15,6 +15,7 @@ pub mod disk_space;
 pub mod download;
 #[cfg(target_os = "macos")]
 pub mod drag;
+pub mod input;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod menu;
@@ -23,6 +24,7 @@ pub mod midi;
 mod motion;
 pub mod outputs;
 pub mod share;
+pub mod simulated;
 mod slot;
 pub mod text_input;
 pub mod title_bar;

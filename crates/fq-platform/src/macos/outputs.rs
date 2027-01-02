@@ -1,4 +1,5 @@
-//! Lists the Mac's sound outputs, and watches the list on a thread of its own.
+//! Lists the Mac's sound outputs, and watches the list on a thread of its own. The list of
+//! inputs is watched in the same way.
 //!
 //! The thread sleeps until macOS reports a change, or until it is told to look. Nothing
 //! here runs on an audio thread, so it may allocate and lock.
@@ -11,9 +12,9 @@ use std::time::Duration;
 
 use objc2_core_audio::*;
 
-use super::hardware::{CoreAudio, Hardware};
+use super::hardware::{CoreAudio, Hardware, get, get_all, global, output};
 use crate::audio::AudioError;
-use crate::outputs::{OutputDevice, OutputId, OutputList};
+use crate::outputs::{DeviceKind, OutputDevice, OutputId, OutputList};
 
 /// One cable can cause many reports. Wait this long after the first, and look once.
 const SETTLE_TIME: Duration = Duration::from_millis(100);
@@ -24,19 +25,26 @@ const SETTLE_TIME: Duration = Duration::from_millis(100);
 pub fn watch_outputs(
     changed: impl FnMut(OutputList) + Send + 'static,
 ) -> Result<OutputWatch, AudioError> {
-    watch(&CoreAudio, changed)
+    watch_side(&CoreAudio, OUTPUT, || list(&CoreAudio), changed)
 }
 
-fn watch(
+/// What macOS reports when the default output changes.
+const OUTPUT: AudioObjectPropertySelector = kAudioHardwarePropertyDefaultOutputDevice;
+
+/// Watches the devices, and the default that has this property. `list` reads what `changed`
+/// gets.
+pub(super) fn watch_side<L: Clone + PartialEq>(
     hardware: &'static dyn Hardware,
-    changed: impl FnMut(OutputList) + Send + 'static,
+    default: AudioObjectPropertySelector,
+    list: impl Fn() -> L + Send + 'static,
+    changed: impl FnMut(L) + Send + 'static,
 ) -> Result<OutputWatch, AudioError> {
     // Never freed, because macOS does not say when a removed callback can no longer
     // run. This costs under a hundred bytes for each watch.
     let bell: &'static Bell = Box::leak(Box::default());
     thread::Builder::new()
-        .name("fq-output-watcher".into())
-        .spawn(move || run(hardware, bell, changed))
+        .name("fq-device-watcher".into())
+        .spawn(move || run(hardware, default, bell, list, changed))
         .map_err(|error| AudioError::System {
             operation: "start a thread",
             status: error.raw_os_error().unwrap_or(-1),
@@ -103,12 +111,18 @@ impl Bell {
 }
 
 /// The watching thread.
-fn run(hardware: &'static dyn Hardware, bell: &'static Bell, mut changed: impl FnMut(OutputList)) {
+fn run<L: Clone + PartialEq>(
+    hardware: &'static dyn Hardware,
+    default: AudioObjectPropertySelector,
+    bell: &'static Bell,
+    list: impl Fn() -> L,
+    mut changed: impl FnMut(L),
+) {
     // Listening comes first, so that no change is missed.
-    let mut listening = Some(Listening::new(hardware, bell));
+    let mut listening = Some(Listening::new(hardware, default, bell));
     let mut last = None;
     loop {
-        let now = list(hardware);
+        let now = list();
         // The watch may have been dropped while the Mac was slow to answer.
         if bell.lock().quit {
             return;
@@ -125,39 +139,53 @@ fn run(hardware: &'static dyn Hardware, bell: &'static Bell, mut changed: impl F
             // Drop the old one first. Removing it later would remove the new one,
             // because macOS cannot tell them apart.
             drop(listening.take());
-            listening = Some(Listening::new(hardware, bell));
+            listening = Some(Listening::new(hardware, default, bell));
         }
     }
 }
 
-/// Asks macOS to report changes to the outputs until dropped. If it refuses,
+/// Asks macOS to report changes to the devices until dropped. If it refuses,
 /// `look_again` still works.
 struct Listening {
     hardware: &'static dyn Hardware,
+    default: AudioObjectPropertySelector,
     bell: &'static Bell,
 }
 
 impl Listening {
     const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
-    const CALLBACKS: [(AudioObjectPropertySelector, AudioObjectPropertyListenerProc); 3] = [
-        (kAudioHardwarePropertyDevices, Some(on_change)),
-        (kAudioHardwarePropertyDefaultOutputDevice, Some(on_change)),
-        (kAudioHardwarePropertyServiceRestarted, Some(on_restart)),
-    ];
 
-    fn new(hardware: &'static dyn Hardware, bell: &'static Bell) -> Self {
-        for (property, callback) in Self::CALLBACKS {
+    fn callbacks(
+        default: AudioObjectPropertySelector,
+    ) -> [(AudioObjectPropertySelector, AudioObjectPropertyListenerProc); 3] {
+        [
+            (kAudioHardwarePropertyDevices, Some(on_change)),
+            (default, Some(on_change)),
+            (kAudioHardwarePropertyServiceRestarted, Some(on_restart)),
+        ]
+    }
+
+    fn new(
+        hardware: &'static dyn Hardware,
+        default: AudioObjectPropertySelector,
+        bell: &'static Bell,
+    ) -> Self {
+        for (property, callback) in Self::callbacks(default) {
             // SAFETY: the callbacks need a `Bell` that lives for ever, and this one does.
             let _ =
                 unsafe { hardware.add_listener(Self::SYSTEM, property, callback, client(bell)) };
         }
-        Self { hardware, bell }
+        Self {
+            hardware,
+            default,
+            bell,
+        }
     }
 }
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        for (property, callback) in Self::CALLBACKS {
+        for (property, callback) in Self::callbacks(self.default) {
             let client = client(self.bell);
             // SAFETY: these are the values the listener was added with.
             unsafe {
@@ -213,15 +241,9 @@ fn list(hardware: &dyn Hardware) -> OutputList {
         let Some(uid) = hardware.uid(device) else {
             continue;
         };
-        let own_name = hardware.name(device).filter(|name| !name.is_empty());
-        let own_name = own_name.unwrap_or_else(|| "Unnamed output".into());
-        let is_taken = |name: &String| devices.iter().any(|device| device.name == *name);
-        let mut name = own_name.clone();
-        let mut number = 2;
-        while is_taken(&name) {
-            name = format!("{own_name} ({number})");
-            number += 1;
-        }
+        let name = unused_name(hardware.name(device), "Unnamed output", |name| {
+            devices.iter().any(|device| device.name == name)
+        });
         devices.push(OutputDevice {
             id: OutputId(uid),
             name,
@@ -234,6 +256,75 @@ fn list(hardware: &dyn Hardware) -> OutputList {
             .and_then(|device| hardware.uid(device))
             .map(OutputId),
     }
+}
+
+/// The device's own name, or the other one if it has none. Gets a number if it is taken.
+pub(super) fn unused_name(
+    own: Option<String>,
+    unnamed: &str,
+    is_taken: impl Fn(&str) -> bool,
+) -> String {
+    let own = own.filter(|name| !name.is_empty());
+    let own = own.unwrap_or_else(|| unnamed.into());
+    let mut name = own.clone();
+    let mut number = 2;
+    while is_taken(&name) {
+        name = format!("{own} ({number})");
+        number += 1;
+    }
+    name
+}
+
+/// What the output is, or the Mac's default. `None` if it is not connected.
+pub fn output_kind(chosen: Option<&OutputId>) -> Option<DeviceKind> {
+    Some(kind(device(chosen)?, output, *b"hdpn"))
+}
+
+/// How many of its own samples the output adds after the time that a
+/// [`RenderFn`](crate::audio::RenderFn) gets, until the sound leaves it. The Mac cannot know
+/// what comes after that, such as a loudspeaker with a delay of its own. `None` if it is not
+/// connected.
+pub fn output_delay(chosen: Option<&OutputId>) -> Option<u32> {
+    Some(delay(device(chosen)?, output))
+}
+
+/// The output that has this id, or the default.
+pub(super) fn device(chosen: Option<&OutputId>) -> Option<AudioObjectID> {
+    match chosen {
+        Some(OutputId(uid)) => CoreAudio.device_with_uid(uid),
+        None => CoreAudio.default_output(),
+    }
+}
+
+/// `side` is [`input`](super::hardware::input) or [`output`].
+type Side = fn(AudioObjectPropertySelector) -> AudioObjectPropertyAddress;
+
+/// `in_the_socket` is what a built-in device calls what is plugged into the Mac's socket.
+pub(super) fn kind(device: AudioObjectID, side: Side, in_the_socket: [u8; 4]) -> DeviceKind {
+    #[expect(non_upper_case_globals, reason = "Apple's names")]
+    match get::<u32>(device, global(kAudioDevicePropertyTransportType)) {
+        Ok(kAudioDeviceTransportTypeBluetooth | kAudioDeviceTransportTypeBluetoothLE) => {
+            DeviceKind::Bluetooth
+        }
+        Ok(kAudioDeviceTransportTypeBuiltIn) => {
+            match get::<u32>(device, side(kAudioDevicePropertyDataSource)) {
+                Ok(source) if source == u32::from_be_bytes(in_the_socket) => DeviceKind::Other,
+                _ => DeviceKind::BuiltIn,
+            }
+        }
+        _ => DeviceKind::Other,
+    }
+}
+
+/// What the device and its first stream add, in samples. The times that macOS gives with each
+/// block already count the block itself and the device's safety margin.
+pub(super) fn delay(device: AudioObjectID, side: Side) -> u32 {
+    let own: u32 = get(device, side(kAudioDevicePropertyLatency)).unwrap_or(0);
+    let streams: Vec<AudioObjectID> =
+        get_all(device, side(kAudioDevicePropertyStreams)).unwrap_or_default();
+    let stream = streams.first();
+    let stream = stream.and_then(|stream| get(*stream, global(kAudioStreamPropertyLatency)).ok());
+    own.saturating_add(stream.unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -309,7 +400,8 @@ mod tests {
     fn watched() -> (&'static Fake, OutputWatch, Receiver<OutputList>) {
         let fake = Fake::new([named(1, "a", "A")]);
         let (sender, lists) = channel();
-        let watch = watch(fake, move |list| _ = sender.send(list)).unwrap();
+        let changed = move |list| _ = sender.send(list);
+        let watch = watch_side(fake, OUTPUT, move || list(fake), changed).unwrap();
         assert_eq!(next(&lists), list(fake));
         (fake, watch, lists)
     }
