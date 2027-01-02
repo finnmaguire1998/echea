@@ -41,6 +41,7 @@ use crate::{
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
+    guide::Guide,
     instruments::Instruments,
     keys::Keys,
     label::Label,
@@ -114,6 +115,9 @@ mod rubbing;
 mod shortcuts;
 #[cfg(test)]
 mod start_tests;
+mod tour;
+#[cfg(test)]
+mod tour_tests;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
@@ -251,6 +255,8 @@ struct Ids {
     finder: WidgetId,
     /// The box of Send feedback.
     feedback: WidgetId,
+    /// The card of the welcome and the tour.
+    guide: Guide,
     /// The window of sound packs.
     packs: WidgetId,
 }
@@ -319,6 +325,7 @@ impl Ids {
             output: self.output,
             finder: self.finder,
             feedback: self.feedback,
+            guide: self.guide.card,
             packs: self.packs,
         }
     }
@@ -472,12 +479,15 @@ pub struct Studio<O> {
     has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    tour: tour::State,
     sharing: share::Sharing,
 }
 
 impl<O: Output> Studio<O> {
     /// `folder` is where this program keeps its own files, if it may.
     pub fn new(output: O, clipboard: impl Clipboard + 'static, folder: Option<&Path>) -> Self {
+        // Before this run leaves anything in the folder.
+        let tour = tour::State::new(folder);
         let (files, song) = Files::new(folder);
         let history = History::new(song);
         let song = history.song();
@@ -596,6 +606,8 @@ impl<O: Output> Studio<O> {
             share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
+            // Above everything but the boxes that cover it.
+            guide: Guide::add(&mut tree, root, "End the tour"),
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
@@ -697,6 +709,7 @@ impl<O: Output> Studio<O> {
             feedback_back: None,
             has_address: crate::feedback::has_address(),
             mail: None,
+            tour,
             sharing: share::Sharing::default(),
         };
         if files_tab {
@@ -863,15 +876,22 @@ impl<O: Output> Studio<O> {
         self.focus_context(text);
         self.focus_share(text);
         self.show_drop(text);
+        self.settle_tour(size, text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
-        if let (true, Some(panel)) = (to_panel, self.front_panel()) {
+        // While the tour shows, its card has the keyboard instead.
+        let keyboard = self.tour_keyboard(to_panel);
+        let keyboard = keyboard.or_else(|| {
+            let panel = self.front_panel().filter(|_| to_panel);
+            panel.map(|panel| panel.focus)
+        });
+        if let Some(keyboard) = keyboard {
             let mut services = Services {
                 text,
                 clipboard: &mut *self.clipboard,
             };
-            self.tree.focus(panel.focus, &mut services);
+            self.tree.focus(keyboard, &mut services);
         }
         // An action from one window can start typing in another.
         self.follow_text_window();
@@ -902,6 +922,9 @@ impl<O: Output> Studio<O> {
             // Whoever clicks or types here may not have seen the question.
             self.bring_main();
             return false;
+        }
+        if let Some(redraw) = self.tour_takes(event, text) {
+            return redraw;
         }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
@@ -993,6 +1016,7 @@ impl<O: Output> Studio<O> {
             self.tree.event(event, &mut services)
         };
         self.skip_other_tracks(event, &mut outcome, text);
+        self.keep_tab_in_tour(event, text);
         // What the box said may be gone, even if nothing else changed.
         self.respond(event, outcome, text) || added || said || option_changed
     }
@@ -1043,6 +1067,11 @@ impl<O: Output> Studio<O> {
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
+            if let Some(asked) = self.ids.guide.asked(id, &action) {
+                self.follow_guide(asked, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.

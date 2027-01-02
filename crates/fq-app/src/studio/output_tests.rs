@@ -76,7 +76,7 @@ impl Test {
         self.device.0.borrow().starts.len()
     }
 
-    fn report(&mut self, event: AudioEvent) {
+    pub(super) fn report(&mut self, event: AudioEvent) {
         self.device.0.borrow_mut().events.push_back(event);
         self.studio.update();
         self.studio.layout(self.size, &mut self.text);

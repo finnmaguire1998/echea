@@ -450,6 +450,7 @@ impl<O: Output> Studio<O> {
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
+            ActionId::ShowTour => "Show me around",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -1368,6 +1369,7 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::SendFeedback => return self.open_feedback(text),
+            ActionId::ShowTour => return self.start_tour(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;

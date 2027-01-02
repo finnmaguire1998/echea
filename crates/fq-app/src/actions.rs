@@ -151,6 +151,8 @@ pub enum ActionId {
     StartEmpty,
     Find,
     SendFeedback,
+    /// The tour of the window.
+    ShowTour,
     ShowNotes,
     ShowSound,
     ShowMixer,
@@ -315,6 +317,7 @@ pub fn all() -> Vec<ActionId> {
         StartEmpty,
         Find,
         SendFeedback,
+        ShowTour,
         ShowNotes,
         ShowSound,
         ShowMixer,
@@ -479,6 +482,7 @@ impl ActionId {
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
+            Self::ShowTour => "help.tour",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -685,7 +689,7 @@ impl ActionId {
             | Self::Theme(_)
             | Self::MatchMac
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback => "Help",
+            Self::SendFeedback | Self::ShowTour => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -778,6 +782,7 @@ impl ActionId {
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::ShowTour => "tour guide walk through getting started onboarding help new",
             Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
@@ -1466,6 +1471,7 @@ mod tests {
             "song.start_empty",
             "view.find",
             "help.feedback",
+            "help.tour",
             "view.notes",
             "view.sound",
             "view.mixer",
