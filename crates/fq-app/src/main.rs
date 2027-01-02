@@ -82,6 +82,8 @@ mod soften_panel;
 mod song_area;
 mod song_check;
 mod slicing;
+#[cfg(test)]
+mod slicing_hits_tests;
 mod sound;
 mod sound_history;
 mod sound_panel;

@@ -9,6 +9,7 @@ pub mod convert;
 pub mod envelope;
 pub mod eq;
 pub mod filter;
+pub mod hits;
 pub mod lfo;
 pub mod loudness;
 pub mod noise;
