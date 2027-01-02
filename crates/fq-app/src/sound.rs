@@ -13,12 +13,12 @@ use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
     live::{LiveKeeper, LiveSender, live_queue},
-    meter::Peak,
+    meter::{Peak, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
 };
-use fq_model::{DeviceId, PadId, Song, Track, TrackId};
+use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
 use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, StreamStats};
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
@@ -172,6 +172,15 @@ pub enum LiveNews {
     Restarted,
 }
 
+/// Something of an effect that is only for the ear, such as a compressor's Listen. Songs never
+/// store it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Listen {
+    pub effect: DeviceId,
+    pub control: ControlId,
+    pub value: f32,
+}
+
 pub struct Sound<O> {
     output: O,
     /// Present while the sound device is open.
@@ -194,8 +203,13 @@ pub struct Sound<O> {
     count: i64,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// What is listened to, and its track. It is no part of the song.
+    listen: Option<(TrackId, Listen)>,
     /// The song plays on past its end.
     open_ended: bool,
+    /// Live notes rub out. And whether the engine has still to hear of a change to that.
+    rubbing: bool,
+    rubbing_unsent: bool,
     /// The tracks to hear instead of all.
     solo: BTreeSet<TrackId>,
     /// Keep the device open, because someone may play at any moment.
@@ -339,7 +353,10 @@ impl<O: Output> Sound<O> {
             clicks: Clicks::default(),
             count: 0,
             watched: None,
+            listen: None,
             open_ended: false,
+            rubbing: false,
+            rubbing_unsent: false,
             solo: BTreeSet::new(),
             ready: false,
             dozing: false,
@@ -627,6 +644,9 @@ impl<O: Output> Sound<O> {
     pub fn choose_track(&mut self, track: TrackId, song: &Song) {
         self.chosen = Some(track);
         self.choose_live_track(song);
+        if self.listen.is_some_and(|(of, _)| of != track) {
+            self.send(song);
+        }
     }
 
     /// The first track, if none that is still there was chosen.
@@ -712,6 +732,55 @@ impl<O: Output> Sound<O> {
     pub fn take_device_peak(&mut self, device: Option<DeviceId>) -> Peak {
         let link = self.link.as_mut();
         link.map_or_else(Peak::default, |link| link.band.take_device_peak(device))
+    }
+
+    /// What this effect of the watched track heard and did since the last call. See
+    /// [`Band::take_device_reading`].
+    pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
+        self.link.as_mut()?.band.take_device_reading(device)
+    }
+
+    /// What is listened to, of an effect of the chosen track.
+    pub fn listening(&self) -> Option<Listen> {
+        self.listen.map(|(_, listen)| listen)
+    }
+
+    /// Hears this of an effect of the chosen track, or all as it is again for `None`. Another
+    /// track, turning the effect off or removing it, and another song end it too.
+    pub fn listen_to(&mut self, listen: Option<Listen>, song: &Song) {
+        let track = self.chosen_track(song);
+        self.listen = track.zip(listen);
+        if let Some(link) = &mut self.link {
+            link.unsent = true;
+        }
+        self.send(song);
+    }
+
+    /// Ends Listen if what it is for has gone.
+    fn forget_listen(&mut self, song: &Song) {
+        let chosen = self.chosen_track(song);
+        let keeps = |(track, listen): (TrackId, Listen)| {
+            chosen == Some(track) && song.effect(listen.effect).is_some_and(Effect::is_on)
+        };
+        if self.listen.is_some_and(|listen| !keeps(listen)) {
+            self.listen = None;
+            if let Some(link) = &mut self.link {
+                link.unsent = true;
+            }
+        }
+    }
+
+    /// The song as the engine is to hear it, if Listen makes that another one.
+    fn heard_instead(&self, song: &Song) -> Option<Song> {
+        let Listen {
+            effect,
+            control,
+            value,
+        } = self.listening()?;
+        let mut heard = song.clone();
+        // A song with no room for another value plays as it is.
+        let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
+        Some(heard)
     }
 
     /// Plays one short note.
@@ -1156,6 +1225,7 @@ impl<O: Output> Sound<O> {
     /// the old one is heard in it, even if their tracks have the same ids.
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
+        self.listen = None;
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1259,6 +1329,21 @@ impl<O: Output> Sound<O> {
         }
     }
 
+    /// While true, live notes make no sound and rub the song out. See [`Band::set_rubbing`].
+    pub fn set_rubbing(&mut self, on: bool) {
+        self.rubbing = on;
+        self.rubbing_unsent = true;
+        self.send_rubbing();
+    }
+
+    fn send_rubbing(&mut self) {
+        if let Some(link) = &mut self.link
+            && self.rubbing_unsent
+        {
+            self.rubbing_unsent = link.band.set_rubbing(self.rubbing).is_err();
+        }
+    }
+
     /// While true, the song plays on past its end. See [`Band::set_open_ended`].
     pub fn set_open_ended(&mut self, open: bool, song: &Song) {
         if std::mem::replace(&mut self.open_ended, open) == open {
@@ -1287,6 +1372,7 @@ impl<O: Output> Sound<O> {
 
     /// Sends the engine what it does not have yet, if the sound device is open.
     fn send(&mut self, song: &Song) {
+        self.forget_listen(song);
         // One whose track has gone since can never start.
         self.unsent_notes
             .retain(|(track, note)| note.action == LiveAction::End || song.track(*track).is_some());
@@ -1300,12 +1386,17 @@ impl<O: Output> Sound<O> {
         if self.is_ending_midi(song) {
             return;
         }
-        if let Some(link) = self.link.as_mut().filter(|link| link.unsent) {
-            if std::mem::take(&mut link.another_song) {
-                link.band.start_another_song();
+        if self.link.as_ref().is_some_and(|link| link.unsent) {
+            let heard = self.heard_instead(song);
+            if let Some(link) = &mut self.link {
+                if std::mem::take(&mut link.another_song) {
+                    link.band.start_another_song();
+                }
+                let result = link
+                    .band
+                    .update(heard.as_ref().unwrap_or(song), &self.sounds);
+                self.updated(result, song);
             }
-            let result = link.band.update(song, &self.sounds);
-            self.updated(result, song);
         }
         if fresh && !self.send_first_notes(song) {
             return;
@@ -1350,6 +1441,7 @@ impl<O: Output> Sound<O> {
     /// Deals with news from the sound device. Call this regularly while the
     /// device is open.
     pub fn update(&mut self, song: &Song) {
+        self.send_rubbing();
         self.stop_at_end(song);
         self.follow_output(song);
         if self.midi.lost_an_end() {
@@ -1490,6 +1582,8 @@ impl<O: Output> Sound<O> {
         band.watch_levels(self.watched);
         band.set_file_volume(self.file_volume);
         band.set_open_ended(self.open_ended);
+        // A new engine has no players yet, so there is nothing to refuse it.
+        let _ = band.set_rubbing(self.rubbing);
         band.set_solo(self.solo.clone());
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);

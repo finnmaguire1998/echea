@@ -24,6 +24,10 @@ pub const BAR_HEIGHT: f32 = 52.0;
 const LEAST_GAP: f32 = 8.0;
 /// The least of the top bar that stays empty after the key before the middle closes up.
 const ROOM_TO_GRAB: f32 = 44.0;
+/// The least room that the song's name keeps, before a button of the top bar gives way.
+const LEAST_NAME: f32 = 80.0;
+/// And how far left of the middle of the window playback is pushed at most, before it does.
+const MOST_OFF_CENTRE: f32 = 24.0;
 /// Between the position and its time.
 const TIME_GAP: f32 = 8.0;
 /// With less room than this for the song's name, a mark says that it was edited.
@@ -32,6 +36,7 @@ const STATUS_HEIGHT: f32 = 28.0;
 /// Low enough for a whole focus ring above the bottom of the window.
 const STATUS_CONTROL: f32 = STATUS_HEIGHT - 2.0 * look::RING_REACH;
 pub const START_EMPTY_WIDTH: f32 = 88.0;
+pub const SHARE_WIDTH: f32 = 52.0;
 /// The button at the left of the status line.
 pub const KEYS_WIDTH: f32 = 46.0;
 /// The button that shows the sound output, in a window this wide or wider.
@@ -92,6 +97,8 @@ pub struct Parts {
     pub song_menu: WidgetId,
     /// Centred in the window.
     pub middle: Vec<BarItem>,
+    /// The one of `middle` that a menu has instead, where the bar is too narrow for it.
+    pub bar_gives_way: WidgetId,
     /// Which of the middle shows where the song is.
     pub position: WidgetId,
     /// The time, after the position in the middle. The first thing to go.
@@ -118,6 +125,10 @@ pub struct Parts {
     pub status: WidgetId,
     /// The menu of what was right-clicked.
     pub context: WidgetId,
+    /// At the right of the status line beside the news of an export.
+    pub share: WidgetId,
+    /// The menu of ways to share, which opens there.
+    pub share_menu: WidgetId,
     /// At the right of the status line while the starter loop's note is shown.
     pub start_empty: WidgetId,
     /// Chooses the sound output, at the right end of the status line.
@@ -138,6 +149,7 @@ pub struct Shell {
     /// Width that the window's own buttons cover in the top left corner.
     window_buttons: f32,
     starter: bool,
+    share: bool,
     panel: usize,
     expanded: bool,
     /// The height the user chose for the song. What is shown can be less.
@@ -149,6 +161,8 @@ pub struct Shell {
     unused_tools: Vec<WidgetId>,
     /// The ones of `Parts::folding_tools` that the last layout had no room for.
     folded: Vec<WidgetId>,
+    /// The last layout left `Parts::bar_gives_way` out of the top bar.
+    bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
@@ -174,12 +188,14 @@ impl Shell {
             context_at: [0.0; 2],
             window_buttons: 0.0,
             starter: false,
+            share: false,
             panel: 0,
             expanded: false,
             song_height: SONG_HEIGHT,
             both: None,
             unused_tools: Vec::new(),
             folded: Vec::new(),
+            bar_folded: false,
             finder_open: false,
             packs_open: false,
             feedback_open: false,
@@ -205,6 +221,11 @@ impl Shell {
     /// Shows the "Start empty" button in the status line.
     pub fn set_starter(&mut self, shown: bool) {
         self.starter = shown;
+    }
+
+    /// Shows the "Share" button in the status line.
+    pub fn set_share(&mut self, shown: bool) {
+        self.share = shown;
     }
 
     /// Whether `Parts::packs` covers everything.
@@ -274,6 +295,11 @@ impl Shell {
         self.folded.contains(&tool)
     }
 
+    /// Whether the last layout left `Parts::bar_gives_way` out of the top bar.
+    pub fn is_bar_folded(&self) -> bool {
+        self.bar_folded
+    }
+
     /// Whether the panel is open, and the window is wide enough to show it.
     pub fn instruments_shown(&self) -> bool {
         self.instruments_open && self.wide
@@ -326,7 +352,7 @@ impl Shell {
         }
     }
 
-    fn lay_out_bar(&self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
+    fn lay_out_bar(&mut self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
         let end = width - MARGIN;
         let mut place = |id, x: f32, wanted: f32| {
             // A very narrow window cuts off whatever does not fit.
@@ -337,7 +363,33 @@ impl Shell {
         let left = MARGIN.max(self.window_buttons);
         let right = (end - length(&parts.right)).max(left);
         let mut items = parts.middle.clone();
-        if let Some(with_time) = self.with_time(parts, width) {
+        // With the gaps closed up and only the key's icon, would the name still have room?
+        let closed = |items: &[BarItem]| {
+            let last = items.len().saturating_sub(1);
+            let gap = |(at, item): (usize, &BarItem)| match at == last {
+                true => 0.0,
+                false => item.gap.min(parts.key.gap),
+            };
+            let items = items.iter().enumerate();
+            items.map(|item| item.1.width + gap(item)).sum::<f32>()
+        };
+        let icon = ICON_BUTTON_WIDTH + parts.key.gap;
+        let whole = closed(&items);
+        let most = right - icon - whole;
+        let name = most - LEAST_GAP - left;
+        let off_centre = ((width - whole) / 2.0).round() - most;
+        // Whether the key can still follow these in full, with room to move the window by.
+        let key_follows = |whole: f32, last: f32| {
+            ((width - whole) / 2.0).round() + whole + last + parts.key.width <= right - ROOM_TO_GRAB
+        };
+        let spare = items.iter().find(|item| item.id == parts.bar_gives_way);
+        let spare = spare.map_or(0.0, |item| item.width + parts.key.gap);
+        let last = items.last().map_or(0.0, |item| item.gap);
+        let costs_the_key = !key_follows(whole, last) && key_follows(whole - spare, last);
+        self.bar_folded = name < LEAST_NAME || off_centre > MOST_OFF_CENTRE || costs_the_key;
+        if self.bar_folded {
+            items.retain(|item| item.id != parts.bar_gives_way);
+        } else if let Some(with_time) = self.with_time(parts, width) {
             items = with_time;
         }
         // Where the key would leave little of the bar to move the window by, the wider gaps of
@@ -557,12 +609,12 @@ impl Shell {
     }
 
     fn lay_out_status(&self, parts: &Parts, ctx: &mut LayoutCtx, window: Size) {
-        let mut place = |id, x, width| {
+        let place = |ctx: &mut LayoutCtx, id, x, width| {
             let size = ctx.layout_child(id, Size::new(width, STATUS_CONTROL));
             ctx.place_child(id, x, window.h - (STATUS_HEIGHT + size.h) / 2.0);
         };
         let width = (window.w - 2.0 * MARGIN).max(0.0);
-        place(parts.show_keys, MARGIN, KEYS_WIDTH.min(width));
+        place(ctx, parts.show_keys, MARGIN, KEYS_WIDTH.min(width));
         let left = MARGIN + KEYS_WIDTH + GAP;
         let mut room = (width - KEYS_WIDTH - GAP).max(0.0);
         let (output, before) = if window.w >= WIDE_STATUS {
@@ -571,14 +623,29 @@ impl Shell {
             (OUTPUT_NARROW, LEAST_GAP)
         };
         let output = output.min(room);
-        place(parts.output, MARGIN + width - output, output);
+        place(ctx, parts.output, MARGIN + width - output, output);
         room = (room - before - output).max(0.0);
         if self.starter {
             let button = START_EMPTY_WIDTH.min(room);
-            place(parts.start_empty, left + room - button, button);
+            place(ctx, parts.start_empty, left + room - button, button);
             room = (room - GAP - button).max(0.0);
         }
-        place(parts.status, left, room);
+        // Where the button is, or would be, which is where its menu opens.
+        let button = SHARE_WIDTH.min(room);
+        let at = left + room - button;
+        ctx.layout_child(parts.share_menu, Size::new(0.0, 0.0));
+        ctx.place_child(parts.share_menu, at, window.h - STATUS_HEIGHT);
+        if self.share {
+            place(ctx, parts.share, at, button);
+            // Close, so that the news of an export fits in the smallest window.
+            room = (room - LEAST_GAP - button).max(0.0);
+        }
+        // A narrow window has no room to spare between "Keys" and that news.
+        let closer = match self.share && window.w < WIDE_STATUS {
+            true => GAP - LEAST_GAP,
+            false => 0.0,
+        };
+        place(ctx, parts.status, left - closer, room + closer);
     }
 }
 
