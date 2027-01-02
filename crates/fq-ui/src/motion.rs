@@ -20,6 +20,10 @@ pub const SLIDE: Duration = Duration::from_millis(200);
 pub const MENU: Duration = Duration::from_millis(140);
 /// When rows, cards and panels make room.
 pub const REFLOW: Duration = Duration::from_millis(220);
+/// When a dial or a curve travels to another sound's setting.
+pub const TRAVEL: Duration = Duration::from_millis(250);
+/// When the shape of a wave bends into another.
+pub const BEND: Duration = Duration::from_millis(300);
 /// For what must feel direct.
 pub const AT_ONCE: Duration = Duration::ZERO;
 
