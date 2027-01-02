@@ -13,17 +13,19 @@ The first version. It runs on macOS.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 
 ### Instruments and sounds
 
-- 122 synth sounds, and a synth with two waves and panels you can add.
+- 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
 
@@ -31,6 +33,8 @@ The first version. It runs on macOS.
 
 - Up to 16 synth and drum tracks, with clips on a timeline and a loop.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
+- Stretch a phrase by its ends, keeping the spacing of its notes.
+- Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
@@ -52,10 +56,10 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
-- Send feedback from the app, as a ready-filled email.
+- See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
 
-- A second app opens beside Echea, with the same themes and zoom. It is the start of turning recordings into instruments, and cannot read them yet. Its name is a working one.
+- A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, and play them at once. It cannot add them to Echea yet. Its name is a working one.
 
 [What you can do today](docs/implemented-features.md) has the whole list.

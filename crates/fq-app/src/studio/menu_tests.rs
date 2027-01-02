@@ -200,7 +200,6 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::WindowZoomOut,
         ActionId::ScrollTurnsDials,
         ActionId::Find,
-        ActionId::SendFeedback,
     ];
     let last: Vec<_> = last.into_iter().chain(zoom).collect();
     let with = |middle: &[ActionId]| [&always, middle, &last].concat();

@@ -862,6 +862,7 @@ fn tone_goes_from_dark_to_bright() {
             DrumKind::Kick | DrumKind::Tom => 400.0,
             DrumKind::Snare | DrumKind::Clap => 2_000.0,
             DrumKind::ClosedHat | DrumKind::OpenHat => 9_000.0,
+            other => unreachable!("{other:?} is not in the kit"),
         };
         let above = |tone| {
             let shape = Shape { tone, ..CLEAN };

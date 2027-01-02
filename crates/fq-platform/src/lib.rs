@@ -3,6 +3,7 @@
 //! which Mac this is, text input, scrolling, the title bar and the setting for less movement.
 
 pub mod about_mac;
+pub mod about_window;
 pub mod audio;
 pub mod clipboard;
 pub mod clock;

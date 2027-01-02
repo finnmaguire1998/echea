@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    crush, drive, drum_kit, echo, filter,
+    arpeggiator, compressor, crush, drive,
+    drum::DrumKind,
+    drum_kit, echo, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -238,8 +240,12 @@ pub enum ActionId {
     DoublePart,
     /// Of this type, to the chosen track.
     AddEffect(&'static str),
+    /// What was copied, to the chosen track.
+    PasteEffect,
     /// To the synth of the chosen track.
     AddPanel(Panel),
+    /// To the synth of the chosen track.
+    AddWave,
     /// Switch, move or remove the effect whose controls show.
     Effect(effect_row::Choice),
     /// Show the controls of the instrument, or of an effect.
@@ -322,6 +328,9 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::ClearMoves),
         Note(NoteAction::OctaveUp),
         Note(NoteAction::OctaveDown),
+        Note(NoteAction::StretchLonger),
+        Note(NoteAction::StretchShorter),
+        Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
@@ -376,6 +385,9 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(reverb::ID),
         AddEffect(crush::ID),
         AddEffect(drive::ID),
+        AddEffect(compressor::ID),
+        AddEffect(arpeggiator::ID),
+        PasteEffect,
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -383,9 +395,10 @@ pub fn all() -> Vec<ActionId> {
     all.extend([ConnectKnob, DisconnectKnob]);
     all.extend([UsualValue, ScrollTurnsDials]);
     all.extend(Panel::ALL.map(AddPanel));
+    all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
-    all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
+    all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
         PadChoice::Color,
         PadChoice::Mute,
@@ -488,6 +501,9 @@ impl ActionId {
                 NoteAction::ClearMoves => "notes.clear_movements",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
+                NoteAction::StretchLonger => "notes.stretch_longer",
+                NoteAction::StretchShorter => "notes.stretch_shorter",
+                NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
                 NoteAction::Reshape => "notes.reshape",
             },
@@ -527,23 +543,29 @@ impl ActionId {
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
+            Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
             // It needs a permanent id of its own here.
+            Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
             Self::AddPanel(Panel::Spread) => "sound.add_spread",
             Self::AddPanel(Panel::Slide) => "sound.add_slide",
+            Self::AddWave => "sound.add_wave",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
+                effect_row::Choice::Copy => "effects.copy",
+                effect_row::Choice::CopyAll => "effects.copy_all",
                 effect_row::Choice::Earlier => "effects.earlier",
                 effect_row::Choice::Later => "effects.later",
                 effect_row::Choice::Remove => "effects.remove",
             },
+            Self::PasteEffect => "effects.paste",
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum))?;
+                let place = one_drum::DRUMS.get(usize::from(drum))?;
                 let name = place.name.to_lowercase().replace(' ', "_");
                 return Some(format!("pads.add.{name}"));
             }
@@ -659,10 +681,12 @@ impl ActionId {
             | Self::Height(_)
             | Self::AllHeights(_)
             | Self::ChooseTrack(_) => "Tracks",
-            Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
-                "Effects"
-            }
-            Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
+            Self::AddEffect(_)
+            | Self::Effect(_)
+            | Self::PasteEffect
+            | Self::ShowInstrument
+            | Self::ShowEffect(_) => "Effects",
+            Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
             Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
         }
     }
@@ -760,6 +784,9 @@ impl ActionId {
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
+                NoteAction::StretchLonger => "slower spread scale double time",
+                NoteAction::StretchShorter => "faster squeeze scale half time",
+                NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
                 NoteAction::Reshape => "transform change tools",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
@@ -811,21 +838,35 @@ impl ActionId {
             Self::AddEffect(kind) if kind == drive::ID => {
                 "distortion saturation overdrive fuzz grit warm fx"
             }
+            Self::AddEffect(kind) if kind == compressor::ID => {
+                "squash punch glue even loud dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
             Self::AddPanel(Panel::Spread) => "wide stereo thick unison synth",
             Self::AddPanel(Panel::Slide) => "glide portamento mono legato synth",
+            Self::AddWave => "new oscillator layer thicker synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
+                effect_row::Choice::Copy | effect_row::Choice::CopyAll => "clipboard fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
                 effect_row::Choice::Remove => "delete erase fx",
             },
+            Self::PasteEffect => "clipboard fx",
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
-            Self::AddDrum(_) => "new pad sound",
+            Self::AddDrum(drum) => match one_drum::DRUMS.get(usize::from(drum)).map(|d| d.kind) {
+                Some(DrumKind::Rim) => "new pad sound percussion side stick",
+                Some(DrumKind::Shaker) => "new pad sound percussion maraca",
+                Some(DrumKind::Cowbell) => "new pad sound percussion",
+                Some(DrumKind::Crash | DrumKind::Ride) => "new pad sound cymbal",
+                Some(DrumKind::HandDrum) => "new pad sound percussion conga bongo",
+                _ => "new pad sound",
+            },
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
@@ -909,6 +950,9 @@ impl ActionId {
                 NoteAction::OctaveDown => Keys::Fixed("⇧ ↓"),
                 NoteAction::Quantise => letter('u'),
                 NoteAction::Join
+                | NoteAction::StretchLonger
+                | NoteAction::StretchShorter
+                | NoteAction::EditLane
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
@@ -1406,6 +1450,9 @@ mod tests {
             "notes.clear_movements",
             "notes.octave_up",
             "notes.octave_down",
+            "notes.stretch_longer",
+            "notes.stretch_shorter",
+            "notes.edit_lane",
             "notes.to_key",
             "notes.open_up",
             "notes.mark_crowded",
@@ -1517,6 +1564,9 @@ mod tests {
             "effects.add_reverb",
             "effects.add_crush",
             "effects.add_drive",
+            "effects.add_compressor",
+            "effects.add_arpeggiator",
+            "effects.paste",
             "effects.show_instrument",
             "sound.more_instruments",
             "keyboard.as_played",
@@ -1531,8 +1581,11 @@ mod tests {
             "sound.add_filter",
             "sound.add_spread",
             "sound.add_slide",
+            "sound.add_wave",
             "effects.switch",
             "effects.duplicate",
+            "effects.copy",
+            "effects.copy_all",
             "effects.earlier",
             "effects.later",
             "effects.remove",
@@ -1542,11 +1595,11 @@ mod tests {
         // The synth's sounds in the order of its list, and then the kits.
         let synth = [
             1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
-            7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12, 74,
-            75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91, 221,
-            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53,
-            54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214,
-            215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
+            224, 7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12,
+            74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91,
+            221, 14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16,
+            53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 225, 63, 64, 65, 66, 67,
+            68, 214, 215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
         ];
         ids.extend(
             synth
@@ -1562,6 +1615,12 @@ mod tests {
                 "add.closed_hat",
                 "add.open_hat",
                 "add.tom",
+                "add.rim",
+                "add.shaker",
+                "add.cowbell",
+                "add.crash",
+                "add.ride",
+                "add.hand_drum",
                 "colour",
                 "mute",
                 "solo",

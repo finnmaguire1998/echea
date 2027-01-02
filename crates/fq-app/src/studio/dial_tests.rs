@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use fq_model::ControlId;
 use fq_ui::{
-    tree::{Modifiers, WidgetId},
+    tree::WidgetId,
     wheel::{ScrollKind, ScrollSource},
 };
 
@@ -66,17 +66,6 @@ impl Test {
         self.drag(point, point);
     }
 
-    fn command_key(&mut self, letter: char) {
-        self.send(Event::KeyDown {
-            key: Key::Character(letter),
-            modifiers: Modifiers {
-                command: true,
-                ..Modifiers::default()
-            },
-            repeat: false,
-        });
-    }
-
     fn copied(&mut self) -> String {
         self.studio.clipboard.read().unwrap().unwrap_or_default()
     }
@@ -111,10 +100,10 @@ fn command_c_and_v_copy_the_exact_value_to_another_dial() {
     let mut t = Test::at_the_synth();
     t.choose_dial(&cutoff());
     t.put_on_clipboard("850.25 Hz");
-    t.command_key('v');
+    t.shortcut('v');
     assert_eq!(t.cutoff_in_song(), Some(850.25));
     t.put_on_clipboard("");
-    t.command_key('c');
+    t.shortcut('c');
     assert_eq!(t.copied(), "850.25 Hz");
     assert_eq!(t.status(), "850 Hz copied.");
     t.undo();
@@ -126,7 +115,7 @@ fn a_value_beyond_a_dial_goes_to_the_nearest_end_and_says_so() {
     let mut t = Test::at_the_synth();
     t.choose_dial(&cutoff());
     t.put_on_clipboard("90 kHz");
-    t.command_key('v');
+    t.shortcut('v');
     let id = t.control(&cutoff());
     let highest = t.studio.tree.turn(id).unwrap().ends().1;
     assert_eq!(t.number(&cutoff()), highest);
@@ -142,7 +131,7 @@ fn another_unit_is_not_pasted() {
     let mut t = Test::at_the_synth();
     t.choose_dial(&cutoff());
     t.put_on_clipboard("-6 dB");
-    t.command_key('v');
+    t.shortcut('v');
     assert_eq!(t.cutoff_in_song(), None);
     assert_eq!(t.status(), "This dial is in hertz.");
 }
@@ -197,18 +186,18 @@ fn a_mixer_volume_and_pan_copy_and_paste() {
     t.studio.layout(t.size, &mut t.text);
     t.choose_dial(&Target::TrackPan);
     t.put_on_clipboard("Left 30");
-    t.command_key('v');
+    t.shortcut('v');
     let chosen = t.studio.tracks.chosen;
     let pan = t.studio.song().track(chosen).unwrap().info().pan;
     assert_eq!(pan, -0.3);
-    t.command_key('c');
+    t.shortcut('c');
     assert_eq!(t.copied(), "Left 30");
     t.choose_dial(&Target::TrackVolume);
     t.put_on_clipboard("-6.5 dB");
-    t.command_key('v');
+    t.shortcut('v');
     let volume = t.studio.song().track(chosen).unwrap().info().volume_db;
     assert_eq!(volume, -6.5);
-    t.command_key('c');
+    t.shortcut('c');
     assert_eq!(t.copied(), "-6.5 dB");
 }
 
