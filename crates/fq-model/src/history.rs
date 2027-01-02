@@ -1,6 +1,6 @@
 //! Undo and redo, without limit.
 
-use crate::{Command, EditError, Song};
+use crate::{Command, EditError, Refused, Song};
 
 /// Identifies one undo step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub struct History {
     next_step: u64,
     /// What was done to the song since it was last asked about.
     changes: Vec<Command>,
+    /// The latest change that a lock stopped, until it is asked about.
+    refused: Option<Refused>,
 }
 
 impl History {
@@ -45,9 +47,29 @@ impl History {
         std::mem::take(&mut self.changes)
     }
 
-    /// Makes a change, and returns the command that takes it back.
+    /// What a lock stopped since the last call, if it stopped anything.
+    pub fn take_refused(&mut self) -> Option<Refused> {
+        self.refused.take()
+    }
+
+    /// Refuses a change to what is locked. Undo and redo do not ask.
+    fn check_locks(&mut self, command: &Command) -> Result<(), EditError> {
+        match self.song.lock_on(command) {
+            Some(refused) => {
+                self.refused = Some(refused);
+                Err(EditError::Locked)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Makes a change, and returns the command that takes it back. Refuses one that a lock
+    /// stops.
     pub fn apply(&mut self, command: Command) -> Result<Command, EditError> {
         let was_so = self.is_so(&command);
+        if !was_so {
+            self.check_locks(&command)?;
+        }
         let inverse = self.song.apply(command.clone())?;
         if was_so {
             // It was so already, and there is nothing to take back.
@@ -77,7 +99,12 @@ impl History {
         let mut made = Vec::with_capacity(commands.len());
         for command in commands {
             let was_so = self.is_so(command);
-            match self.song.apply(command.clone()) {
+            let allowed = if was_so {
+                Ok(())
+            } else {
+                self.check_locks(command)
+            };
+            match allowed.and_then(|()| self.song.apply(command.clone())) {
                 // There is nothing to take back.
                 Ok(_) if was_so => {}
                 Ok(inverse) => made.push((command.clone(), inverse)),
@@ -205,6 +232,14 @@ impl History {
                 clip.is_some_and(|clip| clip.timing() == *timing)
             }
             Command::SetKey(key) => self.song.key() == *key,
+            Command::LockTrack(id, locked) => {
+                let track = self.song.track(*id);
+                track.is_some_and(|track| track.is_locked() == *locked)
+            }
+            Command::LockClip(id, locked) => {
+                let clip = self.song.clip(*id);
+                clip.is_some_and(|clip| clip.is_locked() == *locked)
+            }
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)

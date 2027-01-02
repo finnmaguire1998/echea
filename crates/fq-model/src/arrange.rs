@@ -195,6 +195,7 @@ impl Song {
         };
         let mut new = track.clone();
         new.info.name = name;
+        new.locked = false;
         let mut device = self.new_device_id().0;
         let mut next_device = || {
             let next = device.checked_add(1).ok_or(EditError::OutOfRange)?;
@@ -227,6 +228,23 @@ impl Song {
         }
         let id = self.new_track_id();
         Ok(Command::AddTrack(id, place + 1, Box::new(new)))
+    }
+
+    /// The command that adds, below this track, another with the same sound, effects and
+    /// mix, and only one empty clip at these times. It is not muted. Nothing changes until it
+    /// is applied.
+    pub fn copy_track_without_clips(
+        &self,
+        id: TrackId,
+        name: String,
+        times: ClipTimes,
+    ) -> Result<Command, EditError> {
+        let Command::AddTrack(new, place, mut track) = self.copy_track(id, name)? else {
+            return Err(EditError::MissingTrack);
+        };
+        track.info.muted = false;
+        track.clips = vec![(self.new_clip_id(), Clip::new(times))];
+        Ok(Command::AddTrack(new, place, track))
     }
 
     /// The commands that take a pad out of its drum rack into a new rack below, under this
@@ -264,6 +282,7 @@ impl Song {
         let mut new = track.clone();
         new.info.name = name;
         new.info.color = pad.info.color;
+        new.locked = false;
         new.instrument_id = next_device()?;
         for (effect, _) in &mut new.effects {
             *effect = next_device()?;
@@ -308,17 +327,35 @@ impl Song {
     /// Whether there is room for [`copy_track`](Self::copy_track).
     pub fn room_to_copy(&self, id: TrackId) -> Result<(), EditError> {
         let track = self.track(id).ok_or(EditError::MissingTrack)?;
+        let count =
+            |track: &crate::Track| track.clips().map(|(_, c)| c.notes().count()).sum::<usize>();
+        self.room_for_copy(track, track.clips.len(), count(track))
+    }
+
+    /// Whether there is room for [`copy_track_without_clips`](Self::copy_track_without_clips).
+    pub fn room_to_copy_without_clips(&self, id: TrackId) -> Result<(), EditError> {
+        let track = self.track(id).ok_or(EditError::MissingTrack)?;
+        self.room_for_copy(track, 1, 0)
+    }
+
+    /// Whether another track like this one fits, with this many clips and notes.
+    fn room_for_copy(
+        &self,
+        track: &crate::Track,
+        more_clips: usize,
+        more_notes: usize,
+    ) -> Result<(), EditError> {
         let all = || self.tracks().map(|(_, track)| track);
         if all().count() >= Self::MOST_TRACKS {
             return Err(EditError::TooManyTracks);
         }
         let clips: usize = all().map(|track| track.clips.len()).sum();
-        if clips + track.clips.len() > Self::MOST_CLIPS {
+        if clips + more_clips > Self::MOST_CLIPS {
             return Err(EditError::TooManyClips);
         }
         let count =
             |track: &crate::Track| track.clips().map(|(_, c)| c.notes().count()).sum::<usize>();
-        if all().map(count).sum::<usize>() + count(track) > Self::MOST_NOTES {
+        if all().map(count).sum::<usize>() + more_notes > Self::MOST_NOTES {
             return Err(EditError::TooManyNotes);
         }
         let pads: usize = all().map(|track| track.pads.len()).sum();
