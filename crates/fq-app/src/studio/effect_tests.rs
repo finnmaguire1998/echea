@@ -786,7 +786,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 6] = [
+const OTHERS: [(usize, &[&str], &str, &str); 7] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -823,6 +823,12 @@ const OTHERS: [(usize, &[&str], &str, &str); 6] = [
         &["Add a drive effect", "distortion", "saturation", "fuzz"],
         "Drive",
         "freequency.drive",
+    ),
+    (
+        7,
+        &["Add a compressor", "squash", "punch", "glue", "dynamics"],
+        "Compressor",
+        "freequency.compressor",
     ),
 ];
 
@@ -870,7 +876,11 @@ fn each_control_of_the_other_effects_works() {
             t.add_kind(EFFECTS[item].1, by);
             let device = fq_devices::create(kind).unwrap().descriptor();
             let shown: Vec<_> = t.studio.sound_panel.controls().map(|(_, p)| p.id).collect();
-            let expected: Vec<_> = device.parameters.iter().map(|p| p.id).collect();
+            // A compressor's Listen is a button, which songs never store.
+            let listen =
+                (kind == fq_devices::compressor::ID).then_some(fq_devices::compressor::LISTEN);
+            let parameters = device.parameters.iter().map(|p| p.id);
+            let expected: Vec<_> = parameters.filter(|id| Some(*id) != listen).collect();
             assert_eq!(shown, expected);
             for (widget, is_dial) in t.controls() {
                 let (before, value) = (t.studio.song().clone(), t.value_of(widget));
@@ -977,6 +987,9 @@ fn no_words_of_the_other_effects_are_cut_in_the_smallest_window() {
                     |list| list.items().len(),
                 );
                 for choice in 0..count {
+                    // The whole of a wide card, which otherwise moves to where its keyboard
+                    // starts as the press lands.
+                    t.reach(slot);
                     t.pick(widget, choice, Mouse);
                     if t.studio.tree.get::<MenuButton>(widget).is_some() {
                         t.words_fit(widget);
