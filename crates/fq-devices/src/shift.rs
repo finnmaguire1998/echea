@@ -43,9 +43,11 @@ const LEAST_SECONDS: f64 = 0.001;
 const SPAN_SECONDS: f64 = 0.010_5;
 /// How much sound is compared to find a place that looks the same.
 const LOOK_SECONDS: f64 = 0.01;
-/// The first search skips places, and compares only some samples.
+/// The first search skips places, and compares only some groups of samples.
 const EVERY_PLACE: usize = 2;
-const EVERY_SAMPLE: usize = 3;
+const EVERY_GROUP: usize = 3;
+/// Samples are compared in groups of this many, because processors do that at once.
+const LANES: usize = 8;
 /// How far each side moves from the pitch at Spread 100%, in cents.
 const SPREAD_CENTS: f64 = 10.0;
 /// Where Tone turns the highs down at 0% and at 100%, which leaves the sound as it is.
@@ -161,7 +163,8 @@ impl Kept {
     /// The sound this many samples before `at`, which can lie between two.
     fn read(&self, reader: &Reader, stretch: Stretch, at: usize, back: f64) -> f32 {
         // The reader needs samples on both sides, so it gets a piece around the place.
-        const AROUND: usize = 64;
+        // Twice the most that it adds up, so that it never has to fill in past an end.
+        const AROUND: usize = 128;
         let whole = back.ceil();
         let start = at.wrapping_sub(whole as usize + AROUND / 2) & (self.length - 1);
         let piece = self.sound.get(start..start + AROUND).unwrap_or(&[]);
@@ -357,28 +360,15 @@ fn best_jump(kept: &Kept, end: usize, behind: f64, way: f64, least: f64, rate: f
     let coarser = ((rate / 48_000.0).round() as usize).max(1);
     let here = end.wrapping_sub(behind.round() as usize);
     let pattern = kept.before(here, look);
-    let alike = |jump: usize, every: usize| {
+    let place = |jump: usize| {
         let there = if way > 0.0 {
             here.wrapping_sub(jump)
         } else {
             here.wrapping_add(jump)
         };
-        let other = kept.before(there, look);
-        let pairs = pattern
-            .iter()
-            .step_by(every)
-            .zip(other.iter().step_by(every));
-        let (mut both, mut theirs) = (0.0_f64, 0.0_f64);
-        for (a, b) in pairs {
-            both += f64::from(*a) * f64::from(*b);
-            theirs += f64::from(*b) * f64::from(*b);
-        }
-        if theirs > 0.0 {
-            both / theirs.sqrt()
-        } else {
-            0.0
-        }
+        kept.before(there, look)
     };
+    let alike = |jump: usize, every: usize| score(pattern, place(jump), every);
     let (first, last) = (
         least.ceil() as usize,
         (least + SPAN_SECONDS * rate) as usize,
@@ -386,24 +376,26 @@ fn best_jump(kept: &Kept, end: usize, behind: f64, way: f64, least: f64, rate: f
     // Of places that are as good, the one in the middle of the range, so that the delay stays
     // near what it says.
     let usual = (first + last) / 2;
-    let better = |best: &mut (usize, f64), jump: usize, score: f64| {
+    let better = |best: &mut (usize, f32), jump: usize, score: f32| {
         if score > best.1 {
             *best = (jump, score);
         }
     };
-    let mut best = (usual, f64::MIN);
+    let mut best = (usual, f32::MIN);
     for jump in (first..=last).step_by(EVERY_PLACE * coarser) {
-        better(&mut best, jump, alike(jump, EVERY_SAMPLE * coarser));
+        better(&mut best, jump, alike(jump, EVERY_GROUP * coarser));
     }
     let around = EVERY_PLACE * coarser;
     let coarse = best.0;
-    best.1 = f64::MIN;
+    best.1 = f32::MIN;
     for jump in coarse.saturating_sub(around).max(first)..=(coarse + around).min(last) {
         better(&mut best, jump, alike(jump, 1));
     }
     // Between two samples. The score of a tone goes round as a cosine does, and three points
     // of it say where its top is.
-    let [a, b, c] = [best.0.saturating_sub(1), best.0, best.0 + 1].map(|jump| alike(jump, 1));
+    // Worked out more finely than the search, because the three are very close to each other.
+    let [a, b, c] =
+        [best.0.saturating_sub(1), best.0, best.0 + 1].map(|jump| closely(pattern, place(jump)));
     let part = if b > 0.0 && b >= a && b >= c {
         let turn = ((a + c) / (2.0 * b)).clamp(-1.0, 1.0).acos();
         if turn > 1e-4 {
@@ -415,6 +407,40 @@ fn best_jump(kept: &Kept, end: usize, behind: f64, way: f64, least: f64, rate: f
         0.0
     };
     best.0 as f64 + part.clamp(-0.5, 0.5)
+}
+
+/// How alike two stretches of sound are, whatever the loudness of the second, from every
+/// `every`th group of samples.
+#[inline]
+fn score(pattern: &[f32], other: &[f32], every: usize) -> f32 {
+    let (mut both, mut theirs) = ([0.0_f32; LANES], [0.0_f32; LANES]);
+    let [a, b] = [pattern, other].map(|side| side.as_chunks::<LANES>().0.iter().step_by(every));
+    for (a, b) in a.zip(b) {
+        for i in 0..LANES {
+            both[i] += a[i] * b[i];
+            theirs[i] += b[i] * b[i];
+        }
+    }
+    let theirs: f32 = theirs.iter().sum();
+    if theirs > 0.0 {
+        both.iter().sum::<f32>() / theirs.sqrt()
+    } else {
+        0.0
+    }
+}
+
+/// [`score`] from every sample, in finer numbers.
+fn closely(pattern: &[f32], other: &[f32]) -> f64 {
+    let (mut both, mut theirs) = (0.0_f64, 0.0_f64);
+    for (a, b) in pattern.iter().zip(other) {
+        both += f64::from(*a) * f64::from(*b);
+        theirs += f64::from(*b) * f64::from(*b);
+    }
+    if theirs > 0.0 {
+        both / theirs.sqrt()
+    } else {
+        0.0
+    }
 }
 
 fn descriptor() -> DeviceDescriptor {
