@@ -13,6 +13,7 @@ pub mod echo;
 mod effect;
 pub mod effect_presets;
 pub mod equaliser;
+pub mod equaliser_picture;
 pub mod filter;
 pub mod halo;
 mod level;

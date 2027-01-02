@@ -913,6 +913,7 @@ dependencies = [
 name = "fq-mastering"
 version = "0.1.0"
 dependencies = [
+ "fq-devices",
  "fq-dsp",
  "fq-engine",
  "fq-gfx",

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use fq_master::{Aim, Finished, Song, Source, finish, render};
+use fq_master::{Aim, Finished, LIMITER, Song, Source, UTILITY, finish, render};
 
 use super::*;
 use crate::testing::{memory_uses, song};
@@ -225,4 +225,105 @@ fn a_backlog_of_jumps_gets_the_effects_ready_at_most_once_a_block() {
         assert!(rig.node.warm_ups - before <= 1);
     }
     assert_eq!(rig.link.shared.done.load(Ordering::Relaxed), rig.number);
+}
+
+/// Plays a second, sends these after a quarter of it, and gives back what came out.
+fn changed_while_playing(made: &Made, commands: impl FnOnce(&Spec) -> Vec<Command>) -> Rig {
+    let mut rig = Rig::new();
+    rig.send(Command::Load(made.spec.deck(), 0));
+    rig.send(Command::Play);
+    rig.play(12_000, 256);
+    for command in commands(&made.spec) {
+        rig.send(command);
+    }
+    rig.play(FRAMES - 12_000, 256);
+    rig
+}
+
+#[test]
+fn turning_a_control_is_heard_within_50_ms_without_a_click() {
+    use fq_devices::{limiter, utility};
+    let made = made(220.0, 0.3, Aim::Balanced);
+    let quieter = |_: &Spec| {
+        vec![Command::Set {
+            effect: LIMITER,
+            control: limiter::CEILING.0,
+            value: -12.0,
+        }]
+    };
+    let rig = changed_while_playing(&made, quieter);
+    let after = 12_000 + 2_400;
+    let most = rig.left[after..].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+    assert!(most <= 10_f32.powf(-11.9 / 20.0), "{most}");
+    assert!(step(&rig.left) <= step(&made.rendered[0]) * 1.1);
+
+    let narrow = |_: &Spec| {
+        vec![Command::Set {
+            effect: UTILITY,
+            control: utility::WIDTH.0,
+            value: 0.0,
+        }]
+    };
+    let rig = changed_while_playing(&made, narrow);
+    assert!(rig.left[after..] == rig.right[after..]);
+    assert!(step(&rig.left) <= step(&made.rendered[0]) * 1.2);
+}
+
+#[test]
+fn a_new_loudness_glides_in_without_a_click() {
+    let made = made(220.0, 0.05, Aim::Loud);
+    let rig = changed_while_playing(&made, |spec| {
+        vec![Command::Loudness {
+            trim_db: 0.0,
+            louder_db: spec.louder_db - 6.0,
+        }]
+    });
+    let peak = |from: usize| {
+        let part = &rig.left[from..from + 4_800];
+        part.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
+    };
+    let down = 20.0 * (peak(24_000) / peak(4_800)).log10();
+    assert!(down < -3.0, "{down}");
+    assert!(step(&rig.left) <= step(&made.rendered[0]) * 1.1);
+}
+
+#[test]
+fn turning_an_effect_off_fades_across_to_the_sound_without_it() {
+    let made = made(220.0, 0.05, Aim::Loud);
+    let mut without = made.spec.clone();
+    without.song.effects[LIMITER].on = false;
+    (without.trim_db, without.louder_db) = (0.0, 0.0);
+    let rig = changed_while_playing(&made, |_| vec![Command::Swap(without.deck())]);
+    // Faded across within 50 ms, and from then on exactly the sound without it.
+    let mix = [&without.sound.left[..], &without.sound.right];
+    let finished = Finished {
+        trim_db: 0.0,
+        louder_db: 0.0,
+        ..made.finished
+    };
+    let rendered = render(&without.song, &finished, mix, RATE, &mut |_| true).unwrap();
+    let after = 12_000 + 2_400;
+    let off = rig.left[after..].iter().zip(&rendered[0][after..]);
+    let off = off.fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(off < 0.002, "{off}");
+    let most = step(&made.rendered[0]).max(step(&rendered[0]));
+    assert!(step(&rig.left) <= most * 1.1, "{} {most}", step(&rig.left));
+    // The old one came back to be freed.
+    let mut rig = rig;
+    assert!(rig.link.old.pop().is_some());
+}
+
+#[test]
+fn several_swaps_at_once_end_with_the_last() {
+    let made = made(220.0, 0.3, Aim::Balanced);
+    let mut last = made.spec.clone();
+    last.song.effects[UTILITY].values.insert(2, 0.0);
+    let rig = changed_while_playing(&made, |spec| {
+        vec![
+            Command::Swap(spec.deck()),
+            Command::Swap(spec.deck()),
+            Command::Swap(last.deck()),
+        ]
+    });
+    assert!(rig.left[16_000..] == rig.right[16_000..]);
 }

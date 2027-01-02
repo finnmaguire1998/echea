@@ -20,6 +20,9 @@ use fq_devices::{
     synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
+// The equaliser's picture is shared with the mastering app.
+pub use fq_devices::equaliser_picture::{CURVE_RATE, MARKS, across, curve, hertz_at, rounded};
+use fq_devices::equaliser_picture::LOWEST;
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterId, ParameterKind};
 use fq_ui::graph::{Drawing, Graph, Point};
 
@@ -58,12 +61,7 @@ pub enum Picture {
     Drum(usize),
 }
 
-/// Where 100 Hz, 1 kHz and 10 kHz are from left to right.
-pub const MARKS: &[(f32, &str)] = &[(0.23299, "100"), (0.56632, "1k"), (0.89966, "10k")];
-
-/// Where the pictures of a filter end, in hertz and in dB.
-const LOWEST: f32 = 20.0;
-const OCTAVES_TEN: f32 = 3.0;
+/// Where the pictures of a filter end, in dB.
 const FLOOR_DB: f32 = -45.0;
 const TOP_DB: f32 = 27.0;
 const LINE_STEPS: usize = 160;
@@ -73,9 +71,6 @@ const FILTER_STEPS: usize = 320;
 const STILL: f32 = 1e-4;
 /// How many more there are on each side of its cutoff, 128 to the octave.
 const PEAK_STEPS: i32 = 12;
-/// The curves of the effects are worked out for this, the usual rate of a sound device. At
-/// 44.1 kHz only the very top differs a little.
-pub const CURVE_RATE: f32 = 48_000.0;
 /// How far the Tone effect's picture goes up and down, in dB.
 const BANDS_DB: f32 = 24.0;
 /// Where the points of its low and high shelf are, well inside what each changes.
@@ -493,48 +488,10 @@ fn named(parameter: Option<&ParameterDescriptor>, value: f32) -> String {
     format!("{} {}", parameter.name, shown(value.into(), unit, false))
 }
 
-/// The frequency at this place from left to right.
-pub fn hertz_at(x: f32) -> f32 {
-    LOWEST * 10_f32.powf(OCTAVES_TEN * x)
-}
-
-/// Where a frequency is from left to right.
-pub fn across(hertz: f32) -> f32 {
-    (hertz / LOWEST).log10() / OCTAVES_TEN
-}
-
-/// To a tenth of a dB, which is finer than anyone hears.
-pub fn rounded(db: f32) -> f32 {
-    (db * 10.0).round() / 10.0
-}
-
 /// How high the Filter effect's curve is at its cutoff, for Cut highs and Cut lows.
 fn peak_db(resonance: f32) -> f32 {
     // A flat filter is 3 dB down there.
     resonance - 3.0
-}
-
-/// The points of a line through what `height` gives at each frequency, and through those in `also`, where
-/// the curve turns sharply.
-pub fn curve(
-    steps: usize,
-    also: impl IntoIterator<Item = f32>,
-    height: impl Fn(f32) -> f32,
-) -> Vec<[f32; 2]> {
-    let mut line: Vec<_> = (0..=steps)
-        .map(|i| {
-            let x = i as f32 / steps as f32;
-            [x, height(hertz_at(x))]
-        })
-        .collect();
-    for hertz in also {
-        let x = across(hertz);
-        if (0.0..=1.0).contains(&x) {
-            let place = line.partition_point(|point| point[0] < x);
-            line.insert(place, [x, height(hertz)]);
-        }
-    }
-    line
 }
 
 fn filtered(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {

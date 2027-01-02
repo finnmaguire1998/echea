@@ -4,9 +4,8 @@
 //! It is laid out as the [filter's panel](crate::filter_panel) is. Which point is chosen and
 //! whether it is listened to are never part of the song.
 
-use fq_devices::equaliser::{
-    ID, LEVEL, POINTS, Point, frequency, gain, on, response, shape, width,
-};
+use fq_devices::equaliser::{ID, LEVEL, POINTS, Point, frequency, gain, on, shape, width};
+use fq_devices::equaliser_picture::{HEIGHTS, MIDDLE, db_at, line, place_of as place_in};
 use fq_engine::device::{DeviceDescriptor, ParameterDescriptor, ParameterId, ParameterKind};
 use fq_model::{Command, DeviceId, Sound};
 use fq_ui::{
@@ -19,7 +18,7 @@ use fq_ui::{
 use crate::{
     control::{Cell, Control, dial_range, with_unit},
     filter_panel::{Curve, Parts, Sentence, dim_types, mark_type},
-    pictures::{self, CURVE_RATE, MARKS},
+    pictures::{self, MARKS},
     sound_panel::Shown,
 };
 
@@ -33,13 +32,6 @@ const LISTEN_HELP: &str = "Hear only the part of the sound that this point is ab
 /// What the menu calls the same as a double click on the picture.
 pub const ADD: &str = "Add a point";
 
-/// How far the picture goes up and down, in dB.
-const MOST_DB: f32 = 20.0;
-const HEIGHTS: &[(f32, &str)] = &[(0.8, "+12"), (0.5, ""), (0.2, "−12")];
-/// The height of 0 dB.
-const MIDDLE: f32 = 0.5;
-/// Enough for a narrow point between two steps.
-const STEPS: usize = 320;
 /// Where the first point goes if it is not put anywhere.
 const FIRST_HERTZ: f32 = 1_000.0;
 /// How far to scroll for the whole range of a width.
@@ -159,30 +151,9 @@ fn points_of(shown: &Shown, sound: &Sound) -> [Option<Point>; POINTS] {
     })
 }
 
-/// Where a point is in the picture.
-fn place_in(point: Point) -> [f32; 2] {
-    let db = if type_of(point).has_gain {
-        point.gain_db
-    } else {
-        0.0
-    };
-    [pictures::across(point.hertz), height(db)]
-}
-
-fn height(db: f32) -> f32 {
-    (MIDDLE + db / (2.0 * MOST_DB)).clamp(0.0, 1.0)
-}
-
-fn db_at(height: f32) -> f32 {
-    pictures::rounded((height - MIDDLE) * 2.0 * MOST_DB)
-}
-
-/// The line of all the points together, exactly as it is heard, without Level.
+/// The line of all the points together.
 fn draw(points: &[Point]) -> Drawing {
-    let heard = response(points, CURVE_RATE);
-    let middles = points.iter().map(|point| point.hertz);
-    let line = pictures::curve(STEPS, middles, |hertz| height(heard(hertz)));
-    Drawing::Level(line, MIDDLE)
+    Drawing::Level(line(points), MIDDLE)
 }
 
 /// What a point does, in words.

@@ -13,7 +13,8 @@ use std::{
 };
 
 use fq_engine::spsc::{self, Consumer, Producer};
-use fq_master::{Chain, Song};
+use fq_devices::limiter;
+use fq_master::{Chain, LIMITER, Song};
 use fq_platform::{
     audio::{AudioError, AudioEvent, StreamConfig},
     control::{ControlEvent, MakeRender, OutputControl},
@@ -29,6 +30,10 @@ const BUFFER: u32 = 256;
 const FADE_SECONDS: f32 = 0.005;
 /// How long it takes to go from the original to the finished sound.
 const SWITCH_SECONDS: f32 = 0.01;
+/// How long it takes to fade from one set of effects to another.
+const CROSS_SECONDS: f32 = 0.02;
+/// The most controls that are turned one by one. More make a new set of effects.
+const MOST_TURNED: usize = 16;
 /// How long to keep the device open while nothing plays.
 const KEEP_OPEN: Duration = Duration::from_secs(30);
 /// How often to look while the device is open and stopped.
@@ -91,12 +96,40 @@ impl Default for Listen {
 pub enum Command {
     /// Plays this song from now on, from this sample.
     Load(Box<Deck>, usize),
+    /// Fades across to the same song with other effects, where it is.
+    Swap(Box<Deck>),
     /// Puts the song away.
     Unload,
+    /// Turns one control of one effect, which glides there.
+    Set {
+        effect: usize,
+        control: u32,
+        value: f32,
+    },
+    /// Takes up a new loudness, which glides there.
+    Loudness {
+        trim_db: f32,
+        louder_db: f32,
+    },
     Play,
     Pause,
     Seek(usize),
     Listen(Listen),
+}
+
+impl Command {
+    /// Whether the sound has to fade out first.
+    fn jumps(&self) -> bool {
+        matches!(
+            self,
+            Self::Load(..) | Self::Unload | Self::Pause | Self::Seek(_)
+        )
+    }
+
+    /// Whether it puts other effects in the place of these.
+    fn replaces(&self) -> bool {
+        matches!(self, Self::Load(..) | Self::Swap(_) | Self::Unload)
+    }
 }
 
 /// What the audio thread tells the window's.
@@ -118,6 +151,11 @@ pub struct Node {
     waiting: Option<(u64, Command)>,
     /// A song that is done with, until there is room to send it back.
     retired: Option<Box<Deck>>,
+    /// The effects that are being faded out, while `deck` fades in.
+    leaving: Option<Box<Deck>>,
+    /// How far that has come, from 0 to 1.
+    crossed: f32,
+    cross_step: f32,
     done: u64,
     /// The next sample of the song that will be heard.
     position: usize,
@@ -130,6 +168,8 @@ pub struct Node {
     switch_step: f32,
     gains: [f32; 2],
     block: [[f32; BLOCK]; 2],
+    /// The same for the effects that are leaving.
+    old_block: [[f32; BLOCK]; 2],
     /// The effects are to be got ready before the song is next heard.
     cold: bool,
     /// How many commands have been carried out for the block that is being filled.
@@ -159,6 +199,9 @@ pub fn node(rate: u32) -> (Node, Link) {
         deck: None,
         waiting: None,
         retired: None,
+        leaving: None,
+        crossed: 0.0,
+        cross_step: 1.0 / (CROSS_SECONDS * rate as f32),
         done: 0,
         position: 0,
         playing: false,
@@ -169,6 +212,7 @@ pub fn node(rate: u32) -> (Node, Link) {
         switch_step: 1.0 / (SWITCH_SECONDS * rate as f32),
         gains: [1.0; 2],
         block: [[0.0; BLOCK]; 2],
+        old_block: [[0.0; BLOCK]; 2],
         cold: false,
         carried_out: 0,
         #[cfg(test)]
@@ -211,6 +255,9 @@ impl Node {
     fn follow_commands(&mut self) {
         // The rest wait for the next block.
         while self.carried_out < MOST_COMMANDS {
+            if self.crossed >= 1.0 && self.retired.is_none() {
+                self.retired = self.leaving.take();
+            }
             if let Some(deck) = self.retired.take()
                 && let Err(deck) = self.old.push(deck)
             {
@@ -225,13 +272,18 @@ impl Node {
                 },
             };
             // A jump in the middle of the sound would click.
-            let jumps = matches!(
-                next.1,
-                Command::Load(..) | Command::Unload | Command::Pause | Command::Seek(_)
-            );
-            if jumps && self.sounding() && self.fade > 0.0 {
+            if next.1.jumps() && self.sounding() && self.fade > 0.0 {
                 self.waiting = Some(next);
                 return;
+            }
+            // One fade at a time.
+            if next.1.replaces() && self.leaving.is_some() {
+                self.waiting = Some(next);
+                if self.sounding() && self.crossed < 1.0 {
+                    return;
+                }
+                self.crossed = 1.0;
+                continue;
             }
             let (number, command) = next;
             self.carry_out(command);
@@ -251,6 +303,32 @@ impl Node {
             Command::Unload => {
                 self.retired = self.deck.take();
                 self.position = 0;
+            }
+            Command::Swap(deck) => {
+                let old = self.deck.replace(deck);
+                if self.sounding() && !self.cold && old.is_some() {
+                    self.leaving = old;
+                    self.crossed = 0.0;
+                    self.warm_up();
+                } else {
+                    self.retired = old;
+                    self.cold = true;
+                }
+            }
+            Command::Set {
+                effect,
+                control,
+                value,
+            } => {
+                if let Some(deck) = &mut self.deck {
+                    deck.chain.set(effect, control, value);
+                }
+            }
+            Command::Loudness { trim_db, louder_db } => {
+                if let Some(deck) = &mut self.deck {
+                    deck.chain.set_trim(trim_db);
+                    deck.chain.set(LIMITER, limiter::LOUDER.0, louder_db);
+                }
             }
             Command::Play => {
                 if !self.playing {
@@ -276,6 +354,10 @@ impl Node {
 
     /// Gets ready to carry on from `position`. Cheap, as many of these can be waiting.
     fn start_again(&mut self) {
+        // A jump is no place to fade between two sets of effects.
+        if self.leaving.is_some() {
+            self.crossed = 1.0;
+        }
         let Some(deck) = &mut self.deck else { return };
         // There is nothing to play at the very end, so it stops, at the start.
         if self.position >= deck.sound.frames() {
@@ -321,7 +403,8 @@ impl Node {
         if self.cold {
             self.warm_up();
         }
-        let leaving = self.waiting.is_some();
+        let leaving = self.waiting.as_ref().is_some_and(|(_, c)| c.jumps());
+        let crossing = self.leaving.is_some() && self.crossed < 1.0;
         let Some(deck) = &mut self.deck else {
             return left.len();
         };
@@ -331,7 +414,18 @@ impl Node {
             // No further than where it has faded out, so that the jump is there.
             length = length.min((self.fade / self.fade_step).ceil().max(1.0) as usize);
         }
+        if crossing {
+            let rest = (1.0 - self.crossed) / self.cross_step;
+            length = length.min(rest.ceil().max(1.0) as usize);
+        }
         let late = deck.chain.latency_samples();
+        if crossing && let Some(old) = &mut self.leaving {
+            let [left, right] = &mut self.old_block;
+            let (left, right) = (&mut left[..length], &mut right[..length]);
+            let from = self.position + old.chain.latency_samples();
+            take(&old.sound, from, left, right);
+            old.chain.process(left, right);
+        }
         let [block_left, block_right] = &mut self.block;
         let (block_left, block_right) = (&mut block_left[..length], &mut block_right[..length]);
         take(&deck.sound, self.position + late, block_left, block_right);
@@ -348,7 +442,14 @@ impl Node {
                 deck.sound.left[self.position + i],
                 deck.sound.right[self.position + i],
             ];
-            let finished = [block_left[i], block_right[i]];
+            let mut finished = [block_left[i], block_right[i]];
+            if crossing {
+                self.crossed = toward(self.crossed, 1.0, self.cross_step);
+                for (side, sample) in finished.iter_mut().enumerate() {
+                    let old = self.old_block[side][i];
+                    *sample = old + (*sample - old) * self.crossed;
+                }
+            }
             let [a, b] = [0, 1].map(|side| {
                 let original = original[side] * self.gains[0];
                 let finished = finished[side] * self.gains[1];
@@ -473,14 +574,29 @@ impl Player {
         self.problem.as_deref()
     }
 
-    /// Gives it the song to play. It carries on from where it is.
+    /// Gives it the song to play. It carries on from where it is. The same song with other
+    /// settings changes without a gap: its controls are turned, or it fades across to a new
+    /// set of effects.
     pub fn load(&mut self, spec: Spec) {
         if spec.rate != self.rate {
             return;
         }
         if self.link.is_some() {
-            let from = (self.position * f64::from(self.rate)).round() as usize;
-            self.send(Command::Load(spec.deck(), from));
+            let same = self.spec.as_ref().filter(|old| {
+                Arc::ptr_eq(&old.sound, &spec.sound) && old.rate == spec.rate
+            });
+            match same.map(|old| turns(old, &spec)) {
+                Some(Some(commands)) => {
+                    for command in commands {
+                        self.send(command);
+                    }
+                }
+                Some(None) => self.send(Command::Swap(spec.deck())),
+                None => {
+                    let from = (self.position * f64::from(self.rate)).round() as usize;
+                    self.send(Command::Load(spec.deck(), from));
+                }
+            }
         }
         self.spec = Some(spec);
     }
@@ -664,6 +780,39 @@ impl Player {
         self.close();
         self.output.shutdown();
     }
+}
+
+/// The controls to turn to get from one set of effects to another, or `None` if a new set
+/// has to be made.
+fn turns(old: &Spec, new: &Spec) -> Option<Vec<Command>> {
+    let mut commands = Vec::new();
+    let effects = old.song.effects.iter().zip(&new.song.effects);
+    for (effect, (old, new)) in effects.enumerate() {
+        // An effect that is taken out or put in, or a control that goes back to its default.
+        let gone = old.values.keys().any(|id| !new.values.contains_key(id));
+        if old.on != new.on || old.kind != new.kind || gone {
+            return None;
+        }
+        for (&control, &value) in &new.values {
+            if old.values.get(&control) != Some(&value) {
+                commands.push(Command::Set {
+                    effect,
+                    control,
+                    value,
+                });
+            }
+        }
+    }
+    if commands.len() > MOST_TURNED {
+        return None;
+    }
+    if (old.trim_db, old.louder_db) != (new.trim_db, new.louder_db) {
+        commands.push(Command::Loudness {
+            trim_db: new.trim_db,
+            louder_db: new.louder_db,
+        });
+    }
+    Some(commands)
 }
 
 fn make_render(links: Sender<Link>) -> MakeRender {
