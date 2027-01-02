@@ -72,7 +72,7 @@ mod tests {
     use super::*;
     use crate::band::{Playback, playback_with};
     use crate::row::MakeEffect;
-    use crate::{BLOCK, Sides, Sounds, export, render_frames, start};
+    use crate::{BLOCK, FADED, Sides, Sounds, export, render_frames, start};
 
     fn stop(id: NodeId, latency: u32, inputs: &[NodeId]) -> Stop {
         Stop {
@@ -694,7 +694,14 @@ mod tests {
                 BLOCK,
                 30_000,
             );
-            let whole = export(&song, &Sounds::default(), playback(), RATE, &mut |_| true);
+            let whole = export(
+                &song,
+                &Sounds::default(),
+                playback(),
+                RATE,
+                FADED,
+                &mut |_| true,
+            );
             (start, whole.unwrap().unwrap())
         };
         let expected = sound(None);

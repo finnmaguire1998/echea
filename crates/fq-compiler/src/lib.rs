@@ -5,6 +5,7 @@
 
 mod align;
 mod band;
+mod bounce;
 mod file;
 #[cfg(test)]
 mod large_song;
@@ -21,6 +22,7 @@ use fq_engine::player::PatternError;
 use fq_model::{Command, LoopRange, Song, Track, TrackId};
 
 pub use band::{Band, Fault, Playback, TrackError, playback, playback_with_workers, track_notes};
+pub use bounce::{Bounce, Part, bounce};
 pub use file::{FileLoop, FilePlay, FileStart};
 pub use moves::track_moves;
 pub use sounds::Sounds;
@@ -146,18 +148,20 @@ pub fn render_to_end(
         return Err(PatternError::BadTiming);
     }
     let playback = playback(sample_rate, BLOCK, make_device);
-    export(song, sounds, playback, sample_rate, carry_on)
+    export(song, sounds, playback, sample_rate, FADED, carry_on)
 }
 
 /// Does the rest of [`render_to_end`]. The engine must be new, and take blocks of [`BLOCK`].
+/// The end has faded once it stays below `faded`.
 fn export(
     song: &Song,
     sounds: &Sounds,
     playback: Playback,
     sample_rate: u32,
+    faded_below: f32,
     carry_on: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Option<Sides>, PatternError> {
-    let mut song = song.clone();
+    let mut song = song.playable().into_owned();
     let no_loop = LoopRange {
         on: false,
         ..song.loop_range()
@@ -224,7 +228,7 @@ fn export(
             continue;
         }
         for i in from.max(end + late)..to {
-            let faded = left[i].abs() < FADED && right[i].abs() < FADED;
+            let faded = left[i].abs() < faded_below && right[i].abs() < faded_below;
             quiet = if faded { quiet + 1 } else { 0 };
             if quiet >= gap + rate / 2 {
                 // Nothing came, so the wait for it is not part of the sound.

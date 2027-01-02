@@ -675,6 +675,8 @@ impl Band {
     ///
     /// The error names a track that cannot be played, once the engine has everything else.
     pub fn update(&mut self, song: &Song, sounds: &Sounds) -> Result<bool, TrackError> {
+        // A frozen track plays its file.
+        let song = &*song.playable();
         let samples_per_tick = song.tempo().samples_per_tick(self.sample_rate.into());
         let mut part = Part::of(song);
         part.end = if self.open_ended {
