@@ -54,7 +54,7 @@ pub enum Picture {
 }
 
 /// Where 100 Hz, 1 kHz and 10 kHz are from left to right.
-const MARKS: &[(f32, &str)] = &[(0.23299, "100"), (0.56632, "1k"), (0.89966, "10k")];
+pub const MARKS: &[(f32, &str)] = &[(0.23299, "100"), (0.56632, "1k"), (0.89966, "10k")];
 
 /// Where the pictures of a filter end, in hertz and in dB.
 const LOWEST: f32 = 20.0;
@@ -70,7 +70,7 @@ const STILL: f32 = 1e-4;
 const PEAK_STEPS: i32 = 12;
 /// The curves of the effects are worked out for this, the usual rate of a sound device. At
 /// 44.1 kHz only the very top differs a little.
-const CURVE_RATE: f32 = 48_000.0;
+pub const CURVE_RATE: f32 = 48_000.0;
 /// How far the Tone effect's picture goes up and down, in dB.
 const BANDS_DB: f32 = 24.0;
 /// Where the points of its low and high shelf are, well inside what each changes.
@@ -470,17 +470,17 @@ fn named(parameter: Option<&ParameterDescriptor>, value: f32) -> String {
 }
 
 /// The frequency at this place from left to right.
-fn hertz_at(x: f32) -> f32 {
+pub fn hertz_at(x: f32) -> f32 {
     LOWEST * 10_f32.powf(OCTAVES_TEN * x)
 }
 
 /// Where a frequency is from left to right.
-fn across(hertz: f32) -> f32 {
+pub fn across(hertz: f32) -> f32 {
     (hertz / LOWEST).log10() / OCTAVES_TEN
 }
 
 /// To a tenth of a dB, which is finer than anyone hears.
-fn rounded(db: f32) -> f32 {
+pub fn rounded(db: f32) -> f32 {
     (db * 10.0).round() / 10.0
 }
 
@@ -490,13 +490,13 @@ fn peak_db(resonance: f32) -> f32 {
     resonance - 3.0
 }
 
-/// A line through what `height` gives at each frequency, and through those in `also`, where
+/// The points of a line through what `height` gives at each frequency, and through those in `also`, where
 /// the curve turns sharply.
-fn curve(
+pub fn curve(
     steps: usize,
     also: impl IntoIterator<Item = f32>,
     height: impl Fn(f32) -> f32,
-) -> Drawing {
+) -> Vec<[f32; 2]> {
     let mut line: Vec<_> = (0..=steps)
         .map(|i| {
             let x = i as f32 / steps as f32;
@@ -510,7 +510,7 @@ fn curve(
             line.insert(place, [x, height(hertz)]);
         }
     }
-    Drawing::Line(line)
+    line
 }
 
 fn filtered(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
@@ -530,7 +530,7 @@ fn filtered(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, V
             words(filter::RESONANCE).to_lowercase().replace("db", "dB")
         ),
     };
-    (line, vec![point])
+    (Drawing::Line(line), vec![point])
 }
 
 fn bands(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
@@ -558,7 +558,7 @@ fn bands(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<
         ),
         point(HIGH_POINT_HERTZ, high, words(tone::HIGH)),
     ];
-    (line, points)
+    (Drawing::Line(line), points)
 }
 
 fn range(parameter: &ParameterDescriptor) -> Option<(f32, f32)> {
@@ -678,10 +678,7 @@ fn kept(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<P
             ..heard(|id| Some(value(id)))
         };
         let near = (-PEAK_STEPS..=PEAK_STEPS).map(|i| cutoff * (i as f32 / 64.0).exp2());
-        match curve(LINE_STEPS, near, |hertz| height(heard.filter_db(hertz))) {
-            Drawing::Line(line) => line,
-            _ => Vec::new(),
-        }
+        curve(LINE_STEPS, near, |hertz| height(heard.filter_db(hertz)))
     };
     let (cutoff, amount) = (value(CUTOFF), value(SHAPE_AMOUNT));
     let point = Point {
@@ -1306,6 +1303,7 @@ mod tests {
                         match drawing {
                             Drawing::Line(line)
                             | Drawing::Bars(line)
+                            | Drawing::Level(line, _)
                             | Drawing::Around(line, _) => places.extend(line),
                             Drawing::Two(line, other) => {
                                 places.extend(line.into_iter().chain(other));

@@ -352,7 +352,7 @@ pub fn shown(value: f64, unit: &str, silent: bool) -> String {
         "s" => format!("{} s", number(value, 1)),
         "dB" if silent && value <= f64::from(SILENT_DB) => "Off".into(),
         "dB" => format!("{} dB", number(value, 1)),
-        "octaves" => format!("{} oct", number(value, 1)),
+        "octaves" | "oct" => format!("{} oct", number(value, 1)),
         KEY => piano_roll::name(value.round() as u8),
         _ => format!("{} {unit}", number(value, 0)),
     }

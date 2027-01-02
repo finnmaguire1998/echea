@@ -361,6 +361,11 @@ pub struct Studio<O> {
     history: History,
     /// The undo step for the notes that a held key is changing.
     note_step: Option<StepId>,
+    /// The point of an equaliser whose width was just scrolled. More scrolling there goes on
+    /// with the same undo step.
+    scrolled_point: Option<(DeviceId, usize)>,
+    /// The equaliser whose chosen point gets the keyboard once the song shows.
+    point_to_focus: Option<DeviceId>,
     /// The same for the clips.
     clip_step: Option<StepId>,
     /// The effects that were copied. They belong to the song, and go when it does.
@@ -633,6 +638,8 @@ impl<O: Output> Studio<O> {
             going: None,
             history,
             note_step: None,
+            scrolled_point: None,
+            point_to_focus: None,
             clip_step: None,
             copied_effects: Vec::new(),
             effect_drag: None,
@@ -965,7 +972,13 @@ impl<O: Output> Studio<O> {
             self.refresh();
             return true;
         }
-        if (down || !(continues || self.pressed)) && !self.tracks.joins_volume(event) {
+        let scrolls = matches!(event, Event::Scroll { .. });
+        if !(scrolls || continues) {
+            self.scrolled_point = None;
+        }
+        let scrolls_on = scrolls && self.scrolled_point.is_some();
+        if (down || !(continues || self.pressed || scrolls_on)) && !self.tracks.joins_volume(event)
+        {
             self.history.end_step();
             self.note_step = None;
             self.clip_step = None;
@@ -1029,6 +1042,7 @@ impl<O: Output> Studio<O> {
         self.follow_naming_search(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
+        let mut points_used = false;
         for (id, action) in outcome.actions {
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
@@ -1049,6 +1063,12 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.tracks.list.respond(id, &action) {
                 self.change_tracks(asked, Some(event), text);
+                continue;
+            }
+            if let Some(edits) = self.follow_points(id, &action) {
+                points_used = true;
+                sound_edits.extend(edits);
+                redraw = true;
                 continue;
             }
             if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
@@ -1207,7 +1227,11 @@ impl<O: Output> Studio<O> {
         }
         redraw |= self.open_context_by_key(event, text);
         self.edit_notes();
-        self.change_sound(sound_edits);
+        if !self.change_sound(sound_edits) && points_used {
+            // Which point is chosen is not in the song.
+            self.show_sound();
+        }
+        self.focus_point();
         if matches!(event, Event::PointerUp { .. } | Event::PointerCancel) {
             if !self.tracks.keeps_step() {
                 self.history.end_step();
@@ -1823,6 +1847,7 @@ impl<O: Output> Studio<O> {
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
         self.sound_panel.show(&mut self.tree, song, track, heard);
+        self.listen_to_point();
         self.sound_panel.set_listening(
             &mut self.tree,
             self.sound.listening().map(|listen| listen.effect),

@@ -1,6 +1,6 @@
 //! Adds and shapes effects as a person would.
 
-use fq_devices::{echo, effect_presets::effect_presets, filter, reverb, utility};
+use fq_devices::{echo, effect_presets::effect_presets, equaliser, filter, reverb, utility};
 use fq_model::{Chain, ControlId, DeviceId, Effect, Pad, PadInfo, Song, Track};
 use fq_ui::{dial::Dial, tree::Key};
 
@@ -788,7 +788,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 7] = [
+const OTHERS: [(usize, &[&str], &str, &str); 8] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -803,7 +803,7 @@ const OTHERS: [(usize, &[&str], &str, &str); 7] = [
     ),
     (
         3,
-        &["Add a tone effect", "equaliser", "treble", "eq"],
+        &["Add a tone effect", "treble", "mids", "rumble"],
         "Tone",
         "freequency.tone",
     ),
@@ -831,6 +831,12 @@ const OTHERS: [(usize, &[&str], &str, &str); 7] = [
         &["Add a compressor", "squash", "punch", "glue", "dynamics"],
         "Compressor",
         "freequency.compressor",
+    ),
+    (
+        8,
+        &["Add an equaliser", "equaliser", "harsh", "bell", "notch"],
+        "Equaliser",
+        "freequency.equaliser",
     ),
 ];
 
@@ -873,6 +879,10 @@ fn other_effects_are_added_from_the_row_and_from_find() {
 #[test]
 fn each_control_of_the_other_effects_works() {
     for (item, _, _, kind) in OTHERS {
+        // Its dials are about one point at a time. See `equaliser_tests`.
+        if kind == equaliser::ID {
+            continue;
+        }
         for by in BOTH {
             let mut t = Test::with_effects(0);
             t.add_kind(EFFECTS[item].1, by);
@@ -1064,8 +1074,8 @@ fn each_effects_card_fits_in_the_smallest_window() {
 #[test]
 fn a_ready_made_setting_sets_the_dials_in_one_step() {
     for (item, kind) in EFFECTS.into_iter().map(|e| e.1).enumerate() {
-        // The filter has its settings in its menu. See `filter_tests`.
-        if kind == fq_devices::filter::ID {
+        // These have their settings in the menu. See `filter_tests` and `equaliser_tests`.
+        if [filter::ID, equaliser::ID].contains(&kind) {
             continue;
         }
         let presets = effect_presets(kind);
@@ -1148,8 +1158,8 @@ fn a_setting_is_the_same_after_saving_quitting_and_opening() {
 #[test]
 fn every_settings_name_fits_in_the_smallest_window() {
     for (item, (name, kind)) in EFFECTS.into_iter().enumerate() {
-        // The filter has its settings in its menu. See `filter_tests`.
-        if kind == fq_devices::filter::ID {
+        // These have their settings in the menu. See `filter_tests` and `equaliser_tests`.
+        if [filter::ID, equaliser::ID].contains(&kind) {
             continue;
         }
         let mut t = Test::with_effects(0);
@@ -1426,6 +1436,7 @@ fn the_instruments_card_has_no_menu() {
 }
 
 mod arpeggiator_tests;
+mod equaliser_tests;
 mod filter_tests;
 mod synth_tests;
 

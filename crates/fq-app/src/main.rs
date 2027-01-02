@@ -15,6 +15,7 @@ mod crowded;
 mod drop;
 mod edge_scroll;
 mod effect_row;
+mod equaliser_panel;
 mod export;
 mod feedback;
 mod file_browser;

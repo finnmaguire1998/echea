@@ -17,7 +17,7 @@ use fq_devices::{
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, equaliser, filter,
     presets::{self, Preset},
     reverb, sampler, tone, utility,
 };
@@ -42,6 +42,7 @@ use crate::{
     compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
+    equaliser_panel::Followed,
     knobs::Target,
     label::Label,
     level::Level,
@@ -73,7 +74,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 8] = [
+const PANEL_EFFECTS: [&str; 9] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -82,6 +83,7 @@ const PANEL_EFFECTS: [&str; 8] = [
     crush::ID,
     drive::ID,
     compressor::ID,
+    equaliser::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -1109,7 +1111,10 @@ impl SoundPanel {
         self.effects.iter_mut().fold(false, |changed, card| {
             let on = card.effect.is_some() && card.effect == listening;
             let parts = card.compressor.as_mut();
-            changed | parts.is_some_and(|parts| parts.set_listening(tree, on))
+            let points = card.points.as_mut();
+            changed
+                | parts.is_some_and(|parts| parts.set_listening(tree, on))
+                | points.is_some_and(|points| points.set_listening(tree, on))
         })
     }
 
@@ -1529,11 +1534,46 @@ impl SoundPanel {
         edits.find(|edits| !edits.is_empty()).unwrap_or_default()
     }
 
+    /// What an action on the points of an equaliser asks for, and which effect that is. `None`
+    /// if it is about something else. Show the song afterwards, even if there are no edits.
+    pub fn follow_points(
+        &mut self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+        song: &Song,
+    ) -> Option<(DeviceId, Followed)> {
+        self.row.iter().find_map(|place| {
+            let card = &mut self.effects[*place];
+            let effect = card.effect?;
+            let sound = song.effect(effect)?.sound();
+            let followed = card.follow_points(tree, id, action, (sound, effect))?;
+            Some((effect, followed))
+        })
+    }
+
+    /// Which point of this effect is chosen, counted from 0. `None` if it is no equaliser that
+    /// shows.
+    pub fn chosen_point(&self, effect: DeviceId) -> Option<Option<usize>> {
+        let mut cards = self.row.iter().map(|place| &self.effects[*place]);
+        let card = cards.find(|card| card.effect == Some(effect))?;
+        Some(card.points.as_ref()?.chosen())
+    }
+
+    /// What has the keyboard after a point of this equaliser was added, chosen or taken away.
+    pub fn point_focus(&self, effect: DeviceId) -> Option<WidgetId> {
+        let mut cards = self.row.iter().map(|place| &self.effects[*place]);
+        let card = cards.find(|card| card.effect == Some(effect))?;
+        // The menu can add another.
+        Some(card.points.as_ref()?.focus().unwrap_or(card.menu))
+    }
+
     /// Whether the widget is in the card of an effect.
     pub fn is_in_effect(&self, id: WidgetId) -> bool {
         let mut cards = self.row.iter().map(|place| &self.effects[*place]);
         cards.any(|card| {
-            let types = card.panel.as_ref();
+            let types = card.points.as_ref().map(|points| &points.parts);
+            let types = types.or(card.panel.as_ref());
             card.list == Some(id)
                 || card.controls().iter().any(|control| control.id == id)
                 || types.is_some_and(|panel| panel.types.contains(&id))
@@ -2075,7 +2115,9 @@ impl SoundPanel {
     /// The widgets of the panel of the effect at this place, if it has one.
     #[cfg(test)]
     pub fn filter(&self, place: usize) -> Option<crate::filter_panel::Parts> {
-        self.effects[*self.row.get(place)?].panel.clone()
+        let card = &self.effects[*self.row.get(place)?];
+        let points = card.points.as_ref().map(|points| points.parts.clone());
+        card.panel.clone().or(points)
     }
 
     /// The widgets of the compressor at this place.
@@ -2155,7 +2197,10 @@ impl SoundPanel {
         let controls = effect.unwrap_or(&self.now().shown.controls);
         // The card itself stands for what has no dial or list.
         let card = self.now().card;
-        let controls = controls.iter().filter(move |c| c.id != card);
+        // Only the chosen point of an equaliser has dials.
+        let points = self.chosen_card().and_then(|card| card.points.as_ref());
+        let shows = move |id| points.is_none_or(|points| points.parts.dials.contains(&id));
+        let controls = controls.iter().filter(move |c| c.id != card && shows(c.id));
         controls.map(|c| (c.id, &c.parameter))
     }
 
@@ -2359,6 +2404,30 @@ mod tests {
             self
         }
 
+        /// Adds an equaliser with this many points, and the longest words.
+        fn with_equaliser(mut self, points: usize) -> Self {
+            use fq_devices::equaliser::{ID, frequency, gain, on, shape};
+            let id = DeviceId::new(98);
+            let effect = Box::new(Effect::new(ID));
+            let add = Command::AddEffect(Chain::Track(TrackId::new(0)), id, 0, effect);
+            self.song.apply(add).unwrap();
+            for place in 0..points {
+                for (control, value) in [
+                    (on(place), 1.0),
+                    // A high shelf.
+                    (shape(place), 2.0),
+                    (frequency(place), 12_500.0),
+                    (gain(place), -17.5),
+                ] {
+                    let set = Command::SetControl(id, ControlId(control.0), Some(value));
+                    self.song.apply(set).unwrap();
+                }
+            }
+            self.panel.choose(Some(id));
+            self.show();
+            self
+        }
+
         fn tab(&mut self) -> WidgetId {
             let mut services = Services {
                 text: &mut self.text,
@@ -2389,7 +2458,9 @@ mod tests {
                 Body::Message(id) => ids.push(*id),
                 Body::Panel(panel) => {
                     ids.extend(panel.tabs);
-                    ids.extend([panel.sentence, panel.picture]);
+                    ids.push(panel.sentence);
+                    ids.extend(panel.side);
+                    ids.push(panel.picture);
                     ids.extend(panel.row);
                     ids.extend(&panel.dials);
                 }
@@ -2670,14 +2741,16 @@ mod tests {
 
     #[test]
     fn tab_visits_everything_shown_in_order() {
-        for (size, page, waves) in [
+        let pages = [
             (LARGE, 0, 0),
             (LARGE, 1, 1),
             (LARGE, 2, 2),
             (SMALL, 0, 0),
             (SMALL, 0, 2),
-        ] {
+        ];
+        for ((size, page, waves), points) in pages.iter().flat_map(|p| [0, 8].map(|n| (*p, n))) {
             let mut test = Test::new(size).with_panels().with_echoes(2);
+            test = test.with_equaliser(points);
             for _ in 0..waves {
                 test.ask(Request::AddWave);
             }
@@ -2697,7 +2770,8 @@ mod tests {
                 for id in widgets {
                     let children = test.tree.children(id);
                     if let Some(graph) = test.tree.get::<Graph>(id) {
-                        order.extend(children.iter().take(graph.points().len()));
+                        let points = children.iter().enumerate();
+                        order.extend(points.filter(|(i, _)| graph.is_there(*i)).map(|(_, id)| id));
                     } else if !children.is_empty() {
                         order.extend(children);
                     } else if test.tree.get::<Label>(id).is_none()
@@ -2731,13 +2805,16 @@ mod tests {
                     (2, Some(1), 0),
                     (8, Some(2), 2),
                     (1, None, 0),
+                    (3, None, 0),
+                    (4, None, 0),
                 ] {
-                    // The last is a compressor, and not an echo.
+                    // One is a compressor. 3 and 4 are an equaliser, without points and full.
                     let mut test = Test::with(size, kind);
-                    test = if count == 1 {
-                        test.with_compressor()
-                    } else {
-                        test.with_echoes(count)
+                    test = match count {
+                        1 => test.with_compressor(),
+                        3 => test.with_equaliser(0),
+                        4 => test.with_equaliser(8),
+                        _ => test.with_echoes(count),
                     };
                     let what = format!("{count} on {kind} in {size:?}, {page:?}, {waves}");
                     if kind == drum_kit::ID {
@@ -2805,13 +2882,17 @@ mod tests {
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
-            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1, 3].map(|e| (*k, e))) {
+            for (kind, effects) in kinds
+                .iter()
+                .flat_map(|k| [0, 2, 8, 1, 3, 4, 5].map(|e| (*k, e)))
+            {
                 let mut test = Test::with(Size::new(16_000.0, size.h), kind);
-                // 3 is a compressor, and not three echoes.
-                test = if effects == 3 {
-                    test.with_compressor()
-                } else {
-                    test.with_echoes(effects)
+                // 3 is a compressor. 4 and 5 are an equaliser, without points and full.
+                test = match effects {
+                    3 => test.with_compressor(),
+                    4 => test.with_equaliser(0),
+                    5 => test.with_equaliser(8),
+                    _ => test.with_echoes(effects),
                 };
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
@@ -2843,8 +2924,16 @@ mod tests {
                         count += 1;
                     }
                 }
-                // A compressor is one effect.
-                assert!(count > 2 + 10 * if effects == 3 { 1 } else { effects });
+                // From 3 to 5, it is one effect.
+                assert!(
+                    count
+                        > 2 + 10
+                            * if (3..6).contains(&effects) {
+                                1
+                            } else {
+                                effects
+                            }
+                );
             }
         }
     }

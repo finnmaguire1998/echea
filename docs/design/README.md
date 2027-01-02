@@ -15,6 +15,7 @@ The project owner approved this look on 29 December 2026. Open [approved-look.ht
 - **Short, calm movement:** 120 to 250 ms, and none while dragging, typing, scrolling or editing notes.
 - **Notes and clips may fade while the song plays.** Notes that are not heard dim by 30% and clips by 20%, over 0.25 s. What is heard returns to its normal colour over 0.15 s and dims again over 0.5 s, and everything is back within 0.4 s of Stop. Nothing gets brighter than it is when stopped, and chosen or dragged notes never change.
 - **The compressor's picture moves with the sound,** as [compressor.png](compressor.png) shows. It holds the last four seconds, which drift to the left while the song plays or while the card's level is up, and otherwise stand still. It is information, so it also moves with Reduce motion. Soft tints of the track's colour, and no glow or flashing.
+- **The equaliser uses the Filter's panel,** as [equaliser.png](equaliser.png) shows. Its points are white, so that they stand out from the line, and only the chosen one is filled. The sound behind the line in the third picture comes later.
 - **Levels move with the sound.** The coloured line beside a track rises at once with its loudness and sinks from full to nothing in 0.3 s, over a faint line of full height. Behind the notes of a clip, a soft shape in the track's colour (15% on Charcoal and Black, 25% on Light) keeps how loud each part was. A shape that no longer fits fades away in 0.16 s. Nothing glows or flashes.
 
 ## Sizes

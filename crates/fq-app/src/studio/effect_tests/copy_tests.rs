@@ -62,6 +62,9 @@ impl Test {
         match by {
             Mouse => {
                 let point = [popup.x + 20.0, popup.y + popup.h - 17.0];
+                // A long menu has to scroll to its last item.
+                let delta = [0.0, 1_000.0];
+                self.send(Event::Scroll { point, delta });
                 self.drag(point, point);
             }
             Keyboard => {
