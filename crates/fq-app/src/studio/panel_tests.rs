@@ -1,6 +1,6 @@
 //! The Instruments panel.
 
-use fq_devices::presets::{KITS, PRESETS};
+use fq_devices::presets::{KITS, ORGANS, PRESETS};
 use fq_model::Track;
 use fq_ui::{scroll::ScrollArea, tree::Key};
 
@@ -332,7 +332,8 @@ fn typing_searches_and_plays_no_note_and_escape_clears() {
     assert!(!t.hears_a_note(), "a letter is text");
     t.lift('a');
     t.key(Key::Escape);
-    assert_eq!(t.listed_names().len(), KITS.len() + PRESETS.len());
+    let every = KITS.len() + PRESETS.len() + ORGANS.len();
+    assert_eq!(t.listed_names().len(), every);
     assert_eq!(t.studio.song(), &before);
 }
 
@@ -874,5 +875,19 @@ fn nothing_is_drawn_again_after_the_list_has_scrolled() {
     t.studio.update();
     for _ in 0..5 {
         assert!(!t.studio.update());
+    }
+}
+
+#[test]
+fn find_names_the_organ_s_sounds_and_says_which_tracks_have_them() {
+    let mut t = Test::new();
+    for sound in ORGANS {
+        let action = ActionId::Preset(sound.id);
+        assert_eq!(t.studio.name_of(action), format!("Sound: {}", sound.name));
+        // The first track is a synth.
+        assert_eq!(
+            t.studio.refusal(action),
+            Some("Only organ tracks have these sounds.")
+        );
     }
 }

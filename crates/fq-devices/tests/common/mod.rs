@@ -273,7 +273,7 @@ pub fn check_safety(make: impl Fn() -> Box<dyn Device>, silent_after: f64) {
     );
 }
 
-fn never_uses_the_heap(device: &mut dyn Device, ids: &[ParameterId]) {
+pub fn never_uses_the_heap(device: &mut dyn Device, ids: &[ParameterId]) {
     prepare(device, RATE, 256);
     let sound = noise(256, 11);
     let (mut left, mut right) = ([0.0; 256], [0.0; 256]);

@@ -17,6 +17,7 @@ mod level;
 pub mod limiter;
 mod lines;
 pub mod one_drum;
+pub mod organ;
 mod percussion;
 pub mod phrases;
 pub mod presets;
@@ -38,6 +39,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         synth::ID => Box::new(synth::Synth::new()),
         drum_kit::ID => Box::new(drum_kit::DrumKit::new()),
         sampler::ID => Box::new(sampler::Sampler::new()),
+        organ::ID => Box::new(organ::Organ::new()),
         recorded::ID => Box::new(recorded::Recorded::new()),
         sound_track::ID => Box::new(sound_track::SoundTrack::new()),
         echo::ID => Box::new(echo::Echo::new()),
@@ -65,6 +67,7 @@ mod tests {
             synth::ID,
             drum_kit::ID,
             sampler::ID,
+            organ::ID,
             recorded::ID,
             sound_track::ID,
             echo::ID,
@@ -89,7 +92,7 @@ mod tests {
 
     #[test]
     fn an_unknown_id_makes_nothing() {
-        for id in ["", "freequency.organ", "freequency.synth ", "Echea.Synth"] {
+        for id in ["", "freequency.piano", "freequency.synth ", "Echea.Synth"] {
             assert!(create(id).is_none(), "{id:?}");
         }
     }

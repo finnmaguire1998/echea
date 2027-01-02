@@ -10,7 +10,7 @@ use fq_devices::{
     arpeggiator, compressor, crush, drive,
     drum::DrumKind,
     drum_kit, echo, filter, one_drum,
-    presets::{Category, KITS, PRESETS, PresetId},
+    presets::{Category, KITS, ORGANS, PRESETS, PresetId},
     reverb, tone, utility,
 };
 use fq_model::Scale;
@@ -466,7 +466,13 @@ pub fn all() -> Vec<ActionId> {
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
-    all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
+    all.extend(
+        PRESETS
+            .iter()
+            .chain(KITS)
+            .chain(ORGANS)
+            .map(|preset| Preset(preset.id)),
+    );
     all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
         PadChoice::Color,
@@ -785,7 +791,11 @@ impl ActionId {
         // An instrument from a pack is not in `all()`, so `Shortcuts` could not keep its keys,
         // and giving it some would only take them from something else.
         if let Self::Preset(id) = self
-            && !PRESETS.iter().chain(KITS).any(|preset| preset.id == id)
+            && !PRESETS
+                .iter()
+                .chain(KITS)
+                .chain(ORGANS)
+                .any(|preset| preset.id == id)
         {
             return false;
         }
@@ -976,7 +986,11 @@ impl ActionId {
             Self::MovePad(_) => "drum swap rearrange reorder",
             Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
             Self::Preset(id) => {
-                let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
+                let preset = PRESETS
+                    .iter()
+                    .chain(KITS)
+                    .chain(ORGANS)
+                    .find(|preset| preset.id == id);
                 match preset.map(|preset| preset.category) {
                     Some(Category::Drums) => "drum kit preset",
                     Some(Category::Bass) => "bass preset",
@@ -1749,6 +1763,8 @@ mod tests {
             synth
                 .into_iter()
                 .chain(101..=116)
+                // The organ's.
+                .chain(901..=905)
                 .map(|preset| format!("sound.{preset}")),
         );
         ids.extend(

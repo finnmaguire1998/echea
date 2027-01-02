@@ -5,7 +5,7 @@
 
 use fq_engine::device::ParameterId;
 
-use crate::{controls::*, drum_kit, synth};
+use crate::{controls::*, drum_kit, organ, synth};
 
 /// Permanent. Never reuse or renumber one, because saved songs refer to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3980,11 +3980,108 @@ pub const KITS: &[Preset] = &[
     },
 ];
 
+/// The organ's ready-made sounds.
+pub const ORGANS: &[Preset] = &[
+    Preset {
+        id: PresetId(901),
+        name: "Warm Parlour",
+        category: Category::Organ,
+        about: "Full, warm",
+        also: "chords gospel soul",
+        values: &[],
+    },
+    Preset {
+        id: PresetId(902),
+        name: "Stairwell Stab",
+        category: Category::Organ,
+        about: "Short, punchy",
+        also: "house stab dance knock",
+        values: &[
+            (organ::SLIDERS[0], 100.0),
+            (organ::SLIDERS[1], 0.0),
+            (organ::SLIDERS[2], 0.0),
+            (organ::SLIDERS[3], 80.0),
+            (organ::SLIDERS[4], 0.0),
+            (organ::SLIDERS[5], 0.0),
+            (organ::SLIDERS[6], 0.0),
+            (organ::SLIDERS[7], 0.0),
+            (organ::SLIDERS[8], 0.0),
+            (organ::CLICK, 10.0),
+            (organ::KNOCK, 90.0),
+            (organ::SPEAKER, organ::SPEAKER_OFF),
+        ],
+    },
+    Preset {
+        id: PresetId(903),
+        name: "Sunday Choir",
+        category: Category::Organ,
+        about: "Wide, soaring",
+        also: "gospel church full bright",
+        values: &[
+            (organ::SLIDERS[0], 100.0),
+            (organ::SLIDERS[1], 100.0),
+            (organ::SLIDERS[2], 90.0),
+            (organ::SLIDERS[3], 75.0),
+            (organ::SLIDERS[4], 55.0),
+            (organ::SLIDERS[5], 60.0),
+            (organ::SLIDERS[6], 45.0),
+            (organ::SLIDERS[7], 50.0),
+            (organ::SLIDERS[8], 65.0),
+            (organ::CLICK, 20.0),
+            (organ::KNOCK, 0.0),
+            (organ::SPEAKER, organ::SPEAKER_FAST),
+        ],
+    },
+    Preset {
+        id: PresetId(904),
+        name: "Velvet Lantern",
+        category: Category::Organ,
+        about: "Dark, mellow",
+        also: "jazz soft deep quiet",
+        values: &[
+            (organ::SLIDERS[0], 90.0),
+            (organ::SLIDERS[1], 100.0),
+            (organ::SLIDERS[2], 60.0),
+            (organ::SLIDERS[3], 0.0),
+            (organ::SLIDERS[4], 0.0),
+            (organ::SLIDERS[5], 0.0),
+            (organ::SLIDERS[6], 0.0),
+            (organ::SLIDERS[7], 0.0),
+            (organ::SLIDERS[8], 0.0),
+            (organ::CLICK, 0.0),
+            (organ::KNOCK, 0.0),
+            (organ::SPEAKER, organ::SPEAKER_SLOW),
+        ],
+    },
+    Preset {
+        id: PresetId(905),
+        name: "Tin Whistle",
+        category: Category::Organ,
+        about: "Thin, bright",
+        also: "reed high lead airy",
+        values: &[
+            (organ::SLIDERS[0], 0.0),
+            (organ::SLIDERS[1], 80.0),
+            (organ::SLIDERS[2], 0.0),
+            (organ::SLIDERS[3], 0.0),
+            (organ::SLIDERS[4], 0.0),
+            (organ::SLIDERS[5], 90.0),
+            (organ::SLIDERS[6], 0.0),
+            (organ::SLIDERS[7], 0.0),
+            (organ::SLIDERS[8], 70.0),
+            (organ::CLICK, 45.0),
+            (organ::KNOCK, 40.0),
+            (organ::SPEAKER, organ::SPEAKER_SLOW),
+        ],
+    },
+];
+
 /// The sounds that come with this kind of instrument. Empty if it has none.
 pub fn of(kind: &str) -> &'static [Preset] {
     match kind {
         synth::ID => PRESETS,
         drum_kit::ID => KITS,
+        organ::ID => ORGANS,
         _ => &[],
     }
 }
@@ -4031,6 +4128,33 @@ mod tests {
         assert_eq!(kits, expected);
         assert!(KITS.iter().all(|p| p.category == Category::Drums));
         assert!(PRESETS.iter().all(|p| p.category != Category::Drums));
+    }
+
+    #[test]
+    fn the_organ_has_five_sounds_of_its_own() {
+        let descriptor = organ::Organ::new().descriptor();
+        assert_eq!(of(organ::ID).len(), 5);
+        assert!(ORGANS[0].values.is_empty());
+        for (i, sound) in ORGANS.iter().enumerate() {
+            let name = sound.name;
+            assert_eq!(sound.category, Category::Organ);
+            assert!(
+                PRESETS
+                    .iter()
+                    .chain(KITS)
+                    .all(|p| p.id != sound.id && p.name != name)
+            );
+            assert!(
+                ORGANS[..i]
+                    .iter()
+                    .all(|o| o.id != sound.id && o.values != sound.values)
+            );
+            for (id, value) in sound.values {
+                let control = descriptor.parameters.iter().find(|p| p.id == *id);
+                let control = control.expect("the organ has this control");
+                assert_eq!(control.limit(*value), Some(*value), "{name}: {id:?}");
+            }
+        }
     }
 
     #[test]

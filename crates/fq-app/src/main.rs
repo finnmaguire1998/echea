@@ -45,6 +45,7 @@ mod move_lane;
 mod new_sound_file;
 mod note_edits;
 mod options;
+mod organ_panel;
 mod outputs;
 mod pack_window;
 mod packs;

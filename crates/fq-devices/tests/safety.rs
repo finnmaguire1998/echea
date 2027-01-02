@@ -11,6 +11,7 @@ use fq_devices::controls::{
 };
 use fq_devices::drum_kit::DrumKit;
 use fq_devices::one_drum::{IDS, OneDrum};
+use fq_devices::organ::Organ;
 use fq_devices::recorded::{self, Recorded};
 use fq_devices::sampler::{self, Sampler};
 use fq_devices::silent::Silent;
@@ -106,6 +107,14 @@ fn playing_never_uses_the_heap() {
         let mut drum = OneDrum::new(kind);
         play_at_random(&mut drum, 1_000, 8.0, |random| random as u8, no_sound);
     }
+    // Level goes up to 6 dB, which doubles what is otherwise at most 1.
+    play_at_random(
+        &mut Organ::new(),
+        5_000,
+        2.0,
+        |random| random as u8,
+        no_sound,
+    );
     play_at_random(
         &mut Click::new(),
         5_000,
