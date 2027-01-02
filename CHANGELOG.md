@@ -14,6 +14,8 @@ The first version. It runs on macOS.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.
+- Give a song a title, artist, album, year and cover picture, which exported files carry.
+- Drag a part or a whole track out of the app as a sound file, or export one from its menu.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 
