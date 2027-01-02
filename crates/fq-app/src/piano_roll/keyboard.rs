@@ -53,6 +53,10 @@ impl PianoRoll {
     /// whether it means anything here.
     pub fn command_arrow(&mut self, key: Key, shift: bool) -> bool {
         let is_sideways = matches!(key, Key::Left | Key::Right);
+        if is_sideways && self.lane_place().is_some() && !self.is_dragging() {
+            self.lane_sideways(key == Key::Right, shift, false, true);
+            return true;
+        }
         if !is_sideways || self.chosen.is_empty() || self.is_dragging() {
             return false;
         }
