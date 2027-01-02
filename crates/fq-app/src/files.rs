@@ -21,7 +21,7 @@ use fq_format::{
     EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version,
     second_copy::original_of,
 };
-use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track};
+use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice};
 
 use crate::{
     drop::Over,
@@ -1714,6 +1714,14 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         Command::SetDetails(Box::new(to.details().clone())),
     );
     edit(&mut song, Command::SetLoop(to.loop_range()));
+    if song.words() != to.words() {
+        let words = Splice {
+            at: 0,
+            remove: song.words().len(),
+            insert: to.words().to_vec(),
+        };
+        edit(&mut song, Command::SpliceWords(words));
+    }
     debug_assert!(song == *to, "the edits led to another song");
     edits
 }

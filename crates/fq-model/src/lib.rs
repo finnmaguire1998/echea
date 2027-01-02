@@ -28,11 +28,13 @@ mod sound_note;
 mod swing;
 mod timing;
 mod track;
+pub mod words;
 mod zone;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use fq_time::{TICKS_PER_QUARTER, Tempo};
 
@@ -57,6 +59,7 @@ pub use sound_note::SoundNote;
 pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
+pub use words::WordLine;
 pub use zone::{SoundFile, Zone};
 
 /// The highest pitch and velocity in MIDI.
@@ -192,11 +195,15 @@ pub enum Command {
     /// Changes everything about a pad but its sound. To take its notes along when it
     /// changes note, make a [`ChangeNote`](Self::ChangeNote) for each in the same step.
     ChangePad(PadId, PadInfo),
+    /// Replaces some lines of the words.
+    SpliceWords(words::Splice),
 }
 
 /// Why a command was refused. The song has not changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditError {
+    /// A line of the words is not allowed, there are too many, or they are not there.
+    BadWords,
     /// There is no such note.
     MissingNote,
     /// There is no such track.
@@ -290,6 +297,7 @@ pub enum EditError {
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::BadWords => "the words cannot be changed like that",
             Self::MissingNote => "that note no longer exists",
             Self::MissingTrack => "that track no longer exists",
             Self::MissingClip => "that clip no longer exists",
@@ -348,6 +356,8 @@ pub struct Song {
     main_volume_db: f32,
     details: Details,
     loop_range: LoopRange,
+    /// Shared, so that a copy of the song costs little.
+    words: Arc<Vec<WordLine>>,
     /// From top to bottom. Never empty.
     tracks: Vec<(TrackId, Track)>,
     /// The clip that each note is in, so that no edit has to look for it.
@@ -374,6 +384,7 @@ impl PartialEq for Song {
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
             && self.sound_notes == other.sound_notes
+            && self.words == other.words
     }
 }
 
@@ -395,6 +406,7 @@ impl Default for Song {
                 on: true,
             },
             tracks: vec![(TrackId(0), track)],
+            words: Arc::default(),
             clip_of: HashMap::new(),
             next_track: 1,
             next_clip: 1,
@@ -470,6 +482,12 @@ impl Song {
         &self.details
     }
 
+    /// The words of the song, in the order that they are read.
+    pub fn words(&self) -> &[WordLine] {
+        &self.words
+    }
+
+    /// The part that repeats while the song plays.
     pub fn key(&self) -> Option<Key> {
         self.key
     }
@@ -668,6 +686,7 @@ impl Song {
     /// Makes a change, and returns the command that takes it back.
     pub fn apply(&mut self, command: Command) -> Result<Command, EditError> {
         Ok(match command {
+            Command::SpliceWords(splice) => Command::SpliceWords(self.splice_words(splice)?),
             Command::AddTrack(id, place, track) => {
                 self.add_track(id, place, *track)?;
                 Command::RemoveTrack(id)
@@ -900,6 +919,27 @@ impl Song {
                 pads.sort_by_key(|(_, pad)| pad.info.note);
                 Command::ChangePad(id, old)
             }
+        })
+    }
+
+    /// Returns the change that takes this one back.
+    fn splice_words(&mut self, splice: words::Splice) -> Result<words::Splice, EditError> {
+        let words::Splice { at, remove, insert } = splice;
+        let end = at
+            .checked_add(remove)
+            .filter(|end| *end <= self.words.len());
+        let end = end.ok_or(EditError::BadWords)?;
+        let length = self.words.len() - remove;
+        let fits = insert.len() <= WordLine::MOST.saturating_sub(length);
+        if !fits || !insert.iter().all(WordLine::is_allowed) {
+            return Err(EditError::BadWords);
+        }
+        let added = insert.len();
+        let removed = Arc::make_mut(&mut self.words).splice(at..end, insert);
+        Ok(words::Splice {
+            at,
+            remove: added,
+            insert: removed.collect(),
         })
     }
 

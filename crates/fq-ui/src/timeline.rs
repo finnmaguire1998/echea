@@ -1,6 +1,11 @@
 //! Finding what is visible on a timeline, and scrolling and zooming it.
 
-use std::ops::{Range, RangeInclusive};
+use std::{
+    ops::{Range, RangeInclusive},
+    time::{Duration, Instant},
+};
+
+use crate::Glide;
 
 /// When something starts and how long it lasts, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +41,66 @@ pub fn crop(edges: Range<f64>, view: Range<f32>) -> Range<f32> {
     let (low, high) = (view.start - MARGIN, view.end + MARGIN);
     let place = |edge: f64| edge.clamp(low.into(), high.into()) as f32;
     place(edges.start)..place(edges.end)
+}
+
+/// Takes a view over a moment from where it was to where it has just been put, such as
+/// when it is fitted or turns a page. It lets go as soon as anything else moves the view.
+#[derive(Clone, Debug)]
+pub struct AxisGlide {
+    /// The first and last units in the view that it left.
+    from: [f64; 2],
+    goal: Axis,
+    /// The start and scale that it set last, to tell whether anything else has.
+    set: [f64; 2],
+    glide: Glide,
+}
+
+impl AxisGlide {
+    /// `axis` has just been moved on from `before`. Puts it back there, and returns what
+    /// takes it on again. `None` if it did not move, or `before` had no view yet.
+    pub fn new(before: &Axis, axis: &mut Axis, time: Duration) -> Option<Self> {
+        if before.view <= 0.0 || (before.start, before.scale) == (axis.start, axis.scale) {
+            return None;
+        }
+        let goal = std::mem::replace(axis, before.clone());
+        Some(Self {
+            from: [before.start, before.start + before.view / before.scale],
+            goal,
+            set: [before.start, before.scale],
+            glide: Glide::new(time),
+        })
+    }
+
+    /// Where the view is going.
+    pub fn goal(&self) -> &Axis {
+        &self.goal
+    }
+
+    /// Moves the view on. Returns whether the glide is over: because it has arrived, or
+    /// because something else moved the view.
+    pub fn follow(&mut self, axis: &mut Axis, now: Instant) -> bool {
+        if [axis.start, axis.scale] != self.set {
+            return true;
+        }
+        // What there is to see, and the room for it, can change on the way.
+        (self.goal.content, self.goal.view) = (axis.content, axis.view);
+        self.goal.settle();
+        let part = f64::from(self.glide.progress(now));
+        if part >= 1.0 {
+            *axis = self.goal.clone();
+            return true;
+        }
+        let to = [
+            self.goal.start,
+            self.goal.start + axis.view / self.goal.scale,
+        ];
+        let [start, end] = [0, 1].map(|i| self.from[i] + (to[i] - self.from[i]) * part);
+        axis.start = start;
+        axis.scale = axis.view / (end - start);
+        axis.fitted = false;
+        self.set = [axis.start, axis.scale];
+        false
+    }
 }
 
 /// The shortest that a scroll bar can be, so that it is easy to hold.
@@ -267,6 +332,46 @@ mod tests {
     fn excludes_spans_that_only_touch_the_view() {
         let spans = [Span::new(0, 100), Span::new(100, 100), Span::new(200, 100)];
         assert_eq!(visible_range(&spans, 100, 100..200), 1..2);
+    }
+
+    /// An axis 100 points long over 1,000 units, showing from 0 to 100.
+    fn near() -> Axis {
+        let mut axis = Axis::new(1_000.0, 0.01..=10.0);
+        axis.set_view(100.0);
+        axis.set_scale(1.0);
+        axis
+    }
+
+    #[test]
+    fn a_glide_takes_the_view_there_and_ends_exactly() {
+        let (before, mut axis) = (near(), near());
+        axis.fit();
+        let goal = axis.clone();
+        let time = Duration::from_millis(100);
+        let mut glide = AxisGlide::new(&before, &mut axis, time).unwrap();
+        assert_eq!(axis, before);
+        let start = Instant::now();
+        assert!(!glide.follow(&mut axis, start));
+        assert_eq!(axis.visible(), 0.0..100.0);
+        assert!(!glide.follow(&mut axis, start + Duration::from_millis(50)));
+        let seen = axis.visible();
+        assert!((seen.end - 887.5).abs() < 0.01, "{seen:?}");
+        assert!(glide.follow(&mut axis, start + time));
+        assert_eq!(axis, goal);
+    }
+
+    #[test]
+    fn a_glide_lets_go_when_something_else_moves_the_view() {
+        let (before, mut axis) = (near(), near());
+        axis.turn_page(500.0);
+        let mut glide = AxisGlide::new(&before, &mut axis, Duration::from_secs(1)).unwrap();
+        let start = Instant::now();
+        glide.follow(&mut axis, start);
+        axis.scroll_by(30.0);
+        let moved = axis.clone();
+        assert!(glide.follow(&mut axis, start + Duration::from_millis(10)));
+        assert_eq!(axis, moved);
+        assert!(AxisGlide::new(&moved, &mut axis, Duration::from_secs(1)).is_none());
     }
 
     #[test]

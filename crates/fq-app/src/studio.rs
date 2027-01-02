@@ -58,7 +58,7 @@ use crate::{
     pack_window::PackWindow,
     packs::Library,
     panel_file, part_length,
-    piano_roll::{NoteAction, PianoRoll},
+    piano_roll::{Cause, NoteAction, PianoRoll},
     rail::Rail,
     record_file, reshape_panel,
     shell::{
@@ -140,6 +140,9 @@ mod tracks;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;
+mod words;
+#[cfg(test)]
+mod words_tests;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
 use go_to::{Going, Position};
@@ -173,12 +176,14 @@ const QUANTISE_WIDTH: f32 = 70.0;
 const RESHAPE_WIDTH: f32 = 72.0;
 const STEPS_WIDTH: f32 = 56.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
-const TABS: [&str; 3] = ["Notes", "Sound", "Mixer"];
+/// The last one is there only while it shows, so that it takes no room from the tools.
+const TABS: [&str; 4] = ["Notes", "Sound", "Mixer", "Words"];
 /// As they are while the chosen track holds sound, which has no notes.
-const SOUND_TABS: [&str; 3] = ["Wave", "Sound", "Mixer"];
+const SOUND_TABS: [&str; 4] = ["Wave", "Sound", "Mixer", "Words"];
 const NOTES: usize = 0;
 const SOUND: usize = 1;
 const MIXER: usize = 2;
+const WORDS: usize = 3;
 /// The pitch and velocity that let a new preset be heard. This is middle C.
 const TRY_SOUND: (u8, u8) = (60, 100);
 /// How often to look for news from the sound device.
@@ -272,6 +277,8 @@ struct Ids {
     show_keys: WidgetId,
     sound: Panel,
     mixer: Panel,
+    words: Panel,
+    words_full: WidgetId,
     status: WidgetId,
     start_empty: WidgetId,
     /// Chooses the sound output.
@@ -352,6 +359,7 @@ impl Ids {
                 },
                 self.sound.clone(),
                 self.mixer.clone(),
+                self.words.clone(),
             ],
             gives_way: self.lane,
             folding_tools: [self.reshape, self.quantise],
@@ -370,6 +378,7 @@ impl Ids {
             sounds: self.sounds,
             packs: self.packs,
             details: self.details,
+            words_full: self.words_full,
         }
     }
 }
@@ -482,6 +491,7 @@ pub struct Studio<O> {
     reshaping: Reshaping,
     tracks: Tracks,
     mixer: Mixer,
+    words: words::Words,
     /// The tracks to hear instead of all. It is no part of the song.
     solo: BTreeSet<TrackId>,
     live: Live,
@@ -575,6 +585,7 @@ impl<O: Output> Studio<O> {
         let root = tree.root();
         let (mut sound_panel, mut list) = (None, None);
         let mut mixer = None;
+        let (mut words_panel, mut words) = (None, None);
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
@@ -630,7 +641,7 @@ impl<O: Output> Studio<O> {
             },
             turn_loop,
             divider: tree.add(root, Divider::default()),
-            tabs: tree.add(root, Tabs::new("Panel", &TABS).height(shell::TABS)),
+            tabs: tree.add(root, Tabs::new("Panel", &TABS[..WORDS]).height(shell::TABS)),
             steps: tree.add(root, steps_button(false, &shortcuts)),
             length_slot: {
                 length_slot = tree.add(root, LengthSlot::default());
@@ -673,6 +684,14 @@ impl<O: Output> Studio<O> {
                 sound_panel.insert(panel).panel()
             },
             mixer: mixer.insert(Mixer::new(&mut tree, root)).panel(),
+            words: {
+                let panel = *words_panel.insert(words::add_panel(&mut tree, root));
+                Panel {
+                    id: panel[0],
+                    focus: panel[0],
+                    tools: Vec::new(),
+                }
+            },
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
             status: tree.add(root, Label::new("")),
@@ -693,6 +712,11 @@ impl<O: Output> Studio<O> {
                 .id(),
             feedback: tree.add(root, feedback::feedback_box()),
             details: tree.add(root, DetailsBox::new()),
+            words_full: {
+                let panel = words_panel.expect("the panel was just added");
+                let added = words.insert(words::Words::new(&mut tree, root, panel));
+                added.full
+            },
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -767,6 +791,7 @@ impl<O: Output> Studio<O> {
             reshaping: Reshaping::default(),
             tracks,
             mixer,
+            words: words.expect("the words were just added"),
             solo: BTreeSet::new(),
             live: Live::default(),
             loader: Loader::new(),
@@ -924,6 +949,8 @@ impl<O: Output> Studio<O> {
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
+        self.tracks.list.timeline().set_motion(motion);
+        self.roll().set_motion(motion);
     }
 
     /// The time that the next frame shows.
@@ -1170,6 +1197,10 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            if self.answer_words(id, &action, text) {
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.mixer.respond(id, &action) {
                 self.follow_mixer(asked, event, text);
                 redraw = true;
@@ -1396,6 +1427,9 @@ impl<O: Output> Studio<O> {
             return self.cancel_drag(text);
         }
         if escape && !outcome.used && !self.pressed {
+            if self.leave_words(text) {
+                return true;
+            }
             if self.is_previewing() {
                 self.silence();
                 return true;
@@ -1759,7 +1793,9 @@ impl<O: Output> Studio<O> {
         *button.expect("this widget is a button") = own_window_button(index, &self.shortcuts);
         self.shell().show_panel(index);
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
-        tabs.expect("this widget is the tabs").select(index);
+        let tabs = tabs.expect("this widget is the tabs");
+        tabs.set_tabs(tab_names(self.ids.holds_sound, index));
+        tabs.select(index);
         self.to_panel |= focus;
     }
 
@@ -2188,6 +2224,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         let undone = self.history.undo();
         if undone {
+            self.roll().expect(Cause::History);
             self.choose_after(&before);
             self.show_song();
             self.choose_again(&before, chosen);
@@ -2209,6 +2246,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         let redone = self.history.redo();
         if redone {
+            self.roll().expect(Cause::History);
             self.choose_after(&before);
             self.show_song();
             self.choose_again(&before, chosen);
@@ -2624,6 +2662,7 @@ impl<O: Output> Studio<O> {
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
+        changed |= self.show_words();
         changed |= self.follow_crowding();
         self.show_note_actions();
         let can_quantise = self.song().notes().next().is_some();
@@ -2642,6 +2681,7 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") =
                 quantise_button(can_quantise, &self.shortcuts);
         }
+        let words = self.words_hint();
         let progress = self.export_progress();
         let exported = self.exported.as_ref().map(|(text, _)| text.clone());
         let export = progress.or(exported);
@@ -2686,6 +2726,7 @@ impl<O: Output> Studio<O> {
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
+        let text = text.or(words.as_deref());
         let is_starter = text.is_none() && self.files.is_starter();
         let status = match text {
             Some(text) => text,
@@ -2873,7 +2914,11 @@ fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
     };
     let button = icon_button(Icon::Record, name, ActionId::Record, shortcuts)
         .about("Records the notes you play, on your computer keyboard or a MIDI keyboard.");
-    lit_if(recording, button)
+    if recording {
+        lit_if(recording, button).swelling()
+    } else {
+        button
+    }
 }
 
 /// Lit while the metronome is on.
@@ -2951,6 +2996,12 @@ fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
         (Icon::Expand, "Expand", about)
     };
     icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
+}
+
+/// The tabs while this one shows.
+fn tab_names(holds_sound: bool, shown: usize) -> &'static [&'static str] {
+    let all: &[&str; 4] = if holds_sound { &SOUND_TABS } else { &TABS };
+    &all[..if shown == WORDS { all.len() } else { WORDS }]
 }
 
 /// What gives the section of this tab a window.
@@ -3310,6 +3361,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod movement_tests;
 #[cfg(test)]
 mod new_sound_tests;
 #[cfg(test)]

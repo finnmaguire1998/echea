@@ -18,6 +18,7 @@ pub mod look;
 pub mod menu;
 pub mod meter;
 mod motion;
+pub use motion::{AT_ONCE, Glide, SLIDE};
 pub mod number;
 pub mod piano;
 pub mod scroll;

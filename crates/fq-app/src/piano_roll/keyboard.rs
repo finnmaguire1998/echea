@@ -247,6 +247,7 @@ impl PianoRoll {
                     self.pitch = note.pitch;
                     let commands = self.place_notes(&[(id, note)]);
                     self.commands.extend(commands);
+                    self.expect(Cause::Add);
                     // Not chosen, so the arrows carry on along the grid.
                     self.chosen.clear();
                     self.remember(note);

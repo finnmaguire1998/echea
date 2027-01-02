@@ -1472,6 +1472,16 @@ impl PaintCtx<'_> {
         movements.ask((self.id, part), target, time, self.now)
     }
 
+    /// The time that this frame shows, for a widget that keeps a movement of its own.
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// What may move by itself.
+    pub fn motion(&self) -> Motion {
+        self.motion
+    }
+
     /// The same for a place or a size. Goes there at once unless motion is
     /// [`Full`](Motion::Full).
     pub fn slide(&self, part: u8, target: f32, time: Duration) -> f32 {

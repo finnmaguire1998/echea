@@ -7,7 +7,7 @@
 
 use fq_model::{
     Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundNote,
-    SoundTimes, TrackId,
+    SoundTimes, TrackId, words::Splice,
 };
 use fq_time::Tempo;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,8 @@ use crate::{
     song_file::{
         ClipData, ControlData, DetailsData, EffectData, InfoData, InstrumentData, LoopData,
         MovesData, MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData,
-        SoundClipData, SwingData, TimingData, TrackData, ZoneData, key_of_text, key_text, pad_ids,
+        SoundClipData, SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text,
+        pad_ids,
     },
 };
 
@@ -29,9 +30,10 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, version 19 no swing, and version 20 no title, artist or cover. Edits that follow recovered ones go into the same
-/// file, so lines of this version can come after a first line that says an older one.
-const VERSION: u32 = 21;
+/// no clips of sound, version 19 no swing, version 20 no words, and version 21 no title, artist or
+/// cover. Edits that follow recovered ones go into the same file, so lines of this version can
+/// come after a first line that says an older one.
+const VERSION: u32 = 22;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -132,6 +134,12 @@ enum Line {
         moves: MovesData,
     },
     Loop(LoopData),
+    /// Lines of the words taken out and put in.
+    Words {
+        at: usize,
+        remove: usize,
+        insert: Vec<WordData>,
+    },
     /// The clip, and how much closer to the grid it is heard. `null` is as played.
     Timing(u64, Option<TimingData>),
     /// The song's key, or "none".
@@ -279,6 +287,11 @@ impl Line {
                 source,
                 licence,
             } => Command::SetSoundNote(file, SoundNote { source, licence }),
+            Self::Words { at, remove, insert } => Command::SpliceWords(Splice {
+                at,
+                remove,
+                insert: insert.into_iter().map(WordData::line).collect(),
+            }),
             Self::AddEffect {
                 track,
                 pad,
@@ -446,6 +459,11 @@ fn line(edit: &Command) -> Line {
         },
         Command::SetPartKey(clip, key) => Line::PartKey(clip.number(), key.map(key_text)),
         Command::SetLoop(range) => Line::Loop(LoopData::new(*range)),
+        Command::SpliceWords(splice) => Line::Words {
+            at: splice.at,
+            remove: splice.remove,
+            insert: splice.insert.iter().map(WordData::new).collect(),
+        },
         Command::AddEffect(chain, id, at, effect) => Line::AddEffect {
             track: match chain {
                 Chain::Track(track) => Some(track.number()),

@@ -34,6 +34,7 @@ mod file_strip;
 mod files;
 mod filter_panel;
 mod folders_file;
+mod glides;
 mod go_to;
 mod instruments;
 mod kept_file;
@@ -51,6 +52,7 @@ mod menu_bar;
 mod midi;
 mod mixer;
 mod move_lane;
+mod movement;
 mod new_sound_file;
 mod note_edits;
 mod options;
@@ -100,6 +102,7 @@ mod wave_button;
 mod wave_view;
 mod window_file;
 mod windows;
+mod words;
 
 use std::{
     ffi::c_void,
