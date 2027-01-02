@@ -235,6 +235,8 @@ struct Playing {
     /// The line of the note that sounds, and what it was when its key came up.
     line: Line,
     sounding: Option<NoteKey>,
+    /// The sample on which the last slide started.
+    slid_at: u64,
     silent_for: usize,
 }
 
@@ -389,7 +391,8 @@ impl DeepBass {
                 self.held[self.count] = held;
                 self.count += 1;
                 if let Some(playing) = &mut self.playing {
-                    if slides {
+                    // One that has died away cannot be heard sliding, so hit again.
+                    if slides && playing.stage != Stage::Silent {
                         playing.slide_to(held, slide);
                     } else {
                         playing.hit(held);
@@ -429,7 +432,7 @@ impl DeepBass {
                 if let Some(playing) = &mut self.playing
                     && playing.sounding == Some(key)
                 {
-                    playing.line = line;
+                    playing.bend(line);
                 }
             }
             DeviceEvent::MoveNote { .. } => {}
@@ -501,6 +504,7 @@ impl Playing {
             clock: 0,
             line: Line::ZERO,
             sounding: None,
+            slid_at: u64::MAX,
             silent_for: FLUSH,
         };
         playing.offset.jump(offset);
@@ -535,6 +539,19 @@ impl Playing {
         self.pitch.jump(now - f64::from(self.line.at(self.clock)));
         self.pitch.go(f64::from(held.pitch), seconds * self.rate);
         self.sounding = Some(held.key);
+        self.slid_at = self.clock;
+    }
+
+    /// Follows a new line for the note that sounds.
+    fn bend(&mut self, line: Line) {
+        // A note's own bend comes just after the note. The slide to it has not moved yet, so
+        // it still starts where it was heard.
+        if self.slid_at == self.clock && self.pitch.left > 0 {
+            let jump = f64::from(line.at(self.clock)) - f64::from(self.line.at(self.clock));
+            self.pitch.at -= jump;
+            self.pitch.step = (self.pitch.to - self.pitch.at) / self.pitch.left as f64;
+        }
+        self.line = line;
     }
 
     fn release(&mut self) {

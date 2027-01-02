@@ -10,7 +10,8 @@ use std::f64::consts::TAU;
 use common::{RATE, RATES, Random, Sound, heap_calls, prepare, set};
 use fq_devices::deep_bass::{DRIVE, DeepBass, HIT, ID, LENGTH, LEVEL, SLIDE, TONE};
 use fq_engine::device::{
-    Device, DeviceEvent, EventBuffer, NoteKey, ParameterId, ProcessContext, TimedEvent, Transport,
+    Device, DeviceEvent, EventBuffer, NoteControl, NoteKey, ParameterId, ProcessContext,
+    TimedEvent, Transport,
 };
 use fq_engine::plan::StereoMut;
 
@@ -378,4 +379,39 @@ fn turning_drive_while_a_note_sounds_never_makes_a_burst() {
         let most = 1.1 * steady(from).max(steady(to));
         assert!(turned <= most, "{from} to {to}: {turned} over {most}");
     }
+}
+
+#[test]
+fn a_note_that_overlaps_one_that_has_died_away_hits_again() {
+    let values = [(DRIVE, 0.0), (LENGTH, 0.1)];
+    // The first key is still down, long after its sound has ended.
+    let events = [on(0, 1, 33), on(24_000, 2, 45)];
+    let sound = play(&mut bass(&values, RATE), 30_000, &events, &[256]).0;
+    assert!(sound[20_000..24_000].iter().all(|sample| *sample == 0.0));
+    assert!(
+        sound[24_000..27_000]
+            .iter()
+            .any(|sample| sample.abs() > 0.1)
+    );
+}
+
+#[test]
+fn a_bend_at_the_start_of_an_overlapping_note_does_not_jump_the_slide() {
+    let values = [(HIT, 0.0), (DRIVE, 0.0), (TONE, 100.0), (SLIDE, 200.0)];
+    let bend = TimedEvent {
+        frame: 24_000,
+        event: DeviceEvent::MoveNote {
+            key: NoteKey(2),
+            control: NoteControl::Pitch,
+            from: 12.0,
+            to: 12.0,
+            samples: 0.0,
+        },
+    };
+    let events = [on(0, 1, 33), on(24_000, 2, 45), bend];
+    let sound = play(&mut bass(&values, RATE), 72_000, &events, &[256]).0;
+    // The slide starts from the note before, and ends an octave above the new one.
+    let start = hertz(&sound[24_000..26_000], RATE);
+    assert!((55.0..90.0).contains(&start), "{start}");
+    assert!(cents(hertz(&sound[48_000..], RATE), of_pitch(57)).abs() < 2.0);
 }
