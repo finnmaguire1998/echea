@@ -204,6 +204,11 @@ impl<O: Output> Studio<O> {
             (plan, label) = (Plan::Nothing, why);
         }
         if let Plan::Clip(..) | Plan::SoundTracks(..) = plan {
+            // Until a file has been read, whether it fits and how long it is are not known.
+            let unread = |path: &PathBuf| self.loader.length(path).is_none();
+            if files.paths.iter().any(unread) {
+                label = format!("{label} · Reading…");
+            }
             self.show_clip_outline(&plan, label, &mut hovering, text);
             self.hovering = Some(hovering);
             return;

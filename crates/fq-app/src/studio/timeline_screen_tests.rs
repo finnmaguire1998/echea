@@ -45,6 +45,13 @@ impl Test {
         [x, y]
     }
 
+    /// What the label says once the files have been read.
+    fn sign_once_read(&mut self, files: &[PathBuf], point: [f32; 2]) -> String {
+        self.sign_at(files, point);
+        self.wait_for_sounds();
+        self.sign_at(files, point)
+    }
+
     fn drop_sound(&mut self, file: &PathBuf, point: [f32; 2]) {
         self.drop_at(from_ref(file), Some(point));
         self.wait_for_sounds();
@@ -115,7 +122,7 @@ fn a_file_dragged_over_the_timeline_says_where_it_lands_and_lands_there() {
     let file = write(&folder.join("Vocal.wav"), &long(1));
     // A little after the grid line, which it starts on.
     let point = t.under_all(4 * BAR + 100);
-    let label = t.sign_at(from_ref(&file), point);
+    let label = t.sign_once_read(from_ref(&file), point);
     assert_eq!(label, "New track: “Vocal” at bar 5");
     assert!(t.sounds().is_empty(), "nothing changes until it is let go");
     t.drop_sound(&file, point);
@@ -138,7 +145,7 @@ fn a_file_dropped_on_a_sound_track_makes_a_clip_there_and_cuts_what_it_covers() 
     let [(_, end)] = places[..] else { panic!() };
     let file = write(&folder.join("Shout.wav"), &long(1));
     let point = t.over(1, BAR);
-    let label = t.sign_at(from_ref(&file), point);
+    let label = t.sign_once_read(from_ref(&file), point);
     assert_eq!(label, "“Shout” on Vocal at bar 2");
     t.drop_sound(&file, point);
     let [(name, places)] = &t.sounds()[..] else {
@@ -162,7 +169,7 @@ fn a_file_dropped_on_a_notes_track_or_below_makes_a_sound_track_there() {
     let first = write(&folder.join("First.wav"), &long(1));
     let point = t.over(0, 2 * BAR);
     assert_eq!(
-        t.sign_at(from_ref(&first), point),
+        t.sign_once_read(from_ref(&first), point),
         "New track: “First” at bar 3"
     );
     t.drop_sound(&first, point);
@@ -181,7 +188,7 @@ fn several_files_make_a_sound_track_each_from_one_start_as_one_step() {
         write(&folder.join("Drums.wav"), &long(2)),
     ];
     let point = t.under_all(BAR);
-    assert_eq!(t.sign_at(&files, point), "2 new tracks at bar 2");
+    assert_eq!(t.sign_once_read(&files, point), "2 new tracks at bar 2");
     t.drop_at(&files, Some(point));
     t.wait_for_sounds();
     let expected = named(&[("Bass", &[BAR]), ("Drums", &[BAR])]);
@@ -447,11 +454,26 @@ fn a_clip_is_as_long_as_its_sound_at_any_tempo_and_zoom() {
             t.send(Event::Zoom { point, amount });
             t.studio.layout(t.size, &mut t.text);
             let list = &t.studio.tracks.list;
-            let timeline = list.timeline();
-            let (from, to) = (timeline.place(0), timeline.place(end));
-            let exact = timeline.place(ticks);
-            assert!((to - exact).abs() <= 1.0, "{bpm} {zoom}: {to} {exact}");
-            assert!(to > from);
+            let area = list.clip_area(&t.studio.tree, 1, 0..ticks);
+            let area = area.expect("the clip is in view");
+            let mut scene = Scene::default();
+            t.studio.paint(&mut scene);
+            // The clip's box, as it is drawn. The timeline stops 12 points short at its right edge.
+            let is_box = |r: Rect| {
+                let short = area.x + area.w - (r.x + r.w);
+                r.h >= 30.0 && (r.x - area.x).abs() <= 1.0 && (-1.0..=13.0).contains(&short)
+            };
+            let quads: Vec<_> = scene
+                .items()
+                .filter_map(|(item, clip)| match item {
+                    Primitive::Quad { rect, .. } => Some(rect.intersect(clip)),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                quads.iter().any(|r| is_box(*r)),
+                "{bpm} {zoom}: nothing drawn at {area:?}"
+            );
         }
     }
 }
@@ -1323,7 +1345,7 @@ fn a_midi_file_beside_a_sound_does_not_change_what_the_label_says() {
     let midi = folder.join("Tune.mid");
     fs::write(&midi, b"MThd").unwrap();
     let point = t.under_all(0);
-    let label = t.sign_at(&[sound, midi], point);
+    let label = t.sign_once_read(&[sound, midi], point);
     assert_eq!(label, "New track: “Vocal” at bar 1");
 }
 
@@ -1342,4 +1364,16 @@ fn a_refused_file_that_has_been_mended_is_taken() {
     let label = format!("{label} / {}", t.sign_at(from_ref(&file), point));
     t.drop_sound(&file, point);
     assert_eq!(t.sound_clip_count(), 1, "{label} {}", t.status());
+}
+
+#[test]
+fn the_label_says_when_a_file_is_still_being_read() {
+    let (folder, mut t) = start();
+    let file = write(&folder.join("Vocal.wav"), &long(1));
+    let point = t.under_all(0);
+    let label = t.sign_at(from_ref(&file), point);
+    assert!(label.ends_with("· Reading…"), "{label}");
+    t.wait_for_sounds();
+    let label = t.sign_at(from_ref(&file), point);
+    assert!(!label.contains("Reading"), "{label}");
 }
