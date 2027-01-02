@@ -87,6 +87,7 @@ mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
+mod wave_view;
 mod window_file;
 mod windows;
 
