@@ -150,10 +150,22 @@ test('the button still works when the browser blocks storage', async ({ page, co
   await expect(page.getByRole('button', { name: `Switch to ${colorScheme}` })).toBeVisible();
 });
 
+// The menu that holds a link, opened by pressing its name, behind the menu button on a phone.
+const openTo = async (page, link) => {
+  if (phone(page)) {
+    const menu = page.getByRole('button', { name: 'Menu' });
+    if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click();
+  }
+  const href = await link.getAttribute('href');
+  const group = page.locator('header .group').filter({ has: page.locator(`a[href="${href}"]`) });
+  await group.locator('.top').press('Enter');
+  await expect(link).toBeVisible();
+};
+
 test('each header link opens its page, which it then marks', async ({ page }) => {
   for (const [path, heading] of [...pages.slice(1), pages[0]]) {
     const link = page.locator(`header a[data-page="${path}"]`);
-    if (phone(page) && path) await page.getByRole('button', { name: 'Menu' }).click();
+    if (path) await openTo(page, link);
     await link.click();
     // The home page's own name link stays on the page, so that the song keeps playing.
     await expect(page).toHaveURL(new RegExp(`/echea/${path}(#top)?$`));
@@ -177,9 +189,24 @@ test('the header links to the code on GitHub, and everything in it is easy to ta
     'https://github.com/finnmaguire1998/echea',
   );
   if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
-  for (const link of await page.locator('header a').all()) {
-    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  const tall = async (one) => expect((await one.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await tall(page.locator('header .name'));
+  await tall(page.locator('header .code'));
+  for (const group of await page.locator('header .group').all()) {
+    await tall(group.locator('.top'));
+    await group.locator('.top').press('Enter');
+    const panel = group.locator('.panel');
+    await expect(panel).toBeVisible();
+    for (const link of await panel.locator('a').all()) await tall(link);
+    // No menu runs off the side of the screen.
+    const box = await panel.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+    const { violations } = await new AxeBuilder({ page }).include('header').analyze();
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   }
+  // One menu is open at a time.
+  await expect(page.locator('header .panel:visible')).toHaveCount(1);
 });
 
 test('the header blurs what passes behind it', async ({ page }) => {
@@ -245,11 +272,81 @@ test('turning a track off dims it in the picture', async ({ page }) => {
   }
 });
 
-test('each inner page leads on to another', async ({ page }) => {
-  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/'], ['roadmap/', 'changelog/'], ['changelog/', 'roadmap/'], ['compare/', 'features/']]) {
+test('the foot of every page is a map of the whole site, which holds every page in the menus', async ({ page }) => {
+  const map = page.getByRole('navigation', { name: 'Site map' });
+  const read = (links) => links.evaluateAll((all) => all.map((one) => one.getAttribute('href')));
+  const inMenus = await read(page.locator('header nav a[data-page]'));
+  const inMap = await read(map.locator('a'));
+  for (const href of inMenus) expect(inMap).toContain(href);
+  for (const [path] of pages.slice(1)) expect(inMenus).toContain(`/echea/${path}`);
+  for (const path of [...pages.map(([p]) => p), 'help/', 'help/write-notes/', '404.html']) {
     await page.goto(`./${path}`);
-    await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
+    expect(await read(map.locator('a')), path).toEqual(inMap);
+    await expect(page.locator('main .next')).toHaveCount(0);
   }
+});
+
+test('every menu link to part of a page finds that part', async ({ page }) => {
+  const hrefs = await page.locator('header nav a[href*="#"]').evaluateAll((all) => all.map((one) => one.getAttribute('href')));
+  expect(hrefs.length).toBeGreaterThan(0);
+  for (const href of hrefs) {
+    await page.goto(href);
+    await expect(page.locator(`[id="${href.split('#')[1]}"]`)).toHaveCount(1);
+  }
+});
+
+test('a menu shuts with Escape, which hands the keyboard back to its name', async ({ page }) => {
+  if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
+  const group = page.locator('header .group').first();
+  await group.locator('.top').press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(group.locator('.panel a').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(group.locator('.panel')).toBeHidden();
+  await expect(group.locator('.top')).toBeFocused();
+});
+
+test('on a computer the menus share one sheet, which follows the mouse and changes height', async ({ page }) => {
+  test.skip(phone(page), 'a phone has no mouse to rest on a menu');
+  const [first, second] = await page.locator('header .group').all();
+  const sheet = page.locator('header .sheet');
+  const heights = async (group) => [(await group.locator('.panel').boundingBox()).height, (await sheet.boundingBox()).height];
+  await first.locator('.top').hover();
+  await expect(first.locator('.panel')).toBeVisible();
+  let [panel, behind] = await heights(first);
+  expect(behind).toBeCloseTo(panel, 0);
+  await first.locator('.top').click();
+  await expect(first.locator('.panel')).toBeVisible();
+  await second.locator('.top').hover();
+  await expect(second.locator('.panel')).toBeVisible();
+  await expect(first.locator('.panel')).toBeHidden();
+  [panel, behind] = await heights(second);
+  expect(behind).toBeCloseTo(panel, 0);
+  // Down into the menu keeps it open, and away from it shuts it.
+  await second.locator('.panel a').first().hover();
+  await page.waitForTimeout(400);
+  await expect(second.locator('.panel')).toBeVisible();
+  await page.mouse.move(5, page.viewportSize().height - 5);
+  await expect(sheet).toBeHidden();
+  await first.locator('.top').click();
+  await page.mouse.click(5, page.viewportSize().height - 5);
+  await expect(sheet).toBeHidden();
+});
+
+test('a menu moves only where movement is wanted', async ({ page }) => {
+  if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
+  const group = page.locator('header .group').first();
+  await group.locator('.top').press('Enter');
+  const panel = group.locator('.panel');
+  const moving = () => panel.evaluate((p) => parseFloat(getComputedStyle(p).transitionDuration) > 0
+    || getComputedStyle(p.querySelector('.col')).animationName !== 'none');
+  expect(await moving()).toBe(false);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await moving()).toBe(true);
+  const arrow = () => panel.evaluate((p) => parseFloat(getComputedStyle(p.querySelector('a b'), '::after').transitionDuration));
+  expect(await arrow()).toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await arrow()).toBe(0);
 });
 
 test('there is an icon, and a page for addresses that do not exist', async ({ page }) => {
@@ -336,29 +433,30 @@ test('the line follows the song where movement is welcome', async ({ page }) => 
 
 const phone = (page) => page.viewportSize().width <= 600;
 
-test('on a phone the page links are behind a menu button, and the header is one row', async ({ page }) => {
-  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+test('on a phone the menus are behind a menu button, and the header is one row', async ({ page }) => {
+  test.skip(!phone(page), 'the menus are always in the header on a wide screen');
   await page.goto('./');
   const menu = page.getByRole('button', { name: 'Menu' });
-  const link = page.locator('header nav a').first();
+  const group = page.locator('header .top').first();
   expect((await page.locator('header').boundingBox()).height).toBeLessThanOrEqual(53);
-  await expect(link).toBeHidden();
-  await menu.click();
+  await expect(group).toBeHidden();
+  await menu.tap();
   await expect(menu).toHaveAttribute('aria-expanded', 'true');
-  await expect(link).toBeVisible();
-  expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await group.tap();
+  await expect(page.locator('header .panel a').first()).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(link).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(group).toBeHidden();
   await expect(menu).toBeFocused();
 });
 
 test('on a phone the menu keeps the keyboard with it, and shuts when the keyboard leaves', async ({ page }) => {
-  test.skip(!phone(page), 'the links are always in the header on a wide screen');
+  test.skip(!phone(page), 'the menus are always in the header on a wide screen');
   await page.goto('./');
   const menu = page.getByRole('button', { name: 'Menu' });
   await menu.focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('header nav a').first()).toBeFocused();
+  await expect(page.locator('header .top').first()).toBeFocused();
   // Past the last thing in the header, the page must not be hidden behind the menu.
   await menu.focus();
   await page.keyboard.press('Tab');
@@ -401,11 +499,35 @@ test('on a phone the open menu shows a cross whose lines share a centre', async 
 test.describe('without scripts', () => {
   test.use({ javaScriptEnabled: false });
 
-  test('the page links are still in the header', async ({ page }) => {
+  test('the menus still open from the header', async ({ page }) => {
     await page.goto('./');
-    for (const name of ['Features', 'Performance', 'Technical']) {
+    for (const [group, name] of [['Features', 'All features'], ['Engineering', 'Technical'], ['Help', 'Write notes']]) {
+      await page.locator('header .top', { hasText: group }).click();
       await expect(page.locator('header').getByRole('link', { name })).toBeVisible();
     }
+  });
+
+  test('a menu stays open as the mouse moves down into it', async ({ page }) => {
+    test.skip(phone(page), 'a phone has no mouse to rest on a menu');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('./');
+    const top = page.locator('header .top').first();
+    const box = await top.boundingBox();
+    const link = page.locator('header .panel a').first();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(link).toBeVisible();
+    const to = await link.boundingBox();
+    // A step at a time, across the space between the name and its menu.
+    await page.mouse.move(box.x + box.width / 2, to.y + to.height / 2, { steps: 40 });
+    await expect(link).toBeVisible();
+  });
+
+  test('the keyboard can go straight on into a menu', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('./');
+    await page.locator('header .top').first().focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('header .panel a').first()).toBeFocused();
   });
 });
 
@@ -491,12 +613,11 @@ test.describe('help without scripts', () => {
   });
 });
 
-test('the header links to Help, and marks it on every help page', async ({ page }) => {
+test('the header marks Help on every help page, and the guide being read', async ({ page }) => {
   for (const name of help) {
     await page.goto(`./help/${name}`);
-    const link = page.locator('header a[data-page="help/"]');
-    await expect(link).toHaveAttribute('href', '/echea/help/');
-    await expect(link).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('header .top.here')).toHaveText('Help');
+    await expect(page.locator('header a[aria-current="page"]')).toHaveAttribute('href', `/echea/help/${name}`);
   }
 });
 

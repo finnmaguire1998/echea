@@ -276,6 +276,11 @@ pub trait Widget: Any {
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         None
     }
+    /// Whether Tab stays inside this widget while it shows, as in a window that covers
+    /// everything else.
+    fn holds_focus(&self) -> bool {
+        false
+    }
     /// Whether keys type into this widget, so that Space must reach it.
     fn takes_text(&self) -> bool {
         false
@@ -1138,8 +1143,19 @@ impl Tree {
             Some(Place::After(id)) => (index(id) + 1, index(id) + 1),
             None => (0, 0),
         };
-        let accepts =
-            |id: &&WidgetId| self.node(**id).focusable && self.window_of_widget(**id) == self.front;
+        let holder = order.iter().copied().find(|id| {
+            let node = self.node(*id);
+            let holds = node.widget.as_ref().is_some_and(|w| w.holds_focus());
+            node.shown && holds && self.window_of_widget(*id) == self.front
+        });
+        let inside = |id: WidgetId| {
+            holder.is_none_or(|holder| {
+                std::iter::successors(Some(id), |id| self.node(*id).parent).any(|id| id == holder)
+            })
+        };
+        let accepts = |id: &&WidgetId| {
+            self.node(**id).focusable && self.window_of_widget(**id) == self.front && inside(**id)
+        };
         let next = if back {
             let (earlier, later) = order.split_at(before);
             earlier.iter().rev().chain(later.iter().rev()).find(accepts)

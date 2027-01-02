@@ -139,6 +139,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The list of what may be wrong before an export, which covers everything too.
+    pub check: WidgetId,
     /// The words in the full window, which cover everything too.
     pub words_full: WidgetId,
 }
@@ -169,6 +171,7 @@ pub struct Shell {
     bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
+    check_open: bool,
     feedback_open: bool,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
@@ -204,6 +207,7 @@ impl Shell {
             bar_folded: false,
             finder_open: false,
             packs_open: false,
+            check_open: false,
             feedback_open: false,
             words_full: false,
             instruments_open: true,
@@ -242,6 +246,15 @@ impl Shell {
 
     pub fn set_packs_open(&mut self, open: bool) {
         self.packs_open = open;
+    }
+
+    /// Whether `Parts::check` covers everything.
+    pub fn is_check_open(&self) -> bool {
+        self.check_open
+    }
+
+    pub fn set_check_open(&mut self, open: bool) {
+        self.check_open = open;
     }
 
     /// Whether `Parts::finder` covers everything.
@@ -708,6 +721,10 @@ impl Widget for Shell {
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
+            }
+            if self.check_open {
+                ctx.layout_child(parts.check, max);
+                ctx.place_child(parts.check, 0.0, 0.0);
             }
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);

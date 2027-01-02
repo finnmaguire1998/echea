@@ -1,7 +1,6 @@
 ---
 import { readFileSync } from 'node:fs';
 import Base from '../layouts/Base.astro';
-import Next from '../components/Next.astro';
 import { lanes } from '../lanes.js';
 
 // The repository's changelog: "## version (note)", then paragraphs, "### group" and "- line".
@@ -48,5 +47,4 @@ import { version } from '../release.js';
 <div class="card" style={colour(group.name)}><h3>{group.name}</h3><ul>{group.lines.map((line) => <li>{words(line)}</li>)}</ul></div>
 ))}</div></div></div></section>
 ))}
-<Next path="roadmap/" name="Roadmap" about="What is coming next." />
 </Base>

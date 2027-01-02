@@ -2,6 +2,8 @@
 
 use fq_devices::drum_kit;
 use fq_format::SongId;
+
+use crate::muted_file;
 use fq_model::{
     Clip, ClipId, ClipTimes, LoopRange, Placed, PlacedSound, SoundTimes, Track, TrackId, TrackInfo,
     What, WhatSound,
@@ -200,6 +202,12 @@ impl<O: Output> Studio<O> {
     /// Save As makes another song of the same music, which is viewed the same way.
     pub(super) fn keep_heights(&mut self) {
         if self.tracks.heights_song != self.files.song_id() {
+            let old = self.tracks.heights_song.to_string();
+            if self.unmentioned.contains(&old) {
+                let new = self.files.song_id().to_string();
+                muted_file::set(&mut self.unmentioned, &new, true);
+                muted_file::save(self.folder.as_deref(), &self.unmentioned);
+            }
             self.save_heights();
         }
     }

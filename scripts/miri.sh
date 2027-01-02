@@ -5,7 +5,8 @@
 #        scripts/miri.sh --part K/N
 # Give a number only to measure how long the largest set takes with it. A run
 # with fewer than the default does not count as passing.
-# --part shares the thread orders between N machines (2 to 8), to finish sooner.
+# --part shares the thread orders, and the names of the largest set's tests,
+# between N machines (2 to 8), to finish sooner.
 # Run every part, from 1 to N, on the same commit: only all of them together pass.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -42,22 +43,27 @@ if ! grep -q '^miri' <<<"$installed" || ! grep -q '^rust-src' <<<"$installed"; t
   exit 1
 fi
 
+interpret() { # <arguments for cargo miri test...>
+  # Ordinary tests build these optimised. Here they are built as written.
+  cargo "+$nightly" miri test -p fq-engine --locked \
+    --config profile.dev.package.fq-engine.opt-level=0 \
+    --config profile.dev.package.fq-dsp.opt-level=0 "$@"
+}
+
 # Runs tests in several thread orders, and stops the script if any fail. Miri
 # already uses every core, so the sets run one after another.
 miri() { # <what it runs> <number of thread orders> <arguments for cargo miri test...>
   local start=$SECONDS status=0 from=0 to=$2
-  # A set with one order can't be shared, so the first part runs it.
+  # A set with one order can't be shared by orders, so the first part runs it,
+  # unless every part has tests of its own to run ($every_part).
   if [ "$2" -eq 1 ]; then
-    [ "$part" -eq 1 ] || return 0
+    [ "$part" -eq 1 ] || [ -n "${every_part:-}" ] || return 0
   else
     from=$(($2 * (part - 1) / parts))
     to=$(($2 * part / parts))
   fi
   echo "== $1, thread orders: $from to $((to - 1)) of $2"
-  # Ordinary tests build these optimised. Here they are built as written.
-  MIRIFLAGS="-Zmiri-many-seeds=$from..$to" cargo "+$nightly" miri test -p fq-engine --locked \
-    --config profile.dev.package.fq-engine.opt-level=0 \
-    --config profile.dev.package.fq-dsp.opt-level=0 "${@:3}" || status=$?
+  MIRIFLAGS="-Zmiri-many-seeds=$from..$to" interpret "${@:3}" || status=$?
   if [ $status -ne 0 ]; then
     echo "== Failed after $((SECONDS - start)) s. Miri found a problem, or could not run."
     exit $status
@@ -81,12 +87,26 @@ miri "Sounds that start in time" 1 --lib -- --quiet \
 miri "Random graphs" 8 --lib -- --quiet random_graphs
 # These four player tests each take many minutes here. They still run in
 # scripts/check.sh, and the player module has no unsafe code.
-miri "Every other test and documentation example" 1 -- --quiet \
-  --skip cue:: \
-  --skip the_loop_does_not_drift \
-  --skip repeated_edits_never_skip_or_repeat_a_note \
-  --skip an_edit_on_the_block_where_a_note_is_due_does_not_skip_it \
-  --skip random_use_leaves_no_note_stuck_and_never_clicks
+other=(--skip cue::
+  --skip the_loop_does_not_drift
+  --skip repeated_edits_never_skip_or_repeat_a_note
+  --skip an_edit_on_the_block_where_a_note_is_due_does_not_skip_it
+  --skip random_use_leaves_no_note_stuck_and_never_clicks)
+if [ "$parts" -eq 1 ]; then
+  miri "Every other test and documentation example" 1 -- --quiet "${other[@]}"
+else
+  # Too slow for one machine, so each part takes every Nth test by name.
+  listed=$(interpret --lib -- --list "${other[@]}")
+  share=$(sed -n 's/: test$//p' <<<"$listed" | awk -v n="$parts" -v p="$part" '(NR - 1) % n == p - 1')
+  if [ -z "$share" ]; then
+    echo "== Failed: no tests were listed for this part." >&2
+    exit 1
+  fi
+  # shellcheck disable=SC2086 # each name is one argument
+  every_part=yes miri "A share of every other test" 1 --lib -- --quiet --exact $share
+  miri "Documentation examples" 1 --doc -- --quiet "${other[@]}"
+  miri "Tests outside the library" 1 --test '*' -- --quiet "${other[@]}"
+fi
 
 if [ "$parts" -gt 1 ]; then
   echo "Part $part of $parts passed, in $SECONDS s, on commit $(git rev-parse HEAD)."

@@ -30,6 +30,23 @@ impl Test {
         self.command('e', false);
     }
 
+    /// Exports a song that has something wrong, through the list that says what.
+    pub fn export_anyway(&mut self) {
+        self.export();
+        assert!(self.studio.checking.is_some(), "the list opens");
+        let [export, ..] = self.studio.check_window.buttons();
+        self.click_on(export);
+    }
+
+    /// The same for a song that may or may not have something to say.
+    pub fn export_either_way(&mut self) {
+        self.export();
+        if self.studio.checking.is_some() {
+            let [export, ..] = self.studio.check_window.buttons();
+            self.click_on(export);
+        }
+    }
+
     /// Chooses where to export, and checks that it starts. It does not end until
     /// [`finish`](Self::finish) or a cancel, however fast the computer is.
     pub fn export_to(&mut self, place: PathBuf) -> String {
@@ -360,7 +377,7 @@ fn a_song_that_makes_no_sound_is_explained() {
         ..muted
     };
     t.studio.apply(Command::ChangeTrack(track, muted));
-    t.export();
+    t.export_anyway();
     // It can end before anything could look, so this does not check that it runs.
     t.choose_place(Some(folder.join("Tune.wav")));
     t.finish();
