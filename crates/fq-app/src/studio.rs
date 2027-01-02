@@ -1028,7 +1028,8 @@ impl<O: Output> Studio<O> {
             if let Some((effect, press)) = compressor {
                 self.press_compressor(effect, press);
                 redraw = true;
-                self.free_space(event, text);
+                // The keyboard stays where it is. Giving it back would bring the
+                // instrument's card into view, and take this one away.
                 continue;
             }
             match action {
