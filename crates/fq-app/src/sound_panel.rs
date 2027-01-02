@@ -838,6 +838,12 @@ impl SoundPanel {
         first + self.panels.len()
     }
 
+    /// Whether the picture of a pad's own sound comes before the card of the pad. It would be
+    /// out of sight after it in a small window.
+    fn picture_first(&self) -> bool {
+        self.pad.is_some() && self.now().file.is_some()
+    }
+
     fn cards_shown(&self) -> Vec<WidgetId> {
         let pad = self.pad.map(|_| self.pad_card.card);
         let instrument = self
@@ -847,8 +853,17 @@ impl SoundPanel {
         let panels = self.panels.iter();
         let panels = panels.filter_map(|panel| Some(synth?.panel(*panel).card));
         let effects = self.row.iter().map(|place| self.effects[*place].card);
-        let first = pad.into_iter().chain(instrument);
-        first.chain(panels).chain(effects).collect()
+        let first = if self.picture_first() {
+            [instrument, pad]
+        } else {
+            [pad, instrument]
+        };
+        first
+            .into_iter()
+            .flatten()
+            .chain(panels)
+            .chain(effects)
+            .collect()
     }
 
     /// Whether the track is a drum rack.
@@ -987,8 +1002,13 @@ impl SoundPanel {
 
     /// Makes Tab follow the order on the screen.
     fn put_in_order(&self, tree: &mut Tree) {
-        let instruments = std::iter::once(self.pad_card.card)
-            .chain(self.instruments.iter().map(|instrument| instrument.card));
+        let (pad, last) = if self.picture_first() {
+            (None, Some(self.pad_card.card))
+        } else {
+            (Some(self.pad_card.card), None)
+        };
+        let instruments = self.instruments.iter().map(|instrument| instrument.card);
+        let instruments = pad.into_iter().chain(instruments).chain(last);
         let effects = self.row.iter().map(|place| self.effects[*place].card);
         let synths = self.instruments.iter().filter_map(|i| i.synth.as_ref());
         let panels = synths.flat_map(|synth| synth.panels.iter().map(|panel| panel.card));

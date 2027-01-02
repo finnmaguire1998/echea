@@ -764,6 +764,29 @@ fn a_held_note_follows_the_loop_and_never_clicks() {
 }
 
 #[test]
+fn a_held_note_changes_while_the_loop_is_dragged() {
+    let folder = Folder::new();
+    let heard = |by: f32| {
+        // Quiet at first, and loud from the middle on.
+        let mut samples: Vec<_> = sine(48_000).iter().map(|s| s * 0.1).collect();
+        samples.extend(sine(48_000));
+        let mut t = Test::with_loop(&folder, &samples);
+        t.set_zone(0, [0, 20_000], 96_000);
+        t.wait(120_000);
+        t.play('a');
+        t.listen(4_800);
+        let [x, y] = t.handle(Edge::LoopEnd).unwrap();
+        t.press_with([x, y], 1, PLAIN);
+        t.send(Event::PointerMove { point: [x + by, y] });
+        // The button is still down.
+        t.wait(48_000);
+        t.listen(24_000)
+    };
+    let (still, dragged) = (heard(0.0), heard(300.0));
+    assert!(still > 0.0005 && dragged > 5.0 * still, "{still} {dragged}");
+}
+
+#[test]
 fn a_part_without_silence_that_repeats_is_saved() {
     let folder = Folder::new();
     let mut samples = vec![0.0; 24_000];
@@ -852,6 +875,24 @@ fn each_pad_shows_its_own_sound() {
 }
 
 #[test]
+fn tab_reaches_the_picture_of_a_pad_before_the_pad_itself() {
+    let folder = Folder::new();
+    let mut t = Test::with_pad(&folder, &kick());
+    t.focus(t.studio.sound_panel.replace().unwrap());
+    t.key(Key::Tab);
+    assert_eq!(t.focused(), Some(t.edge_keys()[0]));
+    let (volume, own) = (
+        t.studio.sound_panel.pad_card().card,
+        t.studio.sound_panel.cards()[0],
+    );
+    let x = |t: &Test, id| t.studio.tree.rect(id).x;
+    assert!(x(&t, own) < x(&t, volume));
+    // A drum without a sound file keeps the card of the pad first.
+    t.tap_pad(PAD + 2);
+    assert!(x(&t, t.studio.sound_panel.cards()[0]) > x(&t, volume));
+}
+
+#[test]
 fn a_sound_that_is_missing_or_being_read_has_no_edges() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
@@ -922,10 +963,18 @@ fn the_picture_fits_in_every_window() {
                     assert!(area.w >= 480.0, "{what}");
                 }
                 assert_eq!(t.edges(), Edge::ALL, "{what}");
-                t.reach(wave);
                 assert!(t.is_visible(wave), "{what}");
                 let dials: Vec<_> = t.studio.sound_panel.controls().map(|c| c.0).collect();
                 let area = t.studio.tree.rect(wave);
+                // All of it shows beside the pads, without scrolling.
+                let mut room = panel;
+                if has_pads {
+                    let board = t.studio.tree.rect(t.studio.sound_panel.board.holder);
+                    room.x = board.x + board.w;
+                    room.w = panel.x + panel.w - room.x;
+                    assert!(area.w >= 480.0_f32.min(room.w - 56.0), "{what}");
+                }
+                assert_eq!(area.intersect(room), area, "{what}");
                 for dial in &dials {
                     let dial = t.studio.tree.rect(*dial);
                     assert!(area.intersect(dial).is_empty(), "{what} {dial:?}");
