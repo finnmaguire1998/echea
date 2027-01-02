@@ -4,6 +4,7 @@
 //! None of this is for the audio thread.
 
 mod align;
+pub mod automation;
 mod band;
 mod file;
 #[cfg(test)]

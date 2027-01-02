@@ -1,6 +1,7 @@
 //! Real-time audio engine. It has no dependencies and also builds for WebAssembly.
 
 pub mod align;
+pub mod automation;
 pub mod channel;
 pub mod conductor;
 pub mod cue;

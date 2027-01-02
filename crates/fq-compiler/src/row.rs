@@ -6,12 +6,16 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use fq_engine::automation::Rest;
 use fq_engine::device::{Device, ParameterDescriptor, ParameterId};
 use fq_engine::effect::{EffectControls, EffectNode, EffectState};
 use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::plan::{Node, NodeId};
 use fq_engine::song_time::SongTime;
+use fq_model::automation::Owner;
 use fq_model::{ControlId, DeviceId, Effect, Sound, Track};
+
+use crate::automation::{Follows, Hands};
 
 /// Makes an effect of this type, or `None` if this version has none.
 pub(crate) type MakeEffect = Box<dyn FnMut(&str) -> Option<Box<dyn Device>> + Send>;
@@ -60,6 +64,8 @@ pub(crate) struct Tools<'a> {
     pub playing_plan: u64,
     /// The song's [`silent_effects`](fq_model::Song::silent_effects). None of them is made.
     pub silent: &'a BTreeSet<DeviceId>,
+    pub hands: &'a Hands,
+    pub rest: &'a Arc<Rest>,
 }
 
 /// What an update did.
@@ -91,6 +97,7 @@ struct Place {
     node: Option<Box<dyn Node>>,
     effect: EffectControls,
     controls: Controls,
+    follows: Follows,
     /// The last one asked for.
     state: EffectState,
     /// The effect must not be heard before the engine plays this plan, because it is
@@ -309,7 +316,11 @@ impl Row {
                 continue;
             };
             let send = |id, value| place.effect.set_parameter(id, value).is_ok();
-            let controlled = send_controls(&mut place.controls, effect.sound(), send);
+            let sound = effect.sound();
+            let mut controlled = send_controls(&mut place.controls, sound, send);
+            let (owner, lines) = (Owner::Device(place.id), sound.lines());
+            let follows = &mut place.follows;
+            controlled &= follows.follow_device(owner, lines, tools.hands, &place.controls);
             updated.controlled &= controlled;
             // It has stepped aside to move, and must not come back before that.
             let moves = !changed && !stay[at] && place.node.is_none();
@@ -341,6 +352,7 @@ impl Row {
     ) -> Place {
         let time = Arc::clone(&self.time);
         let (rate, most) = (tools.sample_rate, tools.max_frames);
+        let (device, follows) = Follows::device(rate, device, tools.rest);
         let (node, effect) = EffectNode::new(rate, most, device, time, state);
         // Never used again, because the engine keeps the old nodes of a track for a while.
         let node_id = NodeId(*tools.next_node);
@@ -352,6 +364,7 @@ impl Row {
             node: Some(Box::new(node)),
             controls: new_controls(&effect.descriptor().parameters),
             effect,
+            follows,
             state,
             from_plan: 0,
             starts_afresh: false,

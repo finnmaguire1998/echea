@@ -167,6 +167,10 @@ pub struct Channel {
     /// The volume and pan that `amounts` goes to.
     gain: f32,
     pan: f32,
+    /// The volume and pan that lines ask for, instead of those of the controls.
+    automated: (Option<f32>, Option<f32>),
+    /// It has played something, so a change has to glide.
+    started: bool,
     amounts: Glide<4>,
     /// How many samples of silence there have been, up to `silence`.
     quiet: usize,
@@ -202,11 +206,19 @@ impl Channel {
             shared,
             gain,
             pan,
+            automated: (None, None),
+            started: false,
             amounts: Glide::new(sample_rate, amounts(gain, pan)),
             quiet: 0,
             silence: samples(SILENT_SECONDS, sample_rate),
         };
         (channel, controls)
+    }
+
+    /// Glides to this volume and pan from now on, instead of those of the controls. `None` is as
+    /// the controls say. If they say that the volume is 0, it is. Real-time safe.
+    pub(crate) fn automate(&mut self, gain: Option<f32>, pan: Option<f32>) {
+        self.automated = (gain, pan);
     }
 }
 
@@ -216,12 +228,20 @@ impl Node for Channel {
         // other glides from the next block on.
         let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
         let pan = f32::from_bits(self.shared.pan.load(Ordering::Relaxed));
+        let (own_gain, own_pan) = self.automated;
+        let gain = own_gain.filter(|_| gain > 0.0).unwrap_or(gain);
+        let pan = own_pan.unwrap_or(pan);
         if (gain, pan) != (self.gain, self.pan) {
             (self.gain, self.pan) = (gain, pan);
             self.amounts.go_to(amounts(gain, pan));
+            if !self.started && self.automated != (None, None) {
+                // A song starts where its lines do.
+                self.amounts.skip(self.amounts.left);
+            }
         }
         let StereoMut { left, right } = output;
         let frames = left.len().min(right.len());
+        self.started |= frames > 0;
         let quiet = self.amounts.left == 0 && self.gain == 0.0;
         match inputs.first() {
             Some(input) if !quiet => {

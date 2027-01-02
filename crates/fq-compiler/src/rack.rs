@@ -25,9 +25,11 @@ use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
 use fq_engine::song_time::SongTime;
 use fq_engine::spsc::{Consumer, Producer, channel};
+use fq_model::automation::Owner;
 use fq_model::{DeviceId, Pad, PadId, Track, Zone};
 
 use crate::align::Stop;
+use crate::automation::{Follows, heard_gain};
 use crate::band::volume;
 use crate::row::{Controls, Row, Tools, Updated, new_controls, send_controls};
 use crate::sounds::{self, Sounds};
@@ -63,6 +65,9 @@ struct Place {
     instrument: PadControls,
     /// Those of the instrument.
     controls: Controls,
+    /// The lines of the instrument, and those of the pad.
+    follows: Follows,
+    mix_follows: Follows,
     /// Of the instrument, as the last update had it.
     device: DeviceId,
     level: Arc<Level>,
@@ -218,7 +223,7 @@ fn gain(solo: &BTreeSet<PadId>, track: &Track, id: PadId, pad: &Pad) -> f32 {
         !pad.info().muted
     };
     if heard {
-        volume(pad.info().volume_db)
+        heard_gain(volume(pad.info().volume_db), pad.lines())
     } else {
         0.0
     }
@@ -442,7 +447,13 @@ impl Rack {
             place.device = pad.instrument().0;
             let instrument = &mut place.instrument;
             let send = |id, value| instrument.set_parameter(id, value).is_ok();
-            updated.controlled &= send_controls(&mut place.controls, pad.instrument().1, send);
+            let (device, sound) = pad.instrument();
+            updated.controlled &= send_controls(&mut place.controls, sound, send);
+            let (owner, lines, hands) = (Owner::Device(device), sound.lines(), tools.hands);
+            let follows = &mut place.follows;
+            updated.controlled &= follows.follow_device(owner, lines, hands, &place.controls);
+            let mix = &mut place.mix_follows;
+            updated.controlled &= mix.follow_mix(Owner::Pad(id), pad.lines(), hands);
             updated.controlled &= place.send_sound(pad.zone(), sounds);
             let is_new = !place.nodes.is_empty();
             let effects: Vec<_> = pad.effects().collect();
@@ -517,8 +528,11 @@ impl Rack {
             level: Arc::clone(&level),
             samples: waiting,
         });
+        let (device, follows) = Follows::device(rate, device, tools.rest);
         let (node, instrument) = self.dealer.new_pad(rate, tools.max_frames, device, time);
         let (channel, channel_controls) = Channel::new(rate, gain, pan);
+        let time = Arc::clone(&self.time);
+        let (channel, mix_follows) = Follows::channel(rate, channel, time, tools.rest);
         let (align, align_controls) = Align::new(rate, 0);
         // Never used again, because the engine keeps old nodes for a while.
         let [pad_id, channel_id, align_id] = [0, 1, 2].map(|i| NodeId(*tools.next_node + i));
@@ -535,6 +549,8 @@ impl Rack {
                 (align_id, Box::new(align)),
             ],
             controls: new_controls(&instrument.descriptor().parameters),
+            follows,
+            mix_follows,
             instrument,
             device: pad.instrument().0,
             level,

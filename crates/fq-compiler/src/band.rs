@@ -16,10 +16,12 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
 use fq_engine::align::{Align, AlignControls};
+use fq_engine::automation::Rest;
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
 use fq_engine::conductor::{Conductor, ConductorControls};
 use fq_engine::dealer::Dealer;
@@ -35,10 +37,12 @@ use fq_engine::player::{
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_engine::workers::WorkerHandle;
+use fq_model::automation::Owner;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
+use crate::automation::{Follows, Hands, heard_gain, place};
 use crate::file::{self, FilePlay, HeardFile};
 use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
@@ -158,6 +162,8 @@ fn build(
         main_gain: 1.0,
         solo: BTreeSet::new(),
         solo_pads: BTreeSet::new(),
+        hands: Hands::new(),
+        rest: Arc::default(),
         plan_unsent: true,
         sent_nodes: Vec::new(),
         sent_plans: 0,
@@ -211,6 +217,10 @@ pub struct Band {
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
     solo_pads: BTreeSet<PadId>,
+    /// See [`set_hands`](Self::set_hands).
+    hands: Hands,
+    /// See [`set_rest`](Self::set_rest).
+    rest: Arc<Rest>,
     /// The engine does not have the latest list of nodes yet.
     plan_unsent: bool,
     /// The nodes in the last plan that was sent, in order of their numbers.
@@ -309,6 +319,12 @@ struct Member {
     /// Only for a drum rack.
     rack: Option<Rack>,
     row: Row,
+    /// The lines of the instrument, unless it is a drum rack.
+    follows: Option<Follows>,
+    /// Those of the arpeggiator.
+    note_follows: Option<Follows>,
+    /// Those of the track itself.
+    mix_follows: Follows,
     /// Those of the arpeggiator, which every track has but a drum rack. It is before the
     /// instrument, and switched off unless the song has one.
     note_controls: Controls,
@@ -534,16 +550,22 @@ impl Notes {
 impl Member {
     /// Makes the arpeggiator agree with the track's, if it has one. Returns whether there was
     /// room for all of it.
-    fn show_arpeggiator(&mut self, effect: Option<&Effect>) -> bool {
+    fn show_arpeggiator(&mut self, effect: Option<(DeviceId, &Effect)>, hands: &Hands) -> bool {
         let player = &mut self.player;
         // The controls go first, so that its first note is right.
-        if let Some(effect) = effect {
+        if let Some((_, effect)) = effect {
             let send = |id, value| player.set_note_parameter(id, value).is_ok();
             if !send_controls(&mut self.note_controls, effect.sound(), send) {
                 return false;
             }
         }
-        let on = effect.is_some_and(Effect::is_on);
+        if let (Some((id, effect)), Some(follows)) = (effect, &mut self.note_follows) {
+            let (owner, lines) = (Owner::Device(id), effect.sound().lines());
+            if !follows.follow_device(owner, lines, hands, &self.note_controls) {
+                return false;
+            }
+        }
+        let on = effect.is_some_and(|(_, effect)| effect.is_on());
         if on != self.note_on {
             if player.switch_notes(on).is_err() {
                 return false;
@@ -707,7 +729,15 @@ impl Band {
                 member.channel.set_pan(track.info().pan);
                 let player = &mut member.player;
                 let send = |id, value| player.set_parameter(id, value).is_ok();
-                controlled &= send_controls(&mut member.controls, track.instrument().1, send);
+                let (device, sound) = track.instrument();
+                controlled &= send_controls(&mut member.controls, sound, send);
+                let (owner, hands) = (Owner::Device(device), &self.hands);
+                if let Some(follows) = &mut member.follows {
+                    let (lines, controls) = (sound.lines(), &member.controls);
+                    controlled &= follows.follow_device(owner, lines, hands, controls);
+                }
+                let mix = &mut member.mix_follows;
+                controlled &= mix.follow_mix(Owner::Track(id), track.lines(), hands);
                 let sample = sounds::sample(track.zone(), sounds);
                 if !sounds::is_same(sample.as_ref(), member.sample.as_ref()) {
                     let sent = member.player.set_sample(sample.clone()).is_ok();
@@ -733,6 +763,8 @@ impl Band {
                     next_node: &mut self.next_node,
                     playing_plan,
                     silent: &silent,
+                    hands: &self.hands,
+                    rest: &self.rest,
                 };
                 if let Some(rack) = &mut member.rack {
                     let (solo, make) = (&self.solo_pads, &mut self.make_pad);
@@ -745,8 +777,8 @@ impl Band {
                 let (arpeggiators, effects): (Vec<_>, Vec<_>) = track
                     .effects()
                     .partition(|(_, effect)| member.rack.is_none() && is_arpeggiator(effect));
-                let arpeggiator = arpeggiators.first().map(|(_, effect)| *effect);
-                controlled &= member.show_arpeggiator(arpeggiator);
+                let arpeggiator = arpeggiators.first().copied();
+                controlled &= member.show_arpeggiator(arpeggiator, &self.hands);
                 let row = member.row.update(&effects, &mut tools, is_new);
                 controlled &= row.controlled;
                 rows_done &= row.done;
@@ -904,6 +936,7 @@ impl Band {
     pub fn count_in(&mut self, tick: i64, count: i64) {
         self.least_end = 0;
         self.playing = Some(tick.max(0));
+        self.set_rest(tick);
         self.count = count.max(0);
         self.wish += 1;
     }
@@ -964,6 +997,7 @@ impl Band {
         tracks.for_each(|member| member.replaced = true);
         // The new tracks have nothing to do with a fault in the old ones.
         self.failed.retain(|(track, _)| track.is_none());
+        self.hands.clear();
     }
 
     /// Turns the metronome on or off. The next [`update`](Self::update) sends it. It is no
@@ -992,6 +1026,20 @@ impl Band {
     /// The same for the pads of drum racks. This affects only racks that have any of them.
     pub fn set_solo_pads(&mut self, pads: BTreeSet<PadId>) {
         self.solo_pads = pads;
+    }
+
+    /// The controls that someone moved by hand, whose lines wait. Those without a line make no
+    /// difference. The next [`update`](Self::update) sends it. It is only for playing, and no
+    /// part of the song, so another song starts without any.
+    pub fn set_hands(&mut self, hands: Hands) {
+        self.hands = hands;
+    }
+
+    /// Where Play will start, in ticks from the start of the song. While the song is stopped,
+    /// every control has the value that its line has there. After playing, that is where it
+    /// stopped, until this is called again.
+    pub fn set_rest(&mut self, tick: i64) {
+        self.rest.set(place(tick.max(0)));
     }
 
     /// The highest level of this track since the last call, after its volume and pan. 1 is
@@ -1489,8 +1537,12 @@ impl Band {
     ) -> Member {
         let rate = self.sample_rate.into();
         let (most, conductor) = (self.max_frames, &self.conductor);
+        let (mut follows, mut note_follows) = (None, None);
         let (player, mut player_controls) = if track.is_some() && kind != Track::RACK {
-            let notes = Box::new(Arpeggiator::new());
+            let (device, lines) = Follows::device(rate, device, &self.rest);
+            follows = Some(lines);
+            let (notes, lines) = Follows::device(rate, Box::new(Arpeggiator::new()), &self.rest);
+            note_follows = Some(lines);
             Player::with_note_device(rate, most, device, notes, conductor)
         } else {
             Player::with_conductor(rate, most, device, conductor)
@@ -1503,6 +1555,7 @@ impl Band {
         let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
         let (channel, channel_controls) = Channel::new(rate, gain, pan);
+        let (channel, mix_follows) = Follows::channel(rate, channel, Arc::clone(&time), &self.rest);
         // Never used again, because the engine keeps the old nodes of a track for a while.
         let [player_id, channel_id, align_id] = [0, 1, 2].map(|i| NodeId(self.next_node + i));
         self.next_node += 3;
@@ -1524,6 +1577,9 @@ impl Band {
             recordings: None,
             rack: None,
             row: Row::new(time),
+            follows,
+            note_follows,
+            mix_follows,
             note_controls: note_controls.unwrap_or_default(),
             note_on: false,
             player: player_controls,
@@ -1778,7 +1834,7 @@ fn heard(solo: &BTreeSet<TrackId>, song: &Song, id: TrackId, track: &Track) -> b
 /// How loud a track is, where 1 leaves the sound as it is.
 fn gain(solo: &BTreeSet<TrackId>, song: &Song, id: TrackId, track: &Track) -> f32 {
     if heard(solo, song, id, track) {
-        volume(track.info().volume_db)
+        heard_gain(volume(track.info().volume_db), track.lines())
     } else {
         0.0
     }
