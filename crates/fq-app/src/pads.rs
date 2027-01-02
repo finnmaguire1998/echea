@@ -9,6 +9,7 @@ use fq_ui::{
     button::Button,
     look,
     menu::{MenuButton, MenuItem},
+    piano::click_loudness,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
         Pointing, Size, Tree, Widget, WidgetId,
@@ -136,8 +137,9 @@ pub fn place_beside(place: usize, (right, up): (isize, isize)) -> Option<usize> 
 /// What someone asked of a pad.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Asked {
-    /// It was pressed, so it plays and its controls show.
-    Press,
+    /// It was pressed, so it plays and its controls show. A click has a loudness of its
+    /// own, from how far down the pad it was.
+    Press(Option<u8>),
     /// Plays it.
     Play,
     /// It is being dragged, to this point measured from its own top left corner.
@@ -333,9 +335,11 @@ impl Widget for DrumPad {
             Event::PointerUp { point } => {
                 match self.pressed.take() {
                     Some((_, true)) => self.ask(Asked::Drop(Some(point)), ctx),
-                    Some(_) if ctx.contains(point) => {
+                    Some((start, _)) if ctx.contains(point) => {
                         if filled {
-                            self.ask(Asked::Press, ctx);
+                            let pad = ctx.size().area();
+                            let loudness = click_loudness(pad, start[1]);
+                            self.ask(Asked::Press(Some(loudness)), ctx);
                         } else {
                             self.open_menu(ctx);
                         }
@@ -380,7 +384,7 @@ impl Widget for DrumPad {
                 }
                 match key {
                     Key::Space if filled && !repeat => self.ask(Asked::Play, ctx),
-                    Key::Enter if filled && !repeat => self.ask(Asked::Press, ctx),
+                    Key::Enter if filled && !repeat => self.ask(Asked::Press(None), ctx),
                     Key::Space | Key::Enter if !filled && !repeat => self.open_menu(ctx),
                     Key::Space | Key::Enter => {}
                     _ => return Handled::No,

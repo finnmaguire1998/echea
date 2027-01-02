@@ -36,6 +36,7 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
+    click_loudness,
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
@@ -674,6 +675,8 @@ impl<O: Output> Studio<O> {
         studio.instruments.set_volume(&mut studio.tree, db);
         studio.hear_files(in_time, on_track);
         studio.sound.set_clicks(clicks, studio.history.song());
+        let by_place = click_loudness::load(folder);
+        studio.keys().go_by_place(by_place);
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
         studio.load_heights();
@@ -1490,6 +1493,11 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why the note under the pointer is marked.
+    fn click_words(&mut self) -> Option<String> {
+        let heard = self.keys().heard()?;
+        Some(format!("Loudness {heard}"))
+    }
+
     fn crowded_text(&self) -> Option<String> {
         let point = self.pointer_at?;
         if self.tree.hit_test(point) != Some(self.ids.roll) {
@@ -2258,6 +2266,8 @@ impl<O: Output> Studio<O> {
         let range = self.keys().range();
         let (draws, steps) = (self.roll().draws(), self.roll().shows_steps());
         let chosen = self.shows_notes() && self.roll().has_chosen();
+        // Only while the pointer holds a key or pad.
+        let loudness = self.click_words();
         let cannot_use = self.sound.is_lost().then(|| self.outputs.cannot_use());
         let cannot_use = cannot_use.flatten();
         let sound = self
@@ -2287,6 +2297,7 @@ impl<O: Output> Studio<O> {
             .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
+        let news = news.or(loudness.as_deref());
         let soloed = self.solo_text();
         let news = news.or(unkept).or(soloed.as_deref());
         let crowded = self.crowded_text();
@@ -2779,6 +2790,8 @@ mod auto_grid_tests;
 mod card_tests;
 #[cfg(test)]
 mod change_key_tests;
+#[cfg(test)]
+mod click_loudness_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]

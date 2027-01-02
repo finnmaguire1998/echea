@@ -691,7 +691,9 @@ fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
         while t.listen(4_800) > 0.0 {}
         t.key(Key::Space);
     };
+    // A click goes by its height on the pad, until that is switched off.
     let pointer: fn(&mut Test) = |t| {
+        t.studio.keys().go_by_place(false);
         while t.listen(4_800) > 0.0 {}
         t.tap_pad(KICK);
     };

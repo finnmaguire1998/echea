@@ -6,6 +6,7 @@ mod card;
 mod carry_over;
 mod chain;
 mod click_file;
+mod click_loudness;
 mod clip_drag;
 mod control;
 mod crowded;

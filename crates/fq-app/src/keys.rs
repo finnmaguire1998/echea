@@ -149,6 +149,27 @@ impl Keys {
         self.touch.unwrap_or(VELOCITY)
     }
 
+    /// Whether a click is louder the lower it is on a key or pad.
+    pub fn goes_by_place(&self) -> bool {
+        self.piano.goes_by_place()
+    }
+
+    /// Makes a click louder the lower it is, or every click as loud as the letters.
+    pub fn go_by_place(&mut self, by_place: bool) {
+        self.piano.go_by_place(by_place);
+    }
+
+    /// How loud the key or pad under the pointer was pressed, if that goes by the place.
+    pub fn heard(&self) -> Option<u8> {
+        self.piano.heard()
+    }
+
+    /// How strongly this key or pad is lit, from 0 to 1, if it is lit.
+    #[cfg(test)]
+    pub fn strength(&self, pitch: u8) -> f32 {
+        self.piano.strength(pitch)
+    }
+
     /// Plays more softly or harder from now on. Returns whether to draw again.
     pub fn change_touch(&mut self, harder: bool) -> bool {
         let velocity = if harder {
@@ -167,7 +188,7 @@ impl Keys {
     }
 
     /// The part of `whole` that the keys or pads fill.
-    fn body(&self, whole: Rect) -> Rect {
+    pub fn body(&self, whole: Rect) -> Rect {
         self.piano.body(whole)
     }
 
@@ -237,26 +258,36 @@ impl Keys {
 
     /// The key or pad at a point measured from the top left corner of the widget.
     fn pitch_at(&self, size: Size, point: [f32; 2]) -> Option<u8> {
+        if self.shows_piano() {
+            return self.piano.pitch_at(size, point);
+        }
+        self.pad_under(size, point).map(|(pitch, _)| pitch)
+    }
+
+    /// The pad at a point, and its area.
+    fn pad_under(&self, size: Size, point: [f32; 2]) -> Option<(u8, Rect)> {
         let body = self.body(size.area());
         if let Some(rack) = &self.rack {
-            let mut places = 0..BANK;
-            let under = places.find(|i| rack_rect(body, usize::from(*i)).contains(point));
-            return under.map(|i| rack.first + i);
+            let places = (0..BANK).map(|i| (rack.first + i, rack_rect(body, usize::from(i))));
+            return { places }.find(|(_, pad)| pad.contains(point));
         }
-        if self.drums {
-            let mut pads = PLACES.iter().zip(0..);
-            let under = pads.find(|(_, i)| pad_rect(body, *i).contains(point));
-            return under.map(|(place, _)| place.pitch);
-        }
-        self.piano.pitch_at(size, point)
+        let pads = PLACES.iter().zip(0..);
+        let mut pads = pads.map(|(place, i)| (place.pitch, pad_rect(body, i)));
+        pads.find(|(_, pad)| pad.contains(point))
     }
 
     fn paint_pads(&self, whole: Rect, theme: Theme, scene: &mut Scene) {
         for (i, place) in PLACES.iter().enumerate() {
             let pad = pad_rect(whole, i);
             let lit = self.piano.lit() & (1 << place.pitch) != 0;
-            let (fill, name_ink, letter_ink) = if lit {
-                (theme.accent(), theme.on_accent(), theme.on_accent())
+            let strength = self.piano.strength(place.pitch);
+            let faint = strength < 0.7;
+            let (fill, name_ink, letter_ink) = if lit && faint {
+                let fill = theme.control().mix(theme.accent(), strength);
+                (fill, theme.text(), theme.text())
+            } else if lit {
+                let fill = theme.control().mix(theme.accent(), strength);
+                (fill, theme.on_accent(), theme.on_accent())
             } else {
                 (theme.control(), theme.text(), theme.faint_text())
             };
@@ -286,7 +317,13 @@ impl Keys {
             let pad = rack_rect(whole, i);
             let pitch = rack.first + i as u8;
             let (fill, ink) = if self.piano.lit() & (1 << pitch) != 0 {
-                (theme.accent(), theme.on_accent())
+                let strength = self.piano.strength(pitch);
+                let ink = if strength < 0.7 {
+                    theme.text()
+                } else {
+                    theme.on_accent()
+                };
+                (theme.control().mix(theme.accent(), strength), ink)
             } else if name.is_some() {
                 (theme.control(), theme.text())
             } else {
@@ -374,13 +411,15 @@ impl Widget for Keys {
         }
         match *event {
             Event::PointerDown { point, .. } => {
-                self.piano.point_at(self.pitch_at(ctx.size(), point));
+                self.piano
+                    .point_at(self.pad_under(ctx.size(), point), point[1]);
             }
             Event::PointerMove { point } => {
                 if !self.piano.is_pressed() {
                     return Handled::No;
                 }
-                self.piano.point_at(self.pitch_at(ctx.size(), point));
+                self.piano
+                    .point_at(self.pad_under(ctx.size(), point), point[1]);
             }
             Event::PointerUp { .. } | Event::PointerCancel => self.piano.let_go(),
             _ => return Handled::No,
@@ -863,17 +902,16 @@ pub mod tests {
     fn sliding_plays_one_key_at_a_time() {
         let mut keys = Keys::new();
         for pitch in [Some(48), Some(48), Some(50), None, None, Some(52)] {
-            keys.piano.point_at(pitch);
+            let key = pitch.map(|pitch| (pitch, Rect::new(0.0, 0.0, 10.0, 100.0)));
+            keys.piano.point_at(key, 75.0);
         }
         keys.piano.let_go();
         keys.piano.let_go();
-        let expected = [
-            Press::Down(48),
-            Press::Down(50),
-            Press::Up,
-            Press::Down(52),
-            Press::Up,
-        ];
+        let down = |pitch| Press::Down {
+            pitch,
+            loudness: Some(100),
+        };
+        let expected = [down(48), down(50), Press::Up, down(52), Press::Up];
         assert_eq!(keys.take_presses(), expected);
         assert_eq!(keys.take_presses(), []);
     }

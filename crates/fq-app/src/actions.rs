@@ -150,6 +150,7 @@ pub enum ActionId {
     MixerWindow,
     Expand,
     ShowKeys,
+    ClickLoudness,
     /// Show or hide the Instruments panel.
     Instruments,
     /// Show the panel's tab of the user's own files.
@@ -328,6 +329,7 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::MarkCrowded),
         Louder,
         Quieter,
+        ClickLoudness,
         Note(NoteAction::Quantise),
         Timing(None),
         Timing(Some(50)),
@@ -451,6 +453,7 @@ impl ActionId {
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
+            Self::ClickLoudness => "notes.click_loudness",
             Self::Instruments => "view.instruments",
             Self::ShowFiles => "view.files",
             Self::SearchPanel => "view.search_panel",
@@ -638,6 +641,7 @@ impl ActionId {
             Self::SendFeedback => "Help",
             Self::Note(_)
             | Self::Louder
+            | Self::ClickLoudness
             | Self::Quieter
             | Self::Steps
             | Self::Draw
@@ -730,6 +734,7 @@ impl ActionId {
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
+            Self::ClickLoudness => "velocity touch mouse soft hard keys pads",
             Self::Instruments => "panel browser sounds library presets",
             Self::ShowFiles => "folders samples browser",
             Self::SearchPanel => "find sounds samples folders",
@@ -948,6 +953,7 @@ impl ActionId {
                 | Self::WindowZoomIn
                 | Self::WindowZoomOut
                 | Self::Louder
+                | Self::ClickLoudness
                 | Self::Quieter
         )
     }
@@ -961,6 +967,7 @@ impl ActionId {
                 | Self::ZoomIn
                 | Self::ZoomOut
                 | Self::Louder
+                | Self::ClickLoudness
                 | Self::Quieter
                 | Self::Draw
         )
@@ -1430,6 +1437,7 @@ mod tests {
             "notes.mark_crowded",
             "notes.louder",
             "notes.quieter",
+            "notes.click_loudness",
             "notes.quantise",
             "notes.timing_off",
             "notes.timing_50",

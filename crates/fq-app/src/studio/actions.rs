@@ -452,6 +452,7 @@ impl<O: Output> Studio<O> {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
             }
+            ActionId::ClickLoudness => "Loudness from where I click",
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
                 let shown = panel.is_some_and(|panel| panel.show_keys);
@@ -1269,6 +1270,7 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::ClickLoudness => self.toggle_click_loudness(),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),
