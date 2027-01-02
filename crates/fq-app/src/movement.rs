@@ -11,6 +11,11 @@ pub const LOOP: Duration = Duration::from_millis(220);
 /// The playhead fades when the song stops.
 const LEAVE: Duration = Duration::from_millis(250);
 
+/// The view zooms to show everything.
+pub const FIT: Duration = Duration::from_millis(280);
+/// The next bars slide in.
+pub const TURN: Duration = Duration::from_millis(260);
+
 /// How much what is outside the loop is covered while it is on.
 pub const OUTSIDE_LOOP: f32 = 0.5;
 

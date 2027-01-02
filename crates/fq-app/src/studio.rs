@@ -726,6 +726,9 @@ impl<O: Output> Studio<O> {
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
+        let glides = motion == Motion::Full;
+        self.tracks.list.timeline().set_glides(glides);
+        self.roll().set_glides(glides);
     }
 
     /// The time that the next frame shows.

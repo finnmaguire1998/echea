@@ -13,7 +13,7 @@ use fq_ui::{
     accesskit,
     lanes::{self, Lane, Look, Mark, Shade},
     look::{self, Theme},
-    timeline::Axis,
+    timeline::{Axis, AxisGlide},
     tree::{
         Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape, Pointing,
         Size, Widget,
@@ -146,6 +146,10 @@ pub struct Timeline {
     left_at: Option<i64>,
     /// Which clips are heard, and how far the others have stepped back.
     playing: Playing<ClipId>,
+    /// The view on its way to where it has been put.
+    view_glide: Option<AxisGlide>,
+    /// Whether the view may glide. Until the window says so, it jumps.
+    glides: bool,
     head: Head,
     /// How loud each track is, and was.
     loudness: Loudness,
@@ -261,6 +265,8 @@ impl Timeline {
             playhead: None,
             left_at: None,
             playing: Playing::default(),
+            view_glide: None,
+            glides: false,
             head: Head::default(),
             loudness: Loudness::default(),
             drag: None,
@@ -411,6 +417,7 @@ impl Timeline {
         self.jumping = false;
         self.whole = true;
         self.left_at = None;
+        self.view_glide = None;
         // This fits it in the next layout, when its length is known.
         self.width = 0.0;
     }
@@ -449,6 +456,43 @@ impl Timeline {
         self.jumping = false;
     }
 
+    /// Whether the view may glide to where it is put.
+    pub fn set_glides(&mut self, glides: bool) {
+        self.glides = glides;
+        if !glides {
+            self.land();
+        }
+    }
+
+    /// Ends a glide of the view where it was going.
+    fn land(&mut self) {
+        if let Some(glide) = self.view_glide.take() {
+            self.across = glide.goal().clone();
+        }
+    }
+
+    /// Where the view is going, or where it is.
+    fn aim(&self) -> &Axis {
+        self.view_glide
+            .as_ref()
+            .map_or(&self.across, AxisGlide::goal)
+    }
+
+    /// Takes the view on, unless something is held, which must not slide from under the
+    /// pointer. Returns whether it moved.
+    fn follow_view(&mut self, now: Instant) -> bool {
+        if self.is_dragging() {
+            self.view_glide = None;
+        }
+        let Some(glide) = &mut self.view_glide else {
+            return false;
+        };
+        if glide.follow(&mut self.across, now) {
+            self.view_glide = None;
+        }
+        true
+    }
+
     /// Moves the playhead to a position in ticks, and the view with it. Returns whether
     /// anything changed.
     pub fn set_playhead(&mut self, position: Option<i64>, now: Instant) -> bool {
@@ -467,12 +511,20 @@ impl Timeline {
         let landed = self.cursor..self.cursor + TICKS_PER_QUARTER;
         let arrived = |at| seen.contains(&(at as f64)) || landed.contains(&at);
         self.jumping &= position.is_some_and(|at| !arrived(at));
+        let mut aim = self.aim().clone();
         let turned = self.following
             && !self.jumping
             && self.drag.is_none()
-            && position.is_some_and(|at| self.across.turn_page(at as f64));
+            && position.is_some_and(|at| aim.turn_page(at as f64));
         self.whole &= !turned;
-        turned || faded || old != position
+        if turned {
+            let before = std::mem::replace(&mut self.across, aim);
+            if self.glides {
+                self.view_glide = AxisGlide::new(&before, &mut self.across, movement::TURN);
+            }
+        }
+        let glided = self.follow_view(now);
+        turned || glided || faded || old != position
     }
 
     /// Fades the clips by which of them the playhead is in. Returns whether anything changed.
@@ -558,7 +610,7 @@ impl Timeline {
 
     /// Whether clips still fade, or a line still falls.
     pub fn is_fading(&self) -> bool {
-        self.playing.is_moving() || self.loudness.is_moving()
+        self.playing.is_moving() || self.loudness.is_moving() || self.view_glide.is_some()
     }
 
     #[cfg(test)]
@@ -706,7 +758,11 @@ impl Timeline {
     /// Shows the whole song, because someone asked for that.
     pub fn fit(&mut self) {
         self.following = false;
+        let before = self.across.clone();
         self.fit_song();
+        if self.glides {
+            self.view_glide = AxisGlide::new(&before, &mut self.across, movement::FIT);
+        }
     }
 
     /// The song from its start to its end, and at least 8 bars.

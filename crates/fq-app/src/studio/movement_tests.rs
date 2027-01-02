@@ -210,3 +210,65 @@ fn the_record_light_holds_still_for_those_who_want_less_movement() {
     let later = m.frame(1000);
     assert_eq!(record_light(&m, &first), record_light(&m, &later));
 }
+
+/// The part of the song and of the clip that show, in ticks.
+fn seen(m: &mut Moving) -> [std::ops::Range<f64>; 2] {
+    let timeline = m.t.studio.tracks.list.timeline().across().visible();
+    [timeline, m.t.studio.roll().across().visible()]
+}
+
+#[test]
+fn fitting_the_song_zooms_out_over_a_moment() {
+    let mut m = Moving::new(Test::new());
+    m.settle();
+    for _ in 0..4 {
+        m.t.studio.run(ActionId::ZoomIn, false, &mut m.t.text);
+    }
+    m.t.click_clip(0);
+    m.t.studio.run(ActionId::ZoomIn, false, &mut m.t.text);
+    m.settle();
+    let [near, _] = seen(&mut m);
+    m.t.studio
+        .run(ActionId::Note(NoteAction::Fit), false, &mut m.t.text);
+    m.frame(0);
+    assert_eq!(seen(&mut m)[0], near, "not in one frame");
+    assert!(m.is_moving());
+    m.frame(100);
+    let [between, _] = seen(&mut m);
+    m.settle();
+    let [all, _] = seen(&mut m);
+    assert!(
+        near.end < between.end && between.end < all.end,
+        "{near:?} {between:?} {all:?}"
+    );
+    assert!(!m.is_moving());
+}
+
+#[test]
+fn the_next_bars_slide_in_and_scrolling_takes_over() {
+    for motion in [Motion::Full, Motion::FadesOnly] {
+        let mut m = Moving::with(Test::new(), motion);
+        m.settle();
+        let now = m.now();
+        let mut timeline = m.t.studio.tracks.list.timeline();
+        for _ in 0..4 {
+            timeline.zoom_step(true);
+        }
+        timeline.follow();
+        let far = timeline.across().visible().end + 100.0;
+        timeline.set_playhead(Some(far as i64), now);
+        let first = timeline.across().visible().start;
+        timeline.set_playhead(Some(far as i64), now + Duration::from_millis(100));
+        let between = timeline.across().visible().start;
+        timeline.set_playhead(Some(far as i64), now + Duration::from_millis(300));
+        let there = timeline.across().visible().start;
+        if motion == Motion::Full {
+            assert!(
+                first < between && between < there,
+                "{first} {between} {there}"
+            );
+        } else {
+            assert_eq!([first, between], [there, there], "it jumps");
+        }
+    }
+}
