@@ -275,6 +275,7 @@ pub fn all() -> Vec<ActionId> {
         Theme(look::Theme::Light),
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
+        Note(NoteAction::Choose),
         Note(NoteAction::ChooseRow),
         Note(NoteAction::Cut),
         Note(NoteAction::Copy),
@@ -450,10 +451,11 @@ impl ActionId {
                 NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
                 NoteAction::Reshape => "notes.reshape",
+                NoteAction::Choose => "notes.choose",
                 NoteAction::ChooseRow => "notes.choose_row",
                 NoteAction::PlayChosen => "notes.play_chosen",
-                NoteAction::ShowOthers => "notes.show_other_parts",
-                NoteAction::SwitchPart => "notes.switch_part",
+                NoteAction::ShowOthers => "notes.show_other_tracks",
+                NoteAction::SwitchPart => "notes.switch_track",
             },
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
@@ -701,6 +703,7 @@ impl ActionId {
                 NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
                 NoteAction::Reshape => "transform change tools",
+                NoteAction::Choose => "select alike similar every loudness length",
                 NoteAction::ChooseRow => "select pitch note name drum",
                 NoteAction::PlayChosen => "hear listen selection preview",
                 NoteAction::ShowOthers => "ghost faint tracks behind",
@@ -842,6 +845,7 @@ impl ActionId {
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
+                | NoteAction::Choose
                 | NoteAction::ChooseRow
                 | NoteAction::PlayChosen
                 | NoteAction::ShowOthers
@@ -1324,6 +1328,8 @@ mod tests {
             "theme.light",
             "view.restore_shortcuts",
             "notes.choose_all",
+            "notes.choose",
+            "notes.choose_row",
             "notes.cut",
             "notes.copy",
             "notes.paste",
@@ -1337,6 +1343,9 @@ mod tests {
             "notes.stretch_shorter",
             "notes.edit_lane",
             "notes.to_key",
+            "notes.play_chosen",
+            "notes.show_other_tracks",
+            "notes.switch_track",
             "notes.open_up",
             "notes.mark_crowded",
             "notes.louder",

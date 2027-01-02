@@ -135,10 +135,7 @@ pub fn note_items(
         }
         let starts_group = matches!(
             action,
-            NoteAction::OctaveUp
-                | NoteAction::PlayChosen
-                | NoteAction::OpenUp
-                | NoteAction::Fit
+            NoteAction::OctaveUp | NoteAction::PlayChosen | NoteAction::OpenUp | NoteAction::Fit
         );
         if starts_tools || starts_group {
             item = item.line_above();
@@ -256,10 +253,11 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
         NoteAction::Reshape => "Reshape",
+        NoteAction::Choose => "Choose notes…",
         NoteAction::ChooseRow => "Choose this row",
         NoteAction::PlayChosen => "Play the chosen notes",
-        NoteAction::ShowOthers => "Show other parts",
-        NoteAction::SwitchPart => "Go to a part behind",
+        NoteAction::ShowOthers => "Show other tracks",
+        NoteAction::SwitchPart => "Go to a track behind",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
     }
@@ -646,12 +644,15 @@ impl<O: Output> Studio<O> {
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => NO_NOTES,
+                    NoteAction::ChooseAll
+                    | NoteAction::Choose
+                    | NoteAction::Quantise
+                    | NoteAction::Reshape => NO_NOTES,
                     NoteAction::Paste => "Copy a note first.",
                     NoteAction::ChooseRow => "No notes are on this row.",
                     NoteAction::PlayChosen => CHOOSE,
-                    NoteAction::ShowOthers => "Drum tracks cannot show other parts.",
-                    NoteAction::SwitchPart => "Show other parts first.",
+                    NoteAction::ShowOthers => "Drum tracks cannot show other tracks.",
+                    NoteAction::SwitchPart => "Show other tracks first.",
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
@@ -825,6 +826,8 @@ impl<O: Output> Studio<O> {
                     (ids.turn_loop, ActionId::Loop),
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
+                    (ids.choose_notes, ActionId::Note(NoteAction::Choose)),
+                    (ids.others, ActionId::Note(NoteAction::ShowOthers)),
                     (ids.expand, ActionId::Expand),
                     (ids.mixer_window, ActionId::MixerWindow),
                     (ids.show_keys, ActionId::ShowKeys),
@@ -898,6 +901,8 @@ impl<O: Output> Studio<O> {
             quantise,
             reshape,
             note_menu,
+            choose_notes,
+            others,
             ..
         } = self.ids;
         // Whether it opens a box that takes the keyboard.
@@ -918,6 +923,8 @@ impl<O: Output> Studio<O> {
             draw,
             quantise,
             reshape,
+            choose_notes,
+            others,
         ];
         if !finds && from_button.contains(&id) {
             self.free_space(event, text);
@@ -1164,6 +1171,10 @@ impl<O: Output> Studio<O> {
                     self.set_expanded(true);
                 }
                 self.roll().choose_lane(lane);
+            }
+            ActionId::Note(NoteAction::Choose) => {
+                self.show_panel(NOTES, false);
+                self.toggle_choose();
             }
             ActionId::Note(NoteAction::Reshape) => {
                 self.show_panel(NOTES, false);

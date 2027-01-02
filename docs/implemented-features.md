@@ -114,7 +114,10 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.
 - Write a new melody in the part's key, on an empty part or over the chosen notes. Set how high and low, how short and long, how loud and how full it is, and press Dice for another.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
-- Hear a note as you add or move it.
+- Hear a note as you add or move it, for as long as you hold it.
+- Choose notes that are alike with "Choose…": by note name or drum, loudness, length, every 2nd to 8th one, or where they fall in the bar, and turn the choice round. A click on a row's name chooses the whole row.
+- Show the notes of other tracks faintly behind the ones you are writing, and click one to go to its clip. Drums are left out.
+- Play only the chosen notes.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
 
 ## Drum steps

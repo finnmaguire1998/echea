@@ -12,7 +12,9 @@ impl PianoRoll {
             _ if self.clip.is_none() => false,
             NoteAction::Fit => true,
             _ if self.is_dragging() => false,
-            NoteAction::ChooseAll | NoteAction::Quantise => self.reachable().next().is_some(),
+            NoteAction::ChooseAll | NoteAction::Choose | NoteAction::Quantise => {
+                self.reachable().next().is_some()
+            }
             // A synth part with no notes can be given a melody.
             NoteAction::Reshape => !self.is_drums() || self.reachable().next().is_some(),
             NoteAction::ChooseRow => {
@@ -53,6 +55,7 @@ impl PianoRoll {
                 | NoteAction::MarkCrowded
                 | NoteAction::ShowOthers
                 | NoteAction::PlayChosen
+                | NoteAction::Choose
         ) {
             self.anchor = None;
         }
@@ -136,8 +139,24 @@ impl PianoRoll {
             NoteAction::ShowOthers => self.show_others = !self.show_others,
             NoteAction::SwitchPart => self.ask_for_part(),
             // The studio does these.
-            NoteAction::Reshape | NoteAction::PlayChosen => {}
+            NoteAction::Reshape | NoteAction::Choose | NoteAction::PlayChosen => {}
         }
+    }
+
+    /// Chooses exactly the notes that fit these rules.
+    pub fn choose_matching(&mut self, rules: &Rules) {
+        if self.is_dragging() {
+            return;
+        }
+        self.chosen = rules.matching(self.reachable());
+        (self.anchor, self.key_place) = (None, false);
+    }
+
+    /// The drum rows, from the top, if the rows are drums.
+    pub fn drum_rows(&self) -> Option<Vec<(u8, String)>> {
+        let rows = 0..self.rows.len();
+        let rows = rows.filter_map(|row| Some((self.rows.pitch(row)?, self.row_name(row))));
+        self.is_drums().then(|| rows.collect())
     }
 
     /// Chooses every note on this row, as well as those chosen already if `keeps`.

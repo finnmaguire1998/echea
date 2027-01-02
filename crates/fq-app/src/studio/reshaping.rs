@@ -80,6 +80,10 @@ impl<O: Output> Studio<O> {
 
     pub(super) fn show_reshape_panel(&mut self, open: bool) {
         self.reshaping.open = open;
+        if open {
+            // The two panels take the same place.
+            self.show_choose_panel(false);
+        }
         let panel = self.tree.get_mut::<NotesPanel>(self.ids.notes);
         panel.expect("this widget is the notes panel").show_reshape = open;
     }

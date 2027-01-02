@@ -1314,7 +1314,9 @@ impl<O: Output> Sound<O> {
                 link.band.start_another_song();
             }
             let some = self.only.as_ref().map(|only| only.of(song));
-            let result = link.band.update(some.as_ref().unwrap_or(song), &self.sounds);
+            let result = link
+                .band
+                .update(some.as_ref().unwrap_or(song), &self.sounds);
             self.updated(result, song);
         }
         if fresh && !self.send_first_notes(song) {

@@ -281,6 +281,14 @@ fn check_every_button(t: &mut Test) {
     left_out.extend([ornaments.chords, ornaments.by_grid]);
     left_out.extend([panel.melody.shortest, panel.melody.longest]);
     left_out.push(panel.melody.dice);
+    // Choosing notes by rules only changes what is chosen.
+    let choose = &t.studio.choose;
+    left_out.extend(choose.names);
+    left_out.extend([choose.octaves, choose.octave, choose.drums]);
+    left_out.extend(choose.length);
+    left_out.extend([choose.every, choose.first]);
+    left_out.extend(choose.beats);
+    left_out.extend([choose.turn, choose.reset, choose.done]);
     let movements = &panel.movements;
     left_out.extend([movements.what, movements.shape]);
     left_out.extend([movements.speed, movements.triplet]);

@@ -121,3 +121,51 @@ impl PianoRoll {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use fq_model::{Clip, ClipTimes, Command};
+    use fq_time::TICKS_PER_SIXTEENTH as STEP;
+
+    use super::*;
+
+    fn add_track(song: &mut Song, kind: &str, times: ClipTimes, start: i64) -> TrackId {
+        let track = Track::new(song.new_track_info(), song.new_device_id()).with_kind(kind);
+        let id = song.new_track_id();
+        song.apply(Command::AddTrack(id, 1, Box::new(track)))
+            .unwrap();
+        let clip = song.new_clip_id();
+        song.apply(Command::AddClip(id, clip, Box::new(Clip::new(times))))
+            .unwrap();
+        let note = Note {
+            pitch: 36,
+            velocity: 80,
+            start,
+            length: STEP,
+        };
+        song.apply(Command::AddNote(clip, song.new_note_id(), note))
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn a_looping_clip_shows_each_time_it_plays_and_drums_do_not() {
+        let mut song = Song::default();
+        // One bar that plays twice, beside the first clip of two bars.
+        let looped = ClipTimes {
+            length: 32 * STEP,
+            loop_length: 16 * STEP,
+            ..ClipTimes::new(0, 16 * STEP)
+        };
+        let bass = add_track(&mut song, Track::SYNTH, looped, 2 * STEP);
+        add_track(&mut song, drum_kit::ID, ClipTimes::new(0, 32 * STEP), 0);
+        let first = song.tracks().next().map(|(id, _)| id).unwrap();
+        assert_eq!(first, TrackId::new(0));
+        let behind = behind(&song, first, ClipId::new(0), 32 * STEP);
+        let seen: Vec<_> = behind
+            .iter()
+            .map(|behind| (behind.track, behind.note.start / STEP))
+            .collect();
+        assert_eq!(seen, [(bass, 2), (bass, 18)]);
+    }
+}

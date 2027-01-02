@@ -194,6 +194,36 @@ mod tests {
     }
 
     #[test]
+    fn four_thousand_notes_are_matched_within_a_frame() {
+        let mut numbers = Numbers(11);
+        let notes: Vec<_> = (0..4096)
+            .map(|id| {
+                let mut note = part(&mut Numbers(id + 1)).first().map_or(
+                    Note {
+                        pitch: 60,
+                        velocity: 80,
+                        start: 0,
+                        length: BAR,
+                    },
+                    |(_, note)| *note,
+                );
+                note.start = numbers.below(4096) as i64 * BAR / 16;
+                (NoteId::new(id), note)
+            })
+            .collect();
+        let rules = Rules {
+            every: Some((2, 0)),
+            ..Rules::default()
+        };
+        let start = std::time::Instant::now();
+        let chosen = rules.matching(&notes);
+        let took = start.elapsed();
+        println!("4096 notes matched in {took:?}");
+        assert_eq!(chosen.len(), 2048);
+        assert!(took.as_millis() < 16, "{took:?}");
+    }
+
+    #[test]
     fn plain_rules_choose_every_note() {
         let notes = part(&mut Numbers(3));
         assert_eq!(Rules::default().matching(&notes).len(), notes.len());

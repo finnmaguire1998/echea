@@ -1,6 +1,10 @@
 //! Playing with the letters and the on-screen keys, and recording what is played.
 
-use std::{collections::VecDeque, ops::Range, time::Duration};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Played};
 use fq_model::{ClipId, StepId, TrackId};
@@ -46,6 +50,10 @@ enum Source {
     Roll,
 }
 
+/// A note held for less than this is a tap, which gets the short preview instead, because it
+/// would hardly be heard.
+const TAP: Duration = Duration::from_millis(30);
+
 /// Marks the keys of notes that are held in the note view. Like other previews, they are not
 /// remembered or recorded.
 const ROLL_KEYS: u64 = 1 << 62;
@@ -80,6 +88,10 @@ pub struct Live {
     octaves: Vec<bool>,
     /// The notes that MIDI keyboards hold, as far as the engine has said, and their pitch.
     midi_held: Vec<(LiveKey, u8)>,
+    /// The pitch, loudness and start of the hold in the note view, if there is one.
+    roll_held: Option<Instant>,
+    /// What the note view asked to hear while a note was held.
+    pub(super) roll_heard: Option<(u8, u8)>,
     /// For the next note.
     next_key: u64,
     recorder: Recorder,
@@ -120,7 +132,10 @@ impl Live {
 
     /// The keys that are down, one bit for each pitch.
     pub fn lit(&self) -> u128 {
-        let held = self.held.iter().map(|held| held.pitch);
+        // A note held in the note view is not a key that is played.
+        let held = self.held.iter();
+        let held = held.filter(|held| !matches!(held.source, Source::Roll));
+        let held = held.map(|held| held.pitch);
         let midi = self.midi_held.iter().map(|(_, pitch)| *pitch);
         held.chain(midi)
             .fold(0, |lit, pitch| lit | 1 << (pitch & 127))
@@ -404,8 +419,23 @@ impl<O: Output> Studio<O> {
         let now = held.next().map(|held| held.pitch);
         if now != wanted.map(|(pitch, _)| pitch) {
             match wanted {
-                Some((pitch, velocity)) => self.start_live_at(Source::Roll, pitch, velocity),
-                None => self.end_live(Source::Roll, self.live.input_time),
+                Some((pitch, velocity)) => {
+                    // A drag to another pitch carries on one hold.
+                    if now.is_none() {
+                        self.live.roll_held = Some(Instant::now());
+                        self.live.roll_heard = None;
+                    }
+                    self.start_live_at(Source::Roll, pitch, velocity);
+                }
+                None => {
+                    self.end_live(Source::Roll, self.live.input_time);
+                    let since = self.live.roll_held.take();
+                    let tap = since.is_some_and(|since| since.elapsed() < TAP);
+                    let heard = self.live.roll_heard.take().filter(|_| tap);
+                    if let Some((pitch, velocity)) = heard {
+                        self.sound.preview(pitch, velocity, self.history.song());
+                    }
+                }
             }
         }
         wanted.is_some()

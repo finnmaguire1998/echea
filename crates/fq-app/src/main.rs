@@ -5,6 +5,7 @@ mod auto_grid;
 mod card;
 mod carry_over;
 mod chain;
+mod choose_panel;
 mod click_file;
 mod clip_drag;
 mod control;

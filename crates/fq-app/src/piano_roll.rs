@@ -203,6 +203,8 @@ pub enum NoteAction {
     Quantise,
     /// Opens or closes the panel. Only in the menu while its button does not fit.
     Reshape,
+    /// Opens or closes the panel that chooses notes by what they are.
+    Choose,
     /// Chooses every note on the keyboard's row.
     ChooseRow,
     /// Plays the chosen notes and nothing else.
@@ -219,8 +221,9 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::ChooseAll,
+        Self::Choose,
         Self::ChooseRow,
         Self::Cut,
         Self::Copy,
