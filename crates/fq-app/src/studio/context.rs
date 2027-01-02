@@ -56,6 +56,8 @@ enum Does {
     PasteHere,
     AddTrack(&'static str),
     AddSound,
+    AddPlayed,
+    FindFile,
     Rename,
     Mute,
     Change(Choice),
@@ -273,7 +275,14 @@ impl<O: Output> Studio<O> {
         match *subject {
             Subject::Clips { under, at, .. } => {
                 let split = self.split_place(under, at).is_some();
-                menu.add("Open notes", Does::OpenNotes, None, true);
+                if self.song().sound_clip(under).is_some() {
+                    menu.add("Open the wave", Does::OpenNotes, None, true);
+                    if self.is_lost(under) {
+                        menu.add(crate::wave_view::FIND, Does::FindFile, None, true);
+                    }
+                } else {
+                    menu.add("Open notes", Does::OpenNotes, None, true);
+                }
                 menu.line();
                 menu.clip("Cut", NoteAction::Cut);
                 menu.clip("Copy", NoteAction::Copy);
@@ -286,8 +295,11 @@ impl<O: Output> Studio<O> {
                 menu.line();
                 menu.clip("Delete", NoteAction::Delete);
             }
-            Subject::Space { .. } => {
-                menu.add("Add a clip here", Does::AddClip, None, true);
+            Subject::Space { track, .. } => {
+                // A track of sound gets clips from files.
+                if !self.song().track(track).is_some_and(Track::is_sound) {
+                    menu.add("Add a clip here", Does::AddClip, None, true);
+                }
                 let paste = self.can_arrange(NoteAction::Paste).0;
                 let action = Some(ActionId::Note(NoteAction::Paste));
                 menu.add("Paste here", Does::PasteHere, action, paste);
@@ -306,7 +318,9 @@ impl<O: Output> Studio<O> {
                     menu.add(name, Does::AddTrack(kind), action, room);
                 }
                 let action = Some(ActionId::AddSound);
-                menu.add("Sound file…", Does::AddSound, action, room);
+                menu.add(track_list::SOUND_FILE, Does::AddSound, action, room);
+                let action = Some(ActionId::AddPlayed);
+                menu.add(track_list::PLAYED_FILE, Does::AddPlayed, action, room);
             }
             Subject::Track(id) => {
                 let count = self.song().tracks().count();
@@ -444,7 +458,7 @@ impl<O: Output> Studio<O> {
                 if chosen.contains(&under) {
                     ids = chosen;
                 }
-                ids.retain(|id| self.song().clip(*id).is_some());
+                ids.retain(|id| self.song().track_of(*id).is_some());
                 let Some(&first) = ids.first() else { return };
                 let primary = if ids.contains(&under) { under } else { first };
                 let shown = self.tracks.clip.filter(|id| ids.contains(id));
@@ -459,6 +473,7 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Does::Loop if primary == under => self.loop_around(under),
+                    Does::FindFile if primary == under => self.find_file_of(under),
                     _ => {}
                 }
             }
@@ -480,6 +495,7 @@ impl<O: Output> Studio<O> {
                     self.change_tracks(track_list::Request::Add(kind), None, text)
                 }
                 Does::AddSound => self.change_tracks(track_list::Request::AddSound, None, text),
+                Does::AddPlayed => self.change_tracks(track_list::Request::AddPlayed, None, text),
                 _ => {}
             },
             Subject::Track(id) => {

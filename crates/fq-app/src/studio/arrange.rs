@@ -1,19 +1,32 @@
 //! What can be done with several clips at once. Each is one undo step.
 
-use fq_model::{Clip, ClipId, ClipTimes, Command, Placed, TrackId, What};
+use fq_model::{
+    Clip, ClipId, ClipTimes, Command, Placed, PlacedSound, SoundClip, SoundTimes, TrackId, What,
+    WhatSound,
+};
 
-use super::*;
+use super::{tracks::places, *};
 
 /// A clip that was cut or copied.
 #[derive(Clone)]
 pub struct Copied {
     /// How many tracks below the top one of those copied.
     down: usize,
-    clip: Clip,
+    /// Where it was.
+    times: ClipTimes,
+    content: Content,
+}
+
+/// What a copied clip holds.
+#[derive(Clone)]
+enum Content {
+    Notes(Box<Clip>),
+    Sound(SoundClip),
 }
 
 const NO_ROOM_BELOW: &str = "There are not enough tracks below this one.";
 const NOT_INSIDE: &str = "Put the cursor inside a clip to split it.";
+const WRONG_KIND: &str = "Notes and sound cannot be on the same track.";
 const NO_ROOM_AFTER: &str = "There is no room after these to copy them to.";
 
 impl<O: Output> Studio<O> {
@@ -57,9 +70,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         match action {
             NoteAction::ChooseAll => {
-                let tracks = self.song().tracks();
-                let all = tracks.flat_map(|(_, track)| track.clips().map(|(id, _)| id));
-                let all: Vec<_> = all.collect();
+                let all = all_clips(self.song());
                 let primary = self.tracks.clip.or_else(|| all.first().copied());
                 self.select_clips(primary, all, text);
             }
@@ -92,15 +103,15 @@ impl<O: Output> Studio<O> {
     /// stay so.
     pub(super) fn choose_again(&mut self, before: &Song, chosen: Vec<ClipId>) {
         let song = self.history.song();
-        let tracks = song.tracks();
-        let clips = tracks.flat_map(|(_, track)| track.clips().map(|(id, _)| id));
-        let mut all: Vec<_> = clips.filter(|id| before.clip(*id).is_none()).collect();
+        let clips = all_clips(song).into_iter();
+        let was_there = |id| before.track_of(id).is_some();
+        let mut all: Vec<_> = clips.filter(|id| !was_there(*id)).collect();
         if all.is_empty() {
             if chosen.len() < 2 {
                 return;
             }
             all = chosen;
-            all.retain(|id| song.clip(*id).is_some());
+            all.retain(|id| song.track_of(*id).is_some());
         }
         let primary = self.tracks.clip.filter(|id| all.contains(id));
         let Some(primary) = primary.or_else(|| all.first().copied()) else {
@@ -145,12 +156,6 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// The ids that [`Song::place`] gives to what it adds, in order.
-    fn new_ids(&self, count: usize) -> Vec<ClipId> {
-        let first = self.song().new_clip_id().number();
-        (first..).take(count).map(ClipId::new).collect()
-    }
-
     pub(super) fn remove_clips(&mut self, ids: &[ClipId]) {
         let remove = ids.iter().map(|id| Command::RemoveClip(*id)).collect();
         let before = self.song().clone();
@@ -165,41 +170,87 @@ impl<O: Output> Studio<O> {
         let items: Vec<_> = moves
             .iter()
             .filter_map(|&(id, track, times)| {
-                let what = if copy {
-                    What::Copy(Box::new(song.clip(id)?.clone()))
+                let content = if let Some(clip) = song.clip(id) {
+                    Content::Notes(Box::new(clip.clone()))
                 } else {
-                    What::Move(id)
+                    Content::Sound(song.sound_clip(id)?.clone())
                 };
-                Some(Placed { track, times, what })
+                Some((track, times, content, (!copy).then_some(id)))
             })
             .collect();
-        let new = if copy {
-            self.new_ids(items.len())
-        } else {
-            moves.iter().map(|(id, ..)| *id).collect()
-        };
         // The one that showed, or its copy, goes on showing.
         let shown = moves
             .iter()
             .position(|(id, ..)| Some(*id) == self.tracks.clip);
-        let commands = self.song().place(&items);
+        self.place_contents(items, shown.unwrap_or(0));
+    }
+
+    /// Puts these on their tracks, each moved or new, and cuts what is beneath, as one undo
+    /// step. Then chooses them all, and shows the one at `shown`.
+    fn place_contents(
+        &mut self,
+        items: Vec<(TrackId, ClipTimes, Content, Option<ClipId>)>,
+        shown: usize,
+    ) {
+        let places: Vec<_> = items
+            .iter()
+            .map(|(track, times, ..)| (*track, times.start))
+            .collect();
+        let (mut notes, mut sounds) = (Vec::new(), Vec::new());
+        for (track, times, content, id) in items {
+            match content {
+                Content::Notes(clip) => {
+                    let what = id.map_or(What::Copy(clip), What::Move);
+                    notes.push(Placed { track, times, what });
+                }
+                Content::Sound(clip) => {
+                    let what = id.map_or(WhatSound::Add(clip.sound), WhatSound::Move);
+                    let times = SoundTimes {
+                        start: times.start,
+                        ..clip.times
+                    };
+                    sounds.push(PlacedSound { track, times, what });
+                }
+            }
+        }
+        let on = |track: TrackId| self.song().track(track).is_some_and(Track::is_sound);
+        if notes.iter().any(|note| on(note.track)) || sounds.iter().any(|sound| !on(sound.track)) {
+            self.note_message = Some(WRONG_KIND.into());
+            return;
+        }
+        let commands = self.song().place_all(&notes, &sounds);
         if self.arrange(commands) {
-            let mut new = new;
-            if let Some(at) = shown {
-                new.swap(0, at);
+            let song = self.song();
+            let mut new: Vec<_> = places
+                .iter()
+                .filter_map(|(track, start)| {
+                    let mut all = self::places(song, *track).into_iter();
+                    all.find(|(_, times)| times.start == *start)
+                        .map(|(id, _)| id)
+                })
+                .collect();
+            if shown < new.len() {
+                new.swap(0, shown);
             }
             self.choose_new(new);
         }
     }
 
     /// Each chosen clip as it could be put somewhere else, with the track that it is on.
-    fn chosen_content(&self, ids: &[ClipId]) -> Vec<(usize, ClipTimes, Clip)> {
+    fn chosen_content(&self, ids: &[ClipId]) -> Vec<(usize, ClipTimes, Content)> {
         let song = self.song();
         let tracks = song.tracks().enumerate();
         tracks
-            .flat_map(|(place, (_, track))| {
-                let chosen = track.clips().filter(|(id, _)| ids.contains(id));
-                chosen.map(move |(_, clip)| (place, clip.times(), clip.clone()))
+            .flat_map(|(place, (track_id, _))| {
+                let chosen = places(song, track_id).into_iter();
+                let chosen = chosen.filter(|(id, _)| ids.contains(id));
+                chosen.filter_map(move |(id, times)| {
+                    let content = match song.clip(id) {
+                        Some(clip) => Content::Notes(Box::new(clip.clone())),
+                        None => Content::Sound(song.sound_clip(id)?.clone()),
+                    };
+                    Some((place, times, content))
+                })
             })
             .collect()
     }
@@ -211,33 +262,26 @@ impl<O: Output> Studio<O> {
         };
         let copied = content.into_iter();
         self.copied = copied
-            .map(|(place, _, clip)| Copied {
+            .map(|(place, times, content)| Copied {
                 down: place - top,
-                clip,
+                times,
+                content,
             })
             .collect();
     }
 
     /// Puts copies here, each as far below the top track and after the first start as given.
-    fn put(&mut self, copies: Vec<(usize, ClipTimes, Clip)>) {
+    fn put(&mut self, copies: Vec<(usize, ClipTimes, Content)>) {
         let tracks: Vec<TrackId> = self.song().tracks().map(|(id, _)| id).collect();
         if copies.iter().any(|(place, ..)| *place >= tracks.len()) {
             self.note_message = Some(NO_ROOM_BELOW.into());
             return;
         }
-        let items: Vec<_> = copies
+        let items = copies
             .into_iter()
-            .map(|(place, times, clip)| Placed {
-                track: tracks[place],
-                times,
-                what: What::Copy(Box::new(clip)),
-            })
+            .map(|(place, times, content)| (tracks[place], times, content, None))
             .collect();
-        let new = self.new_ids(items.len());
-        let commands = self.song().place(&items);
-        if self.arrange(commands) {
-            self.choose_new(new);
-        }
+        self.place_contents(items, 0);
     }
 
     /// Puts the first copied clip at the cursor, and the top one on the chosen track.
@@ -248,15 +292,17 @@ impl<O: Output> Studio<O> {
 
     /// The same, at this tick and on the track at this place.
     pub(super) fn paste_clips_at(&mut self, cursor: i64, top: usize) {
-        let starts = self.copied.iter().map(|copied| copied.clip.times().start);
+        let starts = self.copied.iter().map(|copied| copied.times.start);
         let Some(first) = starts.min() else {
             return;
         };
         let copies = self.copied.iter().map(|copied| {
-            let times = copied.clip.times();
-            let start = cursor + (times.start - first);
-            let times = ClipTimes { start, ..times };
-            (top + copied.down, times, copied.clip.clone())
+            let start = cursor + (copied.times.start - first);
+            let times = ClipTimes {
+                start,
+                ..copied.times
+            };
+            (top + copied.down, times, copied.content.clone())
         });
         let copies = copies.collect();
         self.put(copies);
@@ -270,15 +316,16 @@ impl<O: Output> Studio<O> {
         let (Some(first), Some(last)) = (first, last) else {
             return;
         };
+        // A clip of sound ends where its sound does, which can be between two lines.
         let line = self.tracks.list.timeline().grid().ticks();
         let by = (last - first + line - 1) / line * line;
         if last + by > Song::LONGEST {
             self.note_message = Some(NO_ROOM_AFTER.into());
             return;
         }
-        let copies = content.into_iter().map(|(place, times, clip)| {
+        let copies = content.into_iter().map(|(place, times, content)| {
             let start = times.start + by;
-            (place, ClipTimes { start, ..times }, clip)
+            (place, ClipTimes { start, ..times }, content)
         });
         let copies = copies.collect();
         self.put(copies);
@@ -319,4 +366,11 @@ impl<O: Output> Studio<O> {
             self.show_song();
         }
     }
+}
+
+/// Every clip of the song, track by track.
+fn all_clips(song: &Song) -> Vec<ClipId> {
+    let tracks = song.tracks();
+    let clips = tracks.flat_map(|(id, _)| places(song, id));
+    clips.map(|(id, _)| id).collect()
 }

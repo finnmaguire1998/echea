@@ -2,7 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use fq_model::{Pad, PadId, Recorded, TrackId, TrackInfo, Zone};
+use fq_model::{
+    ClipId, Pad, PadId, PlacedSound, Recorded, SoundClip, SoundFile, SoundTimes, TrackId,
+    TrackInfo, WhatSound, Zone,
+};
+use fq_time::bar_at;
 
 use super::*;
 use crate::effect_row;
@@ -15,6 +19,7 @@ use crate::{
 };
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
+pub const TOO_MUCH_ON_TIMELINE: &str = "A song can have 30 minutes of sound on its timeline.";
 const TOO_MANY: &str = "A song can have 128 sound files.";
 
 /// A sound of up to this many seconds plays to its end. A longer one stops with its key.
@@ -101,6 +106,14 @@ impl<O: Output> Studio<O> {
     /// one in the strip and in the Sound tab, where it can also be one of its pads.
     pub(super) fn over(&mut self, point: Option<[f32; 2]>) -> Option<Over> {
         let point = point?;
+        if let Some(at) = self.tracks.list.tick_at(&self.tree, point) {
+            let landing = self.tracks.list.drop_at(&self.tree, point, &[]);
+            let track = match landing {
+                Some(Landing::Track(place)) => self.track_at(place),
+                _ => None,
+            };
+            return Some(Over::Time(track, at));
+        }
         if let Some(landing) = self.tracks.list.drop_at(&self.tree, point, &[]) {
             return match landing {
                 Landing::Track(place) => self.track_at(place).map(Over::Track),
@@ -150,6 +163,11 @@ impl<O: Output> Studio<O> {
             return;
         };
         let (plan, label) = drop::plan(self.song(), &hovering.files, over, can_keep);
+        if let Plan::Clip(..) | Plan::SoundTracks(..) = plan {
+            self.show_clip_outline(&plan, label, &mut hovering, text);
+            self.hovering = Some(hovering);
+            return;
+        }
         let list = &self.tracks.list;
         let mut also = Vec::new();
         let place = match plan {
@@ -170,9 +188,7 @@ impl<O: Output> Studio<O> {
                     None => self.tree.rect(self.ids.sound.id),
                 }
             }
-            Plan::Add | Plan::ReplacePad(_) | Plan::Nothing => {
-                list.landing_area(&self.tree, Landing::New)
-            }
+            _ => list.landing_area(&self.tree, Landing::New),
         };
         let same = |sign: &Sign| sign.label == label && sign.place == place && sign.also == also;
         if !hovering.sign.as_ref().is_some_and(same) {
@@ -184,6 +200,47 @@ impl<O: Output> Studio<O> {
             sign.shape(text);
         }
         self.hovering = Some(hovering);
+    }
+
+    /// Outlines the clips that would be made on the timeline, as long as their files, and
+    /// puts the words below the first.
+    fn show_clip_outline(
+        &mut self,
+        plan: &Plan,
+        label: String,
+        hovering: &mut Hovering,
+        text: &mut TextSystem,
+    ) {
+        let (place, at) = match *plan {
+            Plan::Clip(track, at) => (place_of(self.song(), track), at),
+            Plan::SoundTracks(after, at) => {
+                let after = after.and_then(|track| place_of(self.song(), track));
+                (after.map(|place| place + 1), at)
+            }
+            _ => return,
+        };
+        let first = place.unwrap_or(self.song().tracks().count());
+        let tempo = self.song().tempo();
+        let mut outlines = Vec::new();
+        for (down, path) in hovering.files.paths.iter().enumerate() {
+            // Until it is known, a bar.
+            let seconds = self.loader.length(path);
+            let ticks = seconds.map_or(fq_time::bar_start(1), |seconds| {
+                (seconds / tempo.samples_per_tick(1.0).max(f64::MIN_POSITIVE)).ceil() as i64
+            });
+            let area = self
+                .tracks
+                .list
+                .clip_area(&self.tree, first + down, at..at + ticks.max(1));
+            outlines.extend(area);
+        }
+        let song = self.tree.rect(self.ids.song);
+        let top = outlines.first().copied().unwrap_or(song);
+        let place = Rect::new(top.x, top.y + top.h + 2.0, song.w, drop::HEIGHT);
+        let mut sign = Sign::beside(label, place, song);
+        sign.also = outlines;
+        sign.shape(text);
+        hovering.sign = Some(sign);
     }
 
     /// Where the pads are that a drop of this many files would change, as far as they show.
@@ -225,6 +282,7 @@ impl<O: Output> Studio<O> {
         if changed {
             let sounds = self.loader.sounds().clone();
             self.sound.set_sounds(sounds, self.history.song());
+            self.show_clips();
             self.show_sound();
             self.show_instrument();
         }
@@ -275,15 +333,25 @@ impl<O: Output> Studio<O> {
                 Some(drop::NOWHERE.into())
             } else {
                 let refused = refused_text(&batch);
+                let is_long = matches!(
+                    batch.plan,
+                    Plan::Clip(..) | Plan::SoundTracks(..) | Plan::Find(_)
+                );
                 let done = match batch.plan {
                     Plan::Replace(track) => self.replace_sound(track, batch.added).map(|()| None),
                     Plan::ReplacePad(pad) => self.replace_on_pad(pad, batch.added),
                     Plan::AddPads(track, from) => self.add_pads(track, from, batch.added),
                     Plan::Add => self.add_sounds(batch.added).map(|()| None),
+                    Plan::Clip(track, at) => self.add_clip(track, at, batch.added).map(|()| None),
+                    Plan::SoundTracks(after, at) => {
+                        self.add_sound_tracks(after, at, batch.added).map(|()| None)
+                    }
+                    Plan::Find(old) => self.replace_file(&old, batch.added),
                     Plan::Nothing => Ok(None),
                 };
                 match done {
                     Ok(offer) => refused.or(offer),
+                    Err(EditError::TooMuchSound) if is_long => Some(TOO_MUCH_ON_TIMELINE.into()),
                     Err(error) => Some(refusal_of(error)),
                 }
             };
@@ -343,6 +411,155 @@ impl<O: Output> Studio<O> {
         self.tracks.clip = Some(clip);
         self.play_new(id);
         Ok(())
+    }
+
+    /// Puts a clip of the only sound on a sound track, cutting what it covers. If the track
+    /// has gone meanwhile, it gets a new one.
+    fn add_clip(&mut self, track: TrackId, at: i64, added: Vec<Added>) -> Result<(), EditError> {
+        if !self.song().track(track).is_some_and(Track::is_sound) {
+            return self.add_sound_tracks(None, at, added);
+        }
+        let Some(Added { sound, data, .. }) = added.into_iter().next() else {
+            return Ok(());
+        };
+        self.keep_typed_names();
+        let id = self.song().new_clip_id();
+        let placed = PlacedSound {
+            track,
+            times: SoundTimes::whole(at, &sound),
+            what: WhatSound::Add(sound.clone()),
+        };
+        let mut edits = self.song().place_all(&[], &[placed])?;
+        edits.extend(self.loop_to_fit(at, std::slice::from_ref(&sound)));
+        self.history.apply_to(None, &edits)?;
+        self.loader.insert(sound.file, data);
+        self.show_clip(track, id);
+        Ok(())
+    }
+
+    /// Makes a sound track with a clip for each sound, as one undo step.
+    fn add_sound_tracks(
+        &mut self,
+        after: Option<TrackId>,
+        at: i64,
+        added: Vec<Added>,
+    ) -> Result<(), EditError> {
+        self.keep_typed_names();
+        let after = after.and_then(|track| place_of(self.song(), track));
+        let mut song = self.song().clone();
+        let (mut edits, mut first) = (Vec::new(), None);
+        for (down, new) in added.iter().enumerate() {
+            let id = song.new_track_id();
+            let clip_id = song.new_clip_id();
+            let mut info = song.new_track_info();
+            info.name = tracks::free_name(&song, &new.name);
+            let clip = SoundClip {
+                times: SoundTimes::whole(at, &new.sound),
+                sound: new.sound.clone(),
+            };
+            let track = Track::new(info, song.new_device_id())
+                .with_kind(Track::SOUND)
+                .with_sound_clip(clip_id, clip);
+            let place = after.map_or(usize::MAX, |place| place + 1 + down);
+            let add = Command::AddTrack(id, place, Box::new(track));
+            song.apply(add.clone())?;
+            edits.push(add);
+            first.get_or_insert((id, clip_id));
+        }
+        let Some((track, clip)) = first else {
+            return Ok(());
+        };
+        let sounds: Vec<_> = added.iter().map(|new| new.sound.clone()).collect();
+        edits.extend(self.loop_to_fit(at, &sounds));
+        self.history.apply_to(None, &edits)?;
+        for Added { sound, data, .. } in added {
+            self.loader.insert(sound.file, data);
+        }
+        self.show_clip(track, clip);
+        Ok(())
+    }
+
+    /// The first sound in a song that has nothing else makes the loop long enough to hear
+    /// all of it, in whole bars.
+    fn loop_to_fit(&self, at: i64, sounds: &[SoundFile]) -> Option<Command> {
+        let song = self.song();
+        if song.notes().next().is_some() || song.timeline_files().next().is_some() {
+            return None;
+        }
+        let tempo = song.tempo();
+        let clip = |sound: &SoundFile| SoundClip {
+            times: SoundTimes::whole(at, sound),
+            sound: sound.clone(),
+        };
+        let end = sounds
+            .iter()
+            .map(|sound| clip(sound).whole_end(tempo))
+            .max()?;
+        let old = song.loop_range();
+        let start = old.start.min(fq_time::bar_start(bar_at(at)));
+        let last = fq_time::bar_start(bar_at(end - 1) + 1).min(Song::LONGEST);
+        let length = last.max(old.start + old.length) - start;
+        let new = fq_model::LoopRange {
+            start,
+            length,
+            ..old
+        };
+        (new != old).then_some(Command::SetLoop(new))
+    }
+
+    /// Chooses a clip that has just been put in the song.
+    fn show_clip(&mut self, track: TrackId, clip: ClipId) {
+        self.set_chosen(track);
+        self.tracks.clip = Some(clip);
+        self.tracks.reveal = true;
+        self.show_song();
+    }
+
+    /// Plays this sound wherever the file called `old` was played, as one undo step. Says
+    /// what was done.
+    fn replace_file(&mut self, old: &str, added: Vec<Added>) -> Result<Option<String>, EditError> {
+        let Some(Added { sound, data, .. }) = added.into_iter().next() else {
+            return Ok(None);
+        };
+        let song = self.song();
+        let (mut removes, mut adds) = (Vec::new(), Vec::new());
+        let mut count = 0;
+        let mut old_name = None;
+        for (track, clips) in song.tracks() {
+            for (id, clip) in clips.sound_clips() {
+                if clip.sound.file != old {
+                    continue;
+                }
+                count += 1;
+                old_name = Some(clip.sound.name.clone());
+                if sound.file == old {
+                    continue;
+                }
+                let new = SoundClip {
+                    times: times_in(clip, &sound),
+                    sound: sound.clone(),
+                };
+                removes.push(Command::RemoveClip(id));
+                adds.push(Command::AddSoundClip(track, id, Box::new(new)));
+            }
+        }
+        let Some(old_name) = old_name else {
+            return Ok(None);
+        };
+        removes.append(&mut adds);
+        if !removes.is_empty() {
+            self.history.apply_to(None, &removes)?;
+        }
+        let clips = if count == 1 { "clip" } else { "clips" };
+        let (new_name, old_name) = (drop::short(&sound.name), drop::short(&old_name));
+        let said = if sound.file == old {
+            format!("“{old_name}” is back in {count} {clips}.")
+        } else {
+            format!("“{new_name}” now plays in {count} {clips} instead of “{old_name}”.")
+        };
+        self.loader.insert(sound.file, data);
+        self.show_song();
+        Ok(Some(said))
     }
 
     /// Makes a pad for each sound, as one undo step. They are on the empty notes of the track
@@ -503,6 +720,23 @@ impl<O: Output> Studio<O> {
                 ))
             })
         })
+    }
+}
+
+/// The stretch of another file that a clip plays, when it gets that file.
+fn times_in(clip: &SoundClip, sound: &SoundFile) -> SoundTimes {
+    let times = clip.times;
+    if times.from == 0 && times.length == clip.sound.frames {
+        return SoundTimes::whole(times.start, sound);
+    }
+    let scale = f64::from(sound.sample_rate) / f64::from(clip.sound.sample_rate.max(1));
+    let shortest = SoundTimes::SHORTEST.min(sound.frames);
+    let from = ((times.from as f64 * scale).round() as u64).min(sound.frames - shortest);
+    let length = (times.length as f64 * scale).round() as u64;
+    SoundTimes {
+        start: times.start,
+        from,
+        length: length.clamp(shortest, sound.frames - from),
     }
 }
 

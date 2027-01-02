@@ -107,6 +107,12 @@ impl<O: Output> Studio<O> {
     fn use_sound(&mut self, item: Item, text: &mut TextSystem) {
         self.stop_phrase();
         self.drop_stale_try();
+        // A track of sound has no instrument, so this goes on a track of its own.
+        if self.holds_sound() {
+            self.keep_tried();
+            self.add_sound(item, text);
+            return;
+        }
         let Some(track) = self.song().track(self.tracks.chosen) else {
             return;
         };
@@ -506,6 +512,9 @@ impl<O: Output> Studio<O> {
         let full = song.tracks().count() >= Song::MOST_TRACKS;
         let info = track.map(Track::info);
         self.instruments.show(&mut self.tree, lit, full, info);
+        let holds_sound = track.is_some_and(Track::is_sound);
+        let note = if holds_sound { NEW_TRACK } else { "" };
+        self.instruments.say_sounds(&mut self.tree, note);
         let trying = self.trying.filter(|trying| {
             trying.track == self.tracks.chosen
                 && trying.step.is_none_or(|step| self.history.is_latest(step))
@@ -515,6 +524,9 @@ impl<O: Output> Studio<O> {
         self.show_rail();
     }
 }
+
+/// Said below the instruments while the chosen track holds sound.
+pub const NEW_TRACK: &str = "Choosing one adds a new track.";
 
 /// A track with this sound, which is not in the song.
 fn tried(song: &Song, item: Item) -> Track {

@@ -1,0 +1,254 @@
+//! What the Wave tab shows instead of the notes: the chosen clip of sound in full, with its
+//! file's name, length and sample rate.
+//!
+//! It never changes the song. It sends [`Action::ValueChanged`] for a click, with the share
+//! of the clip from 0 to 1 that was pointed at, and [`Action::Selected`] with 0 or 1 for the
+//! arrows that go back or on by a grid line.
+
+use std::ops::Range;
+
+use fq_gfx::{Primitive, Rect, Scene, TextLayout, TextSystem};
+use fq_ui::{
+    accesskit,
+    button::Button,
+    lanes::{self, View},
+    look,
+    tree::{
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, Size, Tree, Widget,
+        WidgetId,
+    },
+};
+
+use crate::timeline::FileState;
+
+pub const FIND: &str = "Find file…";
+pub const NO_CLIP: &str = "Choose a clip to see its sound.";
+const MARGIN: f32 = 12.0;
+/// The row with the name, and the room below it.
+const INFO: f32 = 28.0;
+const GAP: f32 = 16.0;
+const CURSOR: f32 = 1.0;
+
+/// The clip that is shown.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub name: String,
+    /// How long it plays, and the file's samples in a second.
+    pub seconds: f64,
+    pub rate: u32,
+    /// Where it starts in the song.
+    pub bar: i64,
+    pub state: FileState,
+    /// The first sample that it plays, and how many.
+    pub from: u64,
+    pub length: u64,
+    /// Where the song's cursor is in it, from 0 to 1.
+    pub cursor: Option<f32>,
+    pub color: u8,
+}
+
+impl Shown {
+    fn words(&self) -> [String; 3] {
+        let length = if self.seconds < 60.0 {
+            format!("{:.1} s", self.seconds)
+        } else {
+            let whole = self.seconds.round() as u64;
+            format!("{}:{:02}", whole / 60, whole % 60)
+        };
+        let rate = f64::from(self.rate) / 1_000.0;
+        [
+            length,
+            format!("{rate} kHz"),
+            format!("Bar {}", self.bar + 1),
+        ]
+    }
+
+    /// What is said where the shape would be, if there is none.
+    fn instead(&self) -> Option<&'static str> {
+        match self.state {
+            FileState::Reading => Some("Reading…"),
+            FileState::Ready(_) => None,
+            FileState::Missing => Some("This file is missing, so the clip is silent."),
+            FileState::Damaged => Some("This file is damaged, so the clip is silent."),
+        }
+    }
+
+    fn can_find(&self) -> bool {
+        matches!(self.state, FileState::Missing | FileState::Damaged)
+    }
+}
+
+struct Shaped {
+    name: TextLayout,
+    about: Vec<TextLayout>,
+    instead: Option<TextLayout>,
+}
+
+pub struct WaveView {
+    shown: Option<Shown>,
+    shaped: Option<Shaped>,
+    /// Where the shape was last laid out, from the widget's own corner.
+    shape_area: Rect,
+}
+
+impl Default for WaveView {
+    fn default() -> Self {
+        Self {
+            shown: None,
+            shaped: None,
+            shape_area: Rect::new(0.0, 0.0, 0.0, 0.0),
+        }
+    }
+}
+
+impl WaveView {
+    /// Adds the view with its button, which starts hidden.
+    pub fn add(tree: &mut Tree, parent: WidgetId) -> (WidgetId, WidgetId) {
+        let view = tree.add(parent, Self::default());
+        let find = tree.add(view, Button::new(FIND));
+        (view, find)
+    }
+
+    pub fn show(&mut self, shown: Option<Shown>) {
+        self.shown = shown;
+        self.shaped = None;
+    }
+
+    #[cfg(test)]
+    pub fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
+    }
+
+    fn shape(shown: Option<&Shown>, text: &mut TextSystem) -> Shaped {
+        let mut small = |words: &str| text.layout(words, look::SMALL_TEXT, None);
+        let Some(shown) = shown else {
+            return Shaped {
+                name: small(""),
+                about: Vec::new(),
+                instead: Some(small(NO_CLIP)),
+            };
+        };
+        let about = shown.words().iter().map(|words| small(words)).collect();
+        let instead = shown.instead().map(&mut small);
+        let name = text.layout(&shown.name, look::STRONG_TEXT, None);
+        Shaped {
+            name,
+            about,
+            instead,
+        }
+    }
+}
+
+impl Widget for WaveView {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        ctx.accept_focus();
+        ctx.clip_children();
+        if self.shaped.is_none() {
+            self.shaped = Some(Self::shape(self.shown.as_ref(), ctx.text));
+        }
+        let [find] = ctx.children()[..] else {
+            return max;
+        };
+        if self.shown.as_ref().is_some_and(Shown::can_find) {
+            let size = ctx.layout_child(find, Size::new(max.w, INFO));
+            ctx.place_child(find, (max.w - MARGIN - size.w).max(0.0), 0.0);
+        }
+        self.shape_area = Rect::new(
+            MARGIN,
+            INFO,
+            (max.w - 2.0 * MARGIN).max(0.0),
+            (max.h - INFO - MARGIN).max(0.0),
+        );
+        max
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match *event {
+            Event::PointerDown { point: [x, y], .. } if self.shown.is_some() => {
+                let area = self.shape_area;
+                if !area.contains([x, y]) {
+                    return Handled::No;
+                }
+                ctx.request_focus();
+                let share = ((x - area.x) / area.w.max(1.0)).clamp(0.0, 1.0);
+                ctx.emit(Action::ValueChanged(share.into()));
+            }
+            Event::KeyDown { key, modifiers, .. }
+                if modifiers == Modifiers::default() && matches!(key, Key::Left | Key::Right) =>
+            {
+                ctx.emit(Action::Selected(usize::from(key == Key::Right)));
+            }
+            _ => return Handled::No,
+        }
+        ctx.redraw();
+        Handled::Yes
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let (theme, whole) = (ctx.theme(), ctx.rect());
+        let Some(shaped) = &self.shaped else { return };
+        let area = self.shape_area;
+        let area = Rect::new(whole.x + area.x, whole.y + area.y, area.w, area.h);
+        scene.push_clip(whole);
+        let mut x = area.x;
+        let words = std::iter::once((&shaped.name, theme.text()));
+        let about = shaped.about.iter();
+        let words = words.chain(about.map(|words| (words, theme.faint_text())));
+        for (words, color) in words {
+            scene.push(Primitive::Text {
+                layout: words.clone(),
+                origin: [x, whole.y + (INFO - words.height()) / 2.0],
+                color,
+            });
+            x += words.width() + GAP;
+        }
+        scene.fill(area, look::RADIUS, theme.panel());
+        if let Some(words) = &shaped.instead {
+            scene.push(Primitive::Text {
+                layout: words.clone(),
+                origin: [area.x + MARGIN, area.y + MARGIN],
+                color: theme.faint_text(),
+            });
+        }
+        if let Some(shown) = &self.shown {
+            if let FileState::Ready(overview) = &shown.state {
+                // A tick for each sample.
+                let length = i64::try_from(shown.length).unwrap_or(i64::MAX).max(1);
+                let view = View {
+                    area,
+                    start: 0.0,
+                    scale: f64::from(area.w) / length as f64,
+                };
+                let times = lanes::Times {
+                    start: 0,
+                    length,
+                    offset: 0,
+                    repeat: (0, length),
+                };
+                let edges = |samples: Range<i64>| {
+                    let at = |sample: i64| {
+                        let sample = shown.from.saturating_add(sample.max(0) as u64);
+                        usize::try_from(sample).unwrap_or(usize::MAX)
+                    };
+                    overview.edges(at(samples.start)..at(samples.end))
+                };
+                let color = theme.track(shown.color);
+                lanes::paint_wave(times, &view, area, edges, color, scene);
+            }
+            if let Some(share) = shown.cursor {
+                let x = area.x + share * (area.w - CURSOR);
+                let line = Rect::new(x, area.y, CURSOR, area.h);
+                scene.fill(line, 0.0, theme.faint_text());
+            }
+        }
+        scene.pop_clip();
+        if ctx.shows_ring() {
+            look::ring(scene, theme, area, look::RADIUS);
+        }
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::Group);
+        node.set_label("Wave");
+    }
+}

@@ -100,19 +100,19 @@ impl Test {
         self.drop_at(files, Some(point));
     }
 
-    fn below_tracks(&self) -> [f32; 2] {
+    pub fn below_tracks(&self) -> [f32; 2] {
         let list = &self.studio.tracks.list;
         let area = list.landing_area(&self.studio.tree, Landing::New);
-        [area.x + 400.0, area.y + area.h / 2.0]
+        [area.x + 40.0, area.y + area.h / 2.0]
     }
 
-    /// The middle of a track's clips.
-    fn on_track(&self, place: usize) -> [f32; 2] {
-        self.middle(self.row(place)[4])
+    /// A track's name, where notes play what is dropped.
+    pub fn on_track(&self, place: usize) -> [f32; 2] {
+        self.middle(self.row(place)[0])
     }
 
     /// What the sign says while these files are held here.
-    fn sign_at(&mut self, files: &[PathBuf], point: [f32; 2]) -> String {
+    pub fn sign_at(&mut self, files: &[PathBuf], point: [f32; 2]) -> String {
         for file in files {
             self.studio.hover_file(file.clone());
         }
@@ -134,7 +134,7 @@ impl Test {
         self.studio.layout(self.size, &mut self.text);
     }
 
-    fn drop_and_wait(&mut self, files: &[PathBuf]) {
+    pub fn drop_and_wait(&mut self, files: &[PathBuf]) {
         self.drop_files(files);
         self.wait_for_sounds();
     }
@@ -336,7 +336,7 @@ fn the_clip_goes_where_add_track_would_put_it() {
         t.studio.history.end_step();
         t.studio.tracks.list.timeline().set_cursor(bar_start(2) + 5);
         let mut places = Vec::new();
-        for right in [0.0, 500.0] {
+        for right in [0.0, 30.0] {
             let [x, y] = t.below_tracks();
             t.drop_at(from_ref(&file), Some([x + right, y]));
             t.wait_for_sounds();
@@ -962,11 +962,12 @@ fn files_are_chosen_with_the_menu_the_card_and_find() {
         t.wait_for_sounds();
         t.nothing_asked();
     };
-    t.add_with(2);
+    // "Sound file played by notes…", below "Sound file…".
+    t.add_with(3);
     asked(&mut t, true);
     cancel(&mut t);
     assert_eq!(t.names().len(), 1);
-    t.add_with(2);
+    t.add_with(3);
     asked(&mut t, true);
     t.reply(Reply::Paths(files.to_vec()));
     t.wait_for_sounds();

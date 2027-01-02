@@ -26,6 +26,11 @@ const PADDING: f32 = 4.0;
 /// Between a clip and one that starts where it ends.
 const GAP: f32 = 1.0;
 
+/// How wide each upright bar of a sound's shape is.
+const WAVE_BAR: f64 = 2.0;
+/// A stretch of silence still shows as a line this thick.
+const LEAST_WAVE: f32 = 1.0;
+
 /// The narrowest bar of a shade.
 const LEAST_BAR: f64 = 3.0;
 
@@ -313,6 +318,59 @@ impl Clip {
             let width = (time.w - 1.0).max(1.0);
             scene.fill(Rect::new(time.x, y, width, thick), 0.0, color);
         }
+    }
+}
+
+/// Draws the shape of a sound in a clip: upright bars from its lowest sample to its highest,
+/// around the middle of `area`. `edges` says those two for a stretch of ticks counted from the
+/// start of the clip, from -1 to 1, or `None` where there is no sound. Only what is in sight
+/// is asked for, and the bars stay where they are in the clip while the view scrolls.
+pub fn paint_wave(
+    times: Times,
+    view: &View,
+    area: Rect,
+    edges: impl Fn(Range<i64>) -> Option<(f32, f32)>,
+    color: Color,
+    scene: &mut Scene,
+) {
+    if area.is_empty() || view.scale <= 0.0 {
+        return;
+    }
+    // Where the clip starts, which can be far out of sight.
+    let left = view.x(times.start);
+    let (from, to) = (f64::from(area.x), f64::from(area.x + area.w));
+    let first = ((from - left) / WAVE_BAR).floor().max(0.0) as i64;
+    let last = ((to - left) / WAVE_BAR).ceil().max(0.0) as i64;
+    let tick = |bar: i64| (bar as f64 * WAVE_BAR / view.scale) as i64;
+    let middle = area.y + area.h / 2.0;
+    let half = area.h / 2.0 - 1.0;
+    let mut held: Option<Rect> = None;
+    for bar in first..last {
+        let (start, end) = (tick(bar), tick(bar + 1).min(times.length));
+        if start >= times.length {
+            break;
+        }
+        let Some((low, high)) = edges(start..end.max(start + 1)) else {
+            continue;
+        };
+        let x = left + bar as f64 * WAVE_BAR;
+        let x = x.clamp(from, to) as f32;
+        let right = (left + (bar + 1) as f64 * WAVE_BAR).clamp(from, to) as f32;
+        let top = middle - high.clamp(-1.0, 1.0) * half;
+        let bottom = middle - low.clamp(-1.0, 1.0) * half;
+        let rect = Rect::new(x, top, right - x, (bottom - top).max(LEAST_WAVE));
+        match &mut held {
+            // Neighbours of one shape are one bar.
+            Some(held) if (held.y, held.h) == (rect.y, rect.h) => held.w = right - held.x,
+            _ => {
+                if let Some(done) = held.replace(rect) {
+                    scene.fill(done, 0.0, color);
+                }
+            }
+        }
+    }
+    if let Some(done) = held {
+        scene.fill(done, 0.0, color);
     }
 }
 

@@ -1,0 +1,714 @@
+//! What a person does with sound files on the timeline, one test for each row of echea #106.
+
+use std::{fs, slice::from_ref, time::Instant};
+
+use fq_gfx::Scene;
+
+use fq_model::{Clip, ClipTimes, LoopRange, Note, SoundClip, SoundFile, SoundTimes, Track};
+use fq_time::{TICKS_PER_QUARTER, Tempo, bar_start};
+use fq_ui::{
+    tabs::Tabs,
+    tree::{Key, Modifiers},
+};
+
+use super::{
+    drop_tests::{kick, wav, write},
+    file_tests::{Folder, create},
+    tests::Test,
+    *,
+};
+use crate::{loader::Trouble, timeline::FileState, wave_view};
+
+const BAR: i64 = 4 * TICKS_PER_QUARTER;
+
+/// A folder, and the app saved in it, so that there is somewhere to keep sounds.
+fn start() -> (Folder, Test) {
+    let folder = Folder::new();
+    let t = folder.start();
+    (folder, t)
+}
+
+impl Test {
+    /// A point of the timeline: in the row at this place, over this tick.
+    fn over(&self, place: usize, tick: i64) -> [f32; 2] {
+        let list = &self.studio.tracks.list;
+        let area = list.clip_area(&self.studio.tree, place, tick..tick + BAR);
+        let area = area.expect("the tracks are in view");
+        [area.x + 0.5, area.y + area.h / 2.0]
+    }
+
+    /// Below the last track, on the timeline.
+    fn under_all(&self, tick: i64) -> [f32; 2] {
+        let [x, _] = self.over(0, tick);
+        let [_, y] = self.below_tracks();
+        [x, y]
+    }
+
+    fn drop_sound(&mut self, file: &PathBuf, point: [f32; 2]) {
+        self.drop_at(from_ref(file), Some(point));
+        self.wait_for_sounds();
+    }
+
+    /// Each sound track's name, and where its clips start and end.
+    fn sounds(&self) -> Vec<(String, Vec<(i64, i64)>)> {
+        let song = self.studio.song();
+        let tracks = song.tracks().filter(|(_, track)| track.is_sound());
+        tracks
+            .map(|(_, track)| {
+                let places = track.sound_places(song.tempo());
+                let places = places.map(|(_, _, ticks)| (ticks.start, ticks.end));
+                let mut places: Vec<_> = places.collect();
+                places.sort_unstable();
+                (track.info().name.clone(), places)
+            })
+            .collect()
+    }
+
+    fn clip_starts(&self) -> Vec<(String, Vec<i64>)> {
+        let sounds = self.sounds().into_iter();
+        let starts = |places: Vec<(i64, i64)>| places.into_iter().map(|(start, _)| start);
+        sounds
+            .map(|(name, places)| (name, starts(places).collect()))
+            .collect()
+    }
+
+    fn sound_clip_count(&self) -> usize {
+        self.sounds().iter().map(|(_, places)| places.len()).sum()
+    }
+
+    fn tab_names(&mut self) -> Vec<String> {
+        let tabs = self.studio.tree.get::<Tabs>(self.studio.ids.tabs);
+        tabs.expect("this widget is the tabs").names().to_vec()
+    }
+
+    /// Puts a file on a new sound track at bar 1 and shows its clip.
+    fn with_clip(folder: &Folder, seconds: usize) -> Self {
+        let mut t = folder.start();
+        let file = write(&folder.join("Vocal.wav"), &long(seconds));
+        let point = t.under_all(0);
+        t.drop_sound(&file, point);
+        t
+    }
+
+    fn chosen_clip_start(&self) -> i64 {
+        let clip = self.studio.tracks.clip.expect("a clip is chosen");
+        let song = self.studio.song();
+        super::tracks::place_of_clip(song, clip).unwrap().start
+    }
+}
+
+/// A quiet tone of this many seconds.
+fn long(seconds: usize) -> Vec<f32> {
+    let frames = seconds * 48_000;
+    (0..frames).map(|i| 0.2 * (i as f32 * 0.02).sin()).collect()
+}
+
+fn named(expected: &[(&str, &[i64])]) -> Vec<(String, Vec<i64>)> {
+    let own = |(name, starts): &(&str, &[i64])| ((*name).to_owned(), starts.to_vec());
+    expected.iter().map(own).collect()
+}
+
+#[test]
+fn a_file_dragged_over_the_timeline_says_where_it_lands_and_lands_there() {
+    let (folder, mut t) = start();
+    let file = write(&folder.join("Vocal.wav"), &long(1));
+    // A little after the grid line, which it starts on.
+    let point = t.under_all(4 * BAR + 100);
+    let label = t.sign_at(from_ref(&file), point);
+    assert_eq!(label, "New track: “Vocal” at bar 5");
+    assert!(t.sounds().is_empty(), "nothing changes until it is let go");
+    t.drop_sound(&file, point);
+    assert_eq!(t.clip_starts(), named(&[("Vocal", &[4 * BAR])]));
+    assert_eq!(t.studio.song().tracks().count(), 2);
+    assert!(t.undo());
+    assert!(t.sounds().is_empty());
+    assert_eq!(t.studio.song().tracks().count(), 1);
+    assert!(!t.undo(), "one drop is one step");
+}
+
+#[test]
+fn a_file_dropped_on_a_sound_track_makes_a_clip_there_and_cuts_what_it_covers() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 10);
+    let before = t.sounds();
+    let [(_, places)] = &before[..] else {
+        panic!("one sound track, not {before:?}");
+    };
+    let [(_, end)] = places[..] else { panic!() };
+    let file = write(&folder.join("Shout.wav"), &long(1));
+    let point = t.over(1, BAR);
+    let label = t.sign_at(from_ref(&file), point);
+    assert_eq!(label, "“Shout” on Vocal at bar 2");
+    t.drop_sound(&file, point);
+    let [(name, places)] = &t.sounds()[..] else {
+        panic!("still one sound track");
+    };
+    assert_eq!(name, "Vocal");
+    // The old clip is on both sides of the new one.
+    assert_eq!(places.len(), 3, "{places:?}");
+    assert_eq!(places[0], (0, BAR));
+    assert_eq!(places[1].0, BAR);
+    assert_eq!(places[2].0, places[1].1);
+    assert_eq!(places[2].1, end);
+    assert!(t.undo());
+    assert_eq!(t.sounds(), before);
+}
+
+#[test]
+fn a_file_dropped_on_a_notes_track_or_below_makes_a_sound_track_there() {
+    let (folder, mut t) = start();
+    t.add_track();
+    let first = write(&folder.join("First.wav"), &long(1));
+    let point = t.over(0, 2 * BAR);
+    assert_eq!(
+        t.sign_at(from_ref(&first), point),
+        "New track: “First” at bar 3"
+    );
+    t.drop_sound(&first, point);
+    let second = write(&folder.join("Second.wav"), &long(1));
+    let point = t.under_all(0);
+    t.drop_sound(&second, point);
+    let order: Vec<_> = t.names();
+    assert_eq!(order, ["Track 1", "First", "Track 2", "Second"]);
+}
+
+#[test]
+fn several_files_make_a_sound_track_each_from_one_start_as_one_step() {
+    let (folder, mut t) = start();
+    let files = [
+        write(&folder.join("Bass.wav"), &long(1)),
+        write(&folder.join("Drums.wav"), &long(2)),
+    ];
+    let point = t.under_all(BAR);
+    assert_eq!(t.sign_at(&files, point), "2 new tracks at bar 2");
+    t.drop_at(&files, Some(point));
+    t.wait_for_sounds();
+    let expected = named(&[("Bass", &[BAR]), ("Drums", &[BAR])]);
+    assert_eq!(t.clip_starts(), expected);
+    assert!(t.undo());
+    assert!(t.sounds().is_empty());
+    assert!(!t.undo());
+}
+
+#[test]
+fn a_file_dropped_on_a_track_name_is_still_played_by_notes() {
+    let (folder, mut t) = start();
+    let file = write(&folder.join("Kick.wav"), &kick());
+    let point = t.below_tracks();
+    let label = t.sign_at(from_ref(&file), point);
+    assert_eq!(label, "New track: play “Kick” as notes");
+    t.drop_sound(&file, point);
+    assert!(t.sounds().is_empty());
+    assert_eq!(t.studio.song().tracks().count(), 2);
+}
+
+#[test]
+fn the_add_track_menu_puts_a_file_in_the_song_at_the_cursor() {
+    let (folder, mut t) = start();
+    let file = write(&folder.join("Vocal.wav"), &long(1));
+    t.studio.tracks.list.timeline().set_cursor(2 * BAR);
+    t.add_with(2);
+    let request = t.studio.next_request();
+    assert!(request.is_some(), "it asks for files");
+    t.reply(Reply::Paths(vec![file]));
+    t.wait_for_sounds();
+    assert_eq!(t.clip_starts(), named(&[("Vocal", &[2 * BAR])]));
+}
+
+#[test]
+fn the_loop_grows_in_whole_bars_to_fit_the_first_sound_of_an_empty_song() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let clips: Vec<_> = t
+        .studio
+        .song()
+        .tracks()
+        .flat_map(|(_, t)| t.clips())
+        .map(|c| c.0)
+        .collect();
+    for clip in clips {
+        t.studio.apply(Command::RemoveClip(clip));
+    }
+    t.studio.history.end_step();
+    t.studio.refresh();
+    let old = t.studio.song().loop_range();
+    let file = write(&folder.join("Vocal.wav"), &long(20));
+    let point = t.under_all(0);
+    t.drop_sound(&file, point);
+    let new = t.studio.song().loop_range();
+    let [(_, places)] = &t.sounds()[..] else {
+        panic!()
+    };
+    let end = places[0].1;
+    let loop_end = new.start + new.length;
+    assert!(loop_end >= end && loop_end - BAR < end, "{new:?} {end}");
+    assert_eq!(loop_end % BAR, 0);
+    assert!(t.undo());
+    assert_eq!(t.studio.song().loop_range(), old);
+}
+
+#[test]
+fn a_clip_moves_copies_and_goes_with_the_keys_and_each_is_one_step() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let first = t.sounds();
+    t.focus(t.row(1)[4]);
+    // Option and an arrow, as for a clip of notes.
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    t.key_with(Key::Right, option);
+    assert!(t.chosen_clip_start() > 0);
+    assert!(t.undo());
+    assert_eq!(t.sounds(), first);
+
+    t.do_it(ActionId::Note(NoteAction::Duplicate));
+    assert_eq!(t.sound_clip_count(), 2);
+    assert!(t.undo());
+    assert_eq!(t.sounds(), first);
+
+    t.do_it(ActionId::Note(NoteAction::Copy));
+    t.studio.tracks.list.timeline().set_cursor(8 * BAR);
+    t.do_it(ActionId::Note(NoteAction::Paste));
+    assert_eq!(t.clip_starts(), named(&[("Vocal", &[0, 8 * BAR])]));
+    assert!(t.undo());
+
+    t.do_it(ActionId::DeleteClip);
+    assert_eq!(t.sound_clip_count(), 0);
+    assert!(t.undo());
+    assert_eq!(t.sounds(), first);
+}
+
+#[test]
+fn a_clip_is_dragged_to_another_sound_track_but_not_onto_notes() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let file = write(&folder.join("Other.wav"), &long(1));
+    let point = t.under_all(8 * BAR);
+    t.drop_sound(&file, point);
+    let before = t.sounds();
+    // From the first sound track to the second.
+    let from = t.over(1, 0);
+    let to = t.over(2, 2 * BAR);
+    t.drag(from, to);
+    assert_eq!(t.clip_starts()[1].1.len(), 2, "{:?}", t.sounds());
+    assert!(t.clip_starts()[0].1.is_empty());
+    assert!(t.undo());
+    assert_eq!(t.sounds(), before);
+    // Over the synth, it stays on a sound track.
+    let from = t.over(1, 0);
+    let to = t.over(0, 2 * BAR);
+    t.drag(from, to);
+    assert_eq!(t.sound_clip_count(), 2);
+    let song = t.studio.song();
+    let (_, synth) = song.tracks().next().unwrap();
+    assert_eq!(synth.sound_clips().count(), 0);
+}
+
+#[test]
+fn the_edges_of_a_clip_do_not_react_and_split_is_greyed() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 10);
+    let before = t.sounds();
+    let end = before[0].1[0].1;
+    let [x, y] = t.over(1, end);
+    t.drag([x - 3.0, y], [x + 60.0, y]);
+    let after = t.sounds();
+    let length = |sounds: &[(String, Vec<(i64, i64)>)]| sounds[0].1[0].1 - sounds[0].1[0].0;
+    assert_eq!(
+        length(&after),
+        length(&before),
+        "it moved, but kept its length"
+    );
+    assert_eq!(
+        t.reason(ActionId::SplitClips),
+        Some("A clip of sound cannot be split yet.")
+    );
+}
+
+#[test]
+fn a_chosen_clip_of_sound_has_a_wave_tab_and_no_instrument() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 10);
+    assert_eq!(t.tab_names(), ["Wave", "Sound", "Mixer"]);
+    t.studio.show_panel(0, true);
+    t.studio.layout(t.size, &mut t.text);
+    let view = t.studio.tree.get::<wave_view::WaveView>(t.studio.ids.wave);
+    let shown = view.unwrap().shown().expect("the clip is shown").clone();
+    assert_eq!(shown.name, "Vocal.wav");
+    assert_eq!(shown.rate, 48_000);
+    assert!((shown.seconds - 10.0).abs() < 0.01);
+    assert!(matches!(shown.state, FileState::Ready(_)));
+    // A click in the shape moves the cursor, and changes nothing.
+    let area = t.studio.tree.rect(t.studio.ids.wave);
+    let point = [area.x + area.w / 2.0, area.y + area.h * 0.7];
+    t.drag(point, point);
+    let cursor = t.studio.tracks.list.timeline().cursor();
+    let end = t.sounds()[0].1[0].1;
+    assert!(
+        cursor > end / 3 && cursor < 2 * end / 3,
+        "{cursor} of {end}"
+    );
+
+    t.studio.show_panel(1, true);
+    t.studio.layout(t.size, &mut t.text);
+    assert!(!t.studio.sound_panel.has_instrument());
+    // On a track with notes, the first tab is the notes again.
+    t.studio.choose_place(0, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(t.tab_names(), ["Notes", "Sound", "Mixer"]);
+}
+
+#[test]
+fn record_and_the_keys_say_that_a_sound_track_takes_no_notes() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 1);
+    let song = t.studio.song().clone();
+    t.command_shift_k();
+    t.do_it(ActionId::Record);
+    assert_eq!(t.status(), super::live::NO_NOTES_HERE);
+    t.play('a');
+    t.lift('a');
+    assert_eq!(t.status(), super::live::NO_NOTES_HERE);
+    assert_eq!(*t.studio.song(), song);
+}
+
+#[test]
+fn an_instrument_chosen_on_a_sound_track_goes_on_a_new_track() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 1);
+    t.studio.choose_place(1, &mut t.text);
+    t.studio.toggle_instruments();
+    t.studio.open_tab(crate::instruments::INSTRUMENTS_TAB);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    let words = t.studio.instruments.sounds_words_now(&t.studio.tree);
+    assert_eq!(words, super::panel::NEW_TRACK);
+}
+
+#[test]
+fn a_clip_is_as_long_as_its_sound_at_any_tempo_and_zoom() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 10);
+    for bpm in [40.0, 120.0, 131.7, 300.0] {
+        t.studio.apply(Command::SetTempo(Tempo::new(bpm).unwrap()));
+        t.studio.history.end_step();
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        let seconds = 10.0;
+        let ticks = (seconds * bpm / 60.0 * TICKS_PER_QUARTER as f64).round() as i64;
+        let end = t.sounds()[0].1[0].1;
+        assert!((end - ticks).abs() <= 1, "{bpm}: {end} and {ticks}");
+        for zoom in [0.2, 1.0, 8.0] {
+            let point = t.over(1, 0);
+            let amount = [zoom, 1.0];
+            t.send(Event::Zoom { point, amount });
+            t.studio.layout(t.size, &mut t.text);
+            let list = &t.studio.tracks.list;
+            let timeline = list.timeline();
+            let (from, to) = (timeline.place(0), timeline.place(end));
+            let exact = timeline.place(ticks);
+            assert!((to - exact).abs() <= 1.0, "{bpm} {zoom}: {to} {exact}");
+            assert!(to > from);
+        }
+    }
+}
+
+/// A saved song with this file on a sound track at two places.
+fn saved(folder: &Folder, bytes: &[u8]) -> (PathBuf, String) {
+    let audio = fq_media::read(bytes).unwrap();
+    let other = create(&folder.join("Other.echea"), &Song::default()).unwrap();
+    let file = other.media().add(bytes, "wav").unwrap();
+    other.close().unwrap();
+    let sound = SoundFile {
+        file: file.clone(),
+        name: "Guitar.wav".into(),
+        sample_rate: audio.sample_rate,
+        frames: audio.left.len() as u64,
+    };
+    let mut song = Song::default();
+    let mut info = song.new_track_info();
+    info.name = "Guitars".into();
+    let clip = |start| SoundClip {
+        times: SoundTimes::whole(start, &sound),
+        sound: sound.clone(),
+    };
+    let first = song.new_clip_id();
+    let track = Track::new(info, song.new_device_id())
+        .with_kind(Track::SOUND)
+        .with_sound_clip(first, clip(0))
+        .with_sound_clip(ClipId::new(9), clip(bar_start(4)));
+    let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+    song.apply(add).unwrap();
+    let place = folder.join("Tune.echea");
+    let project = create(&place, &song).unwrap();
+    assert_eq!(project.media().add(bytes, "wav").unwrap(), file);
+    project.close().unwrap();
+    (place, file)
+}
+
+impl Test {
+    fn wave(&mut self) -> wave_view::Shown {
+        self.studio.choose_place(1, &mut self.text);
+        self.studio.show_panel(0, true);
+        self.studio.refresh();
+        self.studio.layout(self.size, &mut self.text);
+        let view = self
+            .studio
+            .tree
+            .get::<wave_view::WaveView>(self.studio.ids.wave);
+        view.unwrap().shown().expect("a clip is chosen").clone()
+    }
+
+    fn find_the_file(&mut self, file: PathBuf) {
+        self.do_it(ActionId::FindSound);
+        assert!(self.studio.next_request().is_some(), "it asks for a file");
+        self.reply(Reply::Paths(vec![file]));
+        self.wait_for_sounds();
+    }
+}
+
+#[test]
+fn a_file_being_read_is_said_to_be() {
+    let folder = Folder::new();
+    let (project, _) = saved(&folder, &wav(48_000, &long(5)));
+    let mut t = folder.start();
+    t.open(project);
+    if t.studio.loader.is_busy() {
+        assert!(matches!(t.wave().state, FileState::Reading));
+    }
+    t.wait_for_sounds();
+    assert!(matches!(t.wave().state, FileState::Ready(_)));
+}
+
+#[test]
+fn a_missing_file_keeps_its_place_until_it_is_found() {
+    let folder = Folder::new();
+    let bytes = wav(48_000, &long(2));
+    let (project, file) = saved(&folder, &bytes);
+    fs::remove_file(project.join("media").join(&file)).unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    assert_eq!(t.studio.loader.trouble(&file), Some(Trouble::Missing));
+    assert!(matches!(t.wave().state, FileState::Missing));
+    assert_eq!(t.sound_clip_count(), 2);
+
+    let again = folder.join("Guitar.wav");
+    fs::write(&again, &bytes).unwrap();
+    t.find_the_file(again);
+    assert!(matches!(t.wave().state, FileState::Ready(_)));
+    assert_eq!(t.studio.loader.trouble(&file), None);
+    assert_eq!(t.sound_clip_count(), 2);
+    assert!(t.status().contains("back in 2 clips"), "{}", t.status());
+}
+
+#[test]
+fn another_file_takes_the_place_of_a_missing_one_in_every_clip_as_one_step() {
+    let folder = Folder::new();
+    let (project, file) = saved(&folder, &wav(48_000, &long(2)));
+    fs::remove_file(project.join("media").join(&file)).unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    t.wave();
+    let other = write(&folder.join("Take 2.wav"), &long(3));
+    t.find_the_file(other);
+    let names = |t: &Test| -> Vec<String> {
+        let clips = t.studio.song().tracks().flat_map(|(_, t)| t.sound_clips());
+        clips.map(|(_, clip)| clip.sound.name.clone()).collect()
+    };
+    assert_eq!(names(&t), ["Take 2.wav", "Take 2.wav"]);
+    let line = "“Take 2.wav” now plays in 2 clips instead of “Guitar.wav”.";
+    assert_eq!(t.status(), line);
+    assert!(t.undo());
+    assert_eq!(names(&t), ["Guitar.wav", "Guitar.wav"]);
+    assert!(!t.undo());
+}
+
+/// A WAV of one byte a sample, all silent, so that a very long one stays small.
+fn silence(frames: u32) -> Vec<u8> {
+    let mut file = wav(48_000, &[]);
+    file[4..8].copy_from_slice(&(36 + frames).to_le_bytes());
+    // Whole numbers of 8 bits, at 48,000 bytes a second.
+    file[20..22].copy_from_slice(&1_u16.to_le_bytes());
+    file[28..32].copy_from_slice(&48_000_u32.to_le_bytes());
+    file[32..34].copy_from_slice(&1_u16.to_le_bytes());
+    file[34..36].copy_from_slice(&8_u16.to_le_bytes());
+    file[40..44].copy_from_slice(&frames.to_le_bytes());
+    file.resize(44 + frames as usize, 128);
+    file
+}
+
+#[test]
+fn a_file_over_ten_minutes_is_refused_with_the_limit() {
+    let (folder, mut t) = start();
+    let file = folder.join("Concert.wav");
+    fs::write(&file, silence(601 * 48_000)).unwrap();
+    let point = t.under_all(0);
+    t.drop_sound(&file, point);
+    assert!(t.sounds().is_empty());
+    assert_eq!(t.studio.song().tracks().count(), 1);
+    assert!(t.status().contains("10 minutes"), "{}", t.status());
+}
+
+#[test]
+fn nothing_of_the_wave_tab_is_cut_off_in_the_smallest_window() {
+    let folder = Folder::new();
+    let (project, file) = saved(&folder, &wav(48_000, &long(2)));
+    fs::remove_file(project.join("media").join(&file)).unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    t.resize(crate::SMALLEST_WINDOW);
+    t.wave();
+    let window = (t.size.w, t.size.h);
+    for id in [t.studio.ids.wave, t.studio.ids.find_file] {
+        let rect = t.studio.tree.rect(id);
+        assert!(rect.w > 0.0 && rect.h > 0.0, "{rect:?}");
+        assert!(rect.x >= 0.0 && rect.y >= 0.0, "{rect:?}");
+        assert!(rect.x + rect.w <= window.0, "{rect:?}");
+        assert!(rect.y + rect.h <= window.1, "{rect:?}");
+    }
+}
+
+/// The median and the worst time, in milliseconds, to lay out and paint the screen.
+fn drawing(t: &mut Test) -> (f64, f64) {
+    // All of the loop across, which is all of the song.
+    let range = LoopRange {
+        start: 0,
+        length: 300 * BAR,
+        on: true,
+    };
+    t.studio.apply(Command::SetLoop(range));
+    t.studio.history.end_step();
+    t.studio.refresh();
+    t.shortcut('9');
+    t.studio.layout(t.size, &mut t.text);
+    let end = t.studio.tracks.list.timeline().place(300 * BAR);
+    assert!(end < t.size.w, "all of it is in view: {end}");
+    let mut scene = Scene::default();
+    let mut times: Vec<_> = (0..500)
+        .map(|_| {
+            let began = Instant::now();
+            t.studio.layout(t.size, &mut t.text);
+            scene.clear();
+            t.studio.paint(&mut scene);
+            began.elapsed().as_secs_f64() * 1_000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    (times[times.len() / 2], times[times.len() - 1])
+}
+
+/// Run with `cargo test --release -p fq-app -- --ignored --nocapture time_of_sixteen`.
+#[test]
+#[ignore = "a measurement, which needs a release build"]
+fn time_of_sixteen_ten_minute_sound_tracks_beside_as_many_notes() {
+    let folder = Folder::new();
+    let bytes = silence_with_a_shape(600 * 48_000);
+    let (project, _) = saved_on_sixteen_tracks(&folder, &bytes);
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    t.resize((1_728.0, 1_700.0));
+    let (middle, worst) = drawing(&mut t);
+    println!("sound: median {middle:.3} ms, worst {worst:.3} ms");
+
+    // The most notes that a song can have, and then the most that it can play, with each
+    // clip's notes repeating eight times.
+    for repeats in [1, 8] {
+        let mut t = Test::new();
+        t.resize((1_728.0, 1_700.0));
+        t.studio
+            .replace_song(Some(most_notes(repeats)), &mut t.text);
+        t.studio.layout(t.size, &mut t.text);
+        let (middle, worst) = drawing(&mut t);
+        println!("notes played {repeats} times: median {middle:.3} ms, worst {worst:.3} ms");
+    }
+}
+
+/// Sixteen tracks of a thousand notes over ten minutes at 120 beats a minute, which is 300
+/// bars.
+fn most_notes(repeats: i64) -> Song {
+    let mut song = Song::default();
+    // The song that it starts from has one track, with a clip that goes.
+    for (_, track) in song
+        .tracks()
+        .map(|(id, t)| (id, t.clone()))
+        .collect::<Vec<_>>()
+    {
+        for (clip, _) in track.clips() {
+            song.apply(Command::RemoveClip(clip)).unwrap();
+        }
+    }
+    while song.tracks().count() < Song::MOST_TRACKS {
+        let track = Track::new(song.new_track_info(), song.new_device_id());
+        let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+        song.apply(add).unwrap();
+    }
+    let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
+    for id in ids {
+        let clip = song.new_clip_id();
+        let mut times = ClipTimes::new(0, 300 * BAR);
+        times.loop_length = 300 * BAR / repeats;
+        let add = Command::AddClip(id, clip, Box::new(Clip::new(times)));
+        song.apply(add).unwrap();
+        for i in 0..1_000_i64 {
+            let note = Note {
+                pitch: 24 + (i * 5 % 60) as u8,
+                start: i * times.loop_length / 1_000,
+                length: BAR / 16,
+                velocity: 100,
+            };
+            let command = Command::AddNote(clip, song.new_note_id(), note);
+            song.apply(command).unwrap();
+        }
+    }
+    song
+}
+
+/// [`silence`], but for a wave that is not flat, as a recording is not.
+fn silence_with_a_shape(frames: u32) -> Vec<u8> {
+    let mut file = silence(frames);
+    for (i, sample) in file[44..].iter_mut().enumerate() {
+        *sample = 128 + ((i % 97) as u8) - 48 + ((i / 48_000 % 30) as u8);
+    }
+    file
+}
+
+/// A saved song with this file on sixteen sound tracks, over all of each.
+fn saved_on_sixteen_tracks(folder: &Folder, bytes: &[u8]) -> (PathBuf, String) {
+    let other = create(&folder.join("Other.echea"), &Song::default()).unwrap();
+    let file = other.media().add(bytes, "wav").unwrap();
+    other.close().unwrap();
+    let sound = SoundFile {
+        file: file.clone(),
+        name: "Long.wav".into(),
+        sample_rate: 48_000,
+        frames: bytes.len() as u64 - 44,
+    };
+    let mut song = Song::default();
+    let first = song.tracks().next().unwrap().0;
+    for _ in 0..Song::MOST_TRACKS {
+        let info = song.new_track_info();
+        let clip = SoundClip {
+            times: SoundTimes::whole(0, &sound),
+            sound: sound.clone(),
+        };
+        let track = Track::new(info, song.new_device_id())
+            .with_kind(Track::SOUND)
+            .with_sound_clip(song.new_clip_id(), clip);
+        let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+        if song.tracks().count() == Song::MOST_TRACKS {
+            song.apply(Command::RemoveTrack(first)).unwrap();
+        }
+        song.apply(add).unwrap();
+    }
+    let place = folder.join("Tune.echea");
+    let project = create(&place, &song).unwrap();
+    assert_eq!(project.media().add(bytes, "wav").unwrap(), file);
+    project.close().unwrap();
+    (place, file)
+}

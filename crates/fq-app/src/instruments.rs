@@ -439,6 +439,23 @@ impl Instruments {
         }
     }
 
+    /// What is said below the list of instruments.
+    pub fn say_sounds(&mut self, tree: &mut Tree, note: &str) {
+        let panel = tree
+            .get_mut::<Panel>(self.panel)
+            .expect("this widget is the panel");
+        if panel.sounds_note != note {
+            panel.sounds_note = note.into();
+            panel.shaped = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn sounds_words_now<'a>(&self, tree: &'a Tree) -> &'a str {
+        let panel = tree.get::<Panel>(self.panel);
+        &panel.expect("this widget is the panel").sounds_note
+    }
+
     /// What Return does with the chosen file, and the words below the list, as they are
     /// now.
     #[cfg(test)]
@@ -780,6 +797,8 @@ struct Panel {
     /// How many each tab found, while something is searched for.
     counts: [Option<usize>; 2],
     note: String,
+    /// The same below the list of instruments.
+    sounds_note: String,
     /// Whether a file is chosen, so that the strip about it shows.
     heard: bool,
     /// The chosen track's name and colour.
@@ -797,8 +816,8 @@ impl Panel {
     fn measure(&self, width: f32, close: f32, text: &mut TextSystem) -> PanelWords {
         let room = width - 2.0 * INSET;
         let files = self.tab == FILES_TAB;
-        let note = (files && !self.note.is_empty())
-            .then(|| text.layout(&self.note, look::SMALL_TEXT, Some(room)));
+        let note = if files { &self.note } else { &self.sounds_note };
+        let note = (!note.is_empty()).then(|| text.layout(note, look::SMALL_TEXT, Some(room)));
         let title = text.layout(TAB_NAMES[self.tab], look::STRONG_TEXT, None);
         let right = width - CLOSE_INSET - close - TITLE_GAP;
         let taken = INSET + title.width() + AFTER_TITLE + TITLE_MARK[0] + TITLE_GAP;

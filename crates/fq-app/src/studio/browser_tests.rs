@@ -7,6 +7,7 @@ use std::{
 };
 
 use fq_devices::sampler;
+use fq_model::Track;
 use fq_ui::tree::{Key, Modifiers};
 
 use super::{
@@ -157,6 +158,23 @@ impl Test {
         self.click_row(self.place(name));
     }
 
+    /// "Play it with notes", from the menu of a file.
+    fn play_by_notes(&mut self, name: &str) {
+        self.click_name(name);
+        self.send(Event::KeyDown {
+            key: Key::Enter,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+            repeat: false,
+        });
+        for key in [Key::Down, Key::Down, Key::Enter] {
+            self.press_key_and_wait(key);
+        }
+        self.wait_for_sounds();
+    }
+
     fn double_click_name(&mut self, name: &str) {
         let point = self.file_row_point(self.place(name), false);
         self.click_point(point);
@@ -275,9 +293,15 @@ fn return_and_a_double_click_do_what_the_bottom_says_as_one_step() {
     t.open_folders();
     t.click_name("Kick 2.wav");
     assert_eq!(t.track_count(), 1);
-    assert_eq!(t.footer(), "Return: New track: play “Kick 2” as notes");
+    assert_eq!(t.footer(), "Return: New track: “Kick 2” at bar 1");
     t.press_key_and_wait(Key::Enter);
     t.wait_for_sounds();
+    assert_eq!(t.track_count(), 2);
+    assert_eq!(t.kind_of_chosen(), Track::SOUND);
+    assert_eq!(t.footer(), "Return: “Kick 2” on Kick 2 at bar 1");
+    assert!(t.undo());
+    assert_eq!(t.track_count(), 1);
+    t.play_by_notes("Kick 2.wav");
     assert_eq!(t.track_count(), 2);
     assert_eq!(t.kind_of_chosen(), sampler::ID);
     // The new track is chosen, and is a sampler.
@@ -299,9 +323,7 @@ fn return_and_a_double_click_do_what_the_bottom_says_as_one_step() {
 fn plus_adds_a_track_even_beside_a_sampler() {
     let sounds = Sounds::new();
     let mut t = sounds.with_folder();
-    t.click_name("loop.wav");
-    t.press_key_and_wait(Key::Enter);
-    t.wait_for_sounds();
+    t.play_by_notes("loop.wav");
     assert_eq!(t.track_count(), 2);
     let point = t.file_row_point(t.place("loop.wav"), true);
     t.move_to(point);
@@ -319,7 +341,8 @@ fn a_file_is_dragged_onto_the_song_with_the_words_of_a_drop() {
     let from = t.file_row_point(t.place("loop.wav"), false);
     let list = &t.studio.tracks.list;
     let below = list.landing_area(&t.studio.tree, crate::track_list::Landing::New);
-    let to = [below.x + 400.0, below.y + below.h / 2.0];
+    // The track names, where notes play it.
+    let to = [below.x + 40.0, below.y + below.h / 2.0];
     t.down(from);
     t.move_to(to);
     let sign = t.studio.sign().expect("it says what would happen");
@@ -675,9 +698,7 @@ fn for_every_kind_of_track_the_words_at_the_bottom_match_what_return_does() {
             t.studio.run(ActionId::AddTrack(kind), false, &mut t.text);
         }
         if kind == Some(sampler::ID) {
-            t.click_name("loop.wav");
-            t.press_key_and_wait(Key::Enter);
-            t.wait_for_sounds();
+            t.play_by_notes("loop.wav");
         }
         t.click_name("Kicks");
         t.click_name("Kick 2.wav");
@@ -697,7 +718,7 @@ fn for_every_kind_of_track_the_words_at_the_bottom_match_what_return_does() {
             assert_eq!(said, "Return: New pad: “Kick 2”");
             assert_eq!((t.track_count(), pads(&t)), (before, pads_before + 1));
         } else {
-            assert_eq!(said, "Return: New track: play “Kick 2” as notes");
+            assert_eq!(said, "Return: New track: “Kick 2” at bar 1");
             assert_eq!(t.track_count(), before + 1);
         }
     }
@@ -707,9 +728,7 @@ fn for_every_kind_of_track_the_words_at_the_bottom_match_what_return_does() {
 fn a_file_is_dragged_onto_the_sound_tab_to_replace_a_sampler_s_sound() {
     let sounds = Sounds::new();
     let mut t = sounds.with_folder();
-    t.click_name("loop.wav");
-    t.press_key_and_wait(Key::Enter);
-    t.wait_for_sounds();
+    t.play_by_notes("loop.wav");
     t.click_name("Kicks");
     let from = t.file_row_point(t.place("Kick 2.wav"), false);
     let area = t.studio.tree.rect(t.studio.ids.sound.id);
@@ -897,9 +916,7 @@ fn a_sound_file_s_usual_names_show_in_a_box_inside_the_window() {
         let sounds = Sounds::new();
         let mut t = sounds.with_folder();
         t.open_folders();
-        t.click_name("Kick 2.wav");
-        t.press_key_and_wait(Key::Enter);
-        t.wait_for_sounds();
+        t.play_by_notes("Kick 2.wav");
         t.resize(size);
         t.show_sound_tab();
         let controls = t.studio.sound_panel.controls();

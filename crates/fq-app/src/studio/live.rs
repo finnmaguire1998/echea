@@ -205,6 +205,10 @@ impl Live {
     }
 }
 
+/// Said when someone plays or records on a track of sound.
+pub const NO_NOTES_HERE: &str =
+    "This track plays sound files. Choose a track with an instrument to record notes.";
+
 impl<O: Output> Studio<O> {
     /// Call this before passing on any input, with the time at which it happened.
     pub fn set_input_time(&mut self, nanos: u64) {
@@ -340,6 +344,10 @@ impl<O: Output> Studio<O> {
     fn start_live(&mut self, source: Source, pitch: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
+        if self.holds_sound() {
+            self.note_message = Some(NO_NOTES_HERE.into());
+            return;
+        }
         let key = LiveKey(self.live.next_key);
         self.live.next_key = self.live.next_key.wrapping_add(1);
         let velocity = self.keys().velocity();
@@ -422,6 +430,10 @@ impl<O: Output> Studio<O> {
         if self.live.is_recording() {
             return self.stop_recording();
         }
+        if self.holds_sound() {
+            self.note_message = Some(NO_NOTES_HERE.into());
+            return;
+        }
         // Before anything is recorded, so that it is heard where it was asked for.
         self.take_back_output();
         self.live.forget_messages();
@@ -479,6 +491,9 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        if self.holds_sound() {
+                            self.note_message = Some(NO_NOTES_HERE.into());
+                        }
                     }
                     self.remember(track, played, repeat.clone());
                     let recorder = &mut self.live.recorder;
