@@ -45,6 +45,10 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
         };
         let frames = (sound.frames() as u64).max(1);
         let step = f64::from(sound.sample_rate()) / f64::from(sample_rate);
+        // The song can say that its file is longer than it is, so this counts the real one.
+        let length = times
+            .length
+            .min(frames.saturating_mul(SoundTimes::MOST_REPEATS));
         // How many samples to add to the clip's own places in the file to count them as the
         // open run does, if the clip carries straight on from it.
         let carries_on = |open: &Open<'_>| {
@@ -64,10 +68,7 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
         let carried = before.as_ref().and_then(carries_on);
         let mut now = match (before, carried) {
             (Some(open), Some(turned)) => Open {
-                to: times
-                    .from
-                    .saturating_add(turned)
-                    .saturating_add(times.length),
+                to: times.from.saturating_add(turned).saturating_add(length),
                 ..open
             },
             (before, _) => {
@@ -86,7 +87,7 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
                     tick: times.start,
                     passed: 0,
                     base: sample(times.start),
-                    to: times.from.saturating_add(times.length),
+                    to: times.from.saturating_add(length),
                     level: times.level,
                 }
             }
