@@ -4,7 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
 
-use fq_compiler::{Playback, Sounds, playback};
+use fq_compiler::{ClickPattern, Playback, Sounds, playback};
 use fq_devices::{echo, filter, one_drum, sampler, synth};
 use fq_engine::player::{LiveAction, LiveKey, LiveNote};
 use fq_model::{
@@ -198,4 +198,51 @@ fn playing_and_changing_pads_never_uses_the_heap() {
     assert_eq!(band.fault(), None);
     assert!(new_sounds > 50, "{new_sounds}");
     assert!(edits > 1_000 && peak > 0.1, "{edits} {peak}");
+}
+
+#[test]
+fn waiting_for_a_note_and_clicking_between_beats_never_uses_the_heap() {
+    let (song, track) = song();
+    let make = |_, _: &Track| fq_devices::create(synth::ID).unwrap();
+    let Playback {
+        mut engine,
+        mut band,
+        clock,
+    } = playback(48_000, 256, make);
+    let (_sender, keeper) = fq_engine::live::live_queue();
+    band.hear(keeper.starts());
+    band.set_metronome(true);
+    band.set_click_pattern(ClickPattern {
+        parts: 4,
+        ..ClickPattern::default()
+    });
+    band.start_on_note(0);
+    let sounds = Sounds::default();
+    let mut peak = 0.0_f32;
+    for round in 0..600 {
+        band.update(&song, &sounds).unwrap();
+        if round == 100 {
+            let action = LiveAction::Start {
+                pitch: 60,
+                velocity: 90,
+            };
+            let note = LiveNote {
+                key: LiveKey(1),
+                time_nanos: 0,
+                action,
+            };
+            band.play_live(track, note).unwrap();
+        } else if round == 300 {
+            band.set_speed(0.5);
+        }
+        clock.set(0);
+        let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+        let calls = heap_calls(|| engine.render(&mut left, &mut right));
+        assert_eq!(calls, 0, "round {round}");
+        assert_eq!(band.is_waiting(), round < 100, "round {round}");
+        peak = left.iter().fold(peak, |peak, s| peak.max(s.abs()));
+        while band.next_played().is_some() {}
+        band.collect_garbage();
+    }
+    assert!(peak > 0.1, "{peak}");
 }

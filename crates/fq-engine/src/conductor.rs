@@ -11,9 +11,10 @@
 //! that all of them jump and stop on the same sample.
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering, fence};
+use std::sync::{Arc, OnceLock};
 
+use crate::live::Starts;
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::player::{BlockClock, Place, PlayerBusy};
@@ -547,6 +548,10 @@ pub(crate) struct Beat {
     ended: AtomicU64,
     /// The last Play whose count is over.
     started: AtomicU64,
+    /// Live notes that have started since the beginning, sent through the players' controls.
+    notes: Starts,
+    /// The same for the queue that some player listens to.
+    heard: OnceLock<Starts>,
     /// See [`BlockClock`].
     nanos: Arc<AtomicU64>,
 }
@@ -574,6 +579,17 @@ impl Beat {
     pub(crate) fn nanos(&self) -> &Arc<AtomicU64> {
         &self.nanos
     }
+
+    /// For the controls of a player, which has sent a live note that starts.
+    pub(crate) fn note_started(&self) {
+        self.notes.add();
+    }
+
+    /// How many live notes have started so far.
+    fn notes_started(&self) -> u64 {
+        let heard = self.heard.get().map_or(0, Starts::count);
+        self.notes.count().wrapping_add(heard)
+    }
 }
 
 enum Message {
@@ -582,6 +598,11 @@ enum Message {
         /// How many ticks to wait before that.
         count: i64,
         /// Counted from 1.
+        play: u64,
+    },
+    /// Waits for a live note, and then plays.
+    Wait {
+        from: i64,
         play: u64,
     },
     Stop,
@@ -622,6 +643,24 @@ impl ConductorControls {
         self.send(Message::Play { from, count, play })?;
         self.plays = play;
         Ok(())
+    }
+
+    /// Stops, and starts here at the first block after a live note has started. That is a
+    /// note from [`PlayerControls::play_live`](crate::player::PlayerControls::play_live) of
+    /// any player, or one from the queue that [`hear`](Self::hear) was told of. Notes that
+    /// started before this takes effect do not count. Players wait with
+    /// [`wait_from`](crate::player::PlayerControls::wait_from).
+    pub fn start_on_note(&mut self, tick: i64) -> Result<(), PlayerBusy> {
+        let play = self.plays.saturating_add(1);
+        let from = tick.max(0);
+        self.send(Message::Wait { from, play })?;
+        self.plays = play;
+        Ok(())
+    }
+
+    /// Lets the notes of this queue end a wait too. Only the first call counts.
+    pub fn hear(&mut self, starts: Starts) {
+        let _ = self.beat.heard.set(starts);
     }
 
     pub fn stop(&mut self) -> Result<(), PlayerBusy> {
@@ -705,6 +744,9 @@ pub struct Conductor {
     beat: Arc<Beat>,
     /// `None` while stopped.
     course: Option<Course>,
+    /// While waiting for a note: where to start, which Play this is, and how many notes had
+    /// started when the wait began.
+    waits: Option<(i64, u64, u64)>,
     span: Span,
     /// Time stands still until this is known.
     samples_per_tick: Option<f64>,
@@ -727,6 +769,8 @@ impl Conductor {
             place: SharedPlace::default(),
             ended: AtomicU64::new(0),
             started: AtomicU64::new(0),
+            notes: Starts::default(),
+            heard: OnceLock::new(),
             nanos: Arc::default(),
         });
         let conductor = Conductor {
@@ -734,6 +778,7 @@ impl Conductor {
             waiting: None,
             beat: Arc::clone(&beat),
             course: None,
+            waits: None,
             span: Span::default(),
             samples_per_tick: None,
         };
@@ -758,10 +803,15 @@ impl Conductor {
             }
             match message {
                 Message::Play { from, count, play } => {
+                    self.waits = None;
                     let speed = self.samples_per_tick.unwrap_or(1.0);
                     self.course = Some(Course::new(play, from, count, speed, &self.span));
                 }
-                Message::Stop => self.course = None,
+                Message::Wait { from, play } => {
+                    self.course = None;
+                    self.waits = Some((from, play, self.beat.notes_started()));
+                }
+                Message::Stop => (self.course, self.waits) = (None, None),
                 Message::Tempo(speed) => {
                     match (&mut self.course, self.samples_per_tick) {
                         (Some(course), Some(_)) => course.change(&self.span, &self.span, speed),
@@ -795,6 +845,13 @@ impl Node for Conductor {
         // also sees every message that was sent before the commit.
         let counted = self.beat.committed.load(Ordering::Acquire);
         self.read_messages(counted);
+        if let Some((from, play, before)) = self.waits
+            && self.beat.notes_started() != before
+        {
+            let speed = self.samples_per_tick.unwrap_or(1.0);
+            self.course = Some(Course::new(play, from, 0, speed, &self.span));
+            self.waits = None;
+        }
         // Relaxed: the graph makes sure that the players see this.
         self.beat.counted.store(counted, Ordering::Relaxed);
         self.beat.course.set(self.course.as_ref());
@@ -1438,9 +1495,8 @@ mod tests {
 
     const CLICKS: Clicks = Clicks {
         every: TICKS_PER_QUARTER,
-        high_every: 4 * TICKS_PER_QUARTER,
-        high: 99,
-        low: 98,
+        pitches: [99, 98, 98, 98, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        length: 4,
     };
 
     impl Group {
@@ -1603,7 +1659,10 @@ mod tests {
             let (one, two) = (one.log.lock().unwrap(), two.log.lock().unwrap());
             // Until others joined, the second had the clicks.
             let notes = |log: &Log| -> Vec<_> {
-                let notes = log.starts.iter().filter(|(_, pitch)| *pitch < CLICKS.low);
+                let notes = log
+                    .starts
+                    .iter()
+                    .filter(|(_, pitch)| *pitch < CLICKS.pitches[1]);
                 notes.copied().collect()
             };
             assert_eq!(notes(&one), notes(&two), "round {round}");

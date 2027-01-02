@@ -323,7 +323,7 @@ fn the_menu_changes_the_clicks_and_they_are_remembered() {
     t.in_click_menu(&[Key::Down, Key::Down, Key::Enter]);
     assert_eq!(name(&t, 1), MenuItem::new("Count in 1 bar"));
     assert_eq!(name(&t, 2), MenuItem::new("Count in 2 bars").ticked(true));
-    t.in_click_menu(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    t.in_click_menu(&[Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
     t.in_click_menu(&[Key::End, Key::Left, Key::Left]);
     assert!(t.studio.tree.popup().is_some(), "the level leaves it open");
     t.key(Key::Escape);
@@ -331,6 +331,7 @@ fn the_menu_changes_the_clicks_and_they_are_remembered() {
         count_in: 2,
         level: 0.9,
         only_recording: true,
+        ..Clicks::default()
     };
     assert_eq!(t.studio.sound.clicks(), expected);
     assert!(*t.studio.song() == song);
@@ -359,6 +360,7 @@ fn an_export_is_the_same_whatever_the_clicks_are() {
                 count_in: 2,
                 level: 2.0,
                 only_recording: false,
+                ..Clicks::default()
             },
         ),
         (
@@ -367,6 +369,7 @@ fn an_export_is_the_same_whatever_the_clicks_are() {
                 count_in: 0,
                 level: 0.0,
                 only_recording: true,
+                ..Clicks::default()
             },
         ),
     ]

@@ -113,6 +113,10 @@ pub enum ActionId {
     /// Play from the place where the song last stopped.
     PlayOn,
     Record,
+    /// How many bars Record goes on for, or 0 for until it is pressed again.
+    RecordFor(u8),
+    /// While it is on, held keys remove notes instead of playing.
+    RubOut,
     /// Add what was played while Record was off.
     Keep,
     Undo,
@@ -180,6 +184,12 @@ pub enum ActionId {
     CountIn(u8),
     /// Whether the metronome is silent unless something records.
     ClickOnlyRecording,
+    /// Whether a recording waits for the first note, with no count-in.
+    StartOnNote,
+    /// Click this many times to a beat.
+    ClickParts(u8),
+    /// Play the song at this share of its tempo, in percent.
+    Speed(u8),
     /// Opens a field in the top bar to type where to go.
     GoToBar,
     /// Turn the loop on or off.
@@ -260,6 +270,12 @@ pub fn all() -> Vec<ActionId> {
         Play,
         PlayOn,
         Record,
+        RecordFor(0),
+        RecordFor(1),
+        RecordFor(2),
+        RecordFor(4),
+        RecordFor(8),
+        RubOut,
         Keep,
         Undo,
         Redo,
@@ -278,6 +294,15 @@ pub fn all() -> Vec<ActionId> {
         CountIn(1),
         CountIn(2),
         ClickOnlyRecording,
+        StartOnNote,
+        ClickParts(1),
+        ClickParts(2),
+        ClickParts(3),
+        ClickParts(4),
+        Speed(100),
+        Speed(90),
+        Speed(75),
+        Speed(50),
         GoToBar,
         Loop,
         LoopClip,
@@ -407,6 +432,8 @@ impl ActionId {
             Self::Play => "song.play",
             Self::PlayOn => "song.play_on",
             Self::Record => "song.record",
+            Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
+            Self::RubOut => "song.rub_out",
             Self::Keep => "song.keep",
             Self::Undo => "song.undo",
             Self::Redo => "song.redo",
@@ -425,6 +452,9 @@ impl ActionId {
             Self::Metronome => "song.metronome",
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
+            Self::StartOnNote => "song.start_on_note",
+            Self::ClickParts(parts) => return Some(format!("song.click_parts_{parts}")),
+            Self::Speed(percent) => return Some(format!("song.speed_{percent}")),
             Self::GoToBar => "song.go_to",
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
@@ -588,6 +618,8 @@ impl ActionId {
             Self::Play
             | Self::PlayOn
             | Self::Record
+            | Self::RecordFor(_)
+            | Self::RubOut
             | Self::Keep
             | Self::Undo
             | Self::Redo
@@ -606,6 +638,9 @@ impl ActionId {
             | Self::Metronome
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
+            | Self::StartOnNote
+            | Self::ClickParts(_)
+            | Self::Speed(_)
             | Self::GoToBar
             | Self::Loop
             | Self::LoopClip
@@ -688,6 +723,8 @@ impl ActionId {
             Self::Play => "start pause",
             Self::PlayOn => "carry on resume continue",
             Self::Record => "capture",
+            Self::RecordFor(_) => "record length loop",
+            Self::RubOut => "erase delete remove notes hits",
             Self::Keep => "capture before missed retrospective",
             Self::Undo => "back mistake",
             Self::Redo => "again",
@@ -706,6 +743,9 @@ impl ActionId {
             Self::Metronome => "click beat count",
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
+            Self::StartOnNote => "record wait first note count-in cue",
+            Self::ClickParts(_) => "metronome subdivision halves thirds quarters shuffle",
+            Self::Speed(_) => "practise slow down half speed",
             Self::GoToBar => "jump position time seek minutes seconds",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
@@ -1360,6 +1400,12 @@ mod tests {
             "song.play",
             "song.play_on",
             "song.record",
+            "song.record_for_0",
+            "song.record_for_1",
+            "song.record_for_2",
+            "song.record_for_4",
+            "song.record_for_8",
+            "song.rub_out",
             "song.keep",
             "song.undo",
             "song.redo",
@@ -1378,6 +1424,15 @@ mod tests {
             "song.count_in_1",
             "song.count_in_2",
             "song.click_only_recording",
+            "song.start_on_note",
+            "song.click_parts_1",
+            "song.click_parts_2",
+            "song.click_parts_3",
+            "song.click_parts_4",
+            "song.speed_100",
+            "song.speed_90",
+            "song.speed_75",
+            "song.speed_50",
             "song.go_to",
             "song.loop",
             "song.loop_clip",

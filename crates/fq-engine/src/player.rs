@@ -605,12 +605,22 @@ impl BlockClock {
 pub struct Clicks {
     /// How many ticks apart they are. At least 1.
     pub every: i64,
-    /// How many ticks apart the higher ones are.
-    pub high_every: i64,
-    /// The pitch of those.
-    pub high: u8,
-    /// The pitch of the others.
-    pub low: u8,
+    /// The pitches, which come round again after `length` clicks. The first of them is at the
+    /// start of the song.
+    pub pitches: [u8; Clicks::MOST],
+    /// How many of those are used, from 1 to [`Clicks::MOST`].
+    pub length: usize,
+}
+
+impl Clicks {
+    pub const MOST: usize = 16;
+
+    /// The pitch of the click at this place.
+    fn pitch(&self, tick: i64) -> Option<u8> {
+        let nth = tick.div_euclid(self.every.max(1));
+        let nth = nth.rem_euclid(i64::try_from(self.length).ok()?.max(1));
+        self.pitches.get(usize::try_from(nth).ok()?).copied()
+    }
 }
 
 /// The time before the song starts.
@@ -631,6 +641,8 @@ enum Message {
         clicks: Option<Clicks>,
     },
     Join,
+    /// Waits for the conductor to start, which it does on a live note.
+    Wait(Sounding),
     Stop,
     Preview {
         pitch: u8,
@@ -642,6 +654,8 @@ enum Message {
     PhraseSpeed(f64),
     StopPhrase,
     Live(LiveNote),
+    /// Whether live notes rub out from here on, in place of sounding.
+    Rubbing(bool),
     EndLive {
         first: u64,
         last: u64,
@@ -753,7 +767,8 @@ impl PlayerControls {
             from: tick.max(0),
             sounding,
             count: count.max(0),
-            clicks: clicks.filter(|clicks| clicks.every > 0 && clicks.high_every > 0),
+            clicks: clicks
+                .filter(|clicks| clicks.every > 0 && (1..=Clicks::MOST).contains(&clicks.length)),
         })
     }
 
@@ -762,6 +777,14 @@ impl PlayerControls {
     /// conductor, there is nothing to join, so it plays from the start.
     pub fn join(&mut self) -> Result<(), PlayerBusy> {
         self.send(Message::Join)
+    }
+
+    /// Stops, and starts when the conductor does, which was told to
+    /// [wait for a note](crate::conductor::ConductorControls::start_on_note) in the same
+    /// commit. `sounding` is as for [`play_from`](Self::play_from). Without a conductor, this
+    /// only stops.
+    pub fn wait_from(&mut self, sounding: Sounding) -> Result<(), PlayerBusy> {
+        self.send(Message::Wait(sounding))
     }
 
     /// Releases every note of the pattern, and puts back its wheels.
@@ -857,7 +880,20 @@ impl PlayerControls {
     /// once: another one ends the oldest that only the pedal holds, or is ignored if there is
     /// none.
     pub fn play_live(&mut self, note: LiveNote) -> Result<(), PlayerBusy> {
-        self.send_now(Message::Live(note.limited()))
+        let starts = matches!(note.action, LiveAction::Start { .. });
+        self.send_now(Message::Live(note.limited()))?;
+        if starts && let Some(beat) = &self.beat {
+            beat.note_started();
+        }
+        Ok(())
+    }
+
+    /// While this is on, a live note that starts makes no sound. It rubs out instead: the
+    /// pattern's notes of its pitch are left out until its key comes up, and the pedal does
+    /// not hold it. It is reported as any other. Turning this off lets the pattern be heard
+    /// again, even while such a key is still down.
+    pub fn set_rubbing(&mut self, on: bool) -> Result<(), PlayerBusy> {
+        self.send_now(Message::Rubbing(on))
     }
 
     /// Ends every live note with a key in this range that was sent before now, and reports
@@ -1020,6 +1056,8 @@ pub struct Player {
     /// Set while playing.
     clock: Option<Clock>,
     /// Set until the song starts, if there is a count before it.
+    /// What starts once the conductor stops waiting.
+    waits: Option<Sounding>,
     count: Option<Count>,
     /// The pitches the pattern is holding, one bit each.
     held: u128,
@@ -1042,6 +1080,8 @@ pub struct Player {
     preview_samples: usize,
     /// The live notes that are down, or that the pedal holds.
     live: [Option<LiveSlot>; LIVE_NOTES],
+    /// Live notes that start now rub out in place of sounding.
+    rubbing: bool,
     /// Who holds the pedal down.
     pedal: Option<LiveKey>,
     /// Who moved each wheel away from rest. While someone has, the device follows them.
@@ -1072,6 +1112,9 @@ struct LiveSlot {
     note: NoteKey,
     /// Its key is up, and only the pedal holds it.
     sustained: bool,
+    /// It was never started on the device. Instead, the pattern's notes of this pitch are
+    /// left out while its key is down.
+    rubs: Option<u8>,
 }
 
 struct Preview {
@@ -1244,6 +1287,7 @@ impl Player {
             retired: None,
             pattern: None,
             clock: None,
+            waits: None,
             count: None,
             held: 0,
             held_keys: [NoteKey(0); 128],
@@ -1252,6 +1296,7 @@ impl Player {
             preview: None,
             preview_samples: ((PREVIEW_SECONDS * sample_rate) as usize).max(1),
             live: [None; LIVE_NOTES],
+            rubbing: false,
             pedal: None,
             bend: None,
             wheel: None,
@@ -1307,6 +1352,10 @@ impl Player {
                     clicks,
                 } => self.play(from, sounding, count, clicks, rest),
                 Message::Join => self.join(rest),
+                Message::Wait(sounding) => {
+                    self.stop(rest);
+                    self.waits = Some(sounding);
+                }
                 Message::Stop => self.stop(rest),
                 Message::Preview { pitch, velocity } => {
                     self.start_preview(pitch, velocity, rest);
@@ -1322,6 +1371,7 @@ impl Player {
                 }
                 Message::StopPhrase => self.end_phrase(rest),
                 Message::Live(note) => self.play_live(note, rest),
+                Message::Rubbing(on) => self.rubbing = on,
                 Message::EndLive {
                     first,
                     last,
@@ -1399,6 +1449,7 @@ impl Player {
         self.report_stopped();
         self.clock = None;
         self.count = None;
+        self.waits = None;
         self.move_wheels(Wheels::default(), rest);
     }
 
@@ -1416,6 +1467,7 @@ impl Player {
             self.cut_notes(rest);
         }
         self.report_stopped();
+        self.waits = None;
         self.clock = self.new_clock(from, count, self.pattern.as_deref());
         self.find_count(sounding, clicks);
         // If the rest of the song has already moved on, those notes are left out, as in `join`.
@@ -1424,6 +1476,20 @@ impl Player {
             self.start(&sounding, rest);
         } else {
             self.find_wheels(rest);
+        }
+    }
+
+    /// Starts with the conductor, once it has stopped waiting. Call this at the start of a
+    /// block.
+    fn end_wait(&mut self, rest: &mut Rest<'_>) {
+        let Some(sounding) = self.waits else { return };
+        let Some(course) = self.beat.as_ref().and_then(|beat| beat.course()) else {
+            return;
+        };
+        self.waits = None;
+        self.clock = Some(Clock::at(course, self.pattern.as_deref()));
+        if self.pattern.is_some() {
+            self.start(&sounding, rest);
         }
     }
 
@@ -1441,6 +1507,7 @@ impl Player {
     }
 
     fn join(&mut self, rest: &mut Rest<'_>) {
+        self.waits = None;
         self.release(self.held, rest);
         let mut clock = self.new_clock(0, 0, self.pattern.as_deref());
         // If it was playing already, it may have missed a new tempo or loop. That is no news.
@@ -1491,23 +1558,36 @@ impl Player {
                 let Some(free) = free else {
                     return;
                 };
-                let key = self.start_key(pitch, velocity, rest);
+                let rubs = self.rubbing.then_some(pitch);
+                let key = match rubs {
+                    // No device hears of this one, so its note key ends nothing.
+                    Some(_) => NoteKey(self.next_key),
+                    None => self.start_key(pitch, velocity, rest),
+                };
                 if let Some(slot) = self.live.get_mut(free) {
                     *slot = Some(LiveSlot {
                         key: note.key,
                         note: key,
                         sustained: false,
+                        rubs,
                     });
                 }
             }
             LiveAction::End => {
-                let mut live = self.live.iter_mut().flatten();
-                let Some(live) = live.find(|live| live.key == note.key && !live.sustained) else {
+                let mut slots = self.live.iter_mut();
+                let slot = slots
+                    .find(|slot| slot.is_some_and(|live| live.key == note.key && !live.sustained));
+                let Some(slot) = slot else {
                     // It was ignored when it started.
                     return;
                 };
-                live.sustained = true;
-                self.end_sustained(rest);
+                if slot.is_some_and(|live| live.rubs.is_some()) {
+                    // Nothing sounds, so there is nothing for the pedal to hold.
+                    *slot = None;
+                } else if let Some(live) = slot {
+                    live.sustained = true;
+                    self.end_sustained(rest);
+                }
             }
             LiveAction::Move(movement) => {
                 self.move_control(movement, note.key, rest);
@@ -1550,7 +1630,9 @@ impl Player {
             .filter(|(_, live)| which(live))
             .max_by_key(|(_, live)| age(live))?;
         let live = self.live.get_mut(place)?.take()?;
-        self.add_key(DeviceEvent::NoteOff { key: live.note }, rest);
+        if live.rubs.is_none() {
+            self.add_key(DeviceEvent::NoteOff { key: live.note }, rest);
+        }
         Some(place)
     }
 
@@ -1840,10 +1922,22 @@ impl Player {
         }
     }
 
+    /// The pitches that live notes are rubbing out, one bit each.
+    fn rubbed(&self) -> u128 {
+        if !self.rubbing {
+            return 0;
+        }
+        let pitches = self.live.iter().flatten().filter_map(|live| live.rubs);
+        pitches.fold(0, |rubbed, pitch| rubbed | bit(pitch))
+    }
+
     /// Starts a note of the pattern, which `held` then marks.
     fn hold(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) {
         // Only if `play_from` was given what sounds in another pattern. It must not stick.
         self.release(self.held & bit(pitch), rest);
+        if self.rubbed() & bit(pitch) != 0 {
+            return;
+        }
         let key = self.start_key(pitch, velocity, rest);
         self.held |= bit(pitch);
         for slid in &mut self.slid {
@@ -2085,11 +2179,12 @@ impl Player {
                 if wait > 0 {
                     return Some(wait.min(left));
                 }
-                let is_high = tick.checked_rem_euclid(clicks.high_every) == Some(0);
-                let pitch = if is_high { clicks.high } else { clicks.low };
+                let pitch = clicks.pitch(*tick);
                 *tick = tick.saturating_add(clicks.every);
-                let key = self.start_note(pitch, CLICK_VELOCITY, rest);
-                self.add(DeviceEvent::NoteOff { key }, rest);
+                if let Some(pitch) = pitch {
+                    let key = self.start_note(pitch, CLICK_VELOCITY, rest);
+                    self.add(DeviceEvent::NoteOff { key }, rest);
+                }
                 continue;
             }
             let edge = clock.course.edge(&pattern.span);
@@ -2234,6 +2329,8 @@ impl Node for Player {
         let mut rest = Rest { output, done: 0 };
         let block = rest.output.len();
         self.queue_left = LIVE_QUEUE;
+        // This comes first, so that the note which ends a wait finds the song playing.
+        self.end_wait(&mut rest);
         // Messages go first. A note played just after Play then finds the song playing.
         self.read_messages(&mut rest);
         self.read_queue(&mut rest);
@@ -3108,6 +3205,66 @@ mod tests {
                 self.block(64);
             }
         }
+    }
+
+    #[test]
+    fn a_key_that_rubs_out_is_silent_and_still_reported() {
+        let mut recording = Recording::playing(pattern(&[], 1_000));
+        recording.controls.set_rubbing(true).unwrap();
+        recording.act(&[(1, start(60)), (1, LiveAction::End)]);
+        assert_eq!(recording.notes(), []);
+        let played = everything_played(&mut recording.controls);
+        let actions: Vec<_> = played
+            .iter()
+            .map(|played| match played {
+                Played::Note { note, place } => (note.action, place.is_some()),
+                Played::Stopped { .. } => panic!("nothing stopped"),
+            })
+            .collect();
+        assert_eq!(actions, [(start(60), true), (LiveAction::End, true)]);
+    }
+
+    #[test]
+    fn the_songs_notes_of_a_held_pitch_are_silent_while_it_rubs_out() {
+        let notes = [
+            note(38, 100, 10),
+            note(36, 100, 10),
+            note(38, 300, 10),
+            note(38, 500, 10),
+        ];
+        let mut recording = Recording::playing(pattern(&notes, 1_000));
+        recording.controls.set_rubbing(true).unwrap();
+        recording.act(&[(1, start(38))]);
+        recording.block(256);
+        recording.act(&[(1, LiveAction::End)]);
+        recording.block(256);
+        // The key came up at sample 320, so the note at 300 never sounded.
+        assert_eq!(
+            recording.notes(),
+            [(36, 100, Some(110)), (38, 500, Some(510))]
+        );
+    }
+
+    #[test]
+    fn the_pedal_does_not_keep_rubbing_out() {
+        let mut recording = Recording::playing(pattern(&[note(38, 300, 10)], 1_000));
+        recording.controls.set_rubbing(true).unwrap();
+        let pedal = LiveAction::Move(Movement::Pedal(true));
+        recording.act(&[(9, pedal), (1, start(38)), (1, LiveAction::End)]);
+        recording.block(256);
+        assert_eq!(recording.notes(), [(38, 300, Some(310))]);
+    }
+
+    #[test]
+    fn the_song_is_heard_again_once_rubbing_out_is_off() {
+        let mut recording = Recording::playing(pattern(&[note(38, 300, 10)], 1_000));
+        recording.controls.set_rubbing(true).unwrap();
+        recording.act(&[(1, start(38))]);
+        recording.controls.set_rubbing(false).unwrap();
+        recording.block(320);
+        // The key is still down, and it made no sound of its own.
+        recording.act(&[(1, LiveAction::End)]);
+        assert_eq!(recording.notes(), [(38, 300, Some(310))]);
     }
 
     #[test]
@@ -4247,6 +4404,8 @@ mod tests {
             if i % 10 == 0 {
                 controls.end_live(0..=i % 60, 0).unwrap();
             }
+            // Some of the time the keys rub out, and are silent.
+            controls.set_rubbing(i % 7 < 3).unwrap();
             // This checks that the heap is not used.
             run(&mut player, 240, 240);
         }

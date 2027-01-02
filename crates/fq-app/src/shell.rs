@@ -24,6 +24,10 @@ pub const BAR_HEIGHT: f32 = 52.0;
 const LEAST_GAP: f32 = 8.0;
 /// The least of the top bar that stays empty after the key before the middle closes up.
 const ROOM_TO_GRAB: f32 = 44.0;
+/// The least room that the song's name keeps, before a button of the top bar gives way.
+const LEAST_NAME: f32 = 80.0;
+/// And how far left of the middle of the window playback is pushed at most, before it does.
+const MOST_OFF_CENTRE: f32 = 24.0;
 /// Between the position and its time.
 const TIME_GAP: f32 = 8.0;
 /// With less room than this for the song's name, a mark says that it was edited.
@@ -92,6 +96,12 @@ pub struct Parts {
     pub song_menu: WidgetId,
     /// Centred in the window.
     pub middle: Vec<BarItem>,
+    /// The one of `middle` that a menu has instead, where the bar is too narrow for it.
+    pub bar_gives_way: WidgetId,
+    /// The one of `middle` that only shows while the song plays slower.
+    pub slow: WidgetId,
+    /// Goes with `bar_gives_way`, and a menu has it too.
+    pub speed_menu: WidgetId,
     /// Which of the middle shows where the song is.
     pub position: WidgetId,
     /// The time, after the position in the middle. The first thing to go.
@@ -130,6 +140,8 @@ pub struct Parts {
 /// Arranges the whole window.
 pub struct Shell {
     parts: Option<Parts>,
+    /// The song plays slower, so the top bar says so.
+    slow: bool,
     /// Where the pointer was when the menu of what was right-clicked opened.
     pub context_at: [f32; 2],
     /// Width that the window's own buttons cover in the top left corner.
@@ -146,6 +158,8 @@ pub struct Shell {
     unused_tools: Vec<WidgetId>,
     /// The ones of `Parts::folding_tools` that the last layout had no room for.
     folded: Vec<WidgetId>,
+    /// The last layout left `Parts::bar_gives_way` out of the top bar.
+    bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
@@ -167,6 +181,7 @@ pub struct Shell {
 impl Shell {
     pub fn new() -> Self {
         Self {
+            slow: false,
             parts: None,
             context_at: [0.0; 2],
             window_buttons: 0.0,
@@ -177,6 +192,7 @@ impl Shell {
             both: None,
             unused_tools: Vec::new(),
             folded: Vec::new(),
+            bar_folded: false,
             finder_open: false,
             packs_open: false,
             feedback_open: false,
@@ -271,6 +287,16 @@ impl Shell {
         self.folded.contains(&tool)
     }
 
+    /// The top bar has the button of a slower speed only while there is one.
+    pub fn set_slow(&mut self, slow: bool) {
+        self.slow = slow;
+    }
+
+    /// Whether the last layout left `Parts::bar_gives_way` out of the top bar.
+    pub fn is_bar_folded(&self) -> bool {
+        self.bar_folded
+    }
+
     /// Whether the panel is open, and the window is wide enough to show it.
     pub fn instruments_shown(&self) -> bool {
         self.instruments_open && self.wide
@@ -323,7 +349,14 @@ impl Shell {
         }
     }
 
-    fn lay_out_bar(&self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
+    /// The middle of the top bar, without what has nothing to show.
+    fn middle(&self, parts: &Parts) -> Vec<BarItem> {
+        let mut items = parts.middle.clone();
+        items.retain(|item| self.slow || item.id != parts.slow);
+        items
+    }
+
+    fn lay_out_bar(&mut self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
         let end = width - MARGIN;
         let mut place = |id, x: f32, wanted: f32| {
             // A very narrow window cuts off whatever does not fit.
@@ -333,8 +366,40 @@ impl Shell {
         };
         let left = MARGIN.max(self.window_buttons);
         let right = (end - length(&parts.right)).max(left);
-        let mut items = parts.middle.clone();
-        if let Some(with_time) = self.with_time(parts, width) {
+        let mut items = self.middle(parts);
+        // With the gaps closed up and only the key's icon, would the name still have room?
+        let closed = |items: &[BarItem]| {
+            let last = items.len().saturating_sub(1);
+            let gap = |(at, item): (usize, &BarItem)| match at == last {
+                true => 0.0,
+                false => item.gap.min(parts.key.gap),
+            };
+            let items = items.iter().enumerate();
+            items.map(|item| item.1.width + gap(item)).sum::<f32>()
+        };
+        let icon = ICON_BUTTON_WIDTH + parts.key.gap;
+        let whole = closed(&items);
+        let most = right - icon - whole;
+        let name = most - LEAST_GAP - left;
+        let off_centre = ((width - whole) / 2.0).round() - most;
+        // Whether the key can still follow these in full, with room to move the window by.
+        let key_follows = |whole: f32, last: f32| {
+            ((width - whole) / 2.0).round() + whole + last + parts.key.width <= right - ROOM_TO_GRAB
+        };
+        let gives_way =
+            |item: &&BarItem| item.id == parts.bar_gives_way || item.id == parts.speed_menu;
+        let spare = items.iter().filter(gives_way);
+        let spare: f32 = spare.map(|item| item.width + parts.key.gap).sum();
+        let last = items.last().map_or(0.0, |item| item.gap);
+        let costs_the_key = !key_follows(whole, last) && key_follows(whole - spare, last);
+        self.bar_folded = name < LEAST_NAME || off_centre > MOST_OFF_CENTRE || costs_the_key;
+        if self.bar_folded {
+            items.retain(|item| item.id != parts.bar_gives_way && item.id != parts.speed_menu);
+            // The tempo is then the last of the middle, unless the speed follows it.
+            if let Some(last) = items.last_mut().filter(|item| item.id != parts.slow) {
+                last.gap = GAP;
+            }
+        } else if let Some(with_time) = self.with_time(parts, width) {
             items = with_time;
         }
         // Where the key would leave little of the bar to move the window by, the wider gaps of
@@ -382,7 +447,7 @@ impl Shell {
     /// The middle of the top bar with the time in it, if there is room for that without
     /// anything else giving way.
     fn with_time(&self, parts: &Parts, width: f32) -> Option<Vec<BarItem>> {
-        let mut items = parts.middle.clone();
+        let mut items = self.middle(parts);
         let place = items.iter().position(|item| item.id == parts.position)?;
         items[place].gap = TIME_GAP;
         items.insert(place + 1, parts.time);

@@ -281,6 +281,53 @@ fn with_keys(item: MenuItem, action: ActionId, shortcuts: &Shortcuts) -> MenuIte
 }
 
 /// What a menu calls a count-in of this many bars.
+/// For the list of the menu beside Record, and the box that finds actions.
+pub(super) fn record_for_name(bars: u8) -> String {
+    match bars {
+        0 => "Record until I stop".into(),
+        1 => "Record 1 bar".into(),
+        bars => format!("Record {bars} bars"),
+    }
+}
+
+/// The choices in the menu beside the tempo.
+pub(super) const SPEEDS: [u8; 4] = [100, 90, 75, 50];
+
+/// What an item of the menu beside the metronome does. [`click_items`] has the same order.
+fn click_choice(item: usize) -> Option<ActionId> {
+    let bars = usize::from(Clicks::MOST_BARS);
+    // A heading comes before the parts of a beat.
+    match item.checked_sub(bars + 1) {
+        None => u8::try_from(item).ok().map(ActionId::CountIn),
+        Some(0) => Some(ActionId::StartOnNote),
+        Some(1) => Some(ActionId::ClickOnlyRecording),
+        Some(2) => None,
+        Some(after) => u8::try_from(after - 2).ok().map(ActionId::ClickParts),
+    }
+}
+
+pub(super) const START_ON_NOTE: &str = "Start when I play";
+
+/// What the menu beside the metronome calls each choice of clicks between the beats.
+pub(super) fn click_parts_name(parts: u8) -> &'static str {
+    match parts {
+        2 => "Halves",
+        3 => "Thirds",
+        4 => "Quarters",
+        _ => "Nothing",
+    }
+}
+
+/// The same for the menu beside the tempo.
+pub(super) fn speed_name(percent: u8) -> &'static str {
+    match percent {
+        90 => "90%",
+        75 => "75%",
+        50 => "50%",
+        _ => "Full",
+    }
+}
+
 pub(super) fn count_in_name(bars: u8) -> String {
     match bars {
         0 => "No count-in".into(),
@@ -369,6 +416,10 @@ impl<O: Output> Studio<O> {
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
+            ActionId::RecordFor(bars) => return record_for_name(bars),
+            ActionId::RubOut => {
+                return either(self.live.rub.is_on(), "Stop rubbing out", "Rub out");
+            }
             ActionId::Keep => "Keep what you just played",
             ActionId::Undo => "Undo",
             ActionId::Redo => "Redo",
@@ -401,6 +452,15 @@ impl<O: Output> Studio<O> {
                     "Click only while recording",
                 );
             }
+            ActionId::StartOnNote => START_ON_NOTE,
+            ActionId::ClickParts(1) => "No clicks between the beats",
+            ActionId::ClickParts(2) => "Click on halves of a beat",
+            ActionId::ClickParts(3) => "Click on thirds of a beat",
+            ActionId::ClickParts(_) => "Click on quarters of a beat",
+            ActionId::Speed(100) => "Play at full speed",
+            ActionId::Speed(90) => "Play at 90% speed",
+            ActionId::Speed(75) => "Play at 75% speed",
+            ActionId::Speed(_) => "Play at half speed",
             ActionId::GoToBar => "Go to a bar",
             ActionId::Loop => {
                 let on = self.song().loop_range().on;
@@ -624,6 +684,10 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::RubOut => (
+                self.live.rub.is_on() || self.sound.is_playing(),
+                "Play the song first.",
+            ),
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::Export => {
@@ -947,7 +1011,9 @@ impl<O: Output> Studio<O> {
             Action::Pressed => {
                 let buttons = [
                     (ids.play, ActionId::Play),
+                    (ids.slow, ActionId::Speed(100)),
                     (ids.record, ActionId::Record),
+                    (ids.rub, ActionId::RubOut),
                     (ids.keep, ActionId::Keep),
                     (ids.click, ActionId::Metronome),
                     (ids.undo, ActionId::Undo),
@@ -992,10 +1058,26 @@ impl<O: Output> Studio<O> {
                 let auto = || Auto::ALL.get(item - GridSize::ALL.len()).copied();
                 size.or_else(|| auto().map(ActionId::AutoGrid))
             }
-            Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
-                Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => Some(ActionId::ClickOnlyRecording),
-            },
+            Action::Chosen(item) if id == ids.record_menu => {
+                let bars = record_file::BARS
+                    .get(item)
+                    .copied()
+                    .map(ActionId::RecordFor);
+                // Where the bar has no room for them, the menu has Rub out after the lengths,
+                // and then the speeds.
+                let folded = || {
+                    let after = item.checked_sub(record_file::BARS.len())?;
+                    match after.checked_sub(1) {
+                        None => Some(ActionId::RubOut),
+                        Some(speed) => SPEEDS.get(speed).copied().map(ActionId::Speed),
+                    }
+                };
+                bars.or_else(folded)
+            }
+            Action::Chosen(item) if id == ids.click_menu => click_choice(item),
+            Action::Chosen(item) if id == ids.speed_menu => {
+                SPEEDS.get(item).copied().map(ActionId::Speed)
+            }
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)
             }
@@ -1202,6 +1284,8 @@ impl<O: Output> Studio<O> {
                 self.toggle_recording();
                 return false;
             }
+            ActionId::RecordFor(bars) => self.choose_record_length(bars),
+            ActionId::RubOut => self.toggle_rubbing(),
             ActionId::Keep => return self.keep(text),
             ActionId::Undo => return self.undo(text),
             ActionId::Redo => return self.redo(text),
@@ -1245,8 +1329,22 @@ impl<O: Output> Studio<O> {
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
+                start_on_note: false,
                 ..self.sound.clicks()
             }),
+            ActionId::StartOnNote => {
+                let clicks = self.sound.clicks();
+                self.change_clicks(Clicks {
+                    start_on_note: !clicks.start_on_note,
+                    ..clicks
+                });
+            }
+            ActionId::ClickParts(parts) => {
+                let mut clicks = self.sound.clicks();
+                clicks.pattern.parts = parts;
+                self.change_clicks(clicks);
+            }
+            ActionId::Speed(percent) => self.choose_speed(percent),
             ActionId::ClickOnlyRecording => {
                 let clicks = self.sound.clicks();
                 self.change_clicks(Clicks {

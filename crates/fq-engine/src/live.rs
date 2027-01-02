@@ -6,7 +6,7 @@
 //! end to each player in turn. It comes back by itself when that player is dropped, or
 //! after [`stop_listening`](crate::player::PlayerControls::stop_listening).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::player::{LiveAction, LiveNote};
@@ -19,19 +19,41 @@ pub(crate) const LIVE_QUEUE: usize = 256;
 pub fn live_queue() -> (LiveSender, LiveKeeper) {
     let (notes, receiving) = channel(LIVE_QUEUE);
     let lost_an_end = Arc::new(AtomicBool::new(false));
+    let starts = Starts::default();
     let sender = LiveSender {
+        starts: starts.clone(),
         notes,
         lost_an_end: Arc::clone(&lost_an_end),
     };
     let keeper = LiveKeeper {
+        starts,
         home: Arc::new(Mutex::new(Some(receiving))),
         lost_an_end,
     };
     (sender, keeper)
 }
 
+/// Counts the notes that have started in a queue, for a
+/// [conductor](crate::conductor::ConductorControls::start_on_note) that waits for one.
+#[derive(Clone, Debug, Default)]
+pub struct Starts(Arc<AtomicU64>);
+
+impl Starts {
+    /// Call this once the note is where its player will find it.
+    pub(crate) fn add(&self) {
+        // Release: whoever sees this also sees the note.
+        self.0.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn count(&self) -> u64 {
+        // Acquire pairs with the release in `add`.
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// For the thread that notes arrive on.
 pub struct LiveSender {
+    starts: Starts,
     notes: Producer<LiveNote>,
     lost_an_end: Arc<AtomicBool>,
 }
@@ -47,7 +69,12 @@ impl LiveSender {
             LiveAction::End => true,
             LiveAction::Move(movement) => movement.is_rest(),
         };
-        if self.notes.push(note.limited()).is_err() && ends {
+        let starts = matches!(note.action, LiveAction::Start { .. });
+        let sent = self.notes.push(note.limited()).is_ok();
+        if sent && starts {
+            self.starts.add();
+        }
+        if !sent && ends {
             // Release: whoever sees this also sees everything that did fit, among it
             // the start of what must end.
             self.lost_an_end.store(true, Ordering::Release);
@@ -57,6 +84,7 @@ impl LiveSender {
 
 /// For the thread that makes players.
 pub struct LiveKeeper {
+    starts: Starts,
     home: Home,
     lost_an_end: Arc<AtomicBool>,
 }
@@ -65,6 +93,11 @@ pub struct LiveKeeper {
 type Home = Arc<Mutex<Option<Consumer<LiveNote>>>>;
 
 impl LiveKeeper {
+    /// How many notes have started in this queue.
+    pub fn starts(&self) -> Starts {
+        self.starts.clone()
+    }
+
     /// The receiving half, or `None` while a player still has it.
     pub fn lend(&mut self) -> Option<LiveReceiver> {
         Some(LiveReceiver {

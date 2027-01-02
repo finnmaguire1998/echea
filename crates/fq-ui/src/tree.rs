@@ -200,6 +200,9 @@ pub enum Action {
     Submitted,
     /// A menu item was chosen, counted from 0. Sent even if it already was.
     Chosen(usize),
+    /// One of the [boxes](crate::menu::MenuButton::boxes) of a menu was clicked, counted
+    /// from 0. The menu stays open.
+    BoxClicked(usize),
     /// It asked to be closed, without choosing anything.
     Closed,
     /// A point of a picture was dragged here. See [`Graph`](crate::graph::Graph).

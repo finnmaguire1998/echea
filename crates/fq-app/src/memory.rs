@@ -8,7 +8,7 @@ use std::{
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Movement, Place, Played};
 use fq_model::{MoveKind, TrackId};
-use fq_time::{Tempo, bar_start};
+use fq_time::bar_start;
 
 use crate::recorder::{Recorded, Recorder};
 
@@ -218,8 +218,7 @@ impl Memory {
     }
 
     /// The engine was replaced, so every held note ended at this time.
-    pub fn restarted(&mut self, now_nanos: u64, tempo: Tempo) {
-        let nanos_per_tick = tempo.samples_per_tick(1e9);
+    pub fn restarted(&mut self, now_nanos: u64, nanos_per_tick: f64) {
         for stretch in &mut self.stretches {
             for index in 0..stretch.notes.len() {
                 if stretch.notes[index].end.is_none() {
@@ -249,9 +248,8 @@ impl Memory {
         now_nanos: u64,
         from: i64,
         repeat: Option<Range<i64>>,
-        tempo: Tempo,
+        nanos_per_tick: f64,
     ) -> Option<Kept> {
-        let nanos_per_tick = tempo.samples_per_tick(1e9);
         let mut stretch = self.stretches.pop()?;
         if !stretch.playing {
             stretch.repeat = repeat;

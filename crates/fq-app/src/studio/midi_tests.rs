@@ -1269,3 +1269,29 @@ fn keep_takes_letters_and_a_midi_keyboard_together_while_stopped() {
     pitches.sort_unstable();
     assert_eq!(pitches, [48, 60]);
 }
+
+#[test]
+fn a_wheel_or_the_pedal_does_not_start_a_recording_that_waits() {
+    let mut midi = Midi::new();
+    midi.t.do_it(ActionId::StartOnNote);
+    midi.t.shortcut('r');
+    midi.pedal(true);
+    midi.wheel(127);
+    midi.bend_on(PIANO, 8_191);
+    midi.t.wait(20_000);
+    assert!(midi.t.studio.sound.is_waiting() && midi.t.is_recording());
+    // The pedal is still down when the first note comes, so the note is held by it.
+    midi.tap(60);
+    assert!(!midi.t.studio.sound.is_waiting());
+    assert!(midi.t.listen(4_800) > 0.01, "the pedal holds it");
+    midi.pedal(false);
+    midi.t.wait(STEP);
+    midi.t.key(Key::Space);
+    midi.t.wait(STEP);
+    let pedal = moves(&midi.t, MoveKind::Pedal);
+    assert_eq!(
+        pedal.first(),
+        Some(&(0, 1)),
+        "the pedal was recorded from the start"
+    );
+}

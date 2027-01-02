@@ -47,6 +47,9 @@ const LEVEL_TRACK: f32 = 96.0;
 const LEVEL_GAP: f32 = 12.0;
 /// Room for "200%".
 const LEVEL_NUMBER: f32 = 36.0;
+/// A small box, and the space between two.
+const BOX: f32 = 16.0;
+const BOX_GAP: f32 = 6.0;
 const TRACK: f32 = 2.0;
 const KNOB: f32 = 10.0;
 
@@ -198,6 +201,90 @@ impl Level {
     }
 }
 
+/// How one of the [boxes](MenuButton::boxes) looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxLook {
+    Lit,
+    Plain,
+    /// Struck through.
+    Off,
+}
+
+/// A row of small boxes below the items. Clicking one leaves the menu open.
+struct Boxes {
+    label: String,
+    looks: Vec<BoxLook>,
+    /// Which one the keys act on.
+    at: usize,
+    shaped_label: Option<TextLayout>,
+}
+
+impl Boxes {
+    fn width(&self) -> f32 {
+        let label = self.shaped_label.as_ref().map_or(0.0, TextLayout::width);
+        label + LEVEL_GAP + self.span()
+    }
+
+    /// The width of the boxes together.
+    fn span(&self) -> f32 {
+        let count = self.looks.len() as f32;
+        (count * (BOX + BOX_GAP) - BOX_GAP).max(0.0)
+    }
+
+    /// The left end of a box in a menu this wide. They keep to the right.
+    fn left(&self, index: usize, menu: f32) -> f32 {
+        menu - look::PADDING - self.span() + index as f32 * (BOX + BOX_GAP)
+    }
+
+    /// The box at this distance from the left of a menu this wide.
+    fn box_at(&self, x: f32, menu: f32) -> Option<usize> {
+        (0..self.looks.len()).find(|index| {
+            let left = self.left(*index, menu) - BOX_GAP / 2.0;
+            (left..left + BOX + BOX_GAP).contains(&x)
+        })
+    }
+
+    /// `left` is where the text of the items starts.
+    fn paint(&self, scene: &mut Scene, theme: Theme, row: Rect, left: f32, highlighted: bool) {
+        if highlighted {
+            let area = Rect::new(row.x + INSET, row.y, row.w - 2.0 * INSET, row.h);
+            scene.fill(area, look::RADIUS - INSET, theme.selection());
+        }
+        if let Some(label) = &self.shaped_label {
+            let right = row.x + self.left(0, row.w) - LEVEL_GAP;
+            cut_text(scene, label, left, right, row, theme.text());
+        }
+        let top = row.y + (row.h - BOX) / 2.0;
+        for (index, look) in self.looks.iter().enumerate() {
+            let rect = Rect::new(row.x + self.left(index, row.w), top, BOX, BOX);
+            let edge = if highlighted && index == self.at {
+                theme.text()
+            } else {
+                theme.faint_text()
+            };
+            let fill = match look {
+                BoxLook::Lit => theme.accent(),
+                BoxLook::Plain | BoxLook::Off => theme.slider_track(),
+            };
+            scene.push(Primitive::Quad {
+                rect,
+                radius: 3.0,
+                fill,
+                border: 1.0,
+                border_color: edge,
+            });
+            if *look == BoxLook::Off {
+                scene.push(Primitive::Line {
+                    from: [rect.x + 3.0, rect.y + BOX - 3.0],
+                    to: [rect.x + BOX - 3.0, rect.y + 3.0],
+                    width: 1.5,
+                    color: theme.text(),
+                });
+            }
+        }
+    }
+}
+
 /// An item's text, ready to draw.
 struct Shaped {
     label: TextLayout,
@@ -234,6 +321,7 @@ pub struct MenuButton {
     /// There is no button. See [`MenuButton::at_pointer`].
     at_pointer: bool,
     items: Vec<MenuItem>,
+    boxes: Option<Boxes>,
     level: Option<Level>,
     /// Shows nothing but the arrow.
     arrow_only: bool,
@@ -289,6 +377,7 @@ impl MenuButton {
             label: label.into(),
             at_pointer: false,
             items,
+            boxes: None,
             level: None,
             arrow_only: false,
             is_choice: false,
@@ -392,6 +481,35 @@ impl MenuButton {
     pub fn arrow_only(mut self) -> Self {
         self.arrow_only = true;
         self
+    }
+
+    /// Adds a row of small boxes below the items, which keep their looks until
+    /// [`set_boxes`](Self::set_boxes). A click on one, or Enter on it after moving there with
+    /// Left and Right, is an [`Action::BoxClicked`].
+    pub fn boxes(mut self, label: impl Into<String>, looks: Vec<BoxLook>) -> Self {
+        self.boxes = Some(Boxes {
+            label: label.into(),
+            looks,
+            at: 0,
+            shaped_label: None,
+        });
+        self
+    }
+
+    /// Changes how the boxes look. Returns whether that is a change.
+    pub fn set_boxes(&mut self, looks: &[BoxLook]) -> bool {
+        match &mut self.boxes {
+            Some(boxes) if boxes.looks != looks => {
+                boxes.looks = looks.to_vec();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// How the boxes look, if there are any.
+    pub fn box_looks(&self) -> &[BoxLook] {
+        self.boxes.as_ref().map_or(&[], |boxes| &boxes.looks)
     }
 
     /// Adds a level below the items, from silent to `most` times the usual. A change is an
@@ -526,22 +644,48 @@ impl MenuButton {
         })
     }
 
-    /// The top of the level's row, measured like those of the items.
+    /// Where the items end.
+    fn items_height(&self) -> f32 {
+        self.rows().last().map_or(0.0, |(_, top, _)| top + ROW)
+    }
+
+    /// The top of the boxes' row, measured like those of the items.
+    fn boxes_top(&self) -> Option<f32> {
+        self.boxes.as_ref().map(|_| self.items_height() + LINE)
+    }
+
+    /// The same for the level.
     fn level_top(&self) -> Option<f32> {
-        let above = self.rows().last().map_or(0.0, |(_, top, _)| top + ROW);
+        let above = self.boxes_top().map(|top| top + ROW);
+        let above = above.unwrap_or_else(|| self.items_height());
         self.level.as_ref().map(|_| above + LINE)
+    }
+
+    /// What [`highlighted`](Self::highlighted) says for the boxes.
+    fn boxes_index(&self) -> Option<usize> {
+        self.boxes.as_ref().map(|_| self.items.len())
+    }
+
+    /// The same for the level.
+    fn level_index(&self) -> usize {
+        self.items.len() + usize::from(self.boxes.is_some())
     }
 
     /// The height of every row and separator together.
     fn rows_height(&self) -> f32 {
-        let items = self.rows().last().map_or(0.0, |(_, top, _)| top + ROW);
-        self.level_top().map_or(items, |top| top + ROW)
+        let last = self.level_top().or_else(|| self.boxes_top());
+        last.map_or_else(|| self.items_height(), |top| top + ROW)
     }
 
     /// Whether a point is on the level's row.
     fn is_on_level(&self, popup: Option<Rect>, point: [f32; 2]) -> bool {
+        self.is_on_row(self.level_top(), popup, point)
+    }
+
+    /// Whether a point is on the row that starts here.
+    fn is_on_row(&self, top: Option<f32>, popup: Option<Rect>, point: [f32; 2]) -> bool {
         let popup = popup.filter(|popup| popup.contains(point));
-        let Some((popup, top)) = popup.zip(self.level_top()) else {
+        let Some((popup, top)) = popup.zip(top) else {
             return false;
         };
         let height = room(popup);
@@ -559,6 +703,21 @@ impl MenuButton {
         }
     }
 
+    /// Clicks the box under the pointer, if there is one.
+    fn click_box(&mut self, point: [f32; 2], ctx: &mut EventCtx) {
+        if !self.is_on_row(self.boxes_top(), ctx.popup(), point) {
+            return;
+        }
+        let Some((popup, boxes)) = ctx.popup().zip(self.boxes.as_mut()) else {
+            return;
+        };
+        if let Some(index) = boxes.box_at(point[0] - popup.x, popup.w) {
+            boxes.at = index;
+            ctx.emit(Action::BoxClicked(index));
+            ctx.redraw();
+        }
+    }
+
     /// Moves the level to where the pointer is.
     fn drag_level(&mut self, point: [f32; 2], ctx: &mut EventCtx) {
         if let Some(popup) = ctx.popup() {
@@ -572,7 +731,10 @@ impl MenuButton {
         let mut scroll = self.scroll;
         let top = |index| {
             let item = self.rows().nth(index).map(|(_, top, _)| top);
-            item.or(self.level_top())
+            let boxes = self
+                .boxes_top()
+                .filter(|_| self.boxes_index() == Some(index));
+            item.or(boxes).or(self.level_top())
         };
         if let Some(top) = self.reveal.and_then(top) {
             scroll = scroll.min(top).max(top + ROW - height);
@@ -651,15 +813,20 @@ impl MenuButton {
         self.settle(ctx.popup());
         self.replaced = false;
         let level = self.is_on_level(ctx.popup(), point);
-        let level = level.then_some(self.items.len());
-        self.highlight(self.item_at(ctx.popup(), point).or(level), ctx);
+        let level = level.then_some(self.level_index());
+        let boxes = self.is_on_row(self.boxes_top(), ctx.popup(), point);
+        let boxes = self.boxes_index().filter(|_| boxes);
+        let item = self.item_at(ctx.popup(), point);
+        self.highlight(item.or(boxes).or(level), ctx);
     }
 
     /// Where a key moves the highlight, among the items that can be chosen.
     fn next(&self, key: Key, popup: Option<Rect>) -> Option<usize> {
         let rows = self.rows().filter(|(_, _, item)| !item.disabled);
-        let level = self.level_top().map(|top| (self.items.len(), top));
-        let rows: Vec<_> = rows.map(|(i, top, _)| (i, top)).chain(level).collect();
+        let boxes = self.boxes_index().zip(self.boxes_top());
+        let level = self.level_top().map(|top| (self.level_index(), top));
+        let rows = rows.map(|(i, top, _)| (i, top));
+        let rows: Vec<_> = rows.chain(boxes).chain(level).collect();
         let last = rows.len().checked_sub(1)?;
         let now = self.highlighted;
         let now = now.and_then(|now| rows.iter().position(|(i, _)| *i == now));
@@ -687,8 +854,24 @@ impl MenuButton {
 
     /// A key while the menu is open.
     fn key(&mut self, key: Key, repeat: bool, ctx: &mut EventCtx) {
-        let on_level = self.level.is_some() && self.highlighted == Some(self.items.len());
+        let on_level = self.level.is_some() && self.highlighted == Some(self.level_index());
+        let on_boxes = self.highlighted.is_some() && self.highlighted == self.boxes_index();
         match key {
+            Key::Left | Key::Right if on_boxes => {
+                if let Some(boxes) = &mut self.boxes {
+                    let last = boxes.looks.len().saturating_sub(1);
+                    boxes.at = match key {
+                        Key::Left => boxes.at.saturating_sub(1),
+                        _ => (boxes.at + 1).min(last),
+                    };
+                    ctx.redraw();
+                }
+            }
+            Key::Enter | Key::Space if on_boxes => {
+                if let (Some(boxes), false) = (&self.boxes, repeat) {
+                    ctx.emit(Action::BoxClicked(boxes.at));
+                }
+            }
             Key::Left if on_level => self.change_level(|level| level.value - LEVEL_STEP, ctx),
             Key::Right if on_level => self.change_level(|level| level.value + LEVEL_STEP, ctx),
             Key::Enter | Key::Space if on_level => {}
@@ -857,6 +1040,13 @@ impl Widget for MenuButton {
                 self.shaped = items.collect();
             }
             let mut widest = self.shaped.iter().map(Shaped::width).fold(0.0, f32::max);
+            if let Some(boxes) = &mut self.boxes {
+                let label = &boxes.label;
+                boxes
+                    .shaped_label
+                    .get_or_insert_with(|| ctx.text.layout(label, look::TEXT, None));
+                widest = widest.max(boxes.width());
+            }
             if let Some(level) = &mut self.level {
                 let mut shape = |text: &str| ctx.text.layout(text, look::TEXT, None);
                 if level.shaped_label.is_none() {
@@ -936,6 +1126,7 @@ impl Widget for MenuButton {
                 let dragged = level.is_some_and(|level| std::mem::take(&mut level.dragging));
                 if self.open && !dragged {
                     if ctx.popup().is_some_and(|popup| popup.contains(point)) {
+                        self.click_box(point, ctx);
                         let item = self.item_at(ctx.popup(), point);
                         if let (Some(index), false) = (item, self.replaced) {
                             self.choose(index, ctx);
@@ -1109,6 +1300,20 @@ impl Widget for MenuButton {
                 self.paint_row(scene, theme, Rect::new(rect.x, y, rect.w, ROW), index);
             }
         }
+        if let Some((boxes, top)) = self.boxes.as_ref().zip(self.boxes_top()) {
+            let y = view.y + top - scroll;
+            let line = Rect::new(rect.x + 1.0, y - LINE / 2.0 - 0.5, rect.w - 2.0, 1.0);
+            scene.fill(line, 0.0, theme.field_edge());
+            let ticks = if self.has_ticks() {
+                TICK + TICK_GAP
+            } else {
+                0.0
+            };
+            let left = rect.x + look::PADDING + ticks;
+            let row = Rect::new(rect.x, y, rect.w, ROW);
+            let highlighted = self.highlighted == self.boxes_index();
+            boxes.paint(scene, theme, row, left, highlighted);
+        }
         if let Some((level, top)) = self.level.as_ref().zip(self.level_top()) {
             let y = view.y + top - scroll;
             let line = Rect::new(rect.x + 1.0, y - LINE / 2.0 - 0.5, rect.w - 2.0, 1.0);
@@ -1120,7 +1325,7 @@ impl Widget for MenuButton {
             };
             let left = rect.x + look::PADDING + ticks;
             let row = Rect::new(rect.x, y, rect.w, ROW);
-            let highlighted = self.highlighted == Some(self.items.len());
+            let highlighted = self.highlighted == Some(self.level_index());
             level.paint(scene, theme, row, left, highlighted);
         }
         let whole = self.rows_height();
@@ -2619,5 +2824,28 @@ mod tests {
         // Nothing is lit yet, so Enter chooses nothing.
         f.focus(id);
         assert_eq!(actions(f.key(Key::Enter, NONE)), []);
+    }
+
+    #[test]
+    fn a_box_is_clicked_by_mouse_and_by_keys_and_the_menu_stays_open() {
+        let items = vec![MenuItem::new("One")];
+        let looks = vec![BoxLook::Lit, BoxLook::Plain, BoxLook::Off];
+        let menu = MenuButton::new("Menu", items).boxes("Beats", looks);
+        let (mut f, id) = opened(menu);
+        f.key(Key::Down, NONE);
+        f.key(Key::Down, NONE);
+        f.key(Key::Right, NONE);
+        let pressed = f.key(Key::Enter, NONE);
+        assert_eq!(pressed.actions, [(id, Action::BoxClicked(1))]);
+        assert!(f.tree.get::<MenuButton>(id).unwrap().is_open());
+        let (_, popup) = f.tree.popup().unwrap();
+        let boxes = f.tree.get::<MenuButton>(id).unwrap();
+        let boxes = boxes.boxes.as_ref().unwrap();
+        let point = [
+            popup.x + boxes.left(2, popup.w) + BOX / 2.0,
+            popup.y + INSET + ROW + LINE + ROW / 2.0,
+        ];
+        assert_eq!(actions(click(&mut f, point)), [Action::BoxClicked(2)]);
+        assert!(f.tree.get::<MenuButton>(id).unwrap().is_open());
     }
 }

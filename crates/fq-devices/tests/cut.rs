@@ -48,7 +48,11 @@ fn instruments() -> Vec<(&'static str, Box<dyn Device>, u8)> {
         ("synth", Box::new(Synth::new()), 60),
         ("sampler", Box::new(sampler), 60),
         ("recorded instrument", Box::new(recorded), 60),
-        ("click", Box::new(Click::new()), click::BAR),
+        (
+            "click",
+            Box::new(Click::new()),
+            click::pitch(click::Kind::Strong, 1),
+        ),
         ("test synth", Box::new(nodes::Synth::new(RATE).0), 60),
     ];
     for place in PLACES {
