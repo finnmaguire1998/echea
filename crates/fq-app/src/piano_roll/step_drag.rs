@@ -161,8 +161,13 @@ impl PianoRoll {
         let Some(held) = &mut self.step_drag else {
             return;
         };
+        // A click takes its hit out only now, and a drag has shown what it does already.
+        let not_yet_shown = held.commands.is_empty();
         held.drag.release();
         self.show_step_drag();
+        if not_yet_shown {
+            self.fade_removed_step();
+        }
         let Some(held) = self.step_drag.take() else {
             return;
         };

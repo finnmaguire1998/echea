@@ -118,6 +118,9 @@ pub enum Asked {
 
 pub type Shared = Rc<RefCell<Timeline>>;
 
+/// Further up or down than any row can be from another.
+const ANY_ROW: f32 = 10_000.0;
+
 mod clip_movement;
 pub use clip_movement::Origin;
 
@@ -1978,8 +1981,16 @@ impl Widget for RowView {
         // As high as the row, so that it is one line through every track.
         timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
-        // A clip on its way can be partly outside its row.
+        // A clip on its way can be partly outside its row, but not past the timeline's sides.
+        let sides = Rect::new(
+            inside.x,
+            inside.y - ANY_ROW,
+            inside.w,
+            inside.h + 2.0 * ANY_ROW,
+        );
+        scene.push_clip(sides);
         timeline.paint_moving(place, inside, theme, [hush, on], scene);
+        scene.pop_clip();
         if ctx.shows_ring() {
             let reach = look::RING_REACH;
             scene.push_clip(Rect::new(

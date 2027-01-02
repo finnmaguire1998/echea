@@ -132,14 +132,29 @@ impl PianoRoll {
                     self.commands.extend(kinds.map(clear));
                 }
             }
-            NoteAction::OctaveUp => self.nudge_octave(true),
-            NoteAction::OctaveDown => self.nudge_octave(false),
+            NoteAction::OctaveUp => {
+                self.nudge_octave(true);
+                self.expect(Cause::Move);
+            }
+            NoteAction::OctaveDown => {
+                self.nudge_octave(false);
+                self.expect(Cause::Move);
+            }
             NoteAction::Fit => self.fit(),
             NoteAction::EditLane => self.enter_lane(),
-            NoteAction::StretchLonger => self.stretch_by_step(true),
-            NoteAction::StretchShorter => self.stretch_by_step(false),
+            NoteAction::StretchLonger => {
+                self.stretch_by_step(true);
+                self.expect(Cause::Move);
+            }
+            NoteAction::StretchShorter => {
+                self.stretch_by_step(false);
+                self.expect(Cause::Move);
+            }
             NoteAction::Quantise => self.quantise(),
-            NoteAction::OpenUp => self.open_up(),
+            NoteAction::OpenUp => {
+                self.open_up();
+                self.expect(Cause::Move);
+            }
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
             // The studio does this.
             NoteAction::Reshape => {}

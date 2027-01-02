@@ -247,7 +247,7 @@ fn fitting_the_song_zooms_out_over_a_moment() {
 }
 
 #[test]
-fn the_next_bars_slide_in_and_scrolling_takes_over() {
+fn the_next_bars_slide_in() {
     for motion in [Motion::Full, Motion::FadesOnly] {
         let mut m = Moving::with(Test::new(), motion);
         m.settle();
@@ -483,4 +483,226 @@ fn a_dragged_clip_rises_and_settles() {
         assert_eq!(there[0].y, at_rest.y);
         assert!(!m.is_moving());
     }
+}
+
+/// What is drawn in the grid of the notes, to tell one frame from another.
+fn grid_quads(m: &Moving, scene: &Scene) -> Vec<(Rect, Color)> {
+    let grid = m.t.grid();
+    let inside = quads(scene).filter(|(rect, _)| {
+        rect.w < 100.0 && rect.h > 4.0 && rect.h < 100.0 && grid.contains([rect.x, rect.y])
+    });
+    inside.collect()
+}
+
+#[test]
+fn dragging_a_note_that_is_on_its_way_does_not_jump() {
+    let mut m = Moving::new(Test::new());
+    add_note(&mut m, TICKS_PER_SIXTEENTH * 2 / 5, 101);
+    run(&mut m, ActionId::Note(NoteAction::Quantise));
+    let scene = m.frame(60);
+    let between = notes(&m, &scene, 101)[0].0;
+    // Where it ends up, which is where it can be taken hold of.
+    let from = m.t.point(60, 0, 0.5);
+    m.t.down(from);
+    m.t.send(Event::PointerMove {
+        point: [from[0] + 8.0, from[1]],
+    });
+    let scene = m.frame(0);
+    let held = notes(&m, &scene, 101)[0].0;
+    assert!((held.x - between.x).abs() < 0.5, "{held:?} {between:?}");
+}
+
+#[test]
+fn an_octave_move_and_redo_slide() {
+    let mut m = Moving::new(Test::new());
+    let id = add_note(&mut m, 0, 101);
+    m.t.studio.roll().set_chosen(&BTreeSet::from([id]));
+    let scene = m.frame(0);
+    let low = notes(&m, &scene, 101)[0].0.y;
+    run(&mut m, ActionId::Note(NoteAction::OctaveUp));
+    assert!(m.is_moving());
+    m.settle();
+    run(&mut m, ActionId::Undo);
+    let scene = m.settle();
+    assert_eq!(marks(&m, &scene), 0);
+    let scene = run(&mut m, ActionId::Redo);
+    assert_eq!(marks(&m, &scene), 1);
+    let start = notes(&m, &scene, 101)[0].0.y;
+    let scene = m.frame(60);
+    let between = notes(&m, &scene, 101)[0].0.y;
+    assert!(between < start, "{between} {start} {low}");
+    assert!(m.is_moving());
+}
+
+#[test]
+fn a_pasted_note_slides_out_of_the_one_that_was_copied() {
+    let mut m = Moving::new(Test::new());
+    let id = add_note(&mut m, 0, 101);
+    m.t.studio.roll().set_chosen(&BTreeSet::from([id]));
+    run(&mut m, ActionId::Note(NoteAction::Copy));
+    m.t.click(64, 8);
+    m.settle();
+    let scene = run(&mut m, ActionId::Note(NoteAction::Paste));
+    let first = notes(&m, &scene, 101);
+    assert_eq!(first.len(), 2);
+    assert!((first[0].0.x - first[1].0.x).abs() < 0.5, "{first:?}");
+    let scene = m.settle();
+    let there = notes(&m, &scene, 101);
+    assert!(there[1].0.x > there[0].0.x);
+}
+
+#[test]
+fn a_pasted_clip_slides_out_of_the_one_that_was_copied() {
+    let mut m = Moving::new(Test::new());
+    m.t.click_clip(0);
+    let scene = m.settle();
+    let original = first_clip(&m, &scene);
+    m.t.shortcut('c');
+    m.t.click_ruler(3);
+    m.settle();
+    m.t.click_clip(0);
+    m.t.click_ruler(3);
+    m.settle();
+    m.t.shortcut('v');
+    let scene = m.frame(0);
+    assert_eq!(
+        clips(&scene, original).len(),
+        1,
+        "it starts at the original"
+    );
+    let scene = m.settle();
+    assert_eq!(clips(&scene, original).len(), 2);
+}
+
+#[test]
+fn a_drum_step_grows_in_and_fades_out() {
+    let mut m = Moving::new(Test::with_steps());
+    m.settle();
+    for round in 0..2_usize {
+        m.t.click_step(36, 4);
+        assert_eq!(m.t.studio.song().notes().count(), 1 - round);
+        m.frame(0);
+        let first = m.frame(60);
+        let between = grid_quads(&m, &first);
+        let settled = m.settle();
+        assert_ne!(between, grid_quads(&m, &settled), "round {round}");
+        assert!(!m.is_moving());
+    }
+}
+
+#[test]
+fn the_notes_view_glides_when_it_fits_and_a_click_lands_on_what_is_drawn() {
+    let mut m = Moving::new(Test::new());
+    let id = add_note(&mut m, TICKS_PER_SIXTEENTH * 4, 101);
+    m.t.click(64, 0);
+    for _ in 0..3 {
+        m.t.studio.roll().zoom(true);
+    }
+    m.settle();
+    let [_, near] = seen(&mut m);
+    m.t.studio
+        .run(ActionId::Note(NoteAction::Fit), false, &mut m.t.text);
+    m.frame(0);
+    let scene = m.frame(80);
+    let [_, between] = seen(&mut m);
+    let drawn = notes(&m, &scene, 101)[0].0;
+    let point = [drawn.x + drawn.w / 2.0, drawn.y + drawn.h / 2.0];
+    m.t.drag(point, point);
+    assert!(m.t.studio.roll().chosen_ids().contains(&id), "{drawn:?}");
+    m.settle();
+    let [_, all] = seen(&mut m);
+    let [near, between, all] = [near, between, all].map(|seen| seen.end - seen.start);
+    // The press took over, so the view stays where it was drawn.
+    assert!(near < between, "{near} {between}");
+    assert!((all - between).abs() < 1.0, "{between} {all}");
+}
+
+#[test]
+fn the_notes_turn_their_page_over_a_moment() {
+    let mut m = Moving::new(Test::new());
+    m.t.click(64, 0);
+    for _ in 0..4 {
+        m.t.studio.roll().zoom(true);
+    }
+    m.settle();
+    let now = m.now();
+    let roll = m.t.studio.roll();
+    roll.follow();
+    let far = roll.across().visible().end + 100.0;
+    let far = Some(far as i64);
+    roll.set_playhead(far, None, now);
+    let first = roll.across().visible().start;
+    roll.set_playhead(far, None, now + Duration::from_millis(100));
+    let between = roll.across().visible().start;
+    roll.set_playhead(far, None, now + Duration::from_millis(300));
+    let there = roll.across().visible().start;
+    assert!(
+        first < between && between < there,
+        "{first} {between} {there}"
+    );
+}
+
+/// How strongly the text at the left of a track's row is written.
+fn name_colour(m: &Moving, scene: &Scene, place: usize) -> Color {
+    let row = m.t.studio.tree.rect(m.t.row(place)[0]);
+    let found = scene.items().find_map(|(item, _)| match item {
+        Primitive::Text { origin, color, .. } if row.contains(*origin) => Some(*color),
+        _ => None,
+    });
+    found.expect("a name")
+}
+
+#[test]
+fn a_track_that_solo_silences_sinks_back_with_its_name() {
+    let mut t = Test::new();
+    t.studio.add_track(Track::SYNTH, &mut t.text);
+    let mut m = Moving::new(t);
+    let scene = m.settle();
+    let loud = name_colour(&m, &scene, 0);
+    let clip = clip_fill(&m, &scene).0[3];
+    m.t.studio.run(ActionId::Solo, false, &mut m.t.text);
+    let scene = m.frame(0);
+    assert_eq!(name_colour(&m, &scene, 0), loud, "not in one frame");
+    let scene = m.frame(60);
+    let (name, fill) = (name_colour(&m, &scene, 0), clip_fill(&m, &scene).0[3]);
+    let scene = m.settle();
+    let quiet = name_colour(&m, &scene, 0);
+    assert!(name != loud && name != quiet && quiet != loud);
+    let quiet = clip_fill(&m, &scene).0[3];
+    assert!(quiet < fill && fill < clip, "{quiet} {fill} {clip}");
+}
+
+#[test]
+fn a_clip_on_its_way_stays_inside_the_sides_of_the_timeline() {
+    let mut m = Moving::new(Test::new());
+    m.t.click_clip(0);
+    for _ in 0..2 {
+        m.t.studio.tracks.list.timeline().zoom_step(true);
+    }
+    let scene = m.settle();
+    let tall = first_clip(&m, &scene).h;
+    let point = m.t.clip_point(0);
+    m.t.send(Event::Scroll {
+        point,
+        delta: [200.0, 0.0],
+    });
+    m.settle();
+    let start = seen(&mut m)[0].start;
+    assert!(start > 0.0, "it scrolled");
+    let left = m.t.row_point(0, start.ceil() as i64)[0];
+    run(&mut m, ActionId::Note(NoteAction::Duplicate));
+    let scene = m.frame(30);
+    let row = m.t.row_point(0, 0)[1];
+    let mut over = 0;
+    for (item, clip) in scene.items() {
+        let Primitive::Quad { rect, .. } = item else {
+            continue;
+        };
+        let clip_sized = (rect.h - tall).abs() < 0.5;
+        if clip_sized && rect.x < left - 1.0 && rect.contains([left, row]) {
+            assert!(clip.x >= left - 1.0, "{rect:?} {clip:?}");
+            over += 1;
+        }
+    }
+    assert!(over > 0, "nothing reaches past the side");
 }

@@ -95,11 +95,19 @@ impl PianoRoll {
             return;
         };
         let added: Vec<_> = held.added.iter().map(|(id, _)| *id).collect();
-        let removed = held.beneath.iter().filter(|(_, new)| new.is_none());
-        let removed: BTreeSet<_> = removed.map(|(id, _)| *id).collect();
         for id in added {
             self.glides.grow(id);
         }
+        self.fade_removed_step();
+    }
+
+    /// Fades away what a press on steps takes out.
+    pub(super) fn fade_removed_step(&mut self) {
+        let Some(held) = &self.step_drag else {
+            return;
+        };
+        let removed = held.beneath.iter().filter(|(_, new)| new.is_none());
+        let removed: BTreeSet<_> = removed.map(|(id, _)| *id).collect();
         if self.glides.motion() != Motion::Off {
             let gone = self.notes.iter().filter(|(id, _)| removed.contains(id));
             let faded = gone.map(|(_, note)| (*note, Glide::new(movement::REMOVE), 1.0));
@@ -117,14 +125,10 @@ impl PianoRoll {
         self.glides.follow(now) || fading
     }
 
-    /// How to draw a note now. What is being dragged is where the pointer has it.
+    /// How to draw a note now. One that is dragged while still on its way keeps what is left
+    /// of the way, so that it does not jump.
     pub(super) fn moving_note(&self, id: NoteId) -> Drawn {
-        let drag = self.drag.as_ref().filter(|drag| drag.moved);
-        if drag.is_some_and(|drag| drag.placed.iter().any(|(other, _)| *other == id)) {
-            Drawn::STILL
-        } else {
-            self.glides.drawn(id)
-        }
+        self.glides.drawn(id)
     }
 
     /// Where a note is drawn while it moves, if any of it is in sight.
