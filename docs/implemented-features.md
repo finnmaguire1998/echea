@@ -217,7 +217,9 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Each song is brought to the same loudness: choose Gentle, Balanced or Loud.
 - See each song before and after, play it, click to move, and press B to compare the original with the finished sound. "Equally loud" makes the comparison fair.
 - Reorder and remove songs, with undo and redo. The release is kept as you go, and the last ten can be opened again.
-- It cannot export songs yet.
+- Four cards shape each song: equaliser, compressor, width and loudness, with the settings copied from one song to the others.
+- Export writes the chosen songs as 24-bit WAV files at 48 kHz into a new folder, numbered in the order of the list.
+- In Echea, "Finish this song" saves the song and opens it here. Each later save sends the new mix, and your settings are kept. "Open in Echea" goes back to the same place.
 
 ## Your own sounds
 
