@@ -457,6 +457,7 @@ impl<O: Output> Studio<O> {
         let Some(id) = self.track_at(place) else {
             return;
         };
+        self.leave_main();
         if id != self.tracks.chosen {
             self.cancel_drag(text);
             self.set_chosen(id);

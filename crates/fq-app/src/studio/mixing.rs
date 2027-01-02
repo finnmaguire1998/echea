@@ -33,6 +33,8 @@ impl<O: Output> Studio<O> {
             }
             Request::Pan(place, pan) => self.set_pan(place, pan),
             Request::MainVolume(volume_db) => self.set_main_volume(volume_db),
+            Request::ChooseMain => self.choose_main(),
+            Request::CompareMain => self.compare_main(event, text),
             Request::ClearPeak => {
                 self.mixer.clear_peak(&mut self.tree);
                 self.free_space(event, text);
@@ -43,6 +45,40 @@ impl<O: Output> Studio<O> {
                 self.follow_mixer_effect(place, asked, event, text);
             }
         }
+    }
+
+    /// Shows the effects on the whole song on the Sound tab.
+    pub(super) fn choose_main(&mut self) {
+        self.sound_panel.show_main(true);
+        self.show_sound();
+        self.reveal_panel(SOUND, false);
+        let song = self.song().clone();
+        self.show_strips(&song);
+        self.note_message = Some("Sound shows the effects on the whole song.".into());
+    }
+
+    /// Goes back from the effects on the whole song to those of the chosen track.
+    pub(super) fn leave_main(&mut self) {
+        if self.sound_panel.shows_main() {
+            self.sound_panel.show_main(false);
+            self.show_sound();
+            let song = self.song().clone();
+            self.show_strips(&song);
+        }
+    }
+
+    /// Lets the sound pass all of the effects on the whole song, or go through them again.
+    pub(super) fn compare_main(&mut self, event: &Event, text: &mut TextSystem) {
+        let on = !self.song().main_effects_on();
+        self.history.end_step();
+        self.change_sound(vec![Command::SwitchMainEffects(on)]);
+        self.history.end_step();
+        let message = match on {
+            true => "Main's effects are on again.",
+            false => "All of Main's effects are off, to compare.",
+        };
+        self.note_message = Some(message.into());
+        self.free_space(event, text);
     }
 
     pub(super) fn set_main_volume(&mut self, volume_db: f32) {
@@ -81,9 +117,9 @@ impl<O: Output> Studio<O> {
     /// Makes the Mixer agree with the song.
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
-        let can_paste = self.sound_panel.can_paste;
+        let (can_paste, main) = (self.sound_panel.can_paste, self.sound_panel.shows_main());
         self.mixer
-            .show(&mut self.tree, song, chosen, &self.solo, can_paste);
+            .show(&mut self.tree, song, chosen, &self.solo, can_paste, main);
         let panel = self.mixer.panel();
         if panel.focus != self.ids.mixer.focus {
             self.ids.mixer = panel;

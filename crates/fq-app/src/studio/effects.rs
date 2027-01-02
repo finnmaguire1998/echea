@@ -11,6 +11,7 @@ use crate::effect_row::{
 use crate::track_list::short_name;
 
 pub(super) const ONLY_ON_A_SYNTH: &str = "Only a synth can have an Arpeggiator.";
+const FULL_MAIN: &str = "Main has no room for more effects.";
 pub(super) const HAS_NOTES: &str = "This track has an Arpeggiator already.";
 
 impl<O: Output> Studio<O> {
@@ -60,7 +61,23 @@ impl<O: Output> Studio<O> {
         if self.copied_effects.is_empty() {
             return Some("Copy an effect first.");
         }
+        if self.sound_panel.shows_main() {
+            return self.no_room_on_main(&self.copied_effects);
+        }
         self.no_room_on(self.tracks.chosen, &self.copied_effects)
+    }
+
+    /// Why these effects cannot all be added to the whole song, if they cannot.
+    fn no_room_on_main(&self, effects: &[Effect]) -> Option<&'static str> {
+        if self.song().main_effects().count() + effects.len() > Track::MOST_EFFECTS {
+            return Some(FULL_MAIN);
+        }
+        if effects.iter().any(Self::is_on_notes) {
+            return Some(ONLY_ON_A_SYNTH);
+        }
+        let more = effects.iter().filter(|e| e.is_echo_or_reverb()).count();
+        let total = self.song().echoes_and_reverbs() + more;
+        (more > 0 && total > Song::MOST_ECHOES_AND_REVERBS).then_some(SONG_FULL)
     }
 
     /// Why these effects cannot all be added to a track, if they cannot.
@@ -92,8 +109,17 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(reason.into());
             return;
         }
-        let track = self.tracks.chosen;
-        let there = self.song().track(track).map_or(0, |t| t.effects().count());
+        let chain = match self.sound_panel.shows_main() {
+            true => Chain::Main,
+            false => Chain::Track(self.tracks.chosen),
+        };
+        let there = match chain {
+            Chain::Main => self.song().main_effects().count(),
+            _ => {
+                let track = self.song().track(self.tracks.chosen);
+                track.map_or(0, |t| t.effects().count())
+            }
+        };
         // Each gets its id after the ones before it.
         let mut song = self.song().clone();
         let mut edits = Vec::new();
@@ -104,7 +130,7 @@ impl<O: Output> Studio<O> {
             // The one on notes goes before the instrument, and the others at the end.
             let is_notes = effect.kind() == ON_NOTES.1;
             let place = if is_notes { 0 } else { there + place };
-            let add = Command::AddEffect(Chain::Track(track), id, place, effect);
+            let add = Command::AddEffect(chain, id, place, effect);
             if song.apply(add.clone()).is_ok() {
                 edits.push(add);
                 last = Some(id);

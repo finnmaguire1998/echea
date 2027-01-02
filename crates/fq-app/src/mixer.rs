@@ -102,6 +102,10 @@ pub enum Request {
     /// From -1 on the left to 1 on the right.
     Pan(usize, f32),
     MainVolume(f32),
+    /// Show the effects on the whole song.
+    ChooseMain,
+    /// Let the sound pass those effects, or go through them again.
+    CompareMain,
     /// Forget the highest level of the song.
     ClearPeak,
     /// Remove the mark from the meter of a track.
@@ -157,6 +161,8 @@ impl StripIds {
 
 #[derive(Clone, Copy)]
 pub struct MainIds {
+    pub name: WidgetId,
+    pub compare: WidgetId,
     pub fader: WidgetId,
     pub meter: WidgetId,
     pub peak: WidgetId,
@@ -199,6 +205,8 @@ impl Mixer {
             })
             .collect();
         let main = MainIds {
+            name: tree.add(area, main_button(false)),
+            compare: tree.add(area, compare_button(true)),
             fader: tree.add(area, Fader::new("Main volume", 0.0)),
             peak: tree.add(area, Peak::default()),
             meter: tree.add(area, Meter::default()),
@@ -259,7 +267,10 @@ impl Mixer {
         chosen: TrackId,
         solo: &BTreeSet<TrackId>,
         can_paste: bool,
+        main_shown: bool,
     ) {
+        *get::<Button>(tree, self.main.name) = main_button(main_shown);
+        *get::<Button>(tree, self.main.compare) = compare_button(song.main_effects_on());
         let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
         if ids != self.ids {
             self.move_levels(tree, &ids);
@@ -322,6 +333,12 @@ impl Mixer {
                 Action::ValueChanged(db) => Some(Request::MainVolume(*db as f32)),
                 _ => None,
             };
+        }
+        if id == self.main.name {
+            return (*action == Action::Pressed).then_some(Request::ChooseMain);
+        }
+        if id == self.main.compare {
+            return (*action == Action::Pressed).then_some(Request::CompareMain);
         }
         if id == self.main.peak {
             return (*action == Action::Pressed).then_some(Request::ClearPeak);
@@ -546,6 +563,31 @@ fn peak_text(peak: f32) -> String {
     format!("Peak {plus}{db}")
 }
 
+/// The name of the whole song, which is lit while its effects show.
+fn main_button(shown: bool) -> Button {
+    let button = Button::new("Main").width(MAIN - 16.0).quiet();
+    let button = button.about("Show the effects on the whole song, on the Sound tab.");
+    if shown {
+        button
+            .named("Effects on the whole song, which show")
+            .primary()
+    } else {
+        button.named("Effects on the whole song")
+    }
+}
+
+/// Lit while the sound passes the effects on the whole song.
+fn compare_button(effects_on: bool) -> Button {
+    let button = Button::new("Before").width(MAIN - 16.0).quiet();
+    let button = button
+        .about("Before and after: turns all of Main's effects off, or on again, to compare them.");
+    if effects_on {
+        button.named("Hear the song before its effects")
+    } else {
+        button.named("Hear the song after its effects").primary()
+    }
+}
+
 /// Lit while the track is soloed.
 fn solo_button(on: bool) -> Button {
     let button = Button::new("S").width(BUTTON).quiet();
@@ -569,13 +611,13 @@ fn centred(scene: &mut Scene, text: &TextLayout, area: Rect, color: fq_gfx::Colo
 #[derive(Default)]
 struct Area {
     value: String,
-    shaped: Option<(String, TextLayout, TextLayout)>,
+    shaped: Option<(String, TextLayout)>,
     listed: bool,
 }
 
 impl Widget for Area {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [strips, fader, peak, meter] = ctx.children()[..] else {
+        let [strips, name, compare, fader, peak, meter] = ctx.children()[..] else {
             return max;
         };
         let main = max.w - MARGIN - MAIN;
@@ -585,6 +627,12 @@ impl Widget for Area {
         let rows = Rows::of(max.h);
         self.listed = rows.listed;
         let height = rows.height(max.h);
+        ctx.layout_child(name, Size::new(MAIN - 16.0, NAME));
+        ctx.place_child(name, main + 8.0, 0.0);
+        // Where the other strips have Mute and Solo.
+        let buttons = rows.pan + PAN + (BUTTONS - look::CONTROL_HEIGHT) / 2.0;
+        ctx.layout_child(compare, Size::new(MAIN - 16.0, look::CONTROL_HEIGHT));
+        ctx.place_child(compare, main + 8.0, buttons);
         let left = main + (MAIN - PAIR) / 2.0;
         ctx.layout_child(fader, Size::new(fader::WIDTH, height));
         ctx.place_child(fader, left, rows.top);
@@ -597,11 +645,10 @@ impl Widget for Area {
         if self
             .shaped
             .as_ref()
-            .is_none_or(|(value, ..)| *value != self.value)
+            .is_none_or(|(value, _)| *value != self.value)
         {
-            let name = ctx.text.layout("Main", look::STRONG_TEXT, None);
             let value = ctx.text.layout(&self.value, look::SMALL_TEXT, None);
-            self.shaped = Some((self.value.clone(), name, value));
+            self.shaped = Some((self.value.clone(), value));
         }
         max
     }
@@ -616,13 +663,7 @@ impl Widget for Area {
         let main = area.x + area.w - MARGIN - MAIN;
         let line = Rect::new(main - BEFORE_MAIN / 2.0, area.y, LINE, area.h);
         scene.fill(line, 0.0, theme.field_edge());
-        if let Some((_, name, value)) = &self.shaped {
-            centred(
-                scene,
-                name,
-                Rect::new(main, area.y, MAIN, NAME),
-                theme.text(),
-            );
+        if let Some((_, value)) = &self.shaped {
             let bottom = if self.listed { BOTTOM } else { VALUE };
             let below = Rect::new(main, area.y + area.h - bottom, MAIN, VALUE);
             centred(scene, value, below, theme.text());

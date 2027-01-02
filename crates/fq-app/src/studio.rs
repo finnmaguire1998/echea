@@ -1659,8 +1659,10 @@ impl<O: Output> Studio<O> {
     fn follow_levels(&mut self, now: Instant) -> bool {
         let mixed = self.follow_mixer_levels(now);
         let is_shown = self.shows(SOUND);
+        let main = self.sound_panel.shows_main();
         self.sound
-            .watch_levels(is_shown.then_some(self.tracks.chosen));
+            .watch_levels((is_shown && !main).then_some(self.tracks.chosen));
+        self.sound.watch_main(is_shown && main);
         if !is_shown {
             return self.sound_panel.rest_levels(&mut self.tree) || mixed;
         }

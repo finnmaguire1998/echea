@@ -143,6 +143,13 @@ pub struct SoundPanel {
     pub solo: BTreeSet<PadId>,
     /// The track that is shown.
     track: TrackId,
+    /// The cards are the effects on the whole song, and not those of the track. Another track
+    /// ends this.
+    main: bool,
+    /// `main` has changed since the cards were last shown.
+    view_changed: bool,
+    /// Takes the place of `add` for the whole song.
+    add_main: WidgetId,
     /// The effect that was chosen last, or `None` for the instrument. It is not part of the
     /// song, so it is neither saved nor undone.
     chosen: Option<DeviceId>,
@@ -432,6 +439,7 @@ fn meter_of(tree: &mut Tree, id: WidgetId) -> &mut Level {
 }
 
 const PASTE: &str = "Paste effect";
+const ADD_MAIN: &str = "+ Effect on Main";
 
 /// The last item of both lists of what can be added.
 fn paste_item(usable: bool) -> MenuItem {
@@ -492,6 +500,9 @@ impl SoundPanel {
             pad_note_of: None,
             solo: BTreeSet::new(),
             track,
+            main: false,
+            view_changed: false,
+            add_main: tree.add(chain, MenuButton::new(ADD_MAIN, add_items(false))),
             chosen: None,
             reveal: false,
             lift: None,
@@ -554,6 +565,14 @@ impl SoundPanel {
             Some(now.synth.as_ref()?.core.waves[wave].list)
         };
         let focus = of_wave().or_else(of_panel).or(focus);
+        // The whole song has no instrument, so the keyboard starts at what adds an effect.
+        let focus = match self.main {
+            true => self
+                .chosen_card()
+                .map(EffectCard::first)
+                .unwrap_or(Some(self.add_main)),
+            false => focus,
+        };
         // On a rack, the keyboard starts at the pad.
         let pad_widget = self.is_rack.then(|| {
             self.pad_note_place()
@@ -585,7 +604,9 @@ impl SoundPanel {
         heard: impl Fn(&str) -> Heard,
     ) -> bool {
         let shown = song.track(track).expect("the chosen track is in the song");
-        let is_other = std::mem::replace(&mut self.track, track) != track;
+        let new_track = std::mem::replace(&mut self.track, track) != track;
+        self.main &= !new_track;
+        let is_other = std::mem::take(&mut self.view_changed) || new_track;
         if is_other {
             self.choose(None);
             (self.pad, self.all_drums, self.bank) = (None, false, rack::BANKS[3]);
@@ -601,7 +622,10 @@ impl SoundPanel {
         let pad = self.pad.and_then(|id| pad_of(shown, id));
         self.pad_note_of = pad.map(|pad| pad.info().note);
         self.pad_device = pad.map(|pad| pad.instrument().0);
-        let row = row_of(shown, pad);
+        let row = match self.main {
+            true => song.main_effects().collect(),
+            false => row_of(shown, pad),
+        };
         self.chosen = self
             .chosen
             .filter(|id| effect_row::place_of(&row, *id).is_some());
@@ -630,7 +654,8 @@ impl SoundPanel {
             changed |= self.pad_card.show(tree, shown, (id, pad), solo);
         }
         let zone = pad.map_or(shown.zone(), |pad| pad.zone());
-        if let Some(recorded) = shown.recorded().filter(|_| pad.is_none()) {
+        let recorded = shown.recorded().filter(|_| pad.is_none() && !self.main);
+        if let Some(recorded) = recorded {
             changed |= self.instruments[self.shown].show_recorded(tree, recorded, &heard);
         }
         let file = zone.map(|zone| &zone.sound);
@@ -657,12 +682,13 @@ impl SoundPanel {
         let cards = self.cards_shown();
         let add = match has_room {
             _ if self.is_synth() => self.add_panel[1],
+            true if self.main => self.add_main,
             true => self.add,
             false => self.full,
         };
         let items = add_items(self.can_paste);
         // The one above the pads of a drum track has the same items.
-        for id in [self.add, self.board.add] {
+        for id in [self.add, self.add_main, self.board.add] {
             let menu = tree.get_mut::<MenuButton>(id);
             let menu = menu.expect("this widget is a menu");
             if menu.items() != items {
@@ -721,8 +747,9 @@ impl SoundPanel {
             self.all_drums,
             self.bank,
         );
-        self.is_rack = track.kind() == Track::RACK;
-        self.is_sound = track.is_sound();
+        // The whole song is as a track of sound: effects, and no instrument.
+        self.is_rack = !self.main && track.kind() == Track::RACK;
+        self.is_sound = self.main || track.is_sound();
         if !self.is_rack {
             (self.pad, self.all_drums) = (None, false);
         } else if self.all_drums {
@@ -1017,8 +1044,25 @@ impl SoundPanel {
         self.bank
     }
 
-    /// Where effects go: the pad that shows, or the track.
+    /// Shows the effects on the whole song, or those of the track again. Show the song
+    /// afterwards.
+    pub fn show_main(&mut self, main: bool) {
+        if self.main != main {
+            (self.main, self.view_changed) = (main, true);
+            self.go_to(None);
+        }
+    }
+
+    /// Whether the cards are the effects on the whole song.
+    pub fn shows_main(&self) -> bool {
+        self.main
+    }
+
+    /// Where effects go: the whole song, the pad that shows, or the track.
     pub fn row_chain(&self) -> fq_model::Chain {
+        if self.main {
+            return fq_model::Chain::Main;
+        }
         match self.pad {
             Some(id) => fq_model::Chain::Pad(id),
             None => fq_model::Chain::Track(self.track),
@@ -1027,6 +1071,9 @@ impl SoundPanel {
 
     /// The effects of the cards that show.
     pub fn row<'a>(&self, song: &'a Song) -> Vec<(DeviceId, &'a Effect)> {
+        if self.main {
+            return song.main_effects().collect();
+        }
         let track = song.track(self.track);
         track.map_or(Vec::new(), |track| {
             row_of(track, self.pad.and_then(|id| pad_of(track, id)))
@@ -1204,7 +1251,7 @@ impl SoundPanel {
         let instruments = first.chain(self.instruments.iter().map(|instrument| instrument.card));
         let synths = self.instruments.iter().filter_map(|i| i.synth.as_ref());
         let panels = synths.flat_map(|synth| synth.panels.iter().map(|panel| panel.card));
-        let ends = [self.add, self.full, self.add_panel[1]];
+        let ends = [self.add, self.add_main, self.full, self.add_panel[1]];
         let all = instruments.chain(panels).chain(effects).chain(ends);
         for (index, id) in all.enumerate() {
             // Cards that are not in the track's row are hidden, but keep their place.
@@ -1264,7 +1311,9 @@ impl SoundPanel {
         match action {
             Action::Pressed if self.add_wave() == Some(id) => return Some(Request::AddWave),
             Action::Pressed if id == self.now().name => return Some(Request::ShowInstrument),
-            Action::Chosen(item) if id == self.add => return Some(added_from_menu(*item)),
+            Action::Chosen(item) if id == self.add || id == self.add_main => {
+                return Some(added_from_menu(*item));
+            }
             // It means the same, though nobody can press it.
             Action::Pressed if id == self.full => return Some(Request::Add(EFFECTS[0].1)),
             _ => {}

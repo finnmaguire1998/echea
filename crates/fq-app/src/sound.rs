@@ -221,6 +221,8 @@ pub struct Sound<O> {
     count: i64,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// The effects on the whole song are measured.
+    watches_main: bool,
     /// What is listened to, and its track. It is no part of the song.
     listen: Option<(TrackId, Listen)>,
     /// The song plays on past its end.
@@ -381,6 +383,7 @@ impl<O: Output> Sound<O> {
             clicks: Clicks::default(),
             count: 0,
             watched: None,
+            watches_main: false,
             listen: None,
             open_ended: false,
             rubbing: false,
@@ -761,6 +764,14 @@ impl<O: Output> Sound<O> {
         self.watched = track;
         if let Some(link) = &mut self.link {
             link.band.watch_levels(track);
+        }
+    }
+
+    /// Measures the sound after each effect on the whole song, or not.
+    pub fn watch_main(&mut self, on: bool) {
+        self.watches_main = on;
+        if let Some(link) = &mut self.link {
+            link.band.watch_main(on);
         }
     }
 
@@ -1626,6 +1637,7 @@ impl<O: Output> Sound<O> {
         band.set_click_gain(self.clicks.level);
         band.set_solo_pads(self.solo_pads.clone());
         band.watch_levels(self.watched);
+        band.watch_main(self.watches_main);
         band.set_file_volume(self.file_volume);
         band.set_open_ended(self.open_ended);
         // A new engine has no players yet, so there is nothing to refuse it.

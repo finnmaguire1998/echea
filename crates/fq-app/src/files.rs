@@ -17,7 +17,7 @@ use std::{
 };
 
 use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
-use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice};
+use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Sound, Track, words::Splice};
 
 use crate::{drop::Over, export, recent_file, starter};
 
@@ -1382,6 +1382,7 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
             }
         }
     }
+    remove_effects(&mut edit, &mut song, from.main_effects(), to.main_effects());
     // A song always needs a track. If all of them go, an empty one holds the place
     // until the first new one is there.
     let mut empty = None;
@@ -1450,22 +1451,7 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
             iter::once(pad.instrument()).chain(effects)
         });
         for (device, sound) in iter::once(track.instrument()).chain(effects).chain(pads) {
-            let old = song.sound(device).cloned().unwrap_or_default();
-            // Cleared first, so that there is room for the others.
-            for (id, _) in old
-                .controls()
-                .filter(|(id, _)| sound.control(*id).is_none())
-            {
-                edit(&mut song, Command::SetControl(device, id, None));
-            }
-            for (id, value) in sound.controls() {
-                if old.control(id) != Some(value) {
-                    edit(&mut song, Command::SetControl(device, id, Some(value)));
-                }
-            }
-            if old.preset() != sound.preset() {
-                edit(&mut song, Command::SetPreset(device, sound.preset()));
-            }
+            set_sound(&mut edit, &mut song, device, sound);
         }
     }
     for (id, track) in new {
@@ -1480,6 +1466,11 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
             edit(&mut song, Command::MoveTrack(id, place));
         }
     }
+    add_effects(&mut edit, &mut song, Chain::Main, to.main_effects());
+    for (device, effect) in to.main_effects() {
+        set_sound(&mut edit, &mut song, device, effect.sound());
+    }
+    edit(&mut song, Command::SwitchMainEffects(to.main_effects_on()));
     edit(&mut song, Command::SetTempo(to.tempo()));
     edit(&mut song, Command::SetSwing(to.swing()));
     edit(&mut song, Command::SetKey(to.key()));
@@ -1515,6 +1506,31 @@ fn remove_effects<'a>(
     }
 }
 
+/// Makes the controls and the preset of a device those of `sound`.
+fn set_sound(
+    edit: &mut impl FnMut(&mut Song, Command),
+    song: &mut Song,
+    device: DeviceId,
+    sound: &Sound,
+) {
+    let old = song.sound(device).cloned().unwrap_or_default();
+    // Cleared first, so that there is room for the others.
+    for (id, _) in old
+        .controls()
+        .filter(|(id, _)| sound.control(*id).is_none())
+    {
+        edit(song, Command::SetControl(device, id, None));
+    }
+    for (id, value) in sound.controls() {
+        if old.control(id) != Some(value) {
+            edit(song, Command::SetControl(device, id, Some(value)));
+        }
+    }
+    if old.preset() != sound.preset() {
+        edit(song, Command::SetPreset(device, sound.preset()));
+    }
+}
+
 /// Adds the missing effects to a row, and puts the others in their places.
 fn add_effects<'a>(
     edit: &mut impl FnMut(&mut Song, Command),
@@ -1532,6 +1548,7 @@ fn add_effects<'a>(
                 let row = song.pad(id).into_iter().flat_map(Pad::effects);
                 row.map(|(id, _)| id).collect()
             }
+            Chain::Main => song.main_effects().map(|(id, _)| id).collect(),
         };
         let Some(old) = row.iter().position(|id| *id == effect) else {
             let new = Box::new(new.clone());
@@ -2154,13 +2171,19 @@ mod tests {
             let second = TrackId::new(1);
             song.apply(Command::AddTrack(second, 1, Box::new(track)))
                 .unwrap();
-            for track in [TrackId::new(0), second] {
+            let chains = [
+                Chain::Track(TrackId::new(0)),
+                Chain::Track(second),
+                Chain::Main,
+            ];
+            let _ = song.apply(Command::SwitchMainEffects(below(2) == 0));
+            for chain in chains {
                 let full = below(2) == 0;
                 for _ in 0..if full { 40 } else { below(9) } {
                     let id = DeviceId::new(2 + below(20));
                     let kind = ["freequency.echo", "freequency.unknown"][below(4) as usize / 3];
                     let effect = Effect::new(kind).with_on(below(2) == 0);
-                    let add = Command::AddEffect(Chain::Track(track), id, 0, Box::new(effect));
+                    let add = Command::AddEffect(chain, id, 0, Box::new(effect));
                     // The number may be taken, or the row full.
                     if song.apply(add).is_ok() {
                         let value = Some(below(3) as f32);

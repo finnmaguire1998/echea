@@ -191,7 +191,8 @@ fn export(
         let pads = track.pads().flat_map(|(_, pad)| pad.effects());
         track.effects().chain(pads)
     });
-    let gap = if effects.any(|(_, effect)| effect.is_on()) {
+    let on_main = song.main_effects_on() && song.main_effects().any(|(_, effect)| effect.is_on());
+    let gap = if on_main || effects.any(|(_, effect)| effect.is_on()) {
         (LONGEST_GAP * 60.0 / song.tempo().bpm() * f64::from(sample_rate)).ceil() as usize
     } else {
         0
