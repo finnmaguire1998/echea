@@ -17,7 +17,7 @@ use std::{
 };
 
 use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
-use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track};
+use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice};
 
 use crate::{drop::Over, export, recent_file, starter};
 
@@ -1505,6 +1505,14 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
     edit(&mut song, Command::SetKey(to.key()));
     edit(&mut song, Command::SetMainVolume(to.main_volume_db()));
     edit(&mut song, Command::SetLoop(to.loop_range()));
+    if song.words() != to.words() {
+        let words = Splice {
+            at: 0,
+            remove: song.words().len(),
+            insert: to.words().to_vec(),
+        };
+        edit(&mut song, Command::SpliceWords(words));
+    }
     debug_assert!(song == *to, "the edits led to another song");
     edits
 }

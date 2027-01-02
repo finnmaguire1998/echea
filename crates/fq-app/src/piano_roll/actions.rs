@@ -128,10 +128,14 @@ impl PianoRoll {
                 let commands: Vec<_> = others.map(switch).collect();
                 self.commands.extend(commands);
             }
-            NoteAction::Join => self.commands.extend(self.joined()),
+            NoteAction::Join => {
+                self.commands.extend(self.joined());
+                self.expect(Cause::Move);
+            }
             NoteAction::ToKey => {
                 let placed = self.moved_to_key();
                 self.commands.extend(self.place_notes(&placed));
+                self.expect(Cause::Move);
             }
             NoteAction::ClearMoves => {
                 for (id, _) in self.targets() {
@@ -144,14 +148,29 @@ impl PianoRoll {
                     self.commands.extend(kinds.map(clear));
                 }
             }
-            NoteAction::OctaveUp => self.nudge_octave(true),
-            NoteAction::OctaveDown => self.nudge_octave(false),
+            NoteAction::OctaveUp => {
+                self.nudge_octave(true);
+                self.expect(Cause::Move);
+            }
+            NoteAction::OctaveDown => {
+                self.nudge_octave(false);
+                self.expect(Cause::Move);
+            }
             NoteAction::Fit => self.fit(),
             NoteAction::EditLane => self.enter_lane(),
-            NoteAction::StretchLonger => self.stretch_by_step(true),
-            NoteAction::StretchShorter => self.stretch_by_step(false),
+            NoteAction::StretchLonger => {
+                self.stretch_by_step(true);
+                self.expect(Cause::Move);
+            }
+            NoteAction::StretchShorter => {
+                self.stretch_by_step(false);
+                self.expect(Cause::Move);
+            }
             NoteAction::Quantise => self.quantise(),
-            NoteAction::OpenUp => self.open_up(),
+            NoteAction::OpenUp => {
+                self.open_up();
+                self.expect(Cause::Move);
+            }
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
             NoteAction::Chords => {
                 self.chord_mode = !self.chord_mode;
@@ -346,6 +365,7 @@ impl PianoRoll {
         self.pasted_to_end = false;
         let commands = self.place_notes(&changes);
         self.commands.extend(commands);
+        self.expect(Cause::Move);
     }
 
     /// The chosen notes.
@@ -400,7 +420,9 @@ impl PianoRoll {
         let mut commands = self.place_notes(&copies.notes);
         note_edits::copy_moves(&mut commands, &copies, moving);
         let Copies {
-            notes, left_out, ..
+            notes,
+            left_out,
+            later,
         } = copies;
         if !self.has_room(&commands) {
             return false;
@@ -413,6 +435,7 @@ impl PianoRoll {
             return false;
         }
         self.commands.extend(commands);
+        self.expect(Cause::Copy(later));
         self.chosen = notes.iter().map(|(id, _)| *id).collect();
         self.reveal_notes(&notes);
         true

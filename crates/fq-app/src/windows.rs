@@ -160,7 +160,7 @@ impl Windows {
 
     /// Whether this tab's section has a window of its own.
     pub fn is_out(&self, tab: usize) -> bool {
-        self.sizes[tab].is_some()
+        self.sizes.get(tab).is_some_and(Option::is_some)
     }
 
     /// The area of each section's window in the tree, in the order of the tabs.

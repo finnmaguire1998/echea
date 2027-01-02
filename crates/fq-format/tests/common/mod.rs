@@ -20,7 +20,7 @@ use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
     Recording, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackInfo,
-    Zone,
+    WordLine, Zone, words::Splice,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -79,7 +79,7 @@ impl Random {
         let pad_device = song.pad(pad).map(|pad| pad.instrument().0);
         let sounds: Vec<_> = track.sound_clips().collect();
         let old = sounds.get(self.below(sounds.len() as u64 + 1) as usize);
-        match self.below(52) {
+        match self.below(53) {
             45 | 46 => {
                 let track = new_sound_track(song);
                 Command::AddTrack(song.new_track_id(), place, Box::new(track))
@@ -105,6 +105,20 @@ impl Random {
                 });
                 let to = song.tracks().nth(self.below(count) as usize).unwrap().0;
                 Command::ChangeSoundClip(clip, to, self.sound_times(frames))
+            }
+            52 => {
+                let count = song.words().len() as u64;
+                let at = self.below(count + 1) as usize;
+                let remove = self.below(2).min(count - at as u64) as usize;
+                let word = |random: &mut Self| {
+                    let at = (random.below(3) > 0).then(|| random.below(64) as i64 * STEP);
+                    WordLine::new(
+                        ["", "la", "\"notes\": [{", "über"][random.below(4) as usize],
+                        at,
+                    )
+                };
+                let insert = (0..self.below(3)).map(|_| word(self)).collect();
+                Command::SpliceWords(Splice { at, remove, insert })
             }
             43 | 44 => Command::SetTiming(clip, self.timing()),
             39..=41 => {

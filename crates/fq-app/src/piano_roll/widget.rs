@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// What moves by itself: the playhead as it leaves.
+const LEAVING: u8 = 0;
+
 impl Widget for PianoRoll {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
@@ -350,14 +353,18 @@ impl Widget for PianoRoll {
             scene.pop_clip();
         }
         let seen = self.across.visible();
+        let (strength, time) = movement::playhead(self.playhead.is_some());
+        let leaving = ctx.ease(LEAVING, strength, time);
         let playhead = self
             .playhead
+            .or(self.left_at)
+            .filter(|_| leaving > 0.0)
             .filter(|at| (seen.start..=seen.end).contains(&(*at as f64)));
         if let Some(position) = playhead {
             let x = self.x(grid, position);
             for (top, bottom) in [(grid.y, bottom), (lane.y, lane.y + lane.h)] {
                 let line = Rect::new(x - 0.75, top, 1.5, bottom - top);
-                scene.fill(line, 0.0, theme.playhead());
+                scene.fill(line, 0.0, theme.playhead().with_opacity(leaving));
             }
         }
         let gap = (INSET - BAR) / 2.0;

@@ -145,6 +145,8 @@ pub struct Parts {
     pub packs: WidgetId,
     /// The window of connected knobs and buttons, which covers everything too.
     pub links: WidgetId,
+    /// The words in the full window, which cover everything too.
+    pub words_full: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -175,6 +177,7 @@ pub struct Shell {
     packs_open: bool,
     links_open: bool,
     feedback_open: bool,
+    words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The width the user chose for it. What is shown can be less.
@@ -210,6 +213,7 @@ impl Shell {
             packs_open: false,
             links_open: false,
             feedback_open: false,
+            words_full: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
@@ -273,6 +277,15 @@ impl Shell {
 
     pub fn set_feedback_open(&mut self, open: bool) {
         self.feedback_open = open;
+    }
+
+    /// Whether `Parts::words_full` covers everything.
+    pub fn is_words_full(&self) -> bool {
+        self.words_full
+    }
+
+    pub fn set_words_full(&mut self, full: bool) {
+        self.words_full = full;
     }
 
     /// Which panel to show.
@@ -519,8 +532,10 @@ impl Shell {
         };
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
-        // With every panel in a window of its own, only the row of tabs is below the song.
-        let all_out = self.elsewhere.iter().all(Option::is_some);
+        // With every panel in a window of its own, only the row of tabs is below the song,
+        // unless the words show, which have no window.
+        let all_out =
+            self.panel < self.elsewhere.len() && self.elsewhere.iter().all(Option::is_some);
         let most = height - DIVIDER - TABS - LEAST_PANEL;
         let shown = self.song_height.min(most);
         self.both = (most >= LEAST_SONG && !all_out).then_some([shown, most]);
@@ -562,7 +577,7 @@ impl Shell {
             room = (width - size.w - GAP).max(0.0);
         }
         let panel = parts.panels.get(self.panel);
-        let panel = panel.filter(|_| self.elsewhere.get(self.panel) == Some(&None));
+        let panel = panel.filter(|_| self.elsewhere.get(self.panel).is_none_or(Option::is_none));
         let mut tools = panel.map_or_else(Vec::new, |panel| panel.tools.clone());
         tools.retain(|tool| !self.unused_tools.contains(&tool.id));
         // The tabs move closer together before a tool that cannot be folded is lost.
@@ -576,7 +591,7 @@ impl Shell {
         let mut x = margin + room - length(&tools);
         let button = parts.own_window;
         let gap = if tools.is_empty() { 0.0 } else { button.gap };
-        if panel.is_some() && real {
+        if panel.is_some() && real && self.panel < self.elsewhere.len() {
             // The tabs move closer together for it, if that is all it takes. No tool moves.
             let beside = x - margin - GAP - button.width - gap;
             let narrowest = tabs.w > beside
@@ -732,6 +747,10 @@ impl Widget for Shell {
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);
                 ctx.place_child(parts.feedback, 0.0, 0.0);
+            }
+            if self.words_full {
+                ctx.layout_child(parts.words_full, max);
+                ctx.place_child(parts.words_full, 0.0, 0.0);
             }
             self.parts = Some(parts);
         }
