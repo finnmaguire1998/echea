@@ -6,6 +6,9 @@ use std::hint::black_box;
 
 use fq_devices::arpeggiator::Arpeggiator;
 use fq_devices::click::Click;
+use fq_devices::controls::{
+    FILTER_WAVES, WAVE_3_STATE, WAVE_4_STATE, WAVE_NOT_ADDED, WAVE_OFF, WAVE_ON,
+};
 use fq_devices::drum_kit::DrumKit;
 use fq_devices::one_drum::{IDS, OneDrum};
 use fq_devices::recorded::{self, Recorded};
@@ -118,6 +121,44 @@ fn playing_never_uses_the_heap() {
         |random| random as u8,
         no_sound,
     );
+}
+
+/// Waves 3 and 4 come, go silent and leave during a held chord, in every order.
+#[test]
+fn adding_and_removing_waves_never_uses_the_heap() {
+    let mut synth = Synth::new();
+    synth.prepare(&ProcessConfig {
+        sample_rate: 48_000.0,
+        max_frames: 256,
+    });
+    let mut sent = EventBuffer::new(16);
+    let now = |event| TimedEvent { frame: 0, event };
+    let set = |id, value| now(DeviceEvent::SetParameter { id, value });
+    let chord = [36, 48, 52, 55].map(|pitch| {
+        now(DeviceEvent::NoteOn {
+            key: NoteKey(pitch.into()),
+            pitch,
+            velocity: 100,
+        })
+    });
+    let states = [WAVE_NOT_ADDED, WAVE_ON, WAVE_OFF];
+    let calls = heap_calls(|| {
+        process(&mut synth, &mut sent, &chord, 1.0);
+        for from in 0..9 {
+            for to in 0..9 {
+                for place in [from, to] {
+                    let events = [
+                        set(WAVE_3_STATE, states[place % 3]),
+                        set(WAVE_4_STATE, states[place / 3]),
+                        set(FILTER_WAVES, (from + place) as f32 % 16.0),
+                    ];
+                    process(&mut synth, &mut sent, &events, 1.0);
+                    process(&mut synth, &mut sent, &[], 1.0);
+                }
+            }
+        }
+    });
+    assert_eq!(calls, 0);
 }
 
 /// It may be louder than 1, but must stay finite.

@@ -7,7 +7,7 @@ The project owner approved this look on 29 December 2026. Open [approved-look.ht
 ## Rules
 
 - **Quiet around the music.** Bars, lists and buttons are grey. Colour belongs to tracks, clips and notes. The small marks in the Instruments panel, beside the chosen track's name and its sound, are in a track's colour because they stand for the track.
-- **Lines and space, not boxes.** Areas are divided by lines one point thick. The Sound tab is the exception: each device there is a card, because devices can be moved. The synth has one card for its two waves and each note, which is always there, and a card for each panel that is added. They stay before the effects, in one order. Lines divide the parts of a card.
+- **Lines and space, not boxes.** Areas are divided by lines one point thick. The Sound tab is the exception: each device there is a card, because devices can be moved. The synth has one card for its two to four waves and each note, which is always there, and a card for each panel that is added. They stay before the effects, in one order. Lines divide the parts of a card.
 - **One picture that is the control,** on the filter: drag anywhere on it. It has a faint scale and no words below it. A sentence above says what it does, and icons below choose the type.
 - **Icons for familiar actions,** 16 points across with strokes of 1.25. Words for the rest.
 - **Small, exact type** in the system font. Digits all have the same width.

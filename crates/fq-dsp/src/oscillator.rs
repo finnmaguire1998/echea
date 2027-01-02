@@ -122,6 +122,11 @@ impl Oscillator {
         a + (b - a) * between
     }
 
+    /// Moves on by this many samples without working them out.
+    pub fn skip(&mut self, samples: u32) {
+        self.phase.skip(samples);
+    }
+
     fn choose_table(&mut self) {
         let shape = match self.waveform {
             Waveform::Sine => {
