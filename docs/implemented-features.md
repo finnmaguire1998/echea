@@ -159,7 +159,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose **Played by…** in a track's menu to give it a keyboard of its own, or one of a keyboard's channels. It then plays that track whichever is chosen, so two people can play and record two sounds at once. The choice is remembered on this computer.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Choose beside Record to record 1, 2, 4 or 8 bars. It starts on the next bar line or after the count-in, counts down the bars, stops by itself and loops them. One undo takes it back.
-- Choose "Start when I play" beside the metronome, press Record, and the song waits. Your first note starts it and lands on the cursor.
+- Choose "Start when I play" beside the metronome, press Record, and the song waits. Your first note starts it and lands on the cursor. With a set number of bars to record, it lands at the start of the cursor's bar.
 - While the song plays, press Rub out and hold a key or pad to remove its notes as the playhead passes them. In a narrow window it is in the menu beside Record.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
