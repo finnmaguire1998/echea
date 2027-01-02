@@ -37,7 +37,7 @@ impl PianoRoll {
         let part = self.grid.ticks().min(TICKS_PER_SIXTEENTH).min(now.length);
         let start = match kind {
             DragKind::Move => now.start + (held - now.start) / part * part,
-            DragKind::Start => now.start,
+            DragKind::Start | DragKind::Paint => now.start,
             DragKind::End | DragKind::Draw | DragKind::Stretch(_) => now.end() - part,
         };
         self.reveal(now.pitch, start..(start + part).min(now.end()));
@@ -71,6 +71,12 @@ impl PianoRoll {
         };
         if !self.has_room(&drag.commands) {
             return self.go_back(drag.before);
+        }
+        if drag.kind == DragKind::Paint {
+            self.commands.extend(drag.commands);
+            // The new notes can be moved together.
+            self.chosen = drag.placed.iter().map(|(id, _)| *id).collect();
+            return;
         }
         if drag.removes && !drag.changed {
             return self.commands.push(Command::RemoveNote(drag.id));
@@ -270,7 +276,10 @@ impl PianoRoll {
         let before = self.before();
         let mut commands = Vec::new();
         let mut group = Vec::new();
-        if kind == DragKind::Draw {
+        if kind == DragKind::Draw && held.word && self.draws {
+            kind = DragKind::Paint;
+        }
+        if matches!(kind, DragKind::Draw | DragKind::Paint) {
             self.hear(note);
             commands = self.place_notes(&[(id, note)]);
             self.chosen.clear();
@@ -307,6 +316,8 @@ impl PianoRoll {
             removes,
             free: held.command,
             copy: held.word,
+            run: (kind == DragKind::Paint)
+                .then(|| Run::new(note.start, held.command || !self.snap, row)),
             before,
         });
         self.follow_drag();
@@ -394,6 +405,11 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         drag.point = point;
         drag.outside = !self.grid(size.area()).contains(point);
+        if drag.kind == DragKind::Paint {
+            self.paint_run(&mut drag, size, point);
+            self.drag = Some(drag);
+            return self.follow_drag();
+        }
         if let DragKind::Stretch(fixed) = drag.kind {
             // The handle is above the grid, so only the sides count.
             let grid = self.grid(size.area());
@@ -449,7 +465,9 @@ impl PianoRoll {
             DragKind::End if changes_time => {
                 self.stretch(&drag.group, (drag.id, note), Edge::End, by, free)
             }
-            DragKind::Start | DragKind::End | DragKind::Stretch(_) => drag.group.clone(),
+            DragKind::Start | DragKind::End | DragKind::Stretch(_) | DragKind::Paint => {
+                drag.group.clone()
+            }
         };
         let held = placed.iter().find(|(id, _)| *id == drag.id);
         let now = held.map_or(note, |(_, note)| *note);

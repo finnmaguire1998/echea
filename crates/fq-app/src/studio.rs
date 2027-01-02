@@ -2905,6 +2905,8 @@ mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]
+mod run_tests;
+#[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]
 mod sound_tests;

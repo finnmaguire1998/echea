@@ -75,11 +75,11 @@ impl Test {
         [x, cell.y + cell.h / 2.0]
     }
 
-    fn to(&mut self, point: [f32; 2]) -> bool {
+    pub(super) fn to(&mut self, point: [f32; 2]) -> bool {
         self.send(Event::PointerMove { point })
     }
 
-    fn down_with(&mut self, point: [f32; 2], modifiers: Modifiers) {
+    pub(super) fn down_with(&mut self, point: [f32; 2], modifiers: Modifiers) {
         self.send(Event::PointerDown {
             point,
             clicks: 1,
@@ -162,7 +162,7 @@ impl Test {
         notes.iter().map(|note| note.velocity).collect()
     }
 
-    fn up(&mut self, point: [f32; 2]) {
+    pub(super) fn up(&mut self, point: [f32; 2]) {
         self.send(Event::PointerUp { point });
     }
 

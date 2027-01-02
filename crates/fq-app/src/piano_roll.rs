@@ -56,6 +56,7 @@ mod note_drag;
 mod paint;
 mod part_end;
 mod rows;
+mod run;
 mod step_drag;
 mod stretch;
 #[cfg(test)]
@@ -68,6 +69,7 @@ use note_drag::{Taken, beneath, earliest, keep_apart};
 use paint::Look;
 pub use paint::{grid_lines, shape_numbers};
 use rows::{Rows, near_pitch};
+use run::Run;
 
 const MIDDLE_C: u8 = 60;
 const OCTAVE: usize = 12;
@@ -451,6 +453,8 @@ struct Drag {
     free: bool,
     /// Option is held, so the notes stay and copies move.
     copy: bool,
+    /// The run of notes that is being painted, for [`DragKind::Paint`].
+    run: Option<Run>,
     before: Before,
 }
 
@@ -511,6 +515,8 @@ enum DragKind {
     End,
     /// Sets the length of a new note.
     Draw,
+    /// Paints a run of new notes.
+    Paint,
     /// Makes the whole group longer or shorter, from this end, which stays.
     Stretch(Edge),
 }
@@ -1586,7 +1592,7 @@ impl PianoRoll {
             match drag.kind {
                 DragKind::Start | DragKind::End | DragKind::Stretch(_) => PointerShape::Sideways,
                 DragKind::Move => PointerShape::Grabbing,
-                DragKind::Draw => PointerShape::Cross,
+                DragKind::Draw | DragKind::Paint => PointerShape::Cross,
             }
         } else if self.step_drag.is_some() {
             PointerShape::Hand

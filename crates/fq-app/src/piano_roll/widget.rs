@@ -383,7 +383,9 @@ impl Widget for PianoRoll {
                 Some(DragKind::Start | DragKind::End) => PointerShape::Sideways,
                 Some(DragKind::Move) => PointerShape::Grab,
                 Some(DragKind::Draw) if self.draws => PointerShape::Cross,
-                Some(DragKind::Draw | DragKind::Stretch(_)) | None => PointerShape::Usual,
+                Some(DragKind::Draw | DragKind::Paint | DragKind::Stretch(_)) | None => {
+                    PointerShape::Usual
+                }
             }
         }
     }

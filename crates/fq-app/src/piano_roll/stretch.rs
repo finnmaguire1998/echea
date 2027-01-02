@@ -101,6 +101,7 @@ impl PianoRoll {
             removes: false,
             free,
             copy: false,
+            run: None,
             before,
         });
     }
