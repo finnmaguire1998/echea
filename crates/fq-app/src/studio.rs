@@ -2007,7 +2007,10 @@ impl<O: Output> Studio<O> {
         if changed {
             menu.set_chosen(lane);
         }
-        changed
+        // "Pressure, in use" does not fit.
+        let short = (self.roll().lane() == Lane::Pressure).then(|| Lane::Pressure.name().into());
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.lane);
+        menu.expect("this widget is a menu").set_shows(short) || changed
     }
 
     /// Lets the grid follow the zoom, if it is set to, and makes its button show the size in

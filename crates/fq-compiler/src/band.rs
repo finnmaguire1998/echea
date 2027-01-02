@@ -4180,6 +4180,48 @@ mod tests {
     }
 
     #[test]
+    fn a_swell_acts_before_the_effects_of_its_track() {
+        let loudest_after_swell = |has_echo: bool| {
+            let mut song = Song::default();
+            let (track, _) = song.tracks().next().unwrap();
+            let (clip, _) = song.first_clip(track).unwrap();
+            let note = Note {
+                pitch: 60,
+                start: 0,
+                length: 32 * TICKS_PER_SIXTEENTH,
+                velocity: 100,
+            };
+            let add = Command::AddNote(clip, song.new_note_id(), note);
+            song.apply(add).unwrap();
+            // Silent from the second sixteenth, while the note goes on.
+            let down = 2 * TICKS_PER_SIXTEENTH;
+            let set = Command::SetMoves(
+                clip,
+                fq_model::MoveKind::Swell,
+                down..32 * TICKS_PER_SIXTEENTH,
+                vec![(down, 0)],
+            );
+            song.apply(set).unwrap();
+            if has_echo {
+                let echo = Box::new(Effect::new(fq_devices::echo::ID));
+                let id = song.new_device_id();
+                let add = Command::AddEffect(Chain::Track(track), id, 0, echo);
+                song.apply(add).unwrap();
+            }
+            let synth = |_, _: &_| Box::new(fq_devices::synth::Synth::new()) as _;
+            let rate = 48_000;
+            let (left, _) =
+                render_offline(&song, &Sounds::default(), 0, synth, rate, 256, 48_000).unwrap();
+            // A sixteenth is 6,000 samples, and it takes 20 ms to get there.
+            let part = &left[13_000..];
+            part.iter().fold(0.0_f32, |most, x| most.max(x.abs()))
+        };
+        assert_eq!(loudest_after_swell(false), 0.0);
+        // What was heard before still echoes.
+        assert!(loudest_after_swell(true) > 0.01);
+    }
+
+    #[test]
     fn watching_levels_never_changes_the_sound() {
         let (mut song, bass, _) = two_tracks();
         let effect = song.new_device_id();

@@ -1,6 +1,7 @@
 //! Uses the core card and the panels of the synth as a person would.
 
 use fq_devices::{
+    controls,
     controls::{
         CUTOFF, FILTER_WAVES, MOVEMENT_WAVES, SHAPE_AMOUNT, SPREAD, SWEEP_WAVE, WAVE_1, WAVE_2_ON,
         WAVE_3, WOBBLE,
@@ -666,4 +667,73 @@ fn a_ready_made_sound_brings_its_own_waves() {
         t.studio.run(clear, false, &mut t.text);
     });
     assert_eq!(t.waves(), [true, true, false, false]);
+}
+
+#[test]
+fn what_pressure_changes_is_chosen_on_each_notes_card() {
+    for size in [crate::SMALLEST_WINDOW, LARGE] {
+        for by in BOTH {
+            let mut t = with_sound("Clear Morning", size);
+            let [name, list, amount] = t.studio.sound_panel.synth().core.pressure;
+            let text = t.studio.tree.get::<Label>(name).unwrap().text();
+            assert_eq!(text, "Pressure changes");
+            let value = |t: &Test, control: fq_engine::device::ParameterId| {
+                t.sound().control(ControlId(control.0))
+            };
+            assert_eq!(
+                value(&t, controls::PRESSURE_CHANGES),
+                None,
+                "it starts with Wobble"
+            );
+            let menu = t.studio.tree.get::<MenuButton>(list).unwrap();
+            assert_eq!(menu.face_text(), "Wobble");
+            for (item, choice) in ["Wobble", "Brightness", "Loudness", "Nothing"]
+                .into_iter()
+                .enumerate()
+                .rev()
+            {
+                t.press_it(list, by);
+                t.key(Key::Home);
+                (0..item).for_each(|_| t.key(Key::Down));
+                t.key(Key::Enter);
+                t.studio.layout(t.size, &mut t.text);
+                let menu = t.studio.tree.get::<MenuButton>(list).unwrap();
+                assert_eq!(menu.face_text(), choice);
+                let expected = (item > 0).then_some(item as f32);
+                assert_eq!(value(&t, controls::PRESSURE_CHANGES), expected);
+                // The longest choice fits beside everything else.
+                assert!(t.is_visible(list), "{choice}");
+                let core = &t.studio.sound_panel.synth().core;
+                let area = t.studio.tree.rect(list);
+                let card = t.studio.tree.rect(t.studio.sound_panel.cards()[0]);
+                assert_eq!(area.intersect(card), area, "{choice}");
+                for other in core.dials.into_iter().chain([core.picture]) {
+                    let shared = area.intersect(t.studio.tree.rect(other));
+                    assert!(shared.w <= 0.0 || shared.h <= 0.0, "{choice} {shared:?}");
+                }
+            }
+            // How much, and back with a double click.
+            t.reach(amount);
+            assert!(t.is_visible(amount));
+            let Rect { x, y, w, h } = t.studio.tree.rect(amount);
+            match by {
+                Mouse => t.drag([x + w / 2.0, y + h / 2.0], [x + w, y + h / 2.0]),
+                Keyboard => {
+                    t.focus(amount);
+                    t.key(Key::End);
+                }
+            }
+            assert_eq!(value(&t, controls::PRESSURE_AMOUNT), Some(100.0));
+            let point = [x + 5.0, y + h / 2.0];
+            for clicks in [1, 2] {
+                t.send(Event::PointerDown {
+                    point,
+                    clicks,
+                    modifiers: Modifiers::default(),
+                });
+                t.send(Event::PointerUp { point });
+            }
+            assert_eq!(value(&t, controls::PRESSURE_AMOUNT), None);
+        }
+    }
 }

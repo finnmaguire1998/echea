@@ -118,7 +118,7 @@ const PRESSED_LIST: f32 = 24.0;
 const PRESSED_AMOUNT: f32 = 54.0;
 /// The widths of Softness, Length, Touch, Level and Bend range in one line of a low card, which
 /// has no room to make them equal, and of the last two beside what pressing harder does.
-const LOW_DIALS: [f32; 5] = [47.0, 44.0, 36.0, 45.0, 60.0];
+const LOW_DIALS: [f32; 5] = [47.0, 40.0, 41.0, 45.0, 59.0];
 const LAST_DIALS: [f32; 2] = [50.0, 62.0];
 /// On each side of the lines between the parts, and how thick those are.
 const BESIDE: [f32; 2] = [16.0, 12.0];

@@ -467,6 +467,11 @@ fn pressure_is_out_of_the_way_until_something_is_in_it() {
     t.drag_in_lane((2.0, 0.5), (4.0, 0.0));
     assert_eq!(t.status(), "Pressure: 100%");
     assert!(t.control_moves(MoveKind::Pressure).len() > 10);
+    assert_eq!(
+        t.lane_menu().face_text(),
+        "Pressure",
+        "the rest is too wide"
+    );
     t.choose_from_menu(Lane::Loudness);
     assert_eq!(t.lanes()[4], MenuItem::new("Pressure, in use"));
     // The one below it is still the one that the menu means.
