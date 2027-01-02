@@ -379,6 +379,7 @@ dependencies = [
 name = "audio-soak"
 version = "0.1.0"
 dependencies = [
+ "fq-devices",
  "fq-engine",
  "fq-platform",
  "rtsan-standalone",

@@ -3,11 +3,16 @@
 //!
 //! ```bash
 //! cargo run --release -p audio-soak -- [--seconds 60] [--workers 3] [--volume 0] \
-//!     [--frames 64] [--rate 48000] [--alone 0]
+//!     [--frames 64] [--rate 48000] [--alone 0] [--full 0]
 //! ```
 //!
 //! With `--alone 0.2`, the workers sleep while the callback needs less than that part of a
 //! block by itself, as in the app. With 0, every block wakes them.
+//!
+//! With `--full 1`, each track has the app's own synth with a chord of four notes, an equaliser
+//! and a compressor. That is the song of the `full_song` benchmark in `fq-devices`, whose
+//! threads do not have the audio device's priority. Here they do. Use `--frames 128` to
+//! compare the two.
 //!
 //! It is silent unless given a volume. Keep the Mac awake with
 //! `caffeinate -d -i`, and leave it otherwise idle. The exit code is 1 if any
@@ -64,6 +69,8 @@ pub struct Options {
     config: StreamConfig,
     /// The part of a block that the callback works alone.
     alone: f64,
+    /// Each track has an equaliser and a compressor.
+    full: bool,
     fault: Fault,
 }
 
@@ -94,6 +101,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String>
             buffer_frames: 64,
         },
         alone: 0.0,
+        full: false,
         fault: Fault::None,
     };
     while let Some(name) = arguments.next() {
@@ -113,6 +121,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String>
         match name.as_str() {
             "--seconds" => options.seconds = number.clamp(2.0, 86_400.0),
             "--workers" => options.workers = number.min(64.0) as usize,
+            "--full" => options.full = number > 0.0,
             "--alone" => options.alone = number.min(1.0),
             "--volume" => options.volume = (number as f32).min(LOUDEST),
             "--rate" => options.config.sample_rate = number as u32,
@@ -136,10 +145,11 @@ mod tests {
         let usual = parse_all("").unwrap();
         assert_eq!((usual.volume, usual.fault), (0.0, Fault::None));
         let options = parse_all(
-            "--seconds 1800 --workers 8 --volume 1 --frames 128 --alone 0.2 --fault stall",
+            "--seconds 1800 --workers 8 --volume 1 --frames 128 --alone 0.2 --full 1 --fault stall",
         )
         .unwrap();
         assert_eq!((options.seconds, options.workers), (1800.0, 8));
+        assert_eq!((usual.full, options.full), (false, true));
         assert_eq!((usual.alone, options.alone), (0.0, 0.2));
         assert_eq!(options.volume, LOUDEST);
         assert_eq!(options.config.buffer_frames, 128);

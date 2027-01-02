@@ -171,7 +171,7 @@ fn play(options: Options) -> Result<Vec<String>, String> {
         });
     }
     let probe = Arc::default();
-    let (song, Edit { graph, added }) = Song::new(config.sample_rate, Arc::clone(&probe));
+    let (song, Edit { graph, added }) = Song::new(config, options.full, Arc::clone(&probe));
     let plan = compile(&graph, frames).map_err(|e| e.to_string())?;
     control
         .submit(plan, added)
@@ -195,12 +195,13 @@ fn play(options: Options) -> Result<Vec<String>, String> {
     }
     let group = output.workgroup();
     println!(
-        "{} s at {} Hz, {} samples per block, {} workers, {} of a block alone, volume {}, {}, {:?}{}",
+        "{} s at {} Hz, {} samples per block, {} workers, {} of a block alone, {} song, volume {}, {}, {:?}{}",
         options.seconds,
         config.sample_rate,
         config.buffer_frames,
         options.workers,
         options.alone,
+        if options.full { "full" } else { "plain" },
         options.volume,
         if group.is_some() {
             "workgroup"
