@@ -4,6 +4,8 @@ import Shot from '../components/Shot.astro';
 import Soon from '../components/Soon.astro';
 import Player from '../components/Player.astro';
 
+import { songEffects } from '../effects.js';
+
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const tracks = ['Drums','Bass','Keys','Melody','Air','Sky'];
 import { download, version } from '../release.js';
@@ -24,7 +26,15 @@ import { download, version } from '../release.js';
 <div class="transport"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button>
 <div class="strips" id="tracks" role="group" aria-label="Tracks in the song">{tracks.map((name, i) => (
 <button type="button" class="tr" data-track={name.toLowerCase()} aria-pressed="true" style={`--c:var(--t${i})`}><span>{name}</span><i class="meter" aria-hidden="true"></i></button>
-))}</div></div>
+))}</div>
+<div class="rack" role="group" aria-label="Effects">{songEffects.map((e) => (
+<div class="unit" style={`--c:var(${e.colour})`}>
+<button type="button" data-effect={JSON.stringify(e)} aria-pressed="false"><span>{e.name}</span><i class="switch" aria-hidden="true"></i></button>
+<div class="draw"><svg viewBox="0 0 200 64" preserveAspectRatio="none" aria-hidden="true"><path /></svg><input type="range" min="0" max="100" step="0.5" aria-label={e.hertz ? `${e.name} cutoff` : `${e.name} amount`} /></div>
+<p><span><span class="wide-only">On the </span>{e.on}</span><output></output></p>
+</div>
+))}</div>
+<p class="small tip" id="hint">Switch on an effect, or drag its picture, and hear the song change.</p></div>
 </div>
 <div class="stage">
 <div class="glow" aria-hidden="true">{tracks.map((name, i) => <i data-glow={i} style={`--c:var(--t${i});--x:${i}`}></i>)}</div>
@@ -32,7 +42,7 @@ import { download, version } from '../release.js';
 <Shot name="app" width="2880" height="1800" alt="The app with a six-track song. Coloured clips run along the timeline, and the melody's notes are open below." />
 {tracks.map((name, i) => <div class="muted" data-row={name.toLowerCase()} style={`--row:${i}`}></div>)}
 <div id="head"></div></div></div></div>
-<p class="in small caption">Everything you hear was made in the app. Turn a track off to hear the song without it.</p>
+<p class="in small caption">Everything you hear was made in the app. The effects are Echea's own, running live in your browser.</p>
 </div>
 
 <section class="chapter"><div class="in"><div class="mid"><h2>Build the beat</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it to change how loud it is.</p><a class="more" href={`${base}features/#beats`}>Drums and notes</a></div></div>

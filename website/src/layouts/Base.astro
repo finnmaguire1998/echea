@@ -96,14 +96,40 @@ header.open #menu .one{transform:rotate(45deg) translateY(5px)}header.open #menu
 .win{border-radius:clamp(10px,1.2vw,18px);overflow:hidden;box-shadow:0 0 0 1px var(--line),0 40px 100px -30px light-dark(rgb(0 0 0/.35),rgb(0 0 0/.9))}
 
 /* Play, and a strip for each track with its level. */
-.transport{display:flex;flex-wrap:wrap;justify-content:center;align-items:stretch;gap:10px;margin-top:22px;padding:8px;border-radius:22px;background:var(--tile)}
+.transport{display:flex;flex-wrap:wrap;justify-content:center;align-items:stretch;gap:8px;width:100%;margin-top:22px}
+/* Each track and effect sits straight on the page, washed in its own colour. */
+.tr,.unit{--wash:color-mix(in srgb,var(--c) 11%,light-dark(#FFF,#141415))}
 .transport #play{min-width:12.5em;border-radius:16px;min-height:58px}
-.strips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
-.tr{--level:0;flex-direction:column;align-items:stretch;gap:8px;min-height:58px;width:104px;padding:10px 14px;font-size:15px;border-radius:16px;background:var(--card)}
+.strips{flex:1;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.tr{--level:0;flex-direction:column;align-items:stretch;gap:8px;min-height:58px;padding:10px 14px;font-size:15px;border-radius:16px;background:var(--wash)}
+.tr:hover{background:color-mix(in srgb,var(--c) 20%,light-dark(#FFF,#141415))}
 .tr:focus-visible,.transport #play:focus-visible{border-radius:16px}
 .meter{display:block;height:5px;border-radius:3px;background:color-mix(in srgb,var(--c) 28%,transparent);overflow:hidden}
 .meter::after{content:"";display:block;height:100%;background:var(--c);transform-origin:left;transform:scaleX(var(--level))}
-.tr[aria-pressed=false]{color:var(--faint);background:transparent}.tr[aria-pressed=false] span{text-decoration:line-through;text-decoration-thickness:1px}
+.tr[aria-pressed=false]{color:var(--faint);background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}.tr[aria-pressed=false] span{text-decoration:line-through;text-decoration-thickness:1px}
+
+/* The effects: a switch, a picture to drag, and the track it is on, in that track's colour. */
+.rack{flex-basis:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.unit{display:grid;border-radius:16px;background:var(--wash);overflow:hidden;transition:background .2s;text-align:left}
+.unit button{justify-content:space-between;min-height:46px;padding:8px 14px;border-radius:16px;background:none;font-size:15px}
+.unit button:active{transform:none}.unit button:focus-visible{border-radius:16px;outline-offset:-3px}
+.switch{position:relative;flex:none;width:36px;height:22px;border-radius:11px;background:color-mix(in srgb,var(--ink) 22%,transparent);transition:background .2s}
+.switch::after{content:"";position:absolute;inset:3px auto auto 3px;width:16px;height:16px;border-radius:50%;background:#FFF;transition:transform .2s}
+.on .switch{background:var(--c)}.on .switch::after{transform:translateX(14px)}
+.draw{position:relative;height:84px;margin-inline:6px}
+.draw svg{position:absolute;inset:4px 8px 16px;width:calc(100% - 16px);height:64px;overflow:visible}
+.draw path{fill:none;stroke:var(--faint);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.6;transition:stroke .2s,opacity .2s}
+.unit:first-child path{stroke-width:5}.on path{stroke:var(--c);opacity:1}
+/* The handle is a line down the picture with a knob at its foot, like the song's own line. */
+.draw input{position:absolute;inset:0;width:100%;height:100%;margin:0;appearance:none;background:linear-gradient(color-mix(in srgb,var(--ink) 20%,transparent) 0 0) 50% calc(100% - 6px)/calc(100% - 16px) 3px no-repeat;cursor:ew-resize;touch-action:pan-y}
+.draw input::-webkit-slider-runnable-track{height:100%}
+.draw input::-webkit-slider-thumb{appearance:none;width:16px;height:100%;background:radial-gradient(circle at 50% calc(100% - 8px),var(--ink) 7px,transparent 7.6px),linear-gradient(color-mix(in srgb,var(--ink) 45%,transparent) 0 0) 50% 0/1px 100% no-repeat}
+.draw input::-moz-range-thumb{width:16px;height:100%;border:0;border-radius:0;background:radial-gradient(circle at 50% calc(100% - 8px),var(--ink) 7px,transparent 7.6px),linear-gradient(color-mix(in srgb,var(--ink) 45%,transparent) 0 0) 50% 0/1px 100% no-repeat}
+.draw input:focus-visible{border-radius:10px;outline-offset:-1px}
+.unit p{display:flex;justify-content:space-between;gap:8px;padding:6px 14px 12px;font-size:13px;color:var(--faint)}.unit p>span::first-letter{text-transform:uppercase}
+.unit output{font-variant-numeric:tabular-nums}.unit.on p{color:var(--ink)}
+.unit.on{background:color-mix(in srgb,var(--c) 26%,light-dark(#FFF,#141415))}
+.tip{flex-basis:100%;padding-block:6px 8px;text-align:center}
 
 /* The app, lit from behind by the tracks that are sounding. */
 .stage{position:relative;max-width:1360px;margin:clamp(40px,5vw,72px) auto 0;padding-inline:max(2.4vw,18px);perspective:1600px}
@@ -262,9 +288,8 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 
 @media(max-width:900px){.flow,.flow.three,.split,.doors,.trio{grid-template-columns:minmax(0,1fr)}.flow li+li::before{left:32px;top:-19px;transform:rotate(135deg)}}
 @media(max-width:1100px){.split{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.tr[aria-pressed=false]{background:var(--bg)}}
 @media(max-width:600px){.spec>div{grid-template-columns:minmax(0,1fr)}.crates li{grid-template-columns:minmax(0,1fr) auto}.crates li span:not(.lines){grid-row:2;grid-column:1/-1}
-.transport{background:none;padding:0}.transport #play{width:100%}.tr{width:96px;background:var(--tile)}.pair{grid-template-columns:minmax(0,1fr)}.pair>div:last-child{width:100%;max-width:420px;margin-inline:auto}}
+.transport #play,.strips{width:100%;flex:none}.pair{grid-template-columns:minmax(0,1fr)}.pair>div:last-child{width:100%;max-width:420px;margin-inline:auto}}
 @media(max-width:640px){.crop{overflow-x:auto;scrollbar-width:none}.crop img{width:680px}}
 
 /* Movement: the home page arrives once and the app tips upright as it is reached. Levels
@@ -291,7 +316,12 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 @media(min-width:641px){.list summary{pointer-events:none}}
 @media(max-width:640px){.list summary{display:flex;justify-content:space-between;align-items:center;min-height:56px;cursor:pointer}.list summary h3{margin:0;padding:0}
 .list summary::after{content:"+";font-size:24px;color:var(--faint)}.list details[open] summary::after{content:"\2212"}.list details ul{padding-bottom:18px}}
-@media(max-width:360px){.tr{font-size:12px;padding-inline:3px}}
+/* With less room, each effect is a row, with its picture beside its name. */
+@media(max-width:1100px){.wide-only{display:none}}
+@media(max-width:900px){.rack{grid-template-columns:minmax(0,1fr);gap:6px}
+.unit{grid-template:"name draw" auto "on draw" 1fr/minmax(0,11fr) minmax(0,13fr);align-items:start}
+.unit button{grid-area:name;min-height:44px;padding:10px 8px 4px 14px}.unit p{grid-area:on;padding:0 8px 10px 14px}.draw{grid-area:draw;height:70px;margin:2px 6px 4px 0}.draw svg{height:50px}.wide-only{display:none}.transport #play{min-width:9.5em}.tip{order:1}.rack{order:2}.tr{padding-inline:8px;text-align:center}}
+@media(max-width:360px){.unit button{font-size:14px;padding-left:10px}.unit p{font-size:12px;padding-left:10px;gap:4px;white-space:nowrap}.tr{font-size:12px;padding-inline:3px}}
 @media(prefers-reduced-motion:no-preference){
 /* One page fades into the next, where the browser can do that. */
 @view-transition{navigation:auto}

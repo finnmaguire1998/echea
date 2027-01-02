@@ -6,7 +6,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 
 const [folder, port] = process.argv.slice(2);
 const root = resolve(folder);
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.mp3': 'audio/mpeg' };
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wasm': 'application/wasm' };
 
 createServer((request, response) => {
   // `normalize` takes out any `..`, so nothing outside the folder is served.

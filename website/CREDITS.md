@@ -7,7 +7,8 @@ Everything here was made with Echea itself, using the demo song "Slow orbit", wh
 | `public/img/app-*.webp` | The whole window, in the dark and light themes | GPL-3.0-or-later |
 | `public/img/steps-*.webp`, `public/img/sound-*.webp`, `public/img/pads-*.webp`, `public/img/mixer-*.webp`, `public/img/bass-*.webp`, `public/img/kits-*.webp`, `public/img/length-*.webp`, `public/img/add-track-*.webp`, `public/img/bass-line-*.webp` | Parts of the window | GPL-3.0-or-later |
 | `public/audio/drums.mp3`, `bass.mp3`, `keys.mp3`, `melody.mp3`, `air.mp3`, `sky.mp3` | The six tracks of the demo song | CC0 |
-| `public/audio/fx-*.mp3` | The melody with no effect, echo, reverb, filter and tone | CC0 |
+| `public/audio/fx-dry.mp3` | The melody with no effect | CC0 |
+| `public/effects.wasm` | Echea's own effects, built from `crates/fq-browser` by `build-effects.sh`. They run on the song and the melody as they play | GPL-3.0-or-later |
 
 The GitHub mark in the header is `mark-github` from [Octicons](https://github.com/primer/octicons), used under the MIT licence:
 
