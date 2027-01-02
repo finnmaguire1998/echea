@@ -287,7 +287,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Drag a dial up or right to turn it up. Hold ⇧ for finer changes.
 - Double-click a dial to put it back to its usual value.
 - Press Return on a dial, or click its value, to type one, such as "2k", "200 ms" or "1/8". It says what is wrong if it cannot use it.
-- Type a slider's or a fader's value too: press Return on it, click the value a slider shows, or right-click and choose **Type a value…**. Return uses it, Escape leaves it as it was. A pan takes "L 30" or "R 30".
+- Type a slider's or a fader's value too: press Return on it (⇧Return on a Reshape slider, where Return keeps the result), click the value a slider shows, or right-click and choose **Type a value…**. Return uses it, Escape leaves it as it was. A pan takes "L 30" or "R 30".
 - Rest the pointer on a control to see what it does and its shortcut.
 - The same box gives the name that producers usually use where ours is plainer, such as "Also called feedback". Find knows "envelope", "ADSR", "LFO", "oscillator" and "portamento" too.
 - Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.

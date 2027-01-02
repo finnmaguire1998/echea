@@ -1443,8 +1443,17 @@ fn a_value_is_typed_into_a_slider_of_reshape() {
     t.tool(ToolKind::LineUp);
     let slider = t.studio.reshape.how_far;
     t.focus(slider);
+    // Return alone keeps the result, so Shift and Return types.
+    t.send(Event::KeyDown {
+        key: Key::Enter,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        repeat: false,
+    });
+    t.send(Event::Text("0".into()));
     t.key(Key::Enter);
-    t.send(Event::Text("50".into()));
-    t.key(Key::Enter);
-    assert_eq!(t.hundredths(), HALF_LINED_UP);
+    assert!(t.studio.reshaping.open, "Return used the number");
+    assert_eq!(t.hundredths(), PLAYED);
 }

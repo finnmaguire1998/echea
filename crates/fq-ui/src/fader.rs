@@ -7,8 +7,8 @@ use crate::{
     dial::DialRange,
     entry, look,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
-        Pointing, Size, Widget,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
+        Widget,
     },
     turn::{self, Turn},
     value_box::{Typed, ValueBox},
@@ -220,7 +220,7 @@ impl Widget for Fader {
                 key: Key::Enter,
                 modifiers,
                 repeat: false,
-            } if modifiers == Modifiers::default() => {
+            } if !(modifiers.command || modifiers.word || modifiers.control) => {
                 self.start_typing();
                 ctx.redraw();
             }

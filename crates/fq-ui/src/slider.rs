@@ -433,7 +433,7 @@ impl Widget for Slider {
                 key: Key::Enter,
                 modifiers,
                 repeat: false,
-            } => modifiers == Modifiers::default(),
+            } => !(modifiers.command || modifiers.word || modifiers.control),
             Event::PointerDown {
                 point: [x, y],
                 clicks: 1,
