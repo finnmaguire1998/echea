@@ -21,6 +21,7 @@ fq-gfx = { path = "crates/fq-gfx" }
 fq-media = { path = "crates/fq-media" }
 fq-model = { path = "crates/fq-model" }
 fq-platform = { path = "crates/fq-platform" }
+fq-shell = { path = "crates/fq-shell" }
 fq-time = { path = "crates/fq-time" }
 fq-ui = { path = "crates/fq-ui" }
 fq-window = { path = "crates/fq-window" }

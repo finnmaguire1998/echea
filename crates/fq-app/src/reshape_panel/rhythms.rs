@@ -1,4 +1,4 @@
-//! The controls of Spread and Vary.
+//! The controls of Spread, Vary and Fill.
 
 use fq_ui::{
     menu::{MenuButton, MenuItem},
@@ -10,7 +10,7 @@ use crate::{
     label::Label,
     reshape::{
         Tool,
-        rhythms::{MOST_STEPS, Spread, Vary},
+        rhythms::{DrumFill, Length, MOST_STEPS, Spread, Vary},
     },
 };
 
@@ -21,6 +21,7 @@ pub struct Controls {
     pub steps: WidgetId,
     pub turn: WidgetId,
     pub amount: WidgetId,
+    pub length: WidgetId,
     /// The pitches that the drum menu lists, from the top row down.
     pitches: Vec<u8>,
 }
@@ -44,6 +45,7 @@ impl Controls {
                 parent,
                 percent("How much", 1.0, Vary::default().amount.into()),
             ),
+            length: tree.add(parent, choice("Length", Length::ALL.map(Length::name))),
             pitches: Vec::new(),
         }
     }
@@ -85,6 +87,10 @@ impl Controls {
                 turn(tree, self.amount, vary.amount.into());
                 vec![self.amount]
             }
+            Tool::DrumFill(DrumFill { length }) => {
+                choose_one(tree, self.length, &Length::ALL, length);
+                vec![self.length]
+            }
             _ => Vec::new(),
         }
     }
@@ -110,6 +116,9 @@ impl Controls {
                 spread.turn = whole.min(spread.steps.saturating_sub(1));
             }
             Tool::Vary(vary) if id == self.amount => vary.amount = whole,
+            Tool::DrumFill(fill) if id == self.length => {
+                fill.length = *Length::ALL.get(whole as usize)?;
+            }
             _ => return None,
         }
         Some(tool)
