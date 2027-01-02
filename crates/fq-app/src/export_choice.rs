@@ -55,8 +55,14 @@ fn bar_of(tick: i64) -> i64 {
 
 /// The first and last bars that the song's clips are in.
 pub fn song_bars(song: &Song) -> (i64, i64) {
-    let clips = song.tracks().flat_map(|(_, track)| track.clips());
-    let first = clips.map(|(_, clip)| clip.times().start).min();
+    let starts = song.tracks().flat_map(|(_, track)| {
+        let sounds = track.sound_clips().map(|(_, clip)| clip.times.start);
+        track
+            .clips()
+            .map(|(_, clip)| clip.times().start)
+            .chain(sounds)
+    });
+    let first = starts.min();
     let first = bar_of(first.unwrap_or(0));
     (first, bar_of(song.end() - 1).max(first))
 }
@@ -287,6 +293,32 @@ mod tests {
     fn next(name: &str, words: &str, now: &str) -> String {
         let place = next_place(&last(name, words), now);
         place.file_name().unwrap().to_string_lossy().into()
+    }
+
+    #[test]
+    fn the_songs_bars_count_its_sound_files() {
+        let mut song = Song::default();
+        let clips = song.tracks().flat_map(|(_, track)| track.clips());
+        for id in clips.map(|(id, _)| id).collect::<Vec<_>>() {
+            song.apply(fq_model::Command::RemoveClip(id)).unwrap();
+        }
+        let sound = fq_model::SoundFile {
+            file: "00000000000000aa.wav".into(),
+            name: "a.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        };
+        let clip = fq_model::SoundClip {
+            times: fq_model::SoundTimes::whole(bar_start(2), &sound),
+            sound,
+        };
+        let info = song.new_track_info();
+        let track = fq_model::Track::new(info, song.new_device_id())
+            .with_kind(fq_model::Track::SOUND)
+            .with_sound_clip(song.new_clip_id(), clip);
+        let add = fq_model::Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+        song.apply(add).unwrap();
+        assert_eq!(song_bars(&song).0, 3);
     }
 
     #[test]
