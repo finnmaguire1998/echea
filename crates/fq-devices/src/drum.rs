@@ -63,10 +63,10 @@ const MOST_SPREAD: f32 = 2.5;
 const METAL_DB: f32 = 8.0;
 
 /// A kick starts with a click, and its low tone is loudest later. So a [`Ceiling`] works out the
-/// click exactly, for this many seconds. The low tone needs far fewer samples: this many, which
-/// are its first 50 ms, at this rate.
-const CLICK_SECONDS: f32 = 0.006;
-const LOW_SAMPLES: usize = 600;
+/// start exactly, for this many seconds. The low tone needs far fewer samples: this many, which
+/// are its first 20 ms, at this rate. Few are best, because a hit has to wait for them.
+const CLICK_SECONDS: f32 = 0.003;
+const LOW_SAMPLES: usize = 240;
 const LOW_RATE: f32 = 12_000.0;
 /// At so low a rate, the tone can seem a tiny bit louder than it is. This makes up for that.
 const LOW_MARGIN_DB: f32 = 0.1;
@@ -605,12 +605,12 @@ impl Recipe {
 /// Finds how loud a kick with the same dials would be, so that no other drum gets louder.
 ///
 /// It works out the start of that kick without playing it, and only for the first hit after a
-/// dial has moved.
+/// dial has moved. At 48 kHz that is less work than a hit and its first 128 samples.
 struct Ceiling {
     /// As the kick that plays.
     click: Sound,
     click_samples: u64,
-    /// The same without its click, which is noise, and so different at each sample rate.
+    /// The same at [`LOW_RATE`], without its click, which is noise and so different at each rate.
     low: Sound,
     /// The pitch, length and shape of the last kick, and its peak at full level.
     last: Option<((f32, f32, Shape), f32)>,
@@ -619,12 +619,10 @@ struct Ceiling {
 impl Ceiling {
     fn new(rate: f32) -> Self {
         let kick = |rate| Sound::new(&KICK, DrumKind::Kick as u32 + 1, rate);
-        let mut low = kick(LOW_RATE);
-        low.noise_level = 0.0;
         Self {
             click: kick(rate),
             click_samples: samples(CLICK_SECONDS, rate),
-            low,
+            low: kick(LOW_RATE),
             last: None,
         }
     }
@@ -660,6 +658,7 @@ impl Ceiling {
         };
         self.click.start(&KICK, kick, f32::INFINITY);
         self.low.start(&KICK, kick, f32::INFINITY);
+        self.low.noise_remaining = 0;
         let click = (0..self.click_samples).fold(0.0, |peak: f32, _| {
             peak.max(self.click.next_sample(&KICK).abs())
         });

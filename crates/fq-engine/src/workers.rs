@@ -88,8 +88,9 @@
 //! those of the app, where the time given is 20% of the time there is.
 //!
 //! - The thread may work alone for three times as long (60%). It calls sooner if another track
-//!   like the longest of this block would take it past that. So what is left is enough to
-//!   finish with help, also when Play makes a silent song loud at once.
+//!   like the longest of this block would take it past that. That leaves time to finish with
+//!   help when Play makes a silent song loud at once, unless it needs about twice the time
+//!   there is on one thread, or a single track needs nearly half of it.
 //! - If it does call, the next block still starts alone, unless this one took more than four
 //!   times as long (80%). So one slow block does not keep the workers awake.
 //! - Any block counts as quick while the workers help, because only trying shows whether the
