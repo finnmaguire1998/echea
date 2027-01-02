@@ -180,7 +180,8 @@ fn export(
     // Everything comes out of the engine this much later. All the times below are the
     // engine's, and the start is left out at the end.
     let late = band.latency_samples() as usize;
-    let ticks = (song.end() - first) as f64;
+    // Swing can take the last notes a little past where they are written.
+    let ticks = (song.swing().heard(song.end()) - first) as f64;
     // The players round in the same way.
     let end = (ticks * song.tempo().samples_per_tick(sample_rate.into())).round() as usize;
     let rate = sample_rate as usize;
@@ -266,9 +267,9 @@ mod tests {
     use fq_engine::nodes::Synth;
     use fq_model::{
         Chain, Clip, ClipId, ClipTimes, Command, ControlId, Effect, Instrument, MoveKind, Note,
-        NoteId, NoteMoveKind, Sound, Track,
+        NoteId, NoteMoveKind, Sound, Swing, Track,
     };
-    use fq_time::{TICKS_PER_SIXTEENTH, Tempo};
+    use fq_time::{TICKS_PER_SIXTEENTH, Tempo, grid::GridSize};
 
     use super::*;
     use crate::band::check;
@@ -806,6 +807,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_exported_song_swings_as_it_does_when_played() {
+        let own =
+            |_: TrackId, _: &Track| Box::new(fq_devices::synth::Synth::new()) as Box<dyn Device>;
+        let straight = moving_melody();
+        let mut song = straight.clone();
+        let swing = Swing {
+            grid: GridSize::Eighth,
+            late: 13_440,
+        };
+        song.apply(Command::SetSwing(swing)).unwrap();
+        let end = end(&song);
+        let sounds = Sounds::default();
+        let export = |song: &Song| {
+            let file = render_to_end(song, &sounds, own, RATE, &mut |_| true);
+            file.unwrap().unwrap().0
+        };
+        let file = export(&song);
+        let (left, _) = render_offline(&song, &sounds, 0, own, RATE, 256, end).unwrap();
+        assert!(file[..end] == left);
+        assert!(export(&straight)[..end] != left);
+    }
+
+    #[test]
+    fn an_exported_song_has_the_notes_that_swing_plays_after_its_written_end() {
+        let step = TICKS_PER_SIXTEENTH;
+        let mut song = Song::default();
+        let (track, clip) = (song.tracks().next().unwrap().0, first_clip(&song));
+        let note = Note {
+            pitch: 60,
+            start: 5 * step / 2,
+            length: step / 2,
+            velocity: 100,
+        };
+        let swing = Swing {
+            grid: GridSize::Eighth,
+            late: 13_440,
+        };
+        for command in [
+            Command::ChangeClip(clip, track, ClipTimes::new(0, 3 * step)),
+            Command::AddNote(clip, song.new_note_id(), note),
+            Command::SetSwing(swing),
+        ] {
+            song.apply(command).unwrap();
+        }
+        let heard = swing.heard(3 * step);
+        assert!(swing.heard(note.start) >= song.end());
+        let until = (heard as f64 * song.tempo().samples_per_tick(RATE.into())).round() as usize;
+        let sounds = Sounds::default();
+        let file = render_to_end(&song, &sounds, synth, RATE, &mut |_| true);
+        let (left, _) = render_offline(&song, &sounds, 0, synth, RATE, 256, until).unwrap();
+        assert!(left.iter().any(|sample| *sample != 0.0));
+        assert!(file.unwrap().unwrap().0[..until] == left);
+    }
+
     /// Writes down the pitch of each note that ends.
     struct Ends {
         ended: Arc<Mutex<Vec<u8>>>,
@@ -1096,8 +1152,13 @@ mod tests {
                 let tracks: Vec<_> = song.tracks().collect();
                 let place = below(tracks.len() as u64) as usize;
                 let (track, clip) = (tracks[place].0, tracks[place].1.clips().next().unwrap().0);
-                let command = match below(11) {
+                let command = match below(12) {
                     0 => Command::RemoveNote(some),
+                    11 => {
+                        let grid = [GridSize::Eighth, GridSize::Sixteenth][below(2) as usize];
+                        let late = below(grid.ticks() as u64 / 2 + 1) as i64;
+                        Command::SetSwing(Swing { grid, late })
+                    }
                     10 => {
                         let kind = MoveKind::ALL[below(3) as usize];
                         let (least, most) = kind.values().into_inner();
