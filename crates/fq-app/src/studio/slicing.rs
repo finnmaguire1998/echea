@@ -9,7 +9,7 @@ use fq_model::{ClipId, ControlId, TrackId, Zone};
 use super::*;
 use crate::{
     slice_window::{Asked, COLUMNS, View},
-    slicing::{Levels, Loop, MOST, Marks, Method, rack},
+    slicing::{Levels, Loop, MOST, Marks, Method, grain, rack},
 };
 
 const TOO_LONG: &str = "This sound is too long for a pad. A pad plays up to 5 minutes.";
@@ -289,7 +289,16 @@ impl<O: Output> Studio<O> {
             Asked::Move(i, share) => {
                 let cuts = slicing.cuts();
                 let Some(&cut) = cuts.get(i) else { return };
-                let to = slicing.place(share);
+                let mut to = slicing.place(share);
+                // A step too short to reach the next place a cut can be goes that far.
+                let grain = u64::from(grain(slicing.source.sound.sample_rate));
+                if to != cut && to.abs_diff(cut) < grain {
+                    to = if to > cut {
+                        cut + grain
+                    } else {
+                        cut - grain.min(cut)
+                    };
+                }
                 // Not onto or past its neighbours, which would swallow it.
                 let before = i
                     .checked_sub(1)
@@ -359,26 +368,10 @@ impl<O: Output> Studio<O> {
             }
         };
         // Muting would silence whatever else is on the track, so that is left to the person.
-        let length = edits.iter().find_map(|edit| match edit {
-            Command::AddTrack(_, _, track) => {
-                track.clips().next().map(|(_, clip)| clip.times().length)
-            }
-            _ => None,
-        });
+        // A sampler's notes may play anything, such as a tune made of the sound.
         let alone = match from {
             From::Clip(_) => track.sound_clips().count() == 1,
-            // Clips without notes play nothing.
-            From::Sampler(_) => {
-                let mut played = track
-                    .clips()
-                    .filter(|(_, clip)| clip.notes().next().is_some());
-                let first = played.next();
-                played.next().is_none()
-                    && first.is_none_or(|(_, clip)| {
-                        let within = |(_, note): (_, fq_model::Note)| Some(note.start) < length;
-                        clip.times().start == at && clip.notes().all(within)
-                    })
-            }
+            From::Sampler(_) => track.clips().all(|(_, clip)| clip.notes().next().is_none()),
         };
         let muted = alone && !info.muted;
         let still_plays = !alone && !info.muted;

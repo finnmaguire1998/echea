@@ -175,7 +175,7 @@ impl Loop {
 }
 
 /// How many samples apart two places are that a piece can start at.
-fn grain(sample_rate: u32) -> u32 {
+pub fn grain(sample_rate: u32) -> u32 {
     let (mut a, mut b) = (sample_rate.max(1), 300);
     while b != 0 {
         (a, b) = (b, a % b);

@@ -1,7 +1,9 @@
 use std::f32::consts::TAU;
 
 use fq_compiler::{Sounds, render_offline};
-use fq_model::{LoopRange, Note, PadId, SoundFile};
+use fq_devices::sound_track;
+use fq_engine::sample::Side;
+use fq_model::{LoopRange, Note, PadId, SoundClip, SoundFile, SoundTimes};
 use fq_time::Tempo;
 
 use super::*;
@@ -356,4 +358,70 @@ fn pieces_that_play_on_are_not_heard_on_top_of_each_other() {
     let difference = differs(&LEVELS, true);
     println!("playing on: {difference:.1} dB below");
     assert!(difference >= 20.0, "only {difference:.1} dB below");
+}
+
+/// How far below a clip of sound on the timeline its pieces differ.
+fn differs_from_a_clip(bpm: f64, rate: u32, out: u32, from: u64) -> (f64, f64) {
+    let frames = 2 * u64::from(rate);
+    let source = Loop {
+        sound: file("Loop.wav", rate, from + frames + u64::from(rate)),
+        region: from..from + frames,
+    };
+    let samples = material(source.sound.frames as usize, rate);
+    let mut all = sounds(samples.clone(), rate);
+    let side = Side::Decimal(samples.into());
+    let long = sound_track::prepare(rate, side, None).expect("the sound is not empty");
+    all.insert_long(source.sound.file.clone(), long);
+    let at = bar_start(1);
+
+    let mut before = song(bpm);
+    let (id, clip) = (before.new_track_id(), before.new_clip_id());
+    let track = Track::new(before.new_track_info(), before.new_device_id()).with_kind(Track::SOUND);
+    let new = SoundClip {
+        sound: source.sound.clone(),
+        times: SoundTimes {
+            start: at,
+            from,
+            length: frames,
+        },
+    };
+    apply(
+        &mut before,
+        vec![
+            Command::AddTrack(id, 0, Box::new(track)),
+            Command::AddSoundClip(id, clip, Box::new(new)),
+        ],
+    );
+
+    let mut sliced = song(bpm);
+    let cuts = source.cuts(Method::Beat, bpm);
+    let (edits, ..) = rack(&sliced, (&source, &cuts, false), at, &LEVELS).expect("it fits");
+    apply(&mut sliced, edits);
+    let length = (6.0 * f64::from(out)) as usize;
+    let (before, after) = (
+        heard(&before, &all, out, length),
+        heard(&sliced, &all, out, length),
+    );
+    // Without the first and last 5 ms. The timeline softens the two ends of a clip over
+    // 3 ms, and the pads do so only where the loop is a part of its file, over 2 ms.
+    let (bar, edge) = (2 * out as usize, out as usize / 200);
+    let inside = bar + edge..bar + 2 * out as usize - edge;
+    (
+        below(&before, &after),
+        below(&before[inside.clone()], &after[inside]),
+    )
+}
+
+#[test]
+fn the_pieces_of_a_clip_of_sound_sound_as_the_clip_did() {
+    for (rate, out, from) in [
+        (RATE, RATE, 0),
+        (RATE, RATE, 12_345),
+        (44_100, RATE, 0),
+        (44_100, RATE, 12_345),
+    ] {
+        let (whole, inside) = differs_from_a_clip(120.0, rate, out, from);
+        println!("clip, {rate} to {out}, from {from}: {whole:.1} dB, inside {inside:.1} dB");
+        assert!(inside >= LIMIT_DB, "only {inside:.1} dB below");
+    }
 }
