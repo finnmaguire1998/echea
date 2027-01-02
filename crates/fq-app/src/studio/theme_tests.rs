@@ -130,6 +130,8 @@ fn colors(t: &Test) -> Vec<Color> {
             | Primitive::Shadow { color, .. }
             | Primitive::Triangle { color, .. }
             | Primitive::Text { color, .. } => colors.push(*color),
+            // A picture keeps its own colours.
+            Primitive::Image { .. } => {}
         }
     }
     colors.retain(|color| *color != Color::TRANSPARENT);

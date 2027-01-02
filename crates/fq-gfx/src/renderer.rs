@@ -19,6 +19,7 @@ const KIND_COLOR_GLYPH: f32 = 3.0;
 const KIND_TRIANGLE: f32 = 4.0;
 const KIND_ARC: f32 = 5.0;
 const KIND_SHADOW: f32 = 6.0;
+const KIND_IMAGE: f32 = 7.0;
 
 /// What one frame cost.
 #[derive(Clone, Copy, Debug, Default)]
@@ -228,6 +229,27 @@ impl Renderer {
                             .push(pack(edges(bounds), clip, *color, uv, params));
                     }
                 }
+            } else if let Primitive::Image {
+                rect,
+                image,
+                source,
+                opacity,
+            } = primitive
+            {
+                let bounds = view.rect(*rect);
+                if bounds.intersect(clip).is_empty() {
+                    continue;
+                }
+                let [x, y] = match self.atlas.image(image) {
+                    Ok(at) => at,
+                    Err(Full(sheet)) if attempts[sheet as usize] == Attempt::LeaveOut => continue,
+                    Err(full) => return Err(full),
+                };
+                let from = Color([x as f32 + source.x, y as f32 + source.y, source.w, source.h]);
+                let tint = Color([1.0, 1.0, 1.0, *opacity]);
+                let params = [KIND_IMAGE, 0.0, 0.0, 0.0];
+                self.instances
+                    .push(pack(edges(bounds), clip, tint, from, params));
             } else {
                 self.instances.extend(shape(primitive, clip, view));
             }
@@ -376,7 +398,7 @@ fn shape(primitive: &Primitive, clip: Rect, view: View) -> Option<Instance> {
             let params = [KIND_SHADOW, radius.max(0.0), blur, 0.0];
             (bounds, edges(r), color, Color::TRANSPARENT, params)
         }
-        Primitive::Text { .. } => return None,
+        Primitive::Text { .. } | Primitive::Image { .. } => return None,
     };
     if bounds.intersect(clip).is_empty() {
         return None;

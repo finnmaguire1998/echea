@@ -1,5 +1,6 @@
 //! Choosing, adding and changing tracks.
 
+use crate::part_export::Held;
 use fq_devices::drum_kit;
 use fq_format::SongId;
 use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Placed, Track, TrackId, TrackInfo, What};
@@ -197,6 +198,11 @@ impl<O: Output> Studio<O> {
                 let next = now.unwrap_or_default().next();
                 let all = self.tracks.list.option_held(&self.tree, place);
                 self.set_height(place, next, all, text);
+            }
+            Asked::DragOut(place) => {
+                if let Some(id) = self.track_at(place) {
+                    self.drag_out(Held::Track(id));
+                }
             }
             Asked::Open(place) => {
                 self.choose_place(place, text);
@@ -549,6 +555,7 @@ impl<O: Output> Studio<O> {
                     self.select_clips(primary, others, text);
                 }
                 timeline::Asked::Group { moves, copy } => self.move_clips(&moves, copy),
+                timeline::Asked::DragOut(clips) => self.drag_out(Held::Parts(clips)),
                 timeline::Asked::Focus => self.tracks.focus_timeline = true,
                 timeline::Asked::MenuOn { clip, track, at } => {
                     self.context.clicked = Some(match clip {

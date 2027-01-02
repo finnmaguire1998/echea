@@ -61,6 +61,23 @@ fn a_new_song_is_a_copy_of_the_starting_song() {
 }
 
 #[test]
+fn new_songs_do_not_take_the_details_of_the_starting_one() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let details = fq_model::Details {
+        title: "Tune".into(),
+        artist: "Me".into(),
+        ..Default::default()
+    };
+    t.studio
+        .apply(Command::SetDetails(Box::new(details.clone())));
+    t.start_act(ActionId::UseAsStart);
+    assert_eq!(*t.studio.song().details(), details);
+    t.new_without_saving();
+    assert_eq!(*t.studio.song().details(), fq_model::Details::default());
+}
+
+#[test]
 fn the_starting_song_is_still_used_after_the_app_is_closed() {
     let folder = Folder::new();
     let mut t = folder.start();

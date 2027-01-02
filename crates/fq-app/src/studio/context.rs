@@ -2,6 +2,7 @@
 //! effect or a sound. Opening it never changes the song. Each item does what its button or
 //! shortcut does.
 
+use crate::part_export::Held;
 use fq_devices::drum_kit;
 use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
 use fq_time::bar_start;
@@ -57,9 +58,11 @@ pub(super) enum Subject {
 }
 
 /// What an item does.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Does {
     OpenNotes,
+    /// A sound file of the track, or of the chosen parts of one.
+    ExportPart,
     Clips(NoteAction),
     Split,
     Loop,
@@ -329,6 +332,8 @@ impl<O: Output> Studio<O> {
                 let action = Some(ActionId::LoopClip);
                 menu.add("Loop this clip", Does::Loop, action, true);
                 menu.line();
+                menu.add("Export as a sound file…", Does::ExportPart, None, true);
+                menu.line();
                 menu.clip("Delete", NoteAction::Delete);
             }
             Subject::Space { .. } => {
@@ -366,6 +371,7 @@ impl<O: Output> Studio<O> {
                 let rename = track(Choice::Rename);
                 menu.add("Rename", Does::Rename, rename, true);
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
+                menu.add("Export as a sound file…", Does::ExportPart, None, true);
                 menu.line();
                 let mute = if muted { "Unmute" } else { "Mute" };
                 menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
@@ -511,6 +517,12 @@ impl<O: Output> Studio<O> {
                 if chosen.contains(&under) {
                     ids = chosen;
                 }
+                if does == Does::ExportPart {
+                    // Those of the track that was clicked, notes or sound.
+                    let track = self.song().track_of(under);
+                    ids.retain(|id| self.song().track_of(*id) == track);
+                    return self.export_part(Held::Parts(ids));
+                }
                 ids.retain(|id| self.song().clip(*id).is_some());
                 let Some(&first) = ids.first() else { return };
                 let primary = if ids.contains(&under) { under } else { first };
@@ -549,6 +561,9 @@ impl<O: Output> Studio<O> {
                 Does::AddSound => self.change_tracks(track_list::Request::AddSound, None, text),
                 _ => {}
             },
+            Subject::Track(id) if does == Does::ExportPart => {
+                self.export_part(Held::Track(id));
+            }
             Subject::Track(id) => {
                 let Some(place) = self.place_of_track(id) else {
                     return;

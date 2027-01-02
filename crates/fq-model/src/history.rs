@@ -297,6 +297,7 @@ impl History {
             Command::SetSoundNote(file, note) => {
                 self.song.sound_note(file).cloned().unwrap_or_default() == *note
             }
+            Command::SetDetails(details) => self.song.details() == &**details,
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)

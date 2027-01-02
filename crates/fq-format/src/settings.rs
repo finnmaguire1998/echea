@@ -54,6 +54,16 @@ impl Settings {
         Some(settings)
     }
 
+    /// Who makes the songs, to offer in a new one. Empty if nobody has said.
+    pub fn artist(&self) -> &str {
+        let artist = self.other.get("artist").and_then(Value::as_str);
+        artist.unwrap_or_default()
+    }
+
+    pub fn set_artist(&mut self, artist: &str) {
+        self.other.insert("artist".into(), artist.into());
+    }
+
     fn write(&self) -> Vec<u8> {
         let mut shortcuts = self.other_shortcuts.clone();
         for (id, keys) in &self.shortcuts {

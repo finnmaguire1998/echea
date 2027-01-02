@@ -1601,6 +1601,7 @@ fn the_songs_menu_does_what_the_buttons_did() {
             MenuItem::new("Sounds in this song…").line_above(),
             MenuItem::new("Use this song for new songs").line_above(),
             item("Export", "⌘E").line_above(),
+            MenuItem::new("Song details…"),
         ];
         // After these come the choices of the menu beside Export, while that does not fit.
         assert_eq!(t.studio.song_menu().menu.items()[..items.len()], items);

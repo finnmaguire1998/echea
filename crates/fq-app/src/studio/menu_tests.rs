@@ -207,7 +207,7 @@ fn faint_items_follow_what_can_be_done() {
         .chain(zoom)
         .collect();
     let with = |middle: &[ActionId]| [&always, middle, &last].concat();
-    let empty = [ActionId::SongSounds];
+    let empty = [ActionId::SongSounds, ActionId::SongDetails];
     assert_eq!(t.choosable(), with(&empty), "there is nothing in the song");
 
     t.click(60, 0);
@@ -217,6 +217,7 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::SaveSongMidi,
         ActionId::SongSounds,
         ActionId::Export,
+        ActionId::SongDetails,
         ActionId::Undo,
         CUT,
         COPY,

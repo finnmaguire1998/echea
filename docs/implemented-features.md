@@ -47,6 +47,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - The Mac does not go to sleep by itself during an export, a recording or a pack download. While recording, the screen stays on too.
 - The file includes the end of each sound and echo as it fades.
 - You can keep working while it exports, see how far it has got, and cancel it.
+- Fill in "Song details…" in the File menu with a title, artist, album, year and cover picture, and exported files carry them.
+- Hold ⌘ and ⌥ and drag a part off the timeline, or a track by its name, into a folder or another app to make a sound file of just that. Or right-click it and choose "Export as a sound file…".
 - Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
 - After an export, Share beside the message, or "Share last export…" in the File menu, opens SoundCloud's upload page with the file ready to drag on, offers the Mac's own ways to send it, or shows it in Finder.
 

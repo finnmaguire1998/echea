@@ -2,6 +2,8 @@
 
 use std::io::{self, Error, ErrorKind, Write};
 
+use crate::Tags;
+
 const CHANNELS: u16 = 2;
 /// Each sample takes three bytes.
 const SAMPLE_BITS: u16 = 24;
@@ -25,10 +27,23 @@ pub fn write_stereo(
     left: &[f32],
     right: &[f32],
 ) -> io::Result<()> {
+    write_tagged(out, sample_rate, left, right, &Tags::default())
+}
+
+/// As [`write_stereo`], with what the file says about itself after the sound. Without
+/// anything to say, the file is the same byte for byte.
+pub fn write_tagged(
+    out: &mut impl Write,
+    sample_rate: u32,
+    left: &[f32],
+    right: &[f32],
+    tags: &Tags,
+) -> io::Result<()> {
     if left.len() != right.len() {
         return Err(refused("the left and right differ in length"));
     }
-    out.write_all(&header(sample_rate, left.len())?)?;
+    let blocks = tags.wav_blocks();
+    out.write_all(&header(sample_rate, left.len(), blocks.len())?)?;
     for (left, right) in left.iter().zip(right) {
         for sample in [left, right] {
             // The cast turns what is not a number into 0.
@@ -37,15 +52,19 @@ pub fn write_stereo(
             out.write_all(&stored.to_le_bytes()[..3])?;
         }
     }
-    Ok(())
+    out.write_all(&blocks)
 }
 
-fn header(sample_rate: u32, frames: usize) -> io::Result<[u8; HEADER]> {
+/// `after` is how many bytes follow the sound.
+fn header(sample_rate: u32, frames: usize, after: usize) -> io::Result<[u8; HEADER]> {
     let too_long = || refused("the sound is too long for a WAV");
     let data = frames.checked_mul(FRAME.into()).ok_or_else(too_long)?;
     let data = u32::try_from(data).map_err(|_| too_long())?;
     // Everything after these first two fields.
-    let rest = data.checked_add(HEADER as u32 - 8).ok_or_else(too_long)?;
+    let after = u32::try_from(after).map_err(|_| too_long())?;
+    let rest = data.checked_add(HEADER as u32 - 8);
+    let rest = rest.and_then(|rest| rest.checked_add(after));
+    let rest = rest.ok_or_else(too_long)?;
     let bytes_a_second = sample_rate.checked_mul(FRAME.into());
     let bytes_a_second = bytes_a_second.ok_or_else(|| refused("the sample rate is too high"))?;
 
@@ -129,10 +148,10 @@ mod tests {
         assert!(file.is_empty());
         // The lengths in the header have 32 bits.
         let most = (u32::MAX as usize - 36) / 6;
-        assert!(header(48_000, most).is_ok());
-        assert!(header(48_000, most + 1).is_err());
-        assert!(header(48_000, usize::MAX).is_err());
-        assert!(header(u32::MAX, 1).is_err());
+        assert!(header(48_000, most, 0).is_ok());
+        assert!(header(48_000, most + 1, 0).is_err());
+        assert!(header(48_000, usize::MAX, 0).is_err());
+        assert!(header(u32::MAX, 1, 0).is_err());
     }
 
     #[test]
@@ -140,5 +159,94 @@ mod tests {
         let mut file = Vec::new();
         write_stereo(&mut file, 48_000, &[], &[]).unwrap();
         assert_eq!(file.len(), HEADER);
+    }
+
+    /// The blocks of a file after its header: each name with what is in it.
+    fn blocks(mut rest: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let mut found = Vec::new();
+        while !rest.is_empty() {
+            let length = u32::from_le_bytes(rest[4..8].try_into().unwrap()) as usize;
+            let name = String::from_utf8(rest[..4].to_vec()).unwrap();
+            found.push((name, rest[8..8 + length].to_vec()));
+            rest = &rest[8 + length + length % 2..];
+        }
+        found
+    }
+
+    fn tags() -> Tags {
+        Tags {
+            title: "Évening – “one”".into(),
+            artist: "Zoë".into(),
+            album: String::new(),
+            year: "2027".into(),
+            picture: Some(vec![0xFF, 0xD8, 0xFF, 7, 9]),
+        }
+    }
+
+    #[test]
+    fn tags_follow_the_sound_and_leave_it_alone() {
+        let (left, right) = ([0.5, -0.5], [0.0, 1.0]);
+        let mut plain = Vec::new();
+        write_stereo(&mut plain, 48_000, &left, &right).unwrap();
+        let mut tagged = Vec::new();
+        write_tagged(&mut tagged, 48_000, &left, &right, &tags()).unwrap();
+        // Only the length of the whole differs before the added blocks.
+        assert_eq!(tagged[8..plain.len()], plain[8..]);
+        let whole = u32::from_le_bytes(tagged[4..8].try_into().unwrap()) as usize;
+        assert_eq!(whole + 8, tagged.len());
+
+        let found = blocks(&tagged[plain.len()..]);
+        let names: Vec<_> = found.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["LIST", "id3 "]);
+        let info = &found[0].1;
+        assert_eq!(&info[..4], b"INFO");
+        let info = blocks(&info[4..]);
+        let text = |name: &str| {
+            let (_, body) = info.iter().find(|(found, _)| found == name)?;
+            Some(String::from_utf8(body.strip_suffix(&[0])?.to_vec()).unwrap())
+        };
+        assert_eq!(text("INAM").as_deref(), Some("Évening – “one”"));
+        assert_eq!(text("IART").as_deref(), Some("Zoë"));
+        assert_eq!(text("ICRD").as_deref(), Some("2027"));
+        assert_eq!(text("IPRD"), None);
+    }
+
+    #[test]
+    fn the_id3_tag_holds_the_texts_and_the_picture() {
+        let mut file = Vec::new();
+        write_tagged(&mut file, 48_000, &[], &[], &tags()).unwrap();
+        let tag = blocks(&file[HEADER..]).pop().unwrap().1;
+        assert_eq!(&tag[..6], b"ID3\x03\0\0");
+        let size = tag[6..10]
+            .iter()
+            .fold(0, |size, b| (size << 7) | usize::from(*b));
+        assert_eq!(size, tag.len() - 10);
+        let mut rest = &tag[10..];
+        let mut frames = Vec::new();
+        while !rest.is_empty() {
+            let length = u32::from_be_bytes(rest[4..8].try_into().unwrap()) as usize;
+            let name = String::from_utf8(rest[..4].to_vec()).unwrap();
+            frames.push((name, rest[10..10 + length].to_vec()));
+            rest = &rest[10 + length..];
+        }
+        let names: Vec<_> = frames.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["TIT2", "TPE1", "TYER", "APIC"]);
+        let title = &frames[0].1;
+        assert_eq!(title[..3], [1, 0xFF, 0xFE]);
+        let units: Vec<_> = title[3..]
+            .chunks(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "Évening – “one”");
+        assert_eq!(frames[3].1, b"\0image/jpeg\0\x03\0\xFF\xD8\xFF\x07\x09");
+    }
+
+    #[test]
+    fn nothing_to_say_changes_nothing() {
+        let mut plain = Vec::new();
+        write_stereo(&mut plain, 48_000, &[0.25], &[0.25]).unwrap();
+        let mut tagged = Vec::new();
+        write_tagged(&mut tagged, 48_000, &[0.25], &[0.25], &Tags::default()).unwrap();
+        assert_eq!(plain, tagged);
     }
 }

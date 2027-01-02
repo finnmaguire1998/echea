@@ -25,6 +25,7 @@ mod safe_file;
 pub mod second_copy;
 mod settings;
 mod song_file;
+mod tags;
 mod versions;
 pub mod wav;
 
@@ -36,6 +37,7 @@ pub use identity::{Identity, SongId};
 pub use media::Media;
 pub use project::{OpenError, Opened, Project};
 pub use settings::{Settings, SettingsFile};
+pub use tags::Tags;
 pub use versions::{Version, versions};
 
 /// The ending of a project folder's name.

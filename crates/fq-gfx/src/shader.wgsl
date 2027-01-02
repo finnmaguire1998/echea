@@ -15,6 +15,7 @@ const COLOR_GLYPH: u32 = 3;
 const TRIANGLE: u32 = 4;
 const ARC: u32 = 5;
 const SHADOW: u32 = 6;
+const IMAGE: u32 = 7;
 
 struct Instance {
     // Line: start and end points. Triangle: first two corners. Others: left, top, right, bottom.
@@ -23,7 +24,7 @@ struct Instance {
     // Left, top, right, bottom.
     @location(1) clip: vec4f,
     @location(2) color: vec4f,
-    // Glyphs: position in the atlas. Triangle: third corner. Arc: the direction of its middle,
+    // Glyphs: position in the atlas. Image: the part of the atlas to show. Triangle: third corner. Arc: the direction of its middle,
     // then the cosine and sine of half its sweep.
     @location(3) border_color: vec4f,
     // Kind, then corner radius, rounding or half line width, then border width or blur.
@@ -171,6 +172,27 @@ fn fragment(in: Varying) -> @location(0) vec4f {
     } else if kind == SHADOW {
         let outwards = box_distance(p, in.shape, in.params.y) / in.params.z;
         color *= 1.0 - smoothstep(-0.5, 0.5, outwards);
+    } else if kind == IMAGE {
+        // Mixes the four dots around the place, without reaching outside the part shown.
+        let part = in.border_color;
+        let along = clamp((p - in.shape.xy) / (in.shape.zw - in.shape.xy), vec2f(0.0), vec2f(1.0));
+        let at = part.xy + clamp(along * part.zw - 0.5, vec2f(0.0), part.zw - 1.0);
+        let low = vec2i(floor(at));
+        let high = vec2i(min(floor(at) + 1.0, part.xy + part.zw - 1.0));
+        let t = fract(at);
+        let top = mix(
+            textureLoad(colors, low, 0),
+            textureLoad(colors, vec2i(high.x, low.y), 0),
+            t.x,
+        );
+        let bottom = mix(
+            textureLoad(colors, vec2i(low.x, high.y), 0),
+            textureLoad(colors, high, 0),
+            t.x,
+        );
+        let dot = mix(top, bottom, t.y);
+        color = vec4f(dot.rgb * dot.a, dot.a) * in.color.a;
+        color *= box_coverage(p, in.shape);
     } else if kind >= GLYPH {
         // Glyph images match display pixels exactly, so no filtering is needed.
         let texel = vec2i(floor(p - in.shape.xy) + in.border_color.xy);

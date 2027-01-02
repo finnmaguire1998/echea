@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use fq_model::{Pad, PadId, Recorded, TrackId, TrackInfo, Zone};
 
+use super::parts::Waiting;
 use super::*;
 use crate::effect_row;
+use crate::export::Wanted;
 use crate::{
     drop::{self, Over, Plan, Sign},
     loader::{Added, Batch, Trouble, recordings},
@@ -82,6 +84,13 @@ impl<O: Output> Studio<O> {
         if self.waits_for_answer() {
             return;
         }
+        // The box of Song details takes a picture, and nothing behind it takes anything.
+        if self.shell().is_details_open() {
+            if let Some(picture) = paths.iter().find(|path| crate::cover::is_picture(path)) {
+                self.use_picture(picture);
+            }
+            return;
+        }
         let over = self.over(point);
         // A pack is added to the instruments, wherever it is dropped.
         let is_pack = |path: &PathBuf| {
@@ -153,6 +162,9 @@ impl<O: Output> Studio<O> {
         let Some(point) = self.hovering.as_ref().map(|hovering| hovering.point) else {
             return;
         };
+        if self.shell().is_details_open() {
+            return;
+        }
         let over = self.over(point);
         let can_keep = self.files.media().is_some();
         let Some(mut hovering) = self.hovering.take() else {
@@ -229,7 +241,7 @@ impl<O: Output> Studio<O> {
 
     /// Takes in the sounds that are ready now. Returns whether anything changed.
     pub(super) fn follow_loader(&mut self) -> bool {
-        let wait = self.export_wait.as_mut().map(|(wait, _)| wait);
+        let wait = self.export_wait.as_mut().map(|(wait, ..)| wait);
         let changed = self.loader.poll(wait);
         if changed {
             let sounds = self.loader.sounds().clone();
@@ -244,19 +256,45 @@ impl<O: Output> Studio<O> {
     /// Starts the export that waited, once every sound is ready, missing or damaged.
     pub(super) fn start_export(&mut self) {
         let ready = self.export_wait.take_if(|(wait, _)| wait.is_over());
-        let Some((wait, job)) = ready else { return };
+        let Some((wait, waiting)) = ready else { return };
         self.loader.end_wait(None);
         self.export_silent = silent_tracks(&wait.song, |file| wait.trouble(file));
-        let replace = !job.keep_existing && crate::export::exists(&job.place);
-        let started = Export::start_part(
-            wait.song,
-            wait.sounds,
-            job.place.clone(),
-            job.stretch,
-            replace,
-        );
-        self.export_options.running = Some(job);
-        match started {
+        // Only an export of the song is remembered for "Export again".
+        let (place, wanted, replace, job) = match waiting {
+            Waiting::Song(job) => {
+                let replace = !job.keep_existing && crate::export::exists(&job.place);
+                let wanted = Wanted {
+                    stretch: job.stretch,
+                    ..Wanted::default()
+                };
+                (job.place.clone(), wanted, replace, Some(job))
+            }
+            Waiting::Part {
+                place,
+                from,
+                promise,
+            } => {
+                let replace = crate::export::exists(&place);
+                let wanted = Wanted {
+                    from,
+                    promise,
+                    stretch: None,
+                };
+                (place, wanted, replace, None)
+            }
+        };
+        self.export_options.running = job;
+        let cover = wait.song.details().cover.as_ref().map(|cover| {
+            let media = self.files.media();
+            let kept = media.and_then(|media| media.read(&cover.file).ok());
+            kept.map(|kept| (kept, self.codec))
+        });
+        if matches!(cover, Some(None)) {
+            self.export_ended = Some(Ended::Failed(crate::export::BAD_COVER.into()));
+            return;
+        }
+        let cover = cover.flatten();
+        match Export::start_part(wait.song, wait.sounds, place, cover, wanted, replace) {
             Ok(export) => self.export = Some(export),
             Err(error) => self.export_ended = Some(Ended::Failed(format!("{error}."))),
         }

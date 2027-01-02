@@ -157,6 +157,7 @@ pub enum ActionId {
     ExportPart(Which),
     /// Whether to let the last sounds of a part fade.
     ExportFade,
+    SongDetails,
     StartEmpty,
     Find,
     SendFeedback,
@@ -327,6 +328,7 @@ pub fn all() -> Vec<ActionId> {
         ExportPart(Which::Loop),
         ExportPart(Which::Bars),
         ExportFade,
+        SongDetails,
         StartEmpty,
         Find,
         SendFeedback,
@@ -497,6 +499,7 @@ impl ActionId {
             Self::ExportPart(Which::Loop) => "song.export_loop",
             Self::ExportPart(Which::Bars) => "song.export_bars",
             Self::ExportFade => "song.export_fade",
+            Self::SongDetails => "song.details",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -685,6 +688,7 @@ impl ActionId {
             | Self::ExportAgain
             | Self::ExportPart(_)
             | Self::ExportFade
+            | Self::SongDetails
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -804,6 +808,7 @@ impl ActionId {
             Self::ExportAgain => "repeat same next wav bounce render",
             Self::ExportPart(_) => "wav bounce render range section",
             Self::ExportFade => "wav tail echoes ring out",
+            Self::SongDetails => "title artist album year cover art picture tags metadata",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -1494,6 +1499,7 @@ mod tests {
             "song.export_loop",
             "song.export_bars",
             "song.export_fade",
+            "song.details",
             "song.start_empty",
             "view.find",
             "help.feedback",

@@ -39,7 +39,9 @@ use crate::{
     awake::{self, Keeper},
     click_file::{self, Clicks},
     compressor_panel::Press,
+    cover::Codec,
     crowded::{self, Crowding},
+    details_box::DetailsBox,
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
     instruments::Instruments,
@@ -81,6 +83,7 @@ mod browser_tests;
 mod context;
 mod share;
 pub use share::Share;
+mod details;
 mod dropping;
 mod effect_drag;
 mod effects;
@@ -112,6 +115,9 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+#[cfg(test)]
+mod part_tests;
+mod parts;
 mod popping;
 mod reshaping;
 mod rubbing;
@@ -263,6 +269,8 @@ struct Ids {
     sounds: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    /// The box of Song details.
+    details: WidgetId,
 }
 
 impl Ids {
@@ -334,6 +342,7 @@ impl Ids {
             feedback: self.feedback,
             sounds: self.sounds,
             packs: self.packs,
+            details: self.details,
         }
     }
 }
@@ -443,8 +452,10 @@ pub struct Studio<O> {
     /// The files that are over the window.
     hovering: Option<dropping::Hovering>,
     /// A song to export once its sounds are ready, and where to.
-    export_wait: Option<(Wait, export_options::Job)>,
+    export_wait: Option<(Wait, parts::Waiting)>,
     export_options: export_options::Options,
+    /// The name of the file, if the export that waits or runs is of a track or parts.
+    making: Option<String>,
     /// What cannot be heard in the export that runs or ended last.
     export_silent: Vec<dropping::Silent>,
     /// Present while an export runs.
@@ -490,8 +501,10 @@ pub struct Studio<O> {
     settings: Option<SettingsFile>,
     /// What went wrong with that file, until the next key or click outside the box.
     settings_message: Option<&'static str>,
-    /// Had the keyboard before the box of Send feedback opened.
-    feedback_back: Option<WidgetId>,
+    /// Had the keyboard before the box of Send feedback or Song details opened.
+    box_back: Option<WidgetId>,
+    /// What reads and writes pictures.
+    codec: Codec,
     /// Whether Send feedback is offered. Tests of it turn this on.
     has_address: bool,
     /// An email to open, until the window takes it.
@@ -635,6 +648,7 @@ impl<O: Output> Studio<O> {
                 .insert(SoundsWindow::new(&mut tree, root))
                 .id(),
             feedback: tree.add(root, feedback::feedback_box()),
+            details: tree.add(root, DetailsBox::new()),
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -710,6 +724,7 @@ impl<O: Output> Studio<O> {
             hovering: None,
             export_wait: None,
             export_options: Default::default(),
+            making: None,
             export_silent: Vec::new(),
             export: None,
             export_ended: None,
@@ -735,7 +750,8 @@ impl<O: Output> Studio<O> {
             asking: Asking::default(),
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
-            feedback_back: None,
+            box_back: None,
+            codec: Codec::default(),
             has_address: crate::feedback::has_address(),
             mail: None,
             sharing: share::Sharing::default(),
@@ -1223,6 +1239,7 @@ impl<O: Output> Studio<O> {
                 }
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
+                _ if id == self.ids.details => self.follow_details(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
                 _ if id == self.ids.share_menu => self.use_share(&action, text),
                 _ => {
@@ -1382,6 +1399,12 @@ impl<O: Output> Studio<O> {
         }
         if let Some(path) = self.files.take_midi() {
             self.import_midi(&path, Some(self.tracks.chosen));
+        }
+        if let Some((held, place)) = self.files.take_part_place() {
+            self.make_part(&held, place, None);
+        }
+        if let Some(path) = self.files.take_picture() {
+            self.use_picture(&path);
         }
         if let Some(name) = self.files.take_midi_saved() {
             self.note_message = Some(format!("Saved “{name}”."));
@@ -1933,7 +1956,9 @@ impl<O: Output> Studio<O> {
     /// Starts this export once the song's sounds are ready.
     fn export(&mut self, job: export_options::Job) {
         self.exported = None;
-        self.export_wait = Some((self.loader.wait_for(self.song().clone()), job));
+        self.making = None;
+        let wait = self.loader.wait_for(self.song().clone());
+        self.export_wait = Some((wait, parts::Waiting::Song(job)));
         self.start_export();
     }
 
@@ -1991,12 +2016,11 @@ impl<O: Output> Studio<O> {
                 let silent = dropping::silent_text(&self.export_silent);
                 let running = self.export_options.running.as_ref();
                 let in_bars = running.is_some_and(|job| job.stretch.is_some());
-                let quiet = if in_bars {
-                    export_options::NOTHING_IN_BARS
-                } else {
-                    "The song makes no sound."
-                };
-                let detail = silent.unwrap_or_else(|| quiet.into());
+                let detail = silent.unwrap_or_else(|| match &self.making {
+                    Some(name) => format!("“{name}” makes no sound."),
+                    None if in_bars => export_options::NOTHING_IN_BARS.into(),
+                    None => "The song makes no sound.".into(),
+                });
                 self.files.tell("There is nothing to export", &detail);
             }
             Some(Ended::NameTaken) => {
@@ -2021,7 +2045,7 @@ impl<O: Output> Studio<O> {
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
-            .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
+            .restart(self.export_wait.as_ref().map(|(wait, ..)| wait));
         self.forget_preview();
         self.sound.start_another_song();
         self.close_bars_box(false);
@@ -2504,16 +2528,9 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") =
                 quantise_button(can_quantise, &self.shortcuts);
         }
-        let running = self.export_options.running.as_ref();
-        let progress = self.export.as_ref().map(Export::percent);
-        let progress = progress.map(|percent| match running.and_then(|job| job.again.as_ref()) {
-            Some(name) => format!("Exporting “{name}”: {percent}%"),
-            None => format!("Exporting: {percent}%"),
-        });
+        let progress = self.export_progress();
         let exported = self.exported.as_ref().map(|(text, _)| text.clone());
-        let waiting = self.export_wait.is_some();
-        let waiting = waiting.then(|| "Exporting: waiting for the sounds…".to_owned());
-        let export = progress.or(waiting).or(exported);
+        let export = progress.or(exported);
         let reading = self.loader.reading();
         let reading = reading.map(|name| format!("Reading “{}”…", crate::drop::short(&name)));
         let roll = self.roll();
@@ -3112,6 +3129,8 @@ mod copy_track_tests;
 mod count_tests;
 #[cfg(test)]
 mod crowded_tests;
+#[cfg(test)]
+mod details_tests;
 #[cfg(test)]
 pub mod drop_tests;
 #[cfg(test)]

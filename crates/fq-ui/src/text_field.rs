@@ -38,6 +38,8 @@ pub struct TextField {
     dragging: bool,
     /// Whether the label is above the field.
     shows_label: bool,
+    /// See [`set_active`](Self::set_active).
+    active: bool,
     /// Drawn before the text.
     icon: Option<Icon>,
     /// The height of the part to type in.
@@ -61,6 +63,7 @@ impl TextField {
             width: 0.0,
             dragging: false,
             shows_label: true,
+            active: true,
             icon: None,
             height: look::CONTROL_HEIGHT,
             padding: look::PADDING,
@@ -83,6 +86,12 @@ impl TextField {
     pub fn snug(mut self) -> Self {
         self.padding = SNUG_PADDING;
         self
+    }
+
+    /// Hides the caret and the selection while something else in the same widget has the
+    /// keyboard.
+    pub fn set_active(&mut self, active: bool) {
+        self.active = active;
     }
 
     /// From the left of the field to where the text starts.
@@ -528,6 +537,7 @@ impl Widget for TextField {
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
+        let has_keyboard = ctx.focused() && self.active;
         let rect = ctx.rect();
         if let (true, Some(layout)) = (self.shows_label, &self.shaped_label) {
             scene.push(Primitive::Text {
@@ -538,7 +548,7 @@ impl Widget for TextField {
         }
         let label = self.label_height();
         let field = Rect::new(rect.x, rect.y + label, rect.w, rect.h - label);
-        look::field(scene, theme, field, ctx.focused());
+        look::field(scene, theme, field, has_keyboard);
         let Some(layout) = &self.shaped else {
             return;
         };
@@ -553,7 +563,7 @@ impl Widget for TextField {
         // One extra point on each side leaves room for the caret.
         scene.push_clip(Rect::new(left - 1.0, field.y, self.width + 2.0, field.h));
         let composition = self.edit.shown_composition();
-        if ctx.focused() && composition.is_none() && self.edit.selected_text().is_some() {
+        if has_keyboard && composition.is_none() && self.edit.selected_text().is_some() {
             for [start, end] in self.highlights(layout) {
                 let area = Rect::new(x + start, y, end - start, layout.height());
                 scene.fill(area, 0.0, theme.selection());
@@ -588,7 +598,7 @@ impl Widget for TextField {
                 scene.fill(line, 0.0, theme.text());
             }
         }
-        if ctx.focused() {
+        if has_keyboard {
             let shown = self.edit.shown_caret();
             // The input method's window still needs a place when it hides the caret.
             let offset = shown

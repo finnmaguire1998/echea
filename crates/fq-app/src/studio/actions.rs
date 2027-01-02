@@ -82,6 +82,7 @@ pub fn song_actions(start: bool) -> Vec<ActionId> {
         actions.push(ActionId::StartBlank);
     }
     actions.push(ActionId::Export);
+    actions.push(ActionId::SongDetails);
     actions
 }
 
@@ -107,6 +108,7 @@ pub fn song_items(
             ActionId::SongSounds => "Sounds in this song…",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
+            ActionId::SongDetails => "Song details…",
             _ if exporting => "Cancel export",
             _ => "Export",
         });
@@ -468,6 +470,7 @@ impl<O: Output> Studio<O> {
             ActionId::ExportPart(Which::Bars) => "Export from bar to bar",
             ActionId::ExportFade => "Let the last sounds fade",
             ActionId::StartEmpty => "Start empty",
+            ActionId::SongDetails => "Song details",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
             ActionId::SongSounds => "Sounds in this song",
@@ -1185,8 +1188,7 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        // The window of sounds has boxes to type in, and nothing behind it should change.
-        if self.shell().is_feedback_open() || self.shell().is_sounds_open() {
+        if self.is_box_open() {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1340,6 +1342,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::SecondCopy => self.files.ask_about_second_copy(),
             ActionId::ImportMidi => self.files.ask_for_midi(),
+            ActionId::SongDetails => return self.open_details(text),
             ActionId::SaveClipMidi => self.save_clip_midi(),
             ActionId::SaveSongMidi => self.save_song_midi(),
             ActionId::ExportPart(which) => self.choose_export(which, text),

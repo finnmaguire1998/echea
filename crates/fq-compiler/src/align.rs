@@ -698,6 +698,7 @@ mod tests {
                 &song,
                 &Sounds::default(),
                 playback(),
+                None,
                 RATE,
                 None,
                 &mut |_| true,

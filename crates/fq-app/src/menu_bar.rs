@@ -36,7 +36,12 @@ const FILE: [&[ActionId]; 6] = [
         ActionId::SaveSongMidi,
     ],
     &[ActionId::SongSounds],
-    &[ActionId::Export, ActionId::ExportAgain, ActionId::ShareLast],
+    &[
+        ActionId::Export,
+        ActionId::ExportAgain,
+        ActionId::ShareLast,
+        ActionId::SongDetails,
+    ],
 ];
 const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
@@ -208,6 +213,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::Export => "Export WAV…",
         ActionId::ShareLast => "Share last export…",
         ActionId::ExportAgain => "Export again",
+        ActionId::SongDetails => "Song details…",
         ActionId::Undo => "Undo",
         ActionId::Redo => "Redo",
         ActionId::Note(NoteAction::Cut) => "Cut",
@@ -356,6 +362,7 @@ mod tests {
                     "Export WAV… ⌘E",
                     "Export again",
                     "Share last export…",
+                    "Song details…",
                 ],
             ),
             (
@@ -461,6 +468,7 @@ mod tests {
         let menus = menus(&now, |_| true);
         let file = &written(&menus)[1].1;
         assert!(file.contains(&"Cancel export ⌘E".to_owned()), "{file:?}");
+        assert_eq!(file.last().map(String::as_str), Some("Song details…"));
     }
 
     #[test]
@@ -513,7 +521,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 27);
+        assert_eq!(ids.len(), 28);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

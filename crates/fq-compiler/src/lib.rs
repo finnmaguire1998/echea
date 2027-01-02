@@ -152,7 +152,15 @@ pub fn render_stretch(
         return Err(PatternError::BadTiming);
     }
     let playback = playback(sample_rate, BLOCK, make_device);
-    export(song, sounds, playback, sample_rate, Some(stretch), carry_on)
+    export(
+        song,
+        sounds,
+        playback,
+        None,
+        sample_rate,
+        Some(stretch),
+        carry_on,
+    )
 }
 
 /// Plays the song once, from the start of the first clip to the end of the last, whatever the
@@ -178,14 +186,45 @@ pub fn render_to_end(
         return Err(PatternError::BadTiming);
     }
     let playback = playback(sample_rate, BLOCK, make_device);
-    export(song, sounds, playback, sample_rate, None, carry_on)
+    export(song, sounds, playback, None, sample_rate, None, carry_on)
 }
 
-/// Does the rest of [`render_to_end`] and [`render_stretch`]. The engine must be new, and take blocks of [`BLOCK`].
+/// As [`render_to_end`], but starting at this tick, which must be no later than the first
+/// clip.
+///
+/// # Panics
+///
+/// Panics if an instrument does.
+pub fn render_from_to_end(
+    song: &Song,
+    sounds: &Sounds,
+    from: i64,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    sample_rate: u32,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+) -> Result<Option<Sides>, PatternError> {
+    if sample_rate == 0 {
+        return Err(PatternError::BadTiming);
+    }
+    let playback = playback(sample_rate, BLOCK, make_device);
+    export(
+        song,
+        sounds,
+        playback,
+        Some(from),
+        sample_rate,
+        None,
+        carry_on,
+    )
+}
+
+/// Does the rest of [`render_to_end`], [`render_from_to_end`] and [`render_stretch`]. The
+/// engine must be new, and take blocks of [`BLOCK`].
 fn export(
     song: &Song,
     sounds: &Sounds,
     playback: Playback,
+    from: Option<i64>,
     sample_rate: u32,
     stretch: Option<Stretch>,
     carry_on: &mut dyn FnMut(f32) -> bool,
@@ -204,7 +243,7 @@ fn export(
             .map(|(_, clip)| clip.times().start)
             .chain(sounds)
     });
-    let first = starts.min().unwrap_or(0);
+    let first = from.or_else(|| starts.min()).unwrap_or(0);
     // A stretch is heard as it is after playing from the start, which may be silence.
     let first = stretch.map_or(first, |stretch| first.min(stretch.from));
     let Playback {
@@ -796,6 +835,27 @@ mod tests {
         );
         assert_eq!(left.last(), Some(&0.0));
         assert!(render() == (left, right), "two exports differ");
+    }
+
+    #[test]
+    fn a_render_can_start_before_the_first_clip() {
+        let mut later = melody();
+        let clip = ClipId::new(0);
+        let times = later.clip(clip).unwrap().times();
+        let start = 16 * TICKS_PER_SIXTEENTH;
+        let moved = ClipTimes { start, ..times };
+        let track = later.tracks().next().unwrap().0;
+        later
+            .apply(Command::ChangeClip(clip, track, moved))
+            .unwrap();
+        let sounds = Sounds::default();
+        let whole = render_from_to_end(&later, &sounds, 0, synth, RATE, &mut |_| true);
+        let (left, _) = whole.unwrap().unwrap();
+        let first = render_to_end(&later, &sounds, synth, RATE, &mut |_| true);
+        let (from_first, _) = first.unwrap().unwrap();
+        let quiet = left.len() - from_first.len();
+        assert!(quiet > RATE as usize, "the empty bar is left out");
+        assert!(left[..quiet].iter().all(|sample| *sample == 0.0));
     }
 
     /// The pedal goes down and up, and both wheels move from start to end.
