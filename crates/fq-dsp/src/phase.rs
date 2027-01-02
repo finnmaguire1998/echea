@@ -35,4 +35,10 @@ impl Phase {
         self.position = self.position.wrapping_add(self.step);
         position
     }
+
+    /// Moves on by this many samples at once.
+    pub(crate) fn skip(&mut self, samples: u32) {
+        let far = self.step.wrapping_mul(u64::from(samples));
+        self.position = self.position.wrapping_add(far);
+    }
 }
