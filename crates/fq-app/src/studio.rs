@@ -39,6 +39,7 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Shortcuts},
     check_window::CheckWindow,
+    choose_panel,
     click_file::{self, Clicks},
     compressor_panel::Press,
     crowded::{self, Crowding},
@@ -81,6 +82,7 @@ mod browser;
 #[cfg(test)]
 mod browser_tests;
 mod checking;
+mod choosing;
 #[cfg(test)]
 mod chord_tests;
 mod context;
@@ -100,6 +102,7 @@ mod go_to_tests;
 mod in_key;
 #[cfg(test)]
 mod in_key_tests;
+pub mod info_line;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
@@ -119,7 +122,11 @@ mod new_sound;
 mod pack_tests;
 mod packs;
 mod pads;
+mod parts;
+pub use parts::Only;
 mod panel;
+mod pitch_keys;
+mod played_name;
 mod popping;
 mod reshaping;
 mod rubbing;
@@ -165,7 +172,10 @@ const LANE_WIDTH: f32 = 120.0;
 const LENGTH_WIDTH: f32 = 92.0;
 const QUANTISE_WIDTH: f32 = 70.0;
 const RESHAPE_WIDTH: f32 = 72.0;
+const CHOOSE_WIDTH: f32 = 76.0;
+const OTHERS_WIDTH: f32 = 100.0;
 const STEPS_WIDTH: f32 = 56.0;
+const ROWS_WIDTH: f32 = 112.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
 /// The last one is there only while it shows, so that it takes no room from the tools.
 const TABS: [&str; 4] = ["Notes", "Sound", "Mixer", "Words"];
@@ -238,8 +248,9 @@ struct Ids {
     length_slot: WidgetId,
     length_field: WidgetId,
     grid: WidgetId,
-    /// Only for drums.
     steps: WidgetId,
+    /// All the note rows, or only those in use. Not for drums.
+    rows: WidgetId,
     draw: WidgetId,
     snap: WidgetId,
     /// Chooses what shows below the grid.
@@ -249,6 +260,10 @@ struct Ids {
     quantise: WidgetId,
     /// Opens the Reshape panel.
     reshape: WidgetId,
+    /// The button that opens the Choose notes panel.
+    choose_notes: WidgetId,
+    /// The button that shows other parts.
+    others: WidgetId,
     /// What can be done with the chosen notes.
     note_menu: WidgetId,
     /// The menu of what was right-clicked.
@@ -330,6 +345,7 @@ impl Ids {
                     } else {
                         vec![
                             item(self.steps, STEPS_WIDTH, BUTTON_GAP),
+                            item(self.rows, ROWS_WIDTH, BUTTON_GAP),
                             item(self.length_slot, LENGTH_WIDTH, BUTTON_GAP),
                             item(self.grid, GRID_WIDTH, BUTTON_GAP),
                             item(self.draw, ICON_BUTTON_WIDTH, BUTTON_GAP),
@@ -337,6 +353,8 @@ impl Ids {
                             item(self.lane, LANE_WIDTH, BUTTON_GAP),
                             item(self.quantise, QUANTISE_WIDTH, BUTTON_GAP),
                             item(self.reshape, RESHAPE_WIDTH, BUTTON_GAP),
+                            item(self.choose_notes, CHOOSE_WIDTH, BUTTON_GAP),
+                            item(self.others, OTHERS_WIDTH, BUTTON_GAP),
                             item(self.note_menu, ICON_BUTTON_WIDTH, GAP),
                         ]
                     },
@@ -346,7 +364,14 @@ impl Ids {
                 self.words.clone(),
             ],
             gives_way: self.lane,
-            folding_tools: [self.reshape, self.quantise],
+            folding_tools: [
+                self.others,
+                self.choose_notes,
+                self.rows,
+                self.steps,
+                self.reshape,
+                self.quantise,
+            ],
             own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
@@ -382,11 +407,19 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// Shift is down.
+    shift: bool,
+    /// The undo step of the pitches that keys have given to the chosen notes.
+    pitch_step: Option<StepId>,
+    /// What the status line calls the notes that are played.
+    played_name: played_name::PlayedName,
     /// A clip for each file that is being read for the timeline.
     reading_clips: Vec<crate::drop::Sign>,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
+    /// Set while only the chosen notes play, with where that ends.
+    plays_chosen_until: Option<i64>,
     /// Playing in key, and chords with one key.
     playing: in_key::KeyPlaying,
     /// The same, for the thread that listens to keyboards.
@@ -470,6 +503,11 @@ pub struct Studio<O> {
     trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
+    info: info_line::Info,
+    choose: choose_panel::Widgets,
+    choosing: choosing::Choosing,
+    /// Whether the buttons that open it and show other parts are usable and lit.
+    shows_choose: [bool; 4],
     reshaping: Reshaping,
     tracks: Tracks,
     mixer: Mixer,
@@ -578,6 +616,8 @@ impl<O: Output> Studio<O> {
         let turn_loop;
         let show_keys = keys_button(&shortcuts);
         let reshape_widgets;
+        let info;
+        let choose_widgets;
         // This is the order for the Tab key.
         let length_slot;
         let wave;
@@ -615,6 +655,7 @@ impl<O: Output> Studio<O> {
             divider: tree.add(root, Divider::default()),
             tabs: tree.add(root, Tabs::new("Panel", &TABS[..WORDS]).height(shell::TABS)),
             steps: tree.add(root, steps_button(false, &shortcuts)),
+            rows: tree.add(root, rows_button()),
             length_slot: {
                 length_slot = tree.add(root, LengthSlot::default());
                 length_slot
@@ -627,8 +668,16 @@ impl<O: Output> Studio<O> {
             lane: tree.add(root, lane_button()),
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
+            choose_notes: tree.add(root, choose_button(false)),
+            others: tree.add(root, others_button(false, false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, (false, false), |_| false, &shortcuts);
+                let mut items = note_items(
+                    [false; 2],
+                    [true, false, false],
+                    (false, false),
+                    |_| false,
+                    &shortcuts,
+                );
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
@@ -645,6 +694,8 @@ impl<O: Output> Studio<O> {
             keys: {
                 let keys = tree.add(notes, Keys::new());
                 reshape_widgets = reshape_panel::Widgets::new(&mut tree, notes);
+                choose_widgets = Self::choose_widgets(&mut tree, notes);
+                info = info_line::Info::new(&mut tree, notes);
                 wave = WaveView::add(&mut tree, notes);
                 keys
             },
@@ -702,8 +753,12 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            shift: false,
+            pitch_step: None,
+            played_name: played_name::PlayedName::load(folder),
             reading_clips: Vec::new(),
             moves_with_key: false,
+            plays_chosen_until: None,
             playing: in_key::KeyPlaying::default(),
             plays: Default::default(),
             crowding_stale: true,
@@ -753,6 +808,10 @@ impl<O: Output> Studio<O> {
             dragged: None,
             trying: None,
             reshape: reshape_widgets,
+            choose: choose_widgets,
+            choosing: choosing::Choosing::default(),
+            shows_choose: [false; 4],
+            info,
             reshaping: Reshaping::default(),
             tracks,
             mixer,
@@ -937,6 +996,8 @@ impl<O: Output> Studio<O> {
         // Once for each frame, however far a control was turned.
         self.apply_reshape();
         self.show_reshape();
+        self.show_info(text);
+        self.show_choose();
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
         self.tree.layout(size, text);
@@ -1030,6 +1091,12 @@ impl<O: Output> Studio<O> {
         if self.follow_try(event) {
             self.live.note_use(event, true);
             self.record();
+            self.refresh();
+            return true;
+        }
+        // Escape switches "Pitch from keys" off, and does no more.
+        if escaped && self.stop_pitching() {
+            self.live.note_use(event, true);
             self.refresh();
             return true;
         }
@@ -1133,12 +1200,18 @@ impl<O: Output> Studio<O> {
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
         self.follow_typing_length(event);
+        self.follow_info(event, text);
         self.follow_going();
         self.follow_naming_search(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         let mut points_used = false;
         for (id, action) in outcome.actions {
+            if self.follow_choose(id, &action) {
+                self.free_space_after_press(&action, event, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.
@@ -1192,6 +1265,12 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if self.answer_going(id, &action, text) {
+                redraw = true;
+                continue;
+            }
+            if self.answer_info(id, &action, text) {
+                // So that Space still plays.
+                self.free_space_after_press(&action, event, text);
                 redraw = true;
                 continue;
             }
@@ -1333,6 +1412,7 @@ impl<O: Output> Studio<O> {
             self.history.end_step();
         }
         redraw |= self.follow_timeline(text);
+        redraw |= self.follow_asked_part(text);
         if let Event::SecondaryDown { point, .. } = *event {
             redraw |= self.open_context(point, outcome.used, text);
         }
@@ -1387,9 +1467,18 @@ impl<O: Output> Studio<O> {
                 self.refresh();
                 return true;
             }
+            if self.notes_have_keys() && self.stop_tidying() {
+                self.refresh();
+                return true;
+            }
             if self.notes_have_keys() && self.reshaping.open {
                 self.cancel_reshape();
                 self.record();
+                self.refresh();
+                return true;
+            }
+            if self.notes_have_keys() && self.choosing.open {
+                self.show_choose_panel(false);
                 self.refresh();
                 return true;
             }
@@ -1647,8 +1736,9 @@ impl<O: Output> Studio<O> {
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
+        let named = self.played_name.wake(now);
         let soonest = [
-            live, midi, sound, opening, export, notice, help, loading, output, reading,
+            live, midi, sound, opening, export, notice, help, loading, output, reading, named,
         ];
         let soonest = soonest.into_iter().flatten().min();
         soonest.map_or(Wake::Never, Wake::After)
@@ -1910,12 +2000,18 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        let holds = self.follow_held_note();
         self.open_chord_menu();
+        // A held note is heard already.
         for (pitch, velocity) in self.roll().take_heard() {
-            self.sound.preview(pitch, velocity, self.history.song());
+            if holds {
+                self.live.roll_heard = Some((pitch, velocity));
+            } else {
+                self.sound.preview(pitch, velocity, self.history.song());
+            }
         }
         if let Some(message) = self.roll().take_message().filter(|_| !refused) {
-            self.note_message = Some(message);
+            self.note_message = Some(message).filter(|message| !message.is_empty());
         }
         if let Some(result) = self.roll().take_quantised() {
             let folded = self.folded_tools()[0];
@@ -2104,6 +2200,9 @@ impl<O: Output> Studio<O> {
         self.history = History::new(song);
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
+        self.stop_tidying();
+        self.choosing = choosing::Choosing::default();
+        self.show_choose_panel(false);
         self.loader
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
@@ -2262,17 +2361,30 @@ impl<O: Output> Studio<O> {
     fn show_lanes(&mut self) -> bool {
         let is_expanded = self.shell().is_expanded() || self.windows.is_out(NOTES);
         let roll = self.roll();
-        let is_drums = roll.is_drums();
+        let (is_drums, used) = (roll.is_drums(), roll.shows_used());
         let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
         let items = Lane::ALL.map(|lane| {
             let in_use = if roll.is_in_use(lane) { ", in use" } else { "" };
             MenuItem::new(format!("{}{in_use}", lane.name()))
         });
         let mut unused = Vec::new();
-        unused.extend((!is_drums).then_some(self.ids.steps));
+        unused.extend(is_drums.then_some(self.ids.rows));
         unused.extend((is_drums || !is_expanded).then_some(self.ids.lane));
         self.shell().leave_out(unused);
+        // Drum tracks have their steps where they can be seen.
+        let pinned = is_drums.then_some(self.ids.steps);
+        self.shell().pin(pinned.into_iter().collect());
         let changed = self.set_items(self.ids.lane, items.into());
+        let items = row_items(used, "All rows", "Used rows only");
+        let changed = self.set_items(self.ids.rows, items) || changed;
+        let label = if used { "Rows: Used" } else { "Rows: All" };
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.rows);
+        let menu = menu.expect("this widget is a menu");
+        let relabelled = menu.face_text() != label;
+        if relabelled {
+            menu.set_label(label);
+        }
+        let changed = changed || relabelled;
         let menu = self.tree.get_mut::<MenuButton>(self.ids.lane);
         let menu = menu.expect("this widget is a menu");
         let changed = changed || menu.chosen() != lane;
@@ -2296,6 +2408,7 @@ impl<O: Output> Studio<O> {
         };
         // "1/16 triplet" after "Auto" would not fit.
         let shows = auto.map(|_| format!("Auto {}", size.name().replace(" triplet", "T")));
+        let shows = shows.or_else(|| short_grid_name(size));
         let menu = self.tree.get_mut::<MenuButton>(self.ids.grid);
         let menu = menu.expect("this widget is a menu");
         let moved = menu.chosen() != item;
@@ -2451,18 +2564,43 @@ impl<O: Output> Studio<O> {
         tools.map(|tool| self.shell().is_folded(tool))
     }
 
+    /// Whether the switch for steps, and the choice of rows, are in "More" for want of room.
+    fn folded_views(&mut self) -> [bool; 2] {
+        let [steps, rows] = [self.ids.steps, self.ids.rows];
+        let drums = self.roll().is_drums();
+        [steps, rows].map(|tool| !drums && self.shell().is_folded(tool))
+    }
+
     /// Updates what "More" beside the notes has. Returns whether that changed.
     fn show_note_actions(&mut self) -> bool {
         let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
         let timing = clip.map(Clip::timing);
         let usable = self.refusal(ActionId::Timing(None)).is_none();
         let folded = self.folded_tools();
+        let [steps_folded, rows_folded] = self.folded_views();
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
-        let marks = roll.marks_crowded();
+        let ticks = [
+            roll.marks_crowded(),
+            roll.pitches_from_keys(),
+            roll.shows_others(),
+        ];
+        let recording = self.live.is_recording();
+        let can = |action| roll.can(action) && !(recording && action == NoteAction::PitchFromKeys);
         let chords = (roll.places_chords(), roll.chord_shape().2);
-        let can = |action| roll.can(action);
-        let mut items = note_items(folded, marks, chords, can, &self.shortcuts);
+        let mut items = note_items(folded, ticks, chords, can, &self.shortcuts);
+        if steps_folded {
+            let turn = if roll.shows_steps() {
+                "Turn steps off"
+            } else {
+                "Turn steps on"
+            };
+            items.push(MenuItem::new(turn));
+        }
+        if rows_folded {
+            let used = roll.shows_used();
+            items.extend(row_items(used, "Show all note rows", "Show only used rows"));
+        }
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
@@ -2495,6 +2633,7 @@ impl<O: Output> Studio<O> {
 
     /// Makes the screen agree with the sound. Returns whether it changed.
     fn refresh(&mut self) -> bool {
+        self.follow_chosen();
         let recording = self.live.is_recording();
         self.sound.set_open_ended(recording, self.history.song());
         let playing = self.sound.is_playing();
@@ -2558,6 +2697,7 @@ impl<O: Output> Studio<O> {
         changed |= self.roll().light(lit);
         changed |= self.light_pads();
         self.live.check_room(self.history.song());
+        self.follow_played_name(Instant::now());
         let exporting = self.is_exporting();
         if self.shows_exporting != exporting {
             changed = true;
@@ -2572,6 +2712,21 @@ impl<O: Output> Studio<O> {
         changed |= self.show_words();
         changed |= self.follow_crowding();
         self.show_note_actions();
+        changed |= self.show_choose();
+        let can_choose = self.roll().can(NoteAction::Choose);
+        let roll = self.roll();
+        let others = [roll.can(NoteAction::ShowOthers), roll.shows_others()];
+        let now = [can_choose, self.choosing.open, others[0], others[1]];
+        if self.shows_choose != now {
+            changed = true;
+            self.shows_choose = now;
+            let button = self.tree.get_mut(self.ids.choose_notes);
+            let new = lit_if(self.choosing.open, choose_button(can_choose));
+            *button.expect("this widget is a button") = new;
+            let button = self.tree.get_mut(self.ids.others);
+            let new = others_button(others[0], others[1]);
+            *button.expect("this widget is a button") = new;
+        }
         let can_quantise = self.song().notes().next().is_some();
         let can_reshape = self.roll().can(NoteAction::Reshape);
         if self.can_reshape != (can_reshape, self.reshaping.open) {
@@ -2602,6 +2757,7 @@ impl<O: Output> Studio<O> {
         let range = self.keys().range();
         let (draws, steps) = (self.roll().draws(), self.roll().shows_steps());
         let chosen = self.shows_notes() && self.roll().has_chosen();
+        let pitching = self.roll().takes_pitches().then_some(pitch_keys::ON);
         let cannot_use = self.sound.is_lost().then(|| self.outputs.cannot_use());
         let cannot_use = cannot_use.flatten();
         let sound = self
@@ -2631,8 +2787,11 @@ impl<O: Output> Studio<O> {
             .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
+        // What keys do now comes before what they are called.
+        let news = news.or(unkept).or(pitching);
+        let news = news.or(self.played_name.text());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -2647,14 +2806,20 @@ impl<O: Output> Studio<O> {
             }
             None if self.song().tracks().count() == Song::MOST_TRACKS => track_list::FULL,
             None if self.holds_sound() => "Drag a clip to move it. Press Space to play.",
-            None if self.song().notes().next().is_none() && steps => {
+            None if self.song().notes().next().is_none() && steps && drums => {
                 "Click a step to add a hit, then press Space to play."
+            }
+            None if self.song().notes().next().is_none() && steps => {
+                "Click a step to add a note, then press Space to play."
             }
             None if self.song().notes().next().is_none() && !draws => {
                 "Double-click the grid to add a note, then press Space to play."
             }
             None if self.song().notes().next().is_none() => {
                 "Click the grid to add a note, then press Space to play."
+            }
+            None if steps && !drums => {
+                "Click or drag to add or remove notes. Drag a note up or down to change how loud it is."
             }
             None if steps => {
                 "Click or drag to add or remove hits. Drag a hit up or down to change how loud it is."
@@ -2962,13 +3127,24 @@ fn length_items(usable: bool, can_double: bool) -> Vec<MenuItem> {
     items.collect()
 }
 
+/// What the button shows for a size whose name would not fit it. "1/16 dotted" is wider than
+/// it in the Mac's font.
+fn short_grid_name(size: GridSize) -> Option<String> {
+    let name = size.name().strip_suffix(" dotted")?;
+    Some(format!("{name} dot"))
+}
+
 fn grid_button(chosen: GridSize) -> MenuButton {
     let sizes = GridSize::ALL.iter().map(|size| {
         let item = MenuItem::new(size.name());
-        if *size == GridSize::QuarterTriplet {
-            item.line_above()
-        } else {
-            item
+        match size {
+            GridSize::QuarterTriplet => item.line_above().under("Triplets"),
+            GridSize::EighthTriplet | GridSize::SixteenthTriplet => item.under("Triplets"),
+            GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted => {
+                item.under("Dotted")
+            }
+            GridSize::Five | GridSize::Seven => item.under("Five or seven"),
+            _ => item,
         }
     });
     let automatic = Auto::ALL.iter().map(|auto| {
@@ -2981,9 +3157,32 @@ fn grid_button(chosen: GridSize) -> MenuButton {
     });
     let items = sizes.chain(automatic).collect();
     let chosen = GridSize::ALL.iter().position(|size| *size == chosen);
-    MenuButton::choice("Grid", items, chosen)
+    let mut button = MenuButton::choice("Grid", items, chosen)
         .width(GRID_WIDTH)
-        .about("How far apart the grid lines are. Snap and Quantise both use them.")
+        .about("How far apart the grid lines are. Snap and Quantise both use them.");
+    button.set_shows(chosen.and_then(|at| short_grid_name(GridSize::ALL[at])));
+    button
+}
+
+/// The choice of rows, then the two ways to add one, which only mean something while only
+/// those in use show.
+fn row_items(used: bool, all: &str, only: &str) -> Vec<MenuItem> {
+    let mut items = vec![
+        MenuItem::new(all).ticked(!used),
+        MenuItem::new(only).ticked(used),
+    ];
+    items.extend([true, false].map(|above| {
+        let side = if above { "above" } else { "below" };
+        let item = MenuItem::new(format!("Add a row {side}"));
+        if used { item } else { item.disabled() }
+    }));
+    items
+}
+
+fn rows_button() -> MenuButton {
+    MenuButton::new("Rows: All", Vec::new())
+        .width(ROWS_WIDTH)
+        .about("Show every note row, or only the rows that have notes.")
 }
 
 fn lane_button() -> MenuButton {
@@ -3072,6 +3271,23 @@ fn reshape_button(can: bool) -> Button {
         "Changes the chosen notes all at once, such as backwards or twice as fast. You hear \
          the result before you keep it.",
     );
+    if can { button } else { button.disabled() }
+}
+
+/// Faint while the part has no notes.
+fn choose_button(can: bool) -> Button {
+    let button = Button::new("Choose…")
+        .width(CHOOSE_WIDTH)
+        .about("Chooses notes that are alike, such as every quiet hat or every second kick.");
+    if can { button } else { button.disabled() }
+}
+
+/// Lit while other parts show.
+fn others_button(can: bool, on: bool) -> Button {
+    let button = Button::new("Other tracks")
+        .width(OTHERS_WIDTH)
+        .about("Shows the notes of other tracks faintly. Click one to go to its clip.");
+    let button = lit_if(on, button);
     if can { button } else { button.disabled() }
 }
 
@@ -3192,6 +3408,8 @@ mod change_key_tests;
 #[cfg(test)]
 mod check_tests;
 #[cfg(test)]
+mod choose_tests;
+#[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
 mod cloud_tests;
@@ -3207,6 +3425,8 @@ mod count_tests;
 mod crowded_tests;
 #[cfg(test)]
 pub mod drop_tests;
+#[cfg(test)]
+mod drum_row_tests;
 #[cfg(test)]
 mod drum_tests;
 #[cfg(test)]
@@ -3224,7 +3444,11 @@ pub(crate) mod file_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]
+mod grow_tests;
+#[cfg(test)]
 mod height_tests;
+#[cfg(test)]
+mod info_tests;
 #[cfg(test)]
 mod instrument_tests;
 #[cfg(test)]
@@ -3253,6 +3477,8 @@ mod loop_tests;
 mod loudness_tests;
 #[cfg(test)]
 mod make_way_tests;
+#[cfg(test)]
+mod melody_step_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
@@ -3284,6 +3510,10 @@ mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
 #[cfg(test)]
+mod pitch_key_tests;
+#[cfg(test)]
+mod played_name_tests;
+#[cfg(test)]
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
@@ -3297,6 +3527,8 @@ mod reshape_tests;
 mod row_tests;
 #[cfg(test)]
 mod rub_tests;
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 mod set_take_tests;
 #[cfg(test)]

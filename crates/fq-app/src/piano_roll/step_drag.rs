@@ -9,20 +9,85 @@ impl PianoRoll {
         pitch: u8,
         step: i64,
     ) -> impl Iterator<Item = (NoteId, Note)> + '_ {
-        let ticks = self.grid.ticks();
-        let time = step * ticks..(step + 1) * ticks;
+        let time = self.grid.line(step)..self.grid.line(step + 1);
         let hits = self.reachable();
         let hits = hits.filter(move |(_, note)| note.pitch == pitch && time.contains(&note.start));
         hits.copied()
     }
 
+    /// Whether a note lasts longer than a step, which steps leave as it is. Hits all do
+    /// the same however long they are.
+    pub(super) fn is_long(&self, note: &Note) -> bool {
+        !self.is_drums() && note.length > self.grid.ticks()
+    }
+
+    /// The long note that sounds anywhere in a step.
+    pub(super) fn covering(&self, pitch: u8, step: i64) -> Option<(NoteId, Note)> {
+        let (from, to) = (self.grid.line(step), self.grid.line(step + 1));
+        let mut notes = self.reachable();
+        let covers = notes.find(|(_, note)| {
+            note.pitch == pitch && self.is_long(note) && note.start < to && note.end() > from
+        });
+        covers.copied()
+    }
+
+    /// Whether a step has a long note that is on, and no shorter one to change.
+    pub(super) fn is_longer_at(&self, pitch: u8, step: i64) -> bool {
+        let mut short = self.hits_in(pitch, step);
+        let has_short = short.any(|(_, note)| !self.is_long(&note));
+        !has_short
+            && self
+                .covering(pitch, step)
+                .is_some_and(|(id, _)| self.is_on(id))
+    }
+
+    /// The notes that a click on a step is about: those that start in it, and a long one
+    /// that sounds in it.
+    pub(super) fn in_step(&self, pitch: u8, step: i64) -> Vec<(NoteId, Note)> {
+        let mut notes: Vec<_> = self.hits_in(pitch, step).collect();
+        let long = self.covering(pitch, step);
+        notes.extend(long.filter(|(id, _)| notes.iter().all(|(other, _)| other != id)));
+        notes
+    }
+
+    /// Adds a note one step long with the keyboard, on the key if notes are kept in it.
+    pub(super) fn add_step(&mut self, step: i64) {
+        if self.spare == 0 {
+            self.message = Some(FULL.into());
+            return;
+        }
+        let pitch = self.kept(self.pitch);
+        // The note may land on another row, which must not lose a longer note either.
+        if self.covering(pitch, step).is_some() {
+            self.message = Some(LONGER.into());
+            return;
+        }
+        // Nor may a short note that is there already be written over.
+        if self.hits_in(pitch, step).next().is_some() {
+            return;
+        }
+        let note = self.new_hit(pitch, step);
+        self.pitch = note.pitch;
+        let commands = self.place_notes(&[(self.new_id, note)]);
+        self.commands.extend(commands);
+        self.chosen.clear();
+        self.hear(note);
+    }
+
     /// The hit to add to an empty step.
     pub(super) fn new_hit(&self, pitch: u8, step: i64) -> Note {
-        let start = step * self.grid.ticks();
+        let start = self.grid.line(step);
+        let width = self.grid.line(step + 1) - start;
+        // A hit is short. A melody's note lasts the whole step.
+        let length = if self.is_drums() {
+            width.min(HIT)
+        } else {
+            width
+        };
         Note {
             pitch,
             start,
-            length: self.grid.ticks().min(HIT).min(self.length - start),
+            length: length.min(self.reach() - start),
             velocity: self.last.1,
         }
     }
@@ -32,21 +97,21 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         let pitch = self.rows.pitch(usize::try_from(row).ok()?)?;
         let inside =
-            self.grid(size.area()).contains(point) && (0.0..self.length as f64).contains(&at);
-        inside.then(|| (pitch, at as i64 / self.grid.ticks()))
+            self.grid(size.area()).contains(point) && (0.0..self.add_end() as f64).contains(&at);
+        inside.then(|| (pitch, self.grid.index(at as i64)))
     }
 
     pub(super) fn press_step(&mut self, size: Size, point: [f32; 2], held: Modifiers) {
         self.pressed_note = None;
         let place = self.step_at(size, point);
-        let hits: Vec<_> = place.map_or(Vec::new(), |(pitch, step)| {
-            self.hits_in(pitch, step).collect()
-        });
+        let hits = place.map_or(Vec::new(), |(pitch, step)| self.in_step(pitch, step));
         if held.shift && hits.is_empty() {
             return self.press_box(size, point, true);
         }
         self.pasted_to_end = false;
-        let Some((pitch, step)) = place else { return };
+        let Some((mut pitch, step)) = place else {
+            return;
+        };
         // A click on a step whose hits are all off switches them on, as they were.
         let is_off = !hits.is_empty() && hits.iter().all(|(id, _)| !self.is_on(*id));
         if !held.shift && is_off {
@@ -65,7 +130,18 @@ impl PianoRoll {
             }
             return;
         }
+        if !hits.is_empty() && self.is_longer_at(pitch, step) {
+            (self.pitch, self.tick) = (pitch, self.grid.line(step));
+            self.message = Some(LONGER.into());
+            return;
+        }
         if hits.is_empty() {
+            pitch = self.kept(pitch);
+            if self.covering(pitch, step).is_some() {
+                (self.pitch, self.tick) = (pitch, self.grid.line(step));
+                self.message = Some(LONGER.into());
+                return;
+            }
             if self.spare == 0 {
                 self.message = Some(FULL.into());
                 return;
@@ -89,8 +165,13 @@ impl PianoRoll {
     pub(super) fn drag_steps(&mut self, size: Size, point: [f32; 2]) {
         let grid = self.grid(size.area());
         let at = self.across.at(point[0] - grid.x) as i64;
-        let ticks = self.grid.ticks();
-        let step = at.clamp(0, self.length - 1) / ticks;
+        let grid_size = self.grid;
+        let step = grid_size.index(at.clamp(0, self.reach() - 1));
+        let from = self.step_drag.as_ref().map(|held| held.drag.step());
+        let Some(from) = from.map(|step| grid_size.line(step)) else {
+            return;
+        };
+        self.follow_side(size, point[0], at as f64, from as f64);
         let Some(held) = &mut self.step_drag else {
             return;
         };
@@ -98,11 +179,18 @@ impl PianoRoll {
         if !matches!(held.drag.change(), Change::Louder(_))
             && !(grid.x..grid.x + grid.w).contains(&point[0])
         {
-            let end = ((step + 1) * ticks).min(self.length);
-            let moved = self.across.show((step * ticks) as f64..end as f64);
+            let end = grid_size.line(step + 1).min(self.reach());
+            let moved = self.across.show(grid_size.line(step) as f64..end as f64);
             self.moved(moved, false);
         }
         self.show_step_drag();
+        let added = self.step_drag.as_ref().map(|held| &held.added);
+        let end = added
+            .into_iter()
+            .flatten()
+            .map(|(_, note)| note.end())
+            .max();
+        self.follow_growth(at as f64, end.unwrap_or(0));
     }
 
     /// Works out what a drag across steps would do now.
@@ -111,16 +199,17 @@ impl PianoRoll {
             return;
         };
         let pitch = held.pitch;
-        (self.pitch, self.tick) = (pitch, held.drag.step() * self.grid.ticks());
+        (self.pitch, self.tick) = (pitch, self.grid.line(held.drag.step()));
         held.added.clear();
         held.velocities.clear();
         held.commands.clear();
         match held.drag.change() {
             Change::Nothing => {}
             Change::Add(steps) => {
-                let empty = steps
-                    .iter()
-                    .filter(|step| self.hits_in(pitch, **step).next().is_none());
+                let empty = steps.iter().filter(|step| {
+                    let mut hits = self.hits_in(pitch, **step);
+                    hits.next().is_none() && self.covering(pitch, **step).is_none()
+                });
                 let hits = empty.map(|step| self.new_hit(pitch, *step));
                 let ids = (self.new_id.number()..).map(NoteId::new);
                 held.added = ids.zip(hits).collect();
@@ -133,10 +222,12 @@ impl PianoRoll {
             }
             Change::Clear(steps) => {
                 let hits = steps.iter().flat_map(|step| self.hits_in(pitch, *step));
-                held.commands = hits.map(|(id, _)| Command::RemoveNote(id)).collect();
+                let short = hits.filter(|(_, note)| !self.is_long(note));
+                held.commands = short.map(|(id, _)| Command::RemoveNote(id)).collect();
             }
             Change::Louder(by) => {
-                let mut hits: Vec<_> = self.hits_in(pitch, held.drag.step()).collect();
+                let hits = self.hits_in(pitch, held.drag.step());
+                let mut hits: Vec<_> = hits.filter(|(_, note)| !self.is_long(note)).collect();
                 let loudest = hits.iter().map(|(_, note)| note.velocity).max();
                 if hits.iter().any(|(id, _)| self.chosen.contains(id)) {
                     hits.extend(self.group());
@@ -207,13 +298,16 @@ impl PianoRoll {
         theme: Theme,
         scene: &mut Scene,
     ) {
-        let ticks = self.grid.ticks();
+        let size = self.grid;
         let seen = self.across.visible();
         let first = self.grid.before(seen.start as i64);
         let end = seen.end.min(self.length as f64).ceil() as i64;
-        let hits = self
-            .shown()
-            .filter(|(_, note, look)| *look != Look::Removed && (first..end).contains(&note.start));
+        let shown = self.shown().filter(|(_, _, look)| *look != Look::Removed);
+        // A long note is drawn from end to end, over the boxes.
+        let (long, shown): (Vec<_>, Vec<_>) = shown.partition(|(_, note, _)| self.is_long(note));
+        let hits = shown
+            .into_iter()
+            .filter(|(_, note, _)| (first..end).contains(&note.start));
         // Those that are off light no step. A step with no other is a hollow box.
         let (hits, off_hits): (Vec<_>, Vec<_>) = hits.partition(|(id, ..)| self.is_on(*id));
         let mut hollow = BTreeMap::new();
@@ -238,12 +332,13 @@ impl PianoRoll {
         let lit = steps::lit(hits, self.grid);
         let step = |row: usize, start: i64| {
             let x = self.x(grid, start);
-            let end = self.x(grid, (start + ticks).min(self.length));
+            let end = self.x(grid, size.after(start).min(self.length));
             Rect::new(x, self.y(grid, row), end - x, self.down.scale() as f32)
         };
-        let width = (ticks as f64 * self.across.scale()) as f32;
+        let width = (size.ticks() as f64 * self.across.scale()) as f32;
         if width >= steps::LEAST_WIDTH {
-            for start in (first..end).step_by(ticks as usize) {
+            let lines = std::iter::successors(Some(first), |line| Some(size.after(*line)));
+            for start in lines.take_while(|line| *line < end) {
                 let is_between = steps::is_between(start, self.grid);
                 for row in self.rows_seen() {
                     let pitch = self.rows.pitch(row);
@@ -294,11 +389,49 @@ impl PianoRoll {
                 steps::paint_off(step(row, start), chosen, self.color, theme, scene);
             }
         }
+        for (id, note, look) in long {
+            let Some(row) = self.rows.row(note.pitch) else {
+                continue;
+            };
+            if note.start >= end || note.end() <= first {
+                continue;
+            }
+            let x = self.x(grid, note.start);
+            let width = self.x(grid, note.end().min(self.length)) - x;
+            let drawn = self.moving_note(id);
+            let across = (drawn.offset.start * self.across.scale()) as f32;
+            let down = (drawn.offset.row * self.down.scale()) as f32;
+            let area = Rect::new(
+                x + across,
+                self.y(grid, row) + down,
+                width * drawn.length,
+                self.down.scale() as f32,
+            );
+            let chosen = look == Look::Chosen;
+            if self.is_on(id) {
+                let lit = steps::Lit {
+                    velocity: self.new_velocity(id).unwrap_or(note.velocity),
+                    chosen,
+                    off: Vec::new(),
+                };
+                let shows = [self.strength(id), drawn.opacity];
+                steps::paint_lit(area, &lit, &[], self.color, shows, theme, scene);
+            } else {
+                steps::paint_off(area, chosen, self.color, theme, scene);
+            }
+            if drawn.outline > 0.0 {
+                paint::paint_mark(area, theme, drawn.outline, scene);
+            }
+        }
         for &(note, offset, _, shows) in &self.removed {
             let start = self.grid.before(note.start);
             if let Some(row) = self.rows.row(note.pitch) {
                 let color = theme.track_note(self.color, note.velocity);
                 let mut place = step(row, start);
+                if self.is_long(&note) {
+                    place.x = self.x(grid, note.start);
+                    place.w = self.x(grid, note.end().min(self.length)) - place.x;
+                }
                 place.x += (offset.start * self.across.scale()) as f32;
                 place.y += (offset.row * self.down.scale()) as f32;
                 steps::paint_faded(place, color.with_opacity(shows), scene);

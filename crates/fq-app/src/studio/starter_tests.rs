@@ -262,14 +262,14 @@ fn choosing_and_copying_do_not_change_the_loop() {
     t.shortcut('c');
     assert_eq!(t.studio.roll().chosen().len(), 21);
     assert!(t.has_note());
-    // The loop is full, so there is no room for a copy after it.
-    t.shortcut('d');
-    assert_eq!(t.status(), "21 notes did not fit.");
-    assert!(!t.has_note());
-    t.key(Key::Escape);
-    assert!(t.has_note());
     assert_eq!(*t.studio.song(), starter::song());
     assert!(!t.undo());
+    // A copy after it makes the part longer, and the loop with it, as it is the only part.
+    let length = t.studio.song().loop_length();
+    t.shortcut('d');
+    assert_eq!(t.studio.song().loop_length(), 2 * length);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), starter::song());
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn the_first_bar_of_the_loop_can_be_repeated() {
         ..Modifiers::default()
     };
     // High enough for all of its notes.
-    t.resize((1000.0, 724.0));
+    t.resize((1000.0, 756.0));
     // A box around the second bar, from under its lowest note.
     let (from, to) = (t.point(48, 16, 0.5), t.point(71, 31, 0.9));
     t.drag_with(from, to, shift);

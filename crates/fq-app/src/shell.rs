@@ -12,7 +12,7 @@ use fq_ui::{
     },
 };
 
-use crate::{instruments, rail, reshape_panel, track_list::shorten};
+use crate::{instruments, rail, reshape_panel, studio::info_line, track_list::shorten};
 
 /// Between the sides of the window and the text and controls nearest to them.
 pub const MARGIN: f32 = 12.0;
@@ -116,7 +116,7 @@ pub struct Parts {
     /// a menu then.
     /// Goes next, so that the tools after it stay. Find still has what it offers.
     pub gives_way: WidgetId,
-    pub folding_tools: [WidgetId; 2],
+    pub folding_tools: [WidgetId; 6],
     /// Gives the panel a window of its own. Left of its tools, where there is room after
     /// them, so that it takes none of theirs.
     pub own_window: BarItem,
@@ -163,6 +163,8 @@ pub struct Shell {
     both: Option<[f32; 2]>,
     /// Tools to leave out, because they mean nothing now.
     unused_tools: Vec<WidgetId>,
+    /// The ones of `Parts::folding_tools` that stay with the others for now.
+    pinned_tools: Vec<WidgetId>,
     /// The ones of `Parts::folding_tools` that the last layout had no room for.
     folded: Vec<WidgetId>,
     /// The last layout left `Parts::bar_gives_way` out of the top bar.
@@ -200,6 +202,7 @@ impl Shell {
             song_height: SONG_HEIGHT,
             both: None,
             unused_tools: Vec::new(),
+            pinned_tools: Vec::new(),
             folded: Vec::new(),
             bar_folded: false,
             finder_open: false,
@@ -364,6 +367,11 @@ impl Shell {
     /// Whether the last layout was wide enough for the Instruments panel.
     pub fn has_room_for_instruments(&self) -> bool {
         self.wide
+    }
+
+    /// Keeps these from being folded, and no others.
+    pub fn pin(&mut self, tools: Vec<WidgetId>) {
+        self.pinned_tools = tools;
     }
 
     /// Leaves out these tools of a panel, and no others.
@@ -550,7 +558,9 @@ impl Shell {
         let mut tools = panel.map_or_else(Vec::new, |panel| panel.tools.clone());
         tools.retain(|tool| !self.unused_tools.contains(&tool.id));
         // The tabs move closer together before a tool that cannot be folded is lost.
-        let stays = |tool: &&BarItem| !parts.folding_tools.contains(&tool.id);
+        let mut folding_tools = parts.folding_tools.to_vec();
+        folding_tools.retain(|tool| !self.pinned_tools.contains(tool));
+        let stays = |tool: &&BarItem| !folding_tools.contains(&tool.id);
         let stay: Vec<_> = tools.iter().filter(stays).copied().collect();
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
         let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
@@ -595,6 +605,9 @@ impl Shell {
     fn fold(&mut self, parts: &Parts, tools: &mut Vec<BarItem>, room: f32) {
         let fit = |tools: &[BarItem]| length(tools) <= room;
         for folding in parts.folding_tools {
+            if self.pinned_tools.contains(&folding) {
+                continue;
+            }
             if !fit(tools) && tools.iter().any(|tool| tool.id == folding) {
                 tools.retain(|tool| tool.id != folding);
                 self.folded.push(folding);
@@ -823,19 +836,22 @@ impl Widget for SongMenu {
     }
 }
 
-/// The note grid, with the on-screen keys below it and the Reshape panel beside it. Its
-/// three children are in that order.
+/// The note grid, with the on-screen keys below it, the Reshape or Choose notes panel beside
+/// it and a line about the chosen notes above it. Its five children are the grid, the keys,
+/// the two panels and the line, in that order.
 #[derive(Default)]
 pub struct NotesPanel {
     pub show_keys: bool,
     pub show_reshape: bool,
+    /// The Choose notes panel takes the same place, and only one of the two shows.
+    pub show_choose: bool,
     /// The chosen track holds sound, so its shape takes the place of all of them.
     pub show_wave: bool,
 }
 
 impl Widget for NotesPanel {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [grid, keys, reshape, wave] = ctx.children()[..] else {
+        let [grid, keys, reshape, choose, info, wave] = ctx.children()[..] else {
             return max;
         };
         let mut height = max.h;
@@ -851,14 +867,29 @@ impl Widget for NotesPanel {
             return max;
         }
         let mut width = max.w;
-        if self.show_reshape {
-            let beside = reshape_panel::WIDTH.min(max.w);
+        let beside_the_grid = if self.show_choose {
+            Some(choose)
+        } else {
+            self.show_reshape.then_some(reshape)
+        };
+        let beside = reshape_panel::WIDTH.min(max.w);
+        if beside_the_grid.is_some() {
             width = max.w - beside;
-            ctx.layout_child(reshape, Size::new(beside, height));
-            ctx.place_child(reshape, width, 0.0);
         }
-        ctx.layout_child(grid, Size::new(width, height));
-        ctx.place_child(grid, 0.0, 0.0);
+        // The line takes its height from the grid, unless there is none to give. It goes by
+        // the height of the whole panel, so that showing the keys does not move it. Over
+        // the grid it keeps clear of the Reshape panel, and above it it has the whole width.
+        let low = max.h < info_line::LOW;
+        let space = if low { width } else { max.w };
+        let line = ctx.layout_child(info, Size::new(space, max.h));
+        let below = if low { 0.0 } else { line.h };
+        ctx.place_child(info, space - line.w, 0.0);
+        if let Some(panel) = beside_the_grid {
+            ctx.layout_child(panel, Size::new(beside, height - below));
+            ctx.place_child(panel, width, below);
+        }
+        ctx.layout_child(grid, Size::new(width, height - below));
+        ctx.place_child(grid, 0.0, below);
         max
     }
 

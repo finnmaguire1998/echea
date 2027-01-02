@@ -64,7 +64,11 @@ pub fn lit(
 
 /// Beats take turns between two colours. If steps are longer than beats, steps do.
 pub fn is_between(start: i64, grid: GridSize) -> bool {
-    start.div_euclid(grid.ticks().max(TICKS_PER_QUARTER)) % 2 == 1
+    if grid.ticks() > TICKS_PER_QUARTER {
+        grid.index(start) % 2 == 1
+    } else {
+        start.div_euclid(TICKS_PER_QUARTER) % 2 == 1
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,12 +268,11 @@ mod tests {
     #[test]
     fn a_step_is_lit_if_a_hit_starts_in_it_at_every_size() {
         for grid in GridSize::ALL {
-            let step = grid.ticks();
-            let hits = [3 * step, 5 * step + 1, 8 * step - 1];
+            let hits = [grid.line(3), grid.line(5) + 1, grid.line(8) - 1];
             let lit = lit(hits.map(|start| (hit(start, 100), false)), grid);
             let found: Vec<_> = lit
                 .iter()
-                .map(|((_, start), lit)| (start / step, &lit.off[..]))
+                .map(|((_, start), lit)| (grid.index(*start), &lit.off[..]))
                 .collect();
             let expected: [(i64, &[i64]); 3] = [(3, &[]), (5, &hits[1..2]), (7, &hits[2..])];
             assert_eq!(found, expected, "{}", grid.name());

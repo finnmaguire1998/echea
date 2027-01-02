@@ -140,10 +140,19 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
     actions
 }
 
+/// What the items about rows stand for, in their order.
+const ROW_ACTIONS: [ActionId; 4] = [
+    ActionId::Rows(false),
+    ActionId::Rows(true),
+    ActionId::AddRow(true),
+    ActionId::AddRow(false),
+];
+const DRUM_ROWS: &str = "Drum tracks show every drum.";
+
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
 pub fn note_items(
     folded: [bool; 2],
-    marks: bool,
+    ticks: [bool; 3],
     chords: (bool, bool),
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
@@ -158,8 +167,11 @@ pub fn note_items(
         let mut item = with_keys(MenuItem::new(name), ActionId::Note(action), shortcuts);
         let starts_tools =
             action == NoteAction::Quantise || action == NoteAction::Reshape && !folded[0];
-        if action == NoteAction::MarkCrowded {
-            item = item.ticked(marks);
+        match action {
+            NoteAction::MarkCrowded => item = item.ticked(ticks[0]),
+            NoteAction::PitchFromKeys => item = item.ticked(ticks[1]),
+            NoteAction::ShowOthers => item = item.ticked(ticks[2]),
+            _ => {}
         }
         if action == NoteAction::Chords {
             item = item.ticked(chords.0);
@@ -169,7 +181,11 @@ pub fn note_items(
         }
         let starts_group = matches!(
             action,
-            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Chords | NoteAction::Fit
+            NoteAction::OctaveUp
+                | NoteAction::PlayChosen
+                | NoteAction::OpenUp
+                | NoteAction::Chords
+                | NoteAction::Fit
         );
         if starts_tools || starts_group {
             item = item.line_above();
@@ -357,6 +373,7 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::SwitchOff => "Switch off",
         NoteAction::Join => "Join",
         NoteAction::ToKey => "Move to the key",
+        NoteAction::PitchFromKeys => "Pitch from keys",
         NoteAction::OctaveUp => "Octave up",
         NoteAction::OctaveDown => "Octave down",
         NoteAction::StretchLonger => "Stretch longer",
@@ -366,8 +383,16 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
         NoteAction::Reshape => "Reshape",
+        NoteAction::Choose => "Choose notes…",
+        NoteAction::ChooseRow => "Choose this row",
+        NoteAction::AddRow => "Add this row to the choice",
+        NoteAction::PlayChosen => "Play the chosen notes",
+        NoteAction::ShowOthers => "Show other tracks",
+        NoteAction::SwitchPart => "Go to a track behind",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
+        NoteAction::Row(choice) => choice.name_in_find(),
+        NoteAction::Tidy => "Tidy up notes…",
         NoteAction::Chords => "Place whole chords",
         NoteAction::ChordSize => "Next chord: 3, 4 or 5 notes",
         NoteAction::ChordTurn => "Next chord: turn upside down",
@@ -527,6 +552,14 @@ impl<O: Output> Studio<O> {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
             }
+            ActionId::NameChords => {
+                let on = self.played_name.is_on();
+                return either(
+                    on,
+                    "Stop naming the chords you play",
+                    "Name the chords you play",
+                );
+            }
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
                 let shown = panel.is_some_and(|panel| panel.show_keys);
@@ -562,6 +595,10 @@ impl<O: Output> Studio<O> {
             ActionId::Steps => {
                 return either(self.roll().shows_steps(), "Turn steps off", "Turn steps on");
             }
+            ActionId::Rows(false) => "Show all note rows",
+            ActionId::Rows(true) => "Show only used note rows",
+            ActionId::AddRow(true) => "Add a row above",
+            ActionId::AddRow(false) => "Add a row below",
             ActionId::Draw => {
                 return either(self.roll().draws(), "Turn draw off", "Turn draw on");
             }
@@ -838,7 +875,9 @@ impl<O: Output> Studio<O> {
             ),
             _ if self.zooms_song(action) => return None,
             ActionId::ZoomIn | ActionId::ZoomOut => (self.roll().has_clip(), CHOOSE_CLIP),
-            ActionId::Steps => (self.roll().is_drums(), "Only drum tracks have steps."),
+            ActionId::Rows(_) => (!self.roll().is_drums(), DRUM_ROWS),
+            ActionId::AddRow(_) if self.roll().is_drums() => (false, DRUM_ROWS),
+            ActionId::AddRow(_) => (self.roll().shows_used(), "Show only the used rows first."),
             ActionId::Draw | ActionId::Snap => {
                 (!self.roll().shows_steps(), "Turn steps off first.")
             }
@@ -862,14 +901,26 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Note(note) if self.acts_on_clips(action) => self.can_arrange(note),
             ActionId::Note(action) => {
+                let recording = self.live.is_recording();
+                let records = recording && action == NoteAction::PitchFromKeys;
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => NO_NOTES,
+                    NoteAction::ChooseAll
+                    | NoteAction::Choose
+                    | NoteAction::Quantise
+                    | NoteAction::Reshape
+                    | NoteAction::Tidy => NO_NOTES,
                     NoteAction::Paste => "Copy a note first.",
                     NoteAction::SwitchOff => CHOOSE,
+                    NoteAction::ChooseRow | NoteAction::AddRow => "No notes are on this row.",
+                    NoteAction::PlayChosen => CHOOSE,
+                    NoteAction::ShowOthers => "Drum tracks cannot show other tracks.",
+                    NoteAction::SwitchPart => "Show other tracks first.",
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
+                    NoteAction::PitchFromKeys if roll.is_drums() => "Drums have no pitch.",
+                    NoteAction::PitchFromKeys => "Stop recording first.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
@@ -888,9 +939,13 @@ impl<O: Output> Studio<O> {
                     }
                     NoteAction::OctaveUp => "They cannot go any higher.",
                     NoteAction::OctaveDown => "They cannot go any lower.",
+                    NoteAction::Row(_) if !roll.shows_steps() => {
+                        "Show the steps of a drum track first."
+                    }
+                    NoteAction::Row(_) => "That row has no hits.",
                     _ => CHOOSE,
                 };
-                (roll.can(action), reason)
+                (roll.can(action) && !records, reason)
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
@@ -1100,6 +1155,8 @@ impl<O: Output> Studio<O> {
                     (ids.turn_loop, ActionId::Loop),
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
+                    (ids.choose_notes, ActionId::Note(NoteAction::Choose)),
+                    (ids.others, ActionId::Note(NoteAction::ShowOthers)),
                     (ids.expand, ActionId::Expand),
                     (
                         ids.own_window,
@@ -1155,12 +1212,17 @@ impl<O: Output> Studio<O> {
                     })
                 }
             },
+            Action::Chosen(item) if id == ids.rows => ROW_ACTIONS.get(item).copied(),
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)
             }
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
+                let [steps, rows] = self.folded_views();
+                let actions = actions.chain(steps.then_some(ActionId::Steps));
+                let rows = rows.then_some(ROW_ACTIONS);
+                let actions = actions.chain(rows.into_iter().flatten());
                 let mut actions = actions
                     .chain(TIMINGS.map(ActionId::Timing))
                     .chain(Touch::ALL.map(ActionId::Touch));
@@ -1199,6 +1261,8 @@ impl<O: Output> Studio<O> {
             quantise,
             reshape,
             note_menu,
+            choose_notes,
+            others,
             own_window,
             ..
         } = self.ids;
@@ -1220,6 +1284,8 @@ impl<O: Output> Studio<O> {
             draw,
             quantise,
             reshape,
+            choose_notes,
+            others,
             own_window,
         ];
         if !finds && from_button.contains(&id) {
@@ -1306,6 +1372,10 @@ impl<O: Output> Studio<O> {
         let fields = [
             self.tracks.list.field(),
             self.ids.length_field,
+            self.info.boxes[0],
+            self.info.boxes[1],
+            self.info.boxes[2],
+            self.info.boxes[3],
             self.ids.position_field,
             self.instruments.field(),
             self.words.typing,
@@ -1487,6 +1557,7 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::NameChords => self.played_name.switch(self.folder.as_deref()),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),
@@ -1507,6 +1578,18 @@ impl<O: Output> Studio<O> {
                 self.roll().show_steps(steps);
                 self.show_tools();
             }
+            ActionId::Rows(used) => {
+                if self.roll().set_used(used) {
+                    self.show_song();
+                    if used {
+                        self.roll().reveal_all();
+                    }
+                }
+            }
+            ActionId::AddRow(above) => {
+                self.roll().add_row(above);
+                self.edit_notes();
+            }
             ActionId::Draw => {
                 let draws = !self.roll().draws();
                 self.roll().set_draws(draws);
@@ -1524,9 +1607,17 @@ impl<O: Output> Studio<O> {
                 }
                 self.roll().choose_lane(lane);
             }
+            ActionId::Note(NoteAction::Choose) => {
+                self.reveal_panel(NOTES, false);
+                self.toggle_choose();
+            }
             ActionId::Note(NoteAction::Reshape) => {
                 self.reveal_panel(NOTES, false);
                 self.toggle_reshape();
+            }
+            ActionId::Note(NoteAction::Tidy) => {
+                self.show_panel(NOTES, false);
+                self.start_tidying();
             }
             ActionId::Reshape(kind) => {
                 self.reveal_panel(NOTES, false);
@@ -1537,6 +1628,14 @@ impl<O: Output> Studio<O> {
                 self.follow_crowding();
                 self.roll().act(action);
                 self.edit_notes();
+                match action {
+                    NoteAction::ShowOthers => self.show_song(),
+                    NoteAction::SwitchPart => {
+                        self.follow_asked_part(text);
+                    }
+                    NoteAction::PlayChosen => self.play_chosen(),
+                    _ => {}
+                }
                 if action == NoteAction::MarkCrowded {
                     let marks = self.roll().marks_crowded();
                     crowded::save(self.folder.as_deref(), marks);

@@ -298,7 +298,7 @@ fn play_at_random(
         for block in 0..blocks {
             change(device, &mut random);
             let events: [TimedEvent; 6] = std::array::from_fn(|i| {
-                let event = match random() % 6 {
+                let event = match random() % 8 {
                     0 | 1 => DeviceEvent::NoteOn {
                         key: NoteKey(block * 6 + i as u32),
                         pitch: pitch(random()),
@@ -308,6 +308,11 @@ fn play_at_random(
                         // One of the latest 60 keys, which may be up already.
                         key: NoteKey((block * 6).saturating_sub(random() % 60)),
                     },
+                    // The key of the next event, which joins if that starts a note.
+                    6 => DeviceEvent::Join {
+                        key: NoteKey(block * 6 + i as u32 + 1),
+                    },
+                    7 if random().is_multiple_of(8) => DeviceEvent::LetGoKept,
                     4 if random().is_multiple_of(4) => DeviceEvent::Cut,
                     // Any bits at all, so these include values that are not numbers.
                     4 if random() % 2 == 0 => {

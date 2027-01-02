@@ -242,6 +242,7 @@ fn shown_keys(keys: Keys) -> Option<MenuKeys> {
         Key::Enter => '\r',
         Key::Backspace => '\u{8}',
         Key::Delete => '\u{7F}',
+        Key::F10 => '\u{F70D}',
         Key::Tab | Key::Space | Key::Escape => return None,
     };
     Some(MenuKeys { key, shift })
