@@ -299,6 +299,10 @@ impl Widget for Window {
         max
     }
 
+    fn holds_focus(&self) -> bool {
+        true
+    }
+
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
             Event::KeyDown {

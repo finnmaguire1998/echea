@@ -183,3 +183,15 @@ fn every_version_of_a_synth_and_of_a_drum_pad_is_about_as_loud_as_the_start() {
         t.key(Key::Escape);
     }
 }
+
+#[test]
+fn tab_stays_inside_the_window() {
+    let mut t = Test::wide();
+    t.surprise();
+    let inside: Vec<_> = t.studio.surprise_window.buttons().collect();
+    for _ in 0..inside.len() + 4 {
+        t.key(Key::Tab);
+        let focused = t.studio.tree.focused().expect("something has the keyboard");
+        assert!(inside.contains(&focused));
+    }
+}
