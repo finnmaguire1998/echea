@@ -351,6 +351,8 @@ pub struct Tree {
     others: Vec<Rect>,
     /// The left edge of what the window with the keyboard shows: 0 for the first.
     front: f32,
+    /// Tab goes round inside this widget only.
+    tab_within: Option<WidgetId>,
     /// Whether what has the keyboard shows a ring. It does once it is reached or used
     /// with a key, until the next press.
     ring: bool,
@@ -386,6 +388,7 @@ impl Tree {
             window_active: true,
             others: Vec::new(),
             front: 0.0,
+            tab_within: None,
             ring: true,
             asked: false,
             by_key: true,
@@ -614,6 +617,12 @@ impl Tree {
     pub fn set_front_window(&mut self, left: f32) {
         let is_open = self.others.iter().any(|area| area.x == left);
         self.front = if is_open { left } else { 0.0 };
+    }
+
+    /// Keeps Tab inside a widget, as for a window that covers everything else, or lets it go
+    /// everywhere again.
+    pub fn set_tab_within(&mut self, id: Option<WidgetId>) {
+        self.tab_within = id;
     }
 
     /// The left edge of the area of the window where this area is, or would be after
@@ -1122,7 +1131,9 @@ impl Tree {
 
     fn move_focus(&mut self, back: bool, services: &mut Services, outcome: &mut Outcome) {
         let mut order = Vec::new();
-        self.collect(ROOT, &mut order);
+        // Another window is not covered by it.
+        let within = self.tab_within.filter(|_| self.front == 0.0);
+        self.collect(within.unwrap_or(ROOT), &mut order);
         // Everything is counted, because the place may be a hidden widget.
         let index = |id| order.iter().position(|other| *other == id).unwrap_or(0);
         let (before, after) = match self.focused.map(Place::At).or(self.place) {

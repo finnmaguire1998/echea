@@ -1476,6 +1476,18 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         debug_assert!(made.is_ok(), "{command:?} was refused: {made:?}");
         edits.push(command);
     };
+    // What was typed about sounds. Notes that go are taken away first, to make room.
+    for (file, _) in from.sound_notes() {
+        if to.sound_note(file).is_none() {
+            let gone = Command::SetSoundNote(file.into(), Default::default());
+            edit(&mut song, gone);
+        }
+    }
+    for (file, note) in to.sound_notes() {
+        if from.sound_note(file) != Some(note) {
+            edit(&mut song, Command::SetSoundNote(file.into(), note.clone()));
+        }
+    }
     // A track with another instrument than before is taken out and put back. Other recordings
     // make it another instrument.
     let ids = |track: &Track| {
@@ -2182,12 +2194,21 @@ mod tests {
             random % limit
         };
         let (mut shared, mut apart, mut sounds) = (0, 0, 0);
-        for _ in 0..1000 {
+        for i in 0..1000 {
             let mut song = || {
                 let (tracks, first_id) = (below(20), below(4) * 6);
                 random_song(&mut below, tracks, first_id)
             };
-            let (from, to) = (song(), song());
+            let (mut from, mut to) = (song(), song());
+            // Typed about files that the other song may also have a note of, or not.
+            for (song, n) in [(&mut from, i % 5), (&mut to, i % 7)] {
+                let note = fq_model::SoundNote {
+                    source: format!("{}", n % 2),
+                    licence: String::new(),
+                };
+                let file = format!("{:016x}.wav", n % 3);
+                song.apply(Command::SetSoundNote(file, note)).unwrap();
+            }
             let common = from.tracks().any(|(id, _)| to.track(id).is_some());
             *(if common { &mut shared } else { &mut apart }) += 1;
             sounds += from

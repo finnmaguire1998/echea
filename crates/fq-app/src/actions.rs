@@ -145,6 +145,8 @@ pub enum ActionId {
     ImportMidi,
     SaveClipMidi,
     SaveSongMidi,
+    /// Open the window of the sounds that the song uses.
+    SongSounds,
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
@@ -300,6 +302,7 @@ pub fn all() -> Vec<ActionId> {
         ImportMidi,
         SaveClipMidi,
         SaveSongMidi,
+        SongSounds,
         Metronome,
         CountIn(0),
         CountIn(1),
@@ -458,6 +461,7 @@ impl ActionId {
             Self::ImportMidi => "song.import_midi",
             Self::SaveClipMidi => "song.save_clip_midi",
             Self::SaveSongMidi => "song.save_song_midi",
+            Self::SongSounds => "song.sounds",
             Self::Metronome => "song.metronome",
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
@@ -649,6 +653,7 @@ impl ActionId {
             | Self::ImportMidi
             | Self::SaveClipMidi
             | Self::SaveSongMidi
+            | Self::SongSounds
             | Self::Metronome
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
@@ -757,6 +762,7 @@ impl ActionId {
             Self::ImportMidi => "open bring in mid loop tune",
             Self::SaveClipMidi => "export mid part",
             Self::SaveSongMidi => "export mid",
+            Self::SongSounds => "recordings samples licence source files credits release",
             Self::Metronome => "click beat count",
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
@@ -1441,6 +1447,7 @@ mod tests {
             "song.import_midi",
             "song.save_clip_midi",
             "song.save_song_midi",
+            "song.sounds",
             "song.metronome",
             "song.count_in_0",
             "song.count_in_1",

@@ -20,11 +20,12 @@ mod recorded;
 mod sorted;
 mod sound;
 mod sound_clip;
+mod sound_note;
 mod timing;
 mod track;
 mod zone;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Range;
 
@@ -43,6 +44,7 @@ pub use pad::{Pad, PadId, PadInfo};
 pub use recorded::{Recorded, Recording};
 pub use sound::{ControlId, DeviceId, PresetId, Sound};
 pub use sound_clip::{SoundClip, SoundTimes};
+pub use sound_note::SoundNote;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
 pub use zone::{SoundFile, Zone};
@@ -140,6 +142,9 @@ pub enum Command {
     SetTempo(Tempo),
     /// The key of the song, or none.
     SetKey(Option<Key>),
+    /// Says where a sound came from and what its licence is. An empty note takes it away.
+    /// The name is the file's in `media/`.
+    SetSoundNote(String, SoundNote),
     /// Gives a clip a key of its own, which can be none, or has it follow the song again.
     SetPartKey(ClipId, Option<Option<Key>>),
     /// Changes the volume of the whole song, in decibels. The limits are those of a track.
@@ -246,6 +251,8 @@ pub enum EditError {
     BadZone,
     /// An instrument has no recordings, too many, or one that is not allowed.
     BadRecording,
+    /// A note about a sound is too long, has a line break, or there are too many.
+    BadSoundNote,
     /// The song already has [`Song::MOST_SOUND`], or [`Song::MOST_TIMELINE_SOUND`].
     TooMuchSound,
     /// The song already has [`Song::MOST_SOUND_FILES`].
@@ -303,6 +310,7 @@ impl fmt::Display for EditError {
             Self::TooManySounds => "the song has no room for more sound files",
             Self::MissingPad => "that pad no longer exists",
             Self::BadPad => "a pad cannot be like that there",
+            Self::BadSoundNote => "that cannot be written beside a sound",
             Self::NoteTaken => "another pad has that note",
             Self::TooManyPads => "there is no room for more pads",
         })
@@ -328,6 +336,8 @@ pub struct Song {
     next_note: u64,
     next_device: u64,
     next_pad: u64,
+    /// By the file's name in `media/`.
+    sound_notes: BTreeMap<String, SoundNote>,
 }
 
 /// Compares what the songs contain. The next free ids are only bookkeeping, and
@@ -339,6 +349,7 @@ impl PartialEq for Song {
             && self.main_volume_db == other.main_volume_db
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
+            && self.sound_notes == other.sound_notes
     }
 }
 
@@ -364,6 +375,7 @@ impl Default for Song {
             next_note: 0,
             next_device: 1,
             next_pad: 0,
+            sound_notes: BTreeMap::new(),
         }
     }
 }
@@ -749,6 +761,7 @@ impl Song {
             Command::SetTiming(clip, timing) => self.set_timing(clip, timing)?,
             Command::SetKey(key) => Command::SetKey(std::mem::replace(&mut self.key, key)),
             Command::SetPartKey(clip, key) => self.set_part_key(clip, key)?,
+            Command::SetSoundNote(file, note) => self.set_sound_note(file, note)?,
             Command::SetTempo(tempo) => {
                 Command::SetTempo(std::mem::replace(&mut self.tempo, tempo))
             }
