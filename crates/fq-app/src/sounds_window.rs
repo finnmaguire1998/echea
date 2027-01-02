@@ -109,8 +109,7 @@ impl SoundsWindow {
                 let typed = note(&file).cloned().unwrap_or_default();
                 let boxes = [("Source", typed.source), ("Licence", typed.licence)];
                 let boxes = boxes.map(|(label, typed)| {
-                    let label_of = format!("{label} of {}", used.name);
-                    let field = tree.add(row, TextField::new(label_of, label));
+                    let field = tree.add(row, TextField::new(label, "Not known"));
                     tree.change::<TextField>(field, services, |field, ctx| {
                         field.set_text(&typed, ctx);
                     });
@@ -294,12 +293,14 @@ impl Widget for SoundRow {
             // Room for the rings around them.
             let edge = look::RING_REACH;
             let width = (max.w - 2.0 * edge - GAP) / 2.0;
-            let size = Size::new(width, look::CONTROL_HEIGHT);
+            // As tall as each asks to be, with its name above it.
+            let size = Size::new(width, f32::INFINITY);
+            let mut tallest = 0.0_f32;
             for (field, left) in [(source, edge), (licence, edge + width + GAP)] {
-                ctx.layout_child(field, size);
+                tallest = tallest.max(ctx.layout_child(field, size).h);
                 ctx.place_child(field, left, height);
             }
-            height += look::CONTROL_HEIGHT + edge;
+            height += tallest + edge;
         }
         Size::new(max.w, height)
     }

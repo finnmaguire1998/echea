@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use fq_model::{SoundFile, Zone};
-use fq_ui::tree::Key;
+use fq_ui::{look, tree::Key};
 
 use super::{drop_tests::write, file_tests::Folder, menu_tests::Board, tests::Test, *};
 
@@ -163,6 +163,11 @@ fn nothing_is_cut_off_in_the_smallest_window() {
     t.open_sounds();
     let (words, boxes) = t.studio.sounds_window.entry(0);
     let [copy, close] = t.studio.sounds_window.buttons();
+    for id in boxes.unwrap() {
+        // Its name above, and the whole box below that.
+        let area = t.studio.tree.rect(id);
+        assert!(area.h > look::CONTROL_HEIGHT, "{area:?}");
+    }
     for id in [words, copy, close].into_iter().chain(boxes.unwrap()) {
         let area = t.studio.tree.rect(id);
         assert!(area.x >= 0.0 && area.x + area.w <= width, "{area:?}");
