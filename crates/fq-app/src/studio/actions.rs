@@ -443,6 +443,14 @@ impl<O: Output> Studio<O> {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
             }
+            ActionId::NameChords => {
+                let on = self.played_name.is_on();
+                return either(
+                    on,
+                    "Stop naming the chords you play",
+                    "Name the chords you play",
+                );
+            }
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
                 let shown = panel.is_some_and(|panel| panel.show_keys);
@@ -1248,6 +1256,7 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::NameChords => self.played_name.switch(self.folder.as_deref()),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),

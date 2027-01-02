@@ -149,6 +149,8 @@ pub enum ActionId {
     MixerWindow,
     Expand,
     ShowKeys,
+    /// Whether the status line names the chords that are played.
+    NameChords,
     /// Show or hide the Instruments panel.
     Instruments,
     /// Show the panel's tab of the user's own files.
@@ -290,6 +292,7 @@ pub fn all() -> Vec<ActionId> {
         ClearPeak,
         Expand,
         ShowKeys,
+        NameChords,
         Instruments,
         ShowFiles,
         SearchPanel,
@@ -443,6 +446,7 @@ impl ActionId {
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
+            Self::NameChords => "view.chord_names",
             Self::Instruments => "view.instruments",
             Self::ShowFiles => "view.files",
             Self::SearchPanel => "view.search_panel",
@@ -613,6 +617,7 @@ impl ActionId {
             | Self::ClearPeak
             | Self::Expand
             | Self::ShowKeys
+            | Self::NameChords
             | Self::Instruments
             | Self::ShowFiles
             | Self::SearchPanel
@@ -718,6 +723,7 @@ impl ActionId {
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
+            Self::NameChords => "notes interval harmony status line",
             Self::Instruments => "panel browser sounds library presets",
             Self::ShowFiles => "folders samples browser",
             Self::SearchPanel => "find sounds samples folders",

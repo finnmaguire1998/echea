@@ -103,6 +103,7 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod played_name;
 mod reshaping;
 mod shortcuts;
 #[cfg(test)]
@@ -321,6 +322,8 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// What the status line calls the notes that are played.
+    played_name: played_name::PlayedName,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
@@ -579,6 +582,7 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            played_name: played_name::PlayedName::load(folder),
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
@@ -1403,8 +1407,9 @@ impl<O: Output> Studio<O> {
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
+        let named = self.played_name.wake(now);
         let soonest = [
-            live, midi, sound, opening, export, notice, help, loading, output, reading,
+            live, midi, sound, opening, export, notice, help, loading, output, reading, named,
         ];
         let soonest = soonest.into_iter().flatten().min();
         soonest.map_or(Wake::Never, Wake::After)
@@ -2246,6 +2251,7 @@ impl<O: Output> Studio<O> {
         changed |= self.roll().light(lit);
         changed |= self.light_pads();
         self.live.check_room(self.history.song());
+        self.follow_played_name(Instant::now());
         let exporting = self.is_exporting();
         if self.shows_exporting != exporting {
             changed = true;
@@ -2315,8 +2321,9 @@ impl<O: Output> Studio<O> {
             .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
+        let news = news.or(unkept).or(self.played_name.text());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -2884,6 +2891,8 @@ mod pad_key_tests;
 mod pad_tests;
 #[cfg(test)]
 mod pad_track_tests;
+#[cfg(test)]
+mod played_name_tests;
 #[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
