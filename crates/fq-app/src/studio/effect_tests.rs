@@ -788,7 +788,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 9] = [
+const OTHERS: [(usize, &[&str], &str, &str); 12] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -843,6 +843,19 @@ const OTHERS: [(usize, &[&str], &str, &str); 9] = [
         &["Add Soften S", "de-esser", "deesser", "sibilance"],
         "Soften S",
         "freequency.soften_s",
+    ),
+    (
+        10,
+        &["Add a cloud", "granular", "grains"],
+        "Cloud",
+        "freequency.cloud",
+    ),
+    (11, &["Add a halo", "shimmer"], "Halo", "freequency.halo"),
+    (
+        12,
+        &["Add a smear", "diffusion", "blur"],
+        "Smear",
+        "freequency.smear",
     ),
 ];
 

@@ -9,6 +9,7 @@ mod carry_over;
 mod chain;
 mod click_file;
 mod clip_drag;
+mod cloud_picture;
 mod compressor_panel;
 mod control;
 mod crowded;

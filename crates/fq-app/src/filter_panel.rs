@@ -164,7 +164,7 @@ impl Parts {
             let (cell, control) = Cell::new(tree, card, &device.id, parameter(*id));
             shown.controls.push(control);
             match cell {
-                Cell::Dial(id) | Cell::Main(id) => id,
+                Cell::Dial(id) | Cell::Wide(id) | Cell::Main(id) => id,
                 Cell::Menu { .. } => unreachable!("a panel's dials are numbers"),
             }
         });

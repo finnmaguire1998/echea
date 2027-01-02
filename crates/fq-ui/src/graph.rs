@@ -53,6 +53,9 @@ pub enum Drawing {
     /// Flat marks, as notes are drawn. Each has where it starts, its middle from bottom to top,
     /// and its length.
     Notes(Vec<[f32; 3]>),
+    /// Lines from left to right, from the lowest to the highest. Each is filled down to the one
+    /// below it, and has how strong its colour is, from 0 to 1.
+    Layers(Vec<(Vec<[f32; 2]>, f32)>),
 }
 
 /// A point to drag.
@@ -780,6 +783,20 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
                 scene.fill(bar, 3.0_f32.min(width / 2.0).min(tall / 2.0), color);
             }
         }
+        Drawing::Layers(layers) => {
+            // The highest first, and each covers the lower part of the one before.
+            for (points, strength) in layers.iter().rev() {
+                let points: Vec<_> = points.iter().map(|point| at(*point)).collect();
+                for ends in points.windows(2) {
+                    let color = fill.mix(line, *strength);
+                    fill_below(scene, ends[0], ends[1], bottom, color);
+                }
+            }
+            if let Some((points, _)) = layers.last() {
+                let points: Vec<_> = points.iter().map(|point| at(*point)).collect();
+                join(scene, &points, line);
+            }
+        }
         Drawing::Notes(notes) => {
             let tall = NOTE.min(area.h);
             for [start, middle, length] in notes {
@@ -1158,6 +1175,12 @@ mod tests {
             Drawing::Bars(vec![[0.0, 1.0], [0.5, 0.0]]),
             Drawing::Notes(vec![]),
             Drawing::Notes(vec![[0.0, 0.0, 0.5], [0.5, 1.0, 0.0]]),
+            Drawing::Layers(vec![]),
+            Drawing::Layers(vec![
+                (vec![], 0.0),
+                (vec![[0.0, 0.5], [1.0, 0.0]], 0.5),
+                (vec![[0.0, 1.0], [1.0, 0.2]], 1.0),
+            ]),
         ];
         for drawing in drawings {
             let (mut f, id) = graph();

@@ -25,6 +25,9 @@ pub const CELL: f32 = 84.0;
 /// The height of a main dial, and of any line that could have one.
 pub const MAIN_HEIGHT: f32 = 92.0;
 const DIAL_WIDTH: f32 = 88.0;
+/// The same for a dial whose name has more letters than most.
+const WIDE_WIDTH: f32 = 128.0;
+const LONG_NAME: usize = 20;
 const MENU_WIDTH: f32 = 120.0;
 const MAIN_WIDTH: f32 = 88.0;
 /// How far down a cell its menu is, so that it lines up with the dials.
@@ -108,6 +111,8 @@ pub enum Cell {
     /// A large dial.
     Main(WidgetId),
     Dial(WidgetId),
+    /// The same, with a long name.
+    Wide(WidgetId),
     Menu {
         name: WidgetId,
         id: WidgetId,
@@ -126,7 +131,9 @@ impl Cell {
         let (cell, id) = match small_dial(parameter) {
             Some(dial) => {
                 let id = tree.add(parent, dial.also(also));
-                (Self::Dial(id), id)
+                let is_long = parameter.name.chars().count() > LONG_NAME;
+                let cell = if is_long { Self::Wide } else { Self::Dial };
+                (cell(id), id)
             }
             None => {
                 let name = tree.add(parent, Label::new(parameter.name.clone()));
@@ -181,7 +188,7 @@ impl Cell {
     /// The widget that holds the value.
     pub fn id(&self) -> WidgetId {
         match *self {
-            Self::Main(id) | Self::Dial(id) | Self::Menu { id, .. } => id,
+            Self::Main(id) | Self::Dial(id) | Self::Wide(id) | Self::Menu { id, .. } => id,
         }
     }
 
@@ -189,6 +196,7 @@ impl Cell {
         match self {
             Self::Main(_) => MAIN_WIDTH,
             Self::Dial(_) => DIAL_WIDTH,
+            Self::Wide(_) => WIDE_WIDTH,
             Self::Menu { .. } => MENU_WIDTH,
         }
     }
@@ -197,7 +205,11 @@ impl Cell {
         let max = Size::new(width, CELL);
         match *self {
             Self::Main(id) => drop_in(ctx, id, Size::new(width, MAIN_HEIGHT), x, y),
-            Self::Dial(id) => drop_in(ctx, id, max, x, y),
+            Self::Dial(id) | Self::Wide(id) => {
+                let size = ctx.layout_child(id, max);
+                // In the middle of a column that something wider shares.
+                ctx.place_child(id, x + (width - size.w) / 2.0, y);
+            }
             Self::Menu { name, id } => {
                 // Both are in the middle, as the words of a dial are.
                 let all = Size::new(f32::INFINITY, CELL);
@@ -382,7 +394,10 @@ fn number(value: f64, decimals: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{drum_kit::DrumKit, echo::Echo, sampler::Sampler, synth::Synth};
+    use fq_devices::{
+        cloud::Cloud, drum_kit::DrumKit, echo::Echo, halo::Halo, sampler::Sampler, smear::Smear,
+        synth::Synth,
+    };
     use fq_engine::device::Device;
     use fq_gfx::TextSystem;
 
@@ -397,6 +412,9 @@ mod tests {
             DrumKit::new().descriptor(),
             Echo::new().descriptor(),
             Sampler::new().descriptor(),
+            Cloud::new().descriptor(),
+            Halo::new().descriptor(),
+            Smear::new().descriptor(),
         ];
         let parameters: Vec<_> = devices.iter().flat_map(|d| d.parameters.clone()).collect();
         for parameter in &parameters {
@@ -406,7 +424,9 @@ mod tests {
                 assert!(width(&parameter.name) <= MENU_WIDTH, "{}", parameter.name);
                 continue;
             };
-            assert!(width(&parameter.name) <= DIAL_WIDTH, "{}", parameter.name);
+            let is_long = parameter.name.chars().count() > LONG_NAME;
+            let room = if is_long { WIDE_WIDTH } else { DIAL_WIDTH };
+            assert!(width(&parameter.name) <= room, "{}", parameter.name);
             for part in 0..=20 {
                 let value = min + (max - min) * part as f32 / 20.0;
                 let value = shown(value.into(), unit, false);

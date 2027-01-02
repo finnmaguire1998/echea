@@ -26,7 +26,7 @@ use fq_engine::dealer::Dealer;
 use fq_engine::device::{Device, DeviceKind};
 use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
 use fq_engine::live::LiveReceiver;
-use fq_engine::meter::{Peak, Reading};
+use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
 use fq_engine::plan::{GraphSpec, Node, NodeId, compile};
 use fq_engine::player::{
@@ -1011,6 +1011,17 @@ impl Band {
                 .reduce(Reading::and)
         });
         readings.reduce(Reading::and)
+    }
+
+    /// The pieces that this effect of the watched track, or of one of its pads, started since
+    /// the last call. Most effects never play any.
+    pub fn take_device_pieces(&mut self, device: DeviceId) -> Vec<Piece> {
+        let pieces = self.watched_members().flat_map(|member| {
+            let pads = member.rack.iter();
+            let pads = pads.flat_map(move |rack| rack.take_pieces(device));
+            member.row.take_pieces(device).chain(pads)
+        });
+        pieces.collect()
     }
 
     /// The members that play the track that someone watches.

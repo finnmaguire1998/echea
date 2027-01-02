@@ -1559,9 +1559,10 @@ impl<O: Output> Studio<O> {
         let sound = std::cell::RefCell::new(&mut self.sound);
         let take = |device| sound.borrow_mut().take_device_peak(device);
         let read = |effect| sound.borrow_mut().take_device_reading(effect);
-        let heard = self
-            .sound_panel
-            .follow_levels(&mut self.tree, (now, playing), take, read);
+        let pieces = |effect| sound.borrow_mut().take_device_pieces(effect);
+        let heard =
+            self.sound_panel
+                .follow_levels(&mut self.tree, (now, playing), take, read, pieces);
         heard || listens || mixed
     }
 
@@ -3022,6 +3023,8 @@ mod card_tests;
 mod change_key_tests;
 #[cfg(test)]
 mod clip_tests;
+#[cfg(test)]
+mod cloud_tests;
 #[cfg(test)]
 mod compressor_tests;
 #[cfg(test)]

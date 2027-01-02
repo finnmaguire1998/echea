@@ -68,7 +68,7 @@ const SILENT: f32 = 1e-15;
 /// Far louder than any music. It keeps the sums finite.
 const LOUDEST: f32 = 1e6;
 /// 60 dB, as a natural logarithm.
-const LN_60_DB: f64 = 6.907_755;
+pub(crate) const LN_60_DB: f64 = 6.907_755;
 
 /// Puts a sound in a room.
 pub struct Reverb {
@@ -224,7 +224,7 @@ fn line_samples(ms: &[f64; LINES], size: f64, rate: f64) -> [usize; LINES] {
 }
 
 /// The first prime from here. One is never far, and there are few sums for each.
-fn next_prime(from: usize) -> usize {
+pub(crate) fn next_prime(from: usize) -> usize {
     let is_prime = |number: usize| {
         (3..)
             .step_by(2)
@@ -392,18 +392,18 @@ fn mixed(input: f32, dry: f32, room: f32) -> f32 {
     narrowed(f64::from(input) * f64::from(dry) + f64::from(room))
 }
 
-fn without_tiny(sample: f32) -> f32 {
+pub(crate) fn without_tiny(sample: f32) -> f32 {
     if sample.abs() < SILENT { 0.0 } else { sample }
 }
 
 /// Turns each click into many that fade, without changing how loud any frequency is.
-struct Spread {
-    memory: Line,
+pub(crate) struct Spread {
+    pub(crate) memory: Line,
     distance: usize,
 }
 
 impl Spread {
-    fn new(ms: f64, rate: f64) -> Self {
+    pub(crate) fn new(ms: f64, rate: f64) -> Self {
         let distance = ((ms * rate / 1_000.0) as usize).max(1);
         Self {
             memory: Line::new(distance),
@@ -411,7 +411,7 @@ impl Spread {
         }
     }
 
-    fn process(&mut self, input: f32) -> f32 {
+    pub(crate) fn process(&mut self, input: f32) -> f32 {
         let [before] = self.memory.read(self.distance);
         let new = without_tiny(input - SPREAD_GAIN * before);
         self.memory.write([new]);
@@ -420,7 +420,7 @@ impl Spread {
 }
 
 /// The latest samples of lines that are written together. The oldest are replaced first.
-struct Line<const N: usize = 1> {
+pub(crate) struct Line<const N: usize = 1> {
     /// Its length is a power of 2.
     sound: Vec<[f32; N]>,
     /// Where the next samples go.
@@ -431,7 +431,7 @@ struct Line<const N: usize = 1> {
 
 impl<const N: usize> Line<N> {
     /// Remembers at least this many.
-    fn new(length: usize) -> Self {
+    pub(crate) fn new(length: usize) -> Self {
         let mut sound = vec![[0.0; N]; length.next_power_of_two()];
         // The system only finds the memory when it is first written to, which can be slow.
         // So write to it here, and not on the audio thread. `black_box` stops the compiler
@@ -445,12 +445,12 @@ impl<const N: usize> Line<N> {
     }
 
     /// Quick, because it leaves the old sound where it is.
-    fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         self.known = 0;
     }
 
     /// What was written this many samples ago, where 1 is the latest.
-    fn read(&self, distance: usize) -> [f32; N] {
+    pub(crate) fn read(&self, distance: usize) -> [f32; N] {
         if distance > self.known {
             return [0.0; N];
         }
@@ -459,7 +459,7 @@ impl<const N: usize> Line<N> {
     }
 
     /// The same for one of the lines.
-    fn read_one(&self, line: usize, distance: usize) -> f32 {
+    pub(crate) fn read_one(&self, line: usize, distance: usize) -> f32 {
         if distance > self.known {
             return 0.0;
         }
@@ -468,7 +468,7 @@ impl<const N: usize> Line<N> {
         samples.copied().unwrap_or(0.0)
     }
 
-    fn write(&mut self, samples: [f32; N]) {
+    pub(crate) fn write(&mut self, samples: [f32; N]) {
         if let Some(place) = self.sound.get_mut(self.next) {
             *place = samples;
         }
@@ -499,15 +499,21 @@ impl Shape {
     /// `turn` is the cosine of how far Tone turns with each sample.
     fn set_filters(&mut self, turn: f64) {
         for (gain, kept) in self.gains.iter().zip(&mut self.kept) {
-            // At Tone, the filter turns it down by the same again. This solves
-            // (1 - p)² = g² (1 - 2 p turn + p²) for p, which is what the filter keeps.
-            let g = f64::from(*gain);
-            let a = 1.0 - g * g;
-            let b = 1.0 - g * g * turn;
-            let p = (b - (b * b - a * a).max(0.0).sqrt()) / a;
-            *kept = p.clamp(0.0, 0.9999) as f32;
+            *kept = kept_for(*gain, turn);
         }
     }
+}
+
+/// How much of the last sample the filter of a line keeps. At Tone, it turns the sound down by
+/// the same again as the line's gain. `turn` is the cosine of how far Tone turns with each
+/// sample.
+pub(crate) fn kept_for(gain: f32, turn: f64) -> f32 {
+    // This solves (1 - p)² = g² (1 - 2 p turn + p²) for p.
+    let g = f64::from(gain);
+    let a = 1.0 - g * g;
+    let b = 1.0 - g * g * turn;
+    let p = (b - (b * b - a * a).max(0.0).sqrt()) / a;
+    p.clamp(0.0, 0.9999) as f32
 }
 
 struct Room {

@@ -174,6 +174,15 @@ impl History {
         bars
     }
 
+    /// The level at each of the last `count` places, oldest first. Where nothing was heard yet,
+    /// it is 0.
+    pub fn latest(&self, count: usize) -> impl Iterator<Item = f32> {
+        let missing = count.saturating_sub(self.places.len());
+        let older = self.places.len().saturating_sub(count);
+        let levels = self.places.iter().skip(older).map(|place| place.level);
+        std::iter::repeat_n(0.0, missing).chain(levels)
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.places.len()
@@ -596,6 +605,18 @@ mod tests {
             let marked = history.bars(240.0)[0].marked;
             assert_eq!(marked, expected, "{level}, {down_db} dB");
         }
+    }
+
+    #[test]
+    fn the_latest_levels_end_with_now() {
+        let start = Instant::now();
+        let mut history = History::default();
+        for (place, level) in [0.1, 0.2, 0.3].into_iter().enumerate() {
+            let at = start + Duration::from_secs_f64(place as f64 / 60.0 + 0.001);
+            history.hear(reading(level, 0.0), at);
+        }
+        assert_eq!(history.latest(2).collect::<Vec<_>>(), [0.2, 0.3]);
+        assert_eq!(history.latest(4).collect::<Vec<_>>(), [0.0, 0.1, 0.2, 0.3]);
     }
 
     #[test]

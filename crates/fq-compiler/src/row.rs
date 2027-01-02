@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use fq_engine::device::{Device, ParameterDescriptor, ParameterId};
 use fq_engine::effect::{EffectControls, EffectNode, EffectState};
-use fq_engine::meter::{Peak, Reading};
+use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::plan::{Node, NodeId};
 use fq_engine::song_time::SongTime;
 use fq_model::{ControlId, DeviceId, Effect, Sound, Track};
@@ -178,6 +178,12 @@ impl Row {
         let places = self.places.iter().filter(|place| place.id == id);
         let readings = places.filter_map(|place| place.effect.take_reading());
         readings.reduce(Reading::and)
+    }
+
+    /// The pieces that this effect started since the last call, while watched.
+    pub fn take_pieces(&self, id: DeviceId) -> impl Iterator<Item = Piece> + '_ {
+        let places = self.places.iter().filter(move |place| place.id == id);
+        places.flat_map(|place| place.effect.take_pieces())
     }
 
     /// Effects that this version cannot play, so the sound goes past them.
