@@ -573,6 +573,11 @@ impl<O: Output> Studio<O> {
         self.tracks.list.timeline().set_cursor(at);
         let counts = self.sound.count_left().is_some();
         if self.is_playing() && (counts || self.plays_from(at)) {
+            // A take of set length cannot count its bars over a jump.
+            if self.live.is_set_take() {
+                self.stop_recording();
+            }
+            self.let_go_of_rubbing();
             self.live.song_stops();
             self.sound.set_playing(Some(at), self.history.song());
         }
