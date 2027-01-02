@@ -386,3 +386,18 @@ fn a_full_song_says_why_there_is_no_copy_without_clips() {
     assert_eq!(t.studio.song().tracks().count(), Song::MOST_TRACKS);
     assert_eq!(t.studio.refusal(EMPTY), Some("A song can have 16 tracks."));
 }
+
+#[test]
+fn start_empty_leaves_a_song_with_a_lock_as_it_was() {
+    for whole_track in [true, false] {
+        let mut t = two_tracks();
+        let lock = match whole_track {
+            true => Command::LockTrack(first(&t), true),
+            false => Command::LockClip(clip(&t), true),
+        };
+        t.studio.apply(lock);
+        let before = t.studio.song().clone();
+        t.studio.start_empty(&mut t.text);
+        assert_eq!(t.studio.song(), &before, "{whole_track}");
+    }
+}

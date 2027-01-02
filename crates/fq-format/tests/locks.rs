@@ -65,3 +65,40 @@ fn locks_come_back_from_the_journal() {
     }
     assert_eq!(opened.unsaved, Some(song));
 }
+
+#[test]
+fn a_locked_track_or_clip_that_is_added_comes_back_locked_from_the_journal() {
+    let folder = Folder::new();
+    let mut song = Song::default();
+    let (track, _) = song.tracks().next().unwrap();
+    let mut project = create(&folder.join("Song.echea"), &song).unwrap();
+
+    let times = ClipTimes::new(fq_time::bar_start(4), fq_time::bar_start(1));
+    let mut clip = locked_song();
+    let clip = clip
+        .tracks()
+        .next()
+        .unwrap()
+        .1
+        .clips()
+        .last()
+        .unwrap()
+        .1
+        .clone();
+    assert!(clip.is_locked() && clip.times() == times);
+    let Command::AddTrack(new, place, copy) = song.copy_track(track, "Copy".into()).unwrap() else {
+        panic!("not a new track");
+    };
+    let add = Command::AddTrack(new, place, Box::new(copy.with_lock(true)));
+    song.apply(add.clone()).unwrap();
+    // The copy has taken ids, so this one comes after.
+    let next = Command::AddClip(track, song.new_clip_id(), Box::new(clip));
+    song.apply(next.clone()).unwrap();
+    let edits = [add, next];
+    // As when a song is recorded again from what differs.
+    project.record(&edits).unwrap();
+    drop(project);
+    let opened = fq_format::Project::open(&folder.join("Song.echea")).unwrap();
+    assert_eq!(opened.problems, [""; 0]);
+    assert_eq!(opened.unsaved, Some(song));
+}
