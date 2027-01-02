@@ -7,7 +7,7 @@
 
 use fq_model::{
     Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundTimes,
-    TrackId, words::Splice,
+    TrackId, VersionId, words::Splice,
 };
 use fq_time::Tempo;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
+        ClipData, ControlData, EffectData, InfoData, InstrumentData, LaneData, LoopData, MovesData,
         MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
         SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text, pad_ids,
     },
@@ -29,10 +29,11 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, version 19 no swing, and version 20 no words. Edits that follow recovered
+/// no clips of sound, version 19 no swing, version 20 no words, and version 21 no versions of a
+/// track, takes or inputs. Edits that follow recovered
 /// ones go into the same file, so lines of this version can come after a first line that says an
 /// older one.
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -171,6 +172,15 @@ enum Line {
     },
     RemovePad(u64),
     ChangePad(PadInfoData),
+    /// Adds a version to a track, which does not play yet.
+    AddVersion {
+        track: u64,
+        version: LaneData,
+    },
+    /// The track, and its version.
+    RemoveVersion(u64, u64),
+    SwitchVersion(u64, u64),
+    RenameVersion(u64, u64, String),
     /// The project file with this fingerprint has all of the edits above. This
     /// is written just before the file is replaced. If a crash comes between
     /// the two, the file still has its old fingerprint.
@@ -315,6 +325,19 @@ impl Line {
             Self::ChangePad(info) => {
                 let (id, info) = info.parts()?;
                 Command::ChangePad(id, info)
+            }
+            Self::AddVersion { track, version } => {
+                let (id, version) = version.parts()?;
+                Command::AddVersion(TrackId::new(track), id, Box::new(version))
+            }
+            Self::RemoveVersion(track, id) => {
+                Command::RemoveVersion(TrackId::new(track), VersionId::new(id))
+            }
+            Self::SwitchVersion(track, id) => {
+                Command::SwitchVersion(TrackId::new(track), VersionId::new(id))
+            }
+            Self::RenameVersion(track, id, name) => {
+                Command::RenameVersion(TrackId::new(track), VersionId::new(id), name)
             }
             Self::Edits(_) | Self::Again { .. } | Self::Saved(_) => return None,
         })
@@ -469,6 +492,15 @@ fn line(edit: &Command) -> Line {
             pad: Box::new(PadData::new(*id, pad)),
             cuts: pad.cuts().map(PadId::number).collect(),
         },
+        Command::AddVersion(track, id, version) => Line::AddVersion {
+            track: track.number(),
+            version: LaneData::other(*id, version),
+        },
+        Command::RemoveVersion(track, id) => Line::RemoveVersion(track.number(), id.number()),
+        Command::SwitchVersion(track, id) => Line::SwitchVersion(track.number(), id.number()),
+        Command::RenameVersion(track, id, name) => {
+            Line::RenameVersion(track.number(), id.number(), name.clone())
+        }
         Command::RemovePad(id) => Line::RemovePad(id.number()),
         Command::ChangePad(id, info) => Line::ChangePad(PadInfoData::new(*id, info)),
         Command::SetZone(device, zone) => {

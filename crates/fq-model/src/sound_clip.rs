@@ -129,7 +129,8 @@ impl Track {
         } else {
             self.sound_clips.is_empty()
         };
-        good.then_some(()).ok_or(EditError::NotesOrSound)
+        good.then_some(()).ok_or(EditError::NotesOrSound)?;
+        self.versions.check(self.is_sound())
     }
 }
 
@@ -152,8 +153,10 @@ impl Song {
         sounds.filter(move |sound| seen.insert(&sound.file))
     }
 
+    /// Those of every version of every track.
     pub(crate) fn all_sound_clips(&self) -> impl Iterator<Item = &(ClipId, SoundClip)> + '_ {
-        self.tracks.iter().flat_map(|(_, track)| &track.sound_clips)
+        let tracks = self.tracks.iter();
+        tracks.flat_map(|(_, track)| track.every_sound_clip())
     }
 
     /// Where a clip's track is in the list, and where the clip is in that track.
@@ -176,7 +179,7 @@ impl Song {
             return Err(EditError::NotesOrSound);
         }
         let new = [(id, clip)];
-        let next = self.check_sound_clips(&new)?;
+        let next = self.check_sound_clips(new.iter(), None)?;
         let [(id, clip)] = new;
         self.check_start(track, clip.times.start, None)?;
         self.start_ids_at(TrackId(0), next, NoteId(0), DeviceId(0));
@@ -228,20 +231,23 @@ impl Song {
     }
 
     /// Whether these clips could all join the song, wherever they are. Returns the id that the
-    /// next clip may have.
-    pub(crate) fn check_sound_clips(
-        &self,
-        clips: &[(ClipId, SoundClip)],
+    /// next clip may have. One that is there can be left out, to take its place.
+    pub(crate) fn check_sound_clips<'a>(
+        &'a self,
+        clips: impl Iterator<Item = &'a (ClipId, SoundClip)> + Clone,
+        except: Option<ClipId>,
     ) -> Result<ClipId, EditError> {
-        if clips.is_empty() {
+        let count = clips.clone().count();
+        if count == 0 {
             return Ok(ClipId(0));
         }
-        if self.clip_count() + clips.len() > Self::MOST_CLIPS {
+        let old = usize::from(except.is_some());
+        if self.clip_count() - old + count > Self::MOST_CLIPS {
             return Err(EditError::TooManyClips);
         }
-        let mut ids: BTreeSet<_> = self.clip_ids().collect();
+        let mut ids: BTreeSet<_> = self.clip_ids().filter(|id| Some(*id) != except).collect();
         let mut next = 0;
-        for (id, clip) in clips {
+        for (id, clip) in clips.clone() {
             if !ids.insert(*id) {
                 return Err(EditError::IdInUse);
             }
@@ -249,7 +255,8 @@ impl Song {
             clip.check()?;
         }
         let mut files = BTreeMap::new();
-        for (_, clip) in self.all_sound_clips().chain(clips) {
+        let others = self.all_sound_clips().filter(|(id, _)| Some(*id) != except);
+        for (_, clip) in others.chain(clips) {
             // A damaged song can say two things about one file.
             let frames = files.entry(clip.sound.file.as_str()).or_insert(0);
             *frames = clip.sound.frames.max(*frames);
@@ -267,10 +274,7 @@ impl Song {
 
     /// How many clips there are, of notes and of sound.
     pub(crate) fn clip_count(&self) -> usize {
-        let counts = self.tracks.iter();
-        counts
-            .map(|(_, track)| track.clips.len() + track.sound_clips.len())
-            .sum()
+        self.all_clips().count() + self.all_sound_clips().count()
     }
 
     /// Those of clips of notes, then those of clips of sound.

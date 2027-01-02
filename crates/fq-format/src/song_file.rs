@@ -9,7 +9,7 @@ use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
     Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, WordLine, Zone, words::Splice,
+    TrackInfo, Version, VersionId, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,9 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, and version 19 no words. In version 20 every track had one version,
+/// no clip had takes, and no track had an input.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -176,7 +177,7 @@ pub struct TrackData {
     parent: Option<u64>,
     output: String,
     active_lane: u64,
-    /// Takes. There is always one for now.
+    /// The versions of the track, in the order they were made. Only the active one plays.
     lanes: Vec<LaneData>,
     /// Clips for live performance. Always empty for now.
     slots: Vec<Value>,
@@ -272,9 +273,18 @@ pub struct EffectData {
     controls: BTreeMap<u32, f32>,
 }
 
+/// One version of a track. None of its names but `id` and `clips` is that of something else in
+/// the file, so that a damaged file can still be read.
 #[derive(Debug, Serialize, Deserialize)]
-struct LaneData {
+pub struct LaneData {
     id: u64,
+    /// Left out while it is the only one, and has the usual name. It is there from version 21 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version_name: Option<String>,
+    /// Another version plays. This says the same as the active lane of the track, for a file
+    /// where that is damaged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parked: bool,
     /// In order of their start.
     clips: Vec<ClipData>,
     /// Those of a sound track, in order of their start. Left out for any other track. They are
@@ -943,9 +953,60 @@ impl ClipData {
     }
 }
 
+impl LaneData {
+    fn new<'a>(
+        id: VersionId,
+        name: Option<&str>,
+        parked: bool,
+        clips: impl Iterator<Item = (ClipId, &'a Clip)>,
+        sounds: impl Iterator<Item = (ClipId, &'a SoundClip)>,
+    ) -> Self {
+        Self {
+            id: id.number(),
+            version_name: name.map(str::to_owned),
+            parked,
+            clips: clips.map(|(id, clip)| ClipData::new(id, clip)).collect(),
+            sounds: sounds
+                .map(|(id, clip)| SoundClipData::new(id, clip))
+                .collect(),
+        }
+    }
+
+    /// A version that does not play.
+    pub fn other(id: VersionId, version: &Version) -> Self {
+        let (clips, sounds) = (version.clips(), version.sound_clips());
+        Self::new(id, Some(version.name()), true, clips, sounds)
+    }
+
+    /// `None` if this version of the app cannot use all of it.
+    pub fn parts(self) -> Option<(VersionId, Version)> {
+        let id = (self.id < LARGEST_ID).then_some(VersionId::new(self.id))?;
+        let name = self.version_name.unwrap_or_else(|| Version::FIRST.into());
+        let mut version = Version::new(name);
+        for clip in self.clips {
+            let (id, clip) = clip.parts()?;
+            version = version.with_clip(id, clip);
+        }
+        for clip in self.sounds {
+            let (id, clip) = clip.parts()?;
+            version = version.with_sound_clip(id, clip);
+        }
+        Some((id, version))
+    }
+}
+
 impl TrackData {
     pub fn new(id: TrackId, track: &Track) -> Self {
-        let clips = track.clips();
+        let others = track.other_versions();
+        let mut lanes: Vec<_> = others.map(|(id, v)| LaneData::other(id, v)).collect();
+        let (own, name) = (track.versions())
+            .find(|(id, _)| *id == track.version())
+            .expect("one version of a track plays");
+        let is_plain = lanes.is_empty() && name == Version::FIRST;
+        let name = (!is_plain).then_some(name);
+        let place = lanes.partition_point(|lane| lane.id < own.number());
+        let own = LaneData::new(own, name, false, track.clips(), track.sound_clips());
+        lanes.insert(place, own);
         Self {
             info: InfoData::new(id, track.info()),
             instrument: Some(InstrumentData::new(
@@ -964,14 +1025,8 @@ impl TrackData {
                 .collect(),
             parent: None,
             output: MAIN_OUTPUT.into(),
-            active_lane: 0,
-            lanes: vec![LaneData {
-                id: 0,
-                clips: clips.map(|(id, clip)| ClipData::new(id, clip)).collect(),
-                sounds: (track.sound_clips())
-                    .map(|(id, clip)| SoundClipData::new(id, clip))
-                    .collect(),
-            }],
+            active_lane: track.version().number(),
+            lanes,
             slots: Vec::new(),
         }
     }
@@ -984,11 +1039,7 @@ impl TrackData {
             Some(instrument) => instrument.parts()?,
             None => Instrument::default(),
         };
-        let [lane] = <[LaneData; 1]>::try_from(self.lanes).ok()?;
-        let known = self.parent.is_none()
-            && self.output == MAIN_OUTPUT
-            && self.slots.is_empty()
-            && self.active_lane == lane.id;
+        let known = self.parent.is_none() && self.output == MAIN_OUTPUT && self.slots.is_empty();
         let mut track = instrument.track(info, new);
         for effect in self.effects {
             let (id, effect) = effect.parts()?;
@@ -998,15 +1049,23 @@ impl TrackData {
             let (id, pad) = pad.parts()?;
             track = track.with_pad(id, pad);
         }
-        for clip in lane.clips {
-            let (id, clip) = clip.parts()?;
-            track = track.with_clip(id, clip);
+        let mut has_active = false;
+        for lane in self.lanes {
+            let (id, version) = lane.parts()?;
+            if id.number() != self.active_lane || has_active {
+                track = track.with_other_version(id, version);
+                continue;
+            }
+            has_active = true;
+            track = track.with_version(id, version.name());
+            for (id, clip) in version.clips() {
+                track = track.with_clip(id, clip.clone());
+            }
+            for (id, clip) in version.sound_clips() {
+                track = track.with_sound_clip(id, clip.clone());
+            }
         }
-        for clip in lane.sounds {
-            let (id, clip) = clip.parts()?;
-            track = track.with_sound_clip(id, clip);
-        }
-        known.then_some((id, track))
+        (known && has_active).then_some((id, track))
     }
 }
 
@@ -1234,13 +1293,15 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
             (waits_for_instrument, waits_for_lane) = (true, true);
         }
         if lane {
-            // Each track has one lane. If this is another, the start of its track is
-            // damaged, and its clips are not for the one before.
-            if !std::mem::take(&mut waits_for_lane) {
+            let lane = before(object, "\"clips\":").unwrap_or_default();
+            // The lanes of a track are in order. If this is not the next one, the start of its
+            // track is damaged, and its clips are not for the one before.
+            if !std::mem::take(&mut waits_for_lane) && !reader.is_next_lane(&lane) {
                 reader.start_track(&json!({}));
             }
             waits_for_instrument = false;
-            reader.start_lane();
+            let is_parked = lane.get("parked") == Some(&json!(true));
+            reader.start_lane(&lane, !is_parked);
         }
         if let Some(clip) = clip {
             reader.start_clip(&clip);
@@ -1421,6 +1482,24 @@ pub fn has_high_ids(song: &Song) -> bool {
     track.max(clip).max(note).max(device).max(pad) >= HIGH_ID
 }
 
+/// The same clip, whose notes get these ids.
+fn with_low_notes(clip: &Clip, notes: &mut impl Iterator<Item = NoteId>) -> Clip {
+    // In this order, `zip` takes no id that it does not use.
+    let ids: Vec<_> = clip.notes().zip(notes).collect();
+    let notes = ids.iter().map(|((_, note), id)| (*id, *note));
+    let mut low = Clip::new(clip.times())
+        .with_moves_of(clip)
+        .with_timing(clip.timing())
+        .with_key(clip.own_key())
+        .with_notes(notes);
+    for ((old, _), id) in &ids {
+        if let Some(moves) = clip.note_moves(*old) {
+            low = low.with_note_moves(*id, moves.clone());
+        }
+    }
+    low
+}
+
 /// The same song with ids from 0. Journals for the original do not match it.
 pub fn with_low_ids(song: &Song) -> Song {
     let (mut clips, mut notes) = ((0..).map(ClipId::new), (0..).map(NoteId::new));
@@ -1453,23 +1532,26 @@ pub fn with_low_ids(song: &Song) -> Song {
             new = new.with_pad(pad_ids[&id], low);
         }
         for ((_, clip), id) in track.clips().zip(clips.by_ref()) {
-            // In this order, `zip` takes no id that it does not use.
-            let ids: Vec<_> = clip.notes().zip(notes.by_ref()).collect();
-            let notes = ids.iter().map(|((_, note), id)| (*id, *note));
-            let mut low = Clip::new(clip.times())
-                .with_moves_of(clip)
-                .with_timing(clip.timing())
-                .with_key(clip.own_key())
-                .with_notes(notes);
-            for ((old, _), id) in &ids {
-                if let Some(moves) = clip.note_moves(*old) {
-                    low = low.with_note_moves(*id, moves.clone());
-                }
-            }
-            new = new.with_clip(id, low);
+            new = new.with_clip(id, with_low_notes(clip, &mut notes));
         }
         for ((_, clip), id) in track.sound_clips().zip(clips.by_ref()) {
             new = new.with_sound_clip(id, clip.clone());
+        }
+        // Theirs are numbers within the track, and are low unless someone changed the file.
+        for (number, (id, name)) in (0..).zip(track.versions()) {
+            let id_now = VersionId::new(number);
+            let Some((_, version)) = track.other_versions().find(|(other, _)| *other == id) else {
+                new = new.with_version(id_now, name);
+                continue;
+            };
+            let mut low = Version::new(name);
+            for ((_, clip), id) in version.clips().zip(clips.by_ref()) {
+                low = low.with_clip(id, with_low_notes(clip, &mut notes));
+            }
+            for ((_, clip), id) in version.sound_clips().zip(clips.by_ref()) {
+                low = low.with_sound_clip(id, clip.clone());
+            }
+            new = new.with_other_version(id_now, low);
         }
         (TrackId::new(number), new)
     });
@@ -1550,6 +1632,10 @@ fn zone_of(value: &Value) -> Option<Zone> {
     Song::with_track(TrackId::new(0), track)
         .is_ok()
         .then_some(zone)
+}
+
+fn bad_version_name(track: &str) -> String {
+    format!("The name of a version of “{track}” could not be read, so it has the usual one.")
 }
 
 /// What to say about more sound files than this version can play. `name` is that of a track or
@@ -1871,7 +1957,17 @@ struct Reader {
     /// How many clips the tracks that were not skipped had so far.
     clips: usize,
     into: Into,
-    /// The file has this track's list of clips, and they were all where it says.
+    /// The latest version of this track, which the clips go to.
+    version: Option<VersionId>,
+    /// What the file calls it, until its track is in the song.
+    version_name: Option<String>,
+    /// The version of this track that plays.
+    active: Option<VersionId>,
+    /// The latest version was skipped, and so are its clips.
+    version_skipped: bool,
+    /// How many versions of this track were.
+    skipped_versions: usize,
+    /// The file has this version's list of clips, and they were all where it says.
     has_clips: bool,
     /// Clips of this track that go after the others, once those are known.
     lost: Vec<LostClip>,
@@ -1954,42 +2050,41 @@ impl Reader {
             }
         }
         let lanes = value.get("lanes").and_then(Value::as_array);
-        let sounds = lanes.and_then(|lanes| lanes.first()?.get("sounds")?.as_array());
-        self.has_sound = sounds.is_some_and(|sounds| !sounds.is_empty());
-        self.finish_track();
+        let sounds = lanes.into_iter().flatten();
+        let mut sounds = sounds.filter_map(|lane| lane.get("sounds")?.as_array());
+        self.has_sound = sounds.any(|sounds| !sounds.is_empty());
         fn list<'a>(value: Option<&'a Value>, name: &str) -> Option<&'a Vec<Value>> {
             value?.get(name)?.as_array()
         }
         let lanes = list(Some(value), "lanes").map_or(&[][..], Vec::as_slice);
         let active = value.get("active_lane");
-        let lane = lanes.iter().find(|lane| lane.get("id") == active);
-        let lane = lane.or(lanes.first());
-        let clips = list(lane, "clips");
-        if clips.is_some() {
-            self.start_lane();
-        }
-        let mut has_notes = true;
-        for clip in clips.into_iter().flatten() {
-            self.start_clip(clip);
-            let notes = list(Some(clip), "notes");
-            has_notes &= notes.is_some();
-            for note in notes.into_iter().flatten() {
-                self.add_note(ReadNote::new(note));
+        let is_active = |lane: &Value| lane.get("id") == active;
+        let active = lanes.iter().position(is_active).unwrap_or(0);
+        let mut good = is_active(lanes.get(active).unwrap_or(&Value::Null));
+        for (place, lane) in lanes.iter().enumerate() {
+            let clips = list(Some(lane), "clips");
+            if clips.is_some() || lanes.len() > 1 {
+                self.start_lane(lane, place == active);
+            }
+            good &= clips.is_some() && lane.get("sounds").is_none_or(Value::is_array);
+            for clip in clips.into_iter().flatten() {
+                self.start_clip(clip);
+                let notes = list(Some(clip), "notes");
+                good &= notes.is_some();
+                for note in notes.into_iter().flatten() {
+                    self.add_note(ReadNote::new(note));
+                }
+            }
+            for sound in list(Some(lane), "sounds").into_iter().flatten() {
+                self.add_sound_clip(sound);
             }
         }
-        for sound in list(lane, "sounds").into_iter().flatten() {
-            self.add_sound_clip(sound);
-        }
-        let sounds = lane.and_then(|lane| lane.get("sounds"));
+        self.finish_track();
         // Everything that has a place in the file but no use yet.
-        let known = lanes.len() == 1
-            && clips.is_some()
-            && has_notes
-            && sounds.is_none_or(Value::is_array)
+        let known = good
             && value.get("parent") == Some(&Value::Null)
             && value.get("output") == Some(&json!(MAIN_OUTPUT))
-            && value.get("slots") == Some(&json!([]))
-            && active.is_some_and(|id| lane.and_then(|lane| lane.get("id")) == Some(id));
+            && value.get("slots") == Some(&json!([]));
         if !known && let Some(name) = self.name() {
             self.problems.push(format!(
                 "Some of “{name}” is damaged, or not known to this version of Echea, so it \
@@ -2002,6 +2097,8 @@ impl Reader {
     /// read gets its usual value.
     fn start_track(&mut self, value: &Value) {
         self.end_track();
+        (self.version, self.version_name, self.active) = (None, None, None);
+        (self.version_skipped, self.skipped_versions) = (false, 0);
         self.tracks += 1;
         self.effects.clear();
         self.effect_count = 0;
@@ -2543,7 +2640,6 @@ impl Reader {
         let mut or_new =
             |id: Option<DeviceId>| id.or_else(|| new.next()).unwrap_or(DeviceId::new(next));
         instrument.id = Some(or_new(instrument.id));
-        let name = info.name.clone();
         let mut track = instrument.track(info, DeviceId::new(next));
         for (id, effect) in effects {
             track = track.with_effect(or_new(id), effect);
@@ -2551,6 +2647,10 @@ impl Reader {
         // Those of the pads that have none come after these.
         let next = new.next().map_or(next, DeviceId::number);
         let (track, zones) = self.add_pads(track, next);
+        let version = self.version.unwrap_or_default();
+        let name = self.version_name.take();
+        let track = track.with_version(version, name.as_deref().unwrap_or(Version::FIRST));
+        let name = track.info().name.clone();
         let mut add = |track: Track| match &mut self.song {
             Some(song) => {
                 let add = Command::AddTrack(id, usize::MAX, Box::new(track));
@@ -2588,10 +2688,92 @@ impl Reader {
         }
     }
 
-    /// The clips of the latest track come next. There may be none.
-    fn start_lane(&mut self) {
+    /// Whether this could be the next version of the latest track.
+    fn is_next_lane(&self, lane: &Value) -> bool {
+        let id = lane.get("id").and_then(Value::as_u64);
+        lane.get("version_name").is_some()
+            && self
+                .version
+                .zip(id)
+                .is_some_and(|(last, id)| last.number() < id)
+    }
+
+    /// The clips of a version of the latest track come next. There may be none.
+    fn start_lane(&mut self, lane: &Value, is_active: bool) {
         self.in_pad = false;
+        let id = lane.get("id").and_then(Value::as_u64);
+        let id = id.filter(|id| *id < LARGEST_ID).map(VersionId::new);
+        let name = lane.get("version_name");
+        let good = name.and_then(Value::as_str);
+        let good = good.filter(|name| SoundFile::is_good_name(name));
+        if self.version.is_none() {
+            // Its track is not in the song yet, because its kind may depend on what comes next.
+            let id = id.unwrap_or_default();
+            self.version = Some(id);
+            self.version_name = good.map(str::to_owned);
+            self.active = is_active.then_some(id);
+            self.has_clips = true;
+            if name.is_some()
+                && good.is_none()
+                && let Some((_, info)) = &self.started
+            {
+                let problem = bad_version_name(&info.name);
+                self.problems.push(problem);
+            }
+            return;
+        }
+        self.end_lane();
         self.has_clips = true;
+        self.version_skipped = true;
+        let (Some(track), Some(song)) = (self.track, &mut self.song) else {
+            return;
+        };
+        let Some(on) = song.track(track) else { return };
+        let id = id.filter(|id| on.versions().all(|(other, _)| other != *id));
+        let new = id.unwrap_or(on.new_version_id());
+        let usual = on.new_version_name();
+        let version = Version::new(good.map_or(usual, str::to_owned));
+        let on_name = on.info().name.clone();
+        for command in [
+            Command::AddVersion(track, new, Box::new(version)),
+            Command::SwitchVersion(track, new),
+        ] {
+            if song.apply(command).is_err() {
+                self.skipped_versions += 1;
+                return;
+            }
+        }
+        self.version_skipped = false;
+        self.version = Some(new);
+        if is_active {
+            self.active = Some(new);
+        }
+        if id.is_none() {
+            self.problems.push(format!(
+                "A version of “{on_name}” had a damaged number, so it has a new one."
+            ));
+        }
+        if good.is_none() {
+            self.problems.push(bad_version_name(&on_name));
+        }
+    }
+
+    /// Everything of the latest version has been read.
+    fn end_lane(&mut self) {
+        self.finish_track();
+        self.place_lost();
+        self.into = Into::Unknown;
+        if !std::mem::take(&mut self.has_clips)
+            && let (Some(track), Some(song)) = (self.track, &mut self.song)
+            && song
+                .track(track)
+                .is_some_and(|track| track.clips().next().is_none())
+        {
+            // Without a clip, there would be nowhere to draw. It is only refused if there
+            // is no room for another.
+            let clip = Clip::new(ClipTimes::new(0, bar_start(2)));
+            let _ = song.apply(Command::AddClip(track, song.new_clip_id(), Box::new(clip)));
+        }
     }
 
     /// Adds the next clip of sound to the latest track, or says why not.
@@ -2601,6 +2783,9 @@ impl Reader {
         let (Some(track), Some(song)) = (self.track, &mut self.song) else {
             return;
         };
+        if self.version_skipped {
+            return;
+        }
         self.clips += 1;
         if self.clips > Song::MOST_CLIPS {
             self.skipped_clips += 1;
@@ -2609,7 +2794,7 @@ impl Reader {
         let mut value = value.clone();
         let number = value.get("id").and_then(Value::as_u64);
         let id = number.filter(|id| *id < LARGEST_ID).map(ClipId::new);
-        let id = id.filter(|id| song.track_of(*id).is_none());
+        let id = id.filter(|id| !song.has_clip(*id));
         // The rest of it can still be good.
         value["id"] = json!(id.unwrap_or(song.new_clip_id()).number());
         let data = SoundClipData::deserialize(&value).ok();
@@ -2647,6 +2832,9 @@ impl Reader {
         let (Some(track), Some(song)) = (self.track, &mut self.song) else {
             return;
         };
+        if self.version_skipped {
+            return;
+        }
         self.clips += 1;
         if self.clips > Song::MOST_CLIPS {
             self.skipped_clips += 1;
@@ -2662,9 +2850,8 @@ impl Reader {
         }
         let number = value.get("id").and_then(Value::as_u64);
         let id = number.filter(|id| *id < LARGEST_ID).map(ClipId::new);
-        let is_free = |id: &ClipId| {
-            song.track_of(*id).is_none() && self.lost.iter().all(|lost| lost.id != Some(*id))
-        };
+        let is_free =
+            |id: &ClipId| !song.has_clip(*id) && self.lost.iter().all(|lost| lost.id != Some(*id));
         let id = id.filter(is_free);
         let time = |name| value.get(name).and_then(Value::as_i64);
         let times = || {
@@ -2784,21 +2971,26 @@ impl Reader {
         }
     }
 
-    /// Adds the latest track, and puts its lost clips after the others.
+    /// Adds the latest track with everything in it, and plays the right version of it.
     fn end_track(&mut self) {
-        self.finish_track();
-        self.place_lost();
-        self.into = Into::Unknown;
-        if !std::mem::take(&mut self.has_clips)
-            && let (Some(track), Some(song)) = (self.track, &mut self.song)
-            && song
-                .track(track)
-                .is_some_and(|track| track.clips().next().is_none())
+        self.end_lane();
+        self.version_skipped = false;
+        let skipped = std::mem::take(&mut self.skipped_versions);
+        if let (Some(track), Some(song)) = (self.track, &mut self.song) {
+            // If nobody knows which it was, it is the first.
+            let first = song.track(track).and_then(|track| track.versions().next());
+            let active = self.active.take().or(first.map(|(id, _)| id));
+            if let Some(active) = active {
+                // It is there.
+                let _ = song.apply(Command::SwitchVersion(track, active));
+            }
+        }
+        if skipped > 0
+            && let Some(name) = self.name()
         {
-            // Without a clip, there would be nowhere to draw. It is only refused if there
-            // is no room for another.
-            let clip = Clip::new(ClipTimes::new(0, bar_start(2)));
-            let _ = song.apply(Command::AddClip(track, song.new_clip_id(), Box::new(clip)));
+            self.problems.push(format!(
+                "“{name}” has too many versions, so {skipped} were skipped."
+            ));
         }
     }
 
@@ -2827,7 +3019,7 @@ impl Reader {
                 let last = song.track(track).and_then(|track| track.clips().last());
                 let end = last.map_or(0, |(_, clip)| clip.times().end());
                 let times = ClipTimes::new(bar_start(bar_at(end - 1) + 1), bar_start(bars));
-                let id = id.filter(|id| song.track_of(*id).is_none());
+                let id = id.filter(|id| !song.has_clip(*id));
                 let id = id.unwrap_or(song.new_clip_id());
                 let add = Command::AddClip(track, id, Box::new(Clip::new(times)));
                 (what, placed) = match song.apply(add) {

@@ -20,7 +20,7 @@ use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
     Recording, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackInfo,
-    WordLine, Zone, words::Splice,
+    Version, WordLine, Zone, words::Splice,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -79,7 +79,25 @@ impl Random {
         let pad_device = song.pad(pad).map(|pad| pad.instrument().0);
         let sounds: Vec<_> = track.sound_clips().collect();
         let old = sounds.get(self.below(sounds.len() as u64 + 1) as usize);
-        match self.below(53) {
+        let versions: Vec<_> = track.versions().map(|(id, _)| id).collect();
+        let version = versions[self.below(versions.len() as u64) as usize];
+        // Names that could be taken for something else in the file.
+        let version_name = ["Loud", "\"clips\": [{", "\\\"}", "\"parked\": 🎹"];
+        let version_name = version_name[self.below(4) as usize];
+        match self.below(54) {
+            // Seldom, because what waits in another version is not in anyone's way.
+            53 => match self.below(8) {
+                0..3 => {
+                    let mut new = Version::new(version_name);
+                    if !track.is_sound() && self.below(2) == 0 {
+                        new = new.with_clip(song.new_clip_id(), self.clip(song));
+                    }
+                    Command::AddVersion(id, track.new_version_id(), Box::new(new))
+                }
+                3..6 => Command::SwitchVersion(id, version),
+                6 => Command::RemoveVersion(id, version),
+                _ => Command::RenameVersion(id, version, version_name.into()),
+            },
             45 | 46 => {
                 let track = new_sound_track(song);
                 Command::AddTrack(song.new_track_id(), place, Box::new(track))

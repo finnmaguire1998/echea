@@ -47,10 +47,7 @@ impl Song {
         notes: &[Placed],
         sounds: &[PlacedSound],
     ) -> Result<Vec<Command>, EditError> {
-        let mut ids = NewIds {
-            clip: self.new_clip_id(),
-            note: self.new_note_id(),
-        };
+        let mut ids = NewIds::new(self);
         let mut commands = self.place_notes(notes, &mut ids)?;
         commands.extend(self.place_sounds(sounds, &mut ids)?);
         Ok(commands)
@@ -237,16 +234,22 @@ impl Song {
                 *effect = next_device()?;
             }
         }
-        let mut ids = NewIds {
-            clip: self.new_clip_id(),
-            note: self.new_note_id(),
-        };
+        let mut ids = NewIds::new(self);
         for (clip_id, clip) in &mut new.clips {
             *clip_id = ids.next_clip()?;
             *clip = ids.copy(clip, clip.times)?;
         }
         for (clip_id, _) in &mut new.sound_clips {
             *clip_id = ids.next_clip()?;
+        }
+        for (_, version) in &mut new.versions.others {
+            for (clip_id, clip) in &mut version.clips {
+                *clip_id = ids.next_clip()?;
+                *clip = ids.copy(clip, clip.times)?;
+            }
+            for (clip_id, _) in &mut version.sound_clips {
+                *clip_id = ids.next_clip()?;
+            }
         }
         let id = self.new_track_id();
         Ok(Command::AddTrack(id, place + 1, Box::new(new)))
@@ -285,6 +288,7 @@ impl Song {
             Ok::<_, EditError>(DeviceId(std::mem::replace(&mut device, next)))
         };
         let mut new = track.clone();
+        new.versions = new.versions.only_active();
         new.info.name = name;
         new.info.color = pad.info.color;
         new.instrument_id = next_device()?;
@@ -311,10 +315,7 @@ impl Song {
         };
         new.pads = vec![(new_pad_id, pad)];
 
-        let mut ids = NewIds {
-            clip: self.new_clip_id(),
-            note: self.new_note_id(),
-        };
+        let mut ids = NewIds::new(self);
         for (clip_id, clip) in &mut new.clips {
             let mut only = clip.clone();
             for (note, _) in clip.notes().filter(|(_, note)| note.pitch != pitch) {
@@ -335,14 +336,12 @@ impl Song {
         if all().count() >= Self::MOST_TRACKS {
             return Err(EditError::TooManyTracks);
         }
-        // It has only one of the two.
-        let clips = track.clips.len() + track.sound_clips.len();
+        let clips = track.every_clip().count() + track.every_sound_clip().count();
         if self.clip_count() + clips > Self::MOST_CLIPS {
             return Err(EditError::TooManyClips);
         }
-        let count =
-            |track: &crate::Track| track.clips().map(|(_, c)| c.notes().count()).sum::<usize>();
-        if all().map(count).sum::<usize>() + count(track) > Self::MOST_NOTES {
+        let notes = track.every_clip().map(|(_, clip)| clip.note_count());
+        if self.clip_of.len() + notes.sum::<usize>() > Self::MOST_NOTES {
             return Err(EditError::TooManyNotes);
         }
         let pads: usize = all().map(|track| track.pads.len()).sum();
@@ -364,6 +363,13 @@ pub(crate) struct NewIds {
 }
 
 impl NewIds {
+    pub(crate) fn new(song: &Song) -> Self {
+        Self {
+            clip: song.new_clip_id(),
+            note: song.new_note_id(),
+        }
+    }
+
     pub(crate) fn next_clip(&mut self) -> Result<ClipId, EditError> {
         let next = self.clip.0.checked_add(1).ok_or(EditError::OutOfRange)?;
         Ok(std::mem::replace(&mut self.clip, ClipId(next)))
@@ -379,7 +385,7 @@ impl NewIds {
     }
 
     /// A clip with everything that is in this one, at another place.
-    fn copy(&mut self, clip: &Clip, times: ClipTimes) -> Result<Clip, EditError> {
+    pub(crate) fn copy(&mut self, clip: &Clip, times: ClipTimes) -> Result<Clip, EditError> {
         let new = Clip::new(times)
             .with_moves_of(clip)
             .with_timing(clip.timing)

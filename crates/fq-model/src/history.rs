@@ -335,7 +335,17 @@ impl History {
             Command::ChangePad(id, info) => {
                 self.song.pad(*id).is_some_and(|pad| pad.info() == info)
             }
-            Command::AddEffect(..)
+            Command::SwitchVersion(track, id) => {
+                let track = self.song.track(*track);
+                track.is_some_and(|track| track.version() == *id)
+            }
+            Command::RenameVersion(track, id, name) => {
+                let track = self.song.track(*track);
+                track.is_some_and(|track| track.versions().any(|now| now == (*id, name.as_str())))
+            }
+            Command::AddVersion(..)
+            | Command::RemoveVersion(..)
+            | Command::AddEffect(..)
             | Command::RemoveEffect(_)
             | Command::AddNote(..)
             | Command::AddMovingNote(..)
@@ -439,6 +449,8 @@ fn covers(earlier: &Command, later: &Command) -> bool {
             a == b
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
+        (Command::SwitchVersion(a, _), Command::SwitchVersion(b, _)) => a == b,
+        (Command::RenameVersion(a, x, _), Command::RenameVersion(b, y, _)) => (a, x) == (b, y),
         (Command::SetTempo(_), Command::SetTempo(_))
         | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))

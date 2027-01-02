@@ -26,6 +26,7 @@ mod sound_clip;
 mod swing;
 mod timing;
 mod track;
+mod version;
 pub mod words;
 mod zone;
 
@@ -55,6 +56,7 @@ pub use sound_clip::{SoundClip, SoundTimes};
 pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
+pub use version::{Version, VersionId};
 pub use words::WordLine;
 pub use zone::{SoundFile, Zone};
 
@@ -188,6 +190,14 @@ pub enum Command {
     ChangePad(PadId, PadInfo),
     /// Replaces some lines of the words.
     SpliceWords(words::Splice),
+    /// Adds a version to a track, which does not play yet, under an id from
+    /// [`Track::new_version_id`], or puts back one that was removed.
+    AddVersion(TrackId, VersionId, Box<Version>),
+    /// Removes a version that does not play: see [`Song::without_version`].
+    RemoveVersion(TrackId, VersionId),
+    /// Plays another version of a track. The one that played waits as it is.
+    SwitchVersion(TrackId, VersionId),
+    RenameVersion(TrackId, VersionId, String),
 }
 
 /// Why a command was refused. The song has not changed.
@@ -279,6 +289,14 @@ pub enum EditError {
     NoteTaken,
     /// The track already has [`Track::MOST_PADS`], or the song [`Song::MOST_PADS`].
     TooManyPads,
+    /// The track has no such version.
+    MissingVersion,
+    /// The version that plays cannot be removed.
+    LastVersion,
+    /// The name of a version is not allowed.
+    BadVersion,
+    /// The track already has [`Track::MOST_VERSIONS`].
+    TooManyVersions,
 }
 
 impl fmt::Display for EditError {
@@ -326,6 +344,10 @@ impl fmt::Display for EditError {
             Self::BadPad => "a pad cannot be like that there",
             Self::NoteTaken => "another pad has that note",
             Self::TooManyPads => "there is no room for more pads",
+            Self::MissingVersion => "that version no longer exists",
+            Self::LastVersion => "the version that plays cannot be removed",
+            Self::BadVersion => "a version cannot have that name",
+            Self::TooManyVersions => "the track has no room for more versions",
         })
     }
 }
@@ -591,7 +613,8 @@ impl Song {
     /// Every note in every track. Within a clip, they go from the oldest to the
     /// newest.
     pub fn notes(&self) -> impl Iterator<Item = (NoteId, Note)> + '_ {
-        self.all_clips().flat_map(|(_, clip)| clip.notes())
+        let clips = self.tracks.iter().flat_map(|(_, track)| track.clips());
+        clips.flat_map(|(_, clip)| clip.notes())
     }
 
     pub fn note(&self, id: NoteId) -> Option<Note> {
@@ -659,6 +682,10 @@ impl Song {
     pub fn apply(&mut self, command: Command) -> Result<Command, EditError> {
         Ok(match command {
             Command::SpliceWords(splice) => Command::SpliceWords(self.splice_words(splice)?),
+            Command::AddVersion(track, id, version) => self.add_version(track, id, *version)?,
+            Command::RemoveVersion(track, id) => self.remove_version(track, id)?,
+            Command::SwitchVersion(track, id) => self.switch_version(track, id)?,
+            Command::RenameVersion(track, id, name) => self.rename_version(track, id, name)?,
             Command::AddTrack(id, place, track) => {
                 self.add_track(id, place, *track)?;
                 Command::RemoveTrack(id)
@@ -669,7 +696,7 @@ impl Song {
                     return Err(EditError::LastTrack);
                 }
                 let (id, track) = self.tracks.remove(place);
-                for (note, _) in track.clips.iter().flat_map(|(_, clip)| clip.notes()) {
+                for (note, _) in track.every_clip().flat_map(|(_, clip)| clip.notes()) {
                     self.clip_of.remove(&note);
                 }
                 Command::AddTrack(id, place, Box::new(track))
@@ -734,7 +761,7 @@ impl Song {
                     return Err(EditError::NotesOrSound);
                 }
                 let new = [(id, *clip)];
-                let next = self.check_clips(&new)?;
+                let next = self.check_clips(new.iter())?;
                 let [(id, clip)] = new;
                 self.check_free(track, &clip.times, None)?;
                 self.start_ids_at(TrackId(0), next.0, next.1, DeviceId(0));
@@ -944,24 +971,17 @@ impl Song {
         if self.tracks.len() >= Self::MOST_TRACKS {
             return Err(EditError::TooManyTracks);
         }
-        let (next_clip, next_note) = self.check_clips(&track.clips)?;
-        let mut pairs = track.clips.windows(2);
-        if pairs.any(|pair| pair[0].1.times.overlap(&pair[1].1.times)) {
-            return Err(EditError::ClipOverlap);
-        }
+        let (next_clip, next_note) = self.check_clips(track.every_clip())?;
         // Only one of these has any, so they cannot have an id in common.
-        let next_sound = self.check_sound_clips(&track.sound_clips)?;
-        let mut pairs = track.sound_clips.windows(2);
-        if pairs.any(|pair| pair[0].1.times.start == pair[1].1.times.start) {
-            return Err(EditError::ClipOverlap);
-        }
+        let next_sound = self.check_sound_clips(track.every_sound_clip(), None)?;
+        version::check_order(&track.clips, &track.sound_clips)?;
         self.start_ids_at(
             TrackId(next_track),
             next_clip.max(next_sound),
             next_note,
             DeviceId(next_device),
         );
-        for (id, clip) in &track.clips {
+        for (id, clip) in track.every_clip() {
             self.clip_of
                 .extend(clip.notes().map(|(note, _)| (note, *id)));
         }
@@ -1124,15 +1144,18 @@ impl Song {
 
     /// Whether these clips could all join the song, wherever they are. Returns the ids
     /// that the next clip and note may have.
-    fn check_clips(&self, clips: &[(ClipId, Clip)]) -> Result<(ClipId, NoteId), EditError> {
-        if self.clip_count() + clips.len() > Self::MOST_CLIPS {
+    fn check_clips<'a>(
+        &self,
+        clips: impl Iterator<Item = &'a (ClipId, Clip)> + Clone,
+    ) -> Result<(ClipId, NoteId), EditError> {
+        if self.clip_count() + clips.clone().count() > Self::MOST_CLIPS {
             return Err(EditError::TooManyClips);
         }
         let mut clip_ids: BTreeSet<_> = self.clip_ids().collect();
         let mut note_ids = BTreeSet::new();
         let (mut next_clip, mut next_note) = (0, 0);
         let next = |id: u64| id.checked_add(1).ok_or(EditError::OutOfRange);
-        for (id, clip) in clips {
+        for (id, clip) in clips.clone() {
             if !clip_ids.insert(*id) {
                 return Err(EditError::IdInUse);
             }
@@ -1148,14 +1171,14 @@ impl Song {
         if self.clip_of.len() + note_ids.len() > Self::MOST_NOTES {
             return Err(EditError::TooManyNotes);
         }
-        self.check_heard(clips.iter().map(|(_, clip)| clip.heard()).sum())?;
+        self.check_heard(clips.clone().map(|(_, clip)| clip.heard()).sum())?;
         self.check_moves(
-            clips.iter().map(|(_, clip)| clip.move_count()).sum(),
-            clips.iter().map(|(_, clip)| clip.moves_heard()).sum(),
+            clips.clone().map(|(_, clip)| clip.move_count()).sum(),
+            clips.clone().map(|(_, clip)| clip.moves_heard()).sum(),
         )?;
         self.check_note_moves(
-            clips.iter().map(|(_, clip)| clip.note_move_count()).sum(),
-            clips.iter().map(|(_, clip)| clip.note_moves_heard()).sum(),
+            clips.clone().map(|(_, clip)| clip.note_move_count()).sum(),
+            clips.clone().map(|(_, clip)| clip.note_moves_heard()).sum(),
         )?;
         Ok((ClipId(next_clip), NoteId(next_note)))
     }
@@ -1221,8 +1244,10 @@ impl Song {
         Ok(())
     }
 
+    /// Those of every version of every track.
     fn all_clips(&self) -> impl Iterator<Item = &(ClipId, Clip)> + '_ {
-        self.tracks.iter().flat_map(|(_, track)| &track.clips)
+        let tracks = self.tracks.iter();
+        tracks.flat_map(|(_, track)| track.every_clip())
     }
 
     /// Where a track is in the list.
@@ -1272,6 +1297,8 @@ impl Song {
     /// The clip that this note is in.
     fn clip_with(&self, note: NoteId) -> Result<ClipId, EditError> {
         let clip = self.clip_of.get(&note).copied();
+        // It can be in a version that does not play.
+        let clip = clip.filter(|clip| self.find_clip(*clip).is_some());
         clip.ok_or(EditError::MissingNote)
     }
 }
@@ -2168,7 +2195,24 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(59) {
+        let versions: Vec<_> = track.versions().map(|(id, _)| id).collect();
+        let version = versions[below(versions.len() as u64) as usize];
+        match below(64) {
+            59 | 60 => {
+                let name = ["Louder", ""][usize::from(below(5) == 0)];
+                let mut new = Version::new(name);
+                if below(2) == 0 {
+                    let clip = Clip::new(ClipTimes::new(0, 4 * STEP));
+                    let clip = clip.with_notes([(song.new_note_id(), self::note(60, 0, 1))]);
+                    new = new.with_clip(song.new_clip_id(), clip);
+                }
+                Command::AddVersion(id, track.new_version_id(), Box::new(new))
+            }
+            61 | 62 => Command::SwitchVersion(id, version),
+            63 => match below(2) {
+                0 => Command::RemoveVersion(id, version),
+                _ => Command::RenameVersion(id, version, "Quieter".into()),
+            },
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
