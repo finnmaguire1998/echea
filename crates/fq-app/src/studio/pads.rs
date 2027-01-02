@@ -387,17 +387,42 @@ impl<O: Output> Studio<O> {
         let Some((_, was)) = plays_on(asked) else {
             return;
         };
-        let commands = pads.iter().filter_map(|&id| {
-            let (zone, on) = plays_on(id)?;
+        // The other pieces of the same sound in its rack. A piece that plays on stops where
+        // one of them begins.
+        let others = |id: PadId, file: &str| {
+            let same = |pad: &fq_model::Pad| pad.zone().is_some_and(|z| z.sound.file == file);
+            let rack = song
+                .tracks()
+                .find(|(_, track)| track.pads().any(|(other, _)| other == id));
+            let pads = rack.into_iter().flat_map(|(_, track)| track.pads());
+            pads.filter(|(other, pad)| *other != id && same(pad))
+                .map(|(other, _)| other)
+                .collect::<Vec<_>>()
+        };
+        let mut commands = Vec::new();
+        for &id in pads {
+            let Some((zone, on)) = plays_on(id) else {
+                continue;
+            };
+            let (Some(end), Some(pad)) = (crate::slicing::other_end(zone), song.pad(id)) else {
+                continue;
+            };
             if on != was {
-                return None;
+                continue;
             }
             let mut new = zone.clone();
-            new.end = crate::slicing::other_end(zone)?;
-            let device = song.pad(id)?.instrument().0;
-            Some(Command::SetZone(device, Some(Box::new(new))))
-        });
-        let commands = commands.collect();
+            new.end = end;
+            commands.push(Command::SetZone(pad.instrument().0, Some(Box::new(new))));
+            let mut info = pad.info().clone();
+            for other in others(id, &zone.sound.file) {
+                if was {
+                    info.cut_by.remove(&other);
+                } else {
+                    info.cut_by.insert(other);
+                }
+            }
+            commands.push(Command::ChangePad(id, info));
+        }
         self.one_step(commands);
     }
 

@@ -16,9 +16,6 @@ const TOO_LONG: &str = "This sound is too long for a pad. A pad plays up to 5 mi
 const NOT_READ: &str = "The sound is still being read. Try again in a moment.";
 const TOO_MANY: &str = "More than 64 pieces. Cut less often, or lower the sensitivity.";
 const NO_CUTS: &str = "There is nowhere to cut yet. Click the picture to add a cut.";
-/// The sampler's Volume.
-const VOLUME: ControlId = ControlId(1);
-
 /// Where the loop is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum From {
@@ -47,7 +44,7 @@ pub struct Slicing {
 }
 
 impl Slicing {
-    fn cuts(&self) -> Vec<u64> {
+    pub(super) fn cuts(&self) -> Vec<u64> {
         self.marks.cuts(&self.source, &self.worked_out)
     }
 
@@ -319,7 +316,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Makes the rack, as one undo step. The track that had the loop is muted, so that it is
-    /// not heard twice.
+    /// not heard twice, if it has nothing else on it.
     fn slice(&mut self, text: &mut TextSystem) {
         let Some(slicing) = &self.slicing else { return };
         let cuts = slicing.cuts();
@@ -338,22 +335,53 @@ impl<O: Output> Studio<O> {
             return;
         };
         let info = track.info().clone();
+        let control = |id: u32| match from {
+            From::Sampler(_) => track.instrument().1.control(ControlId(id)).unwrap_or(0.0),
+            From::Clip(_) => 0.0,
+        };
         let levels = Levels {
             volume_db: info.volume_db,
             pan: info.pan,
-            sampler_db: match from {
-                From::Sampler(_) => track.instrument().1.control(VOLUME).unwrap_or(0.0),
-                From::Clip(_) => 0.0,
-            },
+            sampler_db: control(1),
+            tune: control(2),
+            fade_in: control(3),
+            fade_out: control(4),
+            fine_tune: control(5),
+            effects: (track.effects())
+                .map(|(_, effect)| effect.clone())
+                .collect(),
         };
-        let (mut edits, new, clip) = match rack(song, (&source, &cuts, play_on), at, levels) {
+        let (mut edits, new, clip) = match rack(song, (&source, &cuts, play_on), at, &levels) {
             Ok(made) => made,
             Err(error) => {
                 self.note_message = Some(dropping::refusal_of(error));
                 return;
             }
         };
-        let muted = !info.muted;
+        // Muting would silence whatever else is on the track, so that is left to the person.
+        let length = edits.iter().find_map(|edit| match edit {
+            Command::AddTrack(_, _, track) => {
+                track.clips().next().map(|(_, clip)| clip.times().length)
+            }
+            _ => None,
+        });
+        let alone = match from {
+            From::Clip(_) => track.sound_clips().count() == 1,
+            // Clips without notes play nothing.
+            From::Sampler(_) => {
+                let mut played = track
+                    .clips()
+                    .filter(|(_, clip)| clip.notes().next().is_some());
+                let first = played.next();
+                played.next().is_none()
+                    && first.is_none_or(|(_, clip)| {
+                        let within = |(_, note): (_, fq_model::Note)| Some(note.start) < length;
+                        clip.times().start == at && clip.notes().all(within)
+                    })
+            }
+        };
+        let muted = alone && !info.muted;
+        let still_plays = !alone && !info.muted;
         let name = info.name.clone();
         if muted {
             let mut quiet = info;
@@ -369,7 +397,12 @@ impl<O: Output> Studio<O> {
         self.tracks.clip = Some(clip);
         self.tracks.reveal = true;
         self.show_song();
-        self.note_message = muted.then(|| format!("“{name}” is muted, so that you hear the pads."));
+        self.note_message = if muted {
+            Some(format!("“{name}” is muted, so that you hear the pads."))
+        } else {
+            still_plays
+                .then(|| format!("“{name}” still plays the loop. Mute it to hear the pads alone."))
+        };
         let Rect { w, h, .. } = self.tree.rect(self.tree.root());
         self.layout(Size::new(w, h), text);
     }

@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use fq_devices::sampler;
 use fq_model::{
-    Clip, ClipTimes, Command, ControlId, EditError, Note, Pad, PadInfo, Song, Sound, SoundFile,
-    Track, TrackId, Zone,
+    Chain, Clip, ClipTimes, Command, ControlId, EditError, Effect, Note, Pad, PadInfo, Song, Sound,
+    SoundFile, Track, TrackId, Zone,
 };
 use fq_time::{TICKS_PER_SIXTEENTH, bar_start};
 
@@ -25,8 +25,12 @@ const FIRST_NOTE: u8 = 36;
 const OVERLAP_SECONDS: f64 = 0.002;
 /// No piece is shorter than this, so that each can be heard.
 pub const SHORTEST_SECONDS: f64 = 0.02;
-/// The sampler's Volume.
+/// The sampler's Volume, Tune, Fade in, Fade out and Fine tune.
 const VOLUME: ControlId = ControlId(1);
+const TUNE: ControlId = ControlId(2);
+const FADE_IN: ControlId = ControlId(3);
+const FADE_OUT: ControlId = ControlId(4);
+const FINE_TUNE: ControlId = ControlId(5);
 
 /// Where to cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,8 +154,11 @@ impl Loop {
     }
 
     /// What each pad plays. With `play_on`, each carries on through the rest of the sound.
-    pub fn zones(&self, cuts: &[u64], play_on: bool) -> Vec<Zone> {
-        let overlap = (OVERLAP_SECONDS * f64::from(self.sound.sample_rate)).round() as u64;
+    /// `speed` is how many times faster than recorded the pads play.
+    pub fn zones(&self, cuts: &[u64], play_on: bool, speed: f64) -> Vec<Zone> {
+        // The sampler fades over the same time however fast it plays.
+        let overlap = OVERLAP_SECONDS * speed * f64::from(self.sound.sample_rate);
+        let overlap = overlap.round() as u64;
         let zone = |piece: Range<u64>| {
             let own_end = piece.end.saturating_add(overlap).min(self.region.end);
             Zone {
@@ -266,13 +273,25 @@ pub fn other_end(zone: &Zone) -> Option<u64> {
     }
 }
 
-/// What the new rack takes from the track that had the loop.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the new rack takes from the track that had the loop, so that it sounds the same.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Levels {
     pub volume_db: f32,
     pub pan: f32,
-    /// The Volume of the sampler that played it, or 0.
+    /// The controls of the sampler that played it, or 0.
     pub sampler_db: f32,
+    pub tune: f32,
+    pub fine_tune: f32,
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub effects: Vec<Effect>,
+}
+
+impl Levels {
+    /// How many times faster than recorded the sound plays.
+    pub fn speed(&self) -> f64 {
+        ((f64::from(self.tune) + f64::from(self.fine_tune) / 100.0) / 12.0).exp2()
+    }
 }
 
 /// The edits that make a drum rack with a pad for each piece, and a clip whose notes play the
@@ -281,16 +300,17 @@ pub fn rack(
     song: &Song,
     (source, cuts, play_on): (&Loop, &[u64], bool),
     at: i64,
-    levels: Levels,
+    levels: &Levels,
 ) -> Result<(Vec<Command>, TrackId, fq_model::ClipId), EditError> {
-    let zones = source.zones(cuts, play_on);
+    let speed = levels.speed();
+    let zones = source.zones(cuts, play_on, speed);
     if zones.len() > MOST {
         return Err(EditError::TooManyPads);
     }
     let tempo = song.tempo();
     let rate = f64::from(source.sound.sample_rate.max(1));
     let tick_of = |place: u64| {
-        let seconds = (place - source.region.start) as f64 / rate;
+        let seconds = (place - source.region.start) as f64 / rate / speed;
         tick_after(tempo.seconds(1), at, seconds)
     };
     let starts: Vec<i64> = zones.iter().map(|zone| tick_of(zone.start)).collect();
@@ -320,12 +340,34 @@ pub fn rack(
         &mut song,
         Command::AddTrack(id, usize::MAX, Box::new(track)),
     )?;
+    for effect in &levels.effects {
+        let effect = Box::new(effect.clone());
+        let device = song.new_device_id();
+        let chain = Chain::Track(id);
+        add(
+            &mut song,
+            Command::AddEffect(chain, device, usize::MAX, effect),
+        )?;
+    }
+    let last = zones.len().saturating_sub(1);
+    let mut pads = Vec::new();
     for (i, zone) in zones.into_iter().enumerate() {
         let note = FIRST_NOTE + i as u8;
         let mut sound = Sound::default();
         sound.set_control(OWN_PITCH, Some(note.into()))?;
-        if levels.sampler_db != 0.0 {
-            sound.set_control(VOLUME, Some(levels.sampler_db))?;
+        // The loop's own fades are at its two ends.
+        let fade_in = if i == 0 { levels.fade_in } else { 0.0 };
+        let fade_out = if i == last { levels.fade_out } else { 0.0 };
+        for (control, value) in [
+            (VOLUME, levels.sampler_db),
+            (TUNE, levels.tune),
+            (FINE_TUNE, levels.fine_tune),
+            (FADE_IN, fade_in),
+            (FADE_OUT, fade_out),
+        ] {
+            if value != 0.0 {
+                sound.set_control(control, Some(value))?;
+            }
         }
         let info = PadInfo {
             note,
@@ -336,12 +378,13 @@ pub fn rack(
             muted: false,
             cut_by: Default::default(),
         };
-        let pad = Pad::new(info, song.new_device_id())
+        let pad = Pad::new(info.clone(), song.new_device_id())
             .with_kind(sampler::ID)
             .with_sound(sound)
             .with_zone(Some(zone));
         let pad_id = song.new_pad_id();
         add(&mut song, Command::AddPad(id, pad_id, Box::new(pad)))?;
+        pads.push((pad_id, info));
         let next = starts.get(i + 1).copied().unwrap_or(end);
         let played = Note {
             pitch: note,
@@ -352,6 +395,16 @@ pub fn rack(
         };
         let note_id = song.new_note_id();
         add(&mut song, Command::AddNote(clip_id, note_id, played))?;
+    }
+    // A piece that plays on stops where another begins, so that the loop is not heard on top
+    // of itself.
+    if play_on {
+        for (pad, info) in &pads {
+            let mut info = info.clone();
+            let others = pads.iter().map(|(other, _)| *other);
+            info.cut_by = others.filter(|other| other != pad).collect();
+            add(&mut song, Command::ChangePad(*pad, info))?;
+        }
     }
     Ok((edits, id, clip_id))
 }

@@ -157,8 +157,10 @@ fn cuts_are_added_moved_and_removed_by_keyboard() {
     // A new one halfway to the next.
     t.key(Key::Enter);
     assert_eq!(t.slice_words(), "5 pieces");
+    let before = t.studio.slicing.as_ref().unwrap().cuts();
     t.shift(Key::Right);
     assert_eq!(t.slice_words(), "5 pieces");
+    assert_ne!(t.studio.slicing.as_ref().unwrap().cuts(), before);
     t.key(Key::Delete);
     assert_eq!(t.slice_words(), "4 pieces");
     t.key(Key::Escape);
@@ -178,8 +180,12 @@ fn a_piece_can_be_told_to_play_on_and_to_stop() {
     t.studio.do_to_pad(id, Choice::PlayOn, &mut t.text);
     let end = |t: &Test| t.studio.song().pad(id).unwrap().zone().unwrap().end;
     assert_eq!(end(&t), frames);
+    // It stops where another piece of the loop begins.
+    let cut_by = |t: &Test| t.studio.song().pad(id).unwrap().info().cut_by.len();
+    assert_eq!(cut_by(&t), 3);
     t.studio.do_to_pad(id, Choice::PlayOn, &mut t.text);
     assert_eq!(end(&t), own);
+    assert_eq!(cut_by(&t), 0);
 }
 
 #[test]
@@ -232,4 +238,36 @@ fn a_clip_of_sound_is_sliced_where_it_is_on_the_timeline() {
     assert_eq!(t.rack().pads().count(), 4);
     let (_, notes) = t.rack().clips().next().unwrap();
     assert_eq!(notes.times().start, at);
+}
+
+#[test]
+fn a_track_with_more_on_it_than_the_loop_is_not_muted() {
+    let folder = Folder::new();
+    let mut t = dropped(&folder);
+    let id = t.studio.song().tracks().last().unwrap().0;
+    let end = (t.studio.song().track(id).unwrap().clips())
+        .map(|(_, clip)| clip.times().end())
+        .max()
+        .unwrap_or(0);
+    // A second clip with something to play, after the first.
+    let start = end + fq_time::bar_start(4);
+    let clip = t.studio.song().new_clip_id();
+    let times = fq_model::ClipTimes::new(start, fq_time::bar_start(1));
+    let add = Command::AddClip(id, clip, Box::new(fq_model::Clip::new(times)));
+    assert!(t.studio.one_step(vec![add]));
+    let note = fq_model::Note {
+        pitch: 48,
+        start: 0,
+        length: 480,
+        velocity: 100,
+    };
+    let note_id = t.studio.song().new_note_id();
+    assert!(
+        t.studio
+            .one_step(vec![Command::AddNote(clip, note_id, note)])
+    );
+    t.open_slices();
+    t.click_on(t.studio.slice_window().slice);
+    assert!(!t.studio.song().track(id).unwrap().info().muted);
+    assert!(t.status().ends_with("Mute it to hear the pads alone."));
 }

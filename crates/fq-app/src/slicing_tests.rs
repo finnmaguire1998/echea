@@ -29,6 +29,11 @@ const LEVELS: Levels = Levels {
     volume_db: 0.0,
     pan: 0.0,
     sampler_db: 0.0,
+    tune: 0.0,
+    fine_tune: 0.0,
+    fade_in: 0.0,
+    fade_out: 0.0,
+    effects: Vec::new(),
 };
 
 /// Tones and clicks that never repeat, so that a sample in the wrong place shows.
@@ -128,7 +133,7 @@ fn difference(
     let cuts = source.cuts(method, bpm);
     assert!(!cuts.is_empty());
     let mut sliced = song(bpm);
-    let (edits, ..) = rack(&sliced, (&source, &cuts, false), at, LEVELS).expect("it fits");
+    let (edits, ..) = rack(&sliced, (&source, &cuts, false), at, &LEVELS).expect("it fits");
     apply(&mut sliced, edits);
     let length = (8.0 * f64::from(out)) as usize;
     let before = heard(&as_it_was(bpm, &source, at), &all, out, length);
@@ -214,11 +219,11 @@ fn places_too_near_each_other_or_the_ends_are_dropped() {
 #[test]
 fn a_piece_stops_at_its_own_end_or_plays_on() {
     let source = whole("Loop.wav", RATE, 96_000);
-    let own = source.zones(&[48_000], false);
+    let own = source.zones(&[48_000], false, 1.0);
     // It goes 2 ms into the next piece, where it fades out.
     assert_eq!((own[0].start, own[0].end), (0, 48_096));
     assert_eq!((own[1].start, own[1].end), (48_000, 96_000));
-    let on = source.zones(&[48_000], true);
+    let on = source.zones(&[48_000], true, 1.0);
     assert_eq!((on[0].start, on[0].end), (0, 96_000));
     assert_eq!(other_end(&own[0]), Some(96_000));
     assert_eq!(other_end(&on[0]), Some(48_096));
@@ -238,7 +243,7 @@ fn a_rack_has_a_pad_and_a_note_for_each_piece_and_no_pad_cuts_another() {
     let cuts = source.cuts(Method::Beat, 120.0);
     let before = sliced.clone();
     let (edits, id, clip) =
-        rack(&sliced, (&source, &cuts, false), 0, LEVELS).expect("four pieces fit");
+        rack(&sliced, (&source, &cuts, false), 0, &LEVELS).expect("four pieces fit");
     apply(&mut sliced, edits);
     assert_eq!(before.tracks().count() + 1, sliced.tracks().count());
     let track = sliced.track(id).expect("the new track");
@@ -260,7 +265,7 @@ fn more_pieces_than_pads_are_refused() {
     let source = whole("Loop.wav", RATE, 10 * 48_000);
     let cuts = source.cuts(Method::QuarterBeat, 200.0);
     assert!(cuts.len() >= MOST);
-    let refused = rack(&song(200.0), (&source, &cuts, false), 0, LEVELS);
+    let refused = rack(&song(200.0), (&source, &cuts, false), 0, &LEVELS);
     assert_eq!(refused.err(), Some(EditError::TooManyPads));
 }
 
@@ -296,4 +301,59 @@ fn a_cut_can_be_taken_away_or_moved() {
     assert!(marks.cuts(&source, &auto).is_empty());
     marks.forget_removed();
     assert_eq!(marks.cuts(&source, &auto), auto);
+}
+
+/// How far below the loop the pieces differ, with the loop's sampler set like this and the
+/// pieces told to play on or not.
+fn differs(levels: &Levels, play_on: bool) -> f64 {
+    let source = whole("Loop.wav", RATE, 4 * u64::from(RATE));
+    let all = sounds(material(source.sound.frames as usize, RATE), RATE);
+    let at = bar_start(1);
+    let cuts = source.cuts(Method::Beat, 120.0);
+    let mut before = as_it_was(120.0, &source, at);
+    let (_, track) = before.tracks().next().expect("the sampler's track");
+    let device = track.instrument().0;
+    let controls = [(2, levels.tune), (5, levels.fine_tune), (3, levels.fade_in)];
+    let set = controls
+        .map(|(control, value)| Command::SetControl(device, ControlId(control), Some(value)));
+    apply(&mut before, set.to_vec());
+    let mut sliced = song(120.0);
+    let (edits, ..) = rack(&sliced, (&source, &cuts, play_on), at, levels).expect("it fits");
+    apply(&mut sliced, edits);
+    let length = 8 * RATE as usize;
+    below(
+        &heard(&before, &all, RATE, length),
+        &heard(&sliced, &all, RATE, length),
+    )
+}
+
+#[test]
+fn a_tuned_and_faded_loop_sounds_the_same_in_pieces() {
+    // An octave up, each piece still starts on a whole sample of the file.
+    let octave = Levels {
+        tune: 12.0,
+        fade_in: 0.1,
+        ..LEVELS
+    };
+    let difference = differs(&octave, false);
+    println!("an octave up, faded in: {difference:.1} dB below");
+    assert!(difference >= LIMIT_DB, "only {difference:.1} dB below");
+    // Tuned by other amounts, a piece can start up to half a sample from where the whole
+    // loop was, which shows in this sum but cannot be heard. Without the tuning on the
+    // pads, the difference would be about as loud as the loop.
+    let odd = Levels {
+        tune: 3.0,
+        fine_tune: 20.0,
+        ..LEVELS
+    };
+    let difference = differs(&odd, false);
+    println!("3.2 semitones up: {difference:.1} dB below");
+    assert!(difference >= 15.0, "only {difference:.1} dB below");
+}
+
+#[test]
+fn pieces_that_play_on_are_not_heard_on_top_of_each_other() {
+    let difference = differs(&LEVELS, true);
+    println!("playing on: {difference:.1} dB below");
+    assert!(difference >= 20.0, "only {difference:.1} dB below");
 }
