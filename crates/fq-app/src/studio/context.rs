@@ -15,6 +15,7 @@ use super::*;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
+    knobs::Kind,
     knobs::Target,
     piano_roll::Pointed,
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
@@ -83,6 +84,9 @@ enum Does {
     UsualForNewTracks,
     ConnectKnob,
     DisconnectKnob,
+    KnobKind(Kind),
+    /// A heading, which does nothing.
+    Heading,
     /// Opens the menu of keyboards.
     ChooseKeyboard,
     /// An item of that menu. `None` for a name, which picks nothing.
@@ -440,6 +444,14 @@ impl<O: Output> Studio<O> {
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
                 let action = Some(ActionId::DisconnectKnob);
                 menu.add("Disconnect knob", Does::DisconnectKnob, action, linked);
+                if let Some(seen) = self.knob_kind(target) {
+                    menu.line();
+                    menu.add("Kind of knob", Does::Heading, None, false);
+                    for kind in Kind::CHOICES {
+                        menu.add(kind.name(), Does::KnobKind(kind), None, true);
+                        menu.tick(kind == seen);
+                    }
+                }
             }
             // It is put together where it opens.
             Subject::PlayedBy(_) => {}
@@ -599,6 +611,7 @@ impl<O: Output> Studio<O> {
             Subject::Knob { target, .. } => match does {
                 Does::ConnectKnob => self.connect_knob(target),
                 Does::DisconnectKnob => self.disconnect_knob(&target),
+                Does::KnobKind(kind) => self.choose_kind(&target, kind),
                 _ => {}
             },
             Subject::Notes {

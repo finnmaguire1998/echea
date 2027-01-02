@@ -43,6 +43,7 @@ use crate::{
     instruments::Instruments,
     keys::Keys,
     label::Label,
+    links_window::LinksWindow,
     loader::{Loader, Wait},
     midi::Keyboards,
     mixer::Mixer,
@@ -114,7 +115,7 @@ mod tracks;
 mod try_tests;
 mod typed_length;
 
-use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
+use actions::{Finding, key_items, link_items, note_items, song_items, timing_items, touch_items};
 use go_to::{Going, Position};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
@@ -241,6 +242,8 @@ struct Ids {
     feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    /// The window of connected knobs and buttons.
+    links: WidgetId,
 }
 
 impl Ids {
@@ -305,6 +308,7 @@ impl Ids {
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
+            links: self.links,
         }
     }
 }
@@ -372,6 +376,7 @@ pub struct Studio<O> {
     /// The packs of recorded instruments.
     packs: Library,
     pack_window: PackWindow,
+    links_window: LinksWindow,
     /// The instrument that is being copied into the song.
     coming: Option<packs::Coming>,
     packs_token: u64,
@@ -473,6 +478,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut links_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -536,6 +542,7 @@ impl<O: Output> Studio<O> {
                 let mut items = note_items([false; 2], true, |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
+                items.extend(link_items(&shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
@@ -565,6 +572,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            links: links_window.insert(LinksWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
@@ -615,6 +623,7 @@ impl<O: Output> Studio<O> {
             instruments: instruments.expect("the panel was just added"),
             packs: Library::new(),
             pack_window: pack_window.expect("the window was just added"),
+            links_window: links_window.expect("the window was just added"),
             coming: None,
             packs_token: 0,
             try_once_read: None,
@@ -962,6 +971,11 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            if let Some(asked) = self.links_window.asked(&self.tree, id, &action) {
+                self.follow_links_window(asked, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
                 self.follow_pack_window(asked);
                 redraw = true;
@@ -1229,6 +1243,9 @@ impl<O: Output> Studio<O> {
         let changed = self.replace_song(song, text);
         self.keep_heights();
         self.keep_played_by();
+        if let Some(button) = self.files.take_confirmed() {
+            self.follow_link_answer(button);
+        }
         if let Some(place) = self.files.take_export_place() {
             self.exported = None;
             self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
@@ -1337,7 +1354,7 @@ impl<O: Output> Studio<O> {
     /// for when to call it.
     pub fn update(&mut self) -> bool {
         self.follow_keyboards();
-        let turned = self.follow_knobs();
+        let turned = self.follow_knobs() | self.show_links();
         let helped = self.tree.update_help(Instant::now());
         let drifted = self.sound_panel.drift(&mut self.tree, Instant::now());
         // First, because a MIDI note that was just played keeps the sound device open.
@@ -2146,6 +2163,7 @@ impl<O: Output> Studio<O> {
         let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
+        items.extend(link_items(&self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
 

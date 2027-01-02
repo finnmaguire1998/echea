@@ -31,6 +31,7 @@ mod keys;
 mod knobs;
 mod label;
 mod level;
+mod links_window;
 mod loader;
 mod loop_name;
 mod loudness;

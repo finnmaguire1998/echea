@@ -146,6 +146,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
 - Click low on an on-screen key or drum pad to play loudly and high to play softly, or switch that off with **Loudness from where I click**.
+- Connect knobs that turn without end, which move a dial one step for each click, and choose their kind in the dial's menu.
+- Connect a keyboard's buttons to Play, Record and Loop, and see, change or remove every link in **Connected knobs and buttons**.
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
 - Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.

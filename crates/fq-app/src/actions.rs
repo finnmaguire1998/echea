@@ -23,6 +23,7 @@ use fq_ui::{
 
 use crate::{
     effect_row,
+    knobs::Does,
     move_lane::Lane,
     pads::{Choice as PadChoice, Way},
     part_length,
@@ -220,6 +221,8 @@ pub enum ActionId {
     /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
     ConnectKnob,
     DisconnectKnob,
+    ConnectButton(Does),
+    ConnectedList,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -386,6 +389,8 @@ pub fn all() -> Vec<ActionId> {
     ]);
     all.extend(crate::touch::Touch::ALL.map(Touch));
     all.extend([ConnectKnob, DisconnectKnob]);
+    all.extend(Does::ALL.map(ConnectButton));
+    all.push(ConnectedList);
     all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
@@ -505,6 +510,10 @@ impl ActionId {
             Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
             Self::ConnectKnob => "keyboard.connect_knob",
             Self::DisconnectKnob => "keyboard.disconnect_knob",
+            Self::ConnectButton(Does::Play) => "keyboard.connect_play",
+            Self::ConnectButton(Does::Record) => "keyboard.connect_record",
+            Self::ConnectButton(Does::Loop) => "keyboard.connect_loop",
+            Self::ConnectedList => "keyboard.connected",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -670,7 +679,11 @@ impl ActionId {
                 "Effects"
             }
             Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
-            Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
+            Self::Touch(_)
+            | Self::ConnectKnob
+            | Self::DisconnectKnob
+            | Self::ConnectButton(_)
+            | Self::ConnectedList => "MIDI keyboard",
         }
     }
 
@@ -779,6 +792,8 @@ impl ActionId {
             Self::Touch(_) => "velocity sensitivity curve loudness",
             Self::ConnectKnob => "midi learn map controller link",
             Self::DisconnectKnob => "midi learn unmap unlink",
+            Self::ConnectButton(_) => "midi learn transport map controller link",
+            Self::ConnectedList => "midi knobs buttons links list map",
             Self::Reshape(kind) => kind.other_names(),
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
@@ -1554,6 +1569,10 @@ mod tests {
             "keyboard.same",
             "keyboard.connect_knob",
             "keyboard.disconnect_knob",
+            "keyboard.connect_play",
+            "keyboard.connect_record",
+            "keyboard.connect_loop",
+            "keyboard.connected",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",

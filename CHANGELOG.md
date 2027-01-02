@@ -43,6 +43,7 @@ The first version. It runs on macOS.
 - Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Give a track a keyboard of its own, or one channel of one, so that two people can play and record two sounds at once.
 - Click low on an on-screen key or drum pad to play loudly, and high to play softly. Choose **Loudness from where I click** in Find to switch this off.
+- Connect a knob that turns without end, and connect a keyboard's buttons to Play, Record and Loop. **Connected knobs and buttons** lists every link and sets how far each knob goes.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.

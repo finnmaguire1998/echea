@@ -12,21 +12,51 @@ use fq_engine::{
     player::{LiveAction, LiveNote},
     spsc::Producer,
 };
-use fq_platform::{clock, midi::MidiFn};
+use fq_platform::{
+    clock,
+    midi::{MidiFn, MidiMessage},
+};
 
 use crate::{
-    knobs::{self, Turned},
+    knobs::{self, Button, Heard, Taken},
     routing::Router,
     touch::Touch,
 };
 
 /// What to give to `MidiInput::start`. It is real-time safe. Notes go to the engine with the
-/// loudness that `touch` gives them, which is a place in [`Touch::ALL`]. Knobs go to `turns`.
-pub fn receiver(mut router: Router, touch: Arc<AtomicU8>, mut turns: Producer<Turned>) -> MidiFn {
+/// loudness that `touch` gives them, which is a place in [`Touch::ALL`]. Knobs and buttons go
+/// to `heard`, and what is in `taken` goes nowhere else.
+pub fn receiver(
+    mut router: Router,
+    touch: Arc<AtomicU8>,
+    mut heard: Producer<Heard>,
+    taken: Arc<Taken>,
+) -> MidiFn {
     Box::new(move |event| {
+        // If there is no room, the window is far behind, and a later turn will tell it.
         if let Some(turned) = knobs::turned(event) {
-            // If there is no room, the window is far behind, and a later turn will tell it.
-            let _ = turns.push(turned);
+            let _ = heard.push(Heard::Turned(turned));
+            if taken.holds(turned.knob.button()) {
+                return;
+            }
+        }
+        // Letting go of a key still ends a note that was held before it became a button.
+        if let MidiMessage::NoteOn {
+            channel,
+            note,
+            velocity,
+        } = event.message
+        {
+            let button = Button {
+                source: event.source,
+                channel,
+                number: note,
+                note: true,
+            };
+            if taken.is_waiting() || taken.holds(button) {
+                let _ = heard.push(Heard::Key(button, velocity));
+                return;
+            }
         }
         if let Some(mut note) = live_note(event) {
             if let LiveAction::Start { velocity, .. } = &mut note.action {
@@ -50,7 +80,7 @@ mod tests {
         player::{LiveAction, LiveKey, Movement},
         spsc,
     };
-    use fq_platform::midi::{MidiEvent, MidiInput, MidiMessage, MidiSourceId};
+    use fq_platform::midi::{MidiEvent, MidiInput, MidiSourceId};
 
     use super::*;
     use crate::routing;
@@ -201,7 +231,7 @@ mod tests {
         // Every curve, and knobs that fill their queue.
         let touch = Arc::new(AtomicU8::new(0));
         let (turns, mut turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Arc::clone(&touch), turns);
+        let mut receive = receiver(sender, Arc::clone(&touch), turns, Arc::default());
         let now = clock::now_nanos();
         let calls = heap_calls(|| {
             // More than fit, with every kind of message and time.
@@ -255,7 +285,7 @@ mod tests {
 
         let (sender, _keepers, _table) = routing::queues();
         let (turns, _turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Arc::default(), turns);
+        let mut receive = receiver(sender, Arc::default(), turns, Arc::default());
         let (tell, times) = channel();
         let mut input = SystemMidi::new();
         let started = input.start(Box::new(move |event| {
