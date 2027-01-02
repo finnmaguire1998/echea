@@ -342,7 +342,8 @@ impl<O: Output> Studio<O> {
         self.end_live(source, self.live.input_time);
         // With Shift, the note joins or leaves an arpeggio that keeps going. While keys give
         // pitches to notes, Shift is for that.
-        let joins = self.shift && !self.roll().takes_pitches();
+        let pitches = self.roll().takes_pitches() && self.roll().has_chosen();
+        let joins = self.shift && !pitches;
         let mark = if joins { LiveKey::JOINS } else { 0 };
         let key = LiveKey(self.live.next_key | mark);
         self.live.next_key = self.live.next_key.wrapping_add(1);

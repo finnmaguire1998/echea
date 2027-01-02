@@ -206,3 +206,35 @@ fn drum_tracks_have_no_pitch_from_keys() {
     t.switch_pitching();
     assert_ne!(t.status(), ON);
 }
+
+#[test]
+fn a_chord_name_does_not_cover_what_the_keys_do_now() {
+    let mut t = Test::pitching(&[(48, 0, 1)], 1);
+    t.play('a');
+    t.play('d');
+    let later = Instant::now() + std::time::Duration::from_millis(200);
+    t.studio.follow_played_name(later);
+    t.studio.refresh();
+    assert_eq!(t.status(), ON);
+}
+
+#[test]
+fn it_cannot_be_switched_on_while_recording() {
+    let mut t = Test::with_steps_of(&[(48, 0, 1)]);
+    t.studio.run(ActionId::Record, false, &mut t.text);
+    t.studio.refresh();
+    let action = ActionId::Note(NoteAction::PitchFromKeys);
+    assert_eq!(t.studio.refusal(action), Some("Stop recording first."));
+    t.switch_pitching();
+    assert!(!t.studio.roll().pitches_from_keys());
+}
+
+#[test]
+fn escape_during_a_drag_leaves_it_on() {
+    let mut t = Test::pitching(&[(48, 0, 2)], 1);
+    let (from, to) = (t.point(48, 0, 0.5), t.point(50, 2, 0.5));
+    t.down(from);
+    t.send(Event::PointerMove { point: to });
+    t.key(Key::Escape);
+    assert!(t.studio.roll().pitches_from_keys());
+}

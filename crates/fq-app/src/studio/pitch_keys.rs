@@ -16,7 +16,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn stop_pitching(&mut self) -> bool {
         let was_on = self.roll().pitches_from_keys();
         // A popup or a text box has its own use for Escape.
-        if !was_on || self.tree.popup().is_some() || self.tree.takes_text() {
+        if !was_on || self.is_dragging() || self.tree.popup().is_some() || self.tree.takes_text() {
             return false;
         }
         self.roll().set_pitches_from_keys(false);

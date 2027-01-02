@@ -197,6 +197,13 @@ fn held_keys_are_played_one_by_one_and_end_when_it_goes() {
 
 #[test]
 fn a_letter_with_shift_joins_the_arpeggio_that_keeps_going() {
+    // "Pitch from keys" with no note chosen changes nothing, so it must not be in the way.
+    for pitching in [false, true] {
+        shift_joins(pitching);
+    }
+}
+
+fn shift_joins(pitching: bool) {
     let mut t = Test::with_effects(0);
     t.studio
         .run(ActionId::AddEffect(ON_NOTES.1), false, &mut t.text);
@@ -204,6 +211,11 @@ fn a_letter_with_shift_joins_the_arpeggio_that_keeps_going() {
     let id = t.effects()[0].0;
     t.studio.apply(Command::SetControl(id, keep, Some(1.0)));
     t.command_shift_k();
+    if pitching {
+        let action = ActionId::Note(crate::piano_roll::NoteAction::PitchFromKeys);
+        t.studio.run(action, false, &mut t.text);
+        assert!(t.studio.roll().takes_pitches() && !t.studio.roll().has_chosen());
+    }
     // One after another, each joining what goes on.
     t.tap('a');
     t.studio.set_shift(true);

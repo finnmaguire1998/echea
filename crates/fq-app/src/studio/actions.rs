@@ -735,6 +735,8 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Note(note) if self.acts_on_clips(action) => self.can_arrange(note),
             ActionId::Note(action) => {
+                let recording = self.live.is_recording();
+                let records = recording && action == NoteAction::PitchFromKeys;
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
@@ -765,7 +767,7 @@ impl<O: Output> Studio<O> {
                     NoteAction::OctaveDown => "They cannot go any lower.",
                     _ => CHOOSE,
                 };
-                (roll.can(action), reason)
+                (roll.can(action) && !records, reason)
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();

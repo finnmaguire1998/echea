@@ -1338,3 +1338,29 @@ fn an_arpeggio_stops_when_its_keyboard_is_unplugged() {
     midi.disconnect(PIANO);
     assert!(!midi.goes_on());
 }
+
+#[test]
+fn choosing_another_track_leaves_an_arpeggio_going_until_the_keyboard_is_unplugged() {
+    let mut midi = going();
+    midi.tap_key(60);
+    let add = ActionId::AddTrack(fq_model::Track::SYNTH);
+    midi.t.studio.run(add, false, &mut midi.t.text);
+    midi.t.studio.refresh();
+    midi.t.studio.update();
+    assert!(midi.goes_on(), "the keyboard is still there");
+    midi.disconnect(PIANO);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn unplugging_a_keyboard_leaves_an_arpeggio_that_the_letters_started() {
+    let mut midi = going();
+    midi.t.command_shift_k();
+    midi.t.play('a');
+    midi.t.wait(STEP);
+    midi.t.lift('a');
+    midi.t.wait(STEP);
+    assert!(midi.goes_on(), "before");
+    midi.disconnect(PIANO);
+    assert!(midi.goes_on());
+}

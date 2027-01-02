@@ -2337,8 +2337,9 @@ impl<O: Output> Studio<O> {
             .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
-        let news = news.or(unkept).or(self.played_name.text());
-        let news = news.or(pitching);
+        // What keys do now comes before what they are called.
+        let news = news.or(unkept).or(pitching);
+        let news = news.or(self.played_name.text());
         let soloed = self.solo_text();
         let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
