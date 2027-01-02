@@ -7,13 +7,14 @@ The project owner approved this look on 29 December 2026. Open [approved-look.ht
 ## Rules
 
 - **Quiet around the music.** Bars, lists and buttons are grey. Colour belongs to tracks, clips and notes. The small marks in the Instruments panel, beside the chosen track's name and its sound, are in a track's colour because they stand for the track.
-- **Lines and space, not boxes.** Areas are divided by lines one point thick. The Sound tab is the exception: each device there is a card, because devices can be moved. The synth has one card for its two waves and each note, which is always there, and a card for each panel that is added. They stay before the effects, in one order. Lines divide the parts of a card.
+- **Lines and space, not boxes.** Areas are divided by lines one point thick. The Sound tab is the exception: each device there is a card, because devices can be moved. The synth has one card for its two to four waves and each note, which is always there, and a card for each panel that is added. They stay before the effects, in one order. Lines divide the parts of a card.
 - **One picture that is the control,** on the filter: drag anywhere on it. It has a faint scale and no words below it. A sentence above says what it does, and icons below choose the type.
 - **Icons for familiar actions,** 16 points across with strokes of 1.25. Words for the rest.
 - **Small, exact type** in the system font. Digits all have the same width.
 - **No glow, no bright gradients, and no piano keyboard beside the notes.**
 - **Short, calm movement:** 120 to 250 ms, and none while dragging, typing, scrolling or editing notes.
 - **Notes and clips may fade while the song plays.** Notes that are not heard dim by 30% and clips by 20%, over 0.25 s. What is heard returns to its normal colour over 0.15 s and dims again over 0.5 s, and everything is back within 0.4 s of Stop. Nothing gets brighter than it is when stopped, and chosen or dragged notes never change.
+- **The compressor's picture moves with the sound,** as [compressor.png](compressor.png) shows. It holds the last four seconds, which drift to the left while the song plays or while the card's level is up, and otherwise stand still. It is information, so it also moves with Reduce motion. Soft tints of the track's colour, and no glow or flashing.
 - **Levels move with the sound.** The coloured line beside a track rises at once with its loudness and sinks from full to nothing in 0.3 s, over a faint line of full height. Behind the notes of a clip, a soft shape in the track's colour (15% on Charcoal and Black, 25% on Light) keeps how loud each part was. A shape that no longer fits fades away in 0.16 s. Nothing glows or flashes.
 
 ## Sizes

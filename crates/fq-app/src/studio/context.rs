@@ -73,6 +73,7 @@ enum Does {
     Notes(NoteAction),
     CutInTwo,
     Effect(effect_row::Choice),
+    PasteEffect,
     HearSound,
     UseSound,
     AddAsTrack,
@@ -378,18 +379,25 @@ impl<O: Output> Studio<O> {
                 let ids = self.effect_ids();
                 let place = ids.iter().position(|other| *other == id).unwrap_or(0);
                 let on = self.song().effect(id).is_some_and(Effect::is_on);
-                let room = self.room_for_another(id);
+                let room = (self.room_for_another(id), self.on_pad());
+                let paste = self.paste_refusal().is_none();
                 let (place, count) = self.standing(place);
                 for choice in effect_row::Choice::ALL {
                     if matches!(
                         choice,
-                        effect_row::Choice::Earlier | effect_row::Choice::Remove
+                        effect_row::Choice::Copy
+                            | effect_row::Choice::Earlier
+                            | effect_row::Choice::Remove
                     ) {
                         menu.line();
                     }
-                    let (name, can) = choice.item(place, count, on, room);
+                    let (name, can) = choice.item((place, count), on, room);
                     let action = Some(ActionId::Effect(choice));
                     menu.add(name, Does::Effect(choice), action, can);
+                    if choice == effect_row::Choice::CopyAll {
+                        let action = Some(ActionId::PasteEffect);
+                        menu.add("Paste effect", Does::PasteEffect, action, paste);
+                    }
                 }
             }
             Subject::Sound(item) => {
@@ -558,8 +566,14 @@ impl<O: Output> Studio<O> {
             }
             Subject::Effect(id) => {
                 let place = self.effect_ids().iter().position(|other| *other == id);
-                if let (Some(place), Does::Effect(choice)) = (place, does) {
-                    self.change_effects(AskedOfRow::Do(place, choice), None, text);
+                match (place, does) {
+                    (Some(place), Does::Effect(choice)) => {
+                        self.change_effects(AskedOfRow::Do(place, choice), None, text);
+                    }
+                    (_, Does::PasteEffect) => {
+                        self.change_effects(AskedOfRow::Paste, None, text);
+                    }
+                    _ => {}
                 }
             }
             Subject::Sound(item) => match does {
@@ -638,7 +652,7 @@ impl<O: Output> Studio<O> {
 }
 
 /// Whether `id` is this widget, or is inside it.
-fn holds(tree: &Tree, widget: WidgetId, id: WidgetId) -> bool {
+pub(super) fn holds(tree: &Tree, widget: WidgetId, id: WidgetId) -> bool {
     widget == id
         || tree
             .children(widget)

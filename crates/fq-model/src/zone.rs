@@ -91,10 +91,12 @@ impl Zone {
     }
 }
 
-/// Whether a song can have all of these sounds together: those of zones, and recordings.
+/// Whether a song can have all of these sounds together: those of zones, and recordings. Those
+/// on the timeline only count as files, because they have room of their own.
 pub(crate) fn check_total<'a>(
     sounds: impl Iterator<Item = &'a SoundFile>,
     recordings: impl Iterator<Item = &'a Recording>,
+    timeline: impl Iterator<Item = &'a SoundFile>,
 ) -> Result<(), EditError> {
     let mut files = BTreeMap::new();
     for sound in sounds {
@@ -113,6 +115,9 @@ pub(crate) fn check_total<'a>(
     let total = total_of(files.values()).saturating_add(total_of(small.values()).div_ceil(2));
     if total > Song::MOST_SOUND {
         return Err(EditError::TooMuchSound);
+    }
+    for sound in timeline {
+        files.entry(sound.file.as_str()).or_insert(0);
     }
     if files.len() > Song::MOST_SOUND_FILES || small.len() > Song::MOST_RECORDINGS {
         return Err(EditError::TooManySounds);
