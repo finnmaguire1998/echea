@@ -17,7 +17,10 @@ use fq_compiler::{Sounds, Stretch, render_stretch, render_to_end};
 use fq_format::wav;
 use fq_model::Song;
 
-use crate::sound::instrument;
+use crate::{
+    awake::{Keeper, Work},
+    sound::instrument,
+};
 
 /// Whatever the sound device uses, so that a file never depends on it.
 const SAMPLE_RATE: u32 = 48_000;
@@ -86,7 +89,10 @@ impl Export {
         stretch: Option<Stretch>,
         replace: bool,
     ) -> io::Result<Self> {
+        let keeper = Keeper::current();
         Self::run(move |shared| {
+            // Given back however this ends, also by a fault.
+            let _awake = keeper.hold(Work::Export);
             let mut carry_on = |share| shared.carry_on(share);
             export(&song, &sounds, &place, stretch, replace, &mut carry_on)
         })

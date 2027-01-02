@@ -15,6 +15,7 @@ The first version. It runs on macOS.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - Export only the loop, or from one bar to another.
 - Export again with the same settings, with the next number on the name.
+- The Mac stays awake while exporting, recording or downloading a sound pack.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 

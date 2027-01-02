@@ -35,6 +35,7 @@ use fq_ui::{
 
 use crate::{
     actions::{ActionId, Shortcuts},
+    awake::{self, Keeper},
     click_file::{self, Clicks},
     crowded::{self, Crowding},
     export::{Ended, Export},
@@ -415,6 +416,8 @@ pub struct Studio<O> {
     shows_playing: bool,
     /// Whether the button is red.
     shows_recording: bool,
+    /// Keeps the Mac awake while recording.
+    recording_awake: Option<awake::Hold>,
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -644,6 +647,7 @@ impl<O: Output> Studio<O> {
             pretend_time: None,
             shows_playing: false,
             shows_recording: false,
+            recording_awake: None,
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -2207,6 +2211,9 @@ impl<O: Output> Studio<O> {
             }
         }
         let recording = self.live.is_recording();
+        if recording != self.recording_awake.is_some() {
+            self.recording_awake = recording.then(|| Keeper::current().hold(awake::Work::Record));
+        }
         if self.shows_recording != recording {
             self.shows_recording = recording;
             let button = self.tree.get_mut(self.ids.record);
@@ -2795,6 +2802,8 @@ impl<O: Output> Studio<O> {
 mod action_tests;
 #[cfg(test)]
 mod auto_grid_tests;
+#[cfg(test)]
+mod awake_tests;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]

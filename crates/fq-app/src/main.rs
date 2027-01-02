@@ -2,6 +2,7 @@
 
 mod actions;
 mod auto_grid;
+mod awake;
 mod card;
 mod carry_over;
 mod chain;

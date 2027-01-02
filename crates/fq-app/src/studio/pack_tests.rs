@@ -1,5 +1,6 @@
 //! Gets, adds, uses and removes packs, with a pretend server.
 
+use crate::awake::{KEEPER, Work};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -264,6 +265,27 @@ fn a_download_shows_how_far_it_is_and_can_be_cancelled() {
     t.settle_packs();
     assert_eq!(t.pack_row(), (String::new(), vec!["Get"]));
     assert!(t.pack_note().is_empty() && names(&sounds).is_empty());
+}
+
+#[test]
+fn the_mac_is_kept_awake_while_a_pack_downloads() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let server = Server::new(Does::Send);
+    t.sounds_folder(&folder, &server);
+    t.open_window();
+    let log = || KEEPER.with(|keeper| std::mem::take(&mut *keeper.log.lock().unwrap()));
+    let once = [(Work::Download, true), (Work::Download, false)];
+    for does in [Does::Lose, Does::Send] {
+        log();
+        server.set(does);
+        t.press_pack(Act::Get);
+        t.settle_packs();
+        assert_eq!(log(), once);
+    }
+    t.press_pack(Act::Remove);
+    t.settle_packs();
+    assert_eq!(log(), []);
 }
 
 #[test]
