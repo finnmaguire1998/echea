@@ -1021,14 +1021,14 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
     Some(match silent {
         [one] if files > 0 => format!(
             "Exported without “{}”, because it is {word}.",
-            drop::short(&one.name)
+            drop::shorter(&one.name)
         ),
         _ if files == silent.len() => {
             format!("Exported without {files} sound files, because they are {word}.")
         }
         [one] => format!(
-            "Exported, but “{}” is silent because its sound is {word}.",
-            drop::short(&one.name)
+            "Exported, but “{}” is silent: its sound is {word}.",
+            drop::shorter(&one.name)
         ),
         _ => {
             let what = match pads {
@@ -1038,11 +1038,37 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
                 _ => "tracks and pads",
             };
             format!(
-                "Exported, but {} {what} are silent because their sounds are {word}.",
+                "Exported, but {} {what} are silent: sounds are {word}.",
                 silent.len()
             )
         }
     })
+}
+
+/// The longest of each thing that can be said about an export that left something out.
+#[cfg(test)]
+pub fn silent_examples(name: &str) -> [String; 5] {
+    let silent = |what, trouble| Silent {
+        name: name.into(),
+        what,
+        sound: name.into(),
+        trouble,
+    };
+    let (missing, damaged) = (Trouble::Missing, Trouble::Damaged);
+    let some = |what| {
+        let mut some = vec![silent(what, missing); 10];
+        some.extend(vec![silent(what, damaged); 10]);
+        some
+    };
+    let mixed = [some(What::Track), some(What::Pad), some(What::File)].concat();
+    [
+        vec![silent(What::Track, damaged)],
+        vec![silent(What::File, damaged)],
+        [some(What::Track), some(What::Pad)].concat(),
+        some(What::File),
+        mixed,
+    ]
+    .map(|silent| exported_text(&silent).expect("something is silent"))
 }
 
 /// Why there is nothing to export, if that is because of sounds that cannot be played.

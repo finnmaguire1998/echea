@@ -89,7 +89,7 @@ impl Panel {
 
     /// What goes back to its default when the panel goes. Of the two with a part in an old
     /// simple dial, [`remove`] sees to that part.
-    fn controls(self) -> &'static [ParameterId] {
+    pub(crate) fn controls(self) -> &'static [ParameterId] {
         match self {
             Self::Movement => &[VIBRATO, LFO_SPEED, LFO_WAVE, MOVEMENT_WAVES],
             Self::Filter => &[

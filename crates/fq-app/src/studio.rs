@@ -55,14 +55,15 @@ use crate::{
     panel_file, part_length,
     piano_roll::{NoteAction, PianoRoll},
     rail::Rail,
-    reshape_panel,
+    record_file, reshape_panel,
     shell::{
-        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
+        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
+    touch::Touch,
     track_list::{self, TrackList},
     usual_names,
     wave_view::WaveView,
@@ -76,6 +77,8 @@ mod browser;
 #[cfg(test)]
 mod browser_tests;
 mod context;
+mod share;
+pub use share::Share;
 mod dropping;
 mod effect_drag;
 mod effects;
@@ -91,6 +94,7 @@ mod instrument;
 #[cfg(test)]
 mod interval_tests;
 mod kept;
+mod knobs;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
@@ -106,6 +110,7 @@ mod packs;
 mod pads;
 mod panel;
 mod reshaping;
+mod rubbing;
 mod shortcuts;
 mod sound_clips;
 #[cfg(test)]
@@ -115,7 +120,7 @@ mod tracks;
 mod try_tests;
 mod typed_length;
 
-use actions::{Finding, key_items, note_items, song_items, timing_items};
+use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
 use go_to::{Going, Position};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
@@ -184,6 +189,10 @@ struct Ids {
     song_menu: WidgetId,
     play: WidgetId,
     record: WidgetId,
+    /// How long Record goes on.
+    record_menu: WidgetId,
+    /// Turns rubbing out on and off.
+    rub: WidgetId,
     keep: WidgetId,
     position: WidgetId,
     position_field: WidgetId,
@@ -227,6 +236,9 @@ struct Ids {
     note_menu: WidgetId,
     /// The menu of what was right-clicked.
     context: WidgetId,
+    /// Beside the news of an export.
+    share: WidgetId,
+    share_menu: WidgetId,
     expand: WidgetId,
     /// Gives the Mixer a window of its own.
     mixer_window: WidgetId,
@@ -259,9 +271,12 @@ impl Ids {
             rail: self.rail,
             instruments: self.instruments,
             song_menu: self.song_menu,
+            bar_gives_way: self.rub,
             middle: vec![
                 item(self.play, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.record, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.record_menu, CLICK_MENU_WIDTH, ICON_GAP),
+                item(self.rub, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.keep, ICON_BUTTON_WIDTH, KEEP_GAP),
                 item(self.position, POSITION_WIDTH, KEEP_GAP),
                 item(self.tempo, TEMPO_WIDTH, GAP),
@@ -317,6 +332,8 @@ impl Ids {
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
+            share: self.share,
+            share_menu: self.share_menu,
             start_empty: self.start_empty,
             output: self.output,
             finder: self.finder,
@@ -376,6 +393,8 @@ pub struct Studio<O> {
     files: Files,
     /// The MIDI keyboards. This is dropped before the sound that they play.
     keyboards: Keyboards,
+    /// The touch of MIDI keyboards, and the knobs on them.
+    from_keyboard: knobs::FromKeyboard,
     sound: Sound<O>,
     /// The speakers and headphones, and which of them was chosen.
     outputs: Outputs,
@@ -436,6 +455,10 @@ pub struct Studio<O> {
     shows_playing: bool,
     /// Whether the button is red.
     shows_recording: bool,
+    /// Whether the Rub out button is lit, and whether it can be pressed.
+    shows_rubbing: (bool, bool),
+    /// How many bars Record goes on for, or 0 for until it is pressed again.
+    record_bars: u8,
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -466,6 +489,7 @@ pub struct Studio<O> {
     has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    sharing: share::Sharing,
 }
 
 impl<O: Output> Studio<O> {
@@ -484,6 +508,7 @@ impl<O: Output> Studio<O> {
         }
         let shortcuts = Shortcuts::with(&chosen.shortcuts);
         let clicks = click_file::load(folder);
+        let record_bars = record_file::load(folder);
         let mut tree = Tree::new(Shell::new());
         let theme = theme_file::load(folder);
         tree.set_theme(theme);
@@ -517,6 +542,8 @@ impl<O: Output> Studio<O> {
             song_menu: tree.add(root, SongMenu::new()),
             play: tree.add(root, play_button(false, &shortcuts)),
             record: tree.add(root, record_button(false, &shortcuts)),
+            record_menu: tree.add(root, record_menu(record_bars)),
+            rub: tree.add(root, rub_button(false, false, &shortcuts)),
             keep: tree.add(root, keep_button(false, &shortcuts)),
             position: {
                 position_slot = tree.add(root, Position::new(position_text(None)));
@@ -558,6 +585,7 @@ impl<O: Output> Studio<O> {
             note_menu: {
                 let mut items = note_items([false; 2], true, |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
+                items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
@@ -586,6 +614,8 @@ impl<O: Output> Studio<O> {
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
             status: tree.add(root, Label::new("")),
+            share: tree.add(root, Button::new("Share").width(SHARE_WIDTH)),
+            share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
             // Last, so that it is on top of everything.
@@ -632,6 +662,7 @@ impl<O: Output> Studio<O> {
             pressed: false,
             files,
             keyboards: Keyboards::default(),
+            from_keyboard: knobs::FromKeyboard::load(folder),
             sound: Sound::new(output),
             outputs: Outputs::new(folder),
             quiet: true,
@@ -668,6 +699,8 @@ impl<O: Output> Studio<O> {
             pretend_time: None,
             shows_playing: false,
             shows_recording: false,
+            shows_rubbing: (false, false),
+            record_bars,
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -685,6 +718,7 @@ impl<O: Output> Studio<O> {
             feedback_back: None,
             has_address: crate::feedback::has_address(),
             mail: None,
+            sharing: share::Sharing::default(),
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -809,6 +843,7 @@ impl<O: Output> Studio<O> {
         }
         self.focus_browser(text);
         self.focus_context(text);
+        self.focus_share(text);
         self.show_drop(text);
         self.show_reading(text);
         // Something with the keyboard may have been hidden, such as a button
@@ -870,6 +905,12 @@ impl<O: Output> Studio<O> {
                 ..
             }
         );
+        if escaped && self.from_keyboard.is_waiting() {
+            // Only the wait for a knob ends.
+            self.from_keyboard.stop_waiting();
+            self.refresh();
+            return true;
+        }
         // Whatever else Escape does, except closing the menu of a sound.
         self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
         if self.follow_try(event) {
@@ -919,6 +960,7 @@ impl<O: Output> Studio<O> {
             self.tracks.end_volume();
         }
         self.pressed |= down;
+        self.follow_knob_wait(event);
         if matches!(event, Event::PointerCancel) && self.roll().is_dragging() {
             // It is about the drag that this ends.
             self.note_message = None;
@@ -1055,7 +1097,9 @@ impl<O: Output> Studio<O> {
                 } else {
                     self.keys().velocity()
                 };
-                self.sound.preview(pitch, velocity, self.history.song());
+                if !self.live.rub.is_on() {
+                    self.sound.preview(pitch, velocity, self.history.song());
+                }
                 // A pad also shows its drum's controls.
                 self.show_sound();
                 redraw = true;
@@ -1123,6 +1167,7 @@ impl<O: Output> Studio<O> {
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
+                _ if id == self.ids.share_menu => self.use_share(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
                     let edits = self.sound_panel.respond(id, &action, place);
@@ -1143,6 +1188,9 @@ impl<O: Output> Studio<O> {
             }
         }
         self.play_presses();
+        for (pitch, down) in self.sound_panel.take_pad_holds(&mut self.tree) {
+            self.hold_pad(down.then_some(pitch));
+        }
         if tempo_changed && matches!(event, Event::PointerDown { .. }) {
             // A click elsewhere applied a typed tempo. What the click itself
             // does, such as dragging a note, is another step.
@@ -1376,6 +1424,7 @@ impl<O: Output> Studio<O> {
     /// for when to call it.
     pub fn update(&mut self) -> bool {
         self.follow_keyboards();
+        let turned = self.follow_knobs();
         let helped = self.tree.update_help(Instant::now());
         let drifted = self.sound_panel.drift(&mut self.tree, Instant::now());
         // First, because a MIDI note that was just played keeps the sound device open.
@@ -1406,7 +1455,7 @@ impl<O: Output> Studio<O> {
         let size = self.tree.rect(self.ids.roll);
         let size = Size::new(size.w, size.h);
         scrolled |= self.roll().auto_scroll(size, Instant::now());
-        self.refresh() || changed || helped || drifted || heard || scrolled || listed
+        self.refresh() || turned || changed || helped || drifted || heard || scrolled || listed
     }
 
     pub fn wake(&self) -> Wake {
@@ -1448,7 +1497,9 @@ impl<O: Output> Studio<O> {
         let help = self.tree.help_due(now);
         let live = self.live.is_busy() || self.sound.owes_an_end();
         let live = live.then_some(FOLLOW_PLAYING);
-        let midi = self.keyboards.wake(self.live.shows_keys());
+        // Knobs move dials, which should keep up with the hand.
+        let follows_closely = self.live.shows_keys() || self.from_keyboard.wants_turns();
+        let midi = self.keyboards.wake(follows_closely);
         let loading = self.loader.is_busy() || self.export_wait.is_some() || self.packs.is_busy();
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
@@ -1608,6 +1659,7 @@ impl<O: Output> Studio<O> {
             self.take_back_output();
         } else {
             self.stop_recording();
+            self.stop_rubbing();
             self.live.song_stops();
         }
         self.live.interrupt_memory();
@@ -1632,6 +1684,15 @@ impl<O: Output> Studio<O> {
         self.sound.set_metronome(on, self.history.song());
         let button = self.tree.get_mut(self.ids.click);
         *button.expect("this widget is a button") = click_button(on, &self.shortcuts);
+    }
+
+    /// Chooses how long Record goes on, and remembers that.
+    fn choose_record_length(&mut self, bars: u8) {
+        self.record_bars = bars;
+        record_file::save(self.folder.as_deref(), bars);
+        let folded = self.shell().is_bar_folded();
+        let rub = folded.then_some(self.shows_rubbing);
+        self.set_items(self.ids.record_menu, record_items(bars, rub));
     }
 
     /// Changes the count-in or the clicks, and remembers that. The song stays the same.
@@ -1830,7 +1891,10 @@ impl<O: Output> Studio<O> {
 
     /// Tells the user how an export ended, once nothing else is being asked.
     fn follow_export(&mut self) {
-        if let Some(ended) = self.export.as_mut().and_then(Export::take_result) {
+        if let Some(export) = &mut self.export
+            && let Some(ended) = export.take_result()
+        {
+            self.sharing.ended = export.place().to_owned();
             self.export = None;
             self.export_ended = Some(ended);
         }
@@ -1844,6 +1908,7 @@ impl<O: Output> Studio<O> {
             Some(Ended::Done { length, level }) => {
                 let silent = dropping::exported_text(&self.export_silent);
                 let text = silent.unwrap_or_else(|| exported_text(length, level));
+                self.offer_share(&text);
                 self.exported = Some((text, Instant::now() + EXPORTED_TIME));
             }
             Some(Ended::Silent) => {
@@ -2223,6 +2288,7 @@ impl<O: Output> Studio<O> {
         let marks = roll.marks_crowded();
         let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
+        items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
 
@@ -2282,6 +2348,18 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") = record_button(recording, &self.shortcuts);
             changed = true;
         }
+        let rubbing = self.live.rub.is_on();
+        let can_rub = rubbing || playing && self.sound.count_left().is_none();
+        let folded = self.shell().is_bar_folded();
+        let items = record_items(self.record_bars, folded.then_some((rubbing, can_rub)));
+        changed |= self.set_items(self.ids.record_menu, items);
+        if self.shows_rubbing != (rubbing, can_rub) {
+            self.shows_rubbing = (rubbing, can_rub);
+            let button = self.tree.get_mut(self.ids.rub);
+            *button.expect("this widget is a button") =
+                rub_button(rubbing, can_rub, &self.shortcuts);
+            changed = true;
+        }
         let can_keep = !recording && self.live.can_keep();
         if self.shows_keep != can_keep {
             self.shows_keep = can_keep;
@@ -2308,6 +2386,7 @@ impl<O: Output> Studio<O> {
             let button = self.tree.get_mut(self.ids.export);
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
+        changed |= self.show_knob_marks();
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
@@ -2356,6 +2435,7 @@ impl<O: Output> Studio<O> {
             .or(self.files.message())
             // A song that is not safe matters more than a shortcut.
             .or(self.settings_message)
+            .or(self.from_keyboard.prompt())
             .or(self.keyboards.message());
         let hidden = hidden_text(hidden);
         // The hints show for as long as the keys do, so these must come first. What to know
@@ -2405,8 +2485,10 @@ impl<O: Output> Studio<O> {
                 "Drag a note or its edge. Right-click for more, or Option-right-click to cut it."
             }
         };
+        let offered = self.offers_share(status);
         let label = self.tree.get_mut::<Label>(self.ids.status);
         changed |= label.expect("this widget is a label").set(status);
+        self.shell().set_share(offered);
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();
         changed |= self.song_menu().show(name, !saved);
@@ -2424,7 +2506,10 @@ impl<O: Output> Studio<O> {
             Some(left) => (left.max(1) as u64)
                 .div_ceil(TICKS_PER_QUARTER as u64)
                 .to_string(),
-            None => position_text(Some(at)),
+            None => self
+                .live
+                .bars_left()
+                .unwrap_or_else(|| position_text(Some(at))),
         };
         changed |= self.position().set(&place);
         self.show_playing(position, self.playing_time()) || changed
@@ -2515,6 +2600,37 @@ fn keep_button(can: bool, shortcuts: &Shortcuts) -> Button {
     let button = icon_button(Icon::Keep, name, ActionId::Keep, shortcuts)
         .about("Adds what you played while Record was off.");
     if can { button } else { button.disabled() }
+}
+
+/// Beside Record.
+fn record_menu(bars: u8) -> MenuButton {
+    MenuButton::new("Record for", record_items(bars, None))
+        .arrow_only()
+        .width(CLICK_MENU_WIDTH)
+        .about("How long a recording goes on. After a set number of bars, they loop.")
+}
+
+/// `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
+/// for its button.
+fn record_items(chosen: u8, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
+    let items = record_file::BARS
+        .map(|bars| MenuItem::new(actions::record_for_name(bars)).ticked(bars == chosen));
+    let rub = rub.map(|(on, can)| {
+        let item = MenuItem::new("Rub out").ticked(on).line_above();
+        if can { item } else { item.disabled() }
+    });
+    items.into_iter().chain(rub).collect()
+}
+
+/// Lit while rubbing out, and faint while the song is stopped.
+fn rub_button(on: bool, can: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on { "Stop rubbing out" } else { "Rub out" };
+    let button = icon_button(Icon::Rub, name, ActionId::RubOut, shortcuts)
+        .about("Hold a key or pad to remove its notes as the song passes them.");
+    match can {
+        true => lit_if(on, button),
+        false => button.disabled(),
+    }
 }
 
 /// Red while recording.
@@ -2905,6 +3021,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod knob_tests;
+#[cfg(test)]
 mod lane_key_tests;
 #[cfg(test)]
 mod lane_tests;
@@ -2956,6 +3074,12 @@ mod recorded_tests;
 mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod rub_tests;
+#[cfg(test)]
+mod set_take_tests;
+#[cfg(test)]
+mod share_tests;
 #[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]
