@@ -443,7 +443,8 @@ impl Row {
         let mut let_go = false;
         for (place, stays) in self.places.iter_mut().zip(&stay) {
             ready &= *stays || place.step_aside();
-            if !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
+            // What waits inside holds sound from this place, which must not go with it.
+            if !stays {
                 let (changed, done) = place.let_go();
                 let_go |= changed;
                 ready &= done;
@@ -472,7 +473,9 @@ impl Row {
             changed,
             done: ready,
         };
-        let (linked, all) = self.link(&wanted, tools);
+        // One that still has to move starts to listen again once it is in its new place.
+        let moving: &[bool] = if changed { &[] } else { &stay };
+        let (linked, all) = self.link(&wanted, moving, tools);
         updated.changed |= linked || let_go;
         updated.done &= all;
         for (at, place) in self.places.iter_mut().enumerate() {
@@ -505,11 +508,17 @@ impl Row {
 
     /// Gives each wanted effect what it listens to. Returns whether the graph changed, and
     /// whether all of them have it.
-    fn link(&mut self, wanted: &[(DeviceId, &Effect)], tools: &Tools<'_>) -> (bool, bool) {
+    fn link(
+        &mut self,
+        wanted: &[(DeviceId, &Effect)],
+        stay: &[bool],
+        tools: &Tools<'_>,
+    ) -> (bool, bool) {
         let (mut changed, mut all) = (false, true);
-        for place in &mut self.places {
-            // One that is on its way out keeps what it has until it is gone.
-            if !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
+        for (at, place) in self.places.iter_mut().enumerate() {
+            // One that is on its way out, or somewhere else, has let go.
+            let waits = stay.get(at) == Some(&false);
+            if waits || !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
                 continue;
             }
             let plays = place.from_plan <= tools.playing_plan;

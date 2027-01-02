@@ -241,12 +241,12 @@ fn both_tracks_stay_in_time_when_either_has_a_delaying_effect() {
     }
 }
 
-#[test]
-fn it_listens_to_one_drum_pad() {
+/// A bass, and a drum rack with two pads. These of the pads have a note, by their places.
+fn kit(notes: &[i64]) -> (Song, TrackId, Vec<PadId>) {
     let mut song = Song::default();
     let first = song.tracks().next().unwrap().0;
     let bass = add_track(&mut song, 36, &[0], 2 * TICKS_PER_QUARTER);
-    let drums = add_track(&mut song, 40, &[1], TICKS_PER_SIXTEENTH);
+    let drums = add_track(&mut song, 40, notes, TICKS_PER_SIXTEENTH);
     song.apply(Command::RemoveTrack(first)).unwrap();
     // Turn it into a rack with two pads. Only the second has a note.
     let track = song.track(drums).unwrap().clone().with_kind(Track::RACK);
@@ -271,6 +271,12 @@ fn it_listens_to_one_drum_pad() {
             id
         })
         .collect();
+    (song, bass, pads)
+}
+
+#[test]
+fn it_listens_to_one_drum_pad() {
+    let (mut song, bass, pads) = kit(&[1]);
     let compressor = add_compressor(&mut song, Chain::Track(bass));
     let plain = untouched(&song, bass, compressor);
     listen(&mut song, compressor, Some(Chain::Pad(pads[0])));
@@ -282,6 +288,21 @@ fn it_listens_to_one_drum_pad() {
     // A delaying effect on the pad changes nothing.
     add_effect(&mut song, Chain::Pad(pads[1]), "late 500");
     assert!(apart(&render(&song, &[bass], 256), &ducked) < 1e-5);
+}
+
+#[test]
+fn a_pad_that_a_solo_leaves_out_still_sets_it_off() {
+    let (mut song, _, pads) = kit(&[0, 1]);
+    let compressor = add_compressor(&mut song, Chain::Pad(pads[1]));
+    let alone = |song: &Song| {
+        let mut playback = playing(256);
+        playback.band.set_solo_pads([pads[1]].into());
+        let playback = start(song, &Sounds::default(), 0, playback).unwrap();
+        render_frames(playback, 256, FRAMES)
+    };
+    let plain = alone(&song);
+    listen(&mut song, compressor, Some(Chain::Pad(pads[0])));
+    assert!(apart(&alone(&song), &plain) > 1e-3);
 }
 
 #[test]
@@ -362,6 +383,11 @@ fn choosing_and_dropping_a_link_while_it_plays_never_clicks() {
         .unwrap();
     // The kick is late, so the bass must wait for it while the link is there.
     add_effect(&mut song, Chain::Track(kick), "late 72");
+    // A turn-down after the compressor, which it will move past.
+    let quieter = add_effect(&mut song, Chain::Track(bass), "freequency.utility");
+    let level = ControlId(fq_devices::utility::LEVEL.0);
+    song.apply(Command::SetControl(quieter, level, Some(-18.0)))
+        .unwrap();
     let make = |_: TrackId, _: &Track| Box::new(Tone(0)) as Box<dyn Device>;
     let mut playback = playback_with(RATE, 256, make, effects());
     playback.band.set_solo([bass].into());
@@ -387,6 +413,11 @@ fn choosing_and_dropping_a_link_while_it_plays_never_clicks() {
     play(&song);
     song.apply(back).unwrap();
     play(&song);
+    // It moves after the turn-down, and back.
+    for to in [1, 0] {
+        song.apply(Command::MoveEffect(compressor, to)).unwrap();
+        play(&song);
+    }
     song.apply(Command::RemoveTrack(kick)).unwrap();
     play(&song);
     let steps = sound[4_800..]
