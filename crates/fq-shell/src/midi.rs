@@ -147,6 +147,11 @@ impl Keyboards {
         self.input = None;
     }
 
+    /// The keyboards that are connected now.
+    pub fn connected(&self) -> &[MidiSource] {
+        &self.connected
+    }
+
     /// The next keyboard that came or went. Call this regularly.
     pub fn next_change(&mut self) -> Option<Change> {
         if matches!(self.notice, Some((_, until)) if Instant::now() >= until) {

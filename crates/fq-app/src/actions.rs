@@ -23,6 +23,7 @@ use fq_ui::{
 
 use crate::{
     effect_row,
+    knobs::Does,
     move_lane::Lane,
     pads::{Choice as PadChoice, Way},
     part_length,
@@ -156,6 +157,7 @@ pub enum ActionId {
     MixerWindow,
     Expand,
     ShowKeys,
+    ClickLoudness,
     /// Show or hide the Instruments panel.
     Instruments,
     /// Show the panel's tab of the user's own files.
@@ -225,6 +227,8 @@ pub enum ActionId {
     /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
     ConnectKnob,
     DisconnectKnob,
+    ConnectButton(Does),
+    ConnectedList,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -345,6 +349,7 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::MarkCrowded),
         Louder,
         Quieter,
+        ClickLoudness,
         Note(NoteAction::Quantise),
         Timing(None),
         Timing(Some(50)),
@@ -381,6 +386,7 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Track(Choice::PlayedBy),
         Height(Row::Folded),
         Height(Row::Normal),
         Height(Row::Tall),
@@ -402,6 +408,8 @@ pub fn all() -> Vec<ActionId> {
     ]);
     all.extend(crate::touch::Touch::ALL.map(Touch));
     all.extend([ConnectKnob, DisconnectKnob]);
+    all.extend(Does::ALL.map(ConnectButton));
+    all.push(ConnectedList);
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
@@ -473,6 +481,7 @@ impl ActionId {
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
+            Self::ClickLoudness => "notes.click_loudness",
             Self::Instruments => "view.instruments",
             Self::ShowFiles => "view.files",
             Self::SearchPanel => "view.search_panel",
@@ -524,6 +533,10 @@ impl ActionId {
             Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
             Self::ConnectKnob => "keyboard.connect_knob",
             Self::DisconnectKnob => "keyboard.disconnect_knob",
+            Self::ConnectButton(Does::Play) => "keyboard.connect_play",
+            Self::ConnectButton(Does::Record) => "keyboard.connect_record",
+            Self::ConnectButton(Does::Loop) => "keyboard.connect_loop",
+            Self::ConnectedList => "keyboard.connected",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -538,6 +551,7 @@ impl ActionId {
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
+                Choice::PlayedBy => "track.played_by",
             },
             Self::Height(Height::Folded) => "track.fold",
             Self::Height(Height::Normal) => "track.normal_height",
@@ -667,6 +681,7 @@ impl ActionId {
             Self::SendFeedback => "Help",
             Self::Note(_)
             | Self::Louder
+            | Self::ClickLoudness
             | Self::Quieter
             | Self::Steps
             | Self::Draw
@@ -697,7 +712,11 @@ impl ActionId {
             | Self::ShowInstrument
             | Self::ShowEffect(_) => "Effects",
             Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
-            Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
+            Self::Touch(_)
+            | Self::ConnectKnob
+            | Self::DisconnectKnob
+            | Self::ConnectButton(_)
+            | Self::ConnectedList => "MIDI keyboard",
         }
     }
 
@@ -764,6 +783,7 @@ impl ActionId {
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
+            Self::ClickLoudness => "velocity touch mouse soft hard keys pads",
             Self::Instruments => "panel browser sounds library presets",
             Self::ShowFiles => "folders samples browser",
             Self::SearchPanel => "find sounds samples folders",
@@ -808,6 +828,8 @@ impl ActionId {
             Self::Touch(_) => "velocity sensitivity curve loudness",
             Self::ConnectKnob => "midi learn map controller link",
             Self::DisconnectKnob => "midi learn unmap unlink",
+            Self::ConnectButton(_) => "midi learn transport map controller link",
+            Self::ConnectedList => "midi knobs buttons links list map",
             Self::Reshape(kind) => kind.other_names(),
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
@@ -830,6 +852,7 @@ impl ActionId {
                 Choice::Duplicate => "copy double clone",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
+                Choice::PlayedBy => "midi keyboard channel two players split",
             },
             Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
                 "collapse smaller row height"
@@ -987,6 +1010,7 @@ impl ActionId {
                 | Self::WindowZoomIn
                 | Self::WindowZoomOut
                 | Self::Louder
+                | Self::ClickLoudness
                 | Self::Quieter
         )
     }
@@ -1000,6 +1024,7 @@ impl ActionId {
                 | Self::ZoomIn
                 | Self::ZoomOut
                 | Self::Louder
+                | Self::ClickLoudness
                 | Self::Quieter
                 | Self::Draw
         )
@@ -1476,6 +1501,7 @@ mod tests {
             "notes.mark_crowded",
             "notes.louder",
             "notes.quieter",
+            "notes.click_loudness",
             "notes.quantise",
             "notes.timing_off",
             "notes.timing_50",
@@ -1569,6 +1595,7 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.played_by",
             "track.fold",
             "track.normal_height",
             "track.tall",
@@ -1593,6 +1620,10 @@ mod tests {
             "keyboard.same",
             "keyboard.connect_knob",
             "keyboard.disconnect_knob",
+            "keyboard.connect_play",
+            "keyboard.connect_record",
+            "keyboard.connect_loop",
+            "keyboard.connected",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",

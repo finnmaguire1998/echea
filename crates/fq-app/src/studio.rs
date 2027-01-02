@@ -37,6 +37,7 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
+    click_loudness,
     compressor_panel::Press,
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
@@ -44,6 +45,7 @@ use crate::{
     instruments::Instruments,
     keys::Keys,
     label::Label,
+    links_window::LinksWindow,
     loader::{Loader, Wait},
     midi::Keyboards,
     mixer::Mixer,
@@ -108,6 +110,7 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod played_by;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
@@ -118,7 +121,7 @@ mod tracks;
 mod try_tests;
 mod typed_length;
 
-use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
+use actions::{Finding, key_items, link_items, note_items, song_items, timing_items, touch_items};
 use go_to::{Going, Position};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
@@ -252,6 +255,8 @@ struct Ids {
     feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    /// The window of connected knobs and buttons.
+    links: WidgetId,
 }
 
 impl Ids {
@@ -321,6 +326,7 @@ impl Ids {
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
+            links: self.links,
         }
     }
 }
@@ -373,6 +379,9 @@ pub struct Studio<O> {
     files: Files,
     /// The MIDI keyboards. This is dropped before the sound that they play.
     keyboards: Keyboards,
+    /// The keyboard that each track of the song has chosen, and of which song that is.
+    played_by: crate::played_by::Choices,
+    played_song: fq_format::SongId,
     /// The touch of MIDI keyboards, and the knobs on them.
     from_keyboard: knobs::FromKeyboard,
     sound: Sound<O>,
@@ -391,6 +400,7 @@ pub struct Studio<O> {
     /// The packs of recorded instruments.
     packs: Library,
     pack_window: PackWindow,
+    links_window: LinksWindow,
     /// The instrument that is being copied into the song.
     coming: Option<packs::Coming>,
     packs_token: u64,
@@ -500,6 +510,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut links_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -565,6 +576,7 @@ impl<O: Output> Studio<O> {
                 let mut items = note_items([false; 2], true, |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
+                items.extend(link_items(&shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
@@ -596,6 +608,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            links: links_window.insert(LinksWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
@@ -634,8 +647,10 @@ impl<O: Output> Studio<O> {
             option_held: false,
             copied: Vec::new(),
             pressed: false,
+            played_song: files.song_id(),
             files,
             keyboards: Keyboards::default(),
+            played_by: Default::default(),
             from_keyboard: knobs::FromKeyboard::load(folder),
             sound: Sound::new(output),
             outputs: Outputs::new(folder),
@@ -647,6 +662,7 @@ impl<O: Output> Studio<O> {
             instruments: instruments.expect("the panel was just added"),
             packs: Library::new(),
             pack_window: pack_window.expect("the window was just added"),
+            links_window: links_window.expect("the window was just added"),
             coming: None,
             packs_token: 0,
             try_once_read: None,
@@ -711,9 +727,12 @@ impl<O: Output> Studio<O> {
         studio.instruments.set_volume(&mut studio.tree, db);
         studio.hear_files(in_time, on_track);
         studio.sound.set_clicks(clicks, studio.history.song());
+        let by_place = click_loudness::load(folder);
+        studio.keys().go_by_place(by_place);
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
         studio.load_heights();
+        studio.load_played_by();
         studio.start_browser();
         studio.show_searches();
         studio.show_new_sound();
@@ -995,6 +1014,11 @@ impl<O: Output> Studio<O> {
                 self.follow_reshape(asked);
                 // So that Space still plays.
                 self.free_space_after_press(&action, event, text);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.links_window.asked(&self.tree, id, &action) {
+                self.follow_links_window(asked, text);
                 redraw = true;
                 continue;
             }
@@ -1282,6 +1306,10 @@ impl<O: Output> Studio<O> {
         let song = self.files.reply(reply, self.history.song());
         let changed = self.replace_song(song, text);
         self.keep_heights();
+        self.keep_played_by();
+        if let Some(button) = self.files.take_confirmed() {
+            self.follow_link_answer(button);
+        }
         if let Some(place) = self.files.take_export_place() {
             self.exported = None;
             self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
@@ -1390,7 +1418,7 @@ impl<O: Output> Studio<O> {
     /// for when to call it.
     pub fn update(&mut self) -> bool {
         self.follow_keyboards();
-        let turned = self.follow_knobs();
+        let turned = self.follow_knobs() | self.show_links();
         let helped = self.tree.update_help(Instant::now());
         let drifted = self.sound_panel.drift(&mut self.tree, Instant::now());
         // First, because a MIDI note that was just played keeps the sound device open.
@@ -1578,6 +1606,11 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why the note under the pointer is marked.
+    fn click_words(&mut self) -> Option<String> {
+        let heard = self.keys().heard()?;
+        Some(format!("Loudness {heard}"))
+    }
+
     fn crowded_text(&self) -> Option<String> {
         let point = self.pointer_at?;
         if self.tree.hit_test(point) != Some(self.ids.roll) {
@@ -1917,6 +1950,7 @@ impl<O: Output> Studio<O> {
         self.mixer.clear_peaks(&mut self.tree);
         self.choose_first();
         self.load_heights();
+        self.load_played_by();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
         let clip = self.tracks.clip;
         self.roll().restart(&song, track, clip);
@@ -2253,6 +2287,7 @@ impl<O: Output> Studio<O> {
         let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
+        items.extend(link_items(&self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
 
@@ -2385,6 +2420,8 @@ impl<O: Output> Studio<O> {
         let range = self.keys().range();
         let (draws, steps) = (self.roll().draws(), self.roll().shows_steps());
         let chosen = self.shows_notes() && self.roll().has_chosen();
+        // Only while the pointer holds a key or pad.
+        let loudness = self.click_words();
         let cannot_use = self.sound.is_lost().then(|| self.outputs.cannot_use());
         let cannot_use = cannot_use.flatten();
         let sound = self
@@ -2414,6 +2451,7 @@ impl<O: Output> Studio<O> {
             .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
+        let news = news.or(loudness.as_deref());
         let soloed = self.solo_text();
         let news = news.or(unkept).or(soloed.as_deref());
         let crowded = self.crowded_text();
@@ -2944,6 +2982,8 @@ mod card_tests;
 #[cfg(test)]
 mod change_key_tests;
 #[cfg(test)]
+mod click_loudness_tests;
+#[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
 mod compressor_tests;
@@ -3025,6 +3065,8 @@ mod pad_track_tests;
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
+#[cfg(test)]
+mod played_by_tests;
 #[cfg(test)]
 mod playing_tests;
 #[cfg(test)]

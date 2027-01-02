@@ -116,6 +116,11 @@ impl Fader {
 }
 
 impl Turn for Fader {
+    fn step(&mut self, steps: i32) -> Option<Action> {
+        self.set_value(self.value + STEP * f64::from(steps))
+            .then_some(Action::ValueChanged(self.value))
+    }
+
     fn place(&self) -> f64 {
         f64::from(along(self.value as f32))
     }

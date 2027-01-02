@@ -257,6 +257,9 @@ impl<O: Output> Studio<O> {
         if choice == Choice::Rename {
             return self.start_renaming(place, text);
         }
+        if choice == Choice::PlayedBy {
+            return self.open_played_by(self.tracks.chosen);
+        }
         if !self.change_order(self.tracks.chosen, place, choice, text) {
             return;
         }
@@ -278,7 +281,7 @@ impl<O: Output> Studio<O> {
         text: &mut TextSystem,
     ) -> bool {
         let command = match choice {
-            Choice::Rename => return false,
+            Choice::Rename | Choice::PlayedBy => return false,
             Choice::Duplicate => {
                 let song = self.song();
                 let Some(track) = song.track(id) else {

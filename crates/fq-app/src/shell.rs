@@ -136,6 +136,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The window of connected knobs and buttons, which covers everything too.
+    pub links: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -162,6 +164,7 @@ pub struct Shell {
     bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
+    links_open: bool,
     feedback_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
@@ -195,6 +198,7 @@ impl Shell {
             bar_folded: false,
             finder_open: false,
             packs_open: false,
+            links_open: false,
             feedback_open: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
@@ -218,6 +222,15 @@ impl Shell {
     /// Shows the "Start empty" button in the status line.
     pub fn set_starter(&mut self, shown: bool) {
         self.starter = shown;
+    }
+
+    /// Whether `Parts::links` covers everything.
+    pub fn is_links_open(&self) -> bool {
+        self.links_open
+    }
+
+    pub fn set_links_open(&mut self, open: bool) {
+        self.links_open = open;
     }
 
     /// Shows the "Share" button in the status line.
@@ -614,6 +627,10 @@ impl Widget for Shell {
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);
                 ctx.place_child(parts.finder, 0.0, 0.0);
+            }
+            if self.links_open {
+                ctx.layout_child(parts.links, max);
+                ctx.place_child(parts.links, 0.0, 0.0);
             }
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);

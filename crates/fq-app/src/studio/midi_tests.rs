@@ -1044,7 +1044,7 @@ fn news_of_keyboards_shows_for_a_while() {
 const STEP_TICKS: i64 = fq_time::TICKS_PER_SIXTEENTH;
 
 /// The pitch, first step and length in steps of each note, by track.
-fn notes_by_track(t: &Test) -> Vec<Vec<(u8, i64, i64)>> {
+pub(super) fn notes_by_track(t: &Test) -> Vec<Vec<(u8, i64, i64)>> {
     let step = |ticks: i64| (ticks + STEP_TICKS / 2).div_euclid(STEP_TICKS);
     let tracks = t.studio.song().tracks();
     tracks

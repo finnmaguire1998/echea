@@ -10,10 +10,12 @@ use fq_ui::{
     tree::WidgetId,
 };
 
+use super::played_by::Pick;
 use super::*;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
+    knobs::Kind,
     knobs::Target,
     piano_roll::Pointed,
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
@@ -40,6 +42,8 @@ pub(super) enum Subject {
     /// A sound in the Instruments panel.
     Sound(Sound),
     /// Notes, or with `steps` the hits of the step grid.
+    /// The keyboards that can play a track.
+    PlayedBy(TrackId),
     /// A dial or a slider, which a knob can be linked to. `place` is that of its track, if
     /// it is about one.
     Knob {
@@ -81,6 +85,13 @@ enum Does {
     UsualForNewTracks,
     ConnectKnob,
     DisconnectKnob,
+    KnobKind(Kind),
+    /// A heading, which does nothing.
+    Heading,
+    /// Opens the menu of keyboards.
+    ChooseKeyboard,
+    /// An item of that menu. `None` for a name, which picks nothing.
+    Keyboard(Option<Pick>),
 }
 
 #[derive(Default)]
@@ -172,6 +183,15 @@ impl Items {
 }
 
 impl Context {
+    /// The menu of keyboards for a track has just opened.
+    pub fn open_keyboards(&mut self, track: TrackId, picks: Vec<Option<Pick>>) {
+        let does = picks.into_iter().map(Does::Keyboard).collect();
+        self.open = Some((Subject::PlayedBy(track), does));
+        self.knob = None;
+        self.to_menu = true;
+        self.by_key = false;
+    }
+
     /// Whether the menu of a sound is open.
     pub fn is_about_a_sound(&self) -> bool {
         matches!(self.open, Some((Subject::Sound(_), _)))
@@ -374,6 +394,8 @@ impl<O: Output> Studio<O> {
                 item(&mut menu, Choice::Down, "Move down");
                 menu.line();
                 item(&mut menu, Choice::Delete, "Delete");
+                menu.line();
+                menu.add("Played by…", Does::ChooseKeyboard, None, true);
             }
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
@@ -430,7 +452,17 @@ impl<O: Output> Studio<O> {
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
                 let action = Some(ActionId::DisconnectKnob);
                 menu.add("Disconnect knob", Does::DisconnectKnob, action, linked);
+                if let Some(seen) = self.knob_kind(target) {
+                    menu.line();
+                    menu.add("Kind of knob", Does::Heading, None, false);
+                    for kind in Kind::CHOICES {
+                        menu.add(kind.name(), Does::KnobKind(kind), None, true);
+                        menu.tick(kind == seen);
+                    }
+                }
             }
+            // It is put together where it opens.
+            Subject::PlayedBy(_) => {}
             Subject::Notes { under, steps, .. } => {
                 let roll = self.roll();
                 let can = |action| roll.can(action);
@@ -542,6 +574,11 @@ impl<O: Output> Studio<O> {
                     _ => {}
                 }
             }
+            Subject::PlayedBy(track) => {
+                if let Does::Keyboard(Some(pick)) = does {
+                    self.pick_keyboard(track, pick);
+                }
+            }
             Subject::Below => match does {
                 Does::AddTrack(kind) => {
                     self.change_tracks(track_list::Request::Add(kind), None, text)
@@ -561,6 +598,7 @@ impl<O: Output> Studio<O> {
                     Does::Change(choice) => {
                         self.change_order(id, place, choice, text);
                     }
+                    Does::ChooseKeyboard => self.open_played_by(id),
                     _ => {}
                 }
             }
@@ -587,6 +625,7 @@ impl<O: Output> Studio<O> {
             Subject::Knob { target, .. } => match does {
                 Does::ConnectKnob => self.connect_knob(target),
                 Does::DisconnectKnob => self.disconnect_knob(&target),
+                Does::KnobKind(kind) => self.choose_kind(&target, kind),
                 _ => {}
             },
             Subject::Notes {

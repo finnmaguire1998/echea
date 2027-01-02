@@ -16,6 +16,7 @@ use fq_ui::finder::{Finder, Row};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::knobs::Does;
 use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
@@ -278,6 +279,31 @@ pub fn touch_items(chosen: Touch, shortcuts: &Shortcuts) -> Vec<MenuItem> {
     items.into()
 }
 
+/// What is listed after the touches, to connect buttons and see what is connected.
+const LINKS: [ActionId; 4] = [
+    ActionId::ConnectButton(Does::Play),
+    ActionId::ConnectButton(Does::Record),
+    ActionId::ConnectButton(Does::Loop),
+    ActionId::ConnectedList,
+];
+
+/// What the menu beside the notes has about a keyboard's knobs and buttons.
+pub fn link_items(shortcuts: &Shortcuts) -> Vec<MenuItem> {
+    let mut items =
+        LINKS.map(|action| with_keys(MenuItem::new(link_name(action)), action, shortcuts));
+    items[0] = items[0].clone().line_above();
+    items.into()
+}
+
+fn link_name(action: ActionId) -> &'static str {
+    match action {
+        ActionId::ConnectButton(Does::Play) => "Connect a button for Play",
+        ActionId::ConnectButton(Does::Record) => "Connect a button for Record",
+        ActionId::ConnectButton(Does::Loop) => "Connect a button for Loop",
+        _ => "Connected knobs and buttons",
+    }
+}
+
 fn timing_name(strength: Option<u8>) -> String {
     match strength {
         None => "Timing: as played".into(),
@@ -469,6 +495,7 @@ impl<O: Output> Studio<O> {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
             }
+            ActionId::ClickLoudness => "Loudness from where I click",
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
                 let shown = panel.is_some_and(|panel| panel.show_keys);
@@ -515,6 +542,7 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => touch.name(),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
+            ActionId::ConnectButton(_) | ActionId::ConnectedList => link_name(action),
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -542,6 +570,7 @@ impl<O: Output> Studio<O> {
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
+                Choice::PlayedBy => "Choose the keyboard that plays the track",
             },
             ActionId::Height(height) => match height {
                 Height::Folded => "Fold the track",
@@ -871,6 +900,10 @@ impl<O: Output> Studio<O> {
                     Choice::Up => (place > 0, "This is the first track."),
                     Choice::Down => (place + 1 < count, "This is the last track."),
                     Choice::Delete => (count > 1, "A song needs at least one track."),
+                    Choice::PlayedBy => (
+                        self.tracks.list.is_shown(&self.tree),
+                        "The list of tracks is hidden.",
+                    ),
                 }
             }
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 && !self.sound_panel.is_synth() => {
@@ -1050,7 +1083,8 @@ impl<O: Output> Studio<O> {
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
                 let mut actions = actions
                     .chain(TIMINGS.map(ActionId::Timing))
-                    .chain(Touch::ALL.map(ActionId::Touch));
+                    .chain(Touch::ALL.map(ActionId::Touch))
+                    .chain(LINKS);
                 actions.nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
@@ -1348,6 +1382,7 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::ClickLoudness => self.toggle_click_loudness(),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),
@@ -1418,6 +1453,8 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => self.choose_touch(touch),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
+            ActionId::ConnectButton(does) => self.connect_button(does),
+            ActionId::ConnectedList => self.open_links(text),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);
