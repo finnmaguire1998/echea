@@ -2407,7 +2407,11 @@ impl<O: Output> Studio<O> {
     fn follow_score(&mut self, position: Option<i64>, now: Instant) -> bool {
         let cursor = self.tracks.list.timeline().cursor();
         let (around, tempo) = (self.song().loop_range(), self.song().tempo());
-        let changed = self.score().follow(position, cursor, around, tempo, now);
+        let place = self.sound.place().filter(|place| place.pass == 0);
+        let since = place.map_or(0, |place| place.total.max(0));
+        let changed = self
+            .score()
+            .follow(position, since, cursor, around, tempo, now);
         changed && self.shell().shown_panel() == SCORE
     }
 

@@ -53,7 +53,8 @@ const JUMP: f64 = 0.25;
 /// A playhead this much earlier than in the last frame is not quite steady, and has not
 /// jumped.
 const WOBBLE: i64 = TICKS_PER_SIXTEENTH / 2;
-/// A note that is under way where playing starts is heard if this much of it is left.
+/// A note that is under way where playing, a clip or a repeat starts is heard if this much of
+/// it is left.
 const LEAST_LEFT: i64 = TICKS_PER_SIXTEENTH;
 /// Longer than any song.
 const NO_END: i64 = Song::LONGEST * 2;
@@ -115,10 +116,13 @@ impl Heard {
     }
 
     /// Moves on to here. `at` is `None` while the song is stopped, and then it will play from
-    /// `cursor`. Returns whether anything changed.
+    /// `cursor`. `since` is how far the song has played since Play or since it was moved,
+    /// because it is a little further on by the time that it is first seen. Returns whether
+    /// anything changed.
     fn follow(
         &mut self,
         at: Option<i64>,
+        since: i64,
         cursor: i64,
         around: LoopRange,
         tempo: Tempo,
@@ -137,12 +141,14 @@ impl Heard {
             *self = Self {
                 last: self.last,
                 unplayed: false,
-                ..Self::nothing(at)
+                ..Self::nothing((at - since).max(0))
             };
+            self.advance(at - self.now());
             return true;
         }
         let Some(last) = last else {
-            self.jump(at);
+            self.jump((at - since).max(0));
+            self.advance(at - self.now());
             return true;
         };
         let old = self.now();
@@ -162,7 +168,10 @@ impl Heard {
         } else if at < old && old - at < WOBBLE {
             return false;
         } else {
-            self.jump(at);
+            // More than this is not from a jump that was made after the last frame.
+            let since = if since <= reach { since } else { 0 };
+            self.jump((at - since).max(0));
+            self.advance(at - self.now());
         }
         let kept = tempo.ticks(KEPT);
         let mut ago: i64 = self.stretches.iter().map(|s| s.to - s.from).sum();
@@ -279,14 +288,20 @@ impl Part {
             // From the content to the song.
             let away = at - content.start;
             let stop = (at + (content.end - content.start)).min(times.end());
-            let from = content.start.max(song.start - away - self.longest);
+            let from = content.start.max(song.start - away) - self.longest;
             let to = content.end.min(end - away);
             let notes = &self.notes;
             let from = notes.partition_point(|note| note.start < from);
             let to = notes.partition_point(|note| note.start < to);
             for note in notes.get(from..to).unwrap_or_default() {
-                let (start, end) = (note.start + away, (note.end() + away).min(stop));
-                if end > song.start {
+                let (start, end) = ((note.start + away).max(at), (note.end() + away).min(stop));
+                // One that began before this pass is heard from its edge, if enough is left.
+                let least = if note.start < content.start {
+                    LEAST_LEFT
+                } else {
+                    1
+                };
+                if end > song.start && end - start >= least {
                     draw(note, start, end);
                 }
             }
@@ -307,6 +322,8 @@ impl Part {
 
 struct Drawn {
     id: TrackId,
+    /// Tells its fade apart from those of the other tracks, for as long as it is here.
+    slot: u8,
     color: u8,
 }
 
@@ -346,7 +363,7 @@ impl Score {
     pub fn show(&mut self, song: &Song) {
         self.tempo = song.tempo();
         self.around = song.loop_range();
-        self.tracks.clear();
+        let old = std::mem::take(&mut self.tracks);
         self.parts.clear();
         for (id, track) in song.tracks() {
             if [Track::RACK, drum_kit::ID].contains(&track.kind()) {
@@ -366,8 +383,14 @@ impl Score {
                     notes,
                 });
             }
+            let kept = old.iter().find(|track| track.id == id);
+            let slot = kept.map(|track| track.slot).or_else(|| {
+                let used = old.iter().chain(&self.tracks);
+                (0..=u8::MAX).find(|slot| used.clone().all(|track| track.slot != *slot))
+            });
             self.tracks.push(Drawn {
                 id,
+                slot: slot.unwrap_or(u8::MAX),
                 color: track.info().color,
             });
         }
@@ -395,16 +418,18 @@ impl Score {
     }
 
     /// Moves on to the playhead, which is `None` while the song is stopped. Call this even
-    /// while another tab shows. Returns whether the drawing changed.
+    /// while another tab shows. `since` is how far it has played since Play or since it was
+    /// moved. Returns whether the drawing changed.
     pub fn follow(
         &mut self,
         at: Option<i64>,
+        since: i64,
         cursor: i64,
         around: LoopRange,
         tempo: Tempo,
         now: Instant,
     ) -> bool {
-        self.heard.follow(at, cursor, around, tempo, now)
+        self.heard.follow(at, since, cursor, around, tempo, now)
     }
 
     /// The time played at the left edge.
@@ -527,8 +552,7 @@ impl Widget for Score {
                 } else {
                     1.0
                 };
-                // Tracks that are this far apart are never in one song.
-                ctx.ease(track.id.number() as u8, target, MUTE)
+                ctx.ease(track.slot, target, MUTE)
             })
             .collect();
         scene.push_clip(area);
@@ -619,6 +643,7 @@ mod tests {
             score.around = around;
             score.tracks = vec![Drawn {
                 id: TrackId::new(1),
+                slot: 0,
                 color: 0,
             }];
             score.parts = vec![part(ClipTimes::new(0, 400 * BEAT), notes)];
@@ -633,7 +658,7 @@ mod tests {
         fn frame(&mut self, at: Option<i64>, ms: u64) -> bool {
             self.now += Duration::from_millis(ms);
             let tempo = self.score.tempo;
-            self.score.follow(at, 0, self.around, tempo, self.now)
+            self.score.follow(at, 0, 0, self.around, tempo, self.now)
         }
 
         /// Plays this stretch, going round the loop if it is on.
@@ -806,15 +831,15 @@ mod tests {
     fn before_playing_it_shows_the_notes_around_the_cursor() {
         let mut fake = Fake::new(OFF, &[note(60, 0, BEAT), note(62, 9 * BEAT, BEAT)]);
         let (now, tempo) = (fake.now, fake.score.tempo);
-        assert!(fake.score.follow(None, 7 * BEAT, OFF, tempo, now));
-        assert!(!fake.score.follow(None, 7 * BEAT, OFF, tempo, now));
+        assert!(fake.score.follow(None, 0, 7 * BEAT, OFF, tempo, now));
+        assert!(!fake.score.follow(None, 0, 7 * BEAT, OFF, tempo, now));
         let lines = fake.lines();
         assert_eq!(lines.iter().map(|(s, _)| *s).collect::<Vec<_>>(), [REST; 2]);
         assert!(near(lines[0].1[0], 20.0) && near(lines[1].1[0], 920.0));
         // Afterwards, moving the cursor leaves the drawing alone.
         fake.play(7 * BEAT, 0.5);
         let before = fake.lines();
-        assert!(!fake.score.follow(None, 90 * BEAT, OFF, tempo, now));
+        assert!(!fake.score.follow(None, 0, 90 * BEAT, OFF, tempo, now));
         assert_eq!(fake.lines(), before);
     }
 
@@ -883,22 +908,91 @@ mod tests {
             drawn(400 * BEAT + BEAT / 2..401 * BEAT + BEAT / 2),
             [(62, 400.0, 401.0), (60, 401.0, 402.0)]
         );
-        // Every repeat agrees with the model's own list of passes.
-        let mut expected = Vec::new();
-        for pass in times.passes().take_while(|pass| pass.at < 100 * BEAT) {
-            for note in part
-                .notes
+    }
+
+    #[test]
+    fn notes_that_a_clip_or_a_repeat_cuts_are_drawn_as_the_engine_plays_them() {
+        let left = TICKS_PER_SIXTEENTH;
+        let notes = [
+            note(60, 0, 4 * BEAT),
+            note(62, 0, BEAT + left - 1),
+            note(64, 0, BEAT + left),
+            note(65, 3 * BEAT, 2 * BEAT),
+        ];
+        for (offset, loop_start) in [(BEAT, 0), (0, BEAT), (BEAT, 2 * BEAT)] {
+            let times = ClipTimes {
+                start: 2 * BEAT,
+                length: 20 * BEAT + left / 2,
+                offset,
+                loop_start,
+                loop_length: 4 * BEAT - loop_start,
+            };
+            let ids = (1..).map(NoteId::new);
+            let clip = Clip::new(times).with_notes(ids.zip(notes));
+            let track = Track::new(Song::default().new_track_info(), DeviceId::new(1))
+                .with_clip(ClipId::new(1), clip);
+            let song = Song::with_track(TrackId::new(1), track).unwrap();
+            let played = fq_compiler::track_notes(&song, TrackId::new(1));
+            let mut played: Vec<_> = played
                 .iter()
-                .filter(|n| pass.content.contains(&n.start))
-            {
-                let at = pass.at + note.start - pass.content.start;
-                if at < 100 * BEAT {
-                    expected.push((note.pitch, at as f64 / BEAT as f64));
-                }
-            }
+                .map(|n| (n.start, n.pitch, n.start + n.length))
+                .collect();
+            let mut drawn = Vec::new();
+            Score::new(&song).parts[0].notes_in(0..100 * BEAT, |note, from, to| {
+                drawn.push((from, note.pitch, to));
+            });
+            played.sort_unstable();
+            drawn.sort_unstable();
+            assert_eq!(drawn, played, "{offset} {loop_start}");
         }
-        let all: Vec<_> = drawn(0..100 * BEAT).iter().map(|d| (d.0, d.1)).collect();
-        assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn a_short_note_where_playing_starts_is_heard() {
+        let notes = [note(60, 0, LEAST_LEFT), note(60, 20 * BEAT, LEAST_LEFT)];
+        let mut fake = Fake::new(OFF, &notes);
+        let (tempo, late) = (fake.score.tempo, LEAST_LEFT / 4);
+        // The playhead is first seen after the first block of sound.
+        for (i, at) in [Some(0), Some(20 * BEAT), None, Some(0)].iter().enumerate() {
+            fake.now += Duration::from_millis(50);
+            let (seen, now) = (at.map(|at| at + late), fake.now);
+            fake.score.follow(seen, late, 0, OFF, tempo, now);
+            fake.now += Duration::from_millis(300);
+            let (seen, now) = (seen.map(|at| at + tempo.ticks(0.3)), fake.now);
+            fake.score
+                .follow(seen, late + tempo.ticks(0.3), 0, OFF, tempo, now);
+            let heard = fake.lines().iter().filter(|l| l.0 > REST).count();
+            assert_eq!(heard, [1, 2, 2, 3][i], "{:?}", fake.lines());
+        }
+    }
+
+    #[test]
+    fn each_track_keeps_a_fade_of_its_own() {
+        let song = |ids: &[u64]| {
+            let info = || Song::default().new_track_info();
+            let track = |id: u64| {
+                let clip = Clip::new(ClipTimes::new(0, 4 * BEAT));
+                Track::new(info(), DeviceId::new(id)).with_clip(ClipId::new(id), clip)
+            };
+            let mut song = Song::with_track(TrackId::new(ids[0]), track(ids[0])).unwrap();
+            for id in &ids[1..] {
+                let add = fq_model::Command::AddTrack(
+                    TrackId::new(*id),
+                    song.tracks().count(),
+                    track(*id).into(),
+                );
+                song.apply(add).unwrap();
+            }
+            song
+        };
+        let mut score = Score::new(&song(&[1, 257, 3]));
+        let slots = |score: &Score| score.tracks.iter().map(|t| t.slot).collect::<Vec<_>>();
+        assert_eq!(slots(&score), [0, 1, 2]);
+        // The others keep theirs, and a new track does not take over from one that has gone.
+        score.show(&song(&[257, 3, 4]));
+        assert_eq!(slots(&score), [1, 2, 3]);
+        score.show(&song(&[3, 257, 5]));
+        assert_eq!(slots(&score), [2, 1, 0]);
     }
 
     #[test]

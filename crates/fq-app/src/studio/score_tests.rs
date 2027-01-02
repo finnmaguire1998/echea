@@ -213,6 +213,20 @@ fn the_focus_ring_hides_while_the_song_plays() {
 }
 
 #[test]
+fn a_short_note_at_the_start_is_seen_to_be_heard() {
+    let mut w = Watching::new();
+    w.add_note(72, 0, BEAT / 4);
+    w.frame(0);
+    let before = w.lines();
+    w.t.key(Key::Space);
+    w.play(300);
+    let after = w.lines();
+    assert_eq!([before.len(), after.len()], [2, 2]);
+    let changed = before.iter().zip(&after).filter(|(a, b)| a.1 != b.1);
+    assert_eq!(changed.count(), 2, "{after:?}");
+}
+
+#[test]
 fn a_muted_track_fades_away_and_comes_back() {
     let mut w = Watching::new();
     let whole = w.lines();
@@ -335,7 +349,7 @@ fn how_long_a_frame_of_a_big_song_takes() {
         let follow = |score: &mut Score, frame: u64| {
             let passed = Duration::from_millis(frame * 16);
             let at = tempo.ticks(passed.as_secs_f64());
-            score.follow(Some(at), 0, around, tempo, start + passed);
+            score.follow(Some(at), 0, 0, around, tempo, start + passed);
         };
         let theme = Theme::Charcoal;
         let drawn = median(&mut |frame, scene| {
