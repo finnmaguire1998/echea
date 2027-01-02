@@ -170,6 +170,36 @@ fn one_step_of_a_wheel_movement_can_have_its_own_value() {
 }
 
 #[test]
+fn the_keys_carry_on_when_the_movement_that_they_were_inside_goes() {
+    let wheel = MoveKind::Wheel;
+    for undone in [false, true] {
+        let mut t = Test::in_keys(Lane::Wheel);
+        t.key(Key::Enter);
+        t.key(Key::Enter);
+        if undone {
+            assert!(t.undo());
+        } else {
+            t.key(Key::Delete);
+        }
+        assert_eq!(t.stretches(wheel), []);
+        t.key(Key::Right);
+        t.key(Key::Enter);
+        assert_eq!(t.stretches(wheel), [(1, 2)], "undone: {undone}");
+    }
+    // Home leaves the movement too, so that Right moves the one that it goes to.
+    let mut t = Test::in_keys(Lane::Wheel);
+    t.key(Key::Enter);
+    t.key_with(Key::Right, OPTION);
+    (0..2).for_each(|_| t.key(Key::Right));
+    t.key(Key::Enter);
+    assert_eq!(t.stretches(wheel), [(0, 1), (4, 5)]);
+    t.key(Key::Enter);
+    t.key(Key::Home);
+    t.key(Key::Right);
+    assert_eq!(t.stretches(wheel), [(1, 2), (4, 5)]);
+}
+
+#[test]
 fn choosing_all_notes_gives_the_keys_back_to_them() {
     let mut t = Test::in_keys(Lane::Pedal);
     t.key(Key::Enter);

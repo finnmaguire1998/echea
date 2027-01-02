@@ -65,6 +65,10 @@ impl PianoRoll {
             return;
         };
         let (shift, option) = (modifiers.shift, modifiers.word);
+        // Delete and undo can take away the movement that the keyboard was inside.
+        if self.inside(kind).is_none() {
+            self.lane_step = None;
+        }
         match key {
             // Out of a movement first, and then out of the lane.
             Key::Escape => {
@@ -167,6 +171,7 @@ impl PianoRoll {
             _ => stretches.last(),
         };
         if let Some(part) = found {
+            self.lane_step = None;
             self.lane_place = Some(part.start);
             self.say_stretch(kind, part.clone(), self.points(kind).to_vec());
             self.show_lane_place(kind);
