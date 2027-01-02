@@ -114,6 +114,10 @@ fn render_many(alone: Option<Alone>) {
             let back = (SOURCES / 2 + 2..=SOURCES + 1).map(sine).collect();
             submit(&mut controller, SOURCES, back);
         }
+        // All sound ends, and the next notes start again.
+        if call % 150 == 75 {
+            controller.silence(480);
+        }
         // A pause now and then, so that workers fall asleep and must be woken.
         if call % 20 == 0 {
             thread::sleep(Duration::from_millis(5));

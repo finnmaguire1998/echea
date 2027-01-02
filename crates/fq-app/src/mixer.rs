@@ -6,7 +6,7 @@
 use std::{collections::BTreeSet, time::Instant};
 
 use fq_gfx::{Rect, Scene, TextLayout};
-use fq_model::{Song, TrackId, TrackInfo};
+use fq_model::{DeviceId, Song, Track, TrackId, TrackInfo};
 use fq_ui::{
     accesskit,
     button::Button,
@@ -14,6 +14,7 @@ use fq_ui::{
     look,
     meter::{self, Levels, Meter},
     slider::Slider,
+    text_field::TextField,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Tree, Widget, WidgetId,
@@ -23,7 +24,10 @@ use fq_ui::{
 
 use crate::knobs::Target;
 use crate::{
-    control,
+    clears::{self, Clears},
+    control, effect_row,
+    effects_list::{self, EffectsList},
+    mixer_effects::{self as fx, Chosen, Fx, FxIds},
     shell::{MARGIN, Panel},
     song_area::draw_text,
     track_list::{mute_button, shorten},
@@ -53,7 +57,46 @@ const LINE: f32 = 1.0;
 /// Pan moves in steps of this many hundredths.
 const PAN_STEP: f64 = 1.0;
 /// How many widgets each strip has.
-const EACH: usize = 6;
+const EACH: usize = 6 + fx::WIDGETS;
+/// The least height of a volume for the effects to have lines of their own. The row of buttons
+/// above the strips comes out of this, so that the lines show in the same windows as without it.
+const LEAST_FADER: f32 = 140.0 - HEADER;
+
+/// How the strips share a height. In a low one the effects fold into one line, which takes
+/// the place of the line below the value, so that a volume is as high as it would be
+/// without them.
+#[derive(Clone, Copy)]
+struct Rows {
+    /// Whether each effect has a line of its own.
+    listed: bool,
+    /// Where the pan begins.
+    pan: f32,
+    /// Where the volume begins.
+    top: f32,
+    /// What is below the volume.
+    bottom: f32,
+}
+
+impl Rows {
+    fn of(height: f32) -> Self {
+        let listed = height - TOP - BOTTOM - fx::HEIGHT >= LEAST_FADER;
+        let above = if listed { fx::HEIGHT } else { fx::ROW };
+        Self {
+            listed,
+            pan: NAME + above,
+            top: TOP + above,
+            bottom: if listed { BOTTOM } else { VALUE },
+        }
+    }
+
+    fn height(&self, of: f32) -> f32 {
+        (of - self.top - self.bottom).max(0.0)
+    }
+}
+/// The row of buttons above the strips.
+const HEADER: f32 = 32.0;
+const ALL_WIDTH: f32 = 92.0;
+const KIND_WIDTH: f32 = 112.0;
 
 /// What someone asked for. Tracks are given by their place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +106,15 @@ pub enum Request {
     Step(isize),
     Mute(usize),
     Solo(usize),
+    ClearSolo,
+    ClearMutes,
+    /// Show the list of every effect, or the strips again.
+    AllEffects,
+    GroupByKind,
+    /// The letters to look for changed.
+    Search,
+    /// Something was asked for in the list of effects.
+    List,
     Volume(usize, f32),
     /// From -1 on the left to 1 on the right.
     Pan(usize, f32),
@@ -72,6 +124,23 @@ pub enum Request {
     /// Remove the mark from the meter of a track.
     ClearMark(usize),
     ClearMainMark,
+    /// Something about an effect of the track at this place.
+    Effect(usize, Asked),
+}
+
+/// What someone asked of a strip's effects. Effects are given by their place on the track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Asked {
+    Open(usize),
+    Switch(usize),
+    Add(&'static str),
+    Paste,
+    /// Its name is being dragged.
+    Lift(usize),
+    /// It was let go, or put back if `false`.
+    Drop(usize, bool),
+    /// Move it by a key, sideways or up and down.
+    Step(usize, [i8; 2]),
 }
 
 /// Whether a track is heard. A solo wins over mute.
@@ -91,13 +160,15 @@ pub struct StripIds {
     pub solo: WidgetId,
     pub fader: WidgetId,
     pub meter: WidgetId,
+    pub effects: FxIds,
 }
 
 impl StripIds {
-    fn all(&self) -> [WidgetId; EACH] {
-        [
+    fn all(&self) -> impl Iterator<Item = WidgetId> {
+        let own = [
             self.name, self.pan, self.mute, self.solo, self.fader, self.meter,
-        ]
+        ];
+        own.into_iter().chain(self.effects.all())
     }
 }
 
@@ -108,6 +179,15 @@ pub struct MainIds {
     pub peak: WidgetId,
 }
 
+/// The button that opens the list of every effect, and what only shows while it is open.
+#[derive(Clone, Copy)]
+pub struct PageIds {
+    pub all: WidgetId,
+    pub search: WidgetId,
+    pub by_kind: WidgetId,
+    pub list: WidgetId,
+}
+
 /// The widgets. There are always enough strips for the most tracks, and those that are not
 /// needed are hidden. A strip belongs to a place, not to a track.
 pub struct Mixer {
@@ -115,25 +195,48 @@ pub struct Mixer {
     strips_area: WidgetId,
     strips: Vec<StripIds>,
     main: MainIds,
+    clears: Clears,
+    page: PageIds,
+    /// The list of effects shows in place of the strips.
+    open: bool,
+    by_kind: bool,
     /// The track in each strip.
     ids: Vec<TrackId>,
     chosen: usize,
     /// The highest level of the song since it started to play, where 1 is full.
     peak: f32,
+    /// The effects of the track in each strip.
+    effects: Vec<Vec<Fx>>,
 }
 
 impl Mixer {
     pub fn new(tree: &mut Tree, parent: WidgetId) -> Self {
         let area = tree.add(parent, Area::default());
+        let clears = Clears::new(tree, area);
+        let page = PageIds {
+            all: tree.add(area, all_button(false)),
+            search: tree.add(
+                area,
+                TextField::new("Search effects", "Search effects, tracks and settings").bare(),
+            ),
+            by_kind: tree.add(area, kind_button(false)),
+            list: tree.add(area, EffectsList::default()),
+        };
         let strips_area = tree.add(area, Strips::default());
         let strips = (0..Song::MOST_TRACKS)
-            .map(|_| StripIds {
-                name: tree.add(strips_area, Name::default()),
-                pan: tree.add(strips_area, Pan::new()),
-                mute: tree.add(strips_area, mute_button(false).width(BUTTON)),
-                solo: tree.add(strips_area, solo_button(false)),
-                fader: tree.add(strips_area, Fader::new("Volume", 0.0)),
-                meter: tree.add(strips_area, Meter::default()),
+            .map(|_| {
+                // In the order that Tab follows.
+                let name = tree.add(strips_area, Name::default());
+                let effects = FxIds::new(tree, strips_area);
+                StripIds {
+                    name,
+                    effects,
+                    pan: tree.add(strips_area, Pan::new()),
+                    mute: tree.add(strips_area, mute_button(false).width(BUTTON)),
+                    solo: tree.add(strips_area, solo_button(false)),
+                    fader: tree.add(strips_area, Fader::new("Volume", 0.0)),
+                    meter: tree.add(strips_area, Meter::default()),
+                }
             })
             .collect();
         let main = MainIds {
@@ -146,9 +249,14 @@ impl Mixer {
             strips_area,
             strips,
             main,
+            clears,
+            page,
+            open: false,
+            by_kind: false,
             ids: Vec::new(),
             chosen: 0,
             peak: 0.0,
+            effects: Vec::new(),
         }
     }
 
@@ -157,13 +265,71 @@ impl Mixer {
         self.area
     }
 
+    /// Lights "Clear solo" and "Clear mutes" above the strips.
+    pub fn show_clears(&mut self, tree: &mut Tree, lit: [bool; 2]) {
+        self.clears.show(tree, lit);
+    }
+
+    #[cfg(test)]
+    pub fn clears(&self) -> [WidgetId; 2] {
+        [self.clears.solo, self.clears.mutes]
+    }
+
+    #[cfg(test)]
+    pub fn lit(&self) -> [bool; 2] {
+        self.clears.lit()
+    }
+
     /// The panel for the shell. The chosen strip's name gets the keyboard.
     pub fn panel(&self) -> Panel {
         Panel {
             id: self.area,
-            focus: self.strips[self.chosen].name,
+            focus: if self.open {
+                self.page.list
+            } else {
+                self.strips[self.chosen].name
+            },
             tools: Vec::new(),
         }
+    }
+
+    pub fn page(&self) -> PageIds {
+        self.page
+    }
+
+    #[cfg(test)]
+    pub fn all_effects(&self) -> WidgetId {
+        self.page.all
+    }
+
+    pub fn shows_effects(&self) -> bool {
+        self.open
+    }
+
+    /// Shows the list of effects, or the strips.
+    pub fn set_page(&mut self, tree: &mut Tree, open: bool) {
+        self.open = open;
+        get::<Area>(tree, self.area).open = open;
+        *get::<Button>(tree, self.page.all) = all_button(open);
+    }
+
+    pub fn toggle_by_kind(&mut self, tree: &mut Tree) {
+        self.by_kind = !self.by_kind;
+        *get::<Button>(tree, self.page.by_kind) = kind_button(self.by_kind);
+    }
+
+    /// Makes the list of effects agree with the song, if it shows.
+    pub fn show_effects(&self, tree: &mut Tree, song: &Song) {
+        if !self.open {
+            return;
+        }
+        let letters = get::<TextField>(tree, self.page.search).text().to_owned();
+        let rows = effects_list::rows(song, &letters, self.by_kind);
+        get::<EffectsList>(tree, self.page.list).set_rows(rows, !self.by_kind);
+    }
+
+    pub fn take_asked(&self, tree: &mut Tree) -> Option<effects_list::Asked> {
+        get::<EffectsList>(tree, self.page.list).take_asked()
     }
 
     #[cfg(test)]
@@ -195,6 +361,7 @@ impl Mixer {
         song: &Song,
         chosen: TrackId,
         solo: &BTreeSet<TrackId>,
+        can_paste: bool,
     ) {
         let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
         if ids != self.ids {
@@ -203,7 +370,12 @@ impl Mixer {
         let place = ids.iter().position(|id| *id == chosen).unwrap_or(0);
         let reveal = place != self.chosen || ids != self.ids;
         (self.ids, self.chosen) = (ids, place);
-        for (strip, (id, track)) in self.strips.iter().zip(song.tracks()) {
+        self.effects.resize_with(self.ids.len(), Vec::new);
+        for ((strip, effects), (id, track)) in
+            self.strips.iter().zip(&mut self.effects).zip(song.tracks())
+        {
+            show_names(effects, track);
+            strip.effects.show(tree, effects, can_paste);
             let info = track.info();
             let name = get::<Name>(tree, strip.name);
             name.show(info, !is_heard(solo, id, info));
@@ -218,6 +390,7 @@ impl Mixer {
         get::<Fader>(tree, self.main.fader).set_value(song.main_volume_db().into());
         let strips = get::<Strips>(tree, self.strips_area);
         strips.count = self.ids.len();
+        strips.effects = self.effects.iter().map(Vec::len).collect();
         strips.chosen = self.chosen;
         strips.colors = song.tracks().map(|(_, track)| track.info().color).collect();
         strips.values = song
@@ -247,6 +420,26 @@ impl Mixer {
 
     /// What an action asks for, if the widget is one of these.
     pub fn respond(&self, id: WidgetId, action: &Action) -> Option<Request> {
+        if id == self.page.search {
+            return (*action == Action::TextChanged).then_some(Request::Search);
+        }
+        if *action == Action::Pressed {
+            if id == self.page.all {
+                return Some(Request::AllEffects);
+            }
+            if id == self.page.by_kind {
+                return Some(Request::GroupByKind);
+            }
+            if id == self.page.list {
+                return Some(Request::List);
+            }
+            if id == self.clears.solo {
+                return Some(Request::ClearSolo);
+            }
+            if id == self.clears.mutes {
+                return Some(Request::ClearMutes);
+            }
+        }
         if id == self.main.fader {
             return match action {
                 Action::ValueChanged(db) => Some(Request::MainVolume(*db as f32)),
@@ -266,6 +459,9 @@ impl Mixer {
             };
         }
         let (place, strip) = self.strip_of(id)?;
+        if let Some(asked) = self.respond_effect(place, id, action) {
+            return Some(Request::Effect(place, asked));
+        }
         match *action {
             Action::Selected(_) if id == strip.name => Some(Request::Choose(place)),
             Action::ValueChanged(by) if id == strip.name => Some(Request::Step(by as isize)),
@@ -283,9 +479,73 @@ impl Mixer {
         }
     }
 
+    fn respond_effect(&self, place: usize, id: WidgetId, action: &Action) -> Option<Asked> {
+        let ids = &self.strips[place].effects;
+        let count = self.effects.get(place).map_or(0, Vec::len);
+        if let Action::Chosen(item) = *action {
+            return ids.chosen(id, item, count).map(|chosen| match chosen {
+                Chosen::Open(row) => Asked::Open(row),
+                Chosen::Switch(row) => Asked::Switch(row),
+                Chosen::Add(kind) => Asked::Add(kind),
+                Chosen::Paste => Asked::Paste,
+            });
+        }
+        if let Some(row) = ids.dots.iter().position(|dot| *dot == id) {
+            return (*action == Action::Pressed).then_some(Asked::Switch(row));
+        }
+        let row = ids.names.iter().position(|name| *name == id)?;
+        match *action {
+            Action::Pressed => Some(Asked::Open(row)),
+            Action::Lifted(_) => Some(Asked::Lift(row)),
+            Action::Dropped(done) => Some(Asked::Drop(row, done)),
+            Action::PointStepped(_, step) => Some(Asked::Step(row, step)),
+            _ => None,
+        }
+    }
+
+    /// The effect at this place of the track in this strip.
+    pub fn effect(&self, place: usize, row: usize) -> Option<&Fx> {
+        self.effects.get(place)?.get(row)
+    }
+
+    /// The strip under this point, and the line of its list that the point is nearest.
+    pub fn drop_at(&self, tree: &Tree, point: [f32; 2]) -> Option<(usize, usize)> {
+        let area = tree.rect(self.strips_area);
+        if !area.contains(point) {
+            return None;
+        }
+        let strips = tree.get::<Strips>(self.strips_area)?;
+        let along = point[0] - area.x + strips.scroll;
+        let place = (along / PITCH).floor() as usize;
+        let row = ((point[1] - area.y - NAME) / fx::ROW).floor().max(0.0) as usize;
+        (place < self.ids.len()).then_some((place, row))
+    }
+
+    /// Where the strip at this place is, as far as it shows.
+    pub fn strip_area(&self, tree: &Tree, place: usize) -> Rect {
+        let area = tree.rect(self.strips_area);
+        let scroll = tree
+            .get::<Strips>(self.strips_area)
+            .map_or(0.0, |s| s.scroll);
+        let left = area.x + place as f32 * PITCH - scroll;
+        let from = left.max(area.x);
+        let width = ((left + STRIP).min(area.x + area.w) - from).max(0.0);
+        Rect::new(from, area.y, width, area.h)
+    }
+
+    /// The control of a line, such as to give it the keyboard again after it has moved.
+    pub fn effect_name(&self, place: usize, row: usize) -> Option<WidgetId> {
+        self.strips[place].effects.names.get(row).copied()
+    }
+
+    /// The menu that holds the effects past the last line.
+    pub fn effect_more(&self, place: usize) -> WidgetId {
+        self.strips[place].effects.more
+    }
+
     fn strip_of(&self, id: WidgetId) -> Option<(usize, &StripIds)> {
         let mut strips = self.strips.iter().enumerate();
-        strips.find(|(_, strip)| strip.all().contains(&id))
+        strips.find(|(_, strip)| strip.all().any(|other| other == id))
     }
 
     /// Whether Tab passes this by, because it belongs to a track that is not chosen.
@@ -369,6 +629,29 @@ fn get<W: Widget>(tree: &mut Tree, id: WidgetId) -> &mut W {
     tree.get_mut(id).expect("the mixer added this widget")
 }
 
+/// Keeps the list of a strip up to date. Names are only worked out when the effects change.
+fn show_names(effects: &mut Vec<Fx>, track: &Track) {
+    let row: Vec<_> = track.effects().collect();
+    let same = effects.len() == row.len()
+        && effects.iter().zip(&row).all(|(old, (id, effect))| {
+            old.id == *id && old.kind == effect.kind() && old.on == effect.is_on()
+        });
+    if same {
+        return;
+    }
+    let names = effect_row::names(&row, track.kind() == Track::SYNTH);
+    *effects = row
+        .iter()
+        .zip(names)
+        .map(|(&(id, effect), name): (&(DeviceId, _), _)| Fx {
+            id,
+            kind: effect.kind().to_owned(),
+            name,
+            on: effect.is_on(),
+        })
+        .collect();
+}
+
 /// A volume as a strip shows it, such as "−6.0" or "Off".
 fn value_text(db: f32) -> String {
     let text = control::shown(db.into(), "dB", true);
@@ -389,13 +672,27 @@ fn peak_text(peak: f32) -> String {
 /// Lit while the track is soloed.
 fn solo_button(on: bool) -> Button {
     let button = Button::new("S").width(BUTTON).quiet();
-    let button =
-        button.about("Solo: hear only the tracks that have it on. Press it again to stop.");
+    let button = button
+        .about("Solo: hear only the tracks that have it on. Option-click hears this one alone.");
     if on {
         button.named("Stop soloing").primary()
     } else {
         button.named("Solo")
     }
+}
+
+/// Lit while the list of effects shows.
+fn all_button(open: bool) -> Button {
+    let button = Button::new("All effects").width(ALL_WIDTH).quiet();
+    let button = button.about("Every effect in the song on one page. Press it again to go back.");
+    if open { button.primary() } else { button }
+}
+
+/// Lit while the effects of each kind are together.
+fn kind_button(on: bool) -> Button {
+    let button = Button::new("Group by kind").width(KIND_WIDTH).quiet();
+    let button = button.about("All the echoes together, then all the reverbs, and so on.");
+    if on { button.primary() } else { button }
 }
 
 /// Text in the middle of an area.
@@ -408,27 +705,71 @@ fn centred(scene: &mut Scene, text: &TextLayout, area: Rect, color: fq_gfx::Colo
 /// The whole tab: the strips, and Main at the right.
 #[derive(Default)]
 struct Area {
+    /// The list of effects shows in place of the strips.
+    open: bool,
     value: String,
     shaped: Option<(String, TextLayout, TextLayout)>,
+    listed: bool,
 }
 
 impl Widget for Area {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [strips, fader, peak, meter] = ctx.children()[..] else {
+        let [
+            solo,
+            mutes,
+            all,
+            search,
+            by_kind,
+            list,
+            strips,
+            fader,
+            peak,
+            meter,
+        ] = ctx.children()[..]
+        else {
             return max;
         };
+        let mut x = MARGIN;
+        for (id, width) in [(solo, clears::SOLO_WIDTH), (mutes, clears::MUTES_WIDTH)] {
+            ctx.layout_child(id, Size::new(width, look::CONTROL_HEIGHT));
+            ctx.place_child(id, x, (HEADER - look::CONTROL_HEIGHT) / 2.0);
+            x += width + clears::BETWEEN;
+        }
+        let top = (HEADER - look::CONTROL_HEIGHT) / 2.0;
+        let right = max.w - MARGIN;
+        ctx.layout_child(all, Size::new(ALL_WIDTH, look::CONTROL_HEIGHT));
+        ctx.place_child(all, right - ALL_WIDTH, top);
+        if self.open {
+            let width = (right - MARGIN - KIND_WIDTH - clears::BETWEEN).max(0.0);
+            ctx.layout_child(search, Size::new(width, look::CONTROL_HEIGHT));
+            ctx.place_child(search, MARGIN, HEADER + top);
+            ctx.layout_child(by_kind, Size::new(KIND_WIDTH, look::CONTROL_HEIGHT));
+            ctx.place_child(by_kind, right - KIND_WIDTH, HEADER + top);
+            let size = Size::new((right - MARGIN).max(0.0), (max.h - 2.0 * HEADER).max(0.0));
+            ctx.layout_child(list, size);
+            ctx.place_child(list, MARGIN, 2.0 * HEADER);
+            return max;
+        }
         let main = max.w - MARGIN - MAIN;
         let width = (main - BEFORE_MAIN - MARGIN).max(0.0);
-        ctx.layout_child(strips, Size::new(width, max.h));
-        ctx.place_child(strips, MARGIN, 0.0);
-        let height = (max.h - TOP - BOTTOM).max(0.0);
+        ctx.layout_child(strips, Size::new(width, (max.h - HEADER).max(0.0)));
+        ctx.place_child(strips, MARGIN, HEADER);
+        let rows = Rows::of(max.h - HEADER);
+        self.listed = rows.listed;
+        let height = rows.height(max.h - HEADER);
         let left = main + (MAIN - PAIR) / 2.0;
         ctx.layout_child(fader, Size::new(fader::WIDTH, height));
-        ctx.place_child(fader, left, TOP);
+        ctx.place_child(fader, left, HEADER + rows.top);
         ctx.layout_child(meter, Size::new(meter::WIDTH, height));
-        ctx.place_child(meter, left + fader::WIDTH + APART, TOP);
+        ctx.place_child(meter, left + fader::WIDTH + APART, HEADER + rows.top);
         ctx.layout_child(peak, Size::new(MAIN, VALUE));
-        ctx.place_child(peak, main, max.h - VALUE);
+        // Where the line below the value is taken, it goes below the name.
+        let below_name = if rows.listed {
+            max.h - VALUE
+        } else {
+            HEADER + NAME
+        };
+        ctx.place_child(peak, main, below_name);
         if self
             .shaped
             .as_ref()
@@ -447,18 +788,27 @@ impl Widget for Area {
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
+        if self.open {
+            return;
+        }
         let area = ctx.rect();
         let main = area.x + area.w - MARGIN - MAIN;
-        let line = Rect::new(main - BEFORE_MAIN / 2.0, area.y, LINE, area.h);
+        let line = Rect::new(
+            main - BEFORE_MAIN / 2.0,
+            area.y + HEADER,
+            LINE,
+            (area.h - HEADER).max(0.0),
+        );
         scene.fill(line, 0.0, theme.field_edge());
         if let Some((_, name, value)) = &self.shaped {
             centred(
                 scene,
                 name,
-                Rect::new(main, area.y, MAIN, NAME),
+                Rect::new(main, area.y + HEADER, MAIN, NAME),
                 theme.text(),
             );
-            let below = Rect::new(main, area.y + area.h - BOTTOM, MAIN, VALUE);
+            let bottom = if self.listed { BOTTOM } else { VALUE };
+            let below = Rect::new(main, area.y + area.h - bottom, MAIN, VALUE);
             centred(scene, value, below, theme.text());
         }
     }
@@ -483,6 +833,10 @@ struct Strips {
     scroll: f32,
     /// A strip to bring into view at the next layout.
     reveal: Option<usize>,
+    /// How many effects each track has.
+    effects: Vec<usize>,
+    /// Whether each effect has a line of its own, as at the last layout.
+    listed: bool,
 }
 
 impl Strips {
@@ -506,33 +860,57 @@ impl Widget for Strips {
             self.show(left, left + STRIP, max.w);
         }
         self.scroll = self.scroll.clamp(0.0, self.most(max.w));
-        let height = (max.h - TOP - BOTTOM).max(0.0);
+        let rows = Rows::of(max.h);
+        self.listed = rows.listed;
+        let height = rows.height(max.h);
         let children = ctx.children();
         for (place, strip) in children.chunks(EACH).enumerate().take(self.count) {
             let x = place as f32 * PITCH - self.scroll;
             if x + STRIP <= 0.0 || x >= max.w {
                 continue;
             }
-            let [name, pan, mute, solo, fader, meter] = *strip else {
+            let [name, ref effects @ .., pan, mute, solo, fader, meter] = *strip else {
                 continue;
             };
+            let count = self.effects.get(place).copied().unwrap_or(0);
             let mut put = |id, left, top, w, h| {
                 ctx.layout_child(id, Size::new(w, h));
                 ctx.place_child(id, x + left, top);
             };
             put(name, 0.0, 0.0, STRIP, NAME);
-            put(pan, 8.0, NAME, STRIP - 16.0, PAN);
+            let (lines, menus) = effects.split_at(2 * fx::SHOWN);
+            let [more, add, fold] = *menus else {
+                continue;
+            };
+            if rows.listed {
+                let shown = count.min(fx::SHOWN);
+                let lines = lines.chunks(2).take(shown);
+                for (line, pair) in lines.enumerate() {
+                    let top = NAME + line as f32 * fx::ROW;
+                    put(pair[0], 0.0, top, fx::DOT, fx::ROW);
+                    put(pair[1], fx::DOT, top, STRIP - fx::DOT, fx::ROW);
+                }
+                let mut top = NAME + shown as f32 * fx::ROW;
+                if count > fx::SHOWN {
+                    put(more, 0.0, top, STRIP, fx::ROW);
+                    top += fx::ROW;
+                }
+                put(add, 0.0, top, STRIP, fx::ROW);
+            } else {
+                put(fold, 0.0, NAME, STRIP, fx::ROW);
+            }
+            put(pan, 8.0, rows.pan, STRIP - 16.0, PAN);
             let buttons = (STRIP - 2.0 * BUTTON - BETWEEN) / 2.0;
-            let top = NAME + PAN + (BUTTONS - look::CONTROL_HEIGHT) / 2.0;
+            let top = rows.pan + PAN + (BUTTONS - look::CONTROL_HEIGHT) / 2.0;
             put(mute, buttons, top, BUTTON, look::CONTROL_HEIGHT);
             let second = buttons + BUTTON + BETWEEN;
             put(solo, second, top, BUTTON, look::CONTROL_HEIGHT);
             let left = (STRIP - PAIR) / 2.0;
-            put(fader, left, TOP, fader::WIDTH, height);
+            put(fader, left, rows.top, fader::WIDTH, height);
             put(
                 meter,
                 left + fader::WIDTH + APART,
-                TOP,
+                rows.top,
                 meter::WIDTH,
                 height,
             );
@@ -604,11 +982,12 @@ impl Widget for Strips {
                 scene.fill(line, 0.0, theme.field_edge());
             }
         }
+        let bottom = if self.listed { BOTTOM } else { VALUE };
         for (place, (_, value)) in self.shaped.iter().enumerate() {
             let x = left(place);
             // A value that is partly out of sight would be cut in two.
             if x >= area.x && x + STRIP <= area.x + area.w {
-                let below = Rect::new(x, area.y + area.h - BOTTOM, STRIP, VALUE);
+                let below = Rect::new(x, area.y + area.h - bottom, STRIP, VALUE);
                 centred(scene, value, below, theme.text());
             }
         }

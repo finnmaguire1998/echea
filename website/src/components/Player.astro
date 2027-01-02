@@ -23,7 +23,7 @@ function watch(ears,many,mine){
     if(mine!==token){if(many)tracks.forEach((_,i)=>level(i,0));trace();return}
     if(!still.matches)ears.forEach((ear,i)=>{
       ear.getFloatTimeDomainData(wave);
-      if(many)level(i,Math.min(1,Math.pow(Math.sqrt(wave.reduce((sum,v)=>sum+v*v,0)/wave.length)*6,.6)));else trace(wave)});
+      if(many)level(i,Math.min(1,Math.pow(Math.sqrt(wave.reduce((sum,v)=>sum+v*v,0)/wave.length)*4,.6)));else trace(wave)});
     requestAnimationFrame(draw)};
   draw();
 }
@@ -35,7 +35,7 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change',redraw);
 const load=f=>files[f]??=fetch(`${document.documentElement.dataset.base}audio/${f}.mp3`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).catch(e=>{delete files[f];throw e});
 const wake=()=>{ctx??=new AudioContext();return ctx.resume()};
 const stop=()=>{token++;stopNow?.();stopNow=null};
-async function start(button,names,{many=false,from=0,ended=()=>{}}={}){
+async function start(button,names,{many=false,ended=()=>{}}={}){
   const was=button.getAttribute('aria-pressed')==='true';
   stop(); if(was)return null;
   const mine=token;
@@ -49,23 +49,22 @@ async function start(button,names,{many=false,from=0,ended=()=>{}}={}){
     const ears=[];
     nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain(),ear=ctx.createAnalyser();s.buffer=b;ear.fftSize=1024;ears[i]=ear;
       if(many){gains[i]=g;g.gain.value=on[i]?1:0}
-      s.connect(g).connect(ear).connect(ctx.destination);s.start(at,from);return s});
+      s.connect(g).connect(ear).connect(ctx.destination);s.start(at);return s});
     watch(ears,many,mine);
     const last=nodes[bufs.reduce((m,b,i)=>b.duration>bufs[m].duration?i:m,0)];
     last.onended=()=>{if(mine===token)stop()};
     return at;
   }catch{ if(mine===token){stop();button.title='The sound could not be loaded. Please try again.'} return null }
 }
-// The effect clips open with 4 bars of the song in which the melody has not come in yet.
 document.querySelectorAll('[data-clip]').forEach(b=>b.addEventListener('click',async()=>{
-  await start(b,[b.dataset.clip],{from:4*4*60/84})}));
+  await start(b,[b.dataset.clip])}));
 tracks.forEach((b,i)=>b.addEventListener('click',()=>{
   on[i]=!on[i];b.setAttribute('aria-pressed',on[i]);
   document.querySelector(`[data-row="${b.dataset.track}"]`)?.classList.toggle('off',!on[i]);
   if(gains[i]&&ctx)gains[i].gain.setTargetAtTime(on[i]?1:0,ctx.currentTime,.015)}));
 
-// The line follows the song across the picture: 8 bars at 84 beats a minute.
-const LENGTH=8*4*60/84,FROM=536/1440,TO=1428/1440,head=$('head'),app=$('app'),play=$('play');
+// The line follows the song across the picture: 32 bars at 158 beats a minute.
+const LENGTH=32*4*60/158,FROM=536/1440,TO=1428/1440,head=$('head'),app=$('app'),play=$('play');
 play?.addEventListener('click',async()=>{
   const label=play.querySelector('span');
   label.textContent='Stop';

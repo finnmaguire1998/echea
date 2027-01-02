@@ -272,7 +272,11 @@ impl<O: Output> Studio<O> {
     pub(super) fn words_allow(&mut self, action: ActionId) -> bool {
         let heard = matches!(
             action,
-            ActionId::Play | ActionId::PlayOn | ActionId::Record | ActionId::Loop
+            ActionId::Play
+                | ActionId::PlayOn
+                | ActionId::Record
+                | ActionId::Loop
+                | ActionId::StopAll
         );
         heard || action == ActionId::WordsFull || !self.shell().is_words_full()
     }

@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, WordLine, Zone, words::Splice,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, KitDials,
+    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
+    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing,
+    Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -78,8 +78,9 @@ struct SongData {
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     words: Vec<WordData>,
-    /// The rows of the live grid. Always empty for now.
-    scenes: [(); 0],
+    /// The rows of the live grid. There are none yet, so it only holds marks for older
+    /// versions: see [`marks`].
+    scenes: Vec<&'static str>,
     tracks: Vec<TrackData>,
 }
 
@@ -162,6 +163,14 @@ pub struct InfoData {
 pub struct TrackData {
     #[serde(flatten)]
     info: InfoData,
+    /// The track is locked. Left out when it is not, and before the instrument, so that a
+    /// damaged file still gives it up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    locked: bool,
+    /// The dials of the whole drum kit. Left out in the middle, and before the instrument, so
+    /// that a damaged file still gives it up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kit: Option<KitData>,
     /// Always there from version 3 on.
     instrument: Option<InstrumentData>,
     /// In the order that the sound travels. Always there from version 6 on. Together with
@@ -180,6 +189,34 @@ pub struct TrackData {
     lanes: Vec<LaneData>,
     /// Clips for live performance. Always empty for now.
     slots: Vec<Value>,
+}
+
+/// The three dials that change every pad of a drum rack.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct KitData {
+    /// In semitones.
+    pitch: f32,
+    /// How many times longer.
+    length: f32,
+    punch: f32,
+}
+
+impl KitData {
+    pub fn new(dials: KitDials) -> Self {
+        Self {
+            pitch: dials.pitch,
+            length: dials.length,
+            punch: dials.punch,
+        }
+    }
+
+    pub fn dials(self) -> KitDials {
+        KitDials {
+            pitch: self.pitch,
+            length: self.length,
+            punch: self.punch,
+        }
+    }
 }
 
 /// This comes before the notes, so that a file cut short is more likely to have it.
@@ -439,6 +476,9 @@ type ReadKey = Result<Option<Option<Key>>, ()>;
 pub struct ClipData {
     #[serde(flatten)]
     place: PlaceData,
+    /// The clip is locked by itself. Left out when it is not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    locked: bool,
     /// The clip's own key, if it does not follow the song's: see [`key_text`]. It is there
     /// from version 14 on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -896,6 +936,7 @@ impl ClipData {
     pub fn new(id: ClipId, clip: &Clip) -> Self {
         Self {
             place: PlaceData::new(id, clip.times()),
+            locked: clip.is_locked(),
             pedal: MovesData::new(clip.moves(MoveKind::Pedal)),
             bend: MovesData::new(clip.moves(MoveKind::Bend)),
             wheel: MovesData::new(clip.moves(MoveKind::Wheel)),
@@ -934,6 +975,7 @@ impl ClipData {
             .with_moves(MoveKind::Wheel, self.wheel.points()?)
             .with_timing(timing)
             .with_key(own_key)
+            .with_lock(self.locked)
             .with_notes(notes);
         for (id, moves) in moving {
             clip = clip.with_note_moves(id, moves);
@@ -948,6 +990,8 @@ impl TrackData {
         let clips = track.clips();
         Self {
             info: InfoData::new(id, track.info()),
+            locked: track.is_locked(),
+            kit: heard_dials(track).map(KitData::new),
             instrument: Some(InstrumentData::new(
                 track.instrument().0,
                 track.kind(),
@@ -989,7 +1033,10 @@ impl TrackData {
             && self.output == MAIN_OUTPUT
             && self.slots.is_empty()
             && self.active_lane == lane.id;
-        let mut track = instrument.track(info, new);
+        let mut track = instrument.track(info, new).with_lock(self.locked);
+        if let Some(kit) = self.kit {
+            track = track.with_kit(kit.dials());
+        }
         for effect in self.effects {
             let (id, effect) = effect.parts()?;
             track = track.with_effect(id, effect);
@@ -1031,7 +1078,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .collect(),
         words: song.words().iter().map(WordData::new).collect(),
         swing: SwingData::new(song.swing()),
-        scenes: [],
+        scenes: marks(song),
         tracks: song
             .tracks()
             .map(|(id, track)| TrackData::new(id, track))
@@ -1040,6 +1087,35 @@ pub fn write(song: &Song, identity: &Identity) -> String {
     let mut text = layout::to_string(&data).expect("plain data always has a JSON form");
     text.push('\n');
     text
+}
+
+/// In the list of scenes when something is locked. Older versions of the app open such a
+/// file without the locks, and say that some of the song was left out, as they do whenever
+/// that list is not empty. So the version number stays as it was.
+const LOCKS: &str = "locks";
+
+/// In the list of scenes when a kit's dials are turned. Older versions of the app open such a
+/// file without them, and say that some of the song was left out, as they do whenever that list
+/// is not empty. So the version number stays as it was.
+const KIT_DIALS: &str = "kit-dials";
+
+/// The dials of a whole kit that change what a track plays: only a rack hears them.
+fn heard_dials(track: &Track) -> Option<KitDials> {
+    let kit = track.kit();
+    (track.kind() == Track::RACK && !kit.is_middle()).then_some(kit)
+}
+
+/// What an older version would leave out without saying, if it were not marked.
+fn marks(song: &Song) -> Vec<&'static str> {
+    let locked = song
+        .tracks()
+        .any(|(_, track)| track.is_locked() || track.clips().any(|(_, clip)| clip.is_locked()));
+    let turned = song.tracks().any(|(_, track)| heard_dials(track).is_some());
+    let locks = locked.then_some(LOCKS);
+    locks
+        .into_iter()
+        .chain(turned.then_some(KIT_DIALS))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -1083,7 +1159,9 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            if value.get("scenes") != Some(&json!([])) {
+            let known = |mark: &Value| *mark == json!(LOCKS) || *mark == json!(KIT_DIALS);
+            let scenes = value.get("scenes").and_then(Value::as_array);
+            if !scenes.is_some_and(|scenes| scenes.iter().all(known)) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
                                it was left out.";
                 reader.problems.push(unknown.into());
@@ -1781,6 +1859,7 @@ struct LostClip {
     moves: ReadMoves,
     timing: ReadTiming,
     own_key: ReadKey,
+    locked: bool,
     /// Each with its place in the file.
     notes: Vec<(usize, ReadNote)>,
 }
@@ -1825,6 +1904,8 @@ struct Reader {
     has_loop: bool,
     /// A track that is not in the song yet, because its instrument comes later.
     started: Option<(TrackId, TrackInfo)>,
+    /// Its kit dials, as far as they could be read.
+    kit: KitDials,
     /// The instrument of that track.
     instrument: Option<Instrument>,
     /// The sound file of that instrument.
@@ -1881,6 +1962,8 @@ struct Reader {
     looked_at: usize,
     skipped_clips: usize,
     skipped_notes: usize,
+    /// The track being read is locked.
+    track_locked: bool,
 }
 
 impl Reader {
@@ -2003,6 +2086,7 @@ impl Reader {
     fn start_track(&mut self, value: &Value) {
         self.end_track();
         self.tracks += 1;
+        self.track_locked = value.get("locked") == Some(&json!(true));
         self.effects.clear();
         self.effect_count = 0;
         self.pads.clear();
@@ -2028,6 +2112,17 @@ impl Reader {
         };
         let has_pan = self.has_pan || value.get("pan").is_some();
         let (info, bad) = read_info(value, usual, has_pan);
+        self.kit = KitDials::default();
+        if let Some(kit) = value.get("kit") {
+            let read = KitData::deserialize(kit).ok().map(KitData::dials);
+            match read.filter(|dials| dials.is_good()) {
+                Some(dials) => self.kit = dials,
+                None => self.problems.push(format!(
+                    "The kit dials of “{}” could not be read, so they are in the middle.",
+                    info.name
+                )),
+            }
+        }
         if !bad.is_empty() {
             self.problems.push(format!(
                 "“{}” is missing its {}, so it has the usual one.",
@@ -2544,13 +2639,16 @@ impl Reader {
             |id: Option<DeviceId>| id.or_else(|| new.next()).unwrap_or(DeviceId::new(next));
         instrument.id = Some(or_new(instrument.id));
         let name = info.name.clone();
-        let mut track = instrument.track(info, DeviceId::new(next));
+        let mut track = instrument
+            .track(info, DeviceId::new(next))
+            .with_kit(self.kit);
         for (id, effect) in effects {
             track = track.with_effect(or_new(id), effect);
         }
         // Those of the pads that have none come after these.
         let next = new.next().map_or(next, DeviceId::number);
         let (track, zones) = self.add_pads(track, next);
+        let track = track.with_lock(self.track_locked);
         let mut add = |track: Track| match &mut self.song {
             Some(song) => {
                 let add = Command::AddTrack(id, usize::MAX, Box::new(track));
@@ -2686,6 +2784,7 @@ impl Reader {
             .get("key")
             .map(|key| key.as_str().and_then(key_of_text).ok_or(()));
         let own_key = own_key.transpose();
+        let locked = value.get("locked") == Some(&json!(true));
         let why = match times() {
             Some(times) => {
                 let new = id.unwrap_or(song.new_clip_id());
@@ -2703,6 +2802,7 @@ impl Reader {
                         self.add_moves(new, moves_of(value));
                         self.set_timing(new, timing);
                         self.set_part_key(new, own_key);
+                        self.lock_clip(new, locked);
                         return;
                     }
                     Err(EditError::ClipOverlap) => "was in the way of another",
@@ -2719,6 +2819,7 @@ impl Reader {
             moves: moves_of(value),
             timing,
             own_key,
+            locked,
             notes: Vec::new(),
         });
     }
@@ -2784,6 +2885,13 @@ impl Reader {
         }
     }
 
+    fn lock_clip(&mut self, clip: ClipId, locked: bool) {
+        if let (true, Some(song)) = (locked, &mut self.song) {
+            // The clip was just added.
+            let _ = song.apply(Command::LockClip(clip, true));
+        }
+    }
+
     /// Adds the latest track, and puts its lost clips after the others.
     fn end_track(&mut self) {
         self.finish_track();
@@ -2810,6 +2918,7 @@ impl Reader {
                 moves,
                 timing,
                 own_key,
+                locked,
                 notes,
             } = lost;
             let (Some(track), Some(song)) = (self.track, &mut self.song) else {
@@ -2843,6 +2952,7 @@ impl Reader {
                 self.add_moves(clip, moves);
                 self.set_timing(clip, timing);
                 self.set_part_key(clip, own_key);
+                self.lock_clip(clip, locked);
                 for (number, note) in notes {
                     self.add_note_to(clip, number, Some(note));
                 }

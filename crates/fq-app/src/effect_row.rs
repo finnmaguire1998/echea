@@ -5,12 +5,12 @@
 use fq_devices::{
     arpeggiator, cloud, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    equaliser, filter, halo, reverb, smear,
+    equaliser, filter, halo, limiter, reverb, smear,
     soften_s::{self, HEAR_WHAT_GOES},
     tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
-use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
+use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Song, Sound, Track};
 use fq_ui::{
     icon::Icon,
     menu::{MenuButton, MenuItem},
@@ -27,6 +27,7 @@ use crate::{
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
+    limiter_panel,
     pictures::Picture,
     soften_panel,
     sound_history::HistoryPicture,
@@ -45,7 +46,7 @@ const MOST_CELLS: usize = 9;
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 13] = [
+pub const EFFECTS: [(&str, &str); 14] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -54,6 +55,7 @@ pub const EFFECTS: [(&str, &str); 13] = [
     ("Crush", crush::ID),
     ("Drive", drive::ID),
     ("Compressor", compressor::ID),
+    ("Limiter", limiter::ID),
     ("Equaliser", equaliser::ID),
     ("Soften S", soften_s::ID),
     ("Cloud", cloud::ID),
@@ -66,6 +68,8 @@ pub const EFFECTS: [(&str, &str); 13] = [
 pub enum Choice {
     /// Turns it off or on.
     Switch,
+    /// Plays only what it changes, or everything again.
+    HearChange,
     /// Puts a copy just after it.
     Duplicate,
     /// Keeps it, to paste on a track.
@@ -78,8 +82,9 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Switch,
+        Self::HearChange,
         Self::Duplicate,
         Self::Copy,
         Self::CopyAll,
@@ -89,25 +94,49 @@ impl Choice {
     ];
 
     /// What a menu calls it, and whether it can be done to the effect at `place` out of
-    /// `count`, which is on or off. `room` is whether the song has room for another like it,
-    /// and `on_pad` whether the row is a drum pad's, whose effects are not copied.
-    pub fn item(
-        self,
-        (place, count): (usize, usize),
-        on: bool,
-        (room, on_pad): (bool, bool),
-    ) -> (&'static str, bool) {
+    /// `count`.
+    pub fn item(self, (place, count): (usize, usize), now: Now) -> (&'static str, bool) {
         match self {
-            Self::Switch if on => ("Turn off", true),
+            Self::Switch if now.on => ("Turn off", true),
             Self::Switch => ("Turn on", true),
-            Self::Duplicate => ("Duplicate", count < Track::MOST_EFFECTS && room),
-            Self::Copy => ("Copy", !on_pad),
-            Self::CopyAll => ("Copy all effects", !on_pad),
+            Self::HearChange => ("Hear the change", now.plays),
+            Self::Duplicate => ("Duplicate", count < Track::MOST_EFFECTS && now.room),
+            Self::Copy => ("Copy", !now.on_pad),
+            Self::CopyAll => ("Copy all effects", !now.on_pad),
             Self::Earlier => ("Move earlier", place > 0),
             Self::Later => ("Move later", place + 1 < count),
             Self::Remove => ("Remove", true),
         }
     }
+}
+
+/// How an effect is now, for its menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    pub on: bool,
+    /// It is on, and this version can play it.
+    pub plays: bool,
+    /// Only what it changes is heard.
+    pub hears_change: bool,
+    /// The song has room for another like it.
+    pub room: bool,
+    /// The row is a drum pad's, whose effects are not copied.
+    pub on_pad: bool,
+}
+
+/// Whether the sound goes through this effect. It does not if the effect is off, if this
+/// version cannot play it, if the song has too many like it, or if it works on notes.
+pub fn plays(song: &Song, id: DeviceId) -> bool {
+    song.effect(id).is_some_and(|effect| {
+        let is_full = || song.echoes_and_reverbs() > Song::MOST_ECHOES_AND_REVERBS;
+        let is_sound = || {
+            known_effect(effect.kind())
+                .is_some_and(|device| device.descriptor().kind == DeviceKind::Effect)
+        };
+        let is_silent =
+            || effect.is_echo_or_reverb() && is_full() && song.silent_effects().contains(&id);
+        effect.is_on() && is_sound() && !is_silent()
+    })
 }
 
 /// What someone asked for. Effects are given by their place on the track.
@@ -159,7 +188,7 @@ pub fn standing(effects: &Row, place: usize) -> (usize, usize) {
 }
 
 /// An effect of this type, or `None` if this version has none.
-fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
+pub fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
     fq_devices::create(kind).filter(|device| {
         let kind = device.descriptor().kind;
         matches!(kind, DeviceKind::Effect | DeviceKind::Notes)
@@ -219,10 +248,11 @@ fn setting_items(
 }
 
 /// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
-fn menu_items(at: (usize, usize), on: bool, room: (bool, bool)) -> Vec<MenuItem> {
+fn menu_items(at: (usize, usize), now: Now) -> Vec<MenuItem> {
     let items = Choice::ALL.map(|choice| {
-        let (name, can) = choice.item(at, on, room);
+        let (name, can) = choice.item(at, now);
         let item = MenuItem::new(name);
+        let item = item.ticked(choice == Choice::HearChange && now.hears_change);
         if can { item } else { item.disabled() }
     });
     items.into()
@@ -250,6 +280,8 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// A limiter's picture.
+    pub limiter: Option<limiter_panel::Parts>,
     /// The picture and button of Soften S.
     pub soften: Option<soften_panel::Parts>,
     /// The picture of a cloud.
@@ -289,6 +321,7 @@ impl EffectCard {
         );
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
+        let mut limiter = None;
         let (mut panel, mut points) = (None, None);
         let (mut compressor, mut soften) = (None, None);
         let (mut cloud, mut dimming) = (None, None);
@@ -308,6 +341,11 @@ impl EffectCard {
                 let parts = compressor_panel::Parts::new(tree, card, device, &mut shown);
                 compressor = Some(parts.clone());
                 Body::Compressor(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == limiter::ID => {
+                let parts = limiter_panel::Parts::new(tree, card, device, &mut shown);
+                limiter = Some(parts.clone());
+                Body::Limiter(Box::new(parts))
             }
             (Some(device), None) if &*device.id == soften_s::ID => {
                 let parts = soften_panel::Parts::new(tree, card, device, &mut shown);
@@ -387,6 +425,7 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            limiter,
             soften,
             cloud,
             dimming,
@@ -436,8 +475,7 @@ impl EffectCard {
     }
 
     /// Makes the card agree with its effect. `place` is where that is on the track, out of
-    /// `count`. `room` is whether the song has room for a copy of it, and whether the row is a
-    /// drum pad's. Returns whether anything changed.
+    /// `count`. Returns whether anything changed.
     pub fn show(
         &mut self,
         tree: &mut Tree,
@@ -445,16 +483,16 @@ impl EffectCard {
         name: &str,
         (place, count): (usize, usize),
         (color, lit): (u8, bool),
-        room: (bool, bool),
+        now: Now,
     ) -> bool {
-        let on = effect.is_on();
+        let on = now.on;
         self.on = on;
         let widget = tree.get_mut::<Name>(self.name);
         let mut changed = widget.expect("this widget is a name").show(name, on);
         let switch = tree.get_mut::<Switch>(self.switch);
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
-        let mut items = menu_items((place, count), on, room);
+        let mut items = menu_items((place, count), now);
         if self.settings_in_menu() > 0 {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);
@@ -481,12 +519,17 @@ impl EffectCard {
         let card = tree.get_mut::<Card>(self.card);
         let card = card.expect("this widget is a card");
         changed |= std::mem::replace(&mut card.lit, lit) != lit;
+        let hears = now.hears_change;
+        changed |= std::mem::replace(&mut card.hears_change, hears) != hears;
         changed |= self.shown.show(tree, effect.sound(), color);
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
         }
         if let Some(parts) = &self.compressor {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
+        if let Some(parts) = &self.limiter {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
         if let Some(points) = &mut self.points {
@@ -507,7 +550,9 @@ impl EffectCard {
     /// The picture of what was heard, if it has one.
     pub fn heard_picture(&self) -> Option<WidgetId> {
         let compressor = self.compressor.as_ref().map(|parts| parts.picture);
-        compressor.or_else(|| self.soften.as_ref().map(|parts| parts.picture))
+        let limiter = || self.limiter.as_ref().map(|parts| parts.picture);
+        let soften = || self.soften.as_ref().map(|parts| parts.picture);
+        compressor.or_else(limiter).or_else(soften)
     }
 
     /// Empties the picture of what was heard, if it has one, and lights up one that was dim.
@@ -531,7 +576,9 @@ impl EffectCard {
     /// Makes what depends on the picture agree with it. Returns whether that is a change.
     pub fn follow_picture(&mut self, tree: &mut Tree) -> bool {
         let parts = self.compressor.as_mut();
-        parts.is_some_and(|parts| parts.follow_picture(tree))
+        let changed = parts.is_some_and(|parts| parts.follow_picture(tree));
+        let limiter = self.limiter.as_ref();
+        changed | limiter.is_some_and(|parts| parts.follow_picture(tree))
     }
 
     /// Makes the button blue that lets people hear only a part of the sound, while that is on.
@@ -575,6 +622,9 @@ impl EffectCard {
     /// Where the keyboard starts in this card.
     pub fn first(&self) -> Option<WidgetId> {
         if let Some(parts) = &self.compressor {
+            return Some(parts.picture);
+        }
+        if let Some(parts) = &self.limiter {
             return Some(parts.picture);
         }
         if let Some(parts) = &self.soften {
@@ -635,6 +685,15 @@ impl EffectCard {
             value.map_or(parameter.default_value(), |(_, value)| *value)
         };
         if let Some(parts) = &self.compressor {
+            let shown = (&self.shown, sound);
+            let edit = parts.respond(id, action, shown, effect, |id| {
+                self.shown.parameter(id).map(usual)
+            });
+            if let Some(edit) = edit {
+                return vec![edit];
+            }
+        }
+        if let Some(parts) = &self.limiter {
             let shown = (&self.shown, sound);
             let edit = parts.respond(id, action, shown, effect, |id| {
                 self.shown.parameter(id).map(usual)

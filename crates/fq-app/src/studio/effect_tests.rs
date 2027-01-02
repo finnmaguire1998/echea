@@ -96,10 +96,11 @@ use By::{Keyboard, Mouse};
 
 const BOTH: [By; 2] = [Mouse, Keyboard];
 const SWITCH: usize = 0;
-const DUPLICATE: usize = 1;
-const EARLIER: usize = 4;
-const LATER: usize = 5;
-const REMOVE: usize = 6;
+const HEAR_CHANGE: usize = 1;
+const DUPLICATE: usize = 2;
+const EARLIER: usize = 5;
+const LATER: usize = 6;
+const REMOVE: usize = 7;
 
 impl Test {
     fn with_effects(count: usize) -> Self {
@@ -788,7 +789,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 12] = [
+const OTHERS: [(usize, &[&str], &str, &str); 13] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -834,25 +835,31 @@ const OTHERS: [(usize, &[&str], &str, &str); 12] = [
     ),
     (
         8,
+        &["Add a limiter", "maximise", "ceiling", "master"],
+        "Limiter",
+        "freequency.limiter",
+    ),
+    (
+        9,
         &["Add an equaliser", "equaliser", "harsh", "bell", "notch"],
         "Equaliser",
         "freequency.equaliser",
     ),
     (
-        9,
+        10,
         &["Add Soften S", "de-esser", "deesser", "sibilance"],
         "Soften S",
         "freequency.soften_s",
     ),
     (
-        10,
+        11,
         &["Add a cloud", "granular", "grains"],
         "Cloud",
         "freequency.cloud",
     ),
-    (11, &["Add a halo", "shimmer"], "Halo", "freequency.halo"),
+    (12, &["Add a halo", "shimmer"], "Halo", "freequency.halo"),
     (
-        12,
+        13,
         &["Add a smear", "diffusion", "blur"],
         "Smear",
         "freequency.smear",
@@ -1390,6 +1397,7 @@ fn the_menu_of_an_effects_card() {
             names(&t),
             [
                 "Turn off".to_owned(),
+                "Hear the change".to_owned(),
                 "Duplicate".to_owned(),
                 "-".to_owned(),
                 "Copy".to_owned(),
@@ -1467,6 +1475,7 @@ fn the_instruments_card_has_no_menu() {
 }
 
 mod arpeggiator_tests;
+mod change_tests;
 mod equaliser_tests;
 mod filter_tests;
 mod synth_tests;

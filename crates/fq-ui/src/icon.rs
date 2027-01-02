@@ -61,10 +61,12 @@ pub enum Icon {
     Folded,
     /// A small arrowhead pointing down, for something open.
     Unfolded,
+    /// A padlock, shut, for what cannot be changed.
+    Lock,
 }
 
 impl Icon {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Play,
         Self::Pause,
         Self::Stop,
@@ -92,6 +94,7 @@ impl Icon {
         Self::OwnWindow,
         Self::Folded,
         Self::Unfolded,
+        Self::Lock,
     ];
 
     /// Draws the icon around a point.
@@ -309,6 +312,15 @@ impl Icon {
                 [-6.75, 4.0],
                 [-6.75, -3.5],
             ]),
+            Self::Lock => {
+                const HALF: f32 = 2.75;
+                pen.arc([0.0, -2.5], HALF, PI, PI);
+                for x in [-HALF, HALF] {
+                    pen.join(&[[x, -2.5], [x, 0.0]]);
+                }
+                let [x, y] = pen.at([-4.5, -0.5]);
+                pen.scene.fill(Rect::new(x, y, 9.0, 6.5), 1.25, pen.color);
+            }
             Self::Back => pen.join(&[[2.5, -5.0], [-2.5, 0.0], [2.5, 5.0]]),
             Self::Folded => pen.join(&[[-2.5, -4.5], [2.5, 0.0], [-2.5, 4.5]]),
             Self::Unfolded => pen.join(&[[-4.5, -2.5], [0.0, 2.5], [4.5, -2.5]]),

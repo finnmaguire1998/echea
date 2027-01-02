@@ -85,6 +85,14 @@ pub trait Node: Send {
     /// A node that panics all the same is never run again, and is silent from then
     /// on. See [`Controller::failed_node`](crate::engine::Controller::failed_node).
     fn process(&mut self, inputs: &[Stereo<'_>], output: StereoMut<'_>);
+
+    /// Forgets every sound at once, so that only silence comes out until something new goes in
+    /// or starts. Settings stay.
+    ///
+    /// The engine calls this between blocks, on the audio thread, for
+    /// [`Controller::silence`](crate::engine::Controller::silence). The same rules apply as for
+    /// [`process`](Self::process). A node that keeps no sound needs to do nothing.
+    fn silence(&mut self) {}
 }
 
 /// A node in an engine, and whether it has panicked.
@@ -121,23 +129,33 @@ impl InstalledNode {
     /// Runs the node, or fills `output` with silence if it panics now or has done so
     /// before. This never panics.
     fn process(&mut self, inputs: &[Stereo<'_>], mut output: StereoMut<'_>) {
-        if self.panic.is_none() {
-            // The node may be left in a strange state, but not an unsafe one, and it
-            // is not run again. The panic itself allocates and prints, so this one
-            // block may be late.
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                self.node.process(inputs, output.reborrow());
-            }));
-            let Err(panic) = result else {
-                return;
-            };
-            // There was none before, so this frees nothing.
-            self.panic = Some(panic);
-            // Relaxed: the controller reads nothing else because of this.
-            self.failed.store(true, Ordering::Relaxed);
+        if !self.run(|node| node.process(inputs, output.reborrow())) {
+            output.left.fill(0.0);
+            output.right.fill(0.0);
         }
-        output.left.fill(0.0);
-        output.right.fill(0.0);
+    }
+
+    /// Makes the node forget its sound. This never panics.
+    pub(crate) fn silence(&mut self) {
+        self.run(|node| node.silence());
+    }
+
+    /// Does this with the node, and returns whether it worked. A node that panics now or has
+    /// done so before is left alone. This never panics.
+    fn run(&mut self, action: impl FnOnce(&mut dyn Node)) -> bool {
+        if self.panic.is_some() {
+            return false;
+        }
+        // The node may be left in a strange state, but not an unsafe one, and it is not run
+        // again. The panic itself allocates and prints, so this one block may be late.
+        let Err(panic) = catch_unwind(AssertUnwindSafe(|| action(&mut *self.node))) else {
+            return true;
+        };
+        // There was none before, so this frees nothing.
+        self.panic = Some(panic);
+        // Relaxed: the controller reads nothing else because of this.
+        self.failed.store(true, Ordering::Relaxed);
+        false
     }
 }
 

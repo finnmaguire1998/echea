@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use fq_devices::drum_kit;
 use fq_model::Key as SongKey;
 use fq_model::{
-    ChordKind, ClipId, ClipTimes, DeviceId, Effect, NoteId, Scale, Song, Spread, Track, TrackId,
+    ChordKind, ClipId, ClipTimes, DeviceId, NoteId, Scale, Song, Spread, Track, TrackId,
 };
 use fq_time::bar_start;
 use fq_ui::{
@@ -72,6 +72,7 @@ enum Does {
     OpenNotes,
     Clips(NoteAction),
     Split,
+    Lock,
     Loop,
     AddClip,
     PasteHere,
@@ -386,6 +387,10 @@ impl<O: Output> Studio<O> {
                 menu.add("Loop this clip", Does::Loop, action, true);
                 menu.line();
                 menu.clip("Delete", NoteAction::Delete);
+                menu.line();
+                let locked = self.all_locked(&self.clips_of_menu(subject));
+                let lock = if locked { "Unlock" } else { "Lock" };
+                menu.add(lock, Does::Lock, Some(ActionId::LockClips), true);
             }
             Subject::Space { track, .. } => {
                 // A track of sound gets clips from files.
@@ -418,18 +423,28 @@ impl<O: Output> Studio<O> {
                 let count = self.song().tracks().count();
                 let place = self.place_of_track(id).unwrap_or(0);
                 let muted = self.song().track(id).is_some_and(|t| t.info().muted);
-                let can_copy = self.song().room_to_copy(id).is_ok();
+                let can_copy = track_list::Copies::of(self.song(), id);
+                let locked = self.song().track(id).is_some_and(Track::is_locked);
                 let track = |choice| Some(ActionId::Track(choice));
                 let can = |choice| track_list::can_choose(choice, place, count, can_copy);
                 let item = |menu: &mut Items, choice: Choice, name: &'static str| {
                     menu.add(name, Does::Change(choice), track(choice), can(choice));
                 };
                 let rename = track(Choice::Rename);
-                menu.add("Rename", Does::Rename, rename, true);
+                // There is nowhere to type without the list.
+                let listed = self.tracks.list.is_shown(&self.tree);
+                menu.add("Rename", Does::Rename, rename, listed);
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
+                let empty = "Duplicate without clips";
+                item(&mut menu, Choice::DuplicateEmpty, empty);
                 menu.line();
                 let mute = if muted { "Unmute" } else { "Mute" };
                 menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
+                item(
+                    &mut menu,
+                    Choice::Lock,
+                    if locked { "Unlock" } else { "Lock" },
+                );
                 menu.line();
                 item(&mut menu, Choice::Up, "Move up");
                 item(&mut menu, Choice::Down, "Move down");
@@ -439,8 +454,7 @@ impl<O: Output> Studio<O> {
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
                 let place = ids.iter().position(|other| *other == id).unwrap_or(0);
-                let on = self.song().effect(id).is_some_and(Effect::is_on);
-                let room = (self.room_for_another(id), self.on_pad());
+                let now = self.effect_now(id);
                 let paste = self.paste_refusal().is_none();
                 let (place, count) = self.standing(place);
                 for choice in effect_row::Choice::ALL {
@@ -452,9 +466,10 @@ impl<O: Output> Studio<O> {
                     ) {
                         menu.line();
                     }
-                    let (name, can) = choice.item((place, count), on, room);
+                    let (name, can) = choice.item((place, count), now);
                     let action = Some(ActionId::Effect(choice));
                     menu.add(name, Does::Effect(choice), action, can);
+                    menu.tick(choice == effect_row::Choice::HearChange && now.hears_change);
                     if choice == effect_row::Choice::CopyAll {
                         let action = Some(ActionId::PasteEffect);
                         menu.add("Paste effect", Does::PasteEffect, action, paste);
@@ -567,6 +582,19 @@ impl<O: Output> Studio<O> {
         menu.finish(&self.shortcuts)
     }
 
+    /// The clips that the menu of a clip is about.
+    fn clips_of_menu(&self, subject: &Subject) -> Vec<ClipId> {
+        let Subject::Clips { under, ids, .. } = subject else {
+            return Vec::new();
+        };
+        let chosen = self.tracks.list.timeline().selection();
+        if chosen.contains(under) {
+            chosen
+        } else {
+            ids.clone()
+        }
+    }
+
     fn place_of_track(&self, id: TrackId) -> Option<usize> {
         self.song().tracks().position(|(other, _)| other == id)
     }
@@ -630,6 +658,7 @@ impl<O: Output> Studio<O> {
                 match does {
                     Does::OpenNotes if primary == under => self.open_clip(under, ids, text),
                     Does::Clips(action) => self.clip_action(action, text),
+                    Does::Lock => self.toggle_clip_locks(&ids, text),
                     Does::Split => {
                         if let Some(line) = self.split_place(under, at) {
                             self.cancel_drag(text);
@@ -769,7 +798,7 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    fn focus(&mut self, id: WidgetId, text: &mut TextSystem) {
+    pub(super) fn focus(&mut self, id: WidgetId, text: &mut TextSystem) {
         let mut services = Services {
             text,
             clipboard: &mut *self.clipboard,

@@ -25,8 +25,36 @@ impl<O: Output> Studio<O> {
             }
             Request::Mute(place) => self.change_tracks(Asked::Mute(place), Some(event), text),
             Request::Solo(place) => {
-                self.toggle_solo(place);
+                self.press_solo(place, self.option_held);
                 self.free_space(event, text);
+            }
+            Request::ClearSolo => {
+                self.clear_solo();
+                self.free_space(event, text);
+            }
+            Request::ClearMutes => {
+                self.clear_mutes();
+                self.free_space(event, text);
+            }
+            Request::AllEffects => {
+                let open = !self.mixer.shows_effects();
+                self.show_all_effects(open);
+                if open && matches!(event, Event::KeyDown { .. }) {
+                    self.tracks.to_focus = Some(self.mixer.page().list);
+                } else {
+                    self.free_space(event, text);
+                }
+            }
+            Request::GroupByKind => {
+                self.mixer.toggle_by_kind(&mut self.tree);
+                self.show_effects_list();
+                self.free_space(event, text);
+            }
+            Request::Search => self.show_effects_list(),
+            Request::List => {
+                if let Some(asked) = self.mixer.take_asked(&mut self.tree) {
+                    self.follow_effects_list(asked, event, text);
+                }
             }
             Request::Volume(place, volume_db) => {
                 self.change_tracks(Asked::Volume(place, volume_db), Some(event), text);
@@ -39,6 +67,9 @@ impl<O: Output> Studio<O> {
             }
             Request::ClearMark(place) => self.mixer.clear_mark(&mut self.tree, place),
             Request::ClearMainMark => self.mixer.clear_main_mark(&mut self.tree),
+            Request::Effect(place, asked) => {
+                self.follow_mixer_effect(place, asked, event, text);
+            }
         }
     }
 
@@ -61,6 +92,7 @@ impl<O: Output> Studio<O> {
         let Some(id) = self.track_at(place) else {
             return;
         };
+        self.before = None;
         if !self.solo.remove(&id) {
             self.solo.insert(id);
         }
@@ -78,7 +110,15 @@ impl<O: Output> Studio<O> {
     /// Makes the Mixer agree with the song.
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
-        self.mixer.show(&mut self.tree, song, chosen, &self.solo);
+        let can_paste = self.sound_panel.can_paste;
+        self.mixer
+            .show(&mut self.tree, song, chosen, &self.solo, can_paste);
+        self.mixer.show_effects(&mut self.tree, song);
+        self.show_mixer_parts();
+    }
+
+    /// Makes the shell know what of the Mixer gets the keyboard.
+    pub(super) fn show_mixer_parts(&mut self) {
         let panel = self.mixer.panel();
         if panel.focus != self.ids.mixer.focus {
             self.ids.mixer = panel;
@@ -108,6 +148,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn follow_mixer_levels(&mut self, now: Instant) -> bool {
         let sides = |peak: Peak| [peak.left, peak.right];
         let main = sides(self.sound.take_main_peak());
+        self.note_level(main);
         // Taking a level starts it again from 0, so it is read once, for all who show it.
         let tracks: Vec<TrackId> = self.song().tracks().map(|(id, _)| id).collect();
         let levels: Vec<_> = tracks

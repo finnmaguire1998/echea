@@ -279,6 +279,10 @@ impl Node for Synth {
         }
         output.both(|output| self.render(output));
     }
+
+    fn silence(&mut self) {
+        self.reset();
+    }
 }
 
 /// As a device, it is played by events and ignores its [`SynthKeys`].

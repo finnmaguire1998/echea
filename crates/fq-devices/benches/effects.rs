@@ -34,6 +34,7 @@ fn main() {
         (utility::LEVEL, [-60.0, 24.0]),
         (utility::WIDTH, [0.0, 200.0]),
         (utility::BASS_IN_MIDDLE, [0.0, 1.0]),
+        (utility::FLIP, [0.0, 1.0]),
     ];
     let tone_values = [
         (tone::LOW, [-15.0, 15.0]),

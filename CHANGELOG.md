@@ -11,9 +11,12 @@ The first version. It runs on macOS.
 - Make, open and save songs, with a starter loop to play the first time.
 - Open a recent song from the File menu or Find.
 - Fold a track's row, or make it taller to see the tune.
+- Lock a track or a clip, so that a finished take is safe from a stray drag.
+- Duplicate a track without its clips, to start another line from the same sound.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.
+- Before an export, see a short list of what may be wrong, such as a forgotten solo or a muted track.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 - Keep a song's words with it, tap each line in as it plays, and read them large as it goes.
@@ -24,9 +27,12 @@ The first version. It runs on macOS.
 - 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
+- Choose which part of a sound plays, and which part repeats, on a picture of it.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
+- Hear only what an effect changes, and turn a track's waveform upside down.
 - Crush and Drive effects, for crunch and grit.
+- A limiter makes a sound louder while no peak passes a ceiling, and shows what it holds back.
 - Cloud, Halo and Smear effects, for texture: tiny pieces, a climbing reverb and a soft wash.
 - An equaliser that you draw on a picture, with a button to hear only one part.
 - Soften S, which calms sharp S and T sounds in a voice.
@@ -50,6 +56,7 @@ The first version. It runs on macOS.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- Stop all sound with one key, from held notes to long echoes.
 - Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
@@ -57,7 +64,10 @@ The first version. It runs on macOS.
 - Add a second note above or below each one, for octaves, fifths and thirds.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
+- Change several drum pads at once, copy one pad's sound to another, and turn the whole kit with three dials.
 - A mixer with volume, pan, mute, solo and level meters.
+- Hear one track alone with Option and a click on Solo, clear every solo or mute at once, and see every effect in the song on one page.
+- See each track's effects in the Mixer, and switch, move and add them there.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
@@ -68,6 +78,8 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
+- Choose how steady the sound is, and be told when it breaks up.
+- Take a short tour of the window the first time the app opens, or from Help.
 - Large songs share their work between several processor cores. Small ones stay on one, which saves energy.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 

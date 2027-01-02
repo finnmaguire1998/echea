@@ -6,7 +6,8 @@ use fq_model::{Chain, DeviceId, Effect, TrackId};
 use super::context::holds;
 use super::*;
 use crate::effect_row::{
-    Choice, FULL, ON_NOTES, Request as Asked, SONG_FULL, names, on_notes, place_of, standing,
+    self, Choice, FULL, Now, ON_NOTES, Request as Asked, SONG_FULL, names, on_notes, place_of,
+    standing,
 };
 use crate::track_list::short_name;
 
@@ -64,7 +65,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why these effects cannot all be added to a track, if they cannot.
-    fn no_room_on(&self, track: TrackId, effects: &[Effect]) -> Option<&'static str> {
+    pub(super) fn no_room_on(&self, track: TrackId, effects: &[Effect]) -> Option<&'static str> {
         let there = self.song().track(track).map_or(0, |t| t.effects().count());
         if there + effects.len() > Track::MOST_EFFECTS {
             return Some(FULL);
@@ -121,11 +122,19 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why an effect cannot go on to another track, if it cannot.
-    fn send_refusal(&self, effect: &Effect, to: TrackId, copy: bool) -> Option<&'static str> {
+    pub(super) fn send_refusal(
+        &self,
+        effect: &Effect,
+        to: TrackId,
+        copy: bool,
+    ) -> Option<&'static str> {
         if copy {
             return self.no_room_on(to, std::slice::from_ref(effect));
         }
         // A move leaves the song with as many as before.
+        if Self::is_on_notes(effect) {
+            return self.no_room_on(to, std::slice::from_ref(effect));
+        }
         let there = self.song().track(to).map_or(0, |t| t.effects().count());
         (there >= Track::MOST_EFFECTS).then_some(FULL)
     }
@@ -161,7 +170,9 @@ impl<O: Output> Studio<O> {
         if !copy {
             // Before the add, so that a song full of Echoes has room for it.
             edits.push(Command::RemoveEffect(id));
-            self.sound_panel.choose(None);
+            if self.sound_panel.chosen() == Some(id) {
+                self.sound_panel.choose(None);
+            }
         }
         edits.push(Command::AddEffect(
             Chain::Track(to),
@@ -190,6 +201,38 @@ impl<O: Output> Studio<O> {
         let effect = self.song().effect(id);
         let kind = effect.map(Effect::kind).unwrap_or_default();
         kind != ON_NOTES.1 && self.effect_ids().len() < Track::MOST_EFFECTS && self.room_for(kind)
+    }
+
+    /// How this effect is now, for its menus.
+    pub(super) fn effect_now(&self, id: DeviceId) -> Now {
+        Now {
+            on: self.song().effect(id).is_some_and(Effect::is_on),
+            plays: effect_row::plays(self.song(), id),
+            hears_change: self.sound.change_of(self.song()) == Some(id),
+            room: self.room_for_another(id),
+            on_pad: self.on_pad(),
+        }
+    }
+
+    /// Says so while only what an effect changes is heard.
+    pub(super) fn change_text(&self) -> Option<String> {
+        let id = self.sound.change_of(self.song())?;
+        let track = self.song().track(self.tracks.chosen)?;
+        let after_synth = track.kind() == Track::SYNTH;
+        let pads = track
+            .pads()
+            .map(|(_, pad)| (pad.effects().collect(), false, Some(&pad.info().name)));
+        let own = (track.effects().collect(), after_synth, None);
+        let mut rows = std::iter::once(own).chain(pads);
+        rows.find_map(|(row, after_synth, pad): (Vec<_>, bool, Option<&String>)| {
+            let place = place_of(&row, id)?;
+            let name = names(&row, after_synth).into_iter().nth(place)?;
+            // Each pad has effects of its own, so say which one this is.
+            Some(match pad {
+                Some(pad) => format!("You hear only what {name} changes on {pad}."),
+                None => format!("You hear only what {name} changes."),
+            })
+        })
     }
 
     /// Whether the song has room for an effect of this type.
@@ -222,6 +265,11 @@ impl<O: Output> Studio<O> {
     ) {
         // A widget belongs to a place, so a drag in one would go on with another effect.
         self.cancel_drag(text);
+        // Effects are those of one pad at a time.
+        if self.sound_panel.is_several() {
+            self.sound_panel.choose_pad(self.sound_panel.pad());
+            self.show_sound();
+        }
         let mut next = None;
         match asked {
             Asked::Paste => self.paste_effects(),
@@ -313,6 +361,13 @@ impl<O: Output> Studio<O> {
                         let effect = self.song().effect(id);
                         let on = effect.is_some_and(Effect::is_on);
                         self.change_row(Command::SwitchEffect(id, !on), chosen);
+                    }
+                    Choice::HearChange => {
+                        // It is no edit, so there is nothing to undo.
+                        let song = self.history.song();
+                        let other = self.sound.change_of(song) != Some(id);
+                        self.sound.hear_change(other.then_some(id), song);
+                        self.show_sound();
                     }
                     Choice::Duplicate => {
                         let Some(effect) = self.song().effect(id) else {
@@ -430,6 +485,8 @@ impl<O: Output> Studio<O> {
     fn show_copied(&mut self) {
         self.sound_panel.can_paste = !self.copied_effects.is_empty();
         self.show_sound();
+        let song = self.song().clone();
+        self.show_strips(&song);
     }
 
     /// Shows the controls of this effect, or of the instrument.

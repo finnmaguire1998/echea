@@ -38,11 +38,13 @@ use fq_ui::{
 
 use crate::{
     actions::{ActionId, Shortcuts},
+    check_window::CheckWindow,
     click_file::{self, Clicks},
     compressor_panel::Press,
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
+    guide::Guide,
     instruments::Instruments,
     keys::Keys,
     label::Label,
@@ -50,6 +52,7 @@ use crate::{
     midi::Keyboards,
     mixer::Mixer,
     move_lane::Lane,
+    muted_file,
     new_sound_file::{self, NewSound},
     outputs::Outputs,
     pack_window::PackWindow,
@@ -64,7 +67,7 @@ use crate::{
     },
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
-    theme_file,
+    steadiness, theme_file,
     touch::Touch,
     track_list::{self, TrackList},
     usual_names,
@@ -74,10 +77,12 @@ use crate::{
 };
 
 mod actions;
+mod all_effects;
 mod arrange;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
+mod checking;
 #[cfg(test)]
 mod chord_tests;
 mod context;
@@ -103,12 +108,14 @@ mod interval_tests;
 mod kept;
 mod knobs;
 mod live;
+mod locks;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 #[cfg(test)]
 mod midi_file_tests;
 mod midi_files;
+mod mixer_effects;
 mod mixing;
 mod new_sound;
 #[cfg(test)]
@@ -120,9 +127,13 @@ mod popping;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
+mod soloing;
 mod sound_clips;
 #[cfg(test)]
 mod start_tests;
+mod tour;
+#[cfg(test)]
+mod tour_tests;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
@@ -274,8 +285,11 @@ struct Ids {
     finder: WidgetId,
     /// The box of Send feedback.
     feedback: WidgetId,
+    /// The card of the welcome and the tour.
+    guide: Guide,
     /// The window of sound packs.
     packs: WidgetId,
+    check: WidgetId,
 }
 
 impl Ids {
@@ -352,7 +366,9 @@ impl Ids {
             output: self.output,
             finder: self.finder,
             feedback: self.feedback,
+            guide: self.guide.card,
             packs: self.packs,
+            check: self.check,
             words_full: self.words_full,
         }
     }
@@ -412,10 +428,23 @@ pub struct Studio<O> {
     copied_effects: Vec<Effect>,
     /// A card that is held over another track.
     effect_drag: Option<effect_drag::Held>,
-    /// Whether Option is held, which makes a dragged effect a copy.
+    /// An effect that is dragged by its name in the Mixer.
+    mixer_drag: Option<mixer_effects::Held>,
+    check_window: CheckWindow,
+    checking: Option<checking::Checking>,
+    /// Where the song first went over full level when it was last played.
+    over_at: Option<i64>,
+    /// The songs whose muted tracks are not mentioned before an export.
+    unmentioned: Vec<String>,
+    /// Whether Option is held, which makes a dragged effect a copy, and a press of solo
+    /// or mute act on all the others.
     option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
+    /// The drum pad that was copied.
+    copied_pad: Option<pads::CopiedPad>,
+    /// How many songs have been opened after the first, so that a copy says which it is from.
+    song_number: u64,
     /// The pointer's button is down, so there may be a drag.
     pressed: bool,
     files: Files,
@@ -462,6 +491,8 @@ pub struct Studio<O> {
     words: words::Words,
     /// The tracks to hear instead of all. It is no part of the song.
     solo: BTreeSet<TrackId>,
+    /// What the last press with Option changed.
+    before: Option<soloing::Before>,
     live: Live,
     /// Reads sound files, and has every sound that is ready.
     loader: Loader,
@@ -518,12 +549,15 @@ pub struct Studio<O> {
     has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    tour: tour::State,
     sharing: share::Sharing,
 }
 
 impl<O: Output> Studio<O> {
     /// `folder` is where this program keeps its own files, if it may.
     pub fn new(output: O, clipboard: impl Clipboard + 'static, folder: Option<&Path>) -> Self {
+        // Before this run leaves anything in the folder.
+        let tour = tour::State::new(folder);
         let (files, song) = Files::new(folder);
         let history = History::new(song);
         let song = history.song();
@@ -550,6 +584,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut check_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -656,9 +691,12 @@ impl<O: Output> Studio<O> {
             share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
+            // Above everything but the boxes that cover it.
+            guide: Guide::add(&mut tree, root, "End the tour"),
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            check: check_window.insert(CheckWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
             words_full: {
                 let panel = words_panel.expect("the panel was just added");
@@ -706,8 +744,15 @@ impl<O: Output> Studio<O> {
             clip_step: None,
             copied_effects: Vec::new(),
             effect_drag: None,
+            mixer_drag: None,
+            check_window: check_window.expect("the window was just added"),
+            checking: None,
+            over_at: None,
+            unmentioned: muted_file::load(folder),
             option_held: false,
             copied: Vec::new(),
+            copied_pad: None,
+            song_number: 0,
             pressed: false,
             files,
             keyboards: Keyboards::default(),
@@ -737,6 +782,7 @@ impl<O: Output> Studio<O> {
             mixer,
             words: words.expect("the words were just added"),
             solo: BTreeSet::new(),
+            before: None,
             live: Live::default(),
             loader: Loader::new(),
             hovering: None,
@@ -768,6 +814,7 @@ impl<O: Output> Studio<O> {
             feedback_back: None,
             has_address: crate::feedback::has_address(),
             mail: None,
+            tour,
             sharing: share::Sharing::default(),
         };
         if files_tab {
@@ -778,6 +825,8 @@ impl<O: Output> Studio<O> {
         studio.show_rail_keys();
         // Before anything can open the device, so that the first sound is right.
         studio.sound.choose(studio.outputs.chosen());
+        let frames = steadiness::load(folder);
+        studio.sound.set_frames(frames, studio.history.song());
         if let Some(db) = preview_volume {
             studio
                 .sound
@@ -939,16 +988,23 @@ impl<O: Output> Studio<O> {
         self.focus_context(text);
         self.focus_share(text);
         self.show_drop(text);
+        self.settle_tour(size, text);
         self.show_reading(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
-        if let (true, Some(panel)) = (to_panel, self.front_panel()) {
+        // While the tour shows, its card has the keyboard instead.
+        let keyboard = self.tour_keyboard(to_panel);
+        let keyboard = keyboard.or_else(|| {
+            let panel = self.front_panel().filter(|_| to_panel);
+            panel.map(|panel| panel.focus)
+        });
+        if let Some(keyboard) = keyboard {
             let mut services = Services {
                 text,
                 clipboard: &mut *self.clipboard,
             };
-            self.tree.focus(panel.focus, &mut services);
+            self.tree.focus(keyboard, &mut services);
         }
         // An action from one window can start typing in another.
         self.follow_text_window();
@@ -959,6 +1015,7 @@ impl<O: Output> Studio<O> {
         let caret = self.tree.paint(scene);
         self.paint_drop(scene);
         self.paint_effect_drag(scene);
+        self.paint_mixer_drag(scene);
         caret
     }
 
@@ -975,10 +1032,21 @@ impl<O: Output> Studio<O> {
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
         }
+        // A dial of several pads measures a drag from where it began.
+        if matches!(
+            event,
+            Event::PointerDown { .. } | Event::PointerUp { .. } | Event::PointerCancel
+        ) || matches!(event, Event::KeyDown { .. } if !self.pressed)
+        {
+            self.sound_panel.forget_start();
+        }
         if self.waits_for_answer() && windows::is_new_input(event) {
             // Whoever clicks or types here may not have seen the question.
             self.bring_main();
             return false;
+        }
+        if let Some(redraw) = self.tour_takes(event, text) {
+            return redraw;
         }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
@@ -1035,6 +1103,12 @@ impl<O: Output> Studio<O> {
                 | Event::KeyDown { repeat: true, .. }
         );
         let down = matches!(event, Event::PointerDown { .. });
+        // `follow_option` has seen to the pointer.
+        match event {
+            Event::KeyDown { modifiers, .. } => self.option_held = modifiers.word,
+            Event::Access(_) => self.option_held = false,
+            _ => {}
+        }
         // What comes next must see what was last asked of the panel.
         if down || matches!(event, Event::KeyDown { .. }) {
             self.apply_reshape();
@@ -1066,7 +1140,7 @@ impl<O: Output> Studio<O> {
         if self.leaves_search(event, text) {
             return true;
         }
-        let mut outcome = if self.is_space_for_play(event) {
+        let mut outcome = if self.is_space_for_play(event) || self.is_stop_all(event) {
             Outcome::default()
         } else {
             let mut services = Services {
@@ -1076,8 +1150,19 @@ impl<O: Output> Studio<O> {
             self.tree.event(event, &mut services)
         };
         self.skip_other_tracks(event, &mut outcome, text);
+        self.keep_tab_in_tour(event, text);
         // What the box said may be gone, even if nothing else changed.
         self.respond(event, outcome, text) || added || said || option_changed
+    }
+
+    /// Whether these are the keys that stop all sound. A sound that howls cannot wait until a
+    /// box or a menu is closed, so nothing else gets them.
+    fn is_stop_all(&self, event: &Event) -> bool {
+        let Event::KeyDown { key, modifiers, .. } = *event else {
+            return false;
+        };
+        let keys = crate::actions::Keys::pressed(key, modifiers);
+        keys.and_then(|keys| self.shortcuts.action(keys)) == Some(ActionId::StopAll)
     }
 
     /// Whether Space must play or stop, even if what has the keyboard would use it. After
@@ -1117,6 +1202,11 @@ impl<O: Output> Studio<O> {
         let mut sound_edits = Vec::new();
         let mut points_used = false;
         for (id, action) in outcome.actions {
+            if let Some(asked) = self.ids.guide.asked(id, &action) {
+                self.follow_guide(asked, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.
@@ -1126,6 +1216,11 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
                 self.follow_pack_window(asked);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.check_window.asked(id, &action) {
+                self.follow_check_window(asked, text);
                 redraw = true;
                 continue;
             }
@@ -1188,6 +1283,10 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            if self.follow_wave(id) {
+                redraw = true;
+                continue;
+            }
             if self.follow_pads(id, &action, event, text) {
                 redraw = true;
                 continue;
@@ -1243,8 +1342,7 @@ impl<O: Output> Studio<O> {
                     }
                 }
                 Action::Chosen(item) if id == self.ids.output => {
-                    self.outputs.choose(item);
-                    self.sound.choose(self.outputs.chosen());
+                    self.choose_in_output_list(item);
                     self.free_space(event, text);
                     redraw = true;
                 }
@@ -1280,6 +1378,10 @@ impl<O: Output> Studio<O> {
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
                     let edits = self.sound_panel.respond(id, &action, place);
+                    // A Mute is a Mute, also when several pads share it.
+                    if !edits.is_empty() && self.sound_panel.pad_card().mute.contains(&id) {
+                        self.before = None;
+                    }
                     self.pad_turned |= !edits.is_empty()
                         && self.sound_panel.pad().is_some()
                         && !matches!(action, Action::Pressed | Action::Chosen(_));
@@ -1525,9 +1627,28 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// The list has the outputs, and then the settings for how steady the sound is.
+    fn choose_in_output_list(&mut self, item: usize) {
+        match item.checked_sub(self.outputs.items().len()) {
+            None => {
+                self.outputs.choose(item);
+                self.sound.choose(self.outputs.chosen());
+            }
+            Some(index) => {
+                if let Some(&(_, frames)) = steadiness::SIZES.get(index) {
+                    self.sound.set_frames(frames, self.history.song());
+                    steadiness::save(self.folder.as_deref(), frames);
+                }
+            }
+        }
+    }
+
     /// Shows the outputs on their button. Returns whether it changed.
     fn show_outputs(&mut self) -> bool {
-        let items = self.outputs.items();
+        let mut items = self.outputs.items();
+        let sound = &self.sound;
+        let (frames, used, rate) = (sound.frames(), sound.used_frames(), sound.sample_rate());
+        items.extend(steadiness::items(frames, used, rate));
         let (ticked, face) = (self.outputs.ticked(), self.outputs.in_use());
         let button = self.tree.get_mut::<MenuButton>(self.ids.output);
         let button = button.expect("this widget is a menu button");
@@ -1805,6 +1926,20 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Stops the song as Stop does, and everything else that can be heard as well: echoes and
+    /// reverbs, held notes, and sounds that are being tried. Nothing in the song changes.
+    fn stop_all_sound(&mut self) {
+        if self.sound.is_playing() {
+            self.toggle_playing();
+        }
+        self.end_held_now();
+        // The panels show that these have stopped.
+        self.stop_phrase();
+        self.silence();
+        self.sound.stop_all(self.history.song());
+        self.note_message = Some("All sound stopped.".into());
+    }
+
     /// Plays from where the song last stopped, or as Play does if there is no such place.
     fn play_on(&mut self) {
         let stopped = self.sound.stopped_at();
@@ -1920,10 +2055,10 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         self.history.end_step();
         let before = self.song().clone();
-        for edit in edits_between(&before, &Song::default()) {
-            let made = self.history.apply(edit);
-            debug_assert!(made.is_ok(), "{made:?}");
-        }
+        // All or none, so that a lock leaves the song as it was.
+        let edits = edits_between(&before, &Song::default());
+        let made = self.history.apply_to(None, &edits);
+        debug_assert!(matches!(made, Ok(_) | Err(EditError::Locked)), "{made:?}");
         self.history.end_step();
         self.choose_after(&before);
         self.show_song();
@@ -1943,10 +2078,13 @@ impl<O: Output> Studio<O> {
         self.show_sound();
         if changed {
             let song = self.history.song();
+            self.mixer.show_effects(&mut self.tree, song);
             self.sound.song_changed(song);
             // It says which preset each track has.
             let list = &mut self.tracks.list;
             list.show(&mut self.tree, song, self.tracks.chosen);
+            let song = song.clone();
+            self.show_strips(&song);
             self.show_instruments();
         }
         changed
@@ -1958,6 +2096,7 @@ impl<O: Output> Studio<O> {
         let (song, track) = (self.history.song(), self.tracks.chosen);
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
+        self.sound_panel.change_of = self.sound.change_of(song);
         self.sound_panel.show(&mut self.tree, song, track, heard);
         self.listen_to_point();
         self.sound_panel.set_listening(
@@ -1965,6 +2104,7 @@ impl<O: Output> Studio<O> {
             self.sound.listening().map(|listen| listen.effect),
         );
         self.show_pad_keys();
+        self.show_clears();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {
             // Another kind of device has other widgets.
@@ -2009,7 +2149,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Asks where to put the sound, or cancels the export that is running.
-    fn export_or_cancel(&mut self) {
+    fn export_or_cancel(&mut self, text: &mut TextSystem) {
         if self.export_wait.take().is_some() {
             self.loader.end_wait(None);
         } else if let Some(export) = &self.export {
@@ -2019,7 +2159,7 @@ impl<O: Output> Studio<O> {
         } else if !self.has_something_to_export() {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
-        } else {
+        } else if !self.check_before_export(text) {
             self.files.ask_where_to_export();
         }
     }
@@ -2081,6 +2221,7 @@ impl<O: Output> Studio<O> {
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
+        self.song_number += 1;
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
@@ -2094,7 +2235,10 @@ impl<O: Output> Studio<O> {
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
+        self.before = None;
         self.mixer.clear_peaks(&mut self.tree);
+        self.over_at = None;
+        self.close_check();
         self.choose_first();
         self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
@@ -2157,6 +2301,7 @@ impl<O: Output> Studio<O> {
         self.dragged = None;
         self.cancel_file_drag();
         self.effect_drag = None;
+        self.mixer_drag = None;
         self.tracks.list.show_drop(&mut self.tree, None);
         let mut services = Services {
             text,
@@ -2193,6 +2338,7 @@ impl<O: Output> Studio<O> {
         self.show_wave();
         self.tracks.list.show(&mut self.tree, &song, track);
         self.show_strips(&song);
+        self.show_clears();
         self.show_instruments();
         self.show_instrument();
     }
@@ -2471,6 +2617,7 @@ impl<O: Output> Studio<O> {
 
     /// Makes the screen agree with the sound. Returns whether it changed.
     fn refresh(&mut self) -> bool {
+        self.say_what_was_refused();
         let recording = self.live.is_recording();
         self.sound.set_open_ended(recording, self.history.song());
         let playing = self.sound.is_playing();
@@ -2491,6 +2638,7 @@ impl<O: Output> Studio<O> {
             if playing {
                 // The peak is the highest level since Play.
                 self.mixer.clear_peaks(&mut self.tree);
+                self.over_at = None;
                 self.tracks.list.timeline().follow();
                 self.roll().follow();
             }
@@ -2607,7 +2755,13 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let change = self.change_text();
+        // Both change what is heard, so neither line may hide the other.
+        let listening = match (&change, &soloed) {
+            (Some(change), Some(soloed)) => Some(format!("{change} {soloed}")),
+            _ => change.or(soloed),
+        };
+        let news = news.or(unkept).or(listening.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -3159,11 +3313,15 @@ impl<O: Output> Studio<O> {
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod all_effects_tests;
+#[cfg(test)]
 mod auto_grid_tests;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
 mod change_key_tests;
+#[cfg(test)]
+mod check_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
@@ -3207,6 +3365,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod kit_tests;
+#[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
 mod lane_key_tests;
@@ -3217,7 +3377,11 @@ mod layout_tests;
 #[cfg(test)]
 mod length_tests;
 #[cfg(test)]
+mod limiter_tests;
+#[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod lock_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
@@ -3228,6 +3392,8 @@ mod make_way_tests;
 mod menu_tests;
 #[cfg(test)]
 mod midi_tests;
+#[cfg(test)]
+mod mixer_effect_tests;
 #[cfg(test)]
 mod mixer_tests;
 #[cfg(test)]
@@ -3242,6 +3408,10 @@ mod note_off_tests;
 mod note_tests;
 #[cfg(test)]
 mod output_tests;
+#[cfg(test)]
+mod pad_copy_tests;
+#[cfg(test)]
+mod pad_group_tests;
 #[cfg(test)]
 mod pad_key_tests;
 #[cfg(test)]
@@ -3277,11 +3447,17 @@ mod shortcut_tests;
 #[cfg(test)]
 mod soften_tests;
 #[cfg(test)]
+mod solo_tests;
+#[cfg(test)]
 mod sound_tests;
 #[cfg(test)]
 mod starter_tests;
 #[cfg(test)]
+mod steadiness_tests;
+#[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stop_all_tests;
 #[cfg(test)]
 mod stretch_tests;
 #[cfg(test)]
@@ -3298,6 +3474,8 @@ mod timeline_sound_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod track_tests;
+#[cfg(test)]
+mod waveform_tests;
 #[cfg(test)]
 mod window_tests;
 #[cfg(test)]

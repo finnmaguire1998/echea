@@ -1,6 +1,6 @@
 //! Undo and redo, without limit.
 
-use crate::{Command, EditError, Song};
+use crate::{Command, EditError, Refused, Song};
 
 /// Identifies one undo step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub struct StepId(u64);
 pub struct History {
     song: Song,
     /// The commands that take back each step, in the order they were made.
-    undo: Vec<Vec<Command>>,
+    pub(crate) undo: Vec<Vec<Command>>,
     redo: Vec<Vec<Command>>,
     /// The next change joins the latest step.
     open: bool,
@@ -31,6 +31,8 @@ pub struct History {
     next_step: u64,
     /// What was done to the song since it was last asked about.
     changes: Vec<Command>,
+    /// The latest change that a lock stopped, until it is asked about.
+    refused: Option<Refused>,
 }
 
 impl History {
@@ -51,9 +53,29 @@ impl History {
         std::mem::take(&mut self.changes)
     }
 
-    /// Makes a change, and returns the command that takes it back.
+    /// What a lock stopped since the last call, if it stopped anything.
+    pub fn take_refused(&mut self) -> Option<Refused> {
+        self.refused.take()
+    }
+
+    /// Refuses a change to what is locked. Undo and redo do not ask.
+    fn check_locks(&mut self, command: &Command) -> Result<(), EditError> {
+        match self.song.lock_on(command) {
+            Some(refused) => {
+                self.refused = Some(refused);
+                Err(EditError::Locked)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Makes a change, and returns the command that takes it back. Refuses one that a lock
+    /// stops.
     pub fn apply(&mut self, command: Command) -> Result<Command, EditError> {
         let was_so = self.is_so(&command);
+        if !was_so {
+            self.check_locks(&command)?;
+        }
         let inverse = self.song.apply(command.clone())?;
         if was_so {
             // It was so already, and there is nothing to take back.
@@ -84,7 +106,12 @@ impl History {
         let mut made = Vec::with_capacity(commands.len());
         for command in commands {
             let was_so = self.is_so(command);
-            match self.song.apply(command.clone()) {
+            let allowed = if was_so {
+                Ok(())
+            } else {
+                self.check_locks(command)
+            };
+            match allowed.and_then(|()| self.song.apply(command.clone())) {
                 // There is nothing to take back.
                 Ok(_) if was_so => {}
                 Ok(inverse) => made.push((command.clone(), inverse)),
@@ -260,7 +287,8 @@ impl History {
     /// Whether the open step has come back to where it began. For example, a note was
     /// dragged away and back again.
     fn ends_in_nothing(&self) -> bool {
-        self.open && matches!(self.undo.last().map(Vec::as_slice), Some([only]) if self.is_so(only))
+        let step = self.undo.last();
+        self.open && step.is_some_and(|step| step.iter().all(|command| self.is_so(command)))
     }
 
     /// Whether a command would change nothing.
@@ -294,6 +322,14 @@ impl History {
                 clip.is_some_and(|clip| clip.timing() == *timing)
             }
             Command::SetKey(key) => self.song.key() == *key,
+            Command::LockTrack(id, locked) => {
+                let track = self.song.track(*id);
+                track.is_some_and(|track| track.is_locked() == *locked)
+            }
+            Command::LockClip(id, locked) => {
+                let clip = self.song.clip(*id);
+                clip.is_some_and(|clip| clip.is_locked() == *locked)
+            }
             Command::SpliceWords(splice) => {
                 let end = splice.at.saturating_add(splice.remove);
                 let now = self.song.words().get(splice.at..end);
@@ -334,6 +370,9 @@ impl History {
             }),
             Command::ChangePad(id, info) => {
                 self.song.pad(*id).is_some_and(|pad| pad.info() == info)
+            }
+            Command::SetKitDials(id, dials) => {
+                self.song.track(*id).is_some_and(|now| now.kit() == *dials)
             }
             Command::AddEffect(..)
             | Command::RemoveEffect(_)
@@ -406,9 +445,30 @@ impl History {
 
 /// Adds a command that takes back the latest change to its step.
 fn add_inverse(step: &mut Vec<Command>, inverse: Command) {
-    if !step.last().is_some_and(|last| covers(last, &inverse)) {
+    // One drag can change several pads in turn, so an earlier change of the same one can
+    // stand behind changes of others. Those between have nothing to do with it.
+    let behind = step
+        .iter()
+        .rev()
+        .take_while(|earlier| stands_alone(earlier));
+    let covered = if stands_alone(&inverse) {
+        behind.into_iter().any(|earlier| covers(earlier, &inverse))
+    } else {
+        step.last().is_some_and(|last| covers(last, &inverse))
+    };
+    // A pad's note must be free, so a change of it has to keep its place.
+    let moves = matches!(&inverse, Command::ChangePad(id, info)
+        if step.iter().rev().any(|earlier| matches!(earlier,
+            Command::ChangePad(other, before) if other == id && before.note != info.note)));
+    if !covered || moves {
         step.push(inverse);
     }
+}
+
+/// Whether a command changes only how one thing is set, so that it can be made before or
+/// after a change of another.
+fn stands_alone(command: &Command) -> bool {
+    matches!(command, Command::ChangePad(..) | Command::SetControl(..))
 }
 
 /// Whether taking back a change with `earlier` makes `later`, which comes from
@@ -439,6 +499,9 @@ fn covers(earlier: &Command, later: &Command) -> bool {
             a == b
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
+        (Command::SetKitDials(a, _) | Command::RemoveTrack(a), Command::SetKitDials(b, _)) => {
+            a == b
+        }
         (Command::SetTempo(_), Command::SetTempo(_))
         | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
