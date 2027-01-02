@@ -487,6 +487,8 @@ impl<O: Output> Studio<O> {
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
             ActionId::FindSound => "Find the sound file of the clip",
+            ActionId::Normalise => "Normalise the clip",
+            ActionId::TallerWave => "Taller wave",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -743,6 +745,12 @@ impl<O: Output> Studio<O> {
                 (notes.is_some(), CHOOSE_CLIP)
             }
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::Normalise => {
+                let chosen = self.tracks.clip;
+                let can = chosen.is_some_and(|id| self.song().sound_clip(id).is_some());
+                (can, "Choose a clip of sound first.")
+            }
+            ActionId::TallerWave => (self.holds_sound(), "Choose a clip of sound first."),
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
                 (lost, "Choose a missing or damaged clip.")
@@ -1028,6 +1036,12 @@ impl<O: Output> Studio<O> {
         }
         if id == self.ids.find_file {
             return Some(ActionId::FindSound);
+        }
+        if id == self.ids.normalise {
+            return Some(ActionId::Normalise);
+        }
+        if id == self.ids.taller {
+            return Some(ActionId::TallerWave);
         }
         if let Some(asked) = self.sound_panel.asked(&self.tree, id, action) {
             return Some(match asked {
@@ -1445,6 +1459,8 @@ impl<O: Output> Studio<O> {
                 self.split_clips(&chosen);
             }
             ActionId::FindSound => self.find_file(),
+            ActionId::Normalise => self.normalise(),
+            ActionId::TallerWave => self.draw_taller(),
             ActionId::StartEmpty => self.start_empty(text),
             ActionId::Find => {
                 if self.shell().is_finder_open() {

@@ -47,6 +47,7 @@ use crate::{
     instruments::Instruments,
     keys::Keys,
     label::Label,
+    level_file,
     loader::{Loader, Wait},
     midi::Keyboards,
     mixer::Mixer,
@@ -230,6 +231,10 @@ struct Ids {
     /// What the Wave tab shows, and its button.
     wave: WidgetId,
     find_file: WidgetId,
+    /// The level of the chosen clip of sound, and the buttons beside it.
+    level: WidgetId,
+    normalise: WidgetId,
+    taller: WidgetId,
     /// Whether the chosen track holds sound, so that the first tab shows it.
     holds_sound: bool,
     /// Chooses the grid for notes.
@@ -373,6 +378,8 @@ pub struct Studio<O> {
     mac_is_dark: bool,
     /// Where the theme is remembered, if anywhere.
     folder: Option<PathBuf>,
+    /// The level that each sound file was last given.
+    levels: level_file::Levels,
     /// How large everything in the window is.
     zoom: Zoom,
     windows: Windows,
@@ -648,8 +655,11 @@ impl<O: Output> Studio<O> {
                 wave = WaveView::add(&mut tree, notes);
                 keys
             },
-            wave: wave.0,
-            find_file: wave.1,
+            wave: wave[0],
+            find_file: wave[1],
+            level: wave[2],
+            normalise: wave[3],
+            taller: wave[4],
             holds_sound: false,
             sound: {
                 let panel = SoundPanel::new(&mut tree, root, song, first);
@@ -749,6 +759,7 @@ impl<O: Output> Studio<O> {
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
             searches: kept::Searches::load(folder),
+            levels: level_file::Levels::load(folder),
             new_sound: new_sound_file::load(folder),
             dragged: None,
             trying: None,
@@ -1306,6 +1317,9 @@ impl<O: Output> Studio<O> {
                     self.step_in_wave(later == 1);
                 }
                 _ if id == self.ids.find_file => self.find_file(),
+                Action::ValueChanged(db) if id == self.ids.level => self.set_level(db),
+                Action::Pressed if id == self.ids.normalise => self.normalise(),
+                Action::Pressed if id == self.ids.taller => self.draw_taller(),
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),

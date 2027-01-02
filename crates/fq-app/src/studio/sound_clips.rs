@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use fq_model::{ClipId, Song, SoundTimes};
 use fq_time::TICKS_PER_SIXTEENTH;
+use fq_ui::{button::Button, slider::Slider};
 
 use super::{tracks::place_of_clip, *};
 use crate::{
@@ -13,6 +14,10 @@ use crate::{
     timeline::FileState,
     wave_view::{Shown, WaveView},
 };
+
+/// Normalise raises the loudest sample to this, in decibels. The main output softens what is
+/// above 0.8 of full level, which is just under 2 dB down.
+const SAFE_PEAK: f64 = -2.0;
 
 impl<O: Output> Studio<O> {
     /// What is known of a sound of the timeline.
@@ -76,7 +81,11 @@ impl<O: Output> Studio<O> {
         }
         let shown = self.shown_clip();
         let view = self.tree.get_mut::<WaveView>(self.ids.wave);
+        let level = shown.as_ref().map_or(0, |shown| shown.level);
         view.expect("this widget is the wave").show(shown);
+        let slider = self.tree.get_mut::<Slider>(self.ids.level);
+        let slider = slider.expect("this widget is the level");
+        slider.set_value(f64::from(level) / 10.0);
     }
 
     /// The chosen clip of sound, as the Wave tab shows it.
@@ -96,6 +105,7 @@ impl<O: Output> Studio<O> {
             rate,
             bar: fq_time::bar_at(times.start),
             state: self.file_state(&clip.sound.file),
+            level: clip.times.level,
             from: clip.times.from,
             length: clip.times.length,
             cursor: (0.0..=1.0).contains(&share).then_some(share as f32),
@@ -174,6 +184,86 @@ impl<O: Output> Studio<O> {
         }
         let new = SoundTimes { from, ..times };
         self.apply(Command::ChangeSoundClip(id, track, new));
+    }
+
+    /// Gives the chosen clip this level, and remembers it for its file.
+    pub(super) fn set_level(&mut self, db: f64) {
+        let level = (db * 10.0).round() as i16;
+        self.give_level(level.clamp(SoundTimes::QUIETEST, SoundTimes::LOUDEST));
+    }
+
+    fn give_level(&mut self, level: i16) {
+        let Some(id) = self.tracks.clip else { return };
+        let song = self.song();
+        let (Some(clip), Some(track)) = (song.sound_clip(id), song.track_of(id)) else {
+            return;
+        };
+        let file = clip.sound.file.clone();
+        let times = SoundTimes {
+            level,
+            ..clip.times
+        };
+        if times != clip.times {
+            self.apply(Command::ChangeSoundClip(id, track, times));
+        }
+        self.levels
+            .remember(self.folder.as_deref(), &file, times.level);
+    }
+
+    /// Raises or lowers the chosen clip so that its loudest sample is just under where the
+    /// main output would soften it.
+    pub(super) fn normalise(&mut self) {
+        let Some(peak) = self.peak_of_clip() else {
+            self.note_message = Some("This clip cannot be read yet.".into());
+            return;
+        };
+        if peak <= 0.0 {
+            self.note_message = Some("This clip is silent.".into());
+            return;
+        }
+        // Rounded down, so that it never goes over.
+        let level = ((SAFE_PEAK - 20.0 * f64::from(peak).log10()) * 10.0).floor();
+        let (low, high) = (SoundTimes::QUIETEST, SoundTimes::LOUDEST);
+        self.give_level(level.clamp(low.into(), high.into()) as i16);
+        self.history.end_step();
+    }
+
+    /// The loudest sample of the file that the chosen clip plays, where 1 is full level.
+    fn peak_of_clip(&self) -> Option<f32> {
+        let clip = self.song().sound_clip(self.tracks.clip?)?;
+        let sound = self.loader.sounds().long(&clip.sound.file)?;
+        let first = sound.levels().first()?;
+        let frames = sound.frames();
+        let from = usize::try_from(clip.times.from).ok()?;
+        let length = usize::try_from(clip.times.length).ok()?.min(frames);
+        let mut space = [0.0_f32; 4_096];
+        let mut peak = 0.0_f32;
+        for side in [Some(&first.left), first.right.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            // What repeats is read once.
+            let mut done = 0;
+            while done < length {
+                let at = (from + done) % frames.max(1);
+                let count = space.len().min(length - done).min(frames - at);
+                let part = space.get_mut(..count)?;
+                side.read(at as i64, part);
+                peak = part.iter().fold(peak, |peak, s| peak.max(s.abs()));
+                done += count.max(1);
+            }
+        }
+        Some(peak)
+    }
+
+    /// Draws the shape in the Wave tab taller, or as it is again. No sound changes.
+    pub(super) fn draw_taller(&mut self) {
+        let view = self.tree.get_mut::<WaveView>(self.ids.wave);
+        let view = view.expect("this widget is the wave");
+        view.tall = !view.tall;
+        let tall = view.tall;
+        let button = self.tree.get_mut::<Button>(self.ids.taller);
+        button.expect("this widget is a button").set_primary(tall);
     }
 
     /// Asks for the file that the chosen clip is to play from now on.

@@ -39,6 +39,7 @@ mod keys;
 mod knobs;
 mod label;
 mod level;
+mod level_file;
 mod limiter_panel;
 mod loader;
 mod loop_name;

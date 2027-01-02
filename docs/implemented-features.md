@@ -93,6 +93,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Put a sound file on the timeline: drag it there, or choose "Sound file…" from "+ Add track". A label says where it will land before you let go.
 - A clip of sound shows its waveform. Move it, also to another sound track, copy it and delete it. The Wave tab shows it in full.
 - Trim, split and repeat a clip of sound with the same mouse and keys as a clip of notes. Drag inside the Wave tab, or press Option and an arrow there, to slide the sound without moving the clip. "Replace the sound…" gives one clip another file and keeps its place and trim.
+- Give each clip of sound its own level in the Wave tab, or press Normalise to raise it to a safe peak. The file is not changed, and gets the same level the next time you add it. "Taller wave" draws a quiet one larger without changing the sound.
 - If a clip's file is missing or damaged, the clip keeps its place, and "Find file…" brings it back.
 - See the whole song at a glance, with bar numbers, clips and a moving playhead.
 - Click to place the cursor. Click a clip to choose it, and double-click it to open its notes.

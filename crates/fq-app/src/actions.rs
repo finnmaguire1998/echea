@@ -253,6 +253,10 @@ pub enum ActionId {
     SplitClips,
     /// Choose the file of a clip of sound that is missing or damaged.
     FindSound,
+    /// Raise or lower the chosen clip of sound to a safe peak.
+    Normalise,
+    /// Draw the wave of a clip of sound taller, or as it was.
+    TallerWave,
     /// With this type of instrument.
     AddTrack(&'static str),
     /// Choose sound files, and put each in the song on a sound track.
@@ -360,6 +364,8 @@ pub fn all() -> Vec<ActionId> {
         DeleteClip,
         SplitClips,
         FindSound,
+        Normalise,
+        TallerWave,
         Export,
         ShareLast,
         CheckSong,
@@ -545,6 +551,8 @@ impl ActionId {
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::FindSound => "clip.find_file",
+            Self::Normalise => "clip.normalise",
+            Self::TallerWave => "view.taller_wave",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::CheckSong => "song.check",
@@ -749,6 +757,8 @@ impl ActionId {
             | Self::DeleteClip
             | Self::SplitClips
             | Self::FindSound
+            | Self::Normalise
+            | Self::TallerWave
             | Self::Export
             | Self::ShareLast
             | Self::CheckSong
@@ -871,6 +881,8 @@ impl ActionId {
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::FindSound => "missing damaged relink wave",
+            Self::Normalise => "level volume loud quiet peak gain",
+            Self::TallerWave => "bigger waveform zoom quiet",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::CheckSong => "export problems mistakes muted solo missing",
@@ -1594,6 +1606,8 @@ mod tests {
             "clip.delete",
             "clip.split",
             "clip.find_file",
+            "clip.normalise",
+            "view.taller_wave",
             "song.export",
             "song.share_last",
             "song.check",

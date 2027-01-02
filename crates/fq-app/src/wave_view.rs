@@ -9,12 +9,15 @@
 
 use std::ops::Range;
 
+use fq_model::SoundTimes;
+
 use fq_gfx::{Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_ui::{
     accesskit,
     button::Button,
     lanes::{self, View},
     look,
+    slider::Slider,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, Size, Tree, Widget,
         WidgetId,
@@ -24,6 +27,14 @@ use fq_ui::{
 use crate::timeline::{FileState, repeated_edges};
 
 pub const FIND: &str = "Find file…";
+pub const NORMALISE: &str = "Normalise";
+pub const TALLER: &str = "Taller wave";
+/// How much taller the shape is drawn when asked for. It changes no sound.
+const TALL: f32 = 4.0;
+/// The row with the level and its buttons.
+const CONTROLS: f32 = 30.0;
+const SLIDER: f32 = 260.0;
+const LEAST_SLIDER: f32 = 120.0;
 pub const NO_CLIP: &str = "Choose a clip to see its sound.";
 const MARGIN: f32 = 12.0;
 /// The row with the name, and the room below it.
@@ -47,6 +58,8 @@ pub struct Shown {
     /// Where it starts in the song.
     pub bar: i64,
     pub state: FileState,
+    /// Its level in tenths of a decibel.
+    pub level: i16,
     /// The first sample that it plays, and how many. Past the end of the file, it plays again.
     pub from: u64,
     pub length: u64,
@@ -101,6 +114,8 @@ pub struct WaveView {
     press: Option<[f32; 2]>,
     /// Where the shape was last laid out, from the widget's own corner.
     shape_area: Rect,
+    /// The shape is drawn taller than it is.
+    pub tall: bool,
 }
 
 impl Default for WaveView {
@@ -111,16 +126,25 @@ impl Default for WaveView {
             press: None,
             button: 0.0,
             shape_area: Rect::new(0.0, 0.0, 0.0, 0.0),
+            tall: false,
         }
     }
 }
 
 impl WaveView {
-    /// Adds the view with its button, which starts hidden.
-    pub fn add(tree: &mut Tree, parent: WidgetId) -> (WidgetId, WidgetId) {
+    /// Adds the view with its controls: the button that finds a file, which starts hidden,
+    /// the level, and the buttons that normalise and draw taller.
+    pub fn add(tree: &mut Tree, parent: WidgetId) -> [WidgetId; 5] {
         let view = tree.add(parent, Self::default());
         let find = tree.add(view, Button::new(FIND));
-        (view, find)
+        let range = f64::from(SoundTimes::QUIETEST) / 10.0..=f64::from(SoundTimes::LOUDEST) / 10.0;
+        let level = tree.add(
+            view,
+            Slider::new("Level", " dB", range, 0.5, 0.0).one_line(),
+        );
+        let normalise = tree.add(view, Button::new(NORMALISE).quiet());
+        let taller = tree.add(view, Button::new(TALLER).quiet());
+        [view, find, level, normalise, taller]
     }
 
     pub fn show(&mut self, shown: Option<Shown>) {
@@ -171,7 +195,7 @@ impl Widget for WaveView {
         if self.shaped.is_none() {
             self.shaped = Some(Self::shape(self.shown.as_ref(), ctx.text));
         }
-        let [find] = ctx.children()[..] else {
+        let [find, level, normalise, taller] = ctx.children()[..] else {
             return max;
         };
         self.button = 0.0;
@@ -180,11 +204,25 @@ impl Widget for WaveView {
             ctx.place_child(find, (max.w - MARGIN - size.w).max(0.0), 0.0);
             self.button = size.w;
         }
+        let mut top = INFO;
+        if self.shown.is_some() {
+            let room = Size::new(max.w, CONTROLS - ROOM_UNDER);
+            let normalise_size = ctx.layout_child(normalise, room);
+            let taller_size = ctx.layout_child(taller, room);
+            let buttons = normalise_size.w + taller_size.w + 2.0 * GAP;
+            let wide = (max.w - 2.0 * MARGIN - buttons).clamp(LEAST_SLIDER, SLIDER);
+            ctx.layout_child(level, Size::new(wide, CONTROLS - ROOM_UNDER));
+            ctx.place_child(level, MARGIN, top);
+            let x = MARGIN + wide + GAP;
+            ctx.place_child(normalise, x, top);
+            ctx.place_child(taller, x + normalise_size.w + GAP, top);
+            top += CONTROLS;
+        }
         self.shape_area = Rect::new(
             MARGIN,
-            INFO,
+            top,
             (max.w - 2.0 * MARGIN).max(0.0),
-            (max.h - INFO - MARGIN).max(0.0),
+            (max.h - top - MARGIN).max(0.0),
         );
         max
     }
@@ -292,9 +330,18 @@ impl Widget for WaveView {
                 let frames = overview.frames().max(1) as i64;
                 let slid = (f64::from(self.slid()) * length as f64).round() as i64;
                 let first = (shown.from as i64 - slid).rem_euclid(frames) as u64;
+                let gain = SoundTimes {
+                    start: 0,
+                    from: 0,
+                    length: 0,
+                    level: shown.level,
+                }
+                .gain()
+                    * if self.tall { TALL } else { 1.0 };
                 let edges = |samples: Range<i64>| {
                     let at = |sample: i64| first.saturating_add(sample.max(0) as u64);
-                    repeated_edges(overview, at(samples.start)..at(samples.end))
+                    let edges = repeated_edges(overview, at(samples.start)..at(samples.end));
+                    edges.map(|(low, high)| (low * gain, high * gain))
                 };
                 let color = theme.track(shown.color);
                 lanes::paint_wave(times, &view, area, edges, color, scene);

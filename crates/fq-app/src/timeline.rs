@@ -241,6 +241,8 @@ struct Sounded {
     from: u64,
     frames: u64,
     per_tick: f64,
+    /// What its samples are multiplied by.
+    gain: f32,
 }
 
 /// The clips of one track.
@@ -1856,7 +1858,9 @@ impl DrawnSound<'_> {
                     |tick: i64| first + (tick as f64 * self.sound.per_tick).max(0.0) as u64;
                 let edges = |ticks: Range<i64>| {
                     let (from, to) = (sample(ticks.start), sample(ticks.end));
-                    repeated_edges(overview, from..to.max(from + 1))
+                    let edges = repeated_edges(overview, from..to.max(from + 1));
+                    let gain = self.sound.gain;
+                    edges.map(|(low, high)| (low * gain, high * gain))
                 };
                 lanes::paint_wave(self.times, view, area, edges, self.wave, scene);
                 // A line where the file starts again, if they are not too close to tell apart.
@@ -1928,6 +1932,7 @@ impl Row {
                 name: clip.sound.name.clone(),
                 from: clip.times.from,
                 frames: clip.sound.frames,
+                gain: clip.times.gain(),
                 per_tick: tempo.samples_per_tick(clip.sound.sample_rate.into()),
             });
         }

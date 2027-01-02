@@ -1503,3 +1503,69 @@ fn the_sound_slides_inside_its_clip_in_the_wave_tab() {
     assert!(t.undo());
     assert_eq!(t.only_clip(), before);
 }
+
+impl Test {
+    fn press_widget(&mut self, id: WidgetId) {
+        self.studio.layout(self.size, &mut self.text);
+        let area = self.studio.tree.rect(id);
+        self.click_at([area.x + area.w / 2.0, area.y + area.h / 2.0]);
+    }
+
+    fn only_level(&self) -> i16 {
+        let mut all = self.studio.song().tracks();
+        let track = all.find(|(_, track)| track.is_sound()).unwrap().1;
+        track.sound_clips().next().unwrap().1.times.level
+    }
+}
+
+#[test]
+fn a_level_is_set_normalised_and_remembered_for_its_file() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let media = || fs::read_dir(folder.join("Tune.echea/media"));
+    let before = media().ok().map(|files| files.count());
+    t.studio.set_level(-6.0);
+    t.studio.history.end_step();
+    assert_eq!(t.only_level(), -60);
+    assert!(t.undo());
+    assert_eq!(t.only_level(), 0);
+
+    // The tone's loudest sample is 0.2, which is 14 dB down, so 12 dB more stops 2 dB down.
+    t.press_widget(t.studio.ids.normalise);
+    assert_eq!(t.only_level(), 119);
+    assert_eq!(media().ok().map(|files| files.count()), before);
+
+    // The same file has it again.
+    let file = folder.join("Vocal.wav");
+    let point = t.under_all(8 * BAR);
+    t.drop_sound(&file, point);
+    let song = t.studio.song();
+    let levels: Vec<_> = (song.tracks())
+        .flat_map(|(_, track)| track.sound_clips())
+        .map(|(_, clip)| clip.times.level)
+        .collect();
+    assert_eq!(levels, [119, 119]);
+}
+
+#[test]
+fn a_taller_wave_changes_no_sound_and_every_control_fits_a_small_window() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let before = t.studio.song().clone();
+    t.size = Size::new(640.0, 420.0);
+    t.studio.show_panel(0, true);
+    t.studio.layout(t.size, &mut t.text);
+    let view = t.studio.tree.rect(t.studio.ids.wave);
+    let ids = &t.studio.ids;
+    for id in [ids.level, ids.normalise, ids.taller] {
+        let area = t.studio.tree.rect(id);
+        assert!(area.w > 0.0 && area.h > 0.0, "{area:?}");
+        assert!(
+            area.x >= view.x && area.x + area.w <= view.x + view.w,
+            "{area:?} in {view:?}"
+        );
+        assert!(area.y + area.h <= view.y + view.h, "{area:?} in {view:?}");
+    }
+    t.press_widget(t.studio.ids.taller);
+    assert_eq!(*t.studio.song(), before);
+}

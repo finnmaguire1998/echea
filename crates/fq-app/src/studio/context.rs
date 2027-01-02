@@ -80,6 +80,7 @@ enum Does {
     AddPlayed,
     FindFile,
     ReplaceClip,
+    Normalise,
     Rename,
     Mute,
     Change(Choice),
@@ -372,6 +373,8 @@ impl<O: Output> Studio<O> {
                     menu.add("Open the wave", Does::OpenNotes, None, true);
                     let action = Some(ActionId::ReplaceSound);
                     menu.add("Replace the sound…", Does::ReplaceClip, action, true);
+                    let action = Some(ActionId::Normalise);
+                    menu.add(crate::wave_view::NORMALISE, Does::Normalise, action, true);
                     if self.is_lost(under) {
                         menu.add(crate::wave_view::FIND, Does::FindFile, None, true);
                     }
@@ -641,6 +644,7 @@ impl<O: Output> Studio<O> {
                     }
                     Does::Loop if primary == under => self.loop_around(under),
                     Does::FindFile if primary == under => self.find_file_of(under),
+                    Does::Normalise if primary == under => self.normalise(),
                     Does::ReplaceClip if primary == under => {
                         let over = Some(crate::drop::Over::ReplaceClip(under));
                         self.files.ask_for_sounds(over, false);

@@ -592,7 +592,7 @@ impl<O: Output> Studio<O> {
         let id = self.song().new_clip_id();
         let placed = PlacedSound {
             track,
-            times: SoundTimes::whole(at, &sound),
+            times: self.as_remembered(at, &sound),
             what: WhatSound::Add(sound.clone()),
         };
         let mut edits = self.song().place_all(&[], &[placed])?;
@@ -621,7 +621,7 @@ impl<O: Output> Studio<O> {
             let mut info = song.new_track_info();
             info.name = tracks::free_name(&song, &new.name);
             let clip = SoundClip {
-                times: SoundTimes::whole(at, &new.sound),
+                times: self.as_remembered(at, &new.sound),
                 sound: new.sound.clone(),
             };
             let track = Track::new(info, song.new_device_id())
@@ -644,6 +644,14 @@ impl<O: Output> Studio<O> {
         }
         self.show_clip(track, clip);
         Ok(())
+    }
+
+    /// All of a sound from here on, with the level that its file was last given.
+    fn as_remembered(&self, at: i64, sound: &SoundFile) -> SoundTimes {
+        SoundTimes {
+            level: self.levels.of(&sound.file),
+            ..SoundTimes::whole(at, sound)
+        }
     }
 
     /// The first sound in a song that has nothing else makes the loop long enough to hear
