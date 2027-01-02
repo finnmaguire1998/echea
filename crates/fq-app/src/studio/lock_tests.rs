@@ -4,7 +4,7 @@ use fq_devices::drum_kit;
 use fq_model::{Clip, ClipId, Command, Song, TrackId};
 use fq_time::bar_start;
 
-use super::{context_tests::names, tests::Test, *};
+use super::{context_tests::names, live_tests::STEP, tests::Test, *};
 use crate::{actions::ActionId, track_list::Choice};
 
 const LOCK: ActionId = ActionId::Track(Choice::Lock);
@@ -267,4 +267,122 @@ fn the_smallest_window_has_the_menu_of_the_track_on_its_name() {
     t.secondary(point);
     t.choose_context("Unlock");
     assert!(!t.studio.song().track(first(&t)).unwrap().is_locked());
+}
+
+#[test]
+fn the_notes_of_a_locked_clip_can_be_chosen_and_copied() {
+    let mut t = two_tracks();
+    let clip = clip(&t);
+    t.studio.apply(Command::LockClip(clip, true));
+    t.studio.focus(t.studio.ids.roll, &mut t.text);
+    run(&mut t, ActionId::Note(NoteAction::ChooseAll));
+    assert!(t.studio.roll().has_chosen());
+    run(&mut t, ActionId::Note(NoteAction::Copy));
+    // They go into the clip of an unlocked copy of the track.
+    run(&mut t, EMPTY);
+    t.studio.focus(t.studio.ids.roll, &mut t.text);
+    run(&mut t, ActionId::Note(NoteAction::Paste));
+    assert_eq!(t.studio.song().notes().count(), 4);
+}
+
+#[test]
+fn recording_and_keep_leave_a_locked_clip_as_it_was() {
+    let mut t = Test::with_keys();
+    let clip = clip(&t);
+    t.studio.apply(Command::LockClip(clip, true));
+    t.studio.history.end_step();
+    let before = t.studio.song().clone();
+    t.shortcut('r');
+    t.wait(4 * STEP);
+    t.tap('a');
+    t.wait(STEP);
+    assert_eq!(*t.studio.song(), before);
+    assert_eq!(t.status(), LOCKED);
+    t.shortcut('r');
+    t.wait(STEP);
+
+    t.key(Key::Space);
+    t.key(Key::Space);
+    t.wait(4 * STEP);
+    t.tap('s');
+    t.click_on(t.studio.ids.keep);
+    assert_eq!(*t.studio.song(), before);
+    assert!(t.status().contains("locked"), "{}", t.status());
+}
+
+#[test]
+fn moving_several_clips_of_which_one_is_locked_moves_none() {
+    let mut t = two_tracks();
+    let one = clip(&t);
+    let drums = t.studio.track_at(1).unwrap();
+    let (other, times) = {
+        let track = t.studio.song().track(drums).unwrap();
+        let (id, clip) = track.clips().next().unwrap();
+        (id, clip.times())
+    };
+    t.studio.apply(Command::LockClip(one, true));
+    let before = t.studio.song().clone();
+    t.studio
+        .select_clips(Some(other), vec![one, other], &mut t.text);
+    let later = fq_model::ClipTimes {
+        start: bar_start(4),
+        ..times
+    };
+    let first = first(&t);
+    let moves = [(one, first, later), (other, drums, later)];
+    t.studio.move_clips(&moves, false);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(*t.studio.song(), before);
+    assert_eq!(
+        t.status(),
+        "1 of the chosen clips is locked, so nothing changed."
+    );
+}
+
+#[test]
+fn a_drum_track_is_duplicated_without_clips_with_its_pads() {
+    let mut t = two_tracks();
+    t.studio.choose_place(1, &mut t.text);
+    run(&mut t, EMPTY);
+    let song = t.studio.song();
+    let track = |place| song.tracks().nth(place).unwrap().1;
+    assert_eq!(track(2).kind(), track(1).kind());
+    assert!(track(1).pads().count() > 0);
+    let pads = |place| {
+        let pads = track(place).pads();
+        pads.map(|(_, pad)| pad.info().clone().note)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pads(2), pads(1));
+}
+
+#[test]
+fn solo_is_not_copied_without_clips() {
+    let mut t = Test::new();
+    run(&mut t, ActionId::Solo);
+    let solo = t.studio.solo.clone();
+    assert_eq!(solo.len(), 1);
+    run(&mut t, EMPTY);
+    assert_eq!(t.studio.solo, solo, "only the original is soloed");
+}
+
+#[test]
+fn a_copy_without_clips_of_a_muted_track_plays_from_the_keys_at_once() {
+    let mut t = Test::with_keys();
+    run(&mut t, ActionId::MuteTrack);
+    run(&mut t, EMPTY);
+    t.play('a');
+    assert_eq!(t.held(), [48]);
+    assert!(t.listen(4_800) > 0.05);
+}
+
+#[test]
+fn a_full_song_says_why_there_is_no_copy_without_clips() {
+    let mut t = Test::new();
+    for _ in 1..Song::MOST_TRACKS {
+        run(&mut t, EMPTY);
+    }
+    assert_eq!(t.studio.song().tracks().count(), Song::MOST_TRACKS);
+    assert_eq!(t.studio.refusal(EMPTY), Some("A song can have 16 tracks."));
 }

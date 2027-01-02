@@ -73,7 +73,7 @@ impl<O: Output> Studio<O> {
         };
     }
 
-    fn locked_message(&self, refused: Refused) -> Option<String> {
+    pub(super) fn locked_message(&self, refused: Refused) -> Option<String> {
         let (Refused::Track(id) | Refused::Clip(id) | Refused::ClipOnTrack(id)) = refused;
         let name = short_name(self.song().track(id)?.info());
         Some(match refused {

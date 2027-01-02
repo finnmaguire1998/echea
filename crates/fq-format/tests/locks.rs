@@ -41,7 +41,7 @@ fn a_song_without_locks_says_nothing_of_them() {
     song.apply(Command::LockTrack(track, false)).unwrap();
     song.apply(Command::LockClip(ClipId::new(1), false))
         .unwrap();
-    assert!(!text_of(&song).contains("lock\": true"));
+    assert!(!text_of(&song).contains("\"locked\": true"));
 }
 
 #[test]
