@@ -787,6 +787,11 @@ impl ActionId {
             Self::ConnectKnob => "midi learn map controller link",
             Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
+            Self::Grid(GridSize::Five) => "snap step quintuplet fives five or seven",
+            Self::Grid(GridSize::Seven) => "snap step septuplet sevens five or seven",
+            Self::Grid(
+                GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted,
+            ) => "snap step dot",
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
             Self::FinerGrid => "snap step smaller",
@@ -1487,9 +1492,15 @@ mod tests {
             "grid.1/8",
             "grid.1/16",
             "grid.1/32",
+            "grid.1/64",
             "grid.1/4 triplet",
             "grid.1/8 triplet",
             "grid.1/16 triplet",
+            "grid.1/4 dotted",
+            "grid.1/8 dotted",
+            "grid.1/16 dotted",
+            "grid.5 to a beat",
+            "grid.7 to a beat",
             "grid.auto",
             "grid.auto triplets",
             "grid.finer",
@@ -1752,6 +1763,17 @@ mod tests {
         assert_eq!(words("Town Band"), "brass preset");
         assert_eq!(words("Winding Key"), "bells preset");
         assert_eq!(words("Slow Lift"), "effects preset");
+    }
+
+    #[test]
+    fn grids_are_found_by_everyday_and_usual_names() {
+        for (size, word) in [
+            (GridSize::Five, "quintuplet"),
+            (GridSize::Seven, "septuplet"),
+            (GridSize::EighthDotted, "dot"),
+        ] {
+            assert!(ActionId::Grid(size).search_words().contains(word));
+        }
     }
 
     #[test]

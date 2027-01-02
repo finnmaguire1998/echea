@@ -2409,7 +2409,7 @@ mod tests {
         for _ in 0..10_000 {
             let track = [bass, melody][random.below(2) as usize];
             let timing = (random.below(4) > 0).then(|| Timing {
-                grid: GridSize::ALL[random.below(9) as usize],
+                grid: GridSize::ALL[random.below(GridSize::ALL.len() as u64) as usize],
                 strength: 1 + random.below(100) as u8,
             });
             song.apply(Command::SetTiming(clip(&song, track), timing))

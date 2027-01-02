@@ -147,6 +147,21 @@ fn notes_kept_in_key_are_added_and_dragged_on_to_it() {
 }
 
 #[test]
+fn a_painted_run_keeps_to_the_key() {
+    let mut t = Test::with_notes(&[]);
+    run(&mut t, KeyChoice::Root(5));
+    run(&mut t, KeyChoice::Keep);
+    // From B to C sharp over three steps, neither of which is in F major.
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    let (from, to) = (t.at(59, 100), t.at(61, 2 * TICKS_PER_SIXTEENTH + 100));
+    t.drag_with(from, to, option);
+    assert_eq!(pitches(&t), [58, 60, 60]);
+}
+
+#[test]
 fn arrows_step_along_the_key_and_shift_still_moves_an_octave() {
     let mut t = in_f(&[69]);
     run(&mut t, KeyChoice::Keep);

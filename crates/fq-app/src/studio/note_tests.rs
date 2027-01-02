@@ -76,11 +76,11 @@ impl Test {
         [x, cell.y + cell.h / 2.0]
     }
 
-    fn to(&mut self, point: [f32; 2]) -> bool {
+    pub(super) fn to(&mut self, point: [f32; 2]) -> bool {
         self.send(Event::PointerMove { point })
     }
 
-    fn down_with(&mut self, point: [f32; 2], modifiers: Modifiers) {
+    pub(super) fn down_with(&mut self, point: [f32; 2], modifiers: Modifiers) {
         self.send(Event::PointerDown {
             point,
             clicks: 1,
@@ -164,7 +164,7 @@ impl Test {
         notes.iter().map(|note| note.velocity).collect()
     }
 
-    fn up(&mut self, point: [f32; 2]) {
+    pub(super) fn up(&mut self, point: [f32; 2]) {
         self.send(Event::PointerUp { point });
     }
 
@@ -191,9 +191,25 @@ impl Test {
     fn choose_grid(&mut self, size: GridSize) {
         let index = GridSize::ALL.iter().position(|other| *other == size);
         let index = index.unwrap();
+        let menu = self.studio.tree.get::<MenuButton>(self.studio.ids.grid);
+        let lists: Vec<_> = menu.unwrap().items().iter().map(MenuItem::list).collect();
+        // Each list is one row until it is opened.
+        let starts = |at: usize| at == 0 || lists[at].is_none() || lists[at - 1] != lists[at];
+        let row = (0..index).filter(|at| starts(*at)).count();
+        let first = lists.iter().position(|list| *list == lists[index]);
+        let first = first.unwrap();
         self.click_on(self.studio.ids.grid);
         self.key(Key::Home);
-        (0..index).for_each(|_| self.key(Key::Down));
+        if lists[index].is_none() {
+            (0..row).for_each(|_| self.key(Key::Down));
+        } else {
+            let row = (0..first).filter(|at| starts(*at)).count();
+            (0..row).for_each(|_| self.key(Key::Down));
+            self.key(Key::Right);
+            self.key(Key::Home);
+            // The first row goes back.
+            (0..=index - first).for_each(|_| self.key(Key::Down));
+        }
         self.key(Key::Enter);
         // The grid gets the keyboard back.
         let mut services = Services {
@@ -264,7 +280,7 @@ fn a_new_note_is_as_loud_as_the_last_one() {
 
 #[test]
 fn a_new_note_is_cut_at_the_next_one_or_the_end() {
-    let mut t = Test::with_notes(&[(60, 0, 8 * STEP), (62, 6 * STEP, 7 * STEP)]);
+    let mut t = Test::with_notes(&[(60, 0, 8 * STEP), (62, 6 * STEP, 7 * STEP)]).walled();
     t.click(60, 2);
     t.click(62, 3);
     t.click(64, 30);
@@ -321,7 +337,7 @@ fn a_dragged_note_wins_over_what_it_lands_on() {
 #[test]
 fn either_edge_can_be_dragged() {
     let before = [(60, 8 * STEP, 16 * STEP)];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     let drag = |t: &mut Test, from: i64, inside: f32, to: i64| {
         let [x, y] = t.at(60, from);
         t.drag([x + inside, y], t.at(60, to));
@@ -590,7 +606,7 @@ fn a_played_note_keeps_its_timing_until_it_moves_sideways() {
 
 #[test]
 fn a_note_that_does_not_fit_the_last_line_stays_on_the_grid() {
-    let mut t = Test::with_notes(&[(60, 0, 3 * STEP + 100)]);
+    let mut t = Test::with_notes(&[(60, 0, 3 * STEP + 100)]).walled();
     t.drag(t.at(60, STEP), t.at(60, LOOP + 5 * STEP));
     assert_eq!(t.ticks(), [(60, 28 * STEP, 31 * STEP + 100)]);
 }
@@ -608,7 +624,8 @@ fn a_new_note_starts_after_one_that_ends_in_its_step() {
 
 #[test]
 fn notes_line_up_with_every_grid() {
-    for size in GridSize::ALL {
+    // Dotted lines are not evenly spaced, so they have a test of their own.
+    for size in GridSize::ALL.into_iter().filter(|size| !is_dotted(*size)) {
         let mut t = Test::new();
         t.choose_grid(size);
         let grid = size.ticks();
@@ -638,6 +655,49 @@ fn notes_line_up_with_every_grid() {
     }
 }
 
+fn is_dotted(size: GridSize) -> bool {
+    matches!(
+        size,
+        GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted
+    )
+}
+
+#[test]
+fn notes_line_up_with_dotted_grids_on_both_sides_of_a_bar() {
+    for size in GridSize::ALL.into_iter().filter(|size| is_dotted(*size)) {
+        let mut t = Test::new();
+        t.choose_grid(size);
+        // The last whole line of the first bar, and the first two of the second.
+        let bar = size.index(16 * STEP);
+        let [last, first, second] = [bar - 1, bar, bar + 1].map(|line| size.line(line));
+        assert_eq!(first, 16 * STEP, "{}", size.name());
+        t.drag(t.at(60, last + 500), t.at(60, second - 500));
+        assert_eq!(t.ticks(), [(60, last, second)], "{}", size.name());
+        // The keyboard walks the same lines.
+        t.key(Key::Home);
+        (0..bar).for_each(|_| t.key(Key::Right));
+        t.key(Key::Up);
+        t.key(Key::Enter);
+        assert!(t.ticks().iter().any(|(_, start, _)| *start == first));
+    }
+}
+
+#[test]
+fn the_arrow_keys_stop_on_the_bar_line_of_a_dotted_grid() {
+    for size in GridSize::ALL.into_iter().filter(|size| is_dotted(*size)) {
+        let mut t = Test::new();
+        t.choose_grid(size);
+        let bar = size.index(16 * STEP);
+        let [last, first] = [bar - 1, bar].map(|line| size.line(line));
+        t.drag(t.at(60, last + 100), t.at(60, first - 100));
+        t.shortcut('a');
+        t.key(Key::Right);
+        assert_eq!(t.ticks()[0].1, first, "{}", size.name());
+        t.key(Key::Left);
+        assert_eq!(t.ticks()[0].1, last, "{}", size.name());
+    }
+}
+
 #[test]
 fn the_lines_follow_the_grid() {
     let mut t = Test::new();
@@ -657,7 +717,11 @@ fn the_lines_follow_the_grid() {
     let bar = f64::from(t.cell(60, 0).w) * 16.0;
     for size in GridSize::ALL {
         t.choose_grid(size);
-        let expected = bar * size.ticks() as f64 / (16 * STEP) as f64;
+        let mut expected = bar * size.ticks() as f64 / (16 * STEP) as f64;
+        // Lines this close are left out, and only the beats are drawn.
+        if expected < 6.0 {
+            expected = bar / 4.0;
+        }
         assert!((lines(&t) - expected).abs() < 0.1, "{}", size.name());
     }
 }
@@ -1141,7 +1205,7 @@ fn arrows_move_the_chosen_note_and_it_is_heard() {
 
 #[test]
 fn arrows_stop_at_the_ends() {
-    let mut t = Test::with_notes(&[(127, 0, 2 * STEP), (0, 30 * STEP, LOOP)]);
+    let mut t = Test::with_notes(&[(127, 0, 2 * STEP), (0, 30 * STEP, LOOP)]).walled();
     let before = t.ticks();
     t.click(127, 0);
     t.key_with(Key::Left, NONE);
@@ -1394,7 +1458,7 @@ fn a_group_stops_together_at_each_end() {
     let free = [-4 * STEP - 100, 23 * STEP];
     for (held, ticks) in [(NONE, on_lines), (COMMAND, free)] {
         for ((to, semitones), ticks) in far.into_iter().zip(ticks) {
-            let mut t = played();
+            let mut t = played().walled();
             t.drag_with(t.at(64, 7 * STEP), [to, to], held);
             assert_eq!(t.chosen(), shifted(semitones, ticks));
         }
@@ -1560,7 +1624,7 @@ fn keys_move_them_all() {
 #[test]
 fn keys_stop_together() {
     let before = [(120, 0, STEP), (3, 31 * STEP, LOOP)];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     t.shortcut('a');
     for key in [Key::Left, Key::Right] {
         t.key_with(key, NONE);
@@ -1576,7 +1640,7 @@ fn keys_stop_together() {
 fn right_never_moves_a_group_left() {
     // It ends with the loop, so the only line that the first can reach is behind it.
     let before = [(60, 28 * STEP + 100, 29 * STEP), (64, 30 * STEP, LOOP)];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     t.shortcut('a');
     t.key_with(Key::Right, NONE);
     assert_eq!(t.ticks(), before);
@@ -1615,7 +1679,7 @@ fn option_shift_and_arrows_stretch_them_all() {
 fn a_note_at_the_end_does_not_hold_the_others_back() {
     let before = [(40, 0, LOOP), (64, 8 * STEP, 9 * STEP)];
     let after = [(40, 0, LOOP), (64, 8 * STEP, 10 * STEP)];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     t.shortcut('a');
     t.key_with(Key::Right, OPTION_SHIFT);
     assert_eq!(t.ticks(), after);
@@ -1627,7 +1691,7 @@ fn a_note_at_the_end_does_not_hold_the_others_back() {
             (LOOP, LOOP + STEP, (64, 8 * STEP, 10 * STEP)),
             (0, -STEP, (64, 7 * STEP, 9 * STEP)),
         ] {
-            let mut t = Test::with_notes(&before);
+            let mut t = Test::with_notes(&before).walled();
             t.shortcut('a');
             let inside = if edge == 0 { 2.0 } else { -2.0 };
             let [x, y] = t.at(60, edge);
@@ -1710,7 +1774,7 @@ fn what_does_not_fit_is_left_out_or_cut() {
         (62, STEP, 2 * STEP),
         (64, 2 * STEP, 3 * STEP),
     ];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     t.shortcut('a');
     t.shortcut('c');
     t.key(Key::End);
@@ -1730,7 +1794,7 @@ fn what_does_not_fit_is_left_out_or_cut() {
 #[test]
 fn pasting_again_at_the_end_leaves_what_was_pasted_alone() {
     let before = [(60, 0, STEP), (60, 8 * STEP, 16 * STEP)];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     t.shortcut('a');
     t.shortcut('c');
     t.key(Key::Home);
@@ -1770,7 +1834,7 @@ fn control_and_command_edit_nothing() {
 #[test]
 fn duplicating_what_fills_the_loop_adds_nothing() {
     let before = [(60, 0, STEP), (62, 30 * STEP, 31 * STEP)];
-    let mut t = Test::with_notes(&before);
+    let mut t = Test::with_notes(&before).walled();
     t.shortcut('a');
     t.shortcut('d');
     assert_eq!(t.ticks(), before);
@@ -2514,11 +2578,11 @@ fn random_gestures_keep_the_screen_and_the_song_together() {
         seed ^= seed << 17;
         (seed % limit as u64) as usize
     };
-    let mut t = Test::new();
+    let mut t = Test::new().walled();
     let grid = t.studio.tree.rect(t.studio.ids.roll);
     for turn in 0..400 {
         if turn % 40 == 0 {
-            t.choose_grid(GridSize::ALL[random(9)]);
+            t.choose_grid(GridSize::ALL[random(GridSize::ALL.len())]);
             t.click_on(t.studio.ids.snap);
         }
         // A few rows near the middle, so that notes meet.
@@ -3095,7 +3159,7 @@ fn two_quick_clicks_must_hit_the_same_thing() {
 
 #[test]
 fn a_box_does_not_make_room_after_pasting_to_the_end() {
-    let mut t = Test::opened_with(&[(60, 0, 16 * STEP)]);
+    let mut t = Test::opened_with(&[(60, 0, 16 * STEP)]).walled();
     t.shortcut('a');
     t.shortcut('c');
     let point = t.at(60, 16 * STEP + STEP / 2);
@@ -3568,4 +3632,27 @@ fn an_export_has_the_timing_that_is_heard() {
     assert_ne!(t.ticks(), NEAR);
     assert!(render(&t) == heard);
     assert!(export(&mut t, "Tidied.wav") == tight);
+}
+
+impl Test {
+    /// With another part straight after the first of each track, so that a note cannot make
+    /// it longer.
+    pub fn walled(mut self) -> Self {
+        let mut song = self.studio.song().clone();
+        let tracks: Vec<_> = song.tracks().map(|(track, _)| track).collect();
+        for track in tracks {
+            let clips = song.track(track).unwrap().clips();
+            let Some(end) = clips.map(|(_, clip)| clip.times().end()).max() else {
+                continue;
+            };
+            let next = Clip::new(ClipTimes::new(end, LOOP / 2));
+            let add = Command::AddClip(track, song.new_clip_id(), Box::new(next));
+            song.apply(add).unwrap();
+        }
+        self.studio.history = History::new(song);
+        self.studio.show_song();
+        self.studio.refresh();
+        self.studio.layout(self.size, &mut self.text);
+        self
+    }
 }

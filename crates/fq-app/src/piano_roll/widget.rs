@@ -148,7 +148,13 @@ impl Widget for PianoRoll {
                 }
             }
             Event::Scroll { delta: [x, y], .. } => {
-                let (across, down) = (self.across.scroll_by(x), self.down.scroll_by(y));
+                let mut across = self.across.scroll_by(x);
+                // A swipe that can go no further goes on past the end.
+                if !across && x > 0.0 {
+                    self.see_past_end();
+                    across = self.across.scroll_by(x);
+                }
+                let down = self.down.scroll_by(y);
                 if !self.moved(across, down) {
                     return Handled::No;
                 }
@@ -157,7 +163,13 @@ impl Widget for PianoRoll {
                 point: [x, y],
                 amount: [wider, higher],
             } => {
-                let across = self.across.zoom(wider, x - self.rows.names());
+                let x = x - self.rows.names();
+                let mut across = self.across.zoom(wider, x);
+                // Zoomed out as far as the part goes, it goes on to what is past it.
+                if !across && wider < 1.0 {
+                    self.see_past_end();
+                    across = self.across.zoom(wider, x);
+                }
                 // The drums always share the height.
                 let down = !self.is_drums() && self.down.zoom(higher, y - NUMBERS);
                 if !self.moved(across, down) {
@@ -300,6 +312,7 @@ impl Widget for PianoRoll {
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
         }
+        self.paint_growth(grid, theme, scene);
         scene.pop_clip();
         self.paint_lane(lane, right, theme, scene);
         let [left, top] = [grid.x - LINE, grid.y - LINE];
@@ -311,7 +324,7 @@ impl Widget for PianoRoll {
         }
         self.paint_lane_place(lane, theme, scene);
         if ctx.shows_ring() && self.lane_place().is_none() {
-            let step = self.tick..self.tick + self.grid.ticks();
+            let step = self.tick..self.grid.after(self.tick);
             let here = self.area(roll, self.pitch, step);
             // Room for the whole ring at the edges, but only if the step shows.
             let shown = !here.intersect(grid).is_empty();
@@ -383,7 +396,9 @@ impl Widget for PianoRoll {
                 Some(DragKind::Start | DragKind::End) => PointerShape::Sideways,
                 Some(DragKind::Move) => PointerShape::Grab,
                 Some(DragKind::Draw) if self.draws => PointerShape::Cross,
-                Some(DragKind::Draw | DragKind::Stretch(_)) | None => PointerShape::Usual,
+                Some(DragKind::Draw | DragKind::Paint | DragKind::Stretch(_)) | None => {
+                    PointerShape::Usual
+                }
             }
         }
     }
@@ -401,7 +416,7 @@ impl Widget for PianoRoll {
                 .row(self.pitch)
                 .map_or(String::new(), |row| self.row_name(row)),
             bar + 1,
-            (self.tick - bar_start(bar)) / self.grid.ticks() + 1,
+            self.grid.index(self.tick) - self.grid.index(bar_start(bar)) + 1,
             if self.note_here().is_some() {
                 "note"
             } else {

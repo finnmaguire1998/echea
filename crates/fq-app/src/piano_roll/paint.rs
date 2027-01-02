@@ -337,10 +337,17 @@ pub fn shape_numbers(across: &Axis, numbers: &mut Vec<(i64, TextLayout)>, text: 
 pub fn grid_lines(across: &Axis, finest: i64, least_gap: f64, theme: Theme) -> Vec<(i64, Color)> {
     let seen = across.visible();
     let gap = least_gap / across.scale();
-    // Beats can still show when the chosen lines are too close. A bar has its own.
-    let step = [finest, finest.max(TICKS_PER_QUARTER)]
-        .into_iter()
-        .find(|ticks| *ticks as f64 >= gap);
+    // Beats can still show when the chosen lines are too close. A bar has its own. The last
+    // step of a bar of dotted lines is shorter than the others.
+    let shortest = match bar_start(1) % finest {
+        0 => finest,
+        left => left,
+    };
+    let step = if shortest as f64 >= gap {
+        Some(finest)
+    } else {
+        Some(TICKS_PER_QUARTER.max(finest)).filter(|ticks| *ticks as f64 >= gap)
+    };
     let every = spread(1, gap, 4);
     let first = bar_at(seen.start as i64).div_euclid(every) * every;
     let mut lines = Vec::new();

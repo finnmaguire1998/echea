@@ -99,6 +99,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Add a note with a double-click, or with a single click while Draw is on (⌘B).
 - Move a note by dragging it, or change its length by dragging an edge.
+- With Draw on, hold ⌥ and drag to paint a run of notes or drum hits, one on each step of the grid.
+- Drag, stretch, paste or add a note past the end of a part and the part grows to hold it, in whole bars, as one step to undo. It stops where the next part begins, and a part that repeats keeps its length. Scroll or zoom out past the end to see the next bar.
 - Right-click a note or a drum hit to cut, copy, duplicate or delete it. A note can also be cut in two there, joined, moved by an octave, quantised or reshaped.
 - Cut a note in two where the pointer is with an Option right-click.
 - Choose several notes by dragging a box across empty space, or with ⇧ and a click.
@@ -110,7 +112,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
 - Double a clip from the same menu, which copies its notes into the new half.
 - A long clip stays wholly in view after its length changes.
-- Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, or 1/4, 1/8 and 1/16 triplets.
+- Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32 or 1/64, triplets and dotted lengths of 1/4, 1/8 and 1/16, or five or seven steps in a beat.
 - Choose "Automatic" or "Automatic triplets" in the Grid menu and the grid size follows the zoom. "Finer grid" and "Coarser grid" in Find step one size at a time.
 - Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
 - Tick "Move notes with the key" in the Key menu, and choosing another note or scale moves the notes of every synth and sampled part with it, as one step to undo. Drums stay where they are.

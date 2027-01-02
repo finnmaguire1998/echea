@@ -1279,7 +1279,13 @@ fn songs_with_other_clips_can_be_used_without_losing_notes() {
             };
             // Recording may add a clip where there was none, but moves no other.
             let after = times(other.1);
-            assert!(times(one.1).iter().all(|clip| after.contains(clip)));
+            // A note past a part's end makes it longer, and nothing else changes.
+            let kept = |(id, old): &(ClipId, ClipTimes)| {
+                after.iter().any(|(other, new)| {
+                    other == id && new.start == old.start && new.length >= old.length
+                })
+            };
+            assert!(times(one.1).iter().all(kept));
         }
 
         t.export();

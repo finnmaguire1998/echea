@@ -158,11 +158,11 @@ fn escape_during_the_drag_puts_the_notes_back() {
 
 #[test]
 fn the_drag_stops_at_the_ends_of_the_loop() {
-    let mut t = Test::with_phrase();
+    let mut t = Test::with_phrase().walled();
     t.stretch(false, -100 * STEP);
     assert_eq!(t.ticks()[0].1, 0);
     assert_eq!(t.ticks()[1].2, 5 * STEP);
-    let mut t = Test::with_phrase();
+    let mut t = Test::with_phrase().walled();
     let far = [t.grid().x + t.grid().w + 400.0, t.handle(true)[1]];
     t.drag(t.handle(true), far);
     assert_eq!(t.ticks()[1].2, t.studio.song().loop_length());

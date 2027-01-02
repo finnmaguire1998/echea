@@ -101,6 +101,7 @@ impl PianoRoll {
             removes: false,
             free,
             copy: false,
+            run: None,
             before,
         });
     }
@@ -122,7 +123,7 @@ impl PianoRoll {
         let mut asked = held.saturating_add(by.round() as i64);
         if !drag.free && self.snap {
             // The nearest line, or back where it was if that is nearer.
-            let line = self.grid.nearest(asked.clamp(0, self.length));
+            let line = self.grid.nearest(asked.clamp(0, self.reach()));
             asked = if (asked - held).abs() < (asked - line).abs() {
                 held
             } else {
@@ -150,7 +151,7 @@ impl PianoRoll {
         fixed: Edge,
         wanted: i64,
     ) -> (Vec<(NoteId, Note)>, String) {
-        let sizes = note_edits::sizes(group, fixed, self.length);
+        let sizes = note_edits::sizes(group, fixed, self.reach());
         let size = wanted.clamp(*sizes.start(), *sizes.end());
         let span = note_edits::span(group);
         let was = (span.end - span.start).max(1);
@@ -165,7 +166,7 @@ impl PianoRoll {
         let group = self.stretchable()?;
         let span = note_edits::span(&group);
         let line = if longer {
-            self.grid.before(span.end) + self.grid.ticks()
+            self.grid.after(span.end)
         } else {
             self.grid.before(span.end - 1)
         };

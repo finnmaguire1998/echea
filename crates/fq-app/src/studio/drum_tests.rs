@@ -281,7 +281,7 @@ fn a_hit_is_one_step_of_the_grid_but_at_most_a_sixteenth() {
 
 #[test]
 fn a_hit_moves_but_never_stretches() {
-    let mut t = Test::with_drums();
+    let mut t = Test::with_drums().walled();
     // Dragging while adding does not lengthen it.
     t.drag(t.point(KICK, 4, 0.5), t.point(KICK, 9, 0.5));
     assert_eq!(t.notes(), [(KICK, 4, 1)]);

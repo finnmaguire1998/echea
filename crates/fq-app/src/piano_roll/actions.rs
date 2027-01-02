@@ -78,7 +78,7 @@ impl PianoRoll {
                         note.length = note.length.min(HIT);
                     }
                 }
-                let mut copies = note_edits::paste(&copied, at, self.length, self.new_id);
+                let mut copies = note_edits::paste(&copied, at, self.reach(), self.new_id);
                 copies.left_out += self.copied.len() - copied.len();
                 let end = copies.notes.iter().map(|(_, note)| note.end()).max();
                 let moving = self.copied_moves.clone();
@@ -86,13 +86,13 @@ impl PianoRoll {
                     && let Some(end) = end
                 {
                     // The first line where nothing that was pasted still sounds.
-                    let line = self.grid.before(end - 1) + self.grid.ticks();
+                    let line = self.grid.at_or_after(end);
                     self.tick = line.min(self.last_line());
                     self.pasted_to_end = line >= self.length;
                 }
             }
             NoteAction::Duplicate => {
-                let copies = note_edits::duplicate(&self.target_notes(), self.length, self.new_id);
+                let copies = note_edits::duplicate(&self.target_notes(), self.reach(), self.new_id);
                 let first = earliest(&copies.notes);
                 if self.add_copies(copies, &self.target_moves())
                     && let Some((_, first)) = first
@@ -203,7 +203,7 @@ impl PianoRoll {
             return;
         }
         // The first and last grid lines inside the note, if any are.
-        let lowest = self.grid.before(first + self.grid.ticks() - 1);
+        let lowest = self.grid.at_or_after(first);
         let highest = self.grid.before(last);
         let free = free || !self.snap;
         let at = if !free && lowest <= highest {
@@ -313,7 +313,7 @@ impl PianoRoll {
             return self.group();
         }
         if self.shows_steps() {
-            let step = self.tick / self.grid.ticks();
+            let step = self.grid.index(self.tick);
             return self.hits_in(self.pitch, step).collect();
         }
         self.note_here().into_iter().collect()
