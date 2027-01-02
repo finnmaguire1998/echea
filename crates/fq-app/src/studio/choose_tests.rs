@@ -307,17 +307,10 @@ fn a_note_that_is_off_does_not_show_behind() {
 #[test]
 #[ignore = "a measurement"]
 fn measure_choosing_among_four_thousand_notes() {
-    let mut song = Song::default();
-    let other = Track::new(song.new_track_info(), song.new_device_id());
-    let other_id = song.new_track_id();
-    let add = Command::AddTrack(other_id, 1, Box::new(other));
-    song.apply(add).unwrap();
-    let first = ClipId::new(0);
-    let second = song.new_clip_id();
-    let times = ClipTimes::new(0, 32 * STEP);
-    let add = Command::AddClip(other_id, second, Box::new(fq_model::Clip::new(times)));
-    song.apply(add).unwrap();
-    for clip in [first, second] {
+    let mut song = with_another_track().studio.song().clone();
+    let clips: Vec<_> = song.tracks().flat_map(|(_, of)| of.clips()).collect();
+    let clips: Vec<_> = clips.iter().map(|(id, _)| *id).collect();
+    for clip in clips {
         for n in 0..4096_i64 {
             let note = Note {
                 pitch: (36 + n / 32) as u8,
@@ -326,7 +319,8 @@ fn measure_choosing_among_four_thousand_notes() {
                 length: STEP,
             };
             let add = Command::AddNote(clip, song.new_note_id(), note);
-            song.apply(add).unwrap();
+            // The few notes there already are in the way of a few of these.
+            let _ = song.apply(add);
         }
     }
     let mut t = Test::new();
@@ -345,5 +339,6 @@ fn measure_choosing_among_four_thousand_notes() {
         t.studio.paint(&mut fq_gfx::Scene::default());
         worst = worst.max(start.elapsed());
     }
+    assert!(!t.chosen_pitches().is_empty() && t.roll_mut().can(NoteAction::SwitchPart));
     println!("worst update with 4096 notes and 4096 faint ones: {worst:?}");
 }
