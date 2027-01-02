@@ -339,6 +339,50 @@ fn hear_what_sets_it_off_plays_only_that() {
 }
 
 #[test]
+fn hear_what_sets_it_off_leaves_out_the_other_pads() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    // Drum pads are the second kind of track in the menu.
+    t.add_with(1);
+    t.show_sound_tab();
+    let mut c = With::in_app(t);
+    // The compressor is on the first pad, which is silent. The second plays all the time.
+    let song = c.t.studio.song();
+    let track = song.tracks().last().unwrap().1;
+    let pitch = track.pads().nth(1).unwrap().1.info().note;
+    let (clip, _) = track.clips().next().unwrap();
+    let step = fq_time::TICKS_PER_SIXTEENTH;
+    for i in 0..16 {
+        let note = Note {
+            pitch,
+            velocity: 127,
+            start: i * step,
+            length: step,
+        };
+        let id = c.t.studio.song().new_note_id();
+        c.t.studio.apply(Command::AddNote(clip, id, note));
+    }
+    c.t.studio.history.end_step();
+    c.t.studio.show_sound();
+    // Wide enough to show the card, to the right of the pad's sound.
+    c.t.size = Size::new(2400.0, 800.0);
+    c.look();
+    c.t.key(Key::Space);
+    c.frames(10);
+    assert!(c.t.listen(9_600) > 0.01);
+    c.press(c.parts().listen);
+    assert_eq!(listened(&c), Some(c.id));
+    c.frames(10);
+    // What was already sounding dies away.
+    c.t.listen(9_600);
+    let heard = c.t.listen(9_600);
+    assert!(heard < 0.001, "{heard}");
+    c.press(c.parts().listen);
+    c.frames(10);
+    assert!(c.t.listen(9_600) > 0.01);
+}
+
+#[test]
 fn listen_stops_with_another_track_the_effect_off_or_gone_and_another_song() {
     let listening = || {
         let mut c = With::new();
