@@ -396,11 +396,12 @@ impl<O: Output> Studio<O> {
         self.one_step(commands);
     }
 
-    /// Takes a pad away. Its notes stay, and the status line says how many.
+    #[cfg(test)]
     pub(super) fn remove_pad(&mut self, pad: PadId) {
         self.remove_pads(&[pad]);
     }
 
+    /// Takes pads away. Their notes stay, and the status line says how many.
     fn remove_pads(&mut self, pads: &[PadId]) {
         let song = self.song();
         let infos: Vec<_> = pads

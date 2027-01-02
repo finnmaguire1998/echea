@@ -325,7 +325,8 @@ pub fn kit_of(track: &Track) -> Option<PresetId> {
 
 /// Gives a pad another note, and takes its notes along. A pad that has that note already
 /// takes the old one, with its notes.
-pub fn move_pad(song: &Song, id: TrackId, pad: PadId, to: u8) -> Vec<Command> {
+#[cfg(test)]
+fn move_pad(song: &Song, id: TrackId, pad: PadId, to: u8) -> Vec<Command> {
     let from = song.pad(pad).map(|pad| pad.info().note);
     let by = from.map_or(0, |from| i16::from(to) - i16::from(from));
     move_pads(song, id, &[pad], by).unwrap_or_default()

@@ -1572,6 +1572,8 @@ mod tests {
                 "add.crash",
                 "add.ride",
                 "add.hand_drum",
+                "copy",
+                "paste",
                 "colour",
                 "mute",
                 "solo",
