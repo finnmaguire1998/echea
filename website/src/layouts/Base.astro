@@ -10,6 +10,8 @@ interface Props {
 const { title, description, page } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const current = (path: string) => (path === page ? 'page' : undefined);
+const isPage = (path: string) => !path.includes('#') && !path.startsWith('https:');
+const to = (path: string) => (path.startsWith('https:') ? path : `${base}${path}`);
 ---
 
 <!doctype html>
@@ -302,13 +304,20 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 <a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}><!-- The app's icon, drawn here so that it follows the header's theme button. -->
 <svg class="mark" viewBox="4.74 4.74 22.52 22.52" aria-hidden="true"><circle cx="16" cy="16" r="11.26"/><circle cx="13.2" cy="16" r="8.47"/><circle cx="10.41" cy="16" r="5.67"/><circle cx="7.61" cy="16" r="2.87"/></svg>Echea</a>
 <nav aria-label="Pages" id="pages">
-{sitemap.map((group) => (
-<details name="menu">
-<summary class={group.links.some((link) => link.path === page) || (group.name === 'Help' && page.startsWith('help/')) ? 'here' : undefined}>{group.name}<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.500 8 3.500"/></svg></summary>
-<ul class="drop">
-{group.links.map((link, i) => <li><a href={`${base}${link.path}`} data-page={link.path} aria-current={current(link.path)} style={`--i:${i};--c:var(--t${i % 5})`}>{link.name}{link.about && <small>{link.about}</small>}</a></li>)}
-</ul>
-</details>
+{sitemap.map((group, g) => (
+<div class="group">
+<button type="button" tabindex="0" class:list={['top', { here: group.links.some((link) => link.path === page) || (group.name === 'Help' && page.startsWith('help/')) }]} aria-expanded="false" aria-controls={`menu-${g}`}>{group.name}<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.500 5 6.500 8 3.500"/></svg></button>
+<div class="panel" id={`menu-${g}`}>
+<div class="cols">
+{group.columns.map(([heading, links], c) => (
+<div class="col" style={`--c:var(--t${(g + c) % 5})`}><p>{heading}</p><ul>
+{links.map(([path, name, about]) => <li><a href={to(path)} data-page={isPage(path) ? path : undefined} aria-current={current(path)}><b>{name}</b><small>{about}</small></a></li>)}
+</ul></div>
+))}
+</div>
+{group.all && <p class="all"><a href={to(group.all[0])} data-page={group.all[0]} aria-current={current(group.all[0])}>{group.all[1]}</a></p>}
+</div>
+</div>
 ))}
 </nav>
 <!-- GitHub's own mark, from its Octicons (MIT licence). -->
@@ -318,7 +327,7 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.500 3.500 8.5 8.5 0 1 0 20.5 14.5Z"/></svg>
 </button>
 <button id="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="one" d="M4 7h16"/><path class="bar" d="M4 12h16"/><path class="two" d="M4 17h16"/></svg></button>
-</div></header>
+</div><div class="veil"></div><div class="sheet"></div></header>
 
 <main id="top">
 <slot />
