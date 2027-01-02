@@ -209,6 +209,9 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 - Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.
 - The sound is saved with the song and included in an export. Its card has Replace and eight controls.
+- A picture of the sound shows which part plays. Drag its start and end, and the edges of its loop when Play is on Hold and Loop is on. Hold Shift for finer moves, or use the arrow keys.
+- Pinch to zoom in, as far as single samples. Let go of an edge to hear the sound.
+- A sound on a drum pad has the same picture.
 
 ## Drum kit
 

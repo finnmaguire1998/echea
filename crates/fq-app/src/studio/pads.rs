@@ -51,6 +51,11 @@ impl<O: Output> Studio<O> {
     fn choose_pad(&mut self, id: PadId) {
         self.sound_panel.choose_pad(Some(id));
         self.show_sound();
+        self.hear_pressed_pad();
+    }
+
+    /// Plays the chosen pad as a press on it does.
+    pub(super) fn hear_pressed_pad(&mut self) {
         // It was played by hand, so it is as loud as the keys.
         let velocity = self.keys().velocity();
         self.hear_pad_at(velocity);

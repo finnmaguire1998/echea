@@ -152,6 +152,9 @@ pub struct Card {
     pub meter: Option<WidgetId>,
     /// It is the effect that was chosen last.
     pub lit: bool,
+    /// Its picture is at least this wide, if the panel is. Its main dials make one line, so
+    /// that the picture has the rest of the height.
+    pub wide: Option<f32>,
     /// Measured from the card's top left corner.
     pub lines: Vec<Rect>,
 }
@@ -319,7 +322,11 @@ impl Card {
     /// Puts everything below the top line in place. Returns the width of the card, and how
     /// much of it the top line uses.
     fn lay_body(&mut self, ctx: &mut LayoutCtx, max: Size, header: f32) -> [f32; 2] {
-        let shares = Shares::new(max.h);
+        let mut shares = Shares::new(max.h);
+        if self.wide.is_some() {
+            shares.rows = 1;
+            shares.picture = (shares.inside - BETWEEN - dials(1)).max(0.0);
+        }
         let top = HEADER + ABOVE;
         match &self.body {
             Body::Empty => [header; 2],
@@ -357,7 +364,10 @@ impl Card {
                     (&pictures[..], ROW_GAP)
                 };
                 let count = pictures.len() as f32;
-                let beside = PICTURE_WIDTH * count + SIDE * (count - 1.0).max(0.0);
+                let beside = match self.wide {
+                    Some(wide) => wide.min(room),
+                    None => PICTURE_WIDTH * count + SIDE * (count - 1.0).max(0.0),
+                };
                 // One that is a little too wide for the panel loses the room between its
                 // controls, so that all of it can be seen.
                 let (spaced, tight) = (width_of(&columns), columns.iter().sum::<f32>());
