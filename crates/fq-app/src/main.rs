@@ -68,6 +68,7 @@ mod route_map;
 mod row_height;
 mod scroll_file;
 mod shell;
+mod shortcut_panel;
 mod song_area;
 mod sound;
 mod sound_history;
@@ -540,6 +541,18 @@ impl App {
     fn share(&mut self, share: &Share) {
         if matches!(share, Share::Upload(_)) {
             self.studio.upload_opened(false);
+        }
+    }
+
+    /// Tells the studio that Command went down. Only the window that has the keyboard hears
+    /// of it, so a press that began in another app is not heard of.
+    fn follow_command(&mut self, event: &KeyEvent) {
+        let command = match event.physical_key {
+            PhysicalKey::Code(code) => fq_window::is_command_key(code),
+            PhysicalKey::Unidentified(_) => false,
+        };
+        if command && event.state == ElementState::Pressed && !event.repeat {
+            self.studio.command_pressed();
         }
     }
 
@@ -1081,7 +1094,16 @@ impl ApplicationHandler<Message> for App {
                     self.take_input(place, event);
                 }
                 match event {
-                    WindowEvent::KeyboardInput { event, .. } => self.play_key(event, held),
+                    WindowEvent::KeyboardInput {
+                        event,
+                        is_synthetic,
+                        ..
+                    } => {
+                        if !is_synthetic {
+                            self.follow_command(event);
+                        }
+                        self.play_key(event, held);
+                    }
                     // macOS does not report keys that come up while Command is down.
                     WindowEvent::ModifiersChanged(held) if held.state().super_key() => {
                         if self.studio.release_keys() {

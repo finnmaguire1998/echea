@@ -8,7 +8,7 @@ mod input;
 mod text;
 
 pub use clipboard::WindowClipboard;
-pub use input::Input;
+pub use input::{Input, command_alone, is_command_key};
 pub use text::TextInput;
 
 #[cfg(target_os = "macos")]

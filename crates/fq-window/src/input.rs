@@ -201,6 +201,22 @@ fn scroll_source(delta: &MouseScrollDelta, fine: bool) -> ScrollSource {
     }
 }
 
+/// Whether this is the key that shortcuts are held with.
+pub fn is_command_key(key: KeyCode) -> bool {
+    if cfg!(target_os = "macos") {
+        matches!(key, KeyCode::SuperLeft | KeyCode::SuperRight)
+    } else {
+        matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight)
+    }
+}
+
+/// Whether Command is down and nothing else is.
+pub fn command_alone(held: Modifiers) -> bool {
+    // Elsewhere, Control is all of these.
+    let mac = cfg!(target_os = "macos");
+    held.command && !held.shift && !(mac && (held.word || held.control))
+}
+
 fn modifiers(held: ModifiersState) -> Modifiers {
     let mac = cfg!(target_os = "macos");
     Modifiers {

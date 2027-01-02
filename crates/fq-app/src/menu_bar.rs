@@ -59,7 +59,10 @@ const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomOut,
     ActionId::WindowZoomReset,
 ]];
-const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::SendFeedback]];
+const HELP: [&[ActionId]; 2] = [
+    &[ActionId::Find, ActionId::SendFeedback],
+    &[ActionId::HeldShortcuts],
+];
 
 /// Every choice in the menus. The id of each is its place here.
 pub fn choices() -> impl Iterator<Item = ActionId> {
@@ -87,6 +90,8 @@ pub struct Now<'a> {
     pub follows_mac: bool,
     /// Scrolling turns dials.
     pub scroll_turns: bool,
+    /// Whether shortcuts show while Command is held.
+    pub held_shortcuts: bool,
     pub exporting: bool,
     pub full_screen: bool,
     /// Something must be answered or closed first, so nearly everything is faint.
@@ -114,6 +119,8 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
         keys: now.shortcuts.keys(action).and_then(shown_keys),
         ticked: if action == ActionId::ScrollTurnsDials {
             now.scroll_turns
+        } else if action == ActionId::HeldShortcuts {
+            now.held_shortcuts
         } else if now.follows_mac {
             action == ActionId::MatchMac
         } else {
@@ -227,6 +234,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::WindowZoomReset => "Actual size",
         ActionId::Find => "Find anything…",
         ActionId::SendFeedback => "Send feedback…",
+        ActionId::HeldShortcuts => "Show shortcuts while I hold ⌘",
         _ => unreachable!("no menu has this"),
     };
     name.into()
@@ -289,6 +297,7 @@ mod tests {
             theme: Theme::Charcoal,
             follows_mac: false,
             scroll_turns: false,
+            held_shortcuts: false,
             exporting: false,
             full_screen: false,
             busy: false,
@@ -392,7 +401,10 @@ mod tests {
                 ],
             ),
             ("Window", &["Minimise { keys: true }", "Zoom"]),
-            ("Help", &["Find anything… ⌘K"]),
+            (
+                "Help",
+                &["Find anything… ⌘K", "-", "Show shortcuts while I hold ⌘"],
+            ),
         ];
         let expected = expected.map(|(title, items)| {
             let items = items.iter().map(|item| (*item).to_owned());
@@ -517,7 +529,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 27);
+        assert_eq!(ids.len(), 28);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

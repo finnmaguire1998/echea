@@ -27,7 +27,7 @@ impl Test {
             } => Some(name),
             _ => None,
         });
-        ticked.collect()
+        ticked.filter(|name| name.starts_with("Theme: ")).collect()
     }
 }
 
@@ -136,9 +136,6 @@ fn colors(t: &Test) -> Vec<Color> {
     colors
 }
 
-/// On unless someone unticks it.
-const SCROLLING: &str = "Scrolling turns dials";
-
 #[test]
 fn choosing_a_theme_changes_only_the_colours() {
     for size in [LARGE, SMALLEST] {
@@ -151,13 +148,13 @@ fn choosing_a_theme_changes_only_the_colours() {
         let song = t.studio.song().clone();
         assert_eq!(t.studio.theme(), Theme::Charcoal);
 
-        assert_eq!(t.ticked(), ["Theme: Charcoal", SCROLLING]);
+        assert_eq!(t.ticked(), ["Theme: Charcoal"]);
         assert!(
             t.choose_menu(ActionId::Theme(Theme::Light)),
             "it draws again"
         );
         assert_eq!(t.studio.theme(), Theme::Light);
-        assert_eq!(t.ticked(), ["Theme: Light", SCROLLING]);
+        assert_eq!(t.ticked(), ["Theme: Light"]);
         assert!(t.studio.is_playing());
         assert_eq!(t.device_starts(), 1);
         assert_eq!(*t.studio.song(), song);
@@ -350,7 +347,7 @@ fn the_box_finds_the_themes() {
     t.key(Key::Enter);
     assert!(!t.studio.shell().is_finder_open());
     assert_eq!(t.studio.theme(), Theme::Light);
-    assert_eq!(t.ticked(), ["Theme: Light", SCROLLING]);
+    assert_eq!(t.ticked(), ["Theme: Light"]);
 }
 
 #[test]
@@ -363,7 +360,7 @@ fn matching_the_mac_turns_light_and_dark_with_it_until_a_theme_is_chosen() {
     t.studio.run(ActionId::MatchMac, false, &mut t.text);
     assert!(t.studio.follows_mac());
     assert_eq!(t.studio.theme(), Theme::Light);
-    assert_eq!(t.ticked(), ["Theme: Match the Mac", SCROLLING]);
+    assert_eq!(t.ticked(), ["Theme: Match the Mac"]);
     assert!(t.studio.set_mac_dark(true));
     assert_eq!(t.studio.theme(), Theme::Black, "the dark one used last");
     assert!(!t.studio.set_mac_dark(true));
@@ -372,7 +369,7 @@ fn matching_the_mac_turns_light_and_dark_with_it_until_a_theme_is_chosen() {
     assert!(!t.studio.follows_mac());
     assert!(!t.studio.set_mac_dark(false));
     assert_eq!(t.studio.theme(), Theme::Charcoal);
-    assert_eq!(t.ticked(), ["Theme: Charcoal", SCROLLING]);
+    assert_eq!(t.ticked(), ["Theme: Charcoal"]);
 }
 
 #[test]

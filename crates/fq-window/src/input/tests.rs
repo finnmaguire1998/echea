@@ -424,3 +424,19 @@ fn scrolling_says_whether_it_is_a_wheel_or_fingers_and_whether_shift_is_held() {
     let fingers = source(ModifiersState::SHIFT, pixels);
     assert_eq!((fingers.kind, fingers.fine), (ScrollKind::Fingers, true));
 }
+
+#[test]
+fn only_the_command_key_counts_as_one() {
+    let (command, other) = if cfg!(target_os = "macos") {
+        (KeyCode::SuperLeft, KeyCode::ControlLeft)
+    } else {
+        (KeyCode::ControlRight, KeyCode::SuperLeft)
+    };
+    assert!(is_command_key(command));
+    for key in [other, KeyCode::ShiftLeft, KeyCode::AltLeft, KeyCode::KeyD] {
+        assert!(!is_command_key(key), "{key:?}");
+    }
+    assert!(command_alone(modifiers(COMMAND)));
+    assert!(!command_alone(modifiers(COMMAND | ModifiersState::SHIFT)));
+    assert!(!command_alone(modifiers(NONE)));
+}
