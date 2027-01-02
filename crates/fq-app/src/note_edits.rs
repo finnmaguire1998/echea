@@ -3,12 +3,15 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ops::RangeInclusive,
+    ops::{Range, RangeInclusive},
     sync::Arc,
 };
 
 use fq_model::{ClipId, Command, MIDI_MAX, Note, NoteId, NoteMoves};
 use fq_time::TICKS_PER_QUARTER;
+
+/// The shortest that stretching a group makes a note, in ticks.
+const SHORTEST_STRETCHED: i64 = 315;
 
 /// The commands that put these notes where they are asked to be. They win over what is
 /// beneath: a note that starts before one of them is shortened to end there, and one that
@@ -166,6 +169,97 @@ pub fn stretch(
         (*id, note)
     });
     stretched.collect()
+}
+
+/// What a group of notes takes up: from the first start to the last end.
+pub fn span(notes: &[(NoteId, Note)]) -> Range<i64> {
+    let start = notes.iter().map(|(_, note)| note.start).min().unwrap_or(0);
+    let end = notes.iter().map(|(_, note)| note.end()).max();
+    start..end.unwrap_or(start)
+}
+
+/// A note as far from the end of the group that stays, which is `at`.
+fn from_end(note: &Note, fixed: Edge, at: i64) -> (i64, i64) {
+    let start = match fixed {
+        Edge::Start => note.start - at,
+        Edge::End => at - note.end(),
+    };
+    (start, note.length)
+}
+
+/// The least that stretching leaves of a note. One that is shorter already keeps its length.
+fn least(length: i64) -> i64 {
+    length.min(SHORTEST_STRETCHED)
+}
+
+/// The sizes that [`scale`] can give these notes, in ticks. `fixed` is the end of the group
+/// that stays. Nothing leaves the loop, and notes of one pitch never meet.
+pub fn sizes(notes: &[(NoteId, Note)], fixed: Edge, length: i64) -> RangeInclusive<i64> {
+    let span = span(notes);
+    let size = span.end - span.start;
+    let (at, room) = match fixed {
+        Edge::Start => (span.start, length - span.start),
+        Edge::End => (span.end, span.end),
+    };
+    // The size that keeps at least `needs` ticks in what is `has` ticks now.
+    let bound = |needs: i64, has: i64| {
+        let has = i128::from(has.max(1));
+        let bound = (i128::from(needs) * i128::from(size) + has - 1) / has;
+        i64::try_from(bound).unwrap_or(size)
+    };
+    let mut in_order: Vec<_> = notes
+        .iter()
+        .map(|(_, note)| (note.pitch, from_end(note, fixed, at)))
+        .collect();
+    in_order.sort_unstable();
+    let mut lowest = SHORTEST_STRETCHED;
+    for (i, &(pitch, (start, long))) in in_order.iter().enumerate() {
+        // The next of its pitch, or the far end, must stay clear of it.
+        let next = in_order.get(i + 1).filter(|(other, _)| *other == pitch);
+        let has = next.map_or(size, |(_, (next, _))| *next) - start;
+        lowest = lowest.max(bound(least(long), has));
+    }
+    lowest.min(size)..=room.max(size)
+}
+
+/// These notes with their starts and lengths in proportion, so that together they take up
+/// `size` ticks. `fixed` is the end of the group that stays. `size` must be one of
+/// [`sizes`]. A hit on a drum is never made longer than `longest_hit`, or than it is.
+pub fn scale(
+    notes: &[(NoteId, Note)],
+    fixed: Edge,
+    size: i64,
+    longest_hit: Option<i64>,
+) -> Vec<(NoteId, Note)> {
+    let span = span(notes);
+    let was = i128::from((span.end - span.start).max(1));
+    let to = |ticks: i64| {
+        let ticks = i128::from(ticks) * i128::from(size) / was;
+        i64::try_from(ticks).unwrap_or(0)
+    };
+    let at = match fixed {
+        Edge::Start => span.start,
+        Edge::End => span.end,
+    };
+    let scaled = notes.iter().map(|(id, note)| {
+        let (start, long) = from_end(note, fixed, at);
+        // Both ends are rounded the same way, so notes that only touch never overlap.
+        let mut length = (to(start + long) - to(start)).max(least(long));
+        if let Some(hit) = longest_hit {
+            length = length.min(long.max(hit));
+        }
+        let start = match fixed {
+            Edge::Start => at + to(start),
+            Edge::End => at - to(start) - length,
+        };
+        let note = Note {
+            start,
+            length,
+            ..*note
+        };
+        (*id, note)
+    });
+    scaled.collect()
 }
 
 /// How the part of a note moves that starts here and is this long. `moving` are those
@@ -437,6 +531,64 @@ mod tests {
         assert_eq!(starts(-50), [50, 200, 50, 450]);
         assert_eq!(starts(-9_999), [0, 200, 0, 0]);
         assert_eq!(starts(9_999), [160, 360, 100, 860]);
+    }
+
+    #[test]
+    fn a_group_stretches_in_proportion() {
+        let notes = with_ids(&[note(60, 1_000, 2_000), note(64, 2_000, 3_000)]);
+        let right = without_ids(scale(&notes, Edge::Start, 4_000, None));
+        assert_eq!(right, [note(60, 1_000, 3_000), note(64, 3_000, 5_000)]);
+        let left = without_ids(scale(&notes, Edge::End, 1_000, None));
+        assert_eq!(left, [note(60, 2_000, 2_500), note(64, 2_500, 3_000)]);
+        assert_eq!(scale(&notes, Edge::Start, 2_000, None), notes);
+        assert_eq!(sizes(&notes, Edge::Start, 10_000), 630..=9_000);
+        assert_eq!(sizes(&notes, Edge::End, 10_000), 630..=3_000);
+        // A hit keeps its length at most.
+        let hits = without_ids(scale(&notes, Edge::Start, 4_000, Some(100)));
+        assert_eq!(hits, [note(60, 1_000, 2_000), note(64, 3_000, 4_000)]);
+        // Two of one pitch stop before they meet.
+        let two = with_ids(&[note(60, 0, 1_000), note(60, 1_000, 2_000)]);
+        assert_eq!(sizes(&two, Edge::Start, 10_000), 630..=10_000);
+    }
+
+    #[test]
+    fn random_stretches_stay_in_the_loop_and_apart() {
+        let mut random = Random(0x1F83_D9AB_FB41_BD6B);
+        for turn in 0..10_000 {
+            let mut song = history(&[]);
+            let wanted = 2 + random.below(20);
+            for _ in 0..4 * wanted {
+                let start = random.below(LOOP);
+                let longest = 1 + random.below(60_000);
+                let end = (start + 1 + random.below(longest)).min(LOOP);
+                let new = note(60 + random.below(4) as u8, start, end);
+                let id = song.song().new_note_id();
+                // One that meets another is refused.
+                let _ = song.apply(Command::AddNote(CLIP(), id, new));
+            }
+            let mut chosen: Vec<_> = song.song().notes().collect();
+            chosen.retain(|_| random.below(3) > 0);
+            if chosen.is_empty() {
+                continue;
+            }
+            let fixed = [Edge::Start, Edge::End][random.below(2) as usize];
+            let allowed = sizes(&chosen, fixed, LOOP);
+            let size = match random.below(4) {
+                0 => *allowed.start(),
+                1 => *allowed.end(),
+                _ => allowed.start() + random.below(allowed.end() - allowed.start() + 1),
+            };
+            let placed = scale(&chosen, fixed, size, None);
+            for ((_, old), (_, new)) in chosen.iter().zip(&placed) {
+                assert!(new.start >= 0 && new.end() <= LOOP, "{new:?}, turn {turn}");
+                assert!(new.length >= old.length.min(315), "{new:?}, turn {turn}");
+            }
+            let after = drop_on(&mut song, &placed);
+            for (id, note) in &placed {
+                assert!(after.contains(&(id.number(), *note)), "turn {turn}");
+            }
+            assert!(!has_overlap(&after), "turn {turn}");
+        }
     }
 
     #[test]
