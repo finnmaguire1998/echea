@@ -37,10 +37,13 @@ impl<O: Output> Studio<O> {
         })
     }
 
-    /// Whether Copy or Paste is about the dial that has the keyboard.
+    /// Whether Copy or Paste is about the dial that has the keyboard. On a drum pad's dial
+    /// that was only clicked or turned, they still mean the pad.
     pub(super) fn acts_on_dial(&mut self, action: ActionId) -> bool {
         let copies = matches!(action, ActionId::Note(NoteAction::Copy | NoteAction::Paste));
-        copies && self.dial_at_focus().is_some()
+        copies
+            && self.dial_at_focus().is_some()
+            && (self.tree.shows_ring() || self.pad_with_keys(action).is_none())
     }
 
     /// Why "Back to the usual value" would do nothing now.

@@ -1449,6 +1449,7 @@ impl<O: Output> Studio<O> {
             return false;
         }
         if let ActionId::Note(note @ (NoteAction::Copy | NoteAction::Paste)) = action
+            && self.acts_on_dial(action)
             && let Some(dial) = self.dial_at_focus()
         {
             if note == NoteAction::Copy {
