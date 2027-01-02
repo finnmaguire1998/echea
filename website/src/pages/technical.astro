@@ -1,6 +1,5 @@
 ---
 import Base from '../layouts/Base.astro';
-import Next from '../components/Next.astro';
 
 // Figures for the code as it stood on 1 January 2027.
 // Echea counts 80,640 steps to a beat.
@@ -93,6 +92,4 @@ import { version } from '../release.js';
 <li><code>{name}</code><span>{does}</span><span class="lines">{lines} lines</span></li>
 ))}</ul>
 <p class="small note">Counted on 1 January 2027, including tests.</p></div></section>
-
-<Next path="features/" name="Features" about="What you can make with it today." />
 </Base>

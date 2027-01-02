@@ -1,0 +1,54 @@
+/* The header's menus and the map at the foot, in one file that every page shares. */
+header nav{display:flex;gap:clamp(0px,.8vw,8px)}
+header nav details{position:relative}
+header nav summary{display:flex;align-items:center;gap:7px;min-height:44px;padding:0 clamp(9px,1.2vw,13px);position:relative;isolation:isolate;white-space:nowrap;border-radius:99px;font-size:13px;color:var(--faint);cursor:pointer;user-select:none;-webkit-user-select:none;transition:color .25s}
+header nav summary::before{content:"";position:absolute;inset:8px 0;z-index:-1;border-radius:99px;transition:background .25s}
+header nav summary:hover,header nav details[open]>summary,header nav summary.here{color:var(--ink)}
+header nav details[open]>summary::before,header nav summary.here::before{background:var(--tile)}
+header nav summary:focus-visible{outline-offset:-5px;border-radius:99px}
+header nav summary svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .25s}
+header nav details[open]>summary svg{transform:rotate(180deg)}
+.drop{position:absolute;top:calc(100% + 4px);left:0;width:276px;padding:8px;border-radius:18px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 30px 60px -24px light-dark(rgb(0 0 0/.28),rgb(0 0 0/.85))}
+header nav details:nth-of-type(n+3) .drop{left:auto;right:0}
+/* Each link has a clip beside it, in one of the colours of the app's tracks. */
+header .drop a{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:11px;align-content:center;align-items:center;min-height:44px;padding:7px 10px;border-radius:11px;font-size:14px;line-height:1.3;color:var(--ink)}
+.drop a::before{content:"";width:12px;height:8px;border-radius:3px;background:var(--c);transform-origin:left;transition:transform .2s}
+.drop a:hover,.drop a[aria-current]{background:var(--tile)}.drop a:hover::before{transform:scaleY(1.6)}
+.drop a[aria-current]{font-weight:600}
+.drop small{grid-column:2;font-size:12.5px;font-weight:400;color:var(--faint)}
+.drop a:focus-visible{outline-offset:-3px;border-radius:11px}
+/* The line that plays down a menu as it opens. */
+.drop::before{content:"";position:absolute;left:10px;right:10px;top:4px;height:2px;border-radius:2px;background:var(--ac);opacity:0;pointer-events:none}
+@media(max-width:600px){
+.js header nav{display:none}
+.js header.open nav{display:flex;flex-direction:column;gap:0;position:absolute;top:100%;left:0;right:0;height:calc(100vh - var(--bar));height:calc(100dvh - var(--bar));overflow-y:auto;overscroll-behavior:contain;padding:12px max(7vw,24px) 32px;background:var(--bg)}
+header.open::before{background:var(--bg)}
+.js header nav details{position:static;flex:none;border-bottom:1px solid var(--line)}
+.js header nav summary{justify-content:space-between;min-height:68px;padding:0;font-size:30px;font-weight:600;letter-spacing:-.025em;color:var(--ink);border-radius:0}
+.js header nav summary::before{display:none}.js header nav summary.here{color:var(--ac)}
+.js header nav summary svg{width:16px;height:16px;color:var(--faint)}
+.js header .drop{position:static;width:auto;padding:0 0 12px;background:none;box-shadow:none}
+.js header .drop::before{display:none}
+.js header .drop a{font-size:18px;min-height:50px;padding-inline:4px}.js header .drop small{display:none}
+/* Without scripts a menu opens across the whole screen. */
+html:not(.js) header nav details{position:static}
+html:not(.js) header nav details .drop{left:8px;right:8px;top:100%;width:auto;max-height:calc(100vh - var(--bar));overflow-y:auto}
+}
+.map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 24px;padding-block:40px 28px}
+.map p{font-weight:600;color:var(--ink);padding-bottom:6px}.map a{display:flex;align-items:center;min-height:36px}
+.end{display:flex;flex-wrap:wrap;align-items:center;gap:0 22px;padding-block:14px 30px;border-top:1px solid var(--line)}.end span{margin-right:auto;padding-block:12px}.end a{padding-block:12px}
+@media(max-width:700px){.map{grid-template-columns:repeat(2,minmax(0,1fr))}.map a{min-height:44px}}
+@media(prefers-reduced-motion:no-preference){
+/* A menu unrolls, a line plays down it, and each link lands as the line reaches it. */
+details[open]>.drop{animation:unroll .34s cubic-bezier(.2,.8,.2,1) backwards;transform-origin:50% 0}
+details[open]>.drop::before{animation:playdown .5s cubic-bezier(.4,.1,.5,1)}
+details[open]>.drop a{animation:land .36s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i)*40ms + 50ms)}
+details[open]>.drop a::before{animation:fill .42s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i)*40ms + 110ms)}
+.hero .mid>*{animation:rise .9s cubic-bezier(.2,.7,.2,1) backwards}
+.hero .mid>:nth-child(2){animation-delay:.08s}.hero .mid>:nth-child(3){animation-delay:.16s}.hero .mid>:nth-child(4){animation-delay:.24s}
+.used{animation:fill 1.2s .3s cubic-bezier(.2,.7,.2,1) backwards}
+@supports(animation-timeline:view()){.stage .win{animation:grow linear both;animation-timeline:view();animation-range:entry 0% cover 42%}}
+}
+@keyframes unroll{from{opacity:0;transform:translateY(-10px) scale(.96);clip-path:inset(-60px -60px 100% -60px)}to{clip-path:inset(-60px)}}
+@keyframes land{from{opacity:0;transform:translateX(-14px)}}
+@keyframes playdown{from{top:4px;opacity:.9}80%{opacity:.5}to{top:calc(100% - 6px);opacity:0}}
