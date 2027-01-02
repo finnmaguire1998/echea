@@ -138,10 +138,12 @@ fn more_than_four_effects_are_behind_a_menu() {
     let more = t.fx(0).more;
     assert!(t.is_visible(more));
     assert_eq!(t.label_of(more), "+2 more");
-    t.fx_pick(more, "Turn off Echo 3");
+    t.fx_pick(more, "Echo 3");
+    t.choose_context("Turn off");
     assert_eq!(t.row_of(0)[5], "echo off");
     assert_eq!(t.chosen_track(), 1, "and the Mixer stays");
     t.fx_pick(t.fx(0).more, "Tone 2");
+    t.choose_context("Open");
     assert_eq!(t.chosen_track(), 0);
     assert_eq!(t.studio.shell().shown_panel(), SOUND);
 }
@@ -306,11 +308,13 @@ fn a_low_window_folds_the_list_and_takes_no_height_from_the_volumes() {
     assert_eq!(t.label_of(fold), "3 effects");
     assert!(t.is_visible(fold));
     assert!(!t.is_visible(t.fx(0).names[0]) && !t.is_visible(t.fx(0).add));
-    t.fx_pick(fold, "Turn off Tone");
+    t.fx_pick(fold, "Tone");
+    t.choose_context("Turn off");
     assert_eq!(t.row_of(0), ["echo", "tone off", "utility"]);
     t.fx_pick(t.fx(0).fold, "Add Echo");
     assert_eq!(t.row_of(0).len(), 4);
     t.fx_pick(t.fx(0).fold, "Echo 2");
+    t.choose_context("Open");
     assert_eq!(t.studio.shell().shown_panel(), SOUND);
 }
 
@@ -465,4 +469,71 @@ fn a_press_on_a_name_brings_the_sounds_own_window_forward() {
     t.studio.layout(t.size, &mut t.text);
     t.click_on(t.fx(0).names[0]);
     assert_eq!(t.studio.take_to_front(), Some(Place::Sound));
+}
+
+/// Every effect in a strip of a low window, moved from the menus.
+fn low_mixing() -> Test {
+    let mut t = Test::fx_mixing();
+    t.resize((640.0, 420.0));
+    t.fx_give(0, &[echo(), tone(), utility(), echo(), tone()]);
+    t.fx_give(2, &[tone(); 8]);
+    assert!(t.is_visible(t.fx(0).fold));
+    t
+}
+
+#[test]
+fn an_effect_of_the_folded_line_moves_up_and_down_as_one_step_each() {
+    let mut t = low_mixing();
+    t.fx_pick(t.fx(0).fold, "Utility");
+    t.choose_context("Move up");
+    assert_eq!(t.row_of(0), ["echo", "utility", "tone", "echo", "tone"]);
+    assert_eq!(t.focused(), Some(t.fx(0).fold), "the keys stay with it");
+    t.fx_pick(t.fx(0).fold, "Utility");
+    t.choose_context("Move down");
+    assert_eq!(t.row_of(0), ["echo", "tone", "utility", "echo", "tone"]);
+    t.undo();
+    assert_eq!(t.row_of(0), ["echo", "utility", "tone", "echo", "tone"]);
+    t.undo();
+    assert_eq!(t.row_of(0), ["echo", "tone", "utility", "echo", "tone"]);
+}
+
+#[test]
+fn the_ends_of_a_row_cannot_be_passed() {
+    let mut t = low_mixing();
+    t.fx_pick(t.fx(0).fold, "Echo");
+    let off = |t: &mut Test, name: &str| {
+        let items = t.context();
+        items
+            .iter()
+            .any(|item| item.label() == name && item.is_disabled())
+    };
+    assert!(off(&mut t, "Move up"));
+    assert!(!off(&mut t, "Move down"));
+    t.key(Key::Escape);
+    assert_eq!(t.focused(), Some(t.fx(0).fold));
+}
+
+#[test]
+fn an_effect_moves_or_copies_to_a_track_that_can_take_it() {
+    let mut t = low_mixing();
+    t.fx_pick(t.fx(0).fold, "Tone");
+    t.choose_context("Move to\u{2026}");
+    let tracks: Vec<_> = t
+        .context()
+        .iter()
+        .map(|item| item.label().to_owned())
+        .collect();
+    assert_eq!(tracks, ["B"], "C is full");
+    t.choose_context("B");
+    assert_eq!(t.row_of(0), ["echo", "utility", "echo", "tone"]);
+    assert_eq!(t.row_of(1), ["tone"]);
+    t.undo();
+    assert_eq!(t.row_of(0), ["echo", "tone", "utility", "echo", "tone"]);
+    assert!(t.row_of(1).is_empty());
+
+    t.fx_pick(t.fx(0).fold, "Utility");
+    t.choose_context("Copy to\u{2026}");
+    t.choose_context("B");
+    assert_eq!(t.row_of(0).len(), 5);
+    assert_eq!(t.row_of(1), ["utility"]);
 }

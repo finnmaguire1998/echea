@@ -11,6 +11,8 @@ use fq_time::{bar_at, bar_start};
 pub enum Go {
     /// Show these tracks.
     Tracks(Vec<TrackId>),
+    /// Show these muted tracks in the Mixer.
+    Muted(Vec<TrackId>),
     /// Show this pad of a drum track.
     Pad(TrackId, PadId),
     /// Show the card of this effect.
@@ -129,7 +131,7 @@ pub fn muted_tracks(song: &Song) -> Option<Finding> {
     };
     Some(Finding {
         muted: true,
-        ..Finding::new(words, Go::Tracks(ids))
+        ..Finding::new(words, Go::Muted(ids))
     })
 }
 

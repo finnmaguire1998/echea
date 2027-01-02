@@ -176,6 +176,8 @@ struct Pads {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Asked {
     Open(usize),
+    /// Offer what can be done with it, beside the control that was used.
+    Menu(usize, WidgetId),
     Switch(usize),
     Add(&'static str),
     Paste,
@@ -235,6 +237,8 @@ pub struct Mixer {
     /// The track in each strip.
     ids: Vec<TrackId>,
     chosen: usize,
+    /// Tracks whose strips are marked until a time, to show where they are.
+    marked: Option<(Vec<TrackId>, Instant)>,
     /// The highest level of the song since it started to play, where 1 is full.
     peak: f32,
     /// The effects of the track in each strip.
@@ -286,6 +290,7 @@ impl Mixer {
             pads: Vec::new(),
             shown: Vec::new(),
             open: BTreeSet::new(),
+            marked: None,
         }
     }
 
@@ -318,6 +323,34 @@ impl Mixer {
     /// The drum tracks whose pads are open.
     pub fn open_pads(&self) -> &BTreeSet<TrackId> {
         &self.open
+    }
+
+    /// Marks the strips of these tracks until this time.
+    pub fn mark(&mut self, tree: &mut Tree, tracks: Vec<TrackId>, until: Instant) {
+        self.marked = Some((tracks, until));
+        get::<Strips>(tree, self.strips_area).marked = marks(&self.ids, self.marked.as_ref());
+    }
+
+    /// Takes the marks away once their time has passed. Returns whether it did.
+    pub fn end_marks(&mut self, tree: &mut Tree, now: Instant) -> bool {
+        if self.marked.as_ref().is_none_or(|(_, until)| now < *until) {
+            return false;
+        }
+        self.marked = None;
+        get::<Strips>(tree, self.strips_area).marked.clear();
+        true
+    }
+
+    /// When the marks go, if there are any.
+    pub fn marks_end(&self) -> Option<Instant> {
+        self.marked.as_ref().map(|(_, until)| *until)
+    }
+
+    /// Whether the strip at this place is marked.
+    #[cfg(test)]
+    pub fn is_marked(&self, tree: &Tree, place: usize) -> bool {
+        let strips = tree.get::<Strips>(self.strips_area);
+        strips.is_some_and(|strips| strips.marked.get(place) == Some(&true))
     }
 
     /// Opens or closes the pads of a drum track.
@@ -386,6 +419,7 @@ impl Mixer {
         let pads = self.show_pads(tree, song, solo_pads);
         let strips = get::<Strips>(tree, self.strips_area);
         strips.count = self.ids.len();
+        strips.marked = marks(&self.ids, self.marked.as_ref());
         strips.pads = pads;
         strips.effects = self.effects.iter().map(Vec::len).collect();
         strips.chosen = self.chosen;
@@ -564,8 +598,7 @@ impl Mixer {
         let count = self.effects.get(place).map_or(0, Vec::len);
         if let Action::Chosen(item) = *action {
             return ids.chosen(id, item, count).map(|chosen| match chosen {
-                Chosen::Open(row) => Asked::Open(row),
-                Chosen::Switch(row) => Asked::Switch(row),
+                Chosen::Menu(row) => Asked::Menu(row, id),
                 Chosen::Add(kind) => Asked::Add(kind),
                 Chosen::Paste => Asked::Paste,
             });
@@ -751,6 +784,12 @@ fn show_names(effects: &mut Vec<Fx>, track: &Track) {
         .collect();
 }
 
+/// Which of the tracks, by place, are marked.
+fn marks(ids: &[TrackId], marked: Option<&(Vec<TrackId>, Instant)>) -> Vec<bool> {
+    let marked = marked.map_or(&[][..], |(tracks, _)| tracks);
+    ids.iter().map(|id| marked.contains(id)).collect()
+}
+
 /// A volume as a strip shows it, such as "−6.0" or "Off".
 fn value_text(db: f32) -> String {
     let text = control::shown(db.into(), "dB", true);
@@ -883,6 +922,8 @@ struct Strips {
     scroll: f32,
     /// A strip to bring into view at the next layout.
     reveal: Option<usize>,
+    /// Which strips are marked.
+    marked: Vec<bool>,
     /// The strip of a pad to bring into view, by its place among those of all tracks.
     reveal_pad: Option<usize>,
     /// The pads of each track.
@@ -1158,6 +1199,13 @@ impl Widget for Strips {
             if x >= area.x && x + STRIP <= area.x + area.w {
                 let below = Rect::new(x, area.y + area.h - bottom, STRIP, VALUE);
                 centred(scene, value, below, theme.text());
+            }
+        }
+        // A frame in the accent colour around each marked strip, as far as it shows.
+        for (place, _) in self.marked.iter().enumerate().filter(|(_, on)| **on) {
+            let frame = inside(left(place), STRIP);
+            if frame.w > 0.0 {
+                look::ring(scene, theme, frame, look::RADIUS);
             }
         }
         for (place, color) in self.colors.iter().enumerate() {

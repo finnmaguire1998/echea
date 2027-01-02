@@ -1074,7 +1074,10 @@ impl<O: Output> Studio<O> {
                         effect.map(|fx| ActionId::ShowEffect(fx.id))
                     }
                     // A drag and the keys that move, which have no button.
-                    InStrip::Lift(_) | InStrip::Drop(..) | InStrip::Step(..) => None,
+                    InStrip::Menu(..)
+                    | InStrip::Lift(_)
+                    | InStrip::Drop(..)
+                    | InStrip::Step(..) => None,
                 };
             }
             _ => {}

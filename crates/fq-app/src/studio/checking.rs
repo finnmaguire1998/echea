@@ -1,5 +1,7 @@
 //! Checks the song before it is exported, and shows what may be wrong.
 
+use std::time::{Duration, Instant};
+
 use fq_time::bar_start;
 
 use super::*;
@@ -8,6 +10,9 @@ use crate::{
     muted_file,
     song_check::{self, Finding, Go, Known, Lost},
 };
+
+/// How long the strips of muted tracks stay marked.
+pub(super) const MARK_TIME: Duration = Duration::from_secs(2);
 
 /// The window is open.
 pub struct Checking {
@@ -127,6 +132,17 @@ impl<O: Output> Studio<O> {
                 if let Some(place) = place {
                     self.set_expanded(false);
                     self.choose_place(place, text);
+                }
+            }
+            Go::Muted(tracks) => {
+                let place = tracks.first().and_then(|id| place_of(self, *id));
+                if let Some(place) = place {
+                    self.set_expanded(false);
+                    self.choose_place(place, text);
+                    self.show_mixer();
+                    let until = Instant::now() + MARK_TIME;
+                    self.mixer.mark(&mut self.tree, tracks, until);
+                    self.tracks.to_focus = Some(self.mixer.name(place));
                 }
             }
             Go::Pad(track, pad) => {

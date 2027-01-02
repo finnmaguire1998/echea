@@ -379,3 +379,28 @@ fn a_line_about_a_place_moves_the_cursor_there() {
     let cursor = t.studio.tracks.list.timeline().cursor();
     assert_eq!(cursor, fq_time::bar_start(2));
 }
+
+#[test]
+fn the_muted_line_opens_the_mixer_and_marks_every_muted_track_for_two_seconds() {
+    let mut t = Test::with_three();
+    for place in 0..3 {
+        t.mute_track(place);
+    }
+    t.export();
+    t.click_on(t.studio.check_window.line(0));
+    assert_eq!(t.studio.shell().shown_panel(), MIXER);
+    assert_eq!(t.chosen_track(), 0, "the first of them");
+    let marked = |t: &Test| {
+        let mixer = &t.studio.mixer;
+        [0, 1, 2].map(|place| mixer.is_marked(&t.studio.tree, place))
+    };
+    assert_eq!(marked(&t), [true; 3]);
+    let now = std::time::Instant::now();
+    let end = t.studio.mixer.marks_end().unwrap();
+    assert!(end > now && end <= now + std::time::Duration::from_secs(2));
+    assert!(!t.studio.mixer.end_marks(&mut t.studio.tree, now));
+    assert_eq!(marked(&t), [true; 3]);
+    assert!(t.studio.mixer.end_marks(&mut t.studio.tree, end));
+    assert_eq!(marked(&t), [false; 3]);
+    assert_eq!(t.studio.mixer.marks_end(), None);
+}

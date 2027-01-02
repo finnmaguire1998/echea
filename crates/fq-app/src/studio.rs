@@ -1585,6 +1585,7 @@ impl<O: Output> Studio<O> {
         let listed = self.follow_library();
         let listed = self.follow_preview() || listed;
         self.follow_export();
+        let unmarked = self.mixer.end_marks(&mut self.tree, Instant::now());
         let mut packs_changed = false;
         self.follow_packs(&mut packs_changed);
         let loaded = loaded || packs_changed;
@@ -1598,7 +1599,15 @@ impl<O: Output> Studio<O> {
         let size = self.tree.rect(self.ids.roll);
         let size = Size::new(size.w, size.h);
         scrolled |= self.roll().auto_scroll(size, Instant::now());
-        self.refresh() || turned || changed || helped || drifted || heard || scrolled || listed
+        self.refresh()
+            || turned
+            || changed
+            || helped
+            || drifted
+            || heard
+            || scrolled
+            || listed
+            || unmarked
     }
 
     pub fn wake(&self) -> Wake {
@@ -1647,8 +1656,10 @@ impl<O: Output> Studio<O> {
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
+        let marks = self.mixer.marks_end();
+        let marks = marks.map(|until| until.saturating_duration_since(now));
         let soonest = [
-            live, midi, sound, opening, export, notice, help, loading, output, reading,
+            live, midi, sound, opening, export, notice, help, loading, output, reading, marks,
         ];
         let soonest = soonest.into_iter().flatten().min();
         soonest.map_or(Wake::Never, Wake::After)

@@ -45,10 +45,8 @@ pub struct Fx {
 /// What an item of one of a strip's menus asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Chosen {
-    /// Show the card of the effect at this place.
-    Open(usize),
-    /// Turn the effect at this place off or on.
-    Switch(usize),
+    /// Offer what can be done with the effect at this place, which has no line of its own.
+    Menu(usize),
     Add(&'static str),
     Paste,
 }
@@ -143,20 +141,14 @@ impl FxIds {
         };
         let listed = |item: usize, from: usize| {
             let shown = count.saturating_sub(from);
-            if item < shown {
-                Some(Chosen::Open(from + item))
-            } else if item < 2 * shown {
-                Some(Chosen::Switch(from + item - shown))
-            } else {
-                None
-            }
+            (item < shown).then(|| Chosen::Menu(from + item))
         };
         if id == self.add {
             Some(added(item))
         } else if id == self.more {
             listed(item, SHOWN)
         } else if id == self.fold {
-            Some(listed(item, 0).unwrap_or_else(|| added(item - 2 * count)))
+            Some(listed(item, 0).unwrap_or_else(|| added(item - count)))
         } else {
             None
         }
@@ -174,17 +166,14 @@ fn set_items(menu: &mut MenuButton, items: Vec<MenuItem>) {
     }
 }
 
-/// A menu's items for the effects from `from`: one to show each card, then one to turn each
-/// off or on.
+/// A menu's items for the effects from `from`. Choosing one offers what can be done with it.
 fn opening(effects: &[Fx], from: usize) -> Vec<MenuItem> {
     let rest = &effects[from.min(effects.len())..];
-    let names = rest.iter().map(|effect| MenuItem::new(&*effect.name));
-    let switches = rest.iter().enumerate().map(|(place, effect)| {
-        let to = if effect.on { "off" } else { "on" };
-        let item = MenuItem::new(format!("Turn {to} {}", effect.name));
-        if place == 0 { item.line_above() } else { item }
-    });
-    names.chain(switches).collect()
+    let item = |effect: &Fx| {
+        let off = if effect.on { "" } else { " (off)" };
+        MenuItem::new(format!("{}{off}", effect.name))
+    };
+    rest.iter().map(item).collect()
 }
 
 /// An effect's name. A press sends [`Action::Pressed`]. A drag sends [`Action::Lifted`] and

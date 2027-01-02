@@ -16,6 +16,7 @@ use fq_ui::{
 };
 
 use super::in_key::PlayMode;
+use super::mixer_effects::EffectAction;
 use super::*;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
@@ -43,6 +44,18 @@ pub(super) enum Subject {
     Track(TrackId),
     /// The card of an effect.
     Effect(DeviceId),
+    /// An effect in a strip of the Mixer, chosen from the menu of the control `beside`.
+    MixerEffect {
+        track: TrackId,
+        effect: DeviceId,
+        beside: WidgetId,
+    },
+    /// The tracks that an effect can go on to.
+    MixerSend {
+        effect: DeviceId,
+        copy: bool,
+        beside: WidgetId,
+    },
     /// A sound in the Instruments panel.
     Sound(Sound),
     /// Keys suggested for the song. With a way to play, that starts once one is chosen.
@@ -86,6 +99,9 @@ enum Does {
     CutInTwo,
     Effect(effect_row::Choice),
     PasteEffect,
+    InStrip(EffectAction),
+    /// Moves or copies the effect to this track.
+    SendTo(TrackId),
     HearSound,
     UseSound,
     AddAsTrack,
@@ -461,6 +477,32 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::MixerEffect { track, effect, .. } => {
+                let on = self.song().effect(effect).is_some_and(Effect::is_on);
+                let (up, down) = self.can_step(track, effect);
+                let mut add = |name: &'static str, action, can| {
+                    menu.add(name, Does::InStrip(action), None, can);
+                };
+                add("Open", EffectAction::Open, true);
+                let switch = if on { "Turn off" } else { "Turn on" };
+                add(switch, EffectAction::Switch, true);
+                add("Move up", EffectAction::Up, up);
+                add("Move down", EffectAction::Down, down);
+                for (name, copy) in [("Move to\u{2026}", false), ("Copy to\u{2026}", true)] {
+                    let can = !self.tracks_that_take(effect, copy).is_empty();
+                    menu.add(
+                        name,
+                        Does::InStrip(EffectAction::Choose { copy }),
+                        None,
+                        can,
+                    );
+                }
+            }
+            Subject::MixerSend { effect, copy, .. } => {
+                for (id, name) in self.tracks_that_take(effect, copy) {
+                    menu.add(name, Does::SendTo(id), None, true);
+                }
+            }
             Subject::Sound(item) => {
                 let heard = self.sound.phrase() == Some((item.id, true));
                 let hear = if heard { "Pause" } else { "Hear it" };
@@ -596,7 +638,10 @@ impl<O: Output> Studio<O> {
             Some(Does::ConnectKnob | Does::DisconnectKnob) => knob.unwrap_or(subject),
             _ => subject,
         };
-        if let Subject::Knob { widget, .. } = subject {
+        if let Subject::MixerEffect { beside, .. } | Subject::MixerSend { beside, .. } = subject {
+            // Before what was chosen, which may open another menu or show another tab.
+            self.focus(beside, text);
+        } else if let Subject::Knob { widget, .. } = subject {
             self.focus(widget, text);
         } else if matches!(
             subject,
@@ -687,6 +732,20 @@ impl<O: Output> Studio<O> {
                         self.change_effects(AskedOfRow::Paste, None, text);
                     }
                     _ => {}
+                }
+            }
+            Subject::MixerEffect {
+                track,
+                effect,
+                beside,
+            } => {
+                if let Does::InStrip(action) = does {
+                    self.do_for_mixer_effect((track, effect), action, beside, text);
+                }
+            }
+            Subject::MixerSend { effect, copy, .. } => {
+                if let Does::SendTo(to) = does {
+                    self.send_from_menu(effect, to, copy, text);
                 }
             }
             Subject::Chord(ids) => {

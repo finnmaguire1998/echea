@@ -2,6 +2,7 @@
 
 use fq_model::{Chain, DeviceId, Effect, TrackId};
 
+use super::context::Subject;
 use super::*;
 use crate::{
     drop::Sign,
@@ -9,6 +10,19 @@ use crate::{
     mixer::Asked,
     track_list::short_name,
 };
+
+/// What the menu of an effect in a strip offers.
+#[derive(Clone, Copy)]
+pub(super) enum EffectAction {
+    Open,
+    Switch,
+    Up,
+    Down,
+    /// Ask which track to move or copy it to.
+    Choose {
+        copy: bool,
+    },
+}
 
 /// An effect whose name is being dragged.
 pub struct Held {
@@ -37,6 +51,16 @@ impl<O: Output> Studio<O> {
             Asked::Open(row) => {
                 if let Some(effect) = at(self, row) {
                     self.open_card(place, effect, text);
+                }
+            }
+            Asked::Menu(row, beside) => {
+                if let Some(effect) = at(self, row) {
+                    let subject = Subject::MixerEffect {
+                        track,
+                        effect,
+                        beside,
+                    };
+                    self.show_beside(subject, beside);
                 }
             }
             Asked::Switch(row) => {
@@ -97,6 +121,98 @@ impl<O: Output> Studio<O> {
                 }
             }
         }
+    }
+
+    /// Opens a menu below a control of a strip.
+    pub(super) fn show_beside(&mut self, subject: Subject, beside: WidgetId) -> bool {
+        let rect = self.tree.rect(beside);
+        self.show_context(subject, [rect.x, rect.y + rect.h])
+    }
+
+    /// Does what the menu of an effect in a strip asks for.
+    pub(super) fn do_for_mixer_effect(
+        &mut self,
+        (track, effect): (TrackId, DeviceId),
+        action: EffectAction,
+        beside: WidgetId,
+        text: &mut TextSystem,
+    ) {
+        let Some((place, row)) = self.place_of_effect(track, effect) else {
+            return;
+        };
+        match action {
+            EffectAction::Open => self.open_card(place, effect, text),
+            EffectAction::Switch => {
+                let on = self.song().effect(effect).is_some_and(Effect::is_on);
+                self.edit_from_mixer(Command::SwitchEffect(effect, !on), text);
+            }
+            EffectAction::Up => {
+                self.move_in_strip(effect, track, row.saturating_sub(1), text);
+            }
+            EffectAction::Down => {
+                self.move_in_strip(effect, track, row + 1, text);
+            }
+            EffectAction::Choose { copy } => {
+                let subject = Subject::MixerSend {
+                    effect,
+                    copy,
+                    beside,
+                };
+                self.show_beside(subject, beside);
+            }
+        }
+    }
+
+    /// The place of the track, and of the effect on it.
+    pub(super) fn place_of_effect(
+        &self,
+        track: TrackId,
+        effect: DeviceId,
+    ) -> Option<(usize, usize)> {
+        let mut tracks = self.song().tracks().enumerate();
+        let (place, (_, found)) = tracks.find(|(_, (id, _))| *id == track)?;
+        let row = found.effects().position(|(id, _)| id == effect)?;
+        Some((place, row))
+    }
+
+    /// The other tracks that can take this effect, by moving or by copying it.
+    pub(super) fn tracks_that_take(&self, effect: DeviceId, copy: bool) -> Vec<(TrackId, String)> {
+        let Some(found) = self.song().effect(effect) else {
+            return Vec::new();
+        };
+        let tracks = self.song().tracks();
+        let others = tracks.filter(|(id, track)| {
+            let has = track.effects().any(|(other, _)| other == effect);
+            !has && self.send_refusal(found, *id, copy).is_none()
+        });
+        others
+            .map(|(id, track)| (id, short_name(track.info())))
+            .collect()
+    }
+
+    /// Whether an effect can go up, and down, in its strip.
+    pub(super) fn can_step(&self, track: TrackId, effect: DeviceId) -> (bool, bool) {
+        let Some(found) = self.song().track(track) else {
+            return (false, false);
+        };
+        let row: Vec<_> = found.effects().collect();
+        let notes = on_notes(&row);
+        let at = row.iter().position(|(id, _)| *id == effect);
+        let Some(at) = at.filter(|at| notes != Some(*at)) else {
+            return (false, false);
+        };
+        let first = usize::from(notes.is_some());
+        (at > first, at + 1 < row.len())
+    }
+
+    pub(super) fn send_from_menu(
+        &mut self,
+        effect: DeviceId,
+        to: TrackId,
+        copy: bool,
+        text: &mut TextSystem,
+    ) {
+        self.send_from_mixer(effect, to, copy, text);
     }
 
     /// Gives the keyboard to the name of this effect, wherever it is now.
