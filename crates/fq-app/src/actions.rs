@@ -1456,6 +1456,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.keep_part",
             "song.export",
             "song.share_last",
             "song.start_empty",

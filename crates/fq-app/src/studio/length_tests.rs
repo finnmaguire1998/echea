@@ -621,6 +621,10 @@ fn no_menu_or_find_entry_says_part_for_a_clip() {
     let mut t = Test::new();
     // Every name in Find and the menus, and why one cannot be used now.
     for entry in t.studio.entries() {
+        // A kept part is a thing of its own, with its sound, and not a clip.
+        if entry.action == ActionId::KeepPart {
+            continue;
+        }
         let said = format!("{} {}", entry.name, entry.reason.unwrap_or_default());
         let words = said.split(|c: char| !c.is_alphabetic());
         let part = words
@@ -672,6 +676,8 @@ fn no_menu_or_length_message_says_part_for_a_clip() {
         for text in said_in(source) {
             // A stretch of the song, and not a clip.
             let text = text.replace("the part of the song", "");
+            // A kept part is a thing of its own, with its sound, and not a clip.
+            let text = text.replace("Keep this part…", "");
             let mut words = text.split(|c: char| !c.is_alphabetic());
             let part = words.any(|word| ["part", "parts"].contains(&&*word.to_lowercase()));
             assert!(!part, "{text:?}");
