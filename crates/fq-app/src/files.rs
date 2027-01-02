@@ -58,6 +58,8 @@ pub enum Request {
     ChoosePlace {
         name: String,
         extension: &'static str,
+        /// Why the window is open, if that needs saying.
+        message: Option<&'static str>,
     },
     /// Let the user choose sound files, or only one. Reply with their paths.
     ChooseSounds {
@@ -575,12 +577,13 @@ impl Files {
     }
 
     /// Asks where to put the sound. Does nothing if something else is being asked.
-    pub fn ask_where_to_export(&mut self) {
+    pub fn ask_where_to_export(&mut self, name: &str, message: Option<&'static str>) {
         if self.waiting.is_none() {
             self.waiting = Some(Waiting::ExportPlace);
             self.requests.push_back(Request::ChoosePlace {
-                name: format!("{}.{SOUND}", self.name()),
+                name: format!("{name}.{SOUND}"),
                 extension: SOUND,
+                message,
             });
         }
     }
@@ -652,6 +655,7 @@ impl Files {
             self.requests.push_back(Request::ChoosePlace {
                 name: format!("{name}.{MIDI}"),
                 extension: MIDI,
+                message: None,
             });
         }
     }
@@ -894,6 +898,7 @@ impl Files {
         self.requests.push_back(Request::ChoosePlace {
             name,
             extension: EXTENSION,
+            message: None,
         });
     }
 

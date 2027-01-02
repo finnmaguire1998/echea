@@ -123,6 +123,38 @@ fn render_frames(mut playback: Playback, block: usize, frames: usize) -> Sides {
 /// The samples for the left and for the right.
 pub type Sides = (Vec<f32>, Vec<f32>);
 
+/// Part of a song to write, in ticks from the start of the song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    pub from: i64,
+    pub to: i64,
+    /// Whether to carry on after `to` until the sound has faded. No note starts there. If
+    /// not, the sound lasts exactly from `from` to `to`.
+    pub ring_out: bool,
+}
+
+/// Writes only a stretch of the song. It starts with what the song plays there when it is
+/// played from its start, so earlier notes and echoes are in it. Without `ring_out`, the
+/// last 5 ms fade, so that there is no click. Otherwise as [`render_to_end`].
+///
+/// # Panics
+///
+/// Panics if an instrument does.
+pub fn render_stretch(
+    song: &Song,
+    sounds: &Sounds,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    sample_rate: u32,
+    stretch: Stretch,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+) -> Result<Option<Sides>, PatternError> {
+    if sample_rate == 0 {
+        return Err(PatternError::BadTiming);
+    }
+    let playback = playback(sample_rate, BLOCK, make_device);
+    export(song, sounds, playback, sample_rate, Some(stretch), carry_on)
+}
+
 /// Plays the song once, from the start of the first clip to the end of the last, whatever the
 /// loop is. Then it carries on until the sound has faded.
 ///
@@ -146,15 +178,16 @@ pub fn render_to_end(
         return Err(PatternError::BadTiming);
     }
     let playback = playback(sample_rate, BLOCK, make_device);
-    export(song, sounds, playback, sample_rate, carry_on)
+    export(song, sounds, playback, sample_rate, None, carry_on)
 }
 
-/// Does the rest of [`render_to_end`]. The engine must be new, and take blocks of [`BLOCK`].
+/// Does the rest of [`render_to_end`] and [`render_stretch`]. The engine must be new, and take blocks of [`BLOCK`].
 fn export(
     song: &Song,
     sounds: &Sounds,
     playback: Playback,
     sample_rate: u32,
+    stretch: Option<Stretch>,
     carry_on: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Option<Sides>, PatternError> {
     let mut song = song.clone();
@@ -172,6 +205,8 @@ fn export(
             .chain(sounds)
     });
     let first = starts.min().unwrap_or(0);
+    // A stretch is heard as it is after playing from the start, which may be silence.
+    let first = stretch.map_or(first, |stretch| first.min(stretch.from));
     let Playback {
         mut engine,
         mut band,
@@ -180,9 +215,19 @@ fn export(
     // Everything comes out of the engine this much later. All the times below are the
     // engine's, and the start is left out at the end.
     let late = band.latency_samples() as usize;
-    let ticks = (song.end() - first) as f64;
+    let per_tick = song.tempo().samples_per_tick(sample_rate.into());
     // The players round in the same way.
-    let end = (ticks * song.tempo().samples_per_tick(sample_rate.into())).round() as usize;
+    let samples = |ticks: i64| (ticks as f64 * per_tick).round() as usize;
+    // `skip` samples come before what is kept, and stopping is at `end`.
+    let (skip, end) = match stretch {
+        // Its length depends only on the length of the stretch, so that it can go round.
+        Some(Stretch { from, to, .. }) => {
+            let skip = samples(from - first);
+            (skip, skip + samples(to - from))
+        }
+        None => (0, samples(song.end() - first)),
+    };
+    let ring_out = stretch.is_none_or(|stretch| stretch.ring_out);
     let rate = sample_rate as usize;
     // An echo can follow after a long silence, so wait for it.
     let mut effects = song.tracks().flat_map(|(_, track)| {
@@ -194,7 +239,13 @@ fn export(
     } else {
         0
     };
-    let most = end + late + LONGEST_END_SECONDS * rate;
+    let longest = if ring_out {
+        LONGEST_END_SECONDS * rate
+    } else {
+        0
+    };
+    let most = end + late + longest;
+    let start_of_sound = late + skip;
     let (mut left, mut right) = (Vec::new(), Vec::new());
     // How long both sides have been quiet since the end of the song was heard.
     let mut quiet = 0;
@@ -202,13 +253,15 @@ fn export(
         let from = left.len();
         let share = if from < end {
             SONG_SHARE * from as f64 / end as f64
+        } else if !ring_out {
+            SONG_SHARE
         } else {
             SONG_SHARE + (1.0 - SONG_SHARE) * (from - end) as f64 / (most - end) as f64
         };
         if !carry_on(share as f32) {
             return Ok(None);
         }
-        if from == end {
+        if from == end && ring_out {
             band.stop();
             let stopped = band.update(&song, sounds).map_err(|error| error.error)?;
             assert!(stopped, "every player has read its messages");
@@ -219,7 +272,7 @@ fn export(
         right.resize(to, 0.0);
         engine.render(&mut left[from..], &mut right[from..]);
         check_whole(&band);
-        if from < end {
+        if from < end || !ring_out {
             continue;
         }
         for i in from.max(end + late)..to {
@@ -229,8 +282,8 @@ fn export(
                 // Nothing came, so the wait for it is not part of the sound.
                 left.truncate(i + 1 - gap);
                 right.truncate(i + 1 - gap);
-                left.drain(..late);
-                right.drain(..late);
+                left.drain(..start_of_sound);
+                right.drain(..start_of_sound);
                 // What is left is too quiet to hear, but must not end with a step.
                 fade_out(&mut left, rate / 100);
                 fade_out(&mut right, rate / 100);
@@ -238,10 +291,12 @@ fn export(
             }
         }
     }
-    left.drain(..late);
-    right.drain(..late);
-    fade_out(&mut left, rate);
-    fade_out(&mut right, rate);
+    left.drain(..start_of_sound);
+    right.drain(..start_of_sound);
+    // A sound that never ends fades for a second. One that is cut has a 5 ms fade.
+    let fade = if ring_out { rate } else { rate / 200 };
+    fade_out(&mut left, fade);
+    fade_out(&mut right, fade);
     Ok(Some((left, right)))
 }
 
@@ -1286,5 +1341,99 @@ mod tests {
         assert!(playback.band.update(&song, &sounds).unwrap());
         playback.engine.render(&mut [0.0; 64], &mut [0.0; 64]);
         assert_eq!(down.lock().unwrap().len(), 0);
+    }
+
+    fn whole(song: &Song) -> Sides {
+        let sound = render_to_end(song, &Sounds::default(), synth, RATE, &mut |_| true);
+        sound.unwrap().unwrap()
+    }
+
+    fn part(song: &Song, from: i64, to: i64, ring_out: bool) -> Sides {
+        let stretch = Stretch { from, to, ring_out };
+        let sound = render_stretch(song, &Sounds::default(), synth, RATE, stretch, &mut |_| {
+            true
+        });
+        sound.unwrap().unwrap()
+    }
+
+    const BAR: i64 = 16 * TICKS_PER_SIXTEENTH;
+
+    #[test]
+    fn a_stretch_without_a_tail_lasts_exactly_its_bars() {
+        let mut song = melody();
+        song.apply(Command::SetTempo(Tempo::new(120.0).unwrap()))
+            .unwrap();
+        let stretch = Stretch {
+            from: 0,
+            to: 8 * BAR,
+            ring_out: false,
+        };
+        let sound = render_stretch(
+            &song,
+            &Sounds::default(),
+            synth,
+            48_000,
+            stretch,
+            &mut |_| true,
+        );
+        let (left, right) = sound.unwrap().unwrap();
+        assert_eq!((left.len(), right.len()), (768_000, 768_000));
+    }
+
+    #[test]
+    fn a_stretch_sounds_as_the_song_does_there() {
+        let song = melody();
+        let (all, _) = whole(&song);
+        // From the middle of a note, so that it began before the stretch.
+        let (from, to) = (BAR / 32, BAR);
+        let samples = |ticks: i64| {
+            (ticks as f64 * song.tempo().samples_per_tick(RATE.into())).round() as usize
+        };
+        let (left, _) = part(&song, from, to, false);
+        assert_eq!(left.len(), samples(to - from));
+        let fade = RATE as usize / 200;
+        let same = left.len() - fade;
+        assert!(left[..same] == all[samples(from)..samples(from) + same]);
+        assert!(left.iter().any(|s| s.abs() > 0.01));
+    }
+
+    #[test]
+    fn a_cut_stretch_ends_without_a_click() {
+        let stretch = Stretch {
+            from: 0,
+            to: BAR,
+            ring_out: false,
+        };
+        let sound = render_stretch(
+            &melody(),
+            &Sounds::default(),
+            |_, _| Box::new(Drone),
+            RATE,
+            stretch,
+            &mut |_| true,
+        );
+        let (left, right) = sound.unwrap().unwrap();
+        let fade = left.len() - RATE as usize / 200;
+        assert!(left[..fade].iter().all(|s| *s == 0.5));
+        assert_eq!((left.last(), right.last()), (Some(&0.0), Some(&0.0)));
+    }
+
+    #[test]
+    fn a_stretch_can_ring_out_and_no_note_starts_after_it() {
+        let song = melody();
+        let (cut, _) = part(&song, 0, BAR / 2, false);
+        let (rung, _) = part(&song, 0, BAR / 2, true);
+        assert!(rung.len() > cut.len());
+        let end = rung.len() - RATE as usize / 2;
+        assert!(rung[end..].iter().all(|s| s.abs() < FADED));
+    }
+
+    #[test]
+    fn a_stretch_before_and_after_the_clips_is_silent() {
+        let song = melody();
+        let after = song.end();
+        let (left, right) = part(&song, after + BAR, after + 2 * BAR, false);
+        assert!(left.iter().chain(&right).all(|s| *s == 0.0));
+        assert!(!left.is_empty());
     }
 }

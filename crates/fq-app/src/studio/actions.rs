@@ -2,6 +2,7 @@
 
 use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
+use crate::export_choice::Which;
 use fq_devices::{
     drum_kit, one_drum,
     presets::{KITS, PRESETS},
@@ -125,6 +126,12 @@ pub fn song_items(
         }
     });
     items.collect()
+}
+
+/// What the menu beside Export does, by the place of the item.
+fn export_action(item: usize) -> Option<ActionId> {
+    let parts = [Which::Whole, Which::Loop, Which::Bars].map(ActionId::ExportPart);
+    parts.into_iter().chain([ActionId::ExportFade]).nth(item)
 }
 
 /// What "More" beside the notes has. Quantise and Reshape are there while their own buttons
@@ -420,6 +427,11 @@ impl<O: Output> Studio<O> {
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
+            ActionId::ExportAgain => "Export again",
+            ActionId::ExportPart(Which::Whole) => "Export from start to end",
+            ActionId::ExportPart(Which::Loop) => "Export only the loop",
+            ActionId::ExportPart(Which::Bars) => "Export from bar to bar",
+            ActionId::ExportFade => "Let the last sounds fade",
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
@@ -622,6 +634,15 @@ impl<O: Output> Studio<O> {
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
+            ActionId::ExportFade => {
+                let part = self.export_options.choice.which != Which::Whole;
+                (part, "The whole song always fades.")
+            }
+            ActionId::ExportAgain if self.is_exporting() => (false, "An export is running."),
+            ActionId::ExportAgain if self.song().notes().next().is_none() => {
+                (false, "Add a note first.")
+            }
+            ActionId::ExportAgain => (self.last_export().is_some(), "Export the song first."),
             ActionId::Export => {
                 let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
@@ -943,7 +964,10 @@ impl<O: Output> Studio<O> {
                 action.or_else(replace).or_else(preset)
             }
             Action::Chosen(item) if id == ids.song_menu => {
-                song_actions(self.files.has_start()).get(item).copied()
+                // Then what the menu beside Export has, while it does not fit.
+                let actions = song_actions(self.files.has_start());
+                let after = item.checked_sub(actions.len());
+                after.map_or_else(|| actions.get(item).copied(), export_action)
             }
             Action::Chosen(item) if id == ids.length => match part_length::BARS.get(item) {
                 Some(bars) => Some(ActionId::PartLength(*bars)),
@@ -956,6 +980,7 @@ impl<O: Output> Studio<O> {
                 let auto = || Auto::ALL.get(item - GridSize::ALL.len()).copied();
                 size.or_else(|| auto().map(ActionId::AutoGrid))
             }
+            Action::Chosen(item) if id == ids.export_menu => export_action(item),
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
                 _ => Some(ActionId::ClickOnlyRecording),
@@ -1103,6 +1128,8 @@ impl<O: Output> Studio<O> {
             self.ids.length_field,
             self.ids.position_field,
             self.instruments.field(),
+            self.ids.bars_fields[0],
+            self.ids.bars_fields[1],
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
     }
@@ -1190,7 +1217,15 @@ impl<O: Output> Studio<O> {
             ActionId::ImportMidi => self.files.ask_for_midi(),
             ActionId::SaveClipMidi => self.save_clip_midi(),
             ActionId::SaveSongMidi => self.save_song_midi(),
+            ActionId::ExportPart(which) => self.choose_export(which, text),
+            ActionId::ExportFade => self.export_options.choice.toggle_fade(),
+            ActionId::ExportAgain => {
+                self.close_bars_box(true);
+                self.export_again();
+                return false;
+            }
             ActionId::Export => {
+                self.close_bars_box(true);
                 self.export_or_cancel();
                 return false;
             }

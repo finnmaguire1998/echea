@@ -184,7 +184,9 @@ fn nothing_overlaps_or_leaves_the_window() {
 fn bar(t: &Test) -> Vec<WidgetId> {
     let parts = t.studio.ids.parts();
     let items = parts.middle.iter().chain(&parts.right);
-    items.map(|item| item.id).collect()
+    // The menu beside Export is not there while it does not fit.
+    let shown = |id: &WidgetId| *id != t.studio.ids.export_menu || t.is_visible(*id);
+    items.map(|item| item.id).filter(shown).collect()
 }
 
 fn bar_rects(t: &Test) -> Vec<Rect> {
@@ -224,7 +226,9 @@ fn playback_is_in_the_middle_of_the_window() {
                 assert!(gap >= 4.0, "{gap} after {i} in {size:?}");
             }
             let parts = t.studio.ids.parts();
-            for item in parts.middle.iter().chain(&parts.right) {
+            let shown = bar(&t);
+            let items = parts.middle.iter().chain(&parts.right);
+            for item in items.filter(|item| shown.contains(&item.id)) {
                 assert!(t.is_visible(item.id) || item.id == t.studio.ids.position);
                 assert_eq!(rect(item.id).w, item.width);
             }
@@ -1264,6 +1268,7 @@ fn tab_visits_everything_in_order() {
         redo,
         song_menu,
         export,
+        export_menu,
         find,
         divider,
         tabs,
@@ -1305,6 +1310,7 @@ fn tab_visits_everything_in_order() {
         undo,
         redo,
         export,
+        export_menu,
         find,
         close,
         search,
@@ -1577,7 +1583,8 @@ fn the_songs_menu_does_what_the_buttons_did() {
             MenuItem::new("Use this song for new songs").line_above(),
             item("Export", "⌘E").line_above(),
         ];
-        assert_eq!(t.studio.song_menu().menu.items(), items);
+        // After these come the choices of the menu beside Export, while that does not fit.
+        assert_eq!(t.studio.song_menu().menu.items()[..items.len()], items);
         let choose = |t: &mut Test, item: usize| {
             t.focus(t.studio.ids.song_menu);
             t.key(Key::Enter);
