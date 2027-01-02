@@ -1362,7 +1362,7 @@ const OPEN: u8 = 46;
 
 impl Folder {
     /// A new song with a drum track, whose pads show.
-    fn rack(&self) -> Test {
+    pub(super) fn rack(&self) -> Test {
         let mut t = self.start();
         t.resize((1280.0, 800.0));
         t.add_with(1);
@@ -1384,7 +1384,7 @@ impl Test {
         (id, pad.clone())
     }
 
-    fn drop_on_pad(&mut self, files: &[PathBuf], note: u8) {
+    pub(super) fn drop_on_pad(&mut self, files: &[PathBuf], note: u8) {
         self.drop_at(files, Some(self.on_pad(note)));
         self.wait_for_sounds();
     }

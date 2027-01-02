@@ -2,11 +2,11 @@
 
 use std::f64::consts::{PI, TAU};
 
-use fq_devices::{drum_kit::DrumKit, one_drum};
+use fq_devices::one_drum;
 use fq_engine::{
     device::{
-        Device, DeviceEvent, EventBuffer, NoteKey, ProcessConfig, ProcessContext, TimedEvent,
-        Transport,
+        Device, DeviceEvent, EventBuffer, NoteKey, ParameterId, ParameterKind, ProcessConfig,
+        ProcessContext, TimedEvent, Transport,
     },
     plan::StereoMut,
 };
@@ -166,8 +166,12 @@ fn nearly_all_single_notes_get_their_key_and_no_note_a_wrong_one() {
     );
 }
 
-/// One hit of a drum of the app, for a second.
 fn hit(device: &mut dyn Device, pitch: u8) -> Vec<f32> {
+    hit_with(device, pitch, &[])
+}
+
+/// One hit of a drum of the app, for a second, with these dials turned.
+fn hit_with(device: &mut dyn Device, pitch: u8, dials: &[(ParameterId, f32)]) -> Vec<f32> {
     let frames = RATE as usize;
     device.prepare(&ProcessConfig {
         sample_rate: f64::from(RATE),
@@ -180,6 +184,15 @@ fn hit(device: &mut dyn Device, pitch: u8) -> Vec<f32> {
         velocity: 110,
     };
     let mut sent = EventBuffer::new(1);
+    let turn = |&(id, value): &(ParameterId, f32)| TimedEvent {
+        frame: 0,
+        event: DeviceEvent::SetParameter { id, value },
+    };
+    let mut events: Vec<_> = dials.iter().map(turn).collect();
+    events.push(TimedEvent {
+        frame: 0,
+        event: on,
+    });
     device.process(ProcessContext {
         inputs: &[],
         output: StereoMut {
@@ -206,9 +219,19 @@ fn drum_hits() -> Vec<(String, Vec<f32>)> {
         let mut drum = one_drum::OneDrum::with_id(id).unwrap();
         all.push((id.to_owned(), hit(&mut drum, 60)));
     }
-    for place in &fq_devices::drum_kit::PLACES {
-        let mut kit = DrumKit::new();
-        all.push((format!("kit {}", place.name), hit(&mut kit, place.pitch)));
+    // Six more, each with all its dials three quarters of the way up. The drum kit's own
+    // sounds would be the same six as above again.
+    for (_, id) in one_drum::IDS.iter().take(6) {
+        let mut drum = one_drum::OneDrum::with_id(id).unwrap();
+        let dials = drum.descriptor().parameters.clone();
+        let turned: Vec<_> = dials
+            .iter()
+            .filter_map(|dial| match dial.kind {
+                ParameterKind::Number { min, max, .. } => Some((dial.id, min + 0.75 * (max - min))),
+                _ => None,
+            })
+            .collect();
+        all.push((format!("{id}, turned up"), hit_with(&mut drum, 60, &turned)));
     }
     // Two made from noise and a short thud, as many recorded hits sound.
     let mut random = noise(3);

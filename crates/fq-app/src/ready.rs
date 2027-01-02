@@ -180,10 +180,34 @@ pub struct Record {
 }
 
 impl Record {
-    /// What the card says, while the sampler is still as this left it.
+    /// Whether it is about this file on a sampler.
+    pub fn is_about(&self, zone: &Zone) -> bool {
+        self.zone.sound == zone.sound
+    }
+
+    /// Whether it is about exactly this part of the file.
+    pub fn is_of(&self, zone: &Zone) -> bool {
+        self.zone == *zone
+    }
+
+    /// What the card says, while the sampler still plays the part that this chose, unless all
+    /// of it has been taken back.
     pub fn words(&self, song: &Song, device: DeviceId) -> Option<&str> {
-        let is_same = song.zone(device) == Some(&self.zone) && set(song, device) == self.after;
-        is_same.then_some(&self.words)
+        let is_taken_back = self.after != self.before && set(song, device) == self.before;
+        let is_there = song.zone(device).is_some_and(|zone| self.is_of(zone));
+        (is_there && !is_taken_back).then_some(&self.words)
+    }
+
+    /// Gives the sampler the whole file and its own settings again, whatever has been turned
+    /// since. Empty if it has both already.
+    pub fn as_it_was(&self, song: &Song, device: DeviceId) -> Vec<Command> {
+        let whole = Zone::whole(self.zone.sound.clone());
+        let mut edits = Vec::new();
+        if song.zone(device) != Some(&whole) {
+            edits.push(Command::SetZone(device, Some(Box::new(whole))));
+        }
+        edits.extend(changes(device, set(song, device), self.before));
+        edits
     }
 
     /// What takes back the settings that this made, before the sampler gets another sound.
@@ -195,14 +219,6 @@ impl Record {
             false => now[i],
         });
         changes(device, now, back).collect()
-    }
-
-    /// Gives the sampler the whole file and its own settings again.
-    pub fn as_it_was(&self, device: DeviceId) -> Vec<Command> {
-        let whole = Box::new(Zone::whole(self.zone.sound.clone()));
-        let mut edits = vec![Command::SetZone(device, Some(whole))];
-        edits.extend(changes(device, self.after, self.before));
-        edits
     }
 }
 

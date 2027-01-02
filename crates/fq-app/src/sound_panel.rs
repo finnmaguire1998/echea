@@ -145,7 +145,7 @@ pub struct SoundPanel {
     /// Whether an effect has been copied, so that "Paste effect" can be chosen.
     pub can_paste: bool,
     /// What was done to samplers when their sounds came in, until the song is closed.
-    ready: BTreeMap<DeviceId, Record>,
+    ready: BTreeMap<DeviceId, Vec<Record>>,
     /// One for each kind of instrument that has been shown.
     instruments: Vec<Instrument>,
     /// Which of them is shown.
@@ -572,13 +572,25 @@ impl SoundPanel {
 
     /// What was done to these samplers when their sounds came in.
     pub fn made_ready(&mut self, records: Vec<(DeviceId, Record)>) {
-        self.ready.extend(records);
+        for (device, record) in records {
+            // One for each file, so that undo finds the one of the sound that it brings back.
+            self.ready.entry(device).or_default().push(record);
+        }
     }
 
     /// What takes back what was done to this sampler, before it gets another sound.
     pub fn hand_back(&self, song: &Song, device: DeviceId) -> Vec<Command> {
-        let done = self.ready.get(&device);
+        let done = self.record(song, device);
         done.map_or_else(Vec::new, |done| done.hand_back(song, device))
+    }
+
+    /// What was last done to the file that this sampler has now.
+    fn record(&self, song: &Song, device: DeviceId) -> Option<&Record> {
+        let zone = song.zone(device)?;
+        let all = self.ready.get(&device)?;
+        let mut newest = all.iter().rev();
+        let exact = newest.find(|record| record.is_of(zone));
+        exact.or_else(|| all.iter().rev().find(|record| record.is_about(zone)))
     }
 
     /// Another song was opened.
@@ -662,10 +674,9 @@ impl SoundPanel {
         let file = zone.map(|zone| &zone.sound);
         let heard = file.map_or(Heard::default(), |sound| heard(&sound.file));
         let device = pad.map_or(shown.instrument().0, |pad| pad.instrument().0);
-        let done = self.ready.get(&device);
-        let done = done.and_then(|done| {
-            let words = done.words(song, device)?;
-            Some((words, done.as_it_was(device)))
+        let done = self.record(song, device).and_then(|done| {
+            let words = done.words(song, device)?.to_owned();
+            Some((words, done.as_it_was(song, device)))
         });
         changed |= self.instruments[self.shown].show_file(tree, file, sound, heard, done);
 
@@ -1825,7 +1836,7 @@ impl Instrument {
         sound: Option<&SoundFile>,
         controls: &Sound,
         heard: Heard,
-        done: Option<(&str, Vec<Command>)>,
+        done: Option<(String, Vec<Command>)>,
     ) -> bool {
         let Some(file) = &mut self.file else {
             return false;
@@ -1837,7 +1848,7 @@ impl Instrument {
         let done = done.filter(|_| heard.trouble.is_none());
         // What was done to it takes the place of its length, until something changes.
         let about = match &done {
-            Some((words, _)) => (*words).to_owned(),
+            Some((words, _)) => words.clone(),
             None => sound.map_or(String::new(), |sound| about_file(sound, heard.stereo)),
         };
         let undo = done.map_or_else(Vec::new, |(_, undo)| undo);
