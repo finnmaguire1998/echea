@@ -61,6 +61,8 @@ impl Test {
         let (_, popup) = self.studio.tree.popup().expect("the menu is open");
         match by {
             Mouse => {
+                // So many effects do not all fit, and "Paste effect" is the last.
+                self.key(Key::End);
                 let point = [popup.x + 20.0, popup.y + popup.h - 17.0];
                 self.drag(point, point);
             }
