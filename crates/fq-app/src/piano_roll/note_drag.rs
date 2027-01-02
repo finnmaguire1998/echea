@@ -153,8 +153,15 @@ impl PianoRoll {
             } else {
                 length
             };
+            // Only a note that is put past the end of the part makes it longer.
+            let start = line.max(room.start);
+            let length = if tick < self.length {
+                length.min(self.length - start)
+            } else {
+                length
+            };
             // A shorter note can cover the line.
-            (line.max(room.start), length)
+            (start, length)
         };
         let note = Note {
             pitch,
@@ -427,7 +434,13 @@ impl PianoRoll {
             let grid = self.grid(size.area());
             drag.outside = !(grid.x..=grid.x + grid.w).contains(&point[0]);
             self.stretch_to(&mut drag, fixed, size, point[0]);
+            self.follow_side(size, point[0], at, drag.tick);
+            let end = drag.placed.iter().map(|(_, note)| note.end()).max();
             self.drag = Some(drag);
+            // What the part does is said in place of the new size.
+            let size_said = self.message.clone();
+            self.follow_growth(at, end.unwrap_or(0));
+            self.message = self.growth_label.clone().or(size_said);
             return self.follow_drag();
         }
         self.follow_side(size, point[0], at, drag.tick);

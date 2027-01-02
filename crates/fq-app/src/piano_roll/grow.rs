@@ -120,9 +120,13 @@ impl PianoRoll {
     pub(super) fn follow_side(&mut self, size: Size, x: f32, at: f64, from: f64) {
         let grid = self.grid(size.area());
         let [left, right] = edge_scroll::speeds(x - grid.x, grid.w);
+        // The side of a fitted view is the part's last step, where fills are put. So the view
+        // goes on past the end only once the pointer is past it.
+        let length = self.length as f64;
+        let on = self.across.visible().end < length - 0.5 || at >= length;
         self.side_speed = if left > 0.0 && at < from && self.across.visible().start > 0.0 {
             -left
-        } else if right > 0.0 && at > from {
+        } else if right > 0.0 && at > from && on {
             right
         } else {
             0.0

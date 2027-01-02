@@ -129,6 +129,17 @@ fn stretching_to_twice_and_back_gives_the_first_notes() {
 }
 
 #[test]
+fn stretching_past_the_end_says_how_long_the_part_grows() {
+    let mut t = Test::with_notes(&[(60, 24 * STEP, 26 * STEP), (64, 28 * STEP, 30 * STEP)]);
+    t.shortcut('a');
+    let (from, to) = (t.handle(true), t.along(true, 4 * STEP));
+    t.down(from);
+    t.send(Event::PointerMove { point: to });
+    assert_eq!(t.stretch_said().as_deref(), Some("Part grows to 3 bars."));
+    t.send(Event::PointerUp { point: to });
+}
+
+#[test]
 fn it_moves_by_the_grid_and_freely_with_command() {
     let mut t = Test::with_phrase();
     t.stretch(true, STEP * 13 / 10);

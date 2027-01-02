@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use fq_model::{Clip, ClipTimes, Command};
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, bar_start};
-use fq_ui::tree::Key;
+use fq_ui::tree::{Key, Modifiers};
 
 use super::{tests::Test, *};
 
@@ -174,27 +174,63 @@ fn a_stretched_note_and_a_paste_make_the_part_longer_too() {
 }
 
 #[test]
-fn the_view_follows_a_note_held_still_near_the_side() {
+fn the_view_follows_a_note_held_still_past_the_side() {
     let mut t = ending_note();
     t.down(t.at(60, 29 * STEP));
     let grid = t.grid();
-    let near = [grid.x + grid.w - 2.0, t.at(60, 29 * STEP)[1]];
+    let near = [grid.x + grid.w + 10.0, t.at(60, 29 * STEP)[1]];
     t.to(near);
-    let id = t.studio.ids.roll;
-    let size = t.studio.tree.rect(id);
-    let size = Size::new(size.w, size.h);
-    let mut now = Instant::now();
-    // The pointer does not move again.
-    for _ in 0..200 {
-        now += Duration::from_millis(16);
-        let roll = t.studio.tree.get_mut::<PianoRoll>(id).unwrap();
-        roll.auto_scroll(size, now);
-    }
+    hold(&mut t);
     let end = t.on_screen()[0].2;
     assert!(end > 4 * BAR, "{end}");
     t.up(near);
     assert_eq!(t.ticks()[0].2, end);
     assert!(part(&t).length >= end);
+}
+
+/// Lets the view scroll for a few seconds, with the pointer still.
+fn hold(t: &mut Test) {
+    let id = t.studio.ids.roll;
+    let size = t.studio.tree.rect(id);
+    let size = Size::new(size.w, size.h);
+    let mut now = Instant::now();
+    for _ in 0..200 {
+        now += Duration::from_millis(16);
+        let roll = t.studio.tree.get_mut::<PianoRoll>(id).unwrap();
+        roll.auto_scroll(size, now);
+    }
+}
+
+#[test]
+fn painting_up_to_the_last_step_leaves_the_length_alone() {
+    let mut t = ending_note();
+    let grid = t.grid();
+    let from = t.at(62, 24 * STEP + 100);
+    let near = [grid.x + grid.w - 2.0, from[1]];
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    t.down_with(from, option);
+    t.to(near);
+    hold(&mut t);
+    t.up(near);
+    let last = t.ticks().iter().map(|note| note.2).max();
+    assert_eq!((last, part(&t).length), (Some(2 * BAR), 2 * BAR));
+}
+
+#[test]
+fn a_click_inside_the_part_never_makes_it_longer() {
+    let mut t = Test::with_notes(&[]);
+    // Half a bar long, which the next note would be too.
+    t.drag(t.at(62, 100), t.at(62, 8 * STEP - 100));
+    t.click(60, 30);
+    assert!(
+        t.ticks().contains(&(60, 30 * STEP, 2 * BAR)),
+        "{:?}",
+        t.ticks()
+    );
+    assert_eq!(part(&t).length, 2 * BAR);
 }
 
 #[test]
