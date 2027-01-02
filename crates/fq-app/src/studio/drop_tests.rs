@@ -176,7 +176,7 @@ impl Test {
         project.join("media").join(&self.file().file)
     }
 
-    fn do_it(&mut self, action: ActionId) {
+    pub fn do_it(&mut self, action: ActionId) {
         self.studio.run(action, false, &mut self.text);
         self.studio.refresh();
         self.studio.layout(self.size, &mut self.text);
