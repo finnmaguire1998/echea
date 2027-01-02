@@ -300,6 +300,11 @@ fn the_boxes_are_changed_by_the_pointer_and_each_drag_is_one_step() {
         let join = t.part_of("join", 3);
         t.drag(join, join);
         assert!(t.pattern().steps[3].joined);
+        // The box that the note lasts through changes that note, not a hidden one.
+        let from = t.part_of("note", 4);
+        t.drag(from, [from[0], from[1] + 100.0]);
+        assert_eq!(t.pattern().steps[3].note, 0);
+        assert_eq!(t.pattern().steps[4].note, 5);
         t.drag(join, join);
         assert!(!t.pattern().steps[3].joined);
         assert_eq!(t.own_value(arpeggiator::join_id(3)), None);

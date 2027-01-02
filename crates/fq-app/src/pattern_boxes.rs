@@ -73,12 +73,12 @@ impl Pattern {
         step > 0 && step < self.length && self.steps[step - 1].joined
     }
 
-    /// What is written in this step: that of the note that lasts through it, if one does.
-    fn note_at(&self, mut step: usize) -> u8 {
+    /// The step where the note that sounds in this one begins.
+    fn start_of(&self, mut step: usize) -> usize {
         while self.carried(step) {
             step -= 1;
         }
-        self.steps[step].note
+        step
     }
 }
 
@@ -258,21 +258,23 @@ impl PatternBoxes {
     }
 
     fn key(&mut self, ctx: &mut EventCtx, key: Key, shift: bool) -> Handled {
-        let step = self.chosen;
+        let chosen = self.chosen;
+        // A box that a note lasts through changes that note.
+        let step = self.pattern.start_of(chosen);
         let Step { note, loudness, .. } = self.pattern.steps[step];
         let length = self.pattern.length;
         match key {
             Key::Left if shift => self.set_length(ctx, length - 1),
             Key::Right if shift => self.set_length(ctx, length + 1),
-            Key::Left => self.chosen = step.saturating_sub(1),
-            Key::Right => self.chosen = (step + 1).min(length.saturating_sub(1)),
+            Key::Left => self.chosen = chosen.saturating_sub(1),
+            Key::Right => self.chosen = (chosen + 1).min(length.saturating_sub(1)),
             Key::Up if shift => self.set_loudness(ctx, step, loudness + LOUDER),
             Key::Down if shift => self.set_loudness(ctx, step, loudness - LOUDER),
             Key::Up => self.set_note(ctx, step, (note + 1).min(HIGHEST_NOTE)),
             Key::Down => self.set_note(ctx, step, note.saturating_sub(1)),
             Key::Delete | Key::Backspace => self.set_note(ctx, step, 0),
             // Space stays with play and stop.
-            Key::Enter => self.toggle_join(ctx, step),
+            Key::Enter => self.toggle_join(ctx, chosen),
             _ => return Handled::No,
         }
         ctx.redraw();
@@ -286,7 +288,7 @@ impl PatternBoxes {
         let Step {
             loudness, joined, ..
         } = self.pattern.steps[step];
-        let note = self.pattern.note_at(step);
+        let note = self.pattern.steps[self.pattern.start_of(step)].note;
         let carried = self.pattern.carried(step);
         scene.fill(at(places.box_of(step)), look::RADIUS, theme.control());
         if note > 0 {
@@ -340,12 +342,13 @@ impl Widget for PatternBoxes {
                 match part {
                     Part::Note(step) => {
                         self.chosen = step;
+                        let step = self.pattern.start_of(step);
                         let note = self.pattern.steps[step].note;
                         self.drag = Some(Drag::Note(step, point[1], note));
                     }
                     Part::Loudness(step) => {
                         self.chosen = step;
-                        let drag = Drag::Loudness(step);
+                        let drag = Drag::Loudness(self.pattern.start_of(step));
                         self.drag = Some(drag);
                         self.dragged(ctx, drag, point);
                     }
