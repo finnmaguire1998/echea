@@ -71,6 +71,7 @@ mod sound;
 mod sound_history;
 mod sound_panel;
 mod starter;
+mod steadiness;
 mod steps;
 mod studio;
 mod synth_cards;

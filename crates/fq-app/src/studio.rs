@@ -62,7 +62,7 @@ use crate::{
     },
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
-    theme_file,
+    steadiness, theme_file,
     touch::Touch,
     track_list::{self, TrackList},
     usual_names,
@@ -707,6 +707,8 @@ impl<O: Output> Studio<O> {
         studio.show_rail_keys();
         // Before anything can open the device, so that the first sound is right.
         studio.sound.choose(studio.outputs.chosen());
+        let frames = steadiness::load(folder);
+        studio.sound.set_frames(frames, studio.history.song());
         if let Some(db) = preview_volume {
             studio
                 .sound
@@ -1147,8 +1149,7 @@ impl<O: Output> Studio<O> {
                     }
                 }
                 Action::Chosen(item) if id == self.ids.output => {
-                    self.outputs.choose(item);
-                    self.sound.choose(self.outputs.chosen());
+                    self.choose_in_output_list(item);
                     self.free_space(event, text);
                     redraw = true;
                 }
@@ -1408,9 +1409,28 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// The list has the outputs, and then the settings for how steady the sound is.
+    fn choose_in_output_list(&mut self, item: usize) {
+        match item.checked_sub(self.outputs.items().len()) {
+            None => {
+                self.outputs.choose(item);
+                self.sound.choose(self.outputs.chosen());
+            }
+            Some(index) => {
+                if let Some(&(_, frames)) = steadiness::SIZES.get(index) {
+                    self.sound.set_frames(frames, self.history.song());
+                    steadiness::save(self.folder.as_deref(), frames);
+                }
+            }
+        }
+    }
+
     /// Shows the outputs on their button. Returns whether it changed.
     fn show_outputs(&mut self) -> bool {
-        let items = self.outputs.items();
+        let mut items = self.outputs.items();
+        let sound = &self.sound;
+        let (frames, used, rate) = (sound.frames(), sound.used_frames(), sound.sample_rate());
+        items.extend(steadiness::items(frames, used, rate));
         let (ticked, face) = (self.outputs.ticked(), self.outputs.in_use());
         let button = self.tree.get_mut::<MenuButton>(self.ids.output);
         let button = button.expect("this widget is a menu button");
@@ -3102,6 +3122,8 @@ mod shortcut_tests;
 mod sound_tests;
 #[cfg(test)]
 mod starter_tests;
+#[cfg(test)]
+mod steadiness_tests;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
