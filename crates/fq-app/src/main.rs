@@ -125,7 +125,7 @@ use files::{Reply, Request};
 use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
-use studio::{KeyChange, Studio, Wake};
+use studio::{KeyChange, Share, Studio, Wake};
 use windows::{Pane, Place};
 
 /// How often to follow the sound while no frames are drawn, for example because
@@ -369,6 +369,39 @@ impl App {
         };
         if self.studio.key_changed(change) {
             self.show_change();
+        }
+    }
+
+    /// Asks the Mac to do what was chosen from the Share menu.
+    #[cfg(target_os = "macos")]
+    fn share(&mut self, share: &Share) {
+        use fq_platform::share;
+        match share {
+            Share::Upload(file) => {
+                let opened = share::open_upload_page();
+                // Last, so that the file is in front, ready to drag.
+                share::show_in_finder(file);
+                self.studio.upload_opened(opened);
+            }
+            Share::Reveal(file) => share::show_in_finder(file),
+            Share::Send(file) => {
+                let point = self.studio.share_anchor();
+                if let Some(pane) = self.pane(Place::Main)
+                    && let Some(view) = fq_window::view(&pane.window)
+                {
+                    let point = point.map(|side| f64::from(zoom::to_system(side, pane.zoom)));
+                    // SAFETY: The view was just taken from a live `winit` window.
+                    unsafe { share::show_sharing_menu(view, point, file) };
+                }
+            }
+        }
+    }
+
+    /// Only the Mac can share a file yet.
+    #[cfg(not(target_os = "macos"))]
+    fn share(&mut self, share: &Share) {
+        if matches!(share, Share::Upload(_)) {
+            self.studio.upload_opened(false);
         }
     }
 
@@ -921,6 +954,10 @@ impl ApplicationHandler<Message> for App {
         }
         while let Some(request) = self.studio.next_request() {
             self.handle(request, event_loop);
+        }
+        if let Some(share) = self.studio.take_share() {
+            self.share(&share);
+            self.show_change();
         }
         if let Some(address) = self.studio.take_mail() {
             let opened = fq_platform::about_mac::open_mail(&address);
