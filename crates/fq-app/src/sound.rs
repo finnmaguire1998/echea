@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use fq_compiler::{Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback};
+use fq_compiler::{Band, Fault, FilePlay, FileStart, Once, Playback, Sounds, TrackError, playback};
 use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
@@ -207,6 +207,8 @@ pub struct Sound<O> {
     listen: Option<(TrackId, Listen)>,
     /// The song plays on past its end.
     open_ended: bool,
+    /// What it plays once, and then stops.
+    once: Option<Once>,
     /// Live notes rub out. And whether the engine has still to hear of a change to that.
     rubbing: bool,
     rubbing_unsent: bool,
@@ -355,6 +357,7 @@ impl<O: Output> Sound<O> {
             watched: None,
             listen: None,
             open_ended: false,
+            once: None,
             rubbing: false,
             rubbing_unsent: false,
             solo: BTreeSet::new(),
@@ -475,6 +478,7 @@ impl<O: Output> Sound<O> {
     /// If this moves the song during a count-in, that starts again.
     pub fn set_playing(&mut self, from: Option<i64>, song: &Song) {
         let count = self.count_left().map_or(0, |_| self.count);
+        self.once = None;
         self.play(from, count, song);
     }
 
@@ -482,6 +486,7 @@ impl<O: Output> Sound<O> {
     /// be stopped.
     pub fn count_in(&mut self, from: i64, song: &Song) {
         let count = bar_start(self.clicks.count_in.into());
+        self.once = None;
         self.play(Some(from), count, song);
     }
 
@@ -494,6 +499,16 @@ impl<O: Output> Sound<O> {
             Some(link) => link.band.count_left(),
             None => Some(self.count),
         }
+    }
+
+    /// Plays this part of the song from its start, and stops at its end. While playing, it
+    /// starts again. Does nothing if the part is not in the song.
+    pub fn play_once(&mut self, once: Once, song: &Song) {
+        let Some(range) = once.range(song) else {
+            return;
+        };
+        self.once = Some(once);
+        self.play(Some(range.start), 0, song);
     }
 
     fn play(&mut self, from: Option<i64>, count: i64, song: &Song) {
@@ -515,7 +530,10 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             if let Some(from) = from.filter(|_| self.playing) {
                 link.left = link.band.position();
-                link.band.count_in(from, count);
+                match &self.once {
+                    Some(once) => link.band.play_once(once.clone(), from, song, count),
+                    None => link.band.count_in(from, count),
+                }
                 link.from = from;
             } else {
                 link.band.stop();
@@ -1346,6 +1364,10 @@ impl<O: Output> Sound<O> {
 
     /// While true, the song plays on past its end. See [`Band::set_open_ended`].
     pub fn set_open_ended(&mut self, open: bool, song: &Song) {
+        // A recording goes on past the part.
+        if open {
+            self.once = None;
+        }
         if std::mem::replace(&mut self.open_ended, open) == open {
             return;
         }
@@ -1512,7 +1534,10 @@ impl<O: Output> Sound<O> {
     fn stop_at_end(&mut self, song: &Song) {
         let ended = self.link.as_ref().is_some_and(|link| link.band.has_ended());
         if self.playing && ended {
+            // Playing once leaves no trace of where it ended.
+            let kept = self.once.is_some().then_some(self.stopped_at);
             self.set_playing(None, song);
+            self.stopped_at = kept.unwrap_or(self.stopped_at);
         }
     }
 
@@ -1589,7 +1614,10 @@ impl<O: Output> Sound<O> {
             band.audition(id, track, pitch, velocity);
         }
         if self.playing {
-            band.count_in(opening.from, self.count);
+            match &self.once {
+                Some(once) => band.play_once(once.clone(), opening.from, song, self.count),
+                None => band.count_in(opening.from, self.count),
+            }
         }
         self.link = Some(Link {
             band,

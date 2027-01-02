@@ -432,6 +432,7 @@ impl<O: Output> Studio<O> {
                 return either(on, "Turn the loop off", "Turn the loop on");
             }
             ActionId::LoopClip => "Loop the chosen clip",
+            ActionId::PlayOnce => "Play once",
             ActionId::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "Move the loop on",
                 LoopEdit::Earlier => "Move the loop back",
@@ -659,6 +660,7 @@ impl<O: Output> Studio<O> {
             ActionId::SaveClipMidi => (self.has_notes()[0], "Choose a clip with notes first."),
             ActionId::SaveSongMidi => (self.has_notes()[1], "Add a note first."),
             ActionId::PlayOn => (!self.is_playing(), "The song is already playing."),
+            ActionId::PlayOnce => (!self.live.is_recording(), "Stop recording first."),
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
@@ -1323,6 +1325,7 @@ impl<O: Output> Studio<O> {
             ActionId::GoToBar => self.start_going(text),
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
+            ActionId::PlayOnce => self.play_once(),
             ActionId::LoopEdit(edit) => {
                 self.cancel_drag(text);
                 self.edit_loop(edit);

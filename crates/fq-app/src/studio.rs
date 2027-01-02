@@ -34,6 +34,8 @@ use fq_ui::{
     },
 };
 
+use fq_compiler::Once;
+
 use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
@@ -1691,6 +1693,26 @@ impl<O: Output> Studio<O> {
         self.sound.set_playing(Some(from), self.history.song());
     }
 
+    /// Plays the chosen clips once, or the loop if none is chosen, and then stops.
+    fn play_once(&mut self) {
+        let mut chosen = self.tracks.list.timeline().selection();
+        chosen.retain(|id| self.song().clip(*id).is_some());
+        let once = if chosen.is_empty() {
+            Once::Loop
+        } else {
+            Once::Clips(chosen)
+        };
+        if self.sound.is_playing() {
+            // As for any jump.
+            self.let_go_of_rubbing();
+            self.live.song_stops();
+        } else {
+            self.take_back_output();
+        }
+        self.live.interrupt_memory();
+        self.sound.play_once(once, self.history.song());
+    }
+
     fn toggle_metronome(&mut self) {
         let on = !self.sound.has_metronome();
         self.sound.set_metronome(on, self.history.song());
@@ -3065,6 +3087,8 @@ mod note_move_tests;
 mod note_off_tests;
 #[cfg(test)]
 mod note_tests;
+#[cfg(test)]
+mod once_tests;
 #[cfg(test)]
 mod output_tests;
 #[cfg(test)]

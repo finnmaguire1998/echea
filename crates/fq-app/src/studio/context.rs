@@ -63,6 +63,7 @@ enum Does {
     Clips(NoteAction),
     Split,
     Loop,
+    PlayOnce,
     AddClip,
     PasteHere,
     AddTrack(&'static str),
@@ -328,6 +329,13 @@ impl<O: Output> Studio<O> {
                 menu.add("Split here", Does::Split, action, split);
                 let action = Some(ActionId::LoopClip);
                 menu.add("Loop this clip", Does::Loop, action, true);
+                let action = Some(ActionId::PlayOnce);
+                menu.add(
+                    "Play once",
+                    Does::PlayOnce,
+                    action,
+                    !self.live.is_recording(),
+                );
                 menu.line();
                 menu.clip("Delete", NoteAction::Delete);
             }
@@ -526,6 +534,9 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Does::Loop if primary == under => self.loop_around(under),
+                    Does::PlayOnce => {
+                        self.run(ActionId::PlayOnce, false, text);
+                    }
                     _ => {}
                 }
             }

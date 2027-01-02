@@ -199,6 +199,8 @@ pub enum ActionId {
     Loop,
     /// Put the loop around the chosen clip.
     LoopClip,
+    /// Play the chosen clips, or the loop, once and stop.
+    PlayOnce,
     /// Move or resize the loop.
     LoopEdit(LoopEdit),
     DeleteClip,
@@ -305,6 +307,7 @@ pub fn all() -> Vec<ActionId> {
         GoToBar,
         Loop,
         LoopClip,
+        PlayOnce,
         DeleteClip,
         SplitClips,
         Export,
@@ -460,6 +463,7 @@ impl ActionId {
             Self::GoToBar => "song.go_to",
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
+            Self::PlayOnce => "song.play_once",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "song.loop_later",
                 LoopEdit::Earlier => "song.loop_earlier",
@@ -650,6 +654,7 @@ impl ActionId {
             | Self::GoToBar
             | Self::Loop
             | Self::LoopClip
+            | Self::PlayOnce
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
@@ -757,6 +762,7 @@ impl ActionId {
             Self::GoToBar => "jump position time seek minutes seconds",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
+            Self::PlayOnce => "audition listen part clip loop one time",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "repeat cycle forward next later",
                 LoopEdit::Earlier => "repeat cycle previous earlier",
@@ -1442,6 +1448,7 @@ mod tests {
             "song.go_to",
             "song.loop",
             "song.loop_clip",
+            "song.play_once",
             "song.loop_later",
             "song.loop_earlier",
             "song.loop_longer",

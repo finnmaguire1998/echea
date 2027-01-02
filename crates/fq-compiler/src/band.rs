@@ -34,7 +34,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
-use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{ClipId, DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
@@ -158,6 +158,7 @@ pub(crate) fn playback_with(
         open_ended: false,
         rubbing: false,
         least_end: 0,
+        once: None,
         old_news: VecDeque::new(),
         failed: Vec::new(),
         watched: None,
@@ -233,6 +234,8 @@ pub struct Band {
     /// The song does not end before this, so that it can stop at a bar line after being
     /// open-ended.
     least_end: i64,
+    /// While it plays once: what, and where that ends.
+    once: Option<(Once, i64)>,
     /// News from tracks that are gone.
     old_news: VecDeque<(TrackId, Played)>,
     /// What a fault has silenced, and its instrument, as in [`Member`].
@@ -304,6 +307,32 @@ struct Member {
 /// Whether this is an effect on notes, which goes before the instrument.
 fn is_arpeggiator(effect: &Effect) -> bool {
     effect.kind() == arpeggiator::ID
+}
+
+/// What [`Band::play_once`] plays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Once {
+    /// The loop, whether it is on or not.
+    Loop,
+    /// From the start of the first of these clips to the end of the last.
+    Clips(Vec<ClipId>),
+}
+
+impl Once {
+    /// In ticks of the song. `None` if none of the clips is there any more.
+    pub fn range(&self, song: &Song) -> Option<Range<i64>> {
+        match self {
+            Self::Loop => {
+                let range = song.loop_range();
+                Some(range.start..range.start.saturating_add(range.length))
+            }
+            Self::Clips(ids) => {
+                let times = || ids.iter().filter_map(|id| Some(song.clip(*id)?.times()));
+                let start = times().map(|times| times.start).min()?;
+                Some(start..times().map(|times| times.end()).max()?)
+            }
+        }
+    }
 }
 
 /// The part of a song that is played.
@@ -416,6 +445,26 @@ impl Notes {
             part: part.clone(),
             samples_per_tick,
         }
+    }
+
+    /// Ends what goes past the end of its part, and leaves out what starts there or later.
+    fn cut(mut self) -> Self {
+        let end = self.part.end;
+        self.notes.retain(|note| note.start < end);
+        for note in &mut self.notes {
+            note.length = note.length.min(end - note.start);
+        }
+        self.slides.retain(|slide| slide.tick < end);
+        for slide in &mut self.slides {
+            if slide.until > end {
+                let done = (end - slide.tick) as f32 / (slide.until - slide.tick) as f32;
+                slide.to = slide.from + (slide.to - slide.from) * done;
+                slide.until = end;
+            }
+            slide.note_end = slide.note_end.min(end);
+        }
+        self.moves.retain(|new| new.tick <= end);
+        self
     }
 
     /// A click on every beat of the song, or none if it is not `on`. The clicks of a count are
@@ -647,6 +696,14 @@ impl Band {
         } else {
             part.end.max(self.least_end)
         };
+        if let Some((once, end)) = &mut self.once {
+            // One whose clips have all gone stops where they last ended.
+            *end = once.range(song).map_or(*end, |range| range.end);
+            part = Part {
+                end: *end,
+                repeat: None,
+            };
+        }
         self.collect_plans();
         self.set_main_gain(volume(song.main_volume_db()));
         self.find_members(song);
@@ -717,7 +774,12 @@ impl Band {
                 rows_done &= row.done;
                 self.plan_unsent |= row.changed;
                 let runs = runs(track, song.tempo(), sounds, self.sample_rate);
-                Notes::new(id, song, &part, samples_per_tick, runs)
+                let notes = Notes::new(id, song, &part, samples_per_tick, runs);
+                if self.once.is_some() {
+                    notes.cut()
+                } else {
+                    notes
+                }
             } else if member.audition {
                 let Some(audition) = &mut self.audition else {
                     continue;
@@ -868,9 +930,22 @@ impl Band {
     /// as if it had already begun, and are heard even if the metronome is off.
     pub fn count_in(&mut self, tick: i64, count: i64) {
         self.least_end = 0;
+        self.once = None;
         self.playing = Some(tick.max(0));
         self.count = count.max(0);
         self.wish += 1;
+    }
+
+    /// Plays this part of the song and stops at its end, without repeating, after a count
+    /// as for [`count_in`](Self::count_in). It starts at `from`, if that is later than the
+    /// start of the part. The loop of the song stays as it is. Where the
+    /// part ends follows the edits that [`update`](Self::update) gets. Does nothing if the
+    /// part is not in the song.
+    pub fn play_once(&mut self, once: Once, from: i64, song: &Song, count: i64) {
+        if let Some(range) = once.range(song) {
+            self.count_in(from.max(range.start), count);
+            self.once = Some((once, range.end));
+        }
     }
 
     /// How many ticks of the count are left, or `None` if there is no count now.
@@ -903,6 +978,7 @@ impl Band {
     /// Stops. The next [`update`](Self::update) sends it.
     pub fn stop(&mut self) {
         self.least_end = 0;
+        self.once = None;
         self.playing = None;
         self.count = 0;
         self.wish += 1;
@@ -916,6 +992,10 @@ impl Band {
             return;
         }
         self.open_ended = open;
+        // A recording goes on past the part.
+        if open {
+            self.once = None;
+        }
         let at = self.position().filter(|_| !open && self.playing.is_some());
         self.least_end = at.map_or(0, |at| bar_start(bar_at(at) + 1).min(Song::LONGEST));
     }
@@ -3404,6 +3484,97 @@ mod tests {
         }
         assert!(playback.band.has_ended());
         assert!(last < line && line - last < step(1), "{last} {line}");
+    }
+
+    #[test]
+    fn playing_once_stops_on_the_sample_where_the_part_ends() {
+        let (song, bass, melody) = arranged(173.0, Some(bar_start(1)..bar_start(3)));
+        let chosen = Once::Clips(vec![clip(&song, melody)]);
+        // The melody's clip is bars 3 and 4, and the loop is bars 2 and 3.
+        let parts = [
+            (chosen, bar_start(2), bar_start(4)),
+            (Once::Loop, bar_start(1), bar_start(3)),
+        ];
+        for (what, start, end) in parts {
+            for rate in [44_100, 48_000] {
+                for frames in [1, 64, 256, 1_000] {
+                    let (mut playback, logs) = recording_at(rate, frames);
+                    playback.band.play_once(what.clone(), 0, &song, 0);
+                    assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+                    while !playback.band.has_ended() {
+                        block(&mut playback, frames);
+                    }
+                    let spt = song.tempo().samples_per_tick(rate.into());
+                    let sample = (end - start) as f64 * spt;
+                    let logs = logs.lock().unwrap();
+                    for id in [bass, melody] {
+                        let log = logs[&id].lock().unwrap();
+                        assert!(log.down.is_empty(), "{what:?}");
+                        assert_eq!(log.stopped, Some(sample.round() as usize), "{what:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn playing_once_follows_the_end_of_the_part_and_leaves_the_loop_alone() {
+        let (mut song, bass, melody) = arranged(120.0, Some(bar_start(1)..bar_start(3)));
+        let id = clip(&song, melody);
+        let (mut playback, logs) = recording(256);
+        playback.band.play_once(Once::Clips(vec![id]), 0, &song, 0);
+        settle(&mut playback, &song);
+        block(&mut playback, 256);
+        // The part becomes one bar long while it plays.
+        let times = ClipTimes {
+            length: bar_start(1),
+            ..song.clip(id).unwrap().times()
+        };
+        song.apply(Command::ChangeClip(id, melody, times)).unwrap();
+        settle(&mut playback, &song);
+        while !playback.band.has_ended() {
+            block(&mut playback, 256);
+        }
+        let spt = song.tempo().samples_per_tick(RATE.into());
+        let end = (bar_start(1) as f64 * spt).round() as usize;
+        assert_eq!(
+            logs.lock().unwrap()[&bass].lock().unwrap().stopped,
+            Some(end)
+        );
+        // Play goes round the loop again, as before.
+        playback.band.stop();
+        playback.band.play_from(bar_start(1));
+        settle(&mut playback, &song);
+        for _ in 0..3 * end / 256 {
+            block(&mut playback, 256);
+        }
+        assert!(!playback.band.has_ended());
+        let at = playback.band.position().unwrap();
+        assert!((bar_start(1)..bar_start(3)).contains(&at), "{at}");
+    }
+
+    #[test]
+    fn choosing_once_again_starts_again_and_recording_goes_on_past_the_part() {
+        let (song, _, melody) = arranged(120.0, None);
+        let what = Once::Clips(vec![clip(&song, melody)]);
+        let (mut playback, _) = recording(256);
+        playback.band.play_once(what.clone(), 0, &song, 0);
+        settle(&mut playback, &song);
+        for _ in 0..100 {
+            block(&mut playback, 256);
+        }
+        let reached = playback.band.position().unwrap();
+        playback.band.play_once(what, 0, &song, 0);
+        settle(&mut playback, &song);
+        block(&mut playback, 256);
+        let again = playback.band.position().unwrap();
+        assert!(again < reached, "{again} {reached}");
+        playback.band.set_open_ended(true);
+        settle(&mut playback, &song);
+        for _ in 0..3_000 {
+            block(&mut playback, 256);
+        }
+        assert!(playback.band.position().unwrap() > bar_start(4));
     }
 
     #[test]
