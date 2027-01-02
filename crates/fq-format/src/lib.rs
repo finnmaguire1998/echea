@@ -12,6 +12,7 @@
 //! over the old one. The journal says exactly which file its edits follow, so
 //! edits are never made twice, or to the wrong version.
 
+mod automation_data;
 mod identity;
 mod journal;
 mod layout;

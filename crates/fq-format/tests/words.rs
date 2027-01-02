@@ -42,7 +42,7 @@ fn the_words_come_back_from_the_file() {
 fn a_song_without_words_says_nothing_of_them() {
     let text = text_of(&Song::default());
     assert!(!text.contains("\"words\""), "{text}");
-    let older = text.replacen("\"version\": 20", "\"version\": 19", 1);
+    let older = text.replacen("\"version\": 21", "\"version\": 19", 1);
     assert_ne!(older, text);
     let opened = open_text(&older).unwrap();
     assert_eq!(opened.problems, [""; 0]);
@@ -100,7 +100,7 @@ fn a_song_saved_with_swing_before_there_were_words_keeps_its_swing() {
     }))
     .unwrap();
     // Version 19 added the swing, and version 20 the words.
-    let older = text_of(&song).replacen("\"version\": 20", "\"version\": 19", 1);
+    let older = text_of(&song).replacen("\"version\": 21", "\"version\": 19", 1);
     let opened = open_text(&older).unwrap();
     assert_eq!(opened.problems, [""; 0]);
     assert_eq!(opened.song, song);

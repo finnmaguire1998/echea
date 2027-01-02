@@ -9,13 +9,16 @@ use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
     Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, WordLine, Zone, words::Splice,
+    TrackInfo, WordLine, Zone,
+    automation::{Lines, mix_values},
+    words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    automation_data::{LinesData, read_lines},
     identity::{Identity, IdentityData},
     layout,
 };
@@ -33,8 +36,8 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, version 19 no words, and version 20 no automation.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -162,6 +165,10 @@ pub struct InfoData {
 pub struct TrackData {
     #[serde(flatten)]
     info: InfoData,
+    /// How its volume and pan move. Left out if they do not, and always before the instrument, so
+    /// that a damaged file is more likely to have it. It is there from version 21 on.
+    #[serde(default, skip_serializing_if = "LinesData::is_empty")]
+    automation: LinesData,
     /// Always there from version 3 on.
     instrument: Option<InstrumentData>,
     /// In the order that the sound travels. Always there from version 6 on. Together with
@@ -194,6 +201,10 @@ pub struct InstrumentData {
     /// before the controls, so that a file cut short is more likely to have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recorded: Option<String>,
+    /// How its controls move by themselves. Left out if none does, and always before the
+    /// controls. It is there from version 21 on.
+    #[serde(default, skip_serializing_if = "LinesData::is_empty")]
+    automation: LinesData,
     /// Every control that has been set, by its number. This and the preset can have
     /// numbers that only a later version knows.
     controls: BTreeMap<u32, f32>,
@@ -257,6 +268,9 @@ pub struct PadInfoData {
 pub struct PadData {
     #[serde(flatten)]
     info: PadInfoData,
+    /// As for a track.
+    #[serde(default, skip_serializing_if = "LinesData::is_empty")]
+    automation: LinesData,
     instrument: InstrumentData,
     effects: Vec<EffectData>,
 }
@@ -269,6 +283,9 @@ pub struct EffectData {
     kind: String,
     on: bool,
     preset: Option<u32>,
+    /// As for an instrument.
+    #[serde(default, skip_serializing_if = "LinesData::is_empty")]
+    automation: LinesData,
     controls: BTreeMap<u32, f32>,
 }
 
@@ -661,6 +678,7 @@ impl PadData {
         let (instrument, sound) = pad.instrument();
         Self {
             info: PadInfoData::new(id, pad.info()),
+            automation: LinesData::new(pad.lines()),
             instrument: InstrumentData::new(instrument, pad.kind(), sound, pad.zone(), None),
             effects: (pad.effects())
                 .map(|(id, effect)| EffectData::new(id, effect))
@@ -677,6 +695,7 @@ impl PadData {
             return None;
         }
         let mut pad = Pad::new(info, instrument.id?)
+            .with_lines(self.automation.lines()?)
             .with_kind(instrument.kind)
             .with_sound(instrument.sound)
             .with_zone(instrument.zone);
@@ -701,6 +720,7 @@ impl InstrumentData {
             id: id.number(),
             kind: kind.into(),
             preset: sound.preset().map(|preset| preset.0),
+            automation: LinesData::new(sound.lines()),
             controls: controls(sound),
             recorded: recorded.map(|recorded| recorded.name.clone()),
             zones: zone.map(ZoneData::new).into_iter().collect(),
@@ -729,7 +749,7 @@ impl InstrumentData {
     /// `None` if this version cannot use all of it. Its type and its sound file are checked
     /// when the track joins a song.
     fn parts(self) -> Option<Instrument> {
-        let sound = sound(self.preset, self.controls)?;
+        let sound = sound(self.preset, self.controls)?.with_lines(self.automation.lines()?);
         let mut zones = self.zones.into_iter().map(ZoneData::zone);
         let zone = zones.next();
         let recordings = self.recordings.into_iter().map(RecordingData::recording);
@@ -827,6 +847,7 @@ impl EffectData {
             kind: effect.kind().into(),
             on: effect.is_on(),
             preset: sound.preset().map(|preset| preset.0),
+            automation: LinesData::new(sound.lines()),
             controls: controls(sound),
         }
     }
@@ -834,8 +855,9 @@ impl EffectData {
     /// `None` if this version cannot use all of it. Its type is checked when it joins a
     /// song.
     pub fn parts(self) -> Option<(DeviceId, Effect)> {
+        let sound = sound(self.preset, self.controls)?;
         let effect = Effect::new(self.kind)
-            .with_sound(sound(self.preset, self.controls)?)
+            .with_sound(sound.with_lines(self.automation.lines()?))
             .with_on(self.on);
         (self.id < LARGEST_ID).then_some((DeviceId::new(self.id), effect))
     }
@@ -948,6 +970,7 @@ impl TrackData {
         let clips = track.clips();
         Self {
             info: InfoData::new(id, track.info()),
+            automation: LinesData::new(track.lines()),
             instrument: Some(InstrumentData::new(
                 track.instrument().0,
                 track.kind(),
@@ -989,7 +1012,9 @@ impl TrackData {
             && self.output == MAIN_OUTPUT
             && self.slots.is_empty()
             && self.active_lane == lane.id;
-        let mut track = instrument.track(info, new);
+        let mut track = instrument
+            .track(info, new)
+            .with_lines(self.automation.lines()?);
         for effect in self.effects {
             let (id, effect) = effect.parts()?;
             track = track.with_effect(id, effect);
@@ -1436,7 +1461,8 @@ pub fn with_low_ids(song: &Song) -> Song {
             .with_kind(track.kind())
             .with_sound(track.instrument().1.clone())
             .with_zone(track.zone().cloned())
-            .with_recorded(track.recorded().cloned());
+            .with_recorded(track.recorded().cloned())
+            .with_lines(track.lines().clone());
         for (_, effect) in track.effects() {
             new = new.with_effect(device(), effect.clone());
         }
@@ -1446,7 +1472,8 @@ pub fn with_low_ids(song: &Song) -> Song {
             let mut low = Pad::new(info, device())
                 .with_kind(pad.kind())
                 .with_sound(pad.instrument().1.clone())
-                .with_zone(pad.zone().cloned());
+                .with_zone(pad.zone().cloned())
+                .with_lines(pad.lines().clone());
             for (_, effect) in pad.effects() {
                 low = low.with_effect(device(), effect.clone());
             }
@@ -1659,7 +1686,11 @@ fn sound_of(value: &Value, bad: &mut Vec<String>) -> Sound {
         }
         None => bad.push("controls".into()),
     }
-    sound
+    let (lines, lost) = read_lines(value.get("automation"), |_, _| true);
+    if lost > 0 {
+        bad.push("automation".into());
+    }
+    sound.with_lines(lines)
 }
 
 /// The number of an instrument or effect, if it can be used.
@@ -1790,6 +1821,7 @@ struct ReadPad {
     /// `None` if the file has no number that can be used.
     id: Option<PadId>,
     info: PadInfo,
+    lines: Lines,
     /// The numbers that the file has, which may name pads that are not there.
     cut_by: Vec<u64>,
     /// Without one, nobody knows what the pad plays, so it is skipped.
@@ -1825,6 +1857,8 @@ struct Reader {
     has_loop: bool,
     /// A track that is not in the song yet, because its instrument comes later.
     started: Option<(TrackId, TrackInfo)>,
+    /// How the volume and pan of that track move.
+    lines: Lines,
     /// The instrument of that track.
     instrument: Option<Instrument>,
     /// The sound file of that instrument.
@@ -2051,7 +2085,21 @@ impl Reader {
                     .map_or(TrackId::new(0), Song::new_track_id)
             }
         };
+        self.lines = self.mix_lines(value, &info.name);
         self.started = Some((id, info));
+    }
+
+    /// How the volume and pan of a track or pad move.
+    fn mix_lines(&mut self, value: &Value, name: &str) -> Lines {
+        let allows =
+            |control, value| mix_values(control).is_some_and(|values| values.contains(&value));
+        let (lines, lost) = read_lines(value.get("automation"), allows);
+        if lost > 0 {
+            self.problems.push(format!(
+                "Some of the automation of “{name}” could not be read, so it was left out."
+            ));
+        }
+        lines
     }
 
     /// Reads the instrument of the track that was started. What cannot be read gets
@@ -2332,9 +2380,11 @@ impl Reader {
             ));
         }
         self.pad_skipped = false;
+        let lines = self.mix_lines(value, &info.name);
         self.pads.push(ReadPad {
             id,
             info,
+            lines,
             cut_by: cut_by.unwrap_or_default(),
             instrument: None,
             zone: None,
@@ -2465,7 +2515,8 @@ impl Reader {
             }
             let mut new = Pad::new(pad.info, instrument)
                 .with_kind(kind)
-                .with_sound(sound);
+                .with_sound(sound)
+                .with_lines(pad.lines);
             for (id, effect) in pad.effects {
                 new = new.with_effect(or_new(id), effect);
             }
@@ -2544,7 +2595,10 @@ impl Reader {
             |id: Option<DeviceId>| id.or_else(|| new.next()).unwrap_or(DeviceId::new(next));
         instrument.id = Some(or_new(instrument.id));
         let name = info.name.clone();
-        let mut track = instrument.track(info, DeviceId::new(next));
+        let lines = std::mem::take(&mut self.lines);
+        let mut track = instrument
+            .track(info, DeviceId::new(next))
+            .with_lines(lines);
         for (id, effect) in effects {
             track = track.with_effect(or_new(id), effect);
         }
@@ -2568,6 +2622,12 @@ impl Reader {
                     None => no_room(&format!("“{name}”"), error),
                 });
                 add(track.with_zone(None).with_recorded(None))
+            }
+            Err(EditError::TooManyPoints) => {
+                self.problems.push(format!(
+                    "The automation of “{name}” was left out, because the song has too much."
+                ));
+                add(track.without_lines())
             }
             result => result,
         };

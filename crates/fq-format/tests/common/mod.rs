@@ -20,7 +20,9 @@ use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
     Recording, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackInfo,
-    WordLine, Zone, words::Splice,
+    WordLine, Zone,
+    automation::{Owner, Point, Target},
+    words::Splice,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -79,7 +81,18 @@ impl Random {
         let pad_device = song.pad(pad).map(|pad| pad.instrument().0);
         let sounds: Vec<_> = track.sound_clips().collect();
         let old = sounds.get(self.below(sounds.len() as u64 + 1) as usize);
-        match self.below(53) {
+        match self.below(56) {
+            53..56 => {
+                let owner = match self.below(5) {
+                    0 | 1 => Owner::Track(id),
+                    2 => Owner::Pad(pad),
+                    _ => Owner::Device(pad_device.unwrap_or(device)),
+                };
+                let target = Target::new(owner, ControlId(1 + self.below(3) as u32));
+                let start = self.below(64) as i64 * STEP;
+                let end = start + 1 + self.below(8) as i64 * STEP;
+                Command::SetPoints(target, start..end, self.line_points(start..end))
+            }
             45 | 46 => {
                 let track = new_sound_track(song);
                 Command::AddTrack(song.new_track_id(), place, Box::new(track))
@@ -348,6 +361,26 @@ impl Random {
             (tick - 1, values.start() + self.below(count as u64) as i16)
         });
         points.collect()
+    }
+
+    /// Up to four points of a line. Their values fit any control.
+    fn line_points(&mut self, range: Range<i64>) -> Vec<Point> {
+        let mut tick = range.start;
+        let mut points = Vec::new();
+        for _ in 0..self.below(5) {
+            tick += self.below(3 * STEP as u64) as i64;
+            if tick >= range.end {
+                break;
+            }
+            points.push(Point {
+                tick,
+                value: self.below(2_000_001) as f32 / 1e6 - 1.0,
+                bend: self.below(2_000_001) as f32 / 1e6 - 1.0,
+                hold: self.below(3) == 0,
+            });
+            tick += 1;
+        }
+        points
     }
 
     fn note_moves(&mut self) -> NoteMoves {

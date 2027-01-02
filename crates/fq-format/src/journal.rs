@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    automation_data::AutomateData,
     identity::{Identity, IdentityData},
     song_file::{
         ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
@@ -29,10 +30,10 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, version 19 no swing, and version 20 no words. Edits that follow recovered
+/// no clips of sound, version 19 no swing, version 20 no words, and version 21 no automation. Edits that follow recovered
 /// ones go into the same file, so lines of this version can come after a first line that says an
 /// older one.
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -131,6 +132,8 @@ enum Line {
         end: i64,
         moves: MovesData,
     },
+    /// Replaces the points of the line of one control, from `start` to before `end`.
+    Automate(AutomateData),
     Loop(LoopData),
     /// Lines of the words taken out and put in.
     Words {
@@ -246,6 +249,7 @@ impl Line {
                 let (id, times) = clip.parts()?;
                 Command::ChangeClip(id, TrackId::new(track), times)
             }
+            Self::Automate(data) => data.command(),
             Self::SetMoves {
                 clip,
                 control,
@@ -433,6 +437,9 @@ fn line(edit: &Command) -> Line {
                 end: range.end,
                 moves: MovesData::new(moves.into_iter()),
             }
+        }
+        Command::SetPoints(target, range, points) => {
+            Line::Automate(AutomateData::new(*target, range, points))
         }
         Command::SetTiming(clip, timing) => {
             Line::Timing(clip.number(), timing.map(TimingData::new))
