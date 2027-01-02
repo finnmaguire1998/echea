@@ -2,12 +2,15 @@
 //!
 //! The files come from anywhere, so no number in one is trusted: each length is checked
 //! before it is used, and nothing is reserved for sound that is not there.
+//!
+//! [`recording`] writes them.
 
 mod aiff;
 mod compressed;
 mod long;
 mod overview;
 mod parts;
+pub mod recording;
 mod refused;
 mod samples;
 mod wav;

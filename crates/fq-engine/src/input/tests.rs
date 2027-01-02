@@ -241,9 +241,10 @@ fn samples_that_the_device_skipped_become_silence() {
     rig.sent += 128;
     let before = rig.heard.len();
     rig.run_to(2.0);
-    // Nothing arrives for that long, so the sound stops and the delay grows. What counts is
-    // that every sample still has its own place.
-    let mut silent = 0;
+    // Nothing arrives for that long, so the sound stops. Every sample after it has its own
+    // place, and is no later than before.
+    let mut lost_numbers = lost.clone().collect::<std::collections::BTreeSet<_>>();
+    let mut next = before as i64 - delay + 1;
     for (frame, (_, sample, late)) in rig.heard.iter().enumerate().skip(before) {
         let Some(late) = *late else {
             assert_eq!(*sample, 0.0);
@@ -251,12 +252,20 @@ fn samples_that_the_device_skipped_become_silence() {
         };
         assert!(late >= delay);
         let number = (frame as i64 - late + 1) as u64;
-        let is_lost = lost.contains(&number);
-        silent += u64::from(is_lost);
-        let expected = if is_lost { 0 } else { number };
+        // Only silence was left out on the way.
+        for left_out in next as u64..number {
+            assert!(lost_numbers.remove(&left_out), "{left_out}");
+        }
+        next = number as i64 + 1;
+        let expected = if lost_numbers.remove(&number) {
+            0
+        } else {
+            number
+        };
         assert_eq!(*sample, expected as f32, "frame {frame}");
     }
-    assert_eq!(silent, 128);
+    assert!(lost_numbers.is_empty());
+    assert_eq!(rig.check_numbers(1.5), delay);
     assert_eq!(rig.meter.lost(), 128);
 }
 

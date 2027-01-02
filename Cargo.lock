@@ -929,6 +929,8 @@ dependencies = [
 name = "fq-media"
 version = "0.1.0"
 dependencies = [
+ "fq-engine",
+ "fq-format",
  "symphonia",
 ]
 

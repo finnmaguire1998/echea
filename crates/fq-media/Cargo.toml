@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+fq-engine = { workspace = true }
+fq-format = { workspace = true }
 symphonia = { workspace = true }
 
 [[bench]]

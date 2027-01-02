@@ -24,7 +24,7 @@ fn record_until_killed() {
         return;
     };
     let mut file = RecordingFile::create(path.as_ref(), 48_000, 1).unwrap();
-    for block in 0.. {
+    for block in 0..u64::MAX {
         let first = block * BLOCK;
         let samples: Vec<_> = (first..first + BLOCK).map(sample).collect();
         file.append(&samples).unwrap();

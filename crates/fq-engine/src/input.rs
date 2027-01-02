@@ -395,6 +395,14 @@ impl InputNode {
         if !(ratio > 0.0 && ratio <= MOST_RATIO) {
             return None;
         }
+        let behind = self.next_place.map(|next| self.now.saturating_sub(next));
+        // Silence that stands for what the device skipped. Hearing it would only make
+        // everything after it late, so go on from as close to its end as possible.
+        let silence_end = behind.and_then(|behind| self.silence_after(latest, heard, behind));
+        if silence_end.is_some() {
+            // It was not the input's fault that it came late.
+            self.spare = (self.spare - self.largest as f64).max(0.0);
+        }
         // How many frames to keep in hand, because the two devices take turns. On one device
         // with blocks of one size, they always do so in the same order.
         let same = latest.stream.clock == InputClock::SameDevice && self.largest == frames;
@@ -402,26 +410,39 @@ impl InputNode {
         let ahead = self.ahead(latest.stream);
         let held = self.input.sound.held();
         let last = held.end as f64 - frames as f64 * ratio - ahead - in_hand - self.spare;
-        let captured = latest.nanos as f64 + (last - latest.start as f64) * 1e9 / rate;
-        // A time that is a hair after a whole sample must not cost another one.
-        let samples = (heard - captured) * self.sample_rate / 1e9;
-        let mut delay = (samples - 0.02).ceil() as i64;
+        // The shortest delay with which the block can begin at or before this frame.
+        let delay_at = |frame: f64| {
+            let captured = latest.nanos as f64 + (frame - latest.start as f64) * 1e9 / rate;
+            let samples = (heard - captured) * self.sample_rate / 1e9;
+            // A time that is a hair after a whole sample must not cost another one.
+            (samples - 0.02).ceil() as i64
+        };
+        let mut delay = delay_at(last);
         let most = (KEPT as f64 / ratio) as i64;
-        if let Some(next) = self.next_place {
-            let behind = self.now.saturating_sub(next);
+        if let Some(behind) = behind {
+            let soonest = silence_end.map_or(behind, |end| delay_at(end as f64).max(delay));
             if behind > most {
                 self.next_place = None;
             } else if behind < delay {
                 // Wait, rather than play anything twice.
                 return None;
             } else {
-                // Nothing is left out.
-                delay = behind;
+                // Nothing but silence is left out.
+                delay = soonest.min(behind);
+                let skipped = behind.saturating_sub(delay) as u64;
+                // Relaxed: this value stands alone.
+                self.shown.lost.fetch_add(skipped, Ordering::Relaxed);
             }
         }
         let mut at = self.wanted(latest, heard, delay);
         if self.is_exact(latest.stream) {
             at = at.round();
+        }
+        // Silence that was left out is not in this block.
+        for gap in &mut self.gaps {
+            let end = gap.0.saturating_add(gap.1);
+            let first = gap.0.max(at as u64).min(end);
+            *gap = (first, end - first);
         }
         let first = self.began.max(held.start) as f64;
         let is_there = (at >= first) && delay >= 0 && delay <= most;
@@ -431,6 +452,17 @@ impl InputNode {
             drift: 0.0,
             age: 0.0,
         })
+    }
+
+    /// Where the silence ends that the frame of this delay is in, if it is in any.
+    fn silence_after(&self, latest: Packet, heard: f64, delay: i64) -> Option<u64> {
+        let at = self.wanted(latest, heard, delay);
+        let ends = self.gaps.iter().filter(|gap| gap.1 > 0);
+        let ends = ends.map(|gap| gap.0.saturating_add(gap.1));
+        // Sound that comes before that silence must be heard first.
+        let first = self.gaps.iter().filter(|gap| gap.1 > 0);
+        let is_next = first.map(|gap| gap.0 as f64).fold(f64::MAX, f64::min) <= at + 1.0;
+        ends.filter(|end| is_next && *end as f64 > at).min()
     }
 
     /// The frame that was captured this many samples before the time.

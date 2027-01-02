@@ -66,18 +66,18 @@ pub enum Window {
 /// Something that happened to the song or the sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
-    /// Sound follows. `at` is the place of its first sample.
-    Begin,
+    /// Sound follows. `at` is the place of its first sample. Here and below, `delay` is by how
+    /// many samples the input is late, or 0 if there is none yet.
+    Begin { delay: i64 },
     /// The track is no longer armed, so no more sound comes. What came before is over.
     End,
     /// The song started here, or the track was armed while it played. It waits for `count` samples before it plays from `tick`.
-    Play { tick: i64, count: u64 },
+    Play { tick: i64, count: u64, delay: i64 },
     /// It went back from the end of its loop to the start.
     Jump { from: i64, to: i64 },
     /// It stopped, or came to its end.
     Stop { tick: i64 },
-    /// From here on, the sound is wanted. `pass` counts the jumps since Play, and `delay` is
-    /// by how many samples the input is late.
+    /// From here on, the sound is wanted. `pass` counts the jumps since Play.
     In { tick: i64, pass: i64, delay: i64 },
     /// Up to here.
     Out { tick: i64 },
@@ -418,7 +418,7 @@ impl RecordNode {
                 } else {
                     course.from()
                 };
-                self.mark_song(first, Mark::Play { tick, count });
+                self.mark_song(first, Mark::Play { tick, count, delay });
             }
             self.play = play;
         }
@@ -591,6 +591,7 @@ impl Node for RecordNode {
         };
         let live = inputs.get(1).copied().unwrap_or(silence);
         let clips = inputs.get(2).copied();
+        let delay = place.map_or(0, |place| now.start.saturating_sub(place));
         if self.armed && !was_armed {
             // The end of an earlier recording may still be on its way.
             if self.next_place.is_some() {
@@ -599,16 +600,15 @@ impl Node for RecordNode {
             self.last_recorded = None;
             // Input that is not there yet will be late.
             let late = (self.sample_rate / 10.0) as i64;
-            let place = place.unwrap_or(now.start.saturating_sub(late));
-            self.next_place = Some(place);
-            self.mark(place, Mark::Begin);
+            let first = place.unwrap_or(now.start.saturating_sub(late));
+            self.next_place = Some(first);
+            self.mark(first, Mark::Begin { delay });
             // Whoever reads this has not heard that the song plays already.
             self.play = None;
         } else if was_armed && !self.armed {
             let tick = self.tick;
             self.stop_recording(now.start, tick);
         }
-        let delay = place.map_or(0, |place| now.start.saturating_sub(place));
         self.follow_song(now.start, delay, live, clips, &mut output);
         self.pass_on(now.start, place, live);
     }

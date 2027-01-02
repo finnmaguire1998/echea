@@ -195,7 +195,7 @@ fn nothing_is_passed_on_until_the_track_is_armed() {
     let [Marked { at, mark }] = rig.marks[..] else {
         panic!("{:?}", rig.marks);
     };
-    assert_eq!(mark, Mark::Begin);
+    assert_eq!(mark, Mark::Begin { delay: 128 });
     // Each sample says which one it is, so it must be the one that was heard when it was
     // captured. The input's first sample is two blocks before the first that is heard.
     for (place, sample) in (at..).zip(&rig.sound) {
@@ -231,7 +231,17 @@ fn a_punch_is_on_the_exact_sample() {
         let [began, began_in, ended_in, over] = marks[..] else {
             panic!("{marks:?}");
         };
-        assert_eq!(began, (0, Mark::Play { tick: 0, count: 0 }));
+        assert_eq!(
+            began,
+            (
+                0,
+                Mark::Play {
+                    tick: 0,
+                    count: 0,
+                    delay: 128
+                }
+            )
+        );
         let (at, Mark::In { tick, pass, .. }) = began_in else {
             panic!("{began_in:?}");
         };
@@ -365,6 +375,7 @@ fn a_run_up_can_begin_before_the_first_bar() {
     let play = Mark::Play {
         tick: 0,
         count: wait as u64,
+        delay: 128,
     };
     assert_eq!(marks[0], (0, play));
     assert!(matches!(marks[1], (at, Mark::In { tick: 0, .. }) if at == wait));
@@ -394,7 +405,8 @@ fn recording_can_be_switched_on_and_off_while_playing() {
             0,
             Mark::Play {
                 tick: 960,
-                count: 0
+                count: 0,
+                delay: 128
             }
         )
     );
@@ -415,7 +427,17 @@ fn arming_while_it_plays_says_where_the_song_is() {
     rig.run(1);
     let marks = rig.marks_after(from);
     let tick = 960 + 6_400 / 25;
-    assert_eq!(marks[1], (0, Mark::Play { tick, count: 0 }));
+    assert_eq!(
+        marks[1],
+        (
+            0,
+            Mark::Play {
+                tick,
+                count: 0,
+                delay: 128
+            }
+        )
+    );
 }
 
 #[test]
@@ -470,20 +492,22 @@ fn lost_input_is_marked_and_later_sound_keeps_its_place() {
     let before = rig.sound.len();
     rig.skips = 3;
     rig.run(40);
-    let gaps: Vec<_> = rig.marks.iter().map(|marked| marked.mark).collect();
-    assert_eq!(
-        gaps,
-        [Mark::Lost {
-            silent: 192,
-            cut: 0
-        }]
-    );
-    let silent = rig.sound[before..].iter().filter(|s| **s == 0.0).count();
-    assert_eq!(silent, 192);
-    // Counting the silence, every sample is where it was captured.
+    // Some of the silence is in the sound, and the rest is only told.
+    let silent = rig.sound[before..].iter().filter(|s| **s == 0.0).count() as u64;
+    let (mut lost, mut missing) = (0, 0);
+    for marked in &rig.marks {
+        match marked.mark {
+            Mark::Lost { silent, cut: 0 } => lost += silent,
+            Mark::Missing { frames } => missing += frames,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!((lost, lost + missing), (silent, 192));
+    // Counting both, every sample is where it was captured.
     let first = rig.sound.len() - 64;
     let late = rig.sound[first];
-    let expected = rig.sound[before - 64] + (first - (before - 64)) as f32 / 65_536.0;
+    let between = first - (before - 64) + missing as usize;
+    let expected = rig.sound[before - 64] + between as f32 / 65_536.0;
     assert!((late - expected).abs() < 1e-6);
 }
 
@@ -596,7 +620,7 @@ fn a_new_start_ends_what_was_recorded_before() {
 
 fn mark_name(mark: &Mark) -> &'static str {
     match mark {
-        Mark::Begin => "begin",
+        Mark::Begin { .. } => "begin",
         Mark::End => "end",
         Mark::Play { .. } => "play",
         Mark::Jump { .. } => "jump",
