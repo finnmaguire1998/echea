@@ -294,6 +294,7 @@ impl<O: Output> Studio<O> {
                     self.from_keyboard.unplugged(id);
                 }
             }
+            self.send_routes();
             self.keep_ready();
         }
     }

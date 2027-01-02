@@ -364,6 +364,7 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Track(Choice::PlayedBy),
         Height(Row::Folded),
         Height(Row::Normal),
         Height(Row::Tall),
@@ -515,6 +516,7 @@ impl ActionId {
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
+                Choice::PlayedBy => "track.played_by",
             },
             Self::Height(Height::Folded) => "track.fold",
             Self::Height(Height::Normal) => "track.normal_height",
@@ -794,6 +796,7 @@ impl ActionId {
                 Choice::Duplicate => "copy double clone",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
+                Choice::PlayedBy => "midi keyboard channel two players split",
             },
             Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
                 "collapse smaller row height"
@@ -1520,6 +1523,7 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.played_by",
             "track.fold",
             "track.normal_height",
             "track.tall",

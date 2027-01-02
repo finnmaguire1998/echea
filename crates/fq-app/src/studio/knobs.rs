@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fq_engine::{live::LiveSender, spsc};
+use fq_engine::spsc;
 use fq_model::StepId;
 use fq_platform::midi::{MidiFn, MidiSourceId};
 use fq_ui::{slider::Slider, tree::WidgetId};
@@ -21,6 +21,7 @@ use crate::{
     knobs::{Knob, Links, Target, Turned},
     midi,
     mixer::Request as AskedOfMixer,
+    routing::Router,
     touch::{self, Touch},
 };
 
@@ -65,10 +66,10 @@ impl FromKeyboard {
     }
 
     /// What the MIDI thread should call.
-    pub fn receiver(&mut self, sender: LiveSender) -> MidiFn {
+    pub fn receiver(&mut self, router: Router) -> MidiFn {
         let (turns, turned) = spsc::channel(WAITING_TURNS);
         self.turns = Some(turned);
-        midi::receiver(sender, Arc::clone(&self.touch), turns)
+        midi::receiver(router, Arc::clone(&self.touch), turns)
     }
 
     pub fn touch(&self) -> Touch {

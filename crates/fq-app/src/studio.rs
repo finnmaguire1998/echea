@@ -103,6 +103,7 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod played_by;
 mod reshaping;
 mod shortcuts;
 #[cfg(test)]
@@ -349,6 +350,9 @@ pub struct Studio<O> {
     files: Files,
     /// The MIDI keyboards. This is dropped before the sound that they play.
     keyboards: Keyboards,
+    /// The keyboard that each track of the song has chosen, and of which song that is.
+    played_by: crate::played_by::Choices,
+    played_song: fq_format::SongId,
     /// The touch of MIDI keyboards, and the knobs on them.
     from_keyboard: knobs::FromKeyboard,
     sound: Sound<O>,
@@ -595,8 +599,10 @@ impl<O: Output> Studio<O> {
             clip_step: None,
             copied: Vec::new(),
             pressed: false,
+            played_song: files.song_id(),
             files,
             keyboards: Keyboards::default(),
+            played_by: Default::default(),
             from_keyboard: knobs::FromKeyboard::load(folder),
             sound: Sound::new(output),
             outputs: Outputs::new(folder),
@@ -671,6 +677,7 @@ impl<O: Output> Studio<O> {
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
         studio.load_heights();
+        studio.load_played_by();
         studio.start_browser();
         studio.show_searches();
         studio.show_new_sound();
@@ -1218,6 +1225,7 @@ impl<O: Output> Studio<O> {
         let song = self.files.reply(reply, self.history.song());
         let changed = self.replace_song(song, text);
         self.keep_heights();
+        self.keep_played_by();
         if let Some(place) = self.files.take_export_place() {
             self.exported = None;
             self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
@@ -1794,6 +1802,7 @@ impl<O: Output> Studio<O> {
         self.mixer.clear_peaks(&mut self.tree);
         self.choose_first();
         self.load_heights();
+        self.load_played_by();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
         let clip = self.tracks.clip;
         self.roll().restart(&song, track, clip);
@@ -2850,6 +2859,8 @@ mod pad_track_tests;
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
+#[cfg(test)]
+mod played_by_tests;
 #[cfg(test)]
 mod playing_tests;
 #[cfg(test)]
