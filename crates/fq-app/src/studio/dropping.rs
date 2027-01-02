@@ -325,6 +325,9 @@ impl<O: Output> Studio<O> {
         if let Some(key) = self.browser.keys.get(Of::Path(&new.from)) {
             self.browser.keys.set(Of::Copy(&new.sound.file), key);
         }
+        if file_key::is_drums(&new.from) {
+            self.browser.keys.set_drums_copy(&new.sound.file);
+        }
         if let Some(shift) = self.shift_for(&new.from, &new.data, &new.info) {
             controls.push((TUNE, f32::from(shift)));
         }
@@ -347,13 +350,43 @@ impl<O: Output> Studio<O> {
     fn loop_key(&self, id: TrackId) -> Option<Key> {
         let zone = self.song().track(id)?.zone()?;
         let sound = &zone.sound;
+        let is_drums = file_key::is_drums(Path::new(&sound.name))
+            || self.browser.keys.is_drums_copy(&sound.file);
+        if is_drums {
+            return None;
+        }
         let info = self.loader.info(&sound.file)?;
         let seconds = sound.frames as f64 / f64::from(sound.sample_rate);
         find_loop(&sound.name, info.tempo, seconds)?;
-        let path = Path::new(&sound.name);
         let own = file_key::own_key(&sound.name, info.key.as_deref());
-        let key = own.or_else(|| self.browser.keys.get(Of::Copy(&sound.file)))?;
-        (!file_key::is_drums(path)).then_some(key)
+        own.or_else(|| self.browser.keys.get(Of::Copy(&sound.file)))
+    }
+
+    /// The controls that the file of a track's sound set, and that should not stay for a new
+    /// file.
+    fn left_by_the_old(&self, id: TrackId, new: &Added) -> Vec<ControlId> {
+        let Some(zone) = self.song().track(id).and_then(Track::zone) else {
+            return Vec::new();
+        };
+        let info = self.loader.info(&zone.sound.file);
+        let mut left = Vec::new();
+        if info.is_some_and(|info| info.loop_within(zone.sound.frames).is_some()) {
+            left.extend([PLAY, LOOP]);
+        }
+        if info.is_some_and(|info| info.root_note.is_some()) {
+            left.push(OWN_PITCH);
+        }
+        let name = new.from.file_name().unwrap_or_default().to_string_lossy();
+        let new_key = file_key::own_key(&name, new.info.key.as_deref())
+            .or_else(|| self.browser.keys.get(Of::Path(&new.from)));
+        let new_is_judged = self.browser.fit_key
+            && new_key.is_some()
+            && !file_key::is_drums(&new.from)
+            && loop_of(&new.from, &new.data, &new.info).is_some();
+        if self.loop_key(id).is_some() || new_is_judged {
+            left.push(TUNE);
+        }
+        left
     }
 
     /// The file of the sound of this track, if it is a loop that no longer fits the song.
@@ -396,7 +429,15 @@ impl<O: Output> Studio<O> {
         // The file that was missing brings its start, end and loop back.
         let is_back = old == Some(&file) && self.loader.trouble(&file).is_some();
         let device = track.instrument().0;
+        let has = track.instrument().1.clone();
+        let left = self.left_by_the_old(id, &new);
         let (zone, controls) = self.setup(&new);
+        let clear: Vec<_> = left
+            .into_iter()
+            .filter(|id| has.control(*id).is_some())
+            .filter(|id| !controls.iter().any(|(set, _)| set == id))
+            .map(|id| Command::SetControl(device, id, None))
+            .collect();
         let set = Command::SetZone(device, Some(Box::new(zone)));
         let controls = controls
             .into_iter()
@@ -404,7 +445,7 @@ impl<O: Output> Studio<O> {
         let edits: Vec<_> = if is_back {
             Vec::new()
         } else {
-            std::iter::once(set).chain(controls).collect()
+            std::iter::once(set).chain(clear).chain(controls).collect()
         };
         self.keep_typed_names();
         self.history.apply_to(None, &edits)?;

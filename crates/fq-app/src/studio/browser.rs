@@ -705,9 +705,7 @@ impl<O: Output> Studio<O> {
                     heard.key = match (moves, key) {
                         (Some((key, song)), _) => file_key::fit_words(key, song),
                         (None, None) => {
-                            let unknown = found.is_some()
-                                && song_key.is_some()
-                                && !file_key::is_drums(&chosen);
+                            let unknown = found.is_some() && !file_key::is_drums(&chosen);
                             if unknown {
                                 "Key not known".to_owned()
                             } else {

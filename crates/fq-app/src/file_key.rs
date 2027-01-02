@@ -2,7 +2,7 @@
 //! someone chose for files that do not say.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -11,13 +11,14 @@ use fq_model::{Key, Scale};
 
 use crate::loop_name::{name_key, tag_key};
 
-/// Holds one chosen key on each line: its first note, "major" or "minor", and the file.
+/// Holds one chosen key on each line: its first note, "major" or "minor", and the file. A
+/// line of "drums" and a file says that the song's copy of it is drums.
 const FILE: &str = "keys.txt";
 /// The most that are remembered.
 const MOST: usize = 10_000;
 
 /// The words in the name of a file or its folder that mean that it is drums.
-const DRUMS: [&str; 20] = [
+const DRUMS: [&str; 24] = [
     "drum",
     "drums",
     "drumloop",
@@ -38,6 +39,10 @@ const DRUMS: [&str; 20] = [
     "cymbal",
     "toms",
     "kit",
+    "kicks",
+    "snares",
+    "claps",
+    "kits",
 ];
 
 /// Whether its name or its folder's says that it is drums, which have no key.
@@ -107,6 +112,8 @@ impl Of<'_> {
 #[derive(Default)]
 pub struct Chosen {
     keys: BTreeMap<String, Key>,
+    /// The song's copies that came from a file or folder of drums. A copy has neither name.
+    drums: BTreeSet<String>,
     folder: Option<PathBuf>,
 }
 
@@ -117,7 +124,10 @@ impl Chosen {
         let text = folder.as_ref().map(|folder| fs::read(folder.join(FILE)));
         let text = text.and_then(Result::ok).unwrap_or_default();
         let lines = String::from_utf8_lossy(&text);
-        let keys = lines.lines().take(MOST).filter_map(|line| {
+        let drums = lines.lines().take(MOST);
+        let drums = drums.filter_map(|line| line.strip_prefix("drums "));
+        let drums = drums.map(str::to_owned).collect();
+        let keys = lines.lines().take(2 * MOST).filter_map(|line| {
             let (root, rest) = line.split_once(' ')?;
             let (scale, file) = rest.split_once(' ')?;
             let scale = match scale {
@@ -129,7 +139,18 @@ impl Chosen {
         });
         Self {
             keys: keys.collect(),
+            drums,
             folder,
+        }
+    }
+
+    pub fn is_drums_copy(&self, file: &str) -> bool {
+        self.drums.contains(file)
+    }
+
+    pub fn set_drums_copy(&mut self, file: &str) {
+        if self.drums.len() < MOST && self.drums.insert(file.to_owned()) {
+            self.save();
         }
     }
 
@@ -158,6 +179,7 @@ impl Chosen {
             .keys
             .iter()
             .map(|(file, key)| format!("{} {} {file}\n", key.root(), key.scale.name()))
+            .chain(self.drums.iter().map(|file| format!("drums {file}\n")))
             .collect();
         let _ = fs::create_dir_all(folder)
             .and_then(|()| fs::write(&new, text))
@@ -200,6 +222,7 @@ mod tests {
             "Drum Loop 90.wav",
             "Beats/01.wav",
             "x/Kick_100.wav",
+            "Kicks/01.wav",
             "a/perc-2.aif",
         ] {
             assert!(is_drums(Path::new(name)), "{name}");
@@ -230,6 +253,9 @@ mod tests {
             again.get(Of::Copy("abc.wav")),
             Some(Key::new(1, Scale::Major))
         );
+        again.set_drums_copy("def.wav");
+        again = Chosen::load(Some(&folder));
+        assert!(again.is_drums_copy("def.wav") && !again.is_drums_copy("abc.wav"));
         fs::write(
             folder.join(FILE),
             "nonsense\n99 minor path /a\n1 odd path /b\n",

@@ -1426,8 +1426,9 @@ impl Instrument {
         let file = (kind == Some(sampler::ID)).then(|| FileTools {
             name: tree.add(id, FileName::default()),
             about: tree.add(id, Label::new("")),
-            replace: tree.add(id, Tool::new(Face::Word, REPLACE)),
+            // Before "Replace", which is at its right, so that Tab goes that way too.
             fit: tree.add(id, Tool::new(Face::Word, FIT)),
+            replace: tree.add(id, Tool::new(Face::Word, REPLACE)),
             message: tree.add(id, Label::new("")),
             hidden: None,
         });

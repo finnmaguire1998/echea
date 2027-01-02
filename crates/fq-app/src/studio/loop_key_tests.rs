@@ -43,21 +43,22 @@ const NAMES: [&str; 4] = [
 
 fn loops() -> (Sounds, Test) {
     let sounds = Sounds::new();
+    fs::create_dir_all(sounds.path("Samples/Loops")).unwrap();
     for name in NAMES {
         write(
-            &sounds.path(&format!("Samples/Kicks/{name}")),
+            &sounds.path(&format!("Samples/Loops/{name}")),
             &two_seconds(),
         );
     }
-    let path = sounds.path("Samples/Kicks/Points.wav");
+    let path = sounds.path("Samples/Loops/Points.wav");
     fs::write(path, with_sampler_part(60, 1_000, 49_999)).unwrap();
     let mut t = sounds.with_folder();
-    t.click_name("Kicks");
+    t.click_name("Loops");
     (sounds, t)
 }
 
 fn file(sounds: &Sounds, name: &str) -> PathBuf {
-    sounds.path(&format!("Samples/Kicks/{name}"))
+    sounds.path(&format!("Samples/Loops/{name}"))
 }
 
 impl Test {
@@ -106,18 +107,26 @@ fn a_files_loop_points_and_note_are_used_on_a_track() {
     assert_eq!(*t.studio.song(), before);
 }
 
+impl Test {
+    /// Drops a file on the Sound tab, where it takes the place of the track's sound.
+    fn replace_with(&mut self, path: PathBuf) {
+        self.studio.show_panel(SOUND, false);
+        self.studio.layout(self.size, &mut self.text);
+        let over = self.studio.tree.rect(self.studio.ids.sound.id);
+        let tracks = self.studio.song().tracks().count();
+        let point = [over.x + over.w / 2.0, over.y + 20.0];
+        self.studio.drop_files(vec![path], Some(point));
+        self.finish_dropping();
+        assert_eq!(self.studio.song().tracks().count(), tracks, "replaced");
+    }
+}
+
 #[test]
 fn a_file_that_replaces_a_sound_brings_its_loop_too() {
     let (sounds, mut t) = loops();
     t.add_file(file(&sounds, "Pad 120.wav"));
     let before = t.studio.song().clone();
-    let over = t.studio.tree.rect(t.studio.ids.sound.id);
-    let path = file(&sounds, "Points.wav");
-    t.studio.show_panel(SOUND, false);
-    t.studio.layout(t.size, &mut t.text);
-    t.studio
-        .drop_files(vec![path], Some([over.x + over.w / 2.0, over.y + 20.0]));
-    t.finish_dropping();
+    t.replace_with(file(&sounds, "Points.wav"));
     assert_eq!(t.control(LOOP), Some(1.0));
     assert_eq!(t.control(OWN_PITCH), Some(60.0));
     t.undo();
@@ -125,8 +134,39 @@ fn a_file_that_replaces_a_sound_brings_its_loop_too() {
 }
 
 #[test]
+fn what_one_file_set_does_not_stay_for_the_next() {
+    let (sounds, mut t) = loops();
+    t.set_song_key(Some(a_minor()));
+    t.hear_name("Pad Fm 120.wav");
+    t.choose_in_menu(FIT_KEY);
+    t.add_file(file(&sounds, "Pad Fm 120.wav"));
+    t.replace_with(file(&sounds, "Pad Am 120.wav"));
+    assert_eq!(t.control(TUNE), None, "it fits as it is");
+    t.replace_with(file(&sounds, "Points.wav"));
+    t.replace_with(file(&sounds, "Pad 120.wav"));
+    for id in [PLAY, LOOP, OWN_PITCH] {
+        assert_eq!(t.control(id), None, "{id:?}");
+    }
+}
+
+#[test]
+fn a_loop_in_a_folder_of_drums_is_never_offered_a_move() {
+    let (sounds, mut t) = loops();
+    let folder = sounds.path("Samples/Drums");
+    fs::create_dir_all(&folder).unwrap();
+    let path = write(&folder.join("Groove Am 120.wav"), &two_seconds());
+    t.set_song_key(Some(Key::new(11, Scale::Minor)));
+    t.add_file(path);
+    t.studio.show_panel(SOUND, false);
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(t.fit_button(), None);
+}
+
+#[test]
 fn the_strip_says_the_key_of_a_loop_and_how_it_fits() {
     let (_sounds, mut t) = loops();
+    t.hear_name("Pad 120.wav");
+    assert_eq!(t.key_words(), "Key not known", "the song has no key");
     t.hear_name("Pad Fm 120.wav");
     assert_eq!(t.key_words(), "120 · F minor");
     t.set_song_key(Some(a_minor()));
@@ -140,6 +180,7 @@ fn the_strip_says_the_key_of_a_loop_and_how_it_fits() {
     assert_eq!(t.key_words(), "Key not known");
     t.hear_name("Drum Am 120.wav");
     assert_eq!(t.key_words(), "");
+    t.click_name("Kicks");
     t.hear_name("Kick 2.wav");
     assert_eq!(t.key_words(), "");
 }
@@ -228,7 +269,7 @@ fn a_key_can_be_chosen_for_a_loop_that_does_not_say_one() {
     t.click_tab(crate::instruments::FILES_TAB);
     t.wait_for_files();
     t.click_name("Samples");
-    t.click_name("Kicks");
+    t.click_name("Loops");
     t.set_song_key(Some(a_minor()));
     t.hear_name("Pad 120.wav");
     assert_eq!(t.key_words(), "C major. Fits your song.");

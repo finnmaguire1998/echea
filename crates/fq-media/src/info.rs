@@ -156,7 +156,8 @@ fn aiff(file: &[u8], info: &mut Info) {
                 if let Some(note) = bytes.first() {
                     info.set_note((*note).into());
                 }
-                if be16(bytes, 8).is_some_and(|mode| mode != 0) {
+                // Only a loop that goes forwards can be played as it is.
+                if be16(bytes, 8) == Some(1) {
                     held = be16(bytes, 10).zip(be16(bytes, 12));
                 }
             }
