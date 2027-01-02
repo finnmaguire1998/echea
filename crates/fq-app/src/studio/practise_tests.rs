@@ -429,3 +429,18 @@ fn a_wait_ends_with_its_recording() {
     t.tap('a');
     assert!(!t.studio.is_playing());
 }
+
+#[test]
+fn ending_a_wait_with_a_set_length_records_nothing_and_keeps_the_loop() {
+    let mut t = Test::on_note();
+    t.do_it(ActionId::RecordFor(1));
+    let before = t.studio.song().clone();
+    t.shortcut('r');
+    t.wait(BEAT);
+    assert!(t.studio.sound.is_waiting());
+    t.key(Key::Space);
+    assert!(!t.is_recording() && !t.studio.is_playing());
+    t.tap('a');
+    assert!(*t.studio.song() == before);
+    assert!(!t.studio.history.can_undo());
+}
