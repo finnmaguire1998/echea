@@ -51,6 +51,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
 - Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
+- Play once, from a part's menu or Find, plays the chosen parts from start to end and stops, or the loop if none is chosen. The loop stays as it is. It has no shortcut until you set one.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
 - See how loud each track is: the coloured line beside it follows its level, and its clips keep a soft shape of the loud and quiet parts.
 
