@@ -17,7 +17,7 @@ use crate::{
     access::{AccessCtx, Request},
     help::{Help, HelpBox},
     look::Theme,
-    motion::Movements,
+    motion::{Arrivals, Movements},
 };
 
 /// Identifies a widget within its tree.
@@ -294,6 +294,8 @@ struct Node {
     shown: bool,
     focusable: bool,
     clips_children: bool,
+    /// Nothing of it shows or can be pressed outside this. Measured like `rect`.
+    cut: Option<Rect>,
 }
 
 /// Where Tab carries on from. The widget it names always exists.
@@ -358,6 +360,7 @@ pub struct Tree {
     now: Instant,
     /// Drawing changes these, although it changes no widget.
     movements: RefCell<Movements>,
+    arrivals: Arrivals,
     help: HelpBox,
 }
 
@@ -387,6 +390,7 @@ impl Tree {
             motion: Motion::default(),
             now: Instant::now(),
             movements: RefCell::default(),
+            arrivals: Arrivals::default(),
             help: HelpBox::default(),
         };
         tree.push(None, Box::new(root));
@@ -480,6 +484,7 @@ impl Tree {
             shown: parent.is_none(),
             focusable: false,
             clips_children: false,
+            cut: None,
         };
         self.nodes.insert(id, node);
         id
@@ -639,7 +644,34 @@ impl Tree {
     pub fn set_motion(&mut self, motion: Motion) {
         if std::mem::replace(&mut self.motion, motion) != motion {
             self.movements.get_mut().clear();
+            self.arrivals.clear();
         }
+    }
+
+    pub fn motion(&self) -> Motion {
+        self.motion
+    }
+
+    /// Draws a widget and everything inside it `from` away from its place, on the way
+    /// there. It is used at its place all along. Only with [`Full`](Motion::Full) motion.
+    /// A distance of nothing ends a glide.
+    pub fn glide_from(&mut self, id: WidgetId, from: [f32; 2]) {
+        if self.motion == Motion::Full {
+            self.arrivals.glide(id, from, self.now);
+        }
+    }
+
+    /// Lets a widget and everything inside it appear bit by bit.
+    pub fn fade_in(&mut self, id: WidgetId) {
+        if self.motion != Motion::Off {
+            self.arrivals.fade(id, self.now);
+        }
+    }
+
+    /// How far from its place a widget is drawn at the time of the next frame, not
+    /// counting what holds it.
+    pub fn drawn_offset(&self, id: WidgetId) -> [f32; 2] {
+        self.arrivals.offset(id, self.now)
     }
 
     /// The time that the next frame shows.
@@ -650,12 +682,13 @@ impl Tree {
     /// Whether anything is still moving at this time, so that another frame is needed.
     /// This goes by the clock, so it also ends if no more frames are drawn.
     pub fn is_moving(&self, now: Instant) -> bool {
-        self.movements.borrow().is_moving(now)
+        self.movements.borrow().is_moving(now) || self.arrivals.is_moving(now)
     }
 
     /// Arranges every widget within a window of this size. Hides those that
     /// their parents leave out.
     pub fn layout(&mut self, size: Size, text: &mut TextSystem) {
+        self.arrivals.end_arrived(self.now);
         let root = self.layout_widget(ROOT, size, text);
         self.node_mut(ROOT).rect = root.area();
         self.resolve(ROOT);
@@ -673,7 +706,7 @@ impl Tree {
         self.hide(id);
         let node = self.node_mut(id);
         node.shown = true;
-        node.clips_children = false;
+        (node.clips_children, node.cut) = (false, None);
         let mut widget = node.widget.take().expect("widget is not busy");
         let mut ctx = LayoutCtx {
             tree: self,
@@ -726,6 +759,10 @@ impl Tree {
             let rect = &mut self.node_mut(child).rect;
             rect.x += x;
             rect.y += y;
+            if let Some(cut) = &mut self.node_mut(child).cut {
+                cut.x += x;
+                cut.y += y;
+            }
             self.resolve(child);
         }
     }
@@ -736,7 +773,7 @@ impl Tree {
     /// beside this area.
     pub fn paint(&self, scene: &mut Scene) -> Option<Rect> {
         let mut caret = None;
-        self.paint_widget(ROOT, scene, &mut caret);
+        self.paint_widget(ROOT, [0.0; 2], scene, &mut caret);
         if let Some((owner, area)) = self.popup {
             let mut ctx = self.paint_ctx(owner, area, &mut caret);
             self.widget(owner).paint_popup(&mut ctx, scene);
@@ -764,25 +801,51 @@ impl Tree {
             motion: self.motion,
             now: self.now,
             movements: &self.movements,
+            arrivals: &self.arrivals,
             caret,
         }
     }
 
-    fn paint_widget(&self, id: WidgetId, scene: &mut Scene, caret: &mut Option<Rect>) {
-        let mut ctx = self.paint_ctx(id, self.rect(id), caret);
+    /// `carried` is how far what holds the widget is drawn from its place.
+    fn paint_widget(
+        &self,
+        id: WidgetId,
+        carried: [f32; 2],
+        scene: &mut Scene,
+        caret: &mut Option<Rect>,
+    ) {
+        let [x, y] = self.arrivals.offset(id, self.now);
+        let offset = [carried[0] + x, carried[1] + y];
+        let mut rect = self.rect(id);
+        (rect.x, rect.y) = (rect.x + offset[0], rect.y + offset[1]);
+        let opacity = self.arrivals.opacity(id, self.now);
+        if opacity < 1.0 {
+            scene.push_opacity(opacity);
+        }
+        let cut = self.node(id).cut;
+        if let Some(cut) = cut {
+            scene.push_clip(cut);
+        }
+        let mut ctx = self.paint_ctx(id, rect, caret);
         self.widget(id).paint(&mut ctx, scene);
         let clips = self.clips_children(id);
         if clips {
-            scene.push_clip(self.rect(id));
+            scene.push_clip(rect);
         }
         for child in self.shown_children(id) {
-            self.paint_widget(child, scene, caret);
+            self.paint_widget(child, offset, scene, caret);
         }
         if clips {
             scene.pop_clip();
         }
-        let mut ctx = self.paint_ctx(id, self.rect(id), caret);
+        let mut ctx = self.paint_ctx(id, rect, caret);
         self.widget(id).paint_over(&mut ctx, scene);
+        if cut.is_some() {
+            scene.pop_clip();
+        }
+        if opacity < 1.0 {
+            scene.pop_opacity();
+        }
     }
 
     /// The pointer's shape: that of the widget being dragged, or else of the one under the
@@ -906,7 +969,8 @@ impl Tree {
     }
 
     fn hit_test_within(&self, id: WidgetId, point: [f32; 2]) -> Option<WidgetId> {
-        if !self.rect(id).contains(point) {
+        let cut = self.node(id).cut;
+        if !self.rect(id).contains(point) || cut.is_some_and(|cut| !cut.contains(point)) {
             return None;
         }
         self.hit_test_children(id, point)
@@ -1290,6 +1354,12 @@ impl LayoutCtx<'_> {
         size
     }
 
+    /// Shows only what of a child is inside this area, measured from this widget's top
+    /// left corner, and lets only that be pressed. Call it in every layout that wants it.
+    pub fn cut_child(&mut self, child: WidgetId, area: Rect) {
+        self.tree.node_mut(child).cut = Some(area);
+    }
+
     /// Positions a child, measured from this widget's top left corner.
     ///
     /// # Panics
@@ -1382,6 +1452,7 @@ pub struct PaintCtx<'a> {
     motion: Motion,
     now: Instant,
     movements: &'a RefCell<Movements>,
+    arrivals: &'a Arrivals,
     caret: &'a mut Option<Rect>,
 }
 
@@ -1414,6 +1485,11 @@ impl PaintCtx<'_> {
     /// Whether that widget shows a focus ring. It can be another one.
     pub fn shows_ring_on(&self, id: WidgetId) -> bool {
         self.ring && self.keyboard == Some(id)
+    }
+
+    /// How far from its place that widget is drawn, for what this one draws beside it.
+    pub fn offset_of(&self, id: WidgetId) -> [f32; 2] {
+        self.arrivals.offset(id, self.now)
     }
 
     /// Where every colour comes from. Ask each time, because it can change.
@@ -1461,6 +1537,7 @@ impl PaintCtx<'_> {
             motion: self.motion,
             now: self.now,
             movements: self.movements,
+            arrivals: self.arrivals,
         }
     }
 
@@ -1514,6 +1591,76 @@ mod tests {
         let mut f = Fixture::new();
         let ids = ["One", "Two", "Three"].map(|label| f.add(Button::new(label)));
         (f, ids)
+    }
+
+    /// Where the fills of this colour are drawn.
+    fn fills(f: &Fixture, colour: fq_gfx::Color) -> Vec<Rect> {
+        let items = f.painted().into_iter();
+        let fills = items.filter_map(|item| match item {
+            fq_gfx::Primitive::Quad { rect, fill, .. } if fill == colour => Some(rect),
+            _ => None,
+        });
+        fills.collect()
+    }
+
+    /// A button in a window that moves, and what colour it is filled with.
+    fn gliding(motion: Motion) -> (Fixture, WidgetId, Instant, fq_gfx::Color) {
+        let mut f = Fixture::new();
+        let id = f.add(Button::new("One"));
+        let start = Instant::now();
+        f.tree.set_motion(motion);
+        f.tree.set_time(start);
+        (f, id, start, Theme::default().control())
+    }
+
+    #[test]
+    fn a_widget_can_be_drawn_on_the_way_to_its_place() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        let place = f.tree.rect(id);
+        f.tree.glide_from(id, [0.0, 100.0]);
+        assert_eq!(fills(&f, colour)[0].y, place.y + 100.0);
+        // It is used where it ends up.
+        assert_eq!(f.tree.rect(id), place);
+        assert!(f.tree.is_moving(start));
+        f.tree.set_time(start + motion::REFLOW / 2);
+        assert_eq!(fills(&f, colour)[0].y, place.y + 12.5);
+        f.tree.set_time(start + motion::REFLOW);
+        assert_eq!(fills(&f, colour)[0].y, place.y);
+        assert!(!f.tree.is_moving(start + motion::REFLOW));
+    }
+
+    #[test]
+    fn only_full_motion_slides_but_a_fade_stays() {
+        for motion in [Motion::Off, Motion::FadesOnly] {
+            let (mut f, id, start, colour) = gliding(motion);
+            let place = f.tree.rect(id);
+            f.tree.glide_from(id, [0.0, 100.0]);
+            assert_eq!(fills(&f, colour), [place]);
+            assert!(!f.tree.is_moving(start));
+            f.tree.fade_in(id);
+            assert_eq!(f.tree.is_moving(start), motion == Motion::FadesOnly);
+        }
+    }
+
+    #[test]
+    fn a_new_widget_fades_in() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        f.tree.fade_in(id);
+        assert!(fills(&f, colour).is_empty(), "still clear");
+        f.tree.set_time(start + motion::REFLOW / 2);
+        assert_eq!(fills(&f, colour.with_opacity(0.875)).len(), 1);
+        f.tree.set_time(start + motion::REFLOW);
+        assert_eq!(fills(&f, colour).len(), 1);
+        assert!(!f.tree.is_moving(start + motion::REFLOW));
+    }
+
+    #[test]
+    fn a_change_of_motion_ends_a_glide() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        f.tree.glide_from(id, [40.0, 0.0]);
+        f.tree.set_motion(Motion::Off);
+        assert_eq!(fills(&f, colour), [f.tree.rect(id)]);
+        assert!(!f.tree.is_moving(start));
     }
 
     #[test]

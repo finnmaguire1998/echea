@@ -18,6 +18,8 @@ pub const SWITCH: Duration = Duration::from_millis(160);
 /// The line below the tabs.
 pub const SLIDE: Duration = Duration::from_millis(200);
 pub const MENU: Duration = Duration::from_millis(140);
+/// When rows, cards and panels make room.
+pub const REFLOW: Duration = Duration::from_millis(220);
 /// For what must feel direct.
 pub const AT_ONCE: Duration = Duration::ZERO;
 
@@ -29,6 +31,20 @@ pub fn hover(on: bool) -> Duration {
 /// How long it takes to show whether something is pressed.
 pub fn press(down: bool) -> Duration {
     if down { AT_ONCE } else { RELEASE }
+}
+
+/// How much of the way is done after this part of the time: fast at first, then slower.
+pub fn ease_out(part: f32) -> f32 {
+    1.0 - (1.0 - part.clamp(0.0, 1.0)).powi(3)
+}
+
+/// How much of `time` has passed since `start`, eased. 1 once it is over.
+pub fn progress(start: Instant, time: Duration, now: Instant) -> f32 {
+    let gone = now.saturating_duration_since(start);
+    if gone >= time {
+        return 1.0;
+    }
+    ease_out(gone.as_secs_f32() / time.as_secs_f32())
 }
 
 /// One value, which starts fast and slows down.
@@ -64,9 +80,7 @@ impl Moving {
         if !self.is_moving(now) {
             return self.target;
         }
-        let gone = now.saturating_duration_since(self.start);
-        let left = 1.0 - gone.as_secs_f32() / self.time.as_secs_f32();
-        self.from + (self.target - self.from) * (1.0 - left.powi(3))
+        self.from + (self.target - self.from) * progress(self.start, self.time, now)
     }
 }
 
@@ -117,6 +131,61 @@ impl Movements {
     #[cfg(test)]
     pub fn count(&self) -> usize {
         self.0.len()
+    }
+}
+
+/// Whole widgets on their way: drawn away from their place, or not yet solid.
+#[derive(Default)]
+pub(crate) struct Arrivals {
+    /// How far from its place each set out, and when.
+    glides: HashMap<WidgetId, ([f32; 2], Instant)>,
+    /// When each began to appear.
+    fades: HashMap<WidgetId, Instant>,
+}
+
+impl Arrivals {
+    pub fn glide(&mut self, id: WidgetId, from: [f32; 2], now: Instant) {
+        if from == [0.0; 2] {
+            self.glides.remove(&id);
+        } else {
+            self.glides.insert(id, (from, now));
+        }
+    }
+
+    pub fn fade(&mut self, id: WidgetId, now: Instant) {
+        self.fades.insert(id, now);
+    }
+
+    /// How far from its place to draw it now.
+    pub fn offset(&self, id: WidgetId, now: Instant) -> [f32; 2] {
+        self.glides.get(&id).map_or([0.0; 2], |(from, start)| {
+            let left = 1.0 - progress(*start, REFLOW, now);
+            from.map(|distance| distance * left)
+        })
+    }
+
+    /// How solid to draw it now.
+    pub fn opacity(&self, id: WidgetId, now: Instant) -> f32 {
+        let start = self.fades.get(&id);
+        start.map_or(1.0, |start| progress(*start, REFLOW, now))
+    }
+
+    pub fn is_moving(&self, now: Instant) -> bool {
+        let glides = self.glides.values().map(|(_, start)| start);
+        let mut starts = glides.chain(self.fades.values());
+        starts.any(|start| now.saturating_duration_since(*start) < REFLOW)
+    }
+
+    /// Forgets what has arrived.
+    pub fn end_arrived(&mut self, now: Instant) {
+        let going = |start: Instant| now.saturating_duration_since(start) < REFLOW;
+        self.glides.retain(|_, (_, start)| going(*start));
+        self.fades.retain(|_, start| going(*start));
+    }
+
+    pub fn clear(&mut self) {
+        self.glides.clear();
+        self.fades.clear();
     }
 }
 
