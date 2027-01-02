@@ -347,6 +347,20 @@ impl History {
                 let track = self.song.track(*track);
                 track.is_some_and(|track| track.input() == &**input)
             }
+            Command::SetSoundClip(id, clip) => self.song.sound_clip(*id) == Some(&**clip),
+            Command::SetComp(clip, id, comp) => {
+                let takes = self.song.sound_clip(*clip).and_then(|clip| clip.takes.as_ref());
+                takes.is_some_and(|takes| takes.comp(*id) == comp.as_deref())
+            }
+            Command::Hear(clip, heard) => {
+                let takes = self.song.sound_clip(*clip).and_then(|clip| clip.takes.as_ref());
+                takes.is_some_and(|takes| takes.heard() == *heard)
+            }
+            Command::ChangeTake(clip, id, info) => {
+                let takes = self.song.sound_clip(*clip).and_then(|clip| clip.takes.as_ref());
+                let take = takes.and_then(|takes| takes.take(*id));
+                take.is_some_and(|take| take.info == *info)
+            }
             Command::AddVersion(..)
             | Command::RemoveVersion(..)
             | Command::AddEffect(..)
@@ -438,6 +452,16 @@ fn covers(earlier: &Command, later: &Command) -> bool {
             Command::ChangeSoundClip(a, ..) | Command::RemoveClip(a),
             Command::ChangeSoundClip(b, ..),
         ) => a == b,
+        (Command::SetSoundClip(a, _) | Command::RemoveClip(a), Command::SetSoundClip(b, _)) => {
+            a == b
+        }
+        (Command::SetComp(a, x, _), Command::SetComp(b, y, _)) => (a, x) == (b, y),
+        (
+            Command::RemoveClip(a) | Command::SetSoundClip(a, _),
+            Command::SetComp(b, ..) | Command::Hear(b, _) | Command::ChangeTake(b, ..),
+        )
+        | (Command::Hear(a, _), Command::Hear(b, _)) => a == b,
+        (Command::ChangeTake(a, x, _), Command::ChangeTake(b, y, _)) => (a, x) == (b, y),
         (Command::SetMoves(a, x, whole, _), Command::SetMoves(b, y, part, _)) => {
             (a, x) == (b, y) && whole.start <= part.start && part.end <= whole.end
         }

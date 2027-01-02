@@ -232,7 +232,7 @@ fn the_files_of_every_version_go_along_when_a_song_is_copied() {
     let clip = |file: &String| {
         let sound = sound(file, 88_200);
         let times = SoundTimes::whole(0, &sound);
-        SoundClip { sound, times }
+        SoundClip::new(sound, times)
     };
     let add = Command::AddSoundClip(track, song.new_clip_id(), Box::new(clip(&files[0])));
     song.apply(add).unwrap();

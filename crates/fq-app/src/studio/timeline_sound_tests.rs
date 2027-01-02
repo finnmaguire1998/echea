@@ -34,6 +34,7 @@ fn saved(folder: &Folder, bytes: &[u8]) -> (PathBuf, String) {
     let clip = |start| SoundClip {
         times: SoundTimes::whole(start, &sound),
         sound: sound.clone(),
+        takes: None,
     };
     let first = song.new_clip_id();
     let track = Track::new(info, song.new_device_id())

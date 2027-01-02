@@ -622,6 +622,7 @@ impl<O: Output> Studio<O> {
             let clip = SoundClip {
                 times: SoundTimes::whole(at, &new.sound),
                 sound: new.sound.clone(),
+                takes: None,
             };
             let track = Track::new(info, song.new_device_id())
                 .with_kind(Track::SOUND)
@@ -656,6 +657,7 @@ impl<O: Output> Studio<O> {
         let clip = |sound: &SoundFile| SoundClip {
             times: SoundTimes::whole(at, sound),
             sound: sound.clone(),
+            takes: None,
         };
         let end = sounds
             .iter()
@@ -696,17 +698,17 @@ impl<O: Output> Studio<O> {
         let mut old_name = None;
         for (track, clips) in song.tracks() {
             for (id, clip) in clips.sound_clips() {
-                if clip.sound.file != old {
+                let Some(its) = clip.files().find(|sound| sound.file == old) else {
                     continue;
-                }
+                };
                 count += 1;
-                old_name = Some(clip.sound.name.clone());
+                old_name = Some(its.name.clone());
                 if sound.file == old {
                     continue;
                 }
-                let new = SoundClip {
-                    times: times_in(clip, &sound),
-                    sound: sound.clone(),
+                let new = match clip.takes {
+                    Some(_) => clip.with_file(old, &sound).ok_or(EditError::BadTakes)?,
+                    None => SoundClip::new(sound.clone(), times_in(clip, &sound)),
                 };
                 removes.push(Command::RemoveClip(id));
                 adds.push(Command::AddSoundClip(track, id, Box::new(new)));
@@ -879,7 +881,7 @@ impl<O: Output> Studio<O> {
         })
         .or_else(|| {
             song.tracks().find_map(|(_, track)| {
-                let mut files = track.sound_clips().map(|(_, clip)| &clip.sound);
+                let mut files = track.sound_clips().flat_map(|(_, clip)| clip.heard());
                 let (sound, trouble) =
                     files.find_map(|sound| Some((sound, trouble(&sound.file)?)))?;
                 let (word, sound) = (trouble.word(), drop::short(&sound.name));
@@ -997,7 +999,7 @@ pub(super) fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Troubl
     for (id, track) in song.tracks() {
         let info = track.info();
         if is_loud(info.muted, info.volume_db) {
-            let files = track.sound_clips().map(|(_, clip)| &clip.sound);
+            let files = track.sound_clips().flat_map(|(_, clip)| clip.heard());
             let files = files.filter(|sound| seen.insert(&sound.file));
             all.extend(files.filter_map(|sound| {
                 Some(Silent {

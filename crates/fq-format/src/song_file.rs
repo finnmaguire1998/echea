@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     identity::{Identity, IdentityData},
     layout,
+    take_data::{self, TakesData},
 };
 
 const FORMAT: &str = "freequency";
@@ -389,6 +390,8 @@ pub struct SoundClipData {
     /// The first sample that it plays, and how many. Samples of the file itself.
     first_sample: u64,
     samples: u64,
+    #[serde(flatten)]
+    takes: TakesData,
 }
 
 impl SoundClipData {
@@ -402,11 +405,17 @@ impl SoundClipData {
             frames: clip.sound.frames,
             first_sample: clip.times.from,
             samples: clip.times.length,
+            takes: TakesData::new(clip.takes.as_deref()),
         }
     }
 
-    /// `None` if the id is too large. The rest is checked when it joins a song.
+    /// `None` if the id is too large, or the takes cannot be read. The rest is checked when it
+    /// joins a song.
     pub fn parts(self) -> Option<(ClipId, SoundClip)> {
+        let takes = match self.takes.is_empty() {
+            true => None,
+            false => Some(Arc::new(self.takes.takes()?)),
+        };
         let clip = SoundClip {
             sound: SoundFile {
                 file: self.sound_file,
@@ -419,6 +428,7 @@ impl SoundClipData {
                 from: self.first_sample,
                 length: self.samples,
             },
+            takes,
         };
         (self.id < LARGEST_ID).then_some((ClipId::new(self.id), clip))
     }
@@ -1370,7 +1380,8 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
         // So do clips of sound, after the list of clips.
         let is_sound = object.contains("\"sound_file\":") || object.contains("\"first_sample\":");
         if is_sound && track.is_none() && !lane {
-            reader.add_sound_clip(&serde_json::from_str(object).unwrap_or_default());
+            let clip = serde_json::from_str(object);
+            reader.add_sound_clip(&clip.unwrap_or_else(|_| take_data::rescued(object)));
             continue;
         }
         // The names of the notes or of the times can be damaged, but hardly both.
@@ -1455,6 +1466,14 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
     {
         reader.add_note(Some(note));
     }
+    // So are the takes that come before the end of the file.
+    if let Some(clip) = text.rfind("{\n").map(|start| &text[start..])
+        && clip.contains("\"sound_file\":")
+        && clip.contains("\"takes\":")
+        && !clip.lines().any(|line| line.trim_start().starts_with('}'))
+    {
+        reader.add_sound_clip(&take_data::rescued(clip));
+    }
     let number = |name| number_after(text, name);
     let identity = Identity::read(|name| whole_value_after(text, name));
     reader.keys = text.split_once("\"keys\":").map(|(_, list)| {
@@ -1467,6 +1486,24 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
     });
     let volume = number("\"main_volume_db\"");
     Ok(reader.finish(identity, number("\"tempo\""), volume))
+}
+
+/// What is left of a damaged clip of sound that has takes. `None` if there is nothing.
+fn mended_sound_clip(value: &Value) -> Option<(ClipId, SoundClip)> {
+    let takes = take_data::mended(value)?;
+    let number = |name| value.get(name).and_then(Value::as_u64);
+    let id = ClipId::new(number("id")?);
+    let start = value.get("start").and_then(Value::as_i64)?;
+    let frames = takes.frames();
+    let from = number("first_sample").unwrap_or(0);
+    let from = if from < frames { from } else { 0 };
+    let most = frames - from;
+    let times = SoundTimes {
+        start,
+        from,
+        length: number("samples").map_or(most, |samples| samples.min(most)),
+    };
+    Some((id, SoundClip::with_takes(takes, times)?))
 }
 
 /// What a track can have for its sound.
@@ -2924,10 +2961,28 @@ impl Reader {
         // The rest of it can still be good.
         value["id"] = json!(id.unwrap_or(song.new_clip_id()).number());
         let data = SoundClipData::deserialize(&value).ok();
-        let Some((new, clip)) = data.and_then(SoundClipData::parts) else {
+        let mut read = data.and_then(SoundClipData::parts);
+        let is_good = |(_, clip): &(ClipId, SoundClip)| clip.check().is_ok();
+        let mut is_mended = false;
+        if !read.as_ref().is_some_and(is_good)
+            && let Some(mended) = mended_sound_clip(&value)
+        {
+            (read, is_mended) = (Some(mended), true);
+        }
+        let Some((new, clip)) = read else {
             return self.skip_sound_clip("it could not be read");
         };
-        match song.apply(Command::AddSoundClip(track, new, Box::new(clip))) {
+        let added = song.apply(Command::AddSoundClip(track, new, Box::new(clip)));
+        if is_mended
+            && added.is_ok()
+            && let Some(name) = self.name()
+        {
+            self.problems.push(format!(
+                "Some takes of a sound on “{name}” could not be read, or what was chosen from \
+                 them, so that was left out."
+            ));
+        }
+        match added {
             Ok(_) if id.is_none() => {
                 if let Some(name) = self.name() {
                     self.problems.push(format!(

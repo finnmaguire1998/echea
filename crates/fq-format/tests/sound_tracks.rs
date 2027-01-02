@@ -29,6 +29,7 @@ fn clip(file: &str, bar: i64) -> SoundClip {
             from: 100,
             length: 44_100,
         },
+        takes: None,
     }
 }
 
@@ -236,7 +237,7 @@ fn a_file_with_far_too_much_sound_opens_with_some_of_it() {
             frames: Song::LONGEST_SOUND,
         };
         let times = SoundTimes::whole(bar_start(8 + number), &sound);
-        add_clip(&mut song, track, SoundClip { sound, times });
+        add_clip(&mut song, track, SoundClip::new(sound, times));
     }
     let text = text_of(&song);
     let long = format!("\"frames\": {}", Song::LONGEST_SOUND);

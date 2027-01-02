@@ -25,6 +25,7 @@ mod sorted;
 mod sound;
 mod sound_clip;
 mod swing;
+mod takes;
 mod timing;
 mod track;
 mod version;
@@ -56,6 +57,9 @@ pub use recorded::{Recorded, Recording};
 pub use sound::{ControlId, DeviceId, PresetId, Sound};
 pub use sound_clip::{SoundClip, SoundTimes};
 pub use swing::Swing;
+pub use takes::{
+    Captured, Comp, CompId, Gap, Heard, Region, SoundPart, Take, TakeId, TakeInfo, Takes,
+};
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
 pub use version::{Version, VersionId};
@@ -202,6 +206,16 @@ pub enum Command {
     RenameVersion(TrackId, VersionId, String),
     /// Changes what a sound track listens to, and how it records.
     SetInput(TrackId, Box<InputSettings>),
+    /// Replaces everything about a clip of sound, such as when it gets another take. It stays
+    /// on its track.
+    SetSoundClip(ClipId, Box<SoundClip>),
+    /// Gives a clip with takes this comp, in place of any that has this id. `None` removes it,
+    /// unless it is heard.
+    SetComp(ClipId, CompId, Option<Box<Comp>>),
+    /// Chooses which take or comp a clip plays.
+    Hear(ClipId, Heard),
+    /// Changes what people say about a take.
+    ChangeTake(ClipId, TakeId, TakeInfo),
 }
 
 /// Why a command was refused. The song has not changed.
@@ -303,6 +317,13 @@ pub enum EditError {
     TooManyVersions,
     /// An input's id, name or channel is not allowed.
     BadInput,
+    /// The clip has no such take or comp.
+    MissingTake,
+    /// A take or a comp is not allowed, or is still heard.
+    BadTakes,
+    /// The clip already has [`Takes::MOST`] or [`Takes::MOST_COMPS`], or the song
+    /// [`Song::MOST_TAKES`].
+    TooManyTakes,
 }
 
 impl fmt::Display for EditError {
@@ -355,6 +376,9 @@ impl fmt::Display for EditError {
             Self::BadVersion => "a version cannot have that name",
             Self::TooManyVersions => "the track has no room for more versions",
             Self::BadInput => "a track cannot listen to that",
+            Self::MissingTake => "that take no longer exists",
+            Self::BadTakes => "a clip cannot have takes like that",
+            Self::TooManyTakes => "there is no room for more takes",
         })
     }
 }
@@ -694,6 +718,10 @@ impl Song {
             Command::SwitchVersion(track, id) => self.switch_version(track, id)?,
             Command::RenameVersion(track, id, name) => self.rename_version(track, id, name)?,
             Command::SetInput(track, input) => self.set_input(track, *input)?,
+            Command::SetSoundClip(id, clip) => self.set_sound_clip(id, *clip)?,
+            Command::SetComp(clip, id, comp) => self.set_comp(clip, id, comp.map(|comp| *comp))?,
+            Command::Hear(clip, heard) => self.hear(clip, heard)?,
+            Command::ChangeTake(clip, id, info) => self.change_take(clip, id, info)?,
             Command::AddTrack(id, place, track) => {
                 self.add_track(id, place, *track)?;
                 Command::RemoveTrack(id)
@@ -2206,7 +2234,35 @@ pub(crate) mod tests {
         };
         let versions: Vec<_> = track.versions().map(|(id, _)| id).collect();
         let version = versions[below(versions.len() as u64) as usize];
-        match below(65) {
+        match below(67) {
+            65 => {
+                let clip = song.sound_clip(sound);
+                let takes = clip.and_then(|clip| clip.takes.as_deref());
+                let some = TakeId(below(3));
+                let info = TakeInfo {
+                    stars: below(7) as u8,
+                    remark: "Good".into(),
+                };
+                match (below(6), takes, clip) {
+                    (0, Some(_), _) => Command::Hear(sound, Heard::Take(some)),
+                    (1, Some(_), _) => Command::Hear(sound, Heard::Comp(CompId(0))),
+                    (2, Some(takes), _) => {
+                        let comp = takes.choose(below(30_000)..40_000, some);
+                        let comp = comp.map(|(_, comp)| Box::new(comp));
+                        Command::SetComp(sound, CompId(below(2)), comp)
+                    }
+                    (3, Some(_), _) => Command::ChangeTake(sound, some, info),
+                    (_, _, Some(clip)) => {
+                        let takes = clip.as_takes();
+                        let take = takes.all().next().unwrap().1.clone();
+                        let (takes, id) = takes.with_new(take);
+                        let takes = takes.with_heard(Heard::Take(id));
+                        let clip = SoundClip::with_takes(takes, clip.times).unwrap();
+                        Command::SetSoundClip(sound, Box::new(clip))
+                    }
+                    _ => Command::RemoveClip(sound),
+                }
+            }
             64 => {
                 let input = InputSettings {
                     // Some are refused.
@@ -2240,12 +2296,13 @@ pub(crate) mod tests {
                 let clip = SoundClip {
                     sound: zone::tests::sound(below(4), 60_000),
                     times: sound_times,
+                    takes: None,
                 };
                 let to = [id, sound_track][below(2) as usize];
                 Command::AddSoundClip(to, song.new_clip_id(), Box::new(clip))
             }
             54 => Command::RemoveClip(sound),
-            55..58 => {
+            55..58 | 66 => {
                 let to = [id, sound_track][below(2) as usize];
                 Command::ChangeSoundClip(sound, to, sound_times)
             }

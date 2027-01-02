@@ -133,8 +133,8 @@ pub fn plan(song: &Song, files: &Files, over: Option<Over>, can_keep: bool) -> (
     if let Some(Over::Find(clip)) = over {
         return match (song.sound_clip(clip), is_one) {
             (Some(clip), true) => (
-                Plan::Find(clip.sound.file.clone()),
-                format!("Find “{}”", short(&clip.sound.name)),
+                Plan::Find(clip.drawn().0.file.clone()),
+                format!("Find “{}”", short(&clip.drawn().0.name)),
             ),
             _ => nothing("Choose one file."),
         };

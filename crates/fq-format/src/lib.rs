@@ -23,6 +23,7 @@ pub mod recording_file;
 mod safe_file;
 mod settings;
 mod song_file;
+mod take_data;
 mod versions;
 pub mod wav;
 

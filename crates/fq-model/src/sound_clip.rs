@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use fq_time::Tempo;
 
-use crate::{ClipId, Command, DeviceId, EditError, NoteId, Song, SoundFile, Track, TrackId};
+use crate::{ClipId, Command, DeviceId, EditError, NoteId, Song, SoundFile, Takes, Track, TrackId};
 
 /// Where a clip of sound starts, and which part of its file it plays.
 ///
@@ -15,9 +16,9 @@ use crate::{ClipId, Command, DeviceId, EditError, NoteId, Song, SoundFile, Track
 pub struct SoundTimes {
     /// In ticks of the song.
     pub start: i64,
-    /// The first sample of the file that it plays.
+    /// The first sample of the file that it plays, or of its content if it has takes.
     pub from: u64,
-    /// How many samples of the file it plays, if nothing comes in its way.
+    /// How many samples of that it plays, if nothing comes in its way.
     pub length: u64,
 }
 
@@ -34,26 +35,29 @@ impl SoundTimes {
         }
     }
 
-    /// Whether a clip of this file may have these.
-    fn are_allowed(&self, sound: &SoundFile) -> bool {
+    /// Whether a clip with so many samples to play may have these.
+    fn are_allowed(&self, frames: u64) -> bool {
         let end = self.from.checked_add(self.length);
         (0..Song::LONGEST).contains(&self.start)
-            && self.length >= Self::SHORTEST.min(sound.frames)
-            && end.is_some_and(|end| end <= sound.frames)
+            && self.length >= Self::SHORTEST.min(frames)
+            && end.is_some_and(|end| end <= frames)
     }
 }
 
-/// Part of a sound file, somewhere on a sound track.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Part of a sound file, somewhere on a sound track. Or several takes of a recording.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SoundClip {
+    /// The file that it plays. If it has takes, that of the first one.
     pub sound: SoundFile,
     pub times: SoundTimes,
+    /// Shared, so that a copy of the song costs little.
+    pub takes: Option<Arc<Takes>>,
 }
 
 impl SoundClip {
-    /// How many samples of its file pass in one tick of the song.
-    pub(crate) fn samples_per_tick(&self, tempo: Tempo) -> f64 {
-        tempo.samples_per_tick(self.sound.sample_rate.into())
+    /// How many samples of its content pass in one tick of the song.
+    pub fn samples_per_tick(&self, tempo: Tempo) -> f64 {
+        tempo.samples_per_tick(self.sample_rate().into())
     }
 
     /// The first tick after all of it has played, if nothing comes in its way. Never past the
@@ -65,13 +69,16 @@ impl SoundClip {
     }
 
     /// Whether the song may have a clip like this.
-    pub(crate) fn check(&self) -> Result<(), EditError> {
+    /// Whether a song may have it.
+    pub fn check(&self) -> Result<(), EditError> {
         if self.sound.frames > Song::LONGEST_SOUND {
             return Err(EditError::SoundTooLong);
         }
         // A sound without samples would pass as whole.
-        let good =
-            self.sound.frames > 0 && self.sound.is_good() && self.times.are_allowed(&self.sound);
+        self.check_takes()?;
+        let good = self.sound.frames > 0
+            && self.sound.is_good()
+            && self.times.are_allowed(self.content_frames());
         good.then_some(()).ok_or(EditError::BadSoundClip)
     }
 }
@@ -90,7 +97,7 @@ impl Track {
         self
     }
 
-    fn insert_sound_clip(&mut self, id: ClipId, clip: SoundClip) {
+    pub(crate) fn insert_sound_clip(&mut self, id: ClipId, clip: SoundClip) {
         let start = clip.times.start;
         let place = self
             .sound_clips
@@ -143,13 +150,13 @@ impl Song {
 
     /// The file of every clip of sound. A damaged song can say two things about one file.
     pub fn all_timeline_files(&self) -> impl Iterator<Item = &SoundFile> + '_ {
-        self.all_sound_clips().map(|(_, clip)| &clip.sound)
+        self.all_sound_clips().flat_map(|(_, clip)| clip.files())
     }
 
     /// Every file that is on the timeline, once. They are not those of instruments.
     pub fn timeline_files(&self) -> impl Iterator<Item = &SoundFile> + '_ {
         let mut seen = BTreeSet::new();
-        let sounds = self.all_sound_clips().map(|(_, clip)| &clip.sound);
+        let sounds = self.all_timeline_files();
         sounds.filter(move |sound| seen.insert(&sound.file))
     }
 
@@ -205,7 +212,8 @@ impl Song {
         if !self.tracks[to].1.is_sound() {
             return Err(EditError::NotesOrSound);
         }
-        if !times.are_allowed(&self.tracks[from].1.sound_clips[place].1.sound) {
+        let frames = self.tracks[from].1.sound_clips[place].1.content_frames();
+        if !times.are_allowed(frames) {
             return Err(EditError::BadSoundClip);
         }
         self.check_start(to, times.start, Some(id))?;
@@ -217,7 +225,7 @@ impl Song {
 
     /// Two clips of sound on one track never start together. They can otherwise run into each
     /// other, because a faster tempo makes each of them cover more bars.
-    fn check_start(
+    pub(crate) fn check_start(
         &self,
         track: usize,
         start: i64,
@@ -256,10 +264,20 @@ impl Song {
         }
         let mut files = BTreeMap::new();
         let others = self.all_sound_clips().filter(|(id, _)| Some(*id) != except);
+        let (mut takes, mut details) = (0, 0);
         for (_, clip) in others.chain(clips) {
-            // A damaged song can say two things about one file.
-            let frames = files.entry(clip.sound.file.as_str()).or_insert(0);
-            *frames = clip.sound.frames.max(*frames);
+            if let Some(its) = &clip.takes {
+                takes += its.count();
+                details += its.details();
+            }
+            for sound in clip.files() {
+                // A damaged song can say two things about one file.
+                let frames = files.entry(sound.file.as_str()).or_insert(0);
+                *frames = sound.frames.max(*frames);
+            }
+        }
+        if takes > Self::MOST_TAKES || details > Self::MOST_TAKE_DETAILS {
+            return Err(EditError::TooManyTakes);
         }
         if files.values().sum::<u64>() > Self::MOST_TIMELINE_SOUND {
             return Err(EditError::TooMuchSound);
@@ -306,10 +324,8 @@ pub mod tests {
     /// All of a file with this many samples, from this beat on.
     pub fn clip(number: u64, beat: i64, frames: u64) -> SoundClip {
         let sound = sound(number, frames);
-        SoundClip {
-            times: SoundTimes::whole(beat * BEAT, &sound),
-            sound,
-        }
+        let times = SoundTimes::whole(beat * BEAT, &sound);
+        SoundClip::new(sound, times)
     }
 
     pub fn add(song: &mut Song, track: TrackId, clip: SoundClip) -> Result<ClipId, EditError> {
@@ -488,7 +504,7 @@ pub mod tests {
                 "{times:?}"
             );
             let sound = good.sound.clone();
-            let result = add(&mut song, track, SoundClip { sound, times });
+            let result = add(&mut song, track, SoundClip::new(sound, times));
             assert_eq!(result, Err(EditError::BadSoundClip), "{times:?}");
         }
         let mut named = good.clone();

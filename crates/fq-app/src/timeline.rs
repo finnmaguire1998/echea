@@ -1880,11 +1880,12 @@ impl Row {
             lanes.push(lanes::Clip::new(lane_times(at), Vec::new()));
             ids.push(id);
             times.push(at);
+            let (sound, from) = clip.drawn();
             sounds.push(Sounded {
-                file: clip.sound.file.clone(),
-                name: clip.sound.name.clone(),
-                from: clip.times.from,
-                per_tick: tempo.samples_per_tick(clip.sound.sample_rate.into()),
+                file: sound.file.clone(),
+                name: sound.name.clone(),
+                from,
+                per_tick: clip.samples_per_tick(tempo),
             });
         }
         Self {

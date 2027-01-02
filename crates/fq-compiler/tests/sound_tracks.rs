@@ -166,6 +166,7 @@ fn add(song: &mut Song, track: TrackId, sound: &SoundFile, times: SoundTimes) ->
     let clip = SoundClip {
         sound: sound.clone(),
         times,
+        takes: None,
     };
     song.apply(Command::AddSoundClip(track, id, Box::new(clip)))
         .unwrap();
@@ -601,7 +602,7 @@ fn no_edit_ever_clicks_or_uses_the_heap_while_it_plays() {
         let command = match random.below(8) {
             0 if ids.len() < 30 => {
                 let sound = file.clone();
-                let clip = Box::new(SoundClip { sound, times });
+                let clip = Box::new(SoundClip::new(sound, times));
                 Command::AddSoundClip(track, studio.song.new_clip_id(), clip)
             }
             1 if ids.len() > 3 => {

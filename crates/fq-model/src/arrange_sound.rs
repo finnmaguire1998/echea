@@ -21,6 +21,9 @@ pub enum WhatSound {
     Move(ClipId),
     /// A new clip of this file.
     Add(SoundFile),
+    /// A new clip with the sound and takes of this one, which can be in the song or not. Its
+    /// times are not used.
+    Copy(Box<SoundClip>),
 }
 
 /// Where each clip that moves goes to.
@@ -42,24 +45,25 @@ impl Song {
             if !on.is_sound() {
                 return Err(EditError::NotesOrSound);
             }
-            let sound = match what {
+            let like = match what {
                 WhatSound::Move(id) => {
                     let clip = self.sound_clip(*id).ok_or(EditError::MissingClip)?;
                     if moving.insert(*id, (*track, *times)).is_some() {
                         return Err(EditError::IdInUse);
                     }
-                    &clip.sound
+                    clip.clone()
                 }
-                WhatSound::Add(sound) => sound,
+                WhatSound::Add(sound) => SoundClip::new(sound.clone(), *times),
+                WhatSound::Copy(clip) => SoundClip::clone(clip),
             };
             let clip = SoundClip {
-                sound: sound.clone(),
                 times: *times,
+                ..like
             };
             clip.check()?;
             let end = clip.whole_end(self.tempo);
             covered.entry(*track).or_default().push(times.start..end);
-            if let WhatSound::Add(_) = what {
+            if let WhatSound::Add(_) | WhatSound::Copy(_) = what {
                 let add = Command::AddSoundClip(*track, ids.next_clip()?, Box::new(clip));
                 added.push(add);
             }
@@ -178,8 +182,11 @@ impl Song {
 }
 
 fn with_times(track: TrackId, id: ClipId, clip: &SoundClip, times: SoundTimes) -> Command {
-    let sound = clip.sound.clone();
-    Command::AddSoundClip(track, id, Box::new(SoundClip { sound, times }))
+    let clip = SoundClip {
+        times,
+        ..clip.clone()
+    };
+    Command::AddSoundClip(track, id, Box::new(clip))
 }
 
 /// The order to move clips in, so that no two ever start at the same place.
@@ -396,7 +403,7 @@ mod tests {
                         length: end - from,
                     };
                     let sound = whole.sound.clone();
-                    add(&mut song, track, SoundClip { sound, times }).unwrap()
+                    add(&mut song, track, SoundClip::new(sound, times)).unwrap()
                 })
                 .collect();
             let before = song.clone();

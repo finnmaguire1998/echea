@@ -85,17 +85,18 @@ impl<O: Output> Studio<O> {
         let clip = song.sound_clip(id)?;
         let track = song.track(self.tracks.chosen)?;
         let times = place_of_clip(song, id)?;
-        let rate = clip.sound.sample_rate;
+        let rate = clip.sample_rate();
+        let (sound, from) = clip.drawn();
         let cursor = self.tracks.list.timeline().cursor();
         let per_tick = song.tempo().samples_per_tick(rate.into());
         let share = (cursor - times.start) as f64 * per_tick / clip.times.length as f64;
         Some(Shown {
-            name: clip.sound.name.clone(),
+            name: sound.name.clone(),
             seconds: clip.times.length as f64 / f64::from(rate.max(1)),
             rate,
             bar: fq_time::bar_at(times.start),
-            state: self.file_state(&clip.sound.file),
-            from: clip.times.from,
+            state: self.file_state(&sound.file),
+            from,
             length: clip.times.length,
             cursor: (0.0..=1.0).contains(&share).then_some(share as f32),
             color: track.info().color,
@@ -115,7 +116,7 @@ impl<O: Output> Studio<O> {
         let Some(times) = place_of_clip(song, id) else {
             return;
         };
-        let per_tick = song.tempo().samples_per_tick(clip.sound.sample_rate.into());
+        let per_tick = clip.samples_per_tick(song.tempo());
         let ticks = share * clip.times.length as f64 / per_tick;
         let at = times.start.saturating_add(ticks.round() as i64);
         self.move_cursor(at.min(Song::LONGEST));
@@ -142,6 +143,7 @@ impl<O: Output> Studio<O> {
     /// Whether a clip's sound cannot be played, so that its file can be looked for.
     pub(super) fn is_lost(&self, clip: ClipId) -> bool {
         let clip = self.song().sound_clip(clip);
-        clip.is_some_and(|clip| self.loader.trouble(&clip.sound.file).is_some())
+        let mut heard = clip.into_iter().flat_map(|clip| clip.heard());
+        heard.any(|sound| self.loader.trouble(&sound.file).is_some())
     }
 }

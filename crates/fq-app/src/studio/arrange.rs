@@ -1,8 +1,8 @@
 //! What can be done with several clips at once. Each is one undo step.
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, Placed, PlacedSound, SoundClip, SoundTimes, TrackId, What,
-    WhatSound,
+    Clip, ClipId, ClipTimes, Command, Placed, PlacedSound, SoundClip, SoundFile, SoundTimes,
+    TrackId, What, WhatSound,
 };
 
 use std::{path::Path, sync::Arc};
@@ -19,8 +19,8 @@ pub struct Copied {
     /// Where it was.
     times: ClipTimes,
     content: Content,
-    /// The file of a clip of sound, in case it is pasted into a song that does not have it.
-    file: Option<Arc<Vec<u8>>>,
+    /// The files of a clip of sound, in case it is pasted into a song that does not have them.
+    files: Vec<(SoundFile, Arc<Vec<u8>>)>,
 }
 
 /// What a copied clip holds.
@@ -213,11 +213,12 @@ impl<O: Output> Studio<O> {
                     notes.push(Placed { track, times, what });
                 }
                 Content::Sound(clip) => {
-                    let what = id.map_or(WhatSound::Add(clip.sound), WhatSound::Move);
                     let times = SoundTimes {
                         start: times.start,
                         ..clip.times
                     };
+                    let copy = || WhatSound::Copy(Box::new(clip));
+                    let what = id.map_or_else(copy, WhatSound::Move);
                     sounds.push(PlacedSound { track, times, what });
                 }
             }
@@ -229,9 +230,10 @@ impl<O: Output> Studio<O> {
         }
         // Only a paste brings files that the song does not have.
         let new = sounds.iter().filter_map(|sound| match &sound.what {
-            WhatSound::Add(file) => Some(file),
+            WhatSound::Copy(clip) => Some(clip.files()),
             _ => None,
         });
+        let new = new.flatten();
         if self.check_timeline(new, None).is_err() {
             self.note_message = Some(TOO_MUCH_ON_TIMELINE.into());
             return;
@@ -285,18 +287,22 @@ impl<O: Output> Studio<O> {
         let copied = content.into_iter();
         self.copied = copied
             .map(|(place, times, content)| {
-                let file = match &content {
-                    Content::Sound(clip) => {
-                        let read = media.as_ref().map(|media| media.read(&clip.sound.file));
-                        read.and_then(Result::ok).map(Arc::new)
+                let mut files: Vec<(SoundFile, _)> = Vec::new();
+                if let (Content::Sound(clip), Some(media)) = (&content, &media) {
+                    for sound in clip.files() {
+                        // Takes can share one.
+                        if files.iter().all(|(other, _)| other.file != sound.file)
+                            && let Ok(bytes) = media.read(&sound.file)
+                        {
+                            files.push((sound.clone(), Arc::new(bytes)));
+                        }
                     }
-                    Content::Notes(_) => None,
-                };
+                }
                 Copied {
                     down: place - top,
                     times,
                     content,
-                    file,
+                    files,
                 }
             })
             .collect();
@@ -368,14 +374,12 @@ impl<O: Output> Studio<O> {
         let Some(media) = self.files.media() else {
             return;
         };
-        for copied in &self.copied {
-            if let (Content::Sound(clip), Some(bytes)) = (&copied.content, &copied.file)
-                && !media.has(&clip.sound.file)
-            {
-                let ending = Path::new(&clip.sound.file).extension();
+        for (sound, bytes) in self.copied.iter().flat_map(|copied| &copied.files) {
+            if !media.has(&sound.file) {
+                let ending = Path::new(&sound.file).extension();
                 let ending = ending.and_then(|ending| ending.to_str()).unwrap_or("wav");
                 if let Err(error) = media.add(bytes, ending) {
-                    let name = &clip.sound.name;
+                    let name = &sound.name;
                     self.note_message = Some(format!("“{name}” could not be kept: {error}."));
                 }
             }

@@ -17,10 +17,11 @@ use std::{
 
 use fq_format::{Identity, OpenError, Opened, Project};
 use fq_model::{
-    Chain, Channels, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History,
-    InputSettings, Instrument, KnownInput, Listen, LoopRange, MoveKind, Note, NoteMoveKind,
-    NoteMoves, Pad, PadInfo, PresetId, Recorded, Recording, Song, Sound, SoundClip, SoundFile,
-    SoundTimes, Swing, Timing, Track, TrackInfo, Version, WordLine, Zone, words::Splice,
+    Captured, Chain, Channels, Clip, ClipId, ClipTimes, Command, CompId, ControlId, DeviceId,
+    Effect, Gap, Heard, History, InputSettings, Instrument, KnownInput, Listen, LoopRange,
+    MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded, Recording, Song,
+    Sound, SoundClip, SoundFile, SoundTimes, Swing, TakeId, TakeInfo, Timing, Track, TrackInfo,
+    Version, WordLine, Zone, words::Splice,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -86,7 +87,8 @@ impl Random {
         let version_name = version_name[self.below(4) as usize];
         match self.below(54) {
             // Seldom, because what waits in another version is not in anyone's way.
-            53 => match self.below(10) {
+            53 => match self.below(12) {
+                10 | 11 if old.is_some() => self.takes_command(*old.unwrap()),
                 0..3 => {
                     let mut new = Version::new(version_name);
                     if !track.is_sound() && self.below(2) == 0 {
@@ -132,7 +134,7 @@ impl Random {
                     frames,
                 };
                 let times = self.sound_times(frames);
-                let clip = Box::new(SoundClip { sound, times });
+                let clip = Box::new(SoundClip::new(sound, times));
                 Command::AddSoundClip(id, song.new_clip_id(), clip)
             }
             49 => Command::RemoveClip(old.map_or(song.new_clip_id(), |(id, _)| *id)),
@@ -373,6 +375,63 @@ impl Random {
         let id = song.new_note_id();
         clip.with_notes([(id, note)])
             .with_note_moves(id, self.note_moves())
+    }
+
+    /// Something about the takes of this clip. It gets some if it has none.
+    fn takes_command(&mut self, (id, clip): (ClipId, &SoundClip)) -> Command {
+        // Names that could be taken for something else in the file.
+        const NAMES: [&str; 4] = ["Best", "\"clips\": [{", "\"comps\": [", "[7, 8]"];
+        let name = NAMES[self.below(4) as usize];
+        let Some(takes) = clip.takes.as_ref().filter(|_| self.below(3) > 0) else {
+            let mut takes = clip.as_takes();
+            for _ in 0..1 + self.below(3) {
+                let mut take = takes.all().next().unwrap().1.clone();
+                take.at -= self.below(3) as i64;
+                take.info.remark = name.into();
+                take.info.stars = self.below(6) as u8;
+                let gap = |n| Gap {
+                    at: n,
+                    silent: n * 7,
+                    cut: n % 2,
+                };
+                take.captured = (self.below(3) > 0).then(|| {
+                    Arc::new(Captured {
+                        place: self.below(9) as i64 - 4,
+                        correction: self.below(900) as i64,
+                        gaps: (0..self.below(3)).map(gap).collect(),
+                        too_loud: (0..self.below(3)).collect(),
+                    })
+                });
+                takes = takes.with_new(take).0;
+            }
+            let clip = SoundClip::with_takes(takes, clip.times).unwrap();
+            return Command::SetSoundClip(id, Box::new(clip));
+        };
+        let take = TakeId::new(self.below(takes.count() as u64));
+        let comp = CompId::new(self.below(2));
+        match self.below(5) {
+            0 => Command::Hear(id, Heard::Take(take)),
+            1 => Command::Hear(id, Heard::Comp(comp)),
+            2 => {
+                let info = TakeInfo {
+                    stars: self.below(6) as u8,
+                    remark: name.into(),
+                };
+                Command::ChangeTake(id, take, info)
+            }
+            3 => Command::SetComp(id, comp, None),
+            _ => {
+                let start = self.below(20_000);
+                let chosen = takes.choose(start..start + 9_000, take);
+                let chosen = chosen.map(|(_, chosen)| {
+                    let mut chosen = chosen.with_shift(1, self.below(500) as i64 - 250);
+                    chosen.name = name.into();
+                    chosen.regions[0].gain_db = self.below(100) as f32 / 9.3;
+                    Box::new(chosen)
+                });
+                Command::SetComp(id, comp, chosen)
+            }
+        }
     }
 
     /// Up to four points of a note, with any allowed values.

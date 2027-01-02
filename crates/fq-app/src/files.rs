@@ -1908,7 +1908,7 @@ mod tests {
             let mut times = SoundTimes::whole(below(4) as i64 * bar_start(1), &sound);
             times.from = below(2);
             times.length = 1_000 + below(2);
-            let add = Box::new(SoundClip { sound, times });
+            let add = Box::new(SoundClip::new(sound, times));
             // The place may be taken, or the song full.
             let _ = song.apply(Command::AddSoundClip(track, song.new_clip_id(), add));
         }

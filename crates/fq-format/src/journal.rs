@@ -6,8 +6,8 @@
 //! by halves.
 
 use fq_model::{
-    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundTimes,
-    TrackId, VersionId, words::Splice,
+    Chain, ClipId, Command, CompId, ControlId, DeviceId, Heard, NoteId, PadId, PresetId, Song,
+    SoundTimes, TakeId, TakeInfo, TrackId, VersionId, words::Splice,
 };
 use fq_time::Tempo;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use crate::{
         SoundClipData, SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text,
         pad_ids,
     },
+    take_data,
 };
 
 /// Version 1 had no tracks, version 2 no sounds, version 3 only synths, version 4 no edits
@@ -118,6 +119,22 @@ enum Line {
         start: i64,
         first_sample: u64,
         samples: u64,
+    },
+    /// Replaces a clip of sound. It stays on its track.
+    SetSound(Box<SoundClipData>),
+    /// The clip, and one of its comps as in the song file.
+    SetComp(u64, Vec<Value>),
+    /// The clip, and the comp to remove.
+    RemoveComp(u64, u64),
+    /// The clip, and the take that it plays.
+    HearTake(u64, u64),
+    /// The clip, and the comp that it plays.
+    HearComp(u64, u64),
+    ChangeTake {
+        clip: u64,
+        take: u64,
+        stars: u8,
+        remark: String,
     },
     ChangeClip {
         /// The one it goes to, or stays in.
@@ -258,6 +275,32 @@ impl Line {
                     length: samples,
                 };
                 Command::ChangeSoundClip(ClipId::new(id), TrackId::new(track), times)
+            }
+            Self::SetSound(sound) => {
+                let (id, clip) = sound.parts()?;
+                Command::SetSoundClip(id, Box::new(clip))
+            }
+            Self::SetComp(clip, comp) => {
+                let (id, comp) = take_data::comp(&comp)?;
+                Command::SetComp(ClipId::new(clip), id, Some(Box::new(comp)))
+            }
+            Self::RemoveComp(clip, comp) => {
+                Command::SetComp(ClipId::new(clip), CompId::new(comp), None)
+            }
+            Self::HearTake(clip, take) => {
+                Command::Hear(ClipId::new(clip), Heard::Take(TakeId::new(take)))
+            }
+            Self::HearComp(clip, comp) => {
+                Command::Hear(ClipId::new(clip), Heard::Comp(CompId::new(comp)))
+            }
+            Self::ChangeTake {
+                clip,
+                take,
+                stars,
+                remark,
+            } => {
+                let info = TakeInfo { stars, remark };
+                Command::ChangeTake(ClipId::new(clip), TakeId::new(take), info)
             }
             Self::ChangeClip { track, clip } => {
                 let (id, times) = clip.parts()?;
@@ -443,6 +486,19 @@ fn line(edit: &Command) -> Line {
         Command::AddSoundClip(track, id, clip) => Line::AddSound {
             track: track.number(),
             sound: SoundClipData::new(*id, clip),
+        },
+        Command::SetSoundClip(id, clip) => Line::SetSound(Box::new(SoundClipData::new(*id, clip))),
+        Command::SetComp(clip, id, Some(comp)) => {
+            Line::SetComp(clip.number(), take_data::comp_line(*id, comp))
+        }
+        Command::SetComp(clip, id, None) => Line::RemoveComp(clip.number(), id.number()),
+        Command::Hear(clip, Heard::Take(id)) => Line::HearTake(clip.number(), id.number()),
+        Command::Hear(clip, Heard::Comp(id)) => Line::HearComp(clip.number(), id.number()),
+        Command::ChangeTake(clip, take, info) => Line::ChangeTake {
+            clip: clip.number(),
+            take: take.number(),
+            stars: info.stars,
+            remark: info.remark.clone(),
         },
         Command::ChangeSoundClip(id, track, times) => Line::ChangeSound {
             id: id.number(),

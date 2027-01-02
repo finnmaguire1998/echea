@@ -1098,7 +1098,7 @@ fn random_damage_never_breaks_anything() {
                 let add = if track.is_sound() {
                     let sound = common::sound("85944171f73967e8.wav", 64);
                     let times = SoundTimes::whole(Song::LONGEST - 1, &sound);
-                    Command::AddSoundClip(id, clip, Box::new(SoundClip { sound, times }))
+                    Command::AddSoundClip(id, clip, Box::new(SoundClip::new(sound, times)))
                 } else {
                     Command::AddClip(id, clip, Box::new(new))
                 };
@@ -1261,7 +1261,7 @@ fn a_link_to_a_project_can_be_opened() {
 
 #[test]
 fn files_that_are_far_too_big_are_refused_and_left_alone() {
-    for (name, megabytes) in [("project.json", 17), ("journal.log", 33)] {
+    for (name, megabytes) in [("project.json", 33), ("journal.log", 33)] {
         let folder = Folder::new();
         let path = saved(&folder, &song());
         // This takes no space on most disks.

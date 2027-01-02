@@ -451,7 +451,7 @@ fn play_misses_nothing_of_a_sound_that_starts_at_the_cursor() {
     let new = Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
     for command in [
         Command::AddTrack(track, 1, Box::new(new)),
-        Command::AddSoundClip(track, clip, Box::new(SoundClip { sound, times })),
+        Command::AddSoundClip(track, clip, Box::new(SoundClip::new(sound, times))),
     ] {
         t.studio.apply(command);
     }

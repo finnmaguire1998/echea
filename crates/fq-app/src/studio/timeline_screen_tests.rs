@@ -502,6 +502,7 @@ fn saved(folder: &Folder, bytes: &[u8]) -> (PathBuf, String) {
     let clip = |start| SoundClip {
         times: SoundTimes::whole(start, &sound),
         sound: sound.clone(),
+        takes: None,
     };
     let first = song.new_clip_id();
     let track = Track::new(info, song.new_device_id())
@@ -530,7 +531,7 @@ impl Test {
         view.unwrap().shown().expect("a clip is chosen").clone()
     }
 
-    fn find_the_file(&mut self, file: PathBuf) {
+    pub(super) fn find_the_file(&mut self, file: PathBuf) {
         self.do_it(ActionId::FindSound);
         assert!(self.studio.next_request().is_some(), "it asks for a file");
         self.reply(Reply::Paths(vec![file]));
@@ -858,6 +859,7 @@ fn saved_on_sixteen_tracks(folder: &Folder, bytes: &[u8]) -> (PathBuf, String) {
         let clip = SoundClip {
             times: SoundTimes::whole(0, &sound),
             sound: sound.clone(),
+            takes: None,
         };
         let track = Track::new(info, song.new_device_id())
             .with_kind(Track::SOUND)
@@ -1086,6 +1088,7 @@ fn saved_parts_at(folder: &Path, rate: u32, parts: &[usize]) -> (PathBuf, Vec<St
         let clip = SoundClip {
             times: SoundTimes::whole(0, &sound),
             sound,
+            takes: None,
         };
         let track = Track::new(info, song.new_device_id())
             .with_kind(Track::SOUND)

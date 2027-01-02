@@ -92,6 +92,7 @@ fn full_song(is_small: bool) -> (Song, Sounds) {
         let clip = SoundClip {
             times: SoundTimes::whole(0, &sound),
             sound,
+            takes: None,
         };
         let track = Track::new(song.new_track_info(), song.new_device_id())
             .with_kind(Track::SOUND)
