@@ -266,11 +266,37 @@ fn strength(since: f64, lasts: f64, fades: bool) -> f32 {
     REST + (FIRM - REST) * firm as f32
 }
 
+/// Calls `draw` for the faintest of these lines first. Lines that are about as strong keep
+/// their order. It counts how many there are of each strength, which is several times faster
+/// than sorting thousands of them.
+fn draw_by_strength(lines: &[Line], mut draw: impl FnMut(&Line)) {
+    let level = |line: &Line| usize::from((line.0 * 255.0) as u8);
+    let mut places = [0; 257];
+    for line in lines {
+        places[level(line) + 1] += 1;
+    }
+    for i in 1..places.len() {
+        places[i] += places[i - 1];
+    }
+    let mut order = vec![0_u32; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        let place = &mut places[level(line)];
+        order[*place] = i as u32;
+        *place += 1;
+    }
+    for i in order {
+        draw(&lines[i as usize]);
+    }
+}
+
+/// How strong a line is, its track, its ends, its height and how thick it is.
+type Line = (f32, u8, [f32; 2], f32, f32);
+
 /// The notes of one clip.
 #[derive(Debug)]
 struct Part {
     /// The place of its track in [`Score::tracks`].
-    track: usize,
+    track: u8,
     times: ClipTimes,
     /// As they sound, by where they start in the content.
     notes: Vec<Note>,
@@ -377,7 +403,7 @@ impl Score {
                     .collect();
                 notes.sort_by_key(|note| note.start);
                 self.parts.push(Part {
-                    track: self.tracks.len(),
+                    track: self.tracks.len() as u8,
                     times,
                     longest: notes.iter().map(|note| note.length).max().unwrap_or(0),
                     notes,
@@ -449,15 +475,18 @@ impl Score {
         MARGIN + (1.0 - 2.0 * MARGIN) * (top - f32::from(pitch)) / span
     }
 
-    /// Every line in sight, with how strong it is, the faintest first. `shown` is how much
-    /// there is of each track.
-    fn lines(&self, area: Rect, shown: &[f32]) -> Vec<(f32, usize, [f32; 2], f32, f32)> {
+    /// Calls `draw` for every line in sight, the faintest first. `shown` is how much there is
+    /// of each track.
+    fn lines(&self, area: Rect, shown: &[f32], mut draw: impl FnMut(&Line)) {
         let left = self.left();
         let right = left + self.tempo.ticks(WIDTH);
-        let scale = self.tempo.seconds(1) / WIDTH * f64::from(area.w);
+        let second = self.tempo.seconds(1);
+        let scale = second / WIDTH * f64::from(area.w);
+        let heights: [f32; 128] =
+            std::array::from_fn(|pitch| area.y + area.h * self.height(pitch as u8));
         let x = |at: i64| area.x + ((at - left) as f64 * scale) as f32;
         let fades = self.motion != Motion::Off;
-        let mut lines = Vec::new();
+        let mut heard = Vec::new();
         for section in self.heard.sections(left..right, self.around) {
             // From the song to the time played.
             let away = section.at - section.song.start;
@@ -466,7 +495,7 @@ impl Score {
                 continue;
             }
             for part in &self.parts {
-                let shown = shown[part.track];
+                let shown = shown[usize::from(part.track)];
                 if shown <= 0.0 {
                     continue;
                 }
@@ -476,21 +505,25 @@ impl Score {
                         REST
                     } else {
                         let began = start.max(section.heard);
-                        let since = self.tempo.seconds(self.heard.played - away - began);
-                        strength(since, self.tempo.seconds(end - began), fades)
+                        let since = (self.heard.played - away - began) as f64 * second;
+                        strength(since, (end - began) as f64 * second, fades)
                     };
                     let loud = f32::from(note.velocity.saturating_sub(1)) / 126.0;
                     let thick = THICK[0] + (THICK[1] - THICK[0]) * loud;
                     let from = x(start.max(section.song.start) + away) + thick / 2.0;
                     let to = (x(end + away) - APART - thick / 2.0).max(from);
-                    let y = area.y + area.h * self.height(note.pitch);
-                    lines.push((strength * shown, part.track, [from, to], y, thick));
+                    let y = heights[usize::from(note.pitch & 127)];
+                    let line = (strength * shown, part.track, [from, to], y, thick);
+                    if strength > REST {
+                        heard.push(line);
+                    } else {
+                        draw(&line);
+                    }
                 });
             }
         }
         // So that no faint line covers a firm one.
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-        lines
+        draw_by_strength(&heard, draw);
     }
 
     /// Draws the song, with this much of each track.
@@ -499,15 +532,15 @@ impl Score {
         let whole = self.tracks.iter().map(|track| theme.track(track.color));
         let whole: Vec<_> = whole.collect();
         let gone = theme.panel();
-        for (strength, track, [from, to], y, width) in self.lines(area, shown) {
+        self.lines(area, shown, |&(strength, track, [from, to], y, width)| {
             scene.push(Primitive::Line {
                 from: [from, y],
                 to: [to, y],
                 width,
                 // Solid, so that lines on top of each other are no stronger than one.
-                color: gone.mix(whole[track], strength),
+                color: gone.mix(whole[usize::from(track)], strength),
             });
-        }
+        });
         if self.motion == Motion::Full {
             Self::paint_edge(area, theme, scene);
         }
@@ -676,8 +709,9 @@ mod tests {
 
         /// The strength and ends of each line, from left to right.
         fn lines(&self) -> Vec<(f32, [f32; 2])> {
-            let lines = self.score.lines(AREA, &[1.0]).into_iter();
-            let mut lines: Vec<_> = lines.map(|(strong, _, ends, ..)| (strong, ends)).collect();
+            let mut lines = Vec::new();
+            self.score
+                .lines(AREA, &[1.0], |line| lines.push((line.0, line.2)));
             lines.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
             lines
         }
@@ -1013,7 +1047,8 @@ mod tests {
         };
         let mut fake = Fake::new(OFF, &[note(60, 0, BEAT), soft, note(64, 2 * BEAT, BEAT)]);
         fake.play(0, 0.5);
-        let lines = fake.score.lines(AREA, &[1.0]);
+        let mut lines = Vec::new();
+        fake.score.lines(AREA, &[1.0], |line| lines.push(*line));
         assert!(lines.is_sorted_by(|a, b| a.0 <= b.0));
         assert_eq!(lines[0].0, REST);
         let thick = |high: bool| {
