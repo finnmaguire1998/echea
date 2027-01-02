@@ -12,7 +12,8 @@ use std::{
 
 use fq_compiler::track_notes;
 use fq_devices::controls::MOST_WAVES;
-use fq_model::{ClipId, Note, NoteId, Song, Track, TrackId};
+use fq_engine::player::PatternNote;
+use fq_model::{ClipId, Note, NoteId, Song, Swing, Track, TrackId};
 use fq_time::TICKS_PER_SIXTEENTH;
 
 use crate::synth_panels::{State, WAVE_CONTROLS, value, wave_state};
@@ -134,8 +135,11 @@ impl Crowding {
         let (Some(open), Some(clip)) = (open, clip.and_then(|id| song.clip(id))) else {
             return crowding;
         };
-        // Which note of the part starts at each pitch and place in the song.
-        let timed = clip.heard_notes();
+        // Which note of the part starts at each pitch and place in the song. The latest wins: the
+        // others ended before it, or swing leaves nothing of them.
+        let mut timed = clip.heard_notes();
+        timed.sort_by_key(|(_, note)| note.start);
+        let swing = song.swing();
         let mut starting = HashMap::new();
         for pass in clip.times().passes() {
             for (id, note) in &timed {
@@ -143,28 +147,28 @@ impl Crowding {
                     continue;
                 }
                 let start = note.start.max(pass.content.start);
-                let key = (note.pitch, pass.at + (start - pass.content.start));
-                // One that ended before this repeat counts only if the pedal holds it into
-                // it, and no other starts there.
-                if note.end() > pass.content.start {
-                    starting.insert(key, *id);
-                } else {
-                    starting.entry(key).or_insert(*id);
-                }
+                let at = swing.heard(pass.at + (start - pass.content.start));
+                // One that ended before this repeat counts only if the pedal holds it into it.
+                starting.insert((note.pitch, at), *id);
             }
         }
         let open_shift = shift(open);
+        // Swing makes every second step shorter, but that alone is no reason to lose a mark. So
+        // this counts how long notes are together as they are written. Going back and forth can
+        // take a tick off each end.
+        let spare = if swing == Swing::STRAIGHT { 0 } else { 2 };
+        let sounding = |track, shift, note: &PatternNote| Sounding {
+            track,
+            pitch: i16::from(note.pitch) + shift,
+            start: swing.written(note.start),
+            end: swing.written(note.start + note.length) + spare,
+        };
         // These have their length with the pedal.
         for note in track_notes(song, track) {
             let Some(id) = starting.get(&(note.pitch, note.start)) else {
                 continue;
             };
-            crowding.sounding.push(Sounding {
-                track,
-                pitch: i16::from(note.pitch) + open_shift,
-                start: note.start,
-                end: note.start + note.length,
-            });
+            crowding.sounding.push(sounding(track, open_shift, &note));
             crowding.ids.push(*id);
         }
         let span = clip.times().start..clip.times().end();
@@ -174,15 +178,9 @@ impl Crowding {
             }
             let shift = shift(theirs);
             let notes = track_notes(song, other);
-            let near = notes
-                .iter()
-                .filter(|note| note.start < span.end && note.start + note.length > span.start);
-            crowding.sounding.extend(near.map(|note| Sounding {
-                track: other,
-                pitch: i16::from(note.pitch) + shift,
-                start: note.start,
-                end: note.start + note.length,
-            }));
+            let near = notes.iter().map(|note| sounding(other, shift, note));
+            let near = near.filter(|note| note.start < span.end && note.end > span.start);
+            crowding.sounding.extend(near);
             let name = crate::track_list::short_name(theirs.info());
             crowding.names.insert(other, name);
         }

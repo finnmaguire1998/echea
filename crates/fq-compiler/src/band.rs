@@ -352,6 +352,8 @@ struct Notes {
 /// is heard from there, if at least a sixteenth of it is left. This is about the notes as the
 /// pedal makes them. Each that ends while it is down is held until it comes up, or until the
 /// next note of the same pitch.
+///
+/// Last of all, the [`Swing`](fq_model::Swing) of the song moves both ends of each.
 pub fn track_notes(song: &Song, track: TrackId) -> Vec<PatternNote> {
     heard_notes(song, track).0
 }
@@ -359,6 +361,7 @@ pub fn track_notes(song: &Song, track: TrackId) -> Vec<PatternNote> {
 /// As [`track_notes`], and how these notes move by themselves.
 pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec<PatternSlide>) {
     let (mut heard, mut slides) = (Vec::new(), Vec::new());
+    let swing = song.swing();
     let Some(track) = song.track(track) else {
         return (heard, slides);
     };
@@ -375,21 +378,30 @@ pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec
                 } else {
                     1
                 };
-                if length >= shortest {
+                let at = pass.at + (start - pass.content.start);
+                let swung = swing.heard(at)..swing.heard(at + length.max(0));
+                // Swing may leave nothing of a very short one.
+                if length >= shortest && !swung.is_empty() {
                     heard.push(PatternNote {
                         pitch: note.pitch,
                         velocity: note.velocity,
-                        start: pass.at + (start - pass.content.start),
-                        length,
+                        start: swung.start,
+                        length: swung.end - swung.start,
                     });
                     if let Some(moves) = clip.note_moves(*id) {
                         let heard = Heard {
                             pitch: note.pitch,
-                            at: pass.at + (start - pass.content.start),
+                            at,
                             part: start - note.start..start - note.start + length,
                             length: own.length,
                         };
+                        let first = slides.len();
                         add_slides(&heard, moves, &mut slides);
+                        for slide in &mut slides[first..] {
+                            slide.tick = swing.heard(slide.tick);
+                            slide.until = swing.heard(slide.until);
+                            slide.note_end = swung.end;
+                        }
                     }
                 }
             }
@@ -1781,10 +1793,10 @@ mod tests {
     };
     use fq_engine::nodes::Synth;
     use fq_engine::plan::{Stereo, StereoMut};
-    use fq_engine::player::LiveKey;
+    use fq_engine::player::{LiveKey, Movement};
     use fq_model::{
         Chain, Clip, ClipId, ClipTimes, Command, ControlId, Effect, LoopRange, MoveKind, Note,
-        NoteId, NoteMoveKind, NoteMoves, Timing,
+        NoteId, NoteMoveKind, NoteMoves, Swing, Timing,
     };
     use fq_time::{TICKS_PER_SIXTEENTH, Tempo, bar_start, grid::GridSize};
 
@@ -2449,6 +2461,220 @@ mod tests {
             down += logs.lock().unwrap()[&track].lock().unwrap().down.len();
         }
         assert!(down > 1_000, "{down}");
+        settle(&mut playback, &song);
+        playback.band.stop();
+        for _ in 0..60 {
+            settle(&mut playback, &song);
+            block(&mut playback, 512);
+        }
+        for track in [bass, melody] {
+            assert!(logs.lock().unwrap()[&track].lock().unwrap().down.is_empty());
+        }
+    }
+
+    fn swung(song: &Song, grid: GridSize, late: i64) -> Song {
+        let mut song = song.clone();
+        song.apply(Command::SetSwing(Swing { grid, late })).unwrap();
+        song
+    }
+
+    #[test]
+    fn swing_plays_every_second_step_late() {
+        const S: i64 = TICKS_PER_SIXTEENTH;
+        let mut song = Song::default();
+        let track = first(&song);
+        for start in 0..8 {
+            add_note(&mut song, track, 42, start, 1);
+        }
+        let heard = |song: &Song| -> Vec<_> {
+            let notes = track_notes(song, track).into_iter();
+            let mut notes: Vec<_> = notes.map(|n| (n.start, n.start + n.length)).collect();
+            notes.sort_unstable();
+            notes
+        };
+        let sixteenths = heard(&swung(&song, GridSize::Sixteenth, 6_720));
+        for (pair, notes) in (0..).zip(sixteenths.chunks(2)) {
+            let (start, middle, end) = (2 * pair * S, (2 * pair + 1) * S + 6_720, 2 * (pair + 1));
+            assert_eq!(notes, [(start, middle), (middle, end * S)]);
+        }
+        let eighths = heard(&swung(&song, GridSize::Eighth, 13_440));
+        // Two thirds of a beat, then one.
+        let first_beat = [0, 26_880, 53_760, 67_200, 80_640];
+        let expected: Vec<_> = first_beat.windows(2).map(|w| (w[0], w[1])).collect();
+        assert_eq!(eighths[..4], expected);
+        // The notes that someone wrote are where they were.
+        let written = |song: &Song| song.notes().collect::<Vec<_>>();
+        let swung = swung(&song, GridSize::Eighth, 13_440);
+        assert_eq!(written(&swung), written(&song));
+    }
+
+    /// The song of [`loosely_played`] from a sixteenth on, so that its clip starts in the middle
+    /// of a pair, with a timing and movements of the wheels. Then the same with everything that
+    /// is heard written out in one clip, where `place` puts it.
+    fn by_hand(place: impl Fn(i64) -> i64) -> (Song, Song) {
+        const S: i64 = TICKS_PER_SIXTEENTH;
+        let (mut song, _) = loosely_played();
+        let track = first(&song);
+        let id = clip(&song, track);
+        let times = song.clip(id).unwrap().times();
+        let times = ClipTimes { start: S, ..times };
+        let bend = vec![(9 * S + 50, 1_000), (10 * S + 7, -2_000), (12 * S, 0)];
+        let timing = Timing {
+            grid: GridSize::Sixteenth,
+            strength: 50,
+        };
+        for command in [
+            Command::SetTempo(Tempo::new(173.0).unwrap()),
+            Command::ChangeClip(id, track, times),
+            Command::SetMoves(id, MoveKind::Bend, 0..16 * S, bend),
+            Command::SetMoves(id, MoveKind::Wheel, 0..16 * S, vec![(11 * S + 3, 90)]),
+            Command::SetTiming(id, Some(timing)),
+        ] {
+            song.apply(command).unwrap();
+        }
+        let notes = track_notes(&song, track);
+        let moves = track_moves(&song, track);
+        assert!(notes.len() > 12 && moves.len() > 12);
+        let mut written = song.clone();
+        written.apply(Command::RemoveClip(id)).unwrap();
+        let mut new = Clip::new(ClipTimes::new(0, bar_start(4)));
+        // It holds nothing, but notes that end together then do so in the same order.
+        new = new.with_moves(MoveKind::Pedal, [(bar_start(4) - 1, 1)]);
+        let kinds = [MoveKind::Bend, MoveKind::Wheel];
+        for kind in kinds {
+            let points = moves.iter().filter_map(|m| match (kind, m.movement) {
+                (MoveKind::Bend, Movement::Bend(value)) => Some((place(m.tick), value)),
+                (MoveKind::Wheel, Movement::Wheel(value)) => Some((place(m.tick), value.into())),
+                _ => None,
+            });
+            new = new.with_moves(kind, points.collect::<Vec<_>>());
+        }
+        let mut slides = Vec::new();
+        let placed = (0..).map(NoteId::new).zip(&notes).map(|(id, note)| {
+            let (start, end) = (place(note.start), place(note.start + note.length));
+            if note.pitch == 64 && note.length > S {
+                let moves = vec![(0, 0), (place(note.start + S) - start, 300)];
+                slides.push((id, NoteMoves::default().with(NoteMoveKind::Pitch, moves)));
+            }
+            (id, note_from(note.pitch, start, end))
+        });
+        new = new.with_notes(placed.collect::<Vec<_>>());
+        // The first of its two notes, each time round.
+        slides.retain(|(id, _)| {
+            let note = &notes[id.number() as usize];
+            let next = |other: &PatternNote| other.start == note.start + note.length;
+            notes.iter().any(|other| other.pitch == 64 && next(other))
+        });
+        assert!(slides.len() > 1);
+        for (id, moves) in slides {
+            new = new.with_note_moves(id, moves);
+        }
+        let add = Command::AddClip(track, written.new_clip_id(), Box::new(new));
+        written.apply(add).unwrap();
+        (song, written)
+    }
+
+    #[test]
+    fn swing_sounds_like_moving_everything_by_hand() {
+        let (straight, same) = by_hand(|tick| tick);
+        let before = render(&straight, 256);
+        assert!(render(&same, 256) == before);
+        for grid in [GridSize::Sixteenth, GridSize::Eighth] {
+            assert!(render(&swung(&straight, grid, 0), 256) == before);
+            for late in [3_226, grid.ticks() / 3] {
+                let (song, written) = by_hand(|tick| Swing { grid, late }.heard(tick));
+                let swung_song = swung(&song, grid, late);
+                let track = first(&song);
+                let sorted = |song: &Song| {
+                    let (mut notes, slides) = heard_notes(song, track);
+                    notes.sort_by_key(|note| (note.start, note.pitch));
+                    (notes, slides, track_moves(song, track))
+                };
+                assert_eq!(sorted(&swung_song), sorted(&written));
+                for block in [64, 256] {
+                    let expected = render(&written, block);
+                    assert!(expected != before);
+                    let context = format!("{grid:?} {late} in blocks of {block}");
+                    assert!(render(&swung_song, block) == expected, "{context}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn swing_never_makes_notes_overlap_or_leaves_one_without_a_length() {
+        let mut random = Random(0x1234_5678_9ABC_DEF1);
+        let mut left_out = 0;
+        for turn in 0..300 {
+            let mut song = Song::default();
+            let track = first(&song);
+            let id = clip(&song, track);
+            let (mut at, mut written) = (0, 0);
+            loop {
+                // Some are so short that swing leaves nothing of them.
+                at += random.below(3) as i64 * random.below(20_000) as i64;
+                let length = 1 + [0, random.below(20_000) as i64][random.below(2) as usize];
+                if at + length > song.loop_length() {
+                    break;
+                }
+                let add = Command::AddNote(id, song.new_note_id(), note_from(60, at, at + length));
+                song.apply(add).unwrap();
+                let bend = Command::SetNoteMoves(
+                    NoteId::new(written),
+                    NoteMoveKind::Pitch,
+                    vec![(0, 50), (1, 100), (length / 2 + 2, 0)],
+                );
+                song.apply(bend).unwrap();
+                at += length;
+                written += 1;
+            }
+            let grid = [GridSize::Eighth, GridSize::Sixteenth][turn % 2];
+            let late = random.below(grid.ticks() as u64 / 2 + 1) as i64;
+            let song = swung(&song, grid, late);
+            let mut notes = track_notes(&song, track);
+            notes.sort_by_key(|note| note.start);
+            assert!(notes.iter().all(|note| note.length > 0));
+            let fits = |pair: &[PatternNote]| pair[0].start + pair[0].length <= pair[1].start;
+            assert!(notes.windows(2).all(fits));
+            left_out += written as usize - notes.len();
+            let notes = Notes::new(track, &song, &Part::of(&song), 0.3, Vec::new());
+            assert!(notes.pattern().is_ok(), "turn {turn}");
+        }
+        assert!(left_out > 100, "{left_out}");
+    }
+
+    #[test]
+    fn no_note_sticks_while_swing_changes_10_000_times() {
+        let (mut song, bass, melody) = two_tracks();
+        for (pitch, start) in [(50, 1), (52, 2), (55, 5), (57, 11), (59, 31)] {
+            let start = start * TICKS_PER_SIXTEENTH + 97;
+            // The last goes on to the end of the loop.
+            let end = (start + 30_000).min(song.loop_length());
+            for track in [bass, melody] {
+                let new = note_from(pitch, start, end);
+                let add = Command::AddNote(clip(&song, track), song.new_note_id(), new);
+                song.apply(add).unwrap();
+            }
+        }
+        let mut random = Random(0x2545_F491_4F6C_DD1D);
+        let (mut playback, logs) = recording(64);
+        playback.band.play_from(0);
+        settle(&mut playback, &song);
+        let (mut down, mut turns, mut last) = (0, 0, 0);
+        for _ in 0..10_000 {
+            let grid = [GridSize::Eighth, GridSize::Sixteenth][random.below(2) as usize];
+            let late = random.below(grid.ticks() as u64 / 2 + 1) as i64;
+            song = swung(&song, grid, late);
+            playback.band.update(&song, &Sounds::default()).unwrap();
+            playback.band.collect_garbage();
+            block(&mut playback, 64);
+            assert_eq!(playback.band.fault(), None);
+            down += logs.lock().unwrap()[&bass].lock().unwrap().down.len();
+            let now = playback.band.position().unwrap_or(0);
+            turns += usize::from(now < last);
+            last = now;
+        }
+        assert!(down > 1_000 && turns >= 3, "{down} {turns}");
         settle(&mut playback, &song);
         playback.band.stop();
         for _ in 0..60 {
