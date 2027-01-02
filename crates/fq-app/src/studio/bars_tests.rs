@@ -74,3 +74,16 @@ fn without_a_loop_there_are_no_bars_to_add_or_remove() {
     t.run_action(ActionId::RemoveBars);
     assert_eq!(*t.studio.song(), before);
 }
+
+#[test]
+fn bars_are_added_and_removed_from_find_in_the_smallest_window() {
+    let mut t = Test::new();
+    t.resize(super::action_tests::SMALLEST);
+    let before = t.studio.song().clone();
+    // There are no bar numbers to right-click at this size, so this goes by Find.
+    t.run_action(ActionId::AddBars);
+    assert_ne!(*t.studio.song(), before);
+    assert_eq!(t.status(), "Added 2 bars at bar 1.");
+    t.run_action(ActionId::RemoveBars);
+    assert_eq!(*t.studio.song(), before);
+}

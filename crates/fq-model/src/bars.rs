@@ -205,8 +205,12 @@ impl Song {
         if let Some(seam) = seam {
             let (left, right) = (&pieces[seam], &pieces[seam + 1]);
             let find = |id| clips.iter().find(|(other, _)| *other == id).map(|c| c.1);
-            let carries_on = left.times.in_content(left.times.offset + left.times.length)
-                == Some(right.times.offset)
+            let next = left.times.offset + left.times.length;
+            // Two copies side by side also carry on, each from where the other's content
+            // ends. Only a clip that repeats its content is taken to have been split there.
+            let repeats = left.times.pass_count() > 1 || right.times.pass_count() > 1;
+            let carries_on = left.times.in_content(next) == Some(right.times.offset)
+                && (next < left.times.content_end() || repeats)
                 && (left.times.loop_start, left.times.loop_length)
                     == (right.times.loop_start, right.times.loop_length);
             let alike = match (find(left.from), find(right.from)) {
@@ -599,6 +603,45 @@ mod tests {
         assert_eq!(places(&song), [BAR, 4 * BAR + STEP, 7 * BAR]);
         remove_bars(&mut song, 4, 1);
         assert_eq!(places(&song), [BAR, 4 * BAR, 6 * BAR]);
+    }
+
+    #[test]
+    fn copies_side_by_side_stay_two_clips_and_a_stretched_loop_is_one_again() {
+        // Each is a place and a length, and plays the same bar, round and round.
+        let with = |clips: &[(i64, i64)]| {
+            let mut song = Song::default();
+            let track = song.tracks().next().unwrap().0;
+            let old: Vec<_> = song
+                .tracks()
+                .next()
+                .unwrap()
+                .1
+                .clips()
+                .map(|c| c.0)
+                .collect();
+            for id in old {
+                song.apply(Command::RemoveClip(id)).unwrap();
+            }
+            for &(start, length) in clips {
+                let times = ClipTimes {
+                    start,
+                    length,
+                    ..ClipTimes::new(0, BAR)
+                };
+                let clip = Box::new(Clip::new(times));
+                let add = Command::AddClip(track, song.new_clip_id(), clip);
+                song.apply(add).unwrap();
+            }
+            song
+        };
+        for before in [with(&[(0, BAR), (BAR, BAR)]), with(&[(0, 4 * BAR)])] {
+            for bar in [1, 2, 3] {
+                let mut song = before.clone();
+                add_bars(&mut song, bar, 2);
+                remove_bars(&mut song, bar, 2);
+                assert_eq!(song, before, "bar {bar}");
+            }
+        }
     }
 
     #[test]
