@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{EditError, Song, Track, TrackId};
+use crate::{EditError, Song};
 
 /// One thing to come back to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,45 +62,13 @@ impl Song {
         let old = std::mem::replace(&mut self.marks, Arc::new(marks));
         Ok(Arc::unwrap_or_clone(old))
     }
-
-    /// The tracks that `heard` lets through which have something sounding at this tick, and
-    /// the notes of each.
-    pub fn sounding_at(&self, at: i64, heard: impl Fn(TrackId, &Track) -> bool) -> Vec<Sounding> {
-        let mut all = Vec::new();
-        for (id, track) in self.tracks() {
-            if !heard(id, track) {
-                continue;
-            }
-            let mut notes = Vec::new();
-            for (_, clip) in track.clips() {
-                let Some(content) = clip.times().content_at(at) else {
-                    continue;
-                };
-                let on = clip.heard_notes().into_iter();
-                let on = on.filter(|(_, note)| (note.start..note.end()).contains(&content));
-                notes.extend(on.map(|(_, note)| note.pitch));
-            }
-            let mut sounds = track.sound_places(self.tempo());
-            let has_sound = sounds.any(|(.., place)| (place.start..place.end).contains(&at));
-            if notes.is_empty() && !has_sound {
-                continue;
-            }
-            notes.sort_unstable();
-            notes.dedup();
-            all.push(Sounding {
-                track: track.info().name.clone(),
-                notes,
-            });
-        }
-        all
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Clip, ClipId, ClipTimes, Command, History, Note, NoteId};
-    use fq_time::{TICKS_PER_QUARTER as BEAT, bar_start};
+    use crate::{Command, History};
+    use fq_time::bar_start;
 
     fn mark(at: i64) -> Mark {
         Mark {
@@ -132,34 +100,5 @@ mod tests {
             let refused = song.apply(Command::SetMarks(vec![bad]));
             assert_eq!(refused, Err(EditError::BadMarks));
         }
-    }
-
-    #[test]
-    fn what_sounds_is_each_heard_track_and_its_notes_then() {
-        let mut song = Song::default();
-        let track = song.tracks().next().unwrap().0;
-        let mut clip = Clip::new(ClipTimes::new(bar_start(4), bar_start(1)));
-        let note = |pitch, start| {
-            let note = Note {
-                pitch,
-                velocity: 100,
-                start,
-                length: BEAT,
-            };
-            (NoteId::new(u64::from(pitch)), note)
-        };
-        clip = clip.with_notes([note(64, 0), note(60, 0), note(67, BEAT)]);
-        let clip_id = ClipId::new(1);
-        song.apply(Command::AddClip(track, clip_id, Box::new(clip)))
-            .unwrap();
-        let sounding = song.sounding_at(bar_start(4) + BEAT / 2, |_, _| true);
-        assert_eq!(sounding.len(), 1);
-        assert_eq!(sounding[0].notes, [60, 64]);
-        assert_eq!(
-            sounding[0].track,
-            song.tracks().next().unwrap().1.info().name
-        );
-        assert!(song.sounding_at(0, |_, _| true).is_empty());
-        assert!(song.sounding_at(bar_start(4), |_, _| false).is_empty());
     }
 }

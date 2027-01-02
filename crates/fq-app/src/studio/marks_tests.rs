@@ -1,5 +1,6 @@
 //! Marks problems while a song plays, as a person would.
 
+use fq_model::MoveKind;
 use fq_time::{TICKS_PER_QUARTER as BEAT, bar_start};
 use fq_ui::tree::Modifiers;
 
@@ -160,4 +161,36 @@ fn the_window_fits_at_the_smallest_size() {
         assert!(rect.x >= 0.0 && rect.x + rect.w <= 640.0, "{rect:?}");
         assert!(rect.y >= 0.0 && rect.y + rect.h <= 420.0, "{rect:?}");
     }
+}
+
+#[test]
+fn a_note_that_the_pedal_holds_is_still_sounding() {
+    let mut t = Test::new();
+    t.click(60, 0);
+    let clip = t.studio.tracks.clip.expect("it was drawn in one");
+    let pedal = Command::SetMoves(clip, MoveKind::Pedal, 0..Song::LONGEST, vec![(0, 1)]);
+    t.studio.history.apply(pedal).unwrap();
+    t.studio.move_cursor(3 * BEAT);
+    t.run_mark(ActionId::MarkProblem);
+    assert_eq!(t.studio.song().marks()[0].sounding[0].notes, [60]);
+}
+
+#[test]
+fn the_list_goes_to_a_mark_and_ticks_it_off_by_keyboard() {
+    let mut t = Test::new();
+    for bar in [0, 2] {
+        t.studio.move_cursor(bar_start(bar));
+        t.run_mark(ActionId::MarkProblem);
+    }
+    t.run_mark(ActionId::ShowMarks);
+    let window = t.studio.marks_window;
+    // The keyboard starts on the first line, and Tab goes on to the next tick and line.
+    assert_eq!(t.focused(), Some(window.line(0)));
+    t.key(Key::Tab);
+    assert_eq!(t.focused(), Some(window.row(1)[0]));
+    t.key(Key::Space);
+    assert!(t.studio.song().marks()[1].done);
+    t.focus(window.line(1));
+    t.key(Key::Enter);
+    assert_eq!(t.studio.tracks.list.timeline().cursor(), bar_start(2));
 }

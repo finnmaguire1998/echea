@@ -34,6 +34,34 @@ fn line(mark: &Mark) -> String {
     }
 }
 
+/// The tracks that `is_heard` lets through which have something sounding, and the notes of
+/// each, as they are heard: with the pedal, the timing and the track's swing. `ears` is where
+/// the song has got to in what is heard. Without it, nothing plays, and it is the notes of
+/// the written place `at`.
+fn sounding(
+    song: &Song,
+    at: i64,
+    ears: Option<i64>,
+    is_heard: impl Fn(TrackId, &Track) -> bool,
+) -> Vec<Sounding> {
+    let tracks = song.tracks().filter(|(id, track)| is_heard(*id, track));
+    let sounding = tracks.filter_map(|(id, track)| {
+        let tick = ears.unwrap_or_else(|| song.swing_of(id).heard(at));
+        let heard = fq_compiler::track_notes(song, id).into_iter();
+        let heard = heard.filter(|note| (note.start..note.start + note.length).contains(&tick));
+        let mut notes: Vec<_> = heard.map(|note| note.pitch).collect();
+        notes.sort_unstable();
+        notes.dedup();
+        let mut sounds = track.sound_places(song.tempo());
+        let has_sound = sounds.any(|(.., place)| (place.start..place.end).contains(&at));
+        (has_sound || !notes.is_empty()).then(|| Sounding {
+            track: track.info().name.clone(),
+            notes,
+        })
+    });
+    sounding.collect()
+}
+
 fn sounding_text(sounding: &[Sounding]) -> String {
     if sounding.is_empty() {
         return "Nothing was sounding.".to_owned();
@@ -60,9 +88,9 @@ impl<O: Output> Studio<O> {
         );
         let at = at.clamp(0, Song::LONGEST - 1);
         let solo = &self.solo;
-        let sounding = self
-            .song()
-            .sounding_at(at, |id, track| is_heard(solo, id, track.info()));
+        let sounding = sounding(self.song(), at, heard, |id, track| {
+            is_heard(solo, id, track.info())
+        });
         let mut marks = self.song().marks().to_vec();
         if marks.len() >= Mark::MOST {
             let full = format!("A song keeps at most {} marks.", Mark::MOST);
