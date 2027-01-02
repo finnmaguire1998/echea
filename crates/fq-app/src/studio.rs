@@ -131,6 +131,7 @@ mod sound_clips;
 #[cfg(test)]
 mod start_tests;
 mod tracks;
+mod trail;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;

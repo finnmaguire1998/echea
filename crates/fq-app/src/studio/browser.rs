@@ -28,6 +28,7 @@ use crate::{
     folders_file,
     instruments::{FILES_TAB, thousands},
     loop_name::loop_tempo,
+    studio::trail::{Place as Shown, Trail},
     track_list::short_name,
 };
 
@@ -66,6 +67,8 @@ pub(super) struct Browser {
     pub(super) on_track: bool,
     /// The order of the files.
     pub(super) sort: Sort,
+    /// The folders and searches that were open before.
+    pub(super) trail: Trail,
     /// When the file was asked for, if the song was playing.
     asked: Option<AskedAt>,
     /// The menu gets the keyboard once it has been laid out.
@@ -105,6 +108,7 @@ impl Browser {
             in_time: true,
             on_track: false,
             sort: Sort::Name,
+            trail: Trail::default(),
             asked: None,
             to_menu: false,
             menu_about: None,
@@ -265,7 +269,47 @@ impl<O: Output> Studio<O> {
         let list = self.file_list();
         let changed = heard || list.window() != window;
         list.set_window(window);
-        changed
+        changed | self.follow_trail()
+    }
+
+    /// What the panel shows now.
+    fn shown(&self) -> Shown {
+        Shown {
+            tab: self.instruments.tab(&self.tree),
+            typed: self.browser.typed.clone(),
+            open: self.browser.open.clone(),
+        }
+    }
+
+    /// Remembers what the panel shows. Returns whether to lay out again.
+    fn follow_trail(&mut self) -> bool {
+        let shown = self.shown();
+        self.browser.trail.note(shown);
+        let can = self.browser.trail.can();
+        self.instruments.set_trail(&mut self.tree, can)
+    }
+
+    /// Shows the folders and search from before, or those that were gone back from.
+    pub(super) fn go_along_trail(&mut self, forward: bool, text: &mut TextSystem) {
+        let place = if forward {
+            self.browser.trail.forward()
+        } else {
+            self.browser.trail.back()
+        };
+        let Some(place) = place else {
+            return;
+        };
+        self.open_tab(place.tab);
+        let mut services = Services {
+            text,
+            clipboard: &mut *self.clipboard,
+        };
+        self.instruments
+            .set_search(&mut self.tree, &place.typed, &mut services);
+        self.browser.open = place.open;
+        self.search_files();
+        self.ask_files();
+        self.show_rail();
     }
 
     /// Gives the keyboard to whatever waited for a layout.
@@ -466,6 +510,7 @@ impl<O: Output> Studio<O> {
             }
             Asked::AddFolder => self.files.ask_for_sound_folder(),
             Asked::Chose => {
+                self.browser.trail.settle();
                 self.note_message = None;
             }
             Asked::Hear(file) => self.hear(file.full_path()),
@@ -770,6 +815,9 @@ impl<O: Output> Studio<O> {
         self.show_files(Vec::new(), true);
         self.ask_files();
         self.show_your_files();
+        // Back does not shut what was only just added.
+        let shown = self.shown();
+        self.browser.trail.replace(shown);
     }
 
     fn look_again(&mut self, folder: PathBuf) {
@@ -793,6 +841,8 @@ impl<O: Output> Studio<O> {
         ));
         self.show_files(Vec::new(), false);
         self.ask_files();
+        let shown = self.shown();
+        self.browser.trail.replace(shown);
     }
 
     #[cfg(test)]

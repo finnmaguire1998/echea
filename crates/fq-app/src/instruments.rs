@@ -80,6 +80,8 @@ const AFTER_TITLE: f32 = 10.0;
 const BOX_INSET: f32 = 12.0;
 /// The height of the row with the title.
 const TITLE: f32 = 44.0;
+/// Back and forward, beside the button that puts the panel away.
+const TRAIL_BUTTON: f32 = 24.0;
 /// Between the title's button and the side of the panel.
 const CLOSE_INSET: f32 = 8.0;
 const SEARCH_HEIGHT: f32 = 30.0;
@@ -224,6 +226,9 @@ pub enum Request {
     Files,
     /// "Keep this search".
     Keep,
+    /// Go back to the folders and search before, or forward again.
+    Back,
+    Forward,
     /// Something was asked of the kept searches, their field or their menu.
     Kept,
 }
@@ -233,6 +238,8 @@ pub struct Instruments {
     panel: WidgetId,
     close: WidgetId,
     edge: WidgetId,
+    /// Back and forward, through what the panel showed before.
+    trail: [WidgetId; 2],
     search_box: WidgetId,
     field: WidgetId,
     /// "Keep this search".
@@ -262,6 +269,14 @@ impl Instruments {
         // The panel places these by their order.
         let close = Button::new("Close").icon_only(Icon::Back);
         let close = tree.add(panel, close.named("Hide the instruments"));
+        let trail = [
+            ("‹", "Back", "Go back to the folders and search before"),
+            ("›", "Forward", "Go forward again"),
+        ];
+        let trail = trail.map(|(mark, name, about)| {
+            let button = Button::new(mark).quiet().width(TRAIL_BUTTON);
+            tree.add(panel, button.named(name).about(about).disabled())
+        });
         let search_box = tree.add(panel, SearchBox);
         let field = TextField::new("Search", "Search").bare().icon(Icon::Find);
         let field = field.height(SEARCH_HEIGHT);
@@ -284,6 +299,7 @@ impl Instruments {
             panel,
             close,
             edge,
+            trail,
             search_box,
             field,
             keep,
@@ -300,6 +316,32 @@ impl Instruments {
             add_folder,
             menu,
         }
+    }
+
+    /// Lights the buttons that have somewhere to go. Both stay away until one of them
+    /// has. Returns whether to lay out again.
+    pub fn set_trail(&self, tree: &mut Tree, can: [bool; 2]) -> bool {
+        let mut changed = false;
+        for (id, can) in self.trail.into_iter().zip(can) {
+            let button = tree.get_mut::<Button>(id);
+            changed |= button
+                .expect("this widget is a button")
+                .set_disabled(!can);
+        }
+        let panel = tree.get_mut::<Panel>(self.panel);
+        let panel = panel.expect("this widget is the panel");
+        let shows = can != [false; 2];
+        if panel.trail != shows {
+            panel.trail = shows;
+            panel.shaped = None;
+            changed = true;
+        }
+        changed
+    }
+
+    #[cfg(test)]
+    pub fn trail(&self) -> [WidgetId; 2] {
+        self.trail
     }
 
     pub fn files(&self) -> WidgetId {
@@ -678,6 +720,10 @@ impl Instruments {
         if of_files.contains(&id) {
             return Some(Request::Files);
         }
+        if let Some(which) = self.trail.iter().position(|button| *button == id) {
+            let request = [Request::Back, Request::Forward][which];
+            return (*action == Action::Pressed).then_some(request);
+        }
         if id == self.keep {
             return (*action == Action::Pressed).then_some(Request::Keep);
         }
@@ -746,6 +792,14 @@ impl Instruments {
         id == self.add_folder
     }
 
+    /// Puts these words in the search box.
+    pub fn set_search(&mut self, tree: &mut Tree, words: &str, services: &mut Services) {
+        tree.change::<TextField>(self.field, services, |field, ctx| {
+            field.set_text(words, ctx)
+        });
+        self.filter(tree);
+    }
+
     /// Empties the search box. Returns whether there was anything in it.
     pub fn clear_search(&mut self, tree: &mut Tree, services: &mut Services) -> bool {
         let field = tree.get::<TextField>(self.field);
@@ -793,6 +847,8 @@ struct PanelWords {
 /// The title, the search box, the list and the strip about the chosen file.
 #[derive(Default)]
 struct Panel {
+    /// Whether back and forward are shown.
+    trail: bool,
     tab: usize,
     /// How many each tab found, while something is searched for.
     counts: [Option<usize>; 2],
@@ -819,7 +875,12 @@ impl Panel {
         let note = if files { &self.note } else { &self.sounds_note };
         let note = (!note.is_empty()).then(|| text.layout(note, look::SMALL_TEXT, Some(room)));
         let title = text.layout(TAB_NAMES[self.tab], look::STRONG_TEXT, None);
-        let right = width - CLOSE_INSET - close - TITLE_GAP;
+        let trail = if self.trail {
+            2.0 * TRAIL_BUTTON
+        } else {
+            0.0
+        };
+        let right = width - CLOSE_INSET - close - trail - TITLE_GAP;
         let taken = INSET + title.width() + AFTER_TITLE + TITLE_MARK[0] + TITLE_GAP;
         let track = self.track.as_ref().and_then(|(name, _)| {
             let room = right - taken;
@@ -859,6 +920,8 @@ impl Widget for Panel {
         };
         if let [
             close,
+            back,
+            forward,
             search_box,
             keep,
             kept,
@@ -874,6 +937,13 @@ impl Widget for Panel {
             let button = close_size.expect("the panel has a close button");
             let x = width - CLOSE_INSET - button.w;
             ctx.place_child(close, x, (TITLE - button.h) / 2.0);
+            if self.trail {
+                for (button, from_right) in [(back, 2.0), (forward, 1.0)] {
+                    let size = ctx.layout_child(button, Size::new(TRAIL_BUTTON, TITLE));
+                    let left = x - from_right * TRAIL_BUTTON;
+                    ctx.place_child(button, left, (TITLE - size.h) / 2.0);
+                }
+            }
             let across = width - 2.0 * BOX_INSET;
             let size = ctx.layout_child(search_box, Size::new(across, max.h));
             ctx.place_child(search_box, BOX_INSET, TITLE);

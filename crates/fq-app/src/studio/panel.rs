@@ -38,7 +38,10 @@ pub struct Trying {
 impl<O: Output> Studio<O> {
     pub(super) fn use_instruments(&mut self, asked: Asked, text: &mut TextSystem) {
         match asked {
-            Asked::Use(item) => self.use_sound(item, text),
+            Asked::Use(item) => {
+                self.browser.trail.settle();
+                self.use_sound(item, text);
+            }
             Asked::Add(item) => {
                 self.keep_tried();
                 self.add_sound(item, text);
@@ -87,6 +90,8 @@ impl<O: Output> Studio<O> {
             // `respond` sends these on itself.
             Asked::Files | Asked::Kept => {}
             Asked::Keep => self.keep_search(),
+            Asked::Back => self.go_along_trail(false, text),
+            Asked::Forward => self.go_along_trail(true, text),
             // Escape empties the box, and leaves it once it is empty.
             Asked::ClearSearch => {
                 let mut services = Services {

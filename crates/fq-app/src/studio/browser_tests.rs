@@ -230,6 +230,35 @@ impl Test {
 }
 
 #[test]
+fn back_and_forward_go_through_the_folders_and_searches_that_were_open() {
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    let [back, forward] = t.studio.instruments.trail();
+    let shut = t.rows();
+    let drums = t.place("Kicks");
+    t.click_row(drums);
+    t.wait_for_files();
+    let open = t.rows();
+    assert!(open.len() > shut.len());
+    t.search_files("kick");
+
+    t.click_on(back);
+    t.wait_for_files();
+    assert_eq!(t.studio.instruments.typed(&t.studio.tree), "");
+    assert_eq!(t.rows(), open);
+    t.click_on(back);
+    t.wait_for_files();
+    assert_eq!(t.rows(), shut);
+
+    t.click_on(forward);
+    t.wait_for_files();
+    assert_eq!(t.rows(), open);
+    t.click_on(forward);
+    t.wait_for_files();
+    assert_eq!(t.studio.instruments.typed(&t.studio.tree), "kick");
+}
+
+#[test]
 fn with_no_folders_it_says_what_to_do_and_has_a_button() {
     let sounds = Sounds::new();
     let mut t = sounds.open();
