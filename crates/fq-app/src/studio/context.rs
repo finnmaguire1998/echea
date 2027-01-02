@@ -79,6 +79,7 @@ enum Does {
     AddSound,
     AddPlayed,
     FindFile,
+    ReplaceClip,
     Rename,
     Mute,
     Change(Choice),
@@ -369,6 +370,8 @@ impl<O: Output> Studio<O> {
                 let split = self.split_place(under, at).is_some();
                 if self.song().sound_clip(under).is_some() {
                     menu.add("Open the wave", Does::OpenNotes, None, true);
+                    let action = Some(ActionId::ReplaceSound);
+                    menu.add("Replace the sound…", Does::ReplaceClip, action, true);
                     if self.is_lost(under) {
                         menu.add(crate::wave_view::FIND, Does::FindFile, None, true);
                     }
@@ -574,7 +577,7 @@ impl<O: Output> Studio<O> {
     /// Where "Split here" would cut this clip, if it can.
     fn split_place(&mut self, id: ClipId, at: i64) -> Option<i64> {
         let line = self.tracks.list.timeline().grid().nearest(at);
-        let times = self.song().clip(id)?.times();
+        let times = super::tracks::place_of_clip(self.song(), id)?;
         let inside = times.start + ClipTimes::SHORTEST..=times.end() - ClipTimes::SHORTEST;
         inside.contains(&line).then_some(line)
     }
@@ -638,6 +641,10 @@ impl<O: Output> Studio<O> {
                     }
                     Does::Loop if primary == under => self.loop_around(under),
                     Does::FindFile if primary == under => self.find_file_of(under),
+                    Does::ReplaceClip if primary == under => {
+                        let over = Some(crate::drop::Over::ReplaceClip(under));
+                        self.files.ask_for_sounds(over, false);
+                    }
                     _ => {}
                 }
             }

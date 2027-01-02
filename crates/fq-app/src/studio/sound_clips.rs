@@ -2,7 +2,8 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use fq_model::{ClipId, Song};
+use fq_model::{ClipId, Song, SoundTimes};
+use fq_time::TICKS_PER_SIXTEENTH;
 
 use super::{tracks::place_of_clip, *};
 use crate::{
@@ -126,6 +127,53 @@ impl<O: Output> Studio<O> {
         let cursor = self.tracks.list.timeline().cursor();
         let grid = self.tracks.list.timeline().grid();
         self.move_cursor(crate::clip_drag::next_line(cursor, later, grid));
+    }
+
+    /// Moves the sound inside the chosen clip this far to the right, as a share of the clip.
+    /// The clip stays where it is.
+    pub(super) fn slide_in_wave(&mut self, share: f64) {
+        let Some(id) = self.tracks.clip else { return };
+        let Some(clip) = self.song().sound_clip(id) else {
+            return;
+        };
+        let samples = (share * clip.times.length as f64).round() as i64;
+        self.slide(id, -samples);
+    }
+
+    /// The same by a sixteenth, later or earlier.
+    pub(super) fn nudge_in_wave(&mut self, later: bool) {
+        let Some(id) = self.tracks.clip else { return };
+        let Some(clip) = self.song().sound_clip(id) else {
+            return;
+        };
+        let per_tick = self
+            .song()
+            .tempo()
+            .samples_per_tick(clip.sound.sample_rate.into());
+        let samples = (per_tick * TICKS_PER_SIXTEENTH as f64).round() as i64;
+        self.slide(id, if later { -samples } else { samples });
+    }
+
+    /// Starts the chosen clip this many samples later in its file. One that does not repeat
+    /// stops at the file's ends.
+    fn slide(&mut self, id: ClipId, by: i64) {
+        let song = self.song();
+        let (Some(clip), Some(track)) = (song.sound_clip(id), song.track_of(id)) else {
+            return;
+        };
+        let (times, frames) = (clip.times, clip.sound.frames);
+        let repeats = times.from.saturating_add(times.length) > frames;
+        let from = if repeats {
+            times.after(by, frames)
+        } else {
+            let last = (frames - times.length) as i64;
+            (times.from as i64).saturating_add(by).clamp(0, last) as u64
+        };
+        if from == times.from {
+            return;
+        }
+        let new = SoundTimes { from, ..times };
+        self.apply(Command::ChangeSoundClip(id, track, new));
     }
 
     /// Asks for the file that the chosen clip is to play from now on.

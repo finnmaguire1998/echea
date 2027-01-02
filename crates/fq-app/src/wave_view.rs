@@ -3,7 +3,9 @@
 //!
 //! It never changes the song. It sends [`Action::ValueChanged`] for a click, with the share
 //! of the clip from 0 to 1 that was pointed at, and [`Action::Selected`] with 0 or 1 for the
-//! arrows that go back or on by a grid line.
+//! arrows that go back or on by a grid line. To slide the sound inside the clip, it sends
+//! [`Action::PointMoved`] after a drag, with the share of the clip that the sound moved to the
+//! right, and [`Action::PointStepped`] for Option and an arrow.
 
 use std::ops::Range;
 
@@ -19,7 +21,7 @@ use fq_ui::{
     },
 };
 
-use crate::timeline::FileState;
+use crate::timeline::{FileState, repeated_edges};
 
 pub const FIND: &str = "Find file…";
 pub const NO_CLIP: &str = "Choose a clip to see its sound.";
@@ -32,6 +34,8 @@ const LEAST_NAME: f32 = 60.0;
 /// Between the button and the shape below it.
 const ROOM_UNDER: f32 = 4.0;
 const CURSOR: f32 = 1.0;
+/// A press that moves less than this is a click.
+const SLACK: f32 = 3.0;
 
 /// The clip that is shown.
 #[derive(Clone, Debug)]
@@ -43,7 +47,7 @@ pub struct Shown {
     /// Where it starts in the song.
     pub bar: i64,
     pub state: FileState,
-    /// The first sample that it plays, and how many.
+    /// The first sample that it plays, and how many. Past the end of the file, it plays again.
     pub from: u64,
     pub length: u64,
     /// Where the song's cursor is in it, from 0 to 1.
@@ -93,6 +97,8 @@ pub struct WaveView {
     button: f32,
     shown: Option<Shown>,
     shaped: Option<Shaped>,
+    /// Where a press on the shape began, and where it is now.
+    press: Option<[f32; 2]>,
     /// Where the shape was last laid out, from the widget's own corner.
     shape_area: Rect,
 }
@@ -102,6 +108,7 @@ impl Default for WaveView {
         Self {
             shown: None,
             shaped: None,
+            press: None,
             button: 0.0,
             shape_area: Rect::new(0.0, 0.0, 0.0, 0.0),
         }
@@ -119,6 +126,17 @@ impl WaveView {
     pub fn show(&mut self, shown: Option<Shown>) {
         self.shown = shown;
         self.shaped = None;
+        self.press = None;
+    }
+
+    /// How far the sound is being dragged to the right, as a share of the shape.
+    fn slid(&self) -> f32 {
+        match self.press {
+            Some([from, to]) if (to - from).abs() >= SLACK => {
+                (to - from) / self.shape_area.w.max(1.0)
+            }
+            _ => 0.0,
+        }
     }
 
     #[cfg(test)]
@@ -179,13 +197,40 @@ impl Widget for WaveView {
                     return Handled::No;
                 }
                 ctx.request_focus();
-                let share = ((x - area.x) / area.w.max(1.0)).clamp(0.0, 1.0);
-                ctx.emit(Action::ValueChanged(share.into()));
+                self.press = Some([x, x]);
             }
-            Event::KeyDown { key, modifiers, .. }
-                if modifiers == Modifiers::default() && matches!(key, Key::Left | Key::Right) =>
-            {
-                ctx.emit(Action::Selected(usize::from(key == Key::Right)));
+            Event::PointerMove { point: [x, _] } => match &mut self.press {
+                Some(press) => press[1] = x,
+                None => return Handled::No,
+            },
+            Event::PointerUp { point: [x, _] } => {
+                let Some([from, _]) = self.press else {
+                    return Handled::No;
+                };
+                self.press = Some([from, x]);
+                let (area, slid) = (self.shape_area, self.slid());
+                self.press = None;
+                if slid == 0.0 {
+                    let share = ((from - area.x) / area.w.max(1.0)).clamp(0.0, 1.0);
+                    ctx.emit(Action::ValueChanged(share.into()));
+                } else {
+                    ctx.emit(Action::PointMoved(0, [slid, 0.0]));
+                }
+            }
+            Event::PointerCancel => self.press = None,
+            Event::KeyDown { key, modifiers, .. } if matches!(key, Key::Left | Key::Right) => {
+                let option = Modifiers {
+                    word: true,
+                    ..Modifiers::default()
+                };
+                let later = key == Key::Right;
+                if modifiers == Modifiers::default() {
+                    ctx.emit(Action::Selected(usize::from(later)));
+                } else if modifiers == option && self.shown.is_some() {
+                    ctx.emit(Action::PointStepped(0, [if later { 1 } else { -1 }, 0]));
+                } else {
+                    return Handled::No;
+                }
             }
             _ => return Handled::No,
         }
@@ -243,12 +288,13 @@ impl Widget for WaveView {
                     offset: 0,
                     repeat: (0, length),
                 };
+                // While it is dragged, the sound is drawn where it would be.
+                let frames = overview.frames().max(1) as i64;
+                let slid = (f64::from(self.slid()) * length as f64).round() as i64;
+                let first = (shown.from as i64 - slid).rem_euclid(frames) as u64;
                 let edges = |samples: Range<i64>| {
-                    let at = |sample: i64| {
-                        let sample = shown.from.saturating_add(sample.max(0) as u64);
-                        usize::try_from(sample).unwrap_or(usize::MAX)
-                    };
-                    overview.edges(at(samples.start)..at(samples.end))
+                    let at = |sample: i64| first.saturating_add(sample.max(0) as u64);
+                    repeated_edges(overview, at(samples.start)..at(samples.end))
                 };
                 let color = theme.track(shown.color);
                 lanes::paint_wave(times, &view, area, edges, color, scene);

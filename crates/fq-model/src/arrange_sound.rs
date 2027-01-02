@@ -169,7 +169,7 @@ impl Song {
             let fits = ticks.start < ticks.end && length >= SoundTimes::SHORTEST;
             fits.then_some(SoundTimes {
                 start: ticks.start,
-                from: clip.times.from + start,
+                from: clip.times.after(start as i64, clip.sound.frames),
                 length,
             })
         };
@@ -413,6 +413,23 @@ mod tests {
                 assert_eq!(song, before, "{bpm}");
             }
         }
+    }
+
+    #[test]
+    fn a_cut_through_a_repeat_goes_on_from_the_same_place() {
+        let (mut song, track, ids) = song_with(&[0]);
+        let times = SoundTimes {
+            length: 10 * SAMPLES,
+            ..song.sound_clip(ids[0]).unwrap().times
+        };
+        song.apply(Command::ChangeSoundClip(ids[0], track, times))
+            .unwrap();
+        place(&mut song, &[new(9, track, 5, 1)]);
+        // Beat 6 is 2 beats into the second time through the file of 4.
+        assert_eq!(
+            heard(&song, track),
+            [(0.0, 0.0, 5.0), (5.0, 0.0, 1.0), (6.0, 2.0, 6.0)]
+        );
     }
 
     #[test]

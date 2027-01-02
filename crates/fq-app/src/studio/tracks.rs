@@ -692,16 +692,28 @@ impl<O: Output> Studio<O> {
     pub(super) fn place_clip(&mut self, id: Option<ClipId>, track: TrackId, times: ClipTimes) {
         let song = self.history.song();
         let new = id.unwrap_or_else(|| song.new_clip_id());
-        let moved = id.and_then(|id| Some((id, song.sound_clip(id)?.times)));
+        let moved = id.and_then(|id| {
+            let clip = song.sound_clip(id)?;
+            let old = place_of_clip(song, id)?;
+            // A move keeps its length. Otherwise an edge was moved, and the sound stays put.
+            let new = if times.length == old.length {
+                SoundTimes {
+                    start: times.start,
+                    ..clip.times
+                }
+            } else {
+                let per_tick = song.tempo().samples_per_tick(clip.sound.sample_rate.into());
+                let (old, new) = (old.start..old.end(), times.start..times.end());
+                clip.times.with_edges(old, new, per_tick, clip.sound.frames)
+            };
+            Some((id, new))
+        });
         let commands = match moved {
-            Some((id, old)) => song.place_all(
+            Some((id, new)) => song.place_all(
                 &[],
                 &[PlacedSound {
                     track,
-                    times: SoundTimes {
-                        start: times.start,
-                        ..old
-                    },
+                    times: new,
                     what: WhatSound::Move(id),
                 }],
             ),

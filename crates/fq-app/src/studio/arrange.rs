@@ -8,7 +8,10 @@ use fq_model::{
 use std::{path::Path, sync::Arc};
 
 use super::dropping::TOO_MUCH_ON_TIMELINE;
-use super::{tracks::places, *};
+use super::{
+    tracks::{place_of_clip, places},
+    *,
+};
 use crate::timeline::Origin;
 
 /// A clip that was cut or copied.
@@ -418,6 +421,31 @@ impl<O: Output> Studio<O> {
     /// The same, at this tick.
     pub(super) fn split_clips_at(&mut self, ids: &[ClipId], cursor: i64) {
         let song = self.history.song();
+        let sounds: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                let clip = song.sound_clip(*id)?;
+                let place = place_of_clip(song, *id)?;
+                let per_tick = song.tempo().samples_per_tick(clip.sound.sample_rate.into());
+                let passed = ((cursor - place.start) as f64 * per_tick).round() as i64;
+                let shortest = SoundTimes::SHORTEST as i64;
+                let inside = shortest..=clip.times.length as i64 - shortest;
+                if cursor >= place.end() || !inside.contains(&passed) {
+                    return None;
+                }
+                let times = SoundTimes {
+                    start: cursor,
+                    from: clip.times.after(passed, clip.sound.frames),
+                    length: clip.times.length - passed as u64,
+                };
+                // Putting the second half on top of the clip trims it to the first.
+                Some(PlacedSound {
+                    track: song.track_of(*id)?,
+                    times,
+                    what: WhatSound::Add(clip.sound.clone()),
+                })
+            })
+            .collect();
         let items: Vec<_> = ids
             .iter()
             .filter_map(|id| {
@@ -435,11 +463,11 @@ impl<O: Output> Studio<O> {
                 })
             })
             .collect();
-        if items.is_empty() {
+        if items.is_empty() && sounds.is_empty() {
             self.note_message = Some(NOT_INSIDE.into());
             return;
         }
-        let commands = song.place(&items);
+        let commands = song.place_all(&items, &sounds);
         if self.arrange(commands) {
             self.show_song();
         }

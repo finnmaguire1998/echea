@@ -33,8 +33,9 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, and version 19 no words. In version 20 no clip of sound played its
+/// file more than once, and none had a level of its own.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to

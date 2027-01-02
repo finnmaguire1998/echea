@@ -747,13 +747,6 @@ impl<O: Output> Studio<O> {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
                 (lost, "Choose a missing or damaged clip.")
             }
-            ActionId::SplitClips => {
-                let chosen = self.tracks.list.timeline().selection();
-                let song = self.song();
-                let is_sound = |id: &fq_model::ClipId| song.sound_clip(*id).is_some();
-                let can = chosen.is_empty() || !chosen.iter().all(is_sound);
-                (can, "A clip of sound cannot be split yet.")
-            }
             ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
@@ -921,6 +914,9 @@ impl<O: Output> Studio<O> {
             ActionId::AddTrack(_) | ActionId::AddSound | ActionId::AddPlayed => {
                 let count = self.song().tracks().count();
                 (count < Song::MOST_TRACKS, track_list::FULL)
+            }
+            ActionId::ReplaceSound if self.holds_sound() => {
+                (self.tracks.clip.is_some(), CHOOSE_CLIP)
             }
             ActionId::ReplaceSound => {
                 let track = self.song().track(self.tracks.chosen);
@@ -1586,6 +1582,12 @@ impl<O: Output> Studio<O> {
             ActionId::AddTrack(kind) => self.change_tracks(Asked::Add(kind), None, text),
             ActionId::AddSound => self.put_chosen_files(),
             ActionId::AddPlayed => self.files.ask_for_sounds(None, true),
+            ActionId::ReplaceSound if self.holds_sound() => {
+                if let Some(clip) = self.tracks.clip {
+                    self.files
+                        .ask_for_sounds(Some(Over::ReplaceClip(clip)), false);
+                }
+            }
             ActionId::ReplaceSound => {
                 let track = self.tracks.chosen;
                 let pad = self.chosen_pad();

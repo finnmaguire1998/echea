@@ -1296,6 +1296,12 @@ impl<O: Output> Studio<O> {
                 Action::ValueChanged(share) if id == self.ids.wave => {
                     self.point_in_wave(share);
                 }
+                Action::PointMoved(_, [share, _]) if id == self.ids.wave => {
+                    self.slide_in_wave(share.into());
+                }
+                Action::PointStepped(_, [way, _]) if id == self.ids.wave => {
+                    self.nudge_in_wave(way > 0);
+                }
                 Action::Selected(later) if id == self.ids.wave => {
                     self.step_in_wave(later == 1);
                 }

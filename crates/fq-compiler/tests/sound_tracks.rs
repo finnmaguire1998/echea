@@ -446,6 +446,69 @@ fn blocks_of_any_size_sound_the_same() {
 }
 
 #[test]
+fn past_its_end_a_file_plays_again_with_no_gap() {
+    for rate in [44_100, 48_000] {
+        let mut studio = Studio::new(97.3);
+        let sound = studio.file(RATE, decimal(noise(10_001, 3)), None);
+        let times = SoundTimes {
+            start: 0,
+            from: 4_000,
+            length: 50_000,
+        };
+        studio.add(&sound, times);
+        let (left, _) = studio.render_at(rate, 256, 0, 60_000);
+        if rate != RATE {
+            // No silence where the file starts again.
+            let end = 50_000 * 441 / 480;
+            let quiet = left[200..end - 200]
+                .windows(32)
+                .any(|part| part.iter().all(|s| *s == 0.0));
+            assert!(!quiet);
+            continue;
+        }
+        let file = noise(10_001, 3);
+        let expected = |i: usize| file[(4_000 + i) % 10_001];
+        let wrong = (FADED..50_000 - FADED).find(|i| left[*i] != expected(*i));
+        assert_eq!(wrong, None);
+        assert!(left[50_000..].iter().all(|sample| *sample == 0.0));
+    }
+}
+
+#[test]
+fn cutting_a_repeating_clip_changes_nothing() {
+    for (rate, bpm) in [(44_100, 97.3), (48_000, 133.7)] {
+        let mut studio = Studio::new(bpm);
+        let sound = studio.file(rate, decimal(noise(30_000, 5)), None);
+        let whole = SoundTimes {
+            start: 0,
+            from: 7_000,
+            length: 200_000,
+        };
+        let id = studio.add(&sound, whole);
+        let one = studio.export();
+        studio.song.apply(Command::RemoveClip(id)).unwrap();
+        let per_tick = Tempo::new(bpm).unwrap().samples_per_tick(rate.into());
+        let at = |tick: i64| (tick as f64 * per_tick).round() as u64;
+        let cuts = [0, 501, 1_777, 3_210];
+        for (i, cut) in cuts.iter().enumerate() {
+            let to = cuts.get(i + 1).map_or(whole.length, |next| at(*next));
+            let piece = SoundTimes {
+                start: *cut,
+                from: whole.after(at(*cut) as i64, sound.frames),
+                length: to - at(*cut),
+            };
+            studio.add(&sound, piece);
+        }
+        // The song's last tick can round another way, which adds only silence.
+        let two = studio.export();
+        let both = one.0.len().min(two.0.len());
+        assert!(two.0[..both] == one.0[..both], "{rate} at {bpm}");
+        let mut after = one.0[both..].iter().chain(&two.0[both..]);
+        assert!(after.all(|sample| *sample == 0.0), "{rate} at {bpm}");
+    }
+}
+
+#[test]
 fn a_cut_fades_and_an_end_does_not() {
     let steady = |count| decimal(vec![0.5; count]);
     let mut studio = Studio::new(120.0);

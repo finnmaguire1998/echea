@@ -82,6 +82,8 @@ pub enum Over {
     Time(Option<TrackId>, i64),
     /// The file of this clip of sound, which is to be found again.
     Find(ClipId),
+    /// This clip alone gets another file.
+    ReplaceClip(ClipId),
 }
 
 /// What a drop would do.
@@ -102,6 +104,8 @@ pub enum Plan {
     SoundTracks(Option<TrackId>, i64),
     /// Play the only file wherever the timeline plays the file with this name in `media/`.
     Find(String),
+    /// The clip that gets another file.
+    ReplaceClip(ClipId),
     /// Nothing. The label says why.
     Nothing,
 }
@@ -130,6 +134,15 @@ pub fn plan(song: &Song, files: &Files, over: Option<Over>, can_keep: bool) -> (
     if let Some(Over::Time(track, at)) = over {
         return on_timeline(song, files, track, at, is_one);
     }
+    if let Some(Over::ReplaceClip(clip)) = over {
+        return match (song.sound_clip(clip), is_one) {
+            (Some(old), true) => (
+                Plan::ReplaceClip(clip),
+                format!("Replace “{}”", short(&old.sound.name)),
+            ),
+            _ => nothing("Choose one file."),
+        };
+    }
     if let Some(Over::Find(clip)) = over {
         return match (song.sound_clip(clip), is_one) {
             (Some(clip), true) => (
@@ -142,7 +155,7 @@ pub fn plan(song: &Song, files: &Files, over: Option<Over>, can_keep: bool) -> (
     let (id, note) = match over {
         Some(Over::Track(id)) => (Some(id), None),
         Some(Over::Pad(id, note)) => (Some(id), Some(note)),
-        Some(Over::Time(..) | Over::Find(_)) | None => (None, None),
+        Some(Over::Time(..) | Over::Find(_) | Over::ReplaceClip(_)) | None => (None, None),
     };
     let track = id.and_then(|id| Some((id, song.track(id)?)));
     if let Some((id, track)) = track.filter(|(_, track)| track.kind() == Track::RACK) {

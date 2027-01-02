@@ -306,17 +306,17 @@ fn a_clip_is_dragged_to_another_sound_track_but_not_onto_notes() {
     let point = t.under_all(8 * BAR);
     t.drop_sound(&file, point);
     let before = t.sounds();
-    // From the first sound track to the second.
-    let from = t.over(1, 0);
-    let to = t.over(2, 2 * BAR);
+    // From the first sound track to the second, held by its middle rather than an edge.
+    let from = t.over(1, BAR / 2);
+    let to = t.over(2, 2 * BAR + BAR / 2);
     t.drag(from, to);
     assert_eq!(t.clip_starts()[1].1.len(), 2, "{:?}", t.sounds());
     assert!(t.clip_starts()[0].1.is_empty());
     assert!(t.undo());
     assert_eq!(t.sounds(), before);
     // Over the synth, it stays on a sound track.
-    let from = t.over(1, 0);
-    let to = t.over(0, 2 * BAR);
+    let from = t.over(1, BAR / 2);
+    let to = t.over(0, 2 * BAR + BAR / 2);
     t.drag(from, to);
     assert_eq!(t.sound_clip_count(), 2);
     let song = t.studio.song();
@@ -344,29 +344,6 @@ fn a_clip_moves_to_another_sound_track_with_the_arrow_keys() {
     assert_eq!(t.clip_starts()[1].1.len(), 2);
     assert!(t.undo());
     assert_eq!(t.sounds(), before);
-}
-
-#[test]
-fn the_edges_of_a_clip_do_not_react_and_split_is_greyed() {
-    let folder = Folder::new();
-    let mut t = Test::with_clip(&folder, 10);
-    let (start, end) = t.sounds()[0].1[0];
-    // From its right edge it moves as it would from the middle, and keeps its length.
-    let [x, y] = t.over(1, end);
-    t.drag([x - 3.0, y], [x + 120.0, y]);
-    let (moved, moved_end) = t.sounds()[0].1[0];
-    assert!(moved > start, "{moved}");
-    assert_eq!(moved_end - moved, end - start);
-    // And from its left edge.
-    let [x, y] = t.over(1, moved);
-    t.drag([x + 3.0, y], [x - 120.0, y]);
-    let (back, back_end) = t.sounds()[0].1[0];
-    assert!(back < moved, "{back}");
-    assert_eq!(back_end - back, end - start);
-    assert_eq!(
-        t.reason(ActionId::SplitClips),
-        Some("A clip of sound cannot be split yet.")
-    );
 }
 
 #[test]
@@ -1415,4 +1392,114 @@ fn a_file_below_48_khz_is_never_said_to_fit_longer_than_ten_minutes() {
         label.ends_with("longest that fits is 10 minutes."),
         "{label}"
     );
+}
+
+impl Test {
+    /// Where the only sound clip is in the song, in ticks, and which part of its file it plays.
+    fn only_clip(&self) -> (i64, i64, u64, u64) {
+        let song = self.studio.song();
+        let track = song.tracks().find(|(_, track)| track.is_sound()).unwrap().1;
+        let [(_, clip, place)] = &track.sound_places(song.tempo()).collect::<Vec<_>>()[..] else {
+            panic!("one clip, not {:?}", self.sounds());
+        };
+        (place.start, place.end, clip.times.from, clip.times.length)
+    }
+
+    /// Drags the edge of the clip on the sound track from one tick to another.
+    fn drag_clip_edge(&mut self, from: i64, inside: f32, to: i64) {
+        let mut at = self.over(1, from);
+        at[0] += inside;
+        let to = self.over(1, to);
+        self.drag(at, to);
+    }
+}
+
+/// A clip of 4 seconds, which is two bars.
+const TWO_BARS: u64 = 4 * 48_000;
+
+#[test]
+fn an_edge_of_a_sound_is_dragged_to_trim_it_or_repeat_it() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 4);
+    assert_eq!(t.only_clip(), (0, 2 * BAR, 0, TWO_BARS));
+    t.drag_clip_edge(2 * BAR, -2.0, BAR);
+    assert_eq!(t.only_clip(), (0, BAR, 0, TWO_BARS / 2));
+    assert!(t.undo());
+    // Past the end of the file, it plays again.
+    t.drag_clip_edge(2 * BAR, -2.0, 4 * BAR);
+    assert_eq!(t.only_clip(), (0, 4 * BAR, 0, 2 * TWO_BARS));
+    assert!(t.undo());
+    // The sound stays where it is when the start moves.
+    t.drag_clip_edge(0, 1.0, BAR);
+    assert_eq!(t.only_clip(), (BAR, 2 * BAR, TWO_BARS / 2, TWO_BARS / 2));
+    assert!(t.undo());
+    assert_eq!(t.only_clip(), (0, 2 * BAR, 0, TWO_BARS));
+}
+
+#[test]
+fn option_shift_and_an_arrow_move_the_end_of_a_sound() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 4);
+    t.focus(t.row(1)[4]);
+    let option_shift = Modifiers {
+        word: true,
+        shift: true,
+        ..Modifiers::default()
+    };
+    t.key_with(Key::Left, option_shift);
+    let (start, end, from, _) = t.only_clip();
+    assert_eq!((start, from), (0, 0));
+    assert!(end < 2 * BAR);
+    assert!(t.undo());
+    assert_eq!(t.only_clip(), (0, 2 * BAR, 0, TWO_BARS));
+}
+
+#[test]
+fn a_sound_is_split_at_the_cursor_and_the_halves_play_straight_on() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 4);
+    t.studio.tracks.list.timeline().set_cursor(BAR);
+    t.do_it(ActionId::SplitClips);
+    let places = &t.sounds()[0].1;
+    assert_eq!(places, &[(0, BAR), (BAR, 2 * BAR)]);
+    let song = t.studio.song();
+    let track = song.tracks().find(|(_, track)| track.is_sound()).unwrap().1;
+    let played: Vec<_> = track
+        .sound_clips()
+        .map(|(_, clip)| (clip.times.from, clip.times.length))
+        .collect();
+    assert_eq!(played, [(0, TWO_BARS / 2), (TWO_BARS / 2, TWO_BARS / 2)]);
+    assert!(t.undo());
+    assert_eq!(t.sound_clip_count(), 1);
+}
+
+#[test]
+fn the_sound_slides_inside_its_clip_in_the_wave_tab() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 4);
+    t.drag_clip_edge(2 * BAR, -2.0, BAR);
+    let before = t.only_clip();
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    t.focus(t.studio.ids.wave);
+    t.key_with(Key::Right, option);
+    // There is nothing before the start of the file to bring in.
+    assert_eq!(t.only_clip(), before);
+    t.key_with(Key::Left, option);
+    let (start, end, from, length) = t.only_clip();
+    assert_eq!((start, end, length), (before.0, before.1, before.3));
+    assert_eq!(from, 48_000 / 8);
+    assert!(t.undo());
+    assert_eq!(t.only_clip(), before);
+
+    let area = t.studio.tree.rect(t.studio.ids.wave);
+    let middle = [area.x + area.w / 2.0, area.y + area.h / 2.0];
+    t.drag(middle, [middle[0] - 100.0, middle[1]]);
+    let (start, _, from, length) = t.only_clip();
+    assert_eq!((start, length), (before.0, before.3));
+    assert!(from > 0, "{from}");
+    assert!(t.undo());
+    assert_eq!(t.only_clip(), before);
 }

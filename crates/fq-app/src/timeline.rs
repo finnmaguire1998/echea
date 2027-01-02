@@ -15,7 +15,7 @@ use std::{
 
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextSystem};
 use fq_media::Overview;
-use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Song, Track, TrackId};
+use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Song, SoundTimes, Track, TrackId};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, Tempo, bar_start, grid::GridSize};
 use fq_ui::{
     accesskit,
@@ -78,6 +78,8 @@ const PLAYHEAD: f32 = 1.5;
 const CHOSEN_EDGE: f32 = 1.5;
 /// A clip of sound that is narrower than this has no name on it.
 const LEAST_NAMED: f32 = 50.0;
+/// Lines where a clip of sound repeats are no closer than this.
+const LEAST_REPEAT: f64 = 4.0;
 /// Between the name of a clip of sound and its edges.
 const NAME_LEFT: f32 = 6.0;
 const NAME_TOP: f32 = 2.0;
@@ -234,8 +236,10 @@ impl FileState {
 struct Sounded {
     file: String,
     name: String,
-    /// The first sample that it plays, and how many of the file's samples pass in a tick.
+    /// The first sample that it plays, how many samples the file has, and how many of them
+    /// pass in a tick.
     from: u64,
+    frames: u64,
     per_tick: f64,
 }
 
@@ -1011,7 +1015,6 @@ impl Timeline {
         let later = matches!(key, Key::Right | Key::Down);
         let is_sound = self.rows.get(self.row).is_some_and(|row| row.is_sound);
         let (row, times) = match key {
-            Key::Left | Key::Right if edge && is_sound => return,
             Key::Left | Key::Right if edge => match clip_drag::resized(old, later, grid) {
                 Some(times) => (self.row, times),
                 None => return,
@@ -1205,16 +1208,7 @@ impl Timeline {
         let mut places = under.into_iter().chain(beside.into_iter().flatten());
         places.find_map(|place| {
             let times = row.times.get(place)?;
-            let mut part = self.part_of(x, times.start, times.length)?;
-            if row.is_sound {
-                // Its edges do not move yet, and only what is under the pointer is held.
-                part = Part::Body;
-                let [start, end] = [times.start, times.end()];
-                let [start, end] = [start, end].map(|tick| self.across.place(tick as f64));
-                if !(start..end).contains(&f64::from(x)) {
-                    return None;
-                }
-            }
+            let part = self.part_of(x, times.start, times.length)?;
             Some((place, part))
         })
     }
@@ -1651,7 +1645,13 @@ impl Timeline {
                     let shade = id.and_then(|id| self.shade(theme, row, id, hush));
                     lane.paint_moved(at, lane_times(*times), &view, looks, shade, scene);
                     if let Some(sound) = from.sounds.get(at) {
-                        let drawn = self.drawn_sound(row, sound, *times, true, theme, hush);
+                        let mut drawn = self.drawn_sound(row, sound, *times, true, theme, hush);
+                        // A trimmed start leaves the sound where it is.
+                        let old = from.times[at];
+                        if times.length != old.length {
+                            let ticks = times.start - old.start;
+                            drawn.shift = (ticks as f64 * sound.per_tick).round() as i64;
+                        }
                         drawn.paint(&view, Lane::area_of(lane_times(*times), &view), scene);
                     }
                 }
@@ -1705,6 +1705,7 @@ impl Timeline {
             wave: theme.track(row.color).with_opacity(strength),
             words: theme.text().with_opacity(strength),
             edge: (!chosen).then(|| theme.track(row.color)),
+            shift: 0,
         }
     }
 
@@ -1799,6 +1800,27 @@ fn name_of(name: &str, state: &FileState) -> String {
     }
 }
 
+/// The lowest and the highest sample in this part of a file that repeats, counted from the
+/// start of the first time through.
+pub(crate) fn repeated_edges(overview: &Overview, part: Range<u64>) -> Option<(f32, f32)> {
+    let frames = overview.frames() as u64;
+    let size = |sample: u64| usize::try_from(sample).unwrap_or(usize::MAX);
+    if frames == 0 {
+        return None;
+    }
+    let (from, length) = (part.start % frames, part.end.saturating_sub(part.start));
+    let end = from.saturating_add(length);
+    let first = overview.edges(size(from)..size(end.min(frames)));
+    if end <= frames {
+        return first;
+    }
+    let again = overview.edges(0..size((end - frames).min(frames)));
+    match (first, again) {
+        (Some((low, high)), Some(more)) => Some((low.min(more.0), high.max(more.1))),
+        (one, other) => one.or(other),
+    }
+}
+
 /// A clip of sound, ready to draw over its box.
 struct DrawnSound<'a> {
     sound: &'a Sounded,
@@ -1810,6 +1832,9 @@ struct DrawnSound<'a> {
     /// The colour of the dashes around it if it cannot be played. `None` for a chosen one,
     /// which has its own edge.
     edge: Option<Color>,
+    /// How many samples later in the file it starts than the clip says, while its start is
+    /// dragged.
+    shift: i64,
 }
 
 impl DrawnSound<'_> {
@@ -1819,15 +1844,32 @@ impl DrawnSound<'_> {
         }
         match self.state {
             FileState::Ready(overview) => {
-                let sample = |tick: i64| {
-                    let passed = (tick as f64 * self.sound.per_tick).max(0.0) as u64;
-                    usize::try_from(self.sound.from + passed).unwrap_or(usize::MAX)
-                };
+                let frames = self.sound.frames.max(1);
+                let first = SoundTimes {
+                    start: 0,
+                    from: self.sound.from,
+                    length: 0,
+                }
+                .after(self.shift, frames);
+                let sample =
+                    |tick: i64| first + (tick as f64 * self.sound.per_tick).max(0.0) as u64;
                 let edges = |ticks: Range<i64>| {
                     let (from, to) = (sample(ticks.start), sample(ticks.end));
-                    overview.edges(from..to.max(from + 1))
+                    repeated_edges(overview, from..to.max(from + 1))
                 };
                 lanes::paint_wave(self.times, view, area, edges, self.wave, scene);
+                // A line where the file starts again, if they are not too close to tell apart.
+                let every = frames as f64 / self.sound.per_tick;
+                if every * view.scale >= LEAST_REPEAT {
+                    let mut at = (frames - first) as f64 / self.sound.per_tick;
+                    while at < self.times.length as f64 {
+                        let x = view.x(self.times.start + at as i64) as f32;
+                        if (area.x..area.x + area.w).contains(&x) {
+                            scene.fill(Rect::new(x, area.y, 1.0, area.h), 0.0, self.wave);
+                        }
+                        at += every;
+                    }
+                }
             }
             FileState::Missing | FileState::Damaged => {
                 if let Some(color) = self.edge {
@@ -1884,6 +1926,7 @@ impl Row {
                 file: clip.sound.file.clone(),
                 name: clip.sound.name.clone(),
                 from: clip.times.from,
+                frames: clip.sound.frames,
                 per_tick: tempo.samples_per_tick(clip.sound.sample_rate.into()),
             });
         }

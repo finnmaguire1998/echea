@@ -326,7 +326,7 @@ impl Loader {
         });
         let long = matches!(
             self.batches.back().map(|batch| &batch.plan),
-            Some(Plan::Clip(..) | Plan::SoundTracks(..) | Plan::Find(_))
+            Some(Plan::Clip(..) | Plan::SoundTracks(..) | Plan::Find(_) | Plan::ReplaceClip(_))
         );
         for path in paths {
             self.send(match long {

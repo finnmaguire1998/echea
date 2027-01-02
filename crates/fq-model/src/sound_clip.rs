@@ -7,7 +7,8 @@ use fq_time::Tempo;
 
 use crate::{ClipId, Command, DeviceId, EditError, NoteId, Song, SoundFile, Track, TrackId};
 
-/// Where a clip of sound starts, and which part of its file it plays.
+/// Where a clip of sound starts, and which part of its file it plays. Past the end of the
+/// file, it plays the file again from the beginning.
 ///
 /// Where it ends in the song is not here, because that follows from the tempo: see
 /// [`Track::sound_places`].
@@ -17,13 +18,17 @@ pub struct SoundTimes {
     pub start: i64,
     /// The first sample of the file that it plays.
     pub from: u64,
-    /// How many samples of the file it plays, if nothing comes in its way.
+    /// How many samples it plays, if nothing comes in its way. More than are left in the file
+    /// after `from` repeats the file.
     pub length: u64,
 }
 
 impl SoundTimes {
     /// No clip plays fewer samples than this, unless its whole file is shorter.
     pub const SHORTEST: u64 = 64;
+
+    /// No clip repeats its file more often than this.
+    pub const MOST_REPEATS: u64 = 4_096;
 
     /// All of a sound, from here on.
     pub fn whole(start: i64, sound: &SoundFile) -> Self {
@@ -34,12 +39,43 @@ impl SoundTimes {
         }
     }
 
+    /// These after its edges moved, from `place` to `to`, both in ticks, in a file of `frames`
+    /// samples of which `per_tick` pass in a tick. The sound stays where it is in the song.
+    /// An edge that goes past the file repeats it, on either side.
+    ///
+    /// If the end did not move, what a following clip hides stays as it was.
+    pub fn with_edges(self, place: Range<i64>, to: Range<i64>, per_tick: f64, frames: u64) -> Self {
+        let samples = |ticks: i64| (ticks as f64 * per_tick).round() as i64;
+        let moved = samples(to.start - place.start);
+        let from = self.after(moved, frames);
+        let length = if to.end == place.end {
+            (self.length as i64).saturating_sub(moved)
+        } else {
+            samples(to.end - to.start)
+        };
+        let shortest = Self::SHORTEST.min(frames);
+        let longest = frames.saturating_mul(Self::MOST_REPEATS);
+        Self {
+            start: to.start,
+            from,
+            length: (length.max(0) as u64).clamp(shortest, longest),
+        }
+    }
+
+    /// The sample of the file that is heard this many samples after `from`, or before it if
+    /// negative.
+    pub fn after(&self, samples: i64, frames: u64) -> u64 {
+        let frames = i64::try_from(frames.max(1)).unwrap_or(i64::MAX);
+        let from = i64::try_from(self.from).unwrap_or(i64::MAX);
+        from.saturating_add(samples).rem_euclid(frames) as u64
+    }
+
     /// Whether a clip of this file may have these.
     fn are_allowed(&self, sound: &SoundFile) -> bool {
-        let end = self.from.checked_add(self.length);
         (0..Song::LONGEST).contains(&self.start)
+            && self.from < sound.frames.max(1)
             && self.length >= Self::SHORTEST.min(sound.frames)
-            && end.is_some_and(|end| end <= sound.frames)
+            && self.length <= sound.frames.saturating_mul(Self::MOST_REPEATS)
     }
 }
 
@@ -455,6 +491,49 @@ pub mod tests {
     }
 
     #[test]
+    fn past_its_end_a_file_plays_again() {
+        let mut song = Song::default();
+        let track = sound_track(&mut song);
+        let id = add(&mut song, track, clip(1, 0, 22_050)).unwrap();
+        let times = SoundTimes {
+            from: 11_025,
+            length: 66_150,
+            ..song.sound_clip(id).unwrap().times
+        };
+        song.apply(Command::ChangeSoundClip(id, track, times))
+            .unwrap();
+        assert_eq!(places(&song, track), [0..3 * BEAT]);
+    }
+
+    #[test]
+    fn edges_move_and_the_sound_stays_where_it_is() {
+        // 100 samples to a tick, in a file of 40,000.
+        let times = SoundTimes {
+            start: 100,
+            from: 10_000,
+            length: 20_000,
+        };
+        let to = |start, end| times.with_edges(100..300, start..end, 100.0, 40_000);
+        let of = |start, from, length| SoundTimes {
+            start,
+            from,
+            length,
+        };
+        assert_eq!(to(150, 300), of(150, 15_000, 15_000));
+        assert_eq!(to(50, 300), of(50, 5_000, 25_000));
+        assert_eq!(to(100, 250), of(100, 10_000, 15_000));
+        // Past the end of the file, and before its start, it repeats.
+        assert_eq!(to(100, 600), of(100, 10_000, 50_000));
+        assert_eq!(to(0, 300), of(0, 0, 30_000));
+        assert_eq!(to(-50, 300).from, 35_000);
+        // It is never shorter than the shortest.
+        assert_eq!(to(100, 100).length, SoundTimes::SHORTEST);
+        // What the next clip hides stays as it was.
+        let hidden = times.with_edges(100..200, 150..200, 100.0, 40_000);
+        assert_eq!(hidden, of(150, 15_000, 15_000));
+    }
+
+    #[test]
     fn a_bad_clip_changes_nothing() {
         let mut song = Song::default();
         let track = sound_track(&mut song);
@@ -470,8 +549,8 @@ pub mod tests {
             with(-1, 0, 44_100),
             with(Song::LONGEST, 0, 44_100),
             with(i64::MAX, 0, 44_100),
-            with(0, 0, 44_101),
-            with(0, 1, 44_100),
+            with(0, 44_100, 64),
+            with(0, 0, 44_100 * SoundTimes::MOST_REPEATS + 1),
             with(0, 0, 0),
             with(0, 0, 63),
             with(0, u64::MAX, 64),

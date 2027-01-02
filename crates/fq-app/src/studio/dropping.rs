@@ -117,7 +117,7 @@ impl<O: Output> Studio<O> {
         let track = over.and_then(|over| match over {
             Over::Track(id) | Over::Pad(id, _) => Some(id),
             Over::Time(track, _) => track,
-            Over::Find(_) => None,
+            Over::Find(_) | Over::ReplaceClip(_) => None,
         });
         for path in midi {
             self.import_midi(&path, track);
@@ -499,7 +499,7 @@ impl<O: Output> Studio<O> {
                 let refused = refused_text(&batch);
                 let is_long = matches!(
                     batch.plan,
-                    Plan::Clip(..) | Plan::SoundTracks(..) | Plan::Find(_)
+                    Plan::Clip(..) | Plan::SoundTracks(..) | Plan::Find(_) | Plan::ReplaceClip(_)
                 );
                 let done = match batch.plan {
                     Plan::Replace(track) => self.replace_sound(track, batch.added).map(|()| None),
@@ -511,6 +511,7 @@ impl<O: Output> Studio<O> {
                         self.add_sound_tracks(after, at, batch.added).map(|()| None)
                     }
                     Plan::Find(old) => self.replace_file(&old, batch.added),
+                    Plan::ReplaceClip(clip) => self.replace_one(clip, batch.added),
                     Plan::Nothing => Ok(None),
                 };
                 match done {
@@ -679,6 +680,38 @@ impl<O: Output> Studio<O> {
         self.tracks.clip = Some(clip);
         self.tracks.reveal = true;
         self.show_song();
+    }
+
+    /// Gives one clip this sound, and keeps its place, its trim and its level, as one undo
+    /// step.
+    fn replace_one(&mut self, id: ClipId, added: Vec<Added>) -> Result<Option<String>, EditError> {
+        let Some(Added { sound, data, .. }) = added.into_iter().next() else {
+            return Ok(None);
+        };
+        let song = self.song();
+        let (Some(clip), Some(track)) = (song.sound_clip(id), song.track_of(id)) else {
+            return Ok(None);
+        };
+        if sound.file == clip.sound.file {
+            return Ok(None);
+        }
+        self.check_timeline(std::iter::once(&sound), None)?;
+        let old_name = drop::short(&clip.sound.name);
+        let new = SoundClip {
+            times: times_in(clip, &sound),
+            sound: sound.clone(),
+        };
+        let commands = [
+            Command::RemoveClip(id),
+            Command::AddSoundClip(track, id, Box::new(new)),
+        ];
+        self.history.apply_to(None, &commands)?;
+        let new_name = drop::short(&sound.name);
+        self.loader.insert(sound.file, data);
+        self.show_song();
+        Ok(Some(format!(
+            "The clip now plays “{new_name}” instead of “{old_name}”."
+        )))
     }
 
     /// Plays this sound wherever the file called `old` was played, as one undo step. Says
@@ -896,16 +929,25 @@ impl<O: Output> Studio<O> {
 fn times_in(clip: &SoundClip, sound: &SoundFile) -> SoundTimes {
     let times = clip.times;
     if times.from == 0 && times.length == clip.sound.frames {
-        return SoundTimes::whole(times.start, sound);
+        return SoundTimes {
+            length: sound.frames,
+            ..times
+        };
     }
     let scale = f64::from(sound.sample_rate) / f64::from(clip.sound.sample_rate.max(1));
     let shortest = SoundTimes::SHORTEST.min(sound.frames);
     let from = ((times.from as f64 * scale).round() as u64).min(sound.frames - shortest);
     let length = (times.length as f64 * scale).round() as u64;
+    // Only a clip that repeated goes on repeating.
+    let most = if times.from + times.length > clip.sound.frames {
+        sound.frames.saturating_mul(SoundTimes::MOST_REPEATS)
+    } else {
+        sound.frames - from
+    };
     SoundTimes {
-        start: times.start,
         from,
-        length: length.clamp(shortest, sound.frames - from),
+        length: length.clamp(shortest, most),
+        ..times
     }
 }
 

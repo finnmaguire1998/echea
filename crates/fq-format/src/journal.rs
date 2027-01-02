@@ -32,7 +32,7 @@ use crate::{
 /// no clips of sound, version 19 no swing, and version 20 no words. Edits that follow recovered
 /// ones go into the same file, so lines of this version can come after a first line that says an
 /// older one.
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 
 #[derive(Serialize)]
 struct StartData<'a> {
