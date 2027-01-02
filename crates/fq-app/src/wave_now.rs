@@ -144,9 +144,9 @@ impl Plan {
 
 impl Follower {
     /// Works out the line for the sound now, which `read` gives: it fills the samples with the
-    /// newest, oldest first, and returns how many there ever were. `most` is how many there can be. `hertz` is how often the sound
-    /// repeats, `note` is another number for each note, and `gone` is the time since the last
-    /// line in seconds. Returns whether there is any sound.
+    /// newest, oldest first, and returns how many there ever were. `most` is how many there can
+    /// be. `hertz` is how often the sound repeats, `note` is another number for each note, and
+    /// `gone` is the time since the last line in seconds. Returns whether there is any sound.
     pub fn follow(
         &mut self,
         (hertz, note): (f32, f32),
@@ -531,6 +531,25 @@ mod tests {
                 let by = moved(&first, &played.wave.line());
                 assert!(by < 1.0, "key {key}: {by}");
             }
+        }
+    }
+
+    #[test]
+    fn a_fast_rate_shows_the_same_line() {
+        // Three turns of this take more samples than a scope has room for at first.
+        let line = |rate: f32| {
+            let mut played = Played::new(&one_wave(0.0), rate);
+            played.frame(&[on(0, 23, 100)]);
+            (0..60).for_each(|_| _ = played.frame(&[]));
+            played.wave.line()
+        };
+        let usual = line(48_000.0);
+        for rate in [96_000.0, 192_000.0] {
+            let both = usual.iter().zip(line(rate));
+            let most = both.fold(0.0, |most, (usual, now)| {
+                f32::max(most, (usual - now).abs())
+            });
+            assert!(most < 0.1, "{rate}: {most}");
         }
     }
 

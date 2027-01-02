@@ -324,9 +324,10 @@ impl Device for Synth {
             sound.free_silent(&mut self.voices);
             if let Some(scope) = scope {
                 let now = sound.note_now();
-                // The picture of the wave needs two turns of it, and some to spare.
-                let needed = now.map_or(0.0, |now| 2.5 * sound.rate / now.hertz);
-                if needed > KEPT_AT_FIRST as f32 {
+                // The picture of the wave needs up to 0.175 s of it, or two turns of one that
+                // takes longer. This leaves some to spare.
+                let seconds = now.map_or(0.0, |now| f32::max(0.2, 2.5 / now.hertz));
+                if seconds * sound.rate > KEPT_AT_FIRST as f32 {
                     scope.keep_longer();
                 }
                 scope.note(now.map(NoteNow::numbers).unwrap_or_default());
