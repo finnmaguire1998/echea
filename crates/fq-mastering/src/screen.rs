@@ -11,7 +11,7 @@ use std::{
 };
 
 use fq_gfx::{Scene, TextSystem};
-use fq_master::{Aim, BANDS, EffectSettings, Finished, LIMITER, MOST_SONGS, Song};
+use fq_master::{Aim, BANDS, EffectSettings, Finished, LIMITER, MOST_SONGS, Song, Source};
 use fq_shell::{theme_file, zoom::Zoom};
 use fq_ui::{
     button::Button,
@@ -29,7 +29,7 @@ use crate::{
     export::{Export, Request, Wanted},
     player::{Listen, Output, Player, Spec},
     sound::{Column, Sound, Unreadable},
-    worker::{Event as Told, Job, News, Worker, file},
+    worker::{Event as Told, Job, News, Worker},
 };
 use cards::Cards;
 use layout::{Layout, Words};
@@ -37,6 +37,7 @@ use panel::{ExportButton, Panel, Row};
 use widgets::{Check, DropBox, Line, List, Pick, Picture, PlayButton};
 
 mod cards;
+mod echea;
 mod layout;
 mod panel;
 #[cfg(test)]
@@ -176,6 +177,7 @@ struct Ids {
     drop_box: WidgetId,
     context: WidgetId,
     export: WidgetId,
+    open_in_echea: WidgetId,
     panel: WidgetId,
     reveal: WidgetId,
 }
@@ -217,6 +219,7 @@ pub struct Screen {
     /// What was said when an export ended, and the folder that it wrote.
     exported: Option<(String, PathBuf)>,
     wants_reveal: Option<PathBuf>,
+    echea: echea::Echea,
 }
 
 impl Screen {
@@ -244,6 +247,7 @@ impl Screen {
         let cards = Cards::new(&mut tree, root);
         let context = tree.add(root, MenuButton::at_pointer("Song"));
         let reveal = tree.add(root, Button::new("Show in Finder").quiet());
+        let open_in_echea = tree.add(root, Button::new("Open in Echea").quiet());
         // Last, so that it is over everything else.
         let panel = tree.add(root, Panel::default());
         if let Some(layout) = tree.get_mut::<Layout>(root) {
@@ -262,6 +266,7 @@ impl Screen {
             export,
             panel,
             reveal,
+            open_in_echea,
         };
         let mut screen = Self {
             tree,
@@ -290,6 +295,7 @@ impl Screen {
             export: None,
             exported: None,
             wants_reveal: None,
+            echea: Default::default(),
         };
         screen.news = screen.doc.take_problem();
         screen.follow_release();
@@ -458,9 +464,11 @@ impl Screen {
         };
         let name = self.doc.song(id).map(|song| song.name.clone());
         self.player.pause();
+        let mix = self.doc.song(id).and_then(mix_of);
         if !self.doc.remove(id) {
             return false;
         }
+        self.echea.removed(mix);
         // The next one, so that several can be removed one after another.
         let songs = &self.doc.release().songs;
         let next = songs.get(place).or(songs.last()).map(|song| song.id);
@@ -482,6 +490,9 @@ impl Screen {
 
     /// Another release is open.
     fn forget_release(&mut self) {
+        // Undo cannot bring a song back any more.
+        self.drop_unused_mixes();
+        self.echea.forget_release();
         self.put_away();
         self.known.clear();
         self.running = None;
@@ -528,10 +539,11 @@ impl Screen {
 
     fn needs_reading(&self, id: u64) -> bool {
         self.chosen == Some(id)
-            && !self
-                .in_memory
-                .as_ref()
-                .is_some_and(|memory| memory.id == id && memory.rate == self.player.rate())
+            && (self.echea.sound_is_old(id)
+                || !self
+                    .in_memory
+                    .as_ref()
+                    .is_some_and(|memory| memory.id == id && memory.rate == self.player.rate()))
     }
 
     fn needs_working_out(&self, id: u64) -> bool {
@@ -541,7 +553,7 @@ impl Screen {
         let now = worked_out.zip(song).is_some_and(|(worked_out, song)| {
             worked_out.aim == self.doc.release().aim && worked_out.settings == Settings::of(song)
         });
-        !now
+        !now || self.echea.result_is_old(id)
     }
 
     fn needs(&self, id: u64) -> bool {
@@ -585,6 +597,7 @@ impl Screen {
             return;
         }
         let memory = self.in_memory.as_ref().filter(|memory| memory.id == id);
+        let memory = memory.filter(|_| !self.echea.sound_is_old(id));
         let known = self.known.get(&id);
         let last_time = known.and_then(|known| known.worked_out.as_ref());
         let last_time = last_time.map(|worked_out| worked_out.finished);
@@ -592,6 +605,10 @@ impl Screen {
             .filter(|memory| memory.rate == self.player.rate())
             .map(|memory| (Arc::clone(&memory.sound), Arc::clone(&memory.played)));
         let tone = known.is_none_or(|known| known.tone.is_none());
+        let from = self.echea.source(&song).map(|(path, saved)| {
+            self.echea.reading(id, saved);
+            path
+        });
         self.tickets += 1;
         self.running = Some(Running {
             ticket: self.tickets,
@@ -602,6 +619,7 @@ impl Screen {
         });
         self.worker.start(Job {
             ticket: self.tickets,
+            from,
             song,
             aim,
             sound,
@@ -644,6 +662,7 @@ impl Screen {
                         rate,
                     };
                     running.read = Some(memory.clone());
+                    self.echea.sound_read(id);
                     if self.chosen == Some(id) {
                         self.in_memory = Some(memory);
                     }
@@ -659,6 +678,7 @@ impl Screen {
                         .take()
                         .map(|old| (old.picture, old.held))
                         .unwrap_or_default();
+                    self.echea.result_made(id);
                     known.worked_out = Some(WorkedOut {
                         aim,
                         settings: Settings::of(&song),
@@ -679,6 +699,8 @@ impl Screen {
                     }
                 }
                 News::Unreadable(why) => {
+                    self.echea.sound_read(id);
+                    self.echea.result_made(id);
                     known.problem = Some(why);
                     if self.chosen == Some(id) {
                         self.player.pause();
@@ -1042,6 +1064,7 @@ impl Screen {
             },
             Action::Pressed if id == self.ids.panel => self.wants_folder = true,
             Action::Closed if id == self.ids.panel => self.close_panel(),
+            Action::Pressed if id == self.ids.open_in_echea => self.open_in_echea(),
             Action::Pressed if id == self.ids.reveal => {
                 self.wants_reveal = self.exported.as_ref().map(|(_, folder)| folder.clone());
             }
@@ -1174,7 +1197,7 @@ impl Screen {
             .filter(|(_, song)| ticked.contains(&song.id))
             .map(|(place, song)| Wanted {
                 song: song.clone(),
-                from: file(song).cloned(),
+                from: self.echea.source(song).ok().map(|(path, _)| path),
                 finished: self.current(song),
                 place,
             })
@@ -1280,6 +1303,7 @@ impl Screen {
     pub fn update(&mut self, now: Instant) -> bool {
         let mut redraw = self.follow_worker();
         redraw |= self.follow_export();
+        redraw |= self.follow_echea(now);
         if self.quiet.take_if(|quiet| *quiet <= now).is_some() {
             self.schedule();
         }
@@ -1300,9 +1324,11 @@ impl Screen {
         let working = self.running.as_ref().map(|_| WORKING);
         let quiet = self.quiet.map(|quiet| quiet.saturating_duration_since(now));
         let exporting = self.export.as_ref().map(|_| WORKING);
+        let look = self.echea.due(now);
         let all = [
             working,
             exporting,
+            look,
             quiet,
             self.player.wake(),
             self.tree.help_due(now),
@@ -1314,6 +1340,7 @@ impl Screen {
     pub fn shutdown(&mut self) {
         // Dropped, which cancels it and waits, so that no unfinished file is left.
         self.export = None;
+        self.drop_unused_mixes();
         self.worker.stop();
         self.player.shutdown();
     }
@@ -1330,11 +1357,13 @@ impl Screen {
                     .and_then(|known| known.worked_out.as_ref())
                     .filter(|worked_out| worked_out.aim == release.aim)
                     .and_then(|worked_out| worked_out.finished.loudness);
-                let from = file(song).and_then(|file| file.file_name());
-                let from = from.map_or_else(
-                    || "From Echea".into(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
+                let from = match &song.from {
+                    Source::File(path) => path.file_name().map_or_else(
+                        || path.to_string_lossy().into_owned(),
+                        |name| name.to_string_lossy().into_owned(),
+                    ),
+                    Source::Echea { .. } => self.echea.line(song.id),
+                };
                 Line {
                     id: song.id,
                     name: song.name.clone(),
@@ -1481,8 +1510,14 @@ impl Screen {
             .as_ref()
             .is_some_and(|(said, _)| *said == words.status);
         let reveal = reveal.then_some(self.ids.reveal);
+        let echea = self
+            .chosen
+            .and_then(|id| self.doc.song(id))
+            .and_then(mix_of)
+            .map(|_| self.ids.open_in_echea);
         let root = self.tree.root();
         if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            changed |= std::mem::replace(&mut layout.open_in_echea, echea) != echea;
             changed |= std::mem::replace(&mut layout.reveal, reveal) != reveal;
             changed |= layout.words != words;
             layout.words = words;
@@ -1559,6 +1594,14 @@ impl Clipboard for NoClipboard {
 
 fn services_of<'a>(text: &'a mut TextSystem, clipboard: &'a mut dyn Clipboard) -> Services<'a> {
     Services { text, clipboard }
+}
+
+/// The id of the mix that Echea makes for this song.
+fn mix_of(song: &Song) -> Option<String> {
+    match &song.from {
+        Source::Echea { id, .. } => Some(id.clone()),
+        Source::File(_) => None,
+    }
 }
 
 fn is_sound(path: &Path) -> bool {

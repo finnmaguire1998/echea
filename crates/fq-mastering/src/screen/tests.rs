@@ -629,4 +629,5 @@ fn a_click_on_original_or_finished_switches_what_is_heard() {
 }
 
 mod cards_tests;
+mod echea_tests;
 mod export_tests;

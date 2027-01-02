@@ -50,6 +50,8 @@ pub struct Layout {
     pub context: Option<(WidgetId, [f32; 2])>,
     /// The button that shows the exported folder, while it does.
     pub reveal: Option<WidgetId>,
+    /// The button that goes back to Echea, while a song of its is chosen.
+    pub open_in_echea: Option<WidgetId>,
     /// The panel to export with, while it is open.
     pub panel: Option<WidgetId>,
 }
@@ -190,6 +192,10 @@ impl Widget for Layout {
             );
 
             let middle = BAR_HEIGHT + TRANSPORT_HEIGHT / 2.0;
+            if let Some(button) = self.open_in_echea {
+                let size = ctx.layout_child(button, Size::new(max.w / 3.0, TRANSPORT_HEIGHT));
+                ctx.place_child(button, max.w - BAR_MARGIN - size.w, middle - size.h / 2.0);
+            }
             let size = ctx.layout_child(play, Size::new(TRANSPORT_HEIGHT, TRANSPORT_HEIGHT));
             let mut x = LIST_WIDTH + SIDE - 6.0;
             ctx.place_child(play, x, middle - size.h / 2.0);

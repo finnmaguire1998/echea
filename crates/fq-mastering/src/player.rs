@@ -305,8 +305,13 @@ impl Node {
                 self.position = 0;
             }
             Command::Swap(deck) => {
+                // A newer mix of the song can end before where this one is.
+                let past = self.position >= deck.sound.frames();
+                if past {
+                    (self.playing, self.position) = (false, 0);
+                }
                 let old = self.deck.replace(deck);
-                if self.sounding() && !self.cold && old.is_some() {
+                if !past && self.sounding() && !self.cold && old.is_some() {
                     self.leaving = old;
                     self.crossed = 0.0;
                     self.warm_up();
@@ -438,13 +443,22 @@ impl Node {
                 *gain = toward(*gain, wanted, self.switch_step);
             }
             self.fade = toward(self.fade, f32::from(!leaving), self.fade_step);
-            let original = [
+            let mut original = [
                 deck.sound.left[self.position + i],
                 deck.sound.right[self.position + i],
             ];
             let mut finished = [block_left[i], block_right[i]];
             if crossing {
                 self.crossed = toward(self.crossed, 1.0, self.cross_step);
+                // A newer mix fades in on both sides of the comparison.
+                if let Some(old) = &self.leaving {
+                    for (sample, side) in
+                        original.iter_mut().zip([&old.sound.left, &old.sound.right])
+                    {
+                        let before = side.get(self.position + i).copied().unwrap_or(0.0);
+                        *sample = before + (*sample - before) * self.crossed;
+                    }
+                }
                 for (side, sample) in finished.iter_mut().enumerate() {
                     let old = self.old_block[side][i];
                     *sample = old + (*sample - old) * self.crossed;
@@ -593,6 +607,14 @@ impl Player {
                     }
                 }
                 Some(None) => self.send(Command::Swap(spec.deck())),
+                // A newer mix of the same song carries on where this one is.
+                None if self
+                    .spec
+                    .as_ref()
+                    .is_some_and(|old| old.song.id == spec.song.id && old.rate == spec.rate) =>
+                {
+                    self.send(Command::Swap(spec.deck()));
+                }
                 None => {
                     let from = (self.position * f64::from(self.rate)).round() as usize;
                     self.send(Command::Load(spec.deck(), from));

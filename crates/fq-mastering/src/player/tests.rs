@@ -329,3 +329,60 @@ fn several_swaps_at_once_end_with_the_last() {
     });
     assert!(rig.left[16_000..] == rig.right[16_000..]);
 }
+
+#[test]
+fn a_newer_mix_fades_in_where_the_old_one_was() {
+    for finished in [true, false] {
+        let old = made(220.0, 0.3, Aim::Balanced);
+        let new = made(330.0, 0.3, Aim::Balanced);
+        let mut rig = Rig::new();
+        rig.send(Command::Listen(Listen {
+            finished,
+            ..Listen::default()
+        }));
+        rig.send(Command::Load(old.spec.deck(), 0));
+        rig.send(Command::Play);
+        rig.play(12_000, 256);
+        rig.send(Command::Swap(new.spec.deck()));
+        rig.play(12_000, 256);
+
+        // It carried on from there, and is the new mix once it has faded across.
+        assert_eq!(rig.link.shared.position.load(Ordering::Relaxed), 24_000);
+        let wanted = if finished {
+            &new.rendered[0]
+        } else {
+            &new.spec.sound.left
+        };
+        let off = rig.left[18_000..].iter().zip(&wanted[18_000..24_000]);
+        let off = off.fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(off < 0.002, "{off}");
+        let before = if finished {
+            step(&old.rendered[0]).max(step(&new.rendered[0]))
+        } else {
+            step(&old.spec.sound.left).max(step(&new.spec.sound.left))
+        };
+        assert!(
+            step(&rig.left) <= before * 1.2,
+            "a click: {}",
+            step(&rig.left)
+        );
+    }
+}
+
+#[test]
+fn a_newer_mix_that_ends_before_here_stops_at_the_start() {
+    let old = made(220.0, 0.3, Aim::Balanced);
+    let mut short = old.spec.clone();
+    short.sound = Arc::new(song(330.0, 0.3, 0.1));
+    let mut rig = Rig::new();
+    rig.send(Command::Load(old.spec.deck(), 0));
+    rig.send(Command::Play);
+    rig.play(12_000, 256);
+
+    rig.send(Command::Swap(short.deck()));
+    rig.play(512, 256);
+
+    assert!(!rig.link.shared.playing.load(Ordering::Relaxed));
+    assert_eq!(rig.link.shared.position.load(Ordering::Relaxed), 0);
+    assert!(rig.left[12_000..].iter().all(|sample| *sample == 0.0));
+}

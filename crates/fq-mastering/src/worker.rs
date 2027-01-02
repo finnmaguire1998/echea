@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use fq_master::{Aim, BANDS, Finished, Song, Source, average_tone, finish_from};
+use fq_master::{Aim, BANDS, Finished, Song, average_tone, finish_from};
 
 use crate::sound::{self, Column, RATE, Sound, Unreadable};
 
@@ -19,6 +19,8 @@ use crate::sound::{self, Column, RATE, Sound, Unreadable};
 pub struct Job {
     pub ticket: u64,
     pub song: Song,
+    /// The sound file to read, or why there is none.
+    pub from: Result<PathBuf, Unreadable>,
     /// The aim to work it out for, or `None` to only read it.
     pub aim: Option<Aim>,
     /// The song, if it is in memory already, and the same at the speakers' rate. Nothing is
@@ -158,11 +160,9 @@ fn read(
     carry_on: &mut dyn FnMut(f32) -> bool,
     tell: &mut dyn FnMut(News),
 ) -> Option<Arc<Sound>> {
-    let read = match &job.song.from {
-        Source::File(path) => sound::load(path, carry_on),
-        Source::Echea { .. } => Some(Err(Unreadable::Because(
-            "This version can't open songs from Echea yet.".into(),
-        ))),
+    let read = match &job.from {
+        Ok(path) => sound::load(path, carry_on),
+        Err(why) => Some(Err(why.clone())),
     };
     let sound = match read? {
         Err(why) => {
@@ -187,12 +187,4 @@ fn read(
             .then(|| average_tone([&sound.left, &sound.right], RATE).map(Box::new)),
     });
     Some(sound)
-}
-
-/// The file that a song comes from, if it comes from one.
-pub fn file(song: &Song) -> Option<&PathBuf> {
-    match &song.from {
-        Source::File(path) => Some(path),
-        Source::Echea { .. } => None,
-    }
 }
