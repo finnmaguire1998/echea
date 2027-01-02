@@ -1980,13 +1980,27 @@ impl SoundPanel {
             targets.push((self.pad_card.volume, Target::PadVolume));
             targets.push((self.pad_card.pan, Target::PadPan));
         }
+        let first_pad = self.pad.filter(|_| self.is_several());
+        let first_pad = first_pad.and_then(|id| song.pad(id));
+        if let Some(pad) = first_pad {
+            // Several pads share their dials, and those of one pad do not show.
+            let kind = pad.kind();
+            for control in self.pad_card.shared_dials(kind) {
+                let target = Target::Instrument {
+                    kind: kind.to_owned(),
+                    control: control.parameter.id.0,
+                };
+                targets.push((control.id, target));
+            }
+        }
         let mut add = |controls: &mut dyn Iterator<Item = &Control>,
                        device: &dyn Fn(u32) -> Target| {
             let found = controls.map(|control| (control.id, device(control.parameter.id.0)));
             targets.extend(found);
         };
         let instrument = self.now();
-        if let Some(kind) = instrument.kind.as_ref().filter(|_| self.has_instrument()) {
+        let kind = instrument.kind.as_ref().filter(|_| self.has_instrument());
+        if let Some(kind) = kind.filter(|_| first_pad.is_none()) {
             // The synth keeps the dials of the panels and waves that a sound does not have,
             // and a knob must not bring those back or change them unheard.
             let there = |control: &&Control| !self.is_taken_out(control.parameter.id);

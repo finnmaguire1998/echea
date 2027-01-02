@@ -343,6 +343,12 @@ impl PadCard {
         changed | self.show_words(tree, muted, solo)
     }
 
+    /// The sound dials that show for several pads, each with its id on a pad of this kind.
+    pub fn shared_dials<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = Control> + 'a {
+        let shown = self.showing.iter().map(|place| &self.shared[*place]);
+        shown.filter_map(move |shared| shared.on(kind))
+    }
+
     /// The edits that an action asks for, to several pads. A dial moves each from where it
     /// was as far as it moved the first.
     pub fn respond_several(

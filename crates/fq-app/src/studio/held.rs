@@ -74,11 +74,15 @@ impl<O: Output> Studio<O> {
         let mixer = front == Some(self.ids.mixer.id);
         let (mut near, mut far) = (Vec::new(), Vec::new());
         let mut actions = all();
-        // Zoom is the least useful of what is for a panel.
+        // Zoom is the least useful of what is for a panel, and stopping all sound of what
+        // works everywhere: Stop is usually enough. They are the first to be left out.
         actions.sort_by_key(|action| {
             matches!(
                 action,
-                ActionId::ZoomIn | ActionId::ZoomOut | ActionId::Note(NoteAction::Fit)
+                ActionId::ZoomIn
+                    | ActionId::ZoomOut
+                    | ActionId::Note(NoteAction::Fit)
+                    | ActionId::StopAll
             )
         });
         for action in actions {
