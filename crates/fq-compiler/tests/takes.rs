@@ -106,7 +106,7 @@ impl Studio {
             sound: sound.clone(),
             at: -((pass * PASS) as i64),
             from: (BEFORE + pass * PASS) as u64,
-            length: PASS as u64,
+            length: (PASS as u64).min(frames - (BEFORE + pass * PASS) as u64),
             // Somebody recorded it, so its file ends in the middle of the sound.
             captured: Some(Arc::default()),
             info: TakeInfo::default(),
@@ -118,7 +118,7 @@ impl Studio {
         let times = SoundTimes {
             start: 0,
             from: BEFORE as u64,
-            length: PASS as u64,
+            length: (PASS as u64).min(frames - BEFORE as u64),
         };
         let clip = SoundClip::with_takes(takes, times).unwrap();
         let mut song = Song::default();
@@ -335,6 +335,48 @@ fn another_clip_cuts_a_comp_where_it_starts() {
     assert!(largest_step(&left[FADED..]) < 0.25 / 100.0);
     assert!(left[24_000 + FADED..33_700].iter().all(|s| *s == 0.25));
     assert!(left[34_001..].iter().all(|sample| *sample == 0.0));
+}
+
+#[test]
+fn a_recording_in_two_files_goes_on_without_a_break() {
+    let samples = vec![0.25; 30_000];
+    for (name, is_one) in [("Voice", true), ("Other", false)] {
+        let mut studio = Studio::new(samples.clone(), 0);
+        let first = studio.song.sound_clip(clip_id()).unwrap().clone();
+        let take = |file: &str, name: &str| Take {
+            sound: SoundFile {
+                file: file.into(),
+                name: name.into(),
+                ..first.sound.clone()
+            },
+            at: 0,
+            from: 0,
+            length: 30_000,
+            captured: Some(Arc::default()),
+            info: TakeInfo::default(),
+        };
+        let clip = |take: Take, tick| {
+            let times = SoundTimes::whole(tick, &take.sound);
+            let takes = Takes::new(RATE, TakeId::new(0), take);
+            Box::new(SoundClip::with_takes(takes, times).unwrap())
+        };
+        let file = "0000000000000002.wav";
+        let sound = prepare(RATE, Side::Decimal(samples.clone().into()), None).unwrap();
+        studio.sounds.insert_long(file.into(), sound);
+        // 30,000 samples are a beat and a quarter.
+        let next = TICKS_PER_QUARTER * 5 / 4;
+        let one = clip(take("0000000000000001.wav", "Voice"), 0);
+        studio.apply(Command::SetSoundClip(clip_id(), one));
+        let two = clip(take(file, name), next);
+        studio.apply(Command::AddSoundClip(studio.track, ClipId::new(9), two));
+        let left = studio.render(0, 60_000);
+        let quietest = left[FADED..60_000 - FADED]
+            .iter()
+            .copied()
+            .fold(1.0, f32::min);
+        assert_eq!(quietest == 0.25, is_one, "{name}: {quietest}");
+        assert!(largest_step(&left[..59_999]) < 0.25 / 100.0);
+    }
 }
 
 #[test]

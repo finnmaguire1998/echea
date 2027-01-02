@@ -28,6 +28,8 @@ struct Piece<'a> {
     fade: f64,
     /// Somebody recorded it here. Its file begins and ends in the middle of what they played.
     is_recorded: bool,
+    /// What people call the file.
+    name: &'a str,
     /// Another clip cuts it here, if it reaches so far.
     limit: i64,
 }
@@ -42,6 +44,8 @@ struct Open<'a> {
     from: u64,
     /// The first sample of the file that it does not reach.
     to: u64,
+    /// What the file is called, if somebody recorded it here.
+    recorded: Option<&'a str>,
 }
 
 /// What a track of sound plays at this tempo and sample rate, in order. Clips that carry
@@ -108,6 +112,11 @@ pub(crate) fn runs(
                         before.run.end = before.run.end.min(start);
                     }
                 }
+                if let Some(before) = &mut before
+                    && goes_on_in(before, &run, &piece)
+                {
+                    (before.run.last, run.first) = (Edge::Open, Edge::Open);
+                }
                 close(&mut runs, before);
                 Open {
                     run,
@@ -116,6 +125,7 @@ pub(crate) fn runs(
                     at: piece.at,
                     from: piece.from,
                     to: piece.to,
+                    recorded: piece.is_recorded.then_some(piece.name),
                 }
             }
         };
@@ -137,6 +147,17 @@ fn close(runs: &mut [Vec<Run>; LAYERS], open: Option<Open<'_>>) {
     if let Some(open) = open.filter(|open| open.run.start < open.run.end) {
         runs[open.layer].push(open.run);
     }
+}
+
+/// Whether a long recording, which is in several files, goes on in the next of them.
+fn goes_on_in(before: &Open<'_>, run: &Run, piece: &Piece<'_>) -> bool {
+    piece.is_recorded
+        && before.recorded == Some(piece.name)
+        && before.file != piece.file
+        && before.to == before.run.sound.frames() as u64
+        && piece.from == 0
+        && before.run.end == run.start
+        && before.run.gain == run.gain
 }
 
 /// Lets one run take over from the one before it, if they touch and their files have sound
@@ -217,6 +238,7 @@ fn pieces<'a>(
             let takes = clip.takes.as_ref().zip(part.take);
             let take = takes.and_then(|(takes, id)| takes.take(id));
             Some(Piece {
+                name: &part.sound.name,
                 is_recorded: take.is_some_and(|take| take.captured.is_some()),
                 file: &part.sound.file,
                 sound,

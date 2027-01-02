@@ -2,10 +2,7 @@
 
 mod common;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use common::{Folder, create, new_sound_track};
 use fq_format::{
@@ -64,7 +61,7 @@ fn inside(folder: &Path) -> Vec<String> {
     names
 }
 
-fn open(path: &PathBuf) -> (Project, Song) {
+fn open(path: &Path) -> (Project, Song) {
     let opened = Project::open(path).unwrap();
     let song = opened.unsaved.unwrap_or(opened.song);
     (opened.project.unwrap(), song)
@@ -101,7 +98,7 @@ fn a_recording_ends_up_in_the_song_and_nowhere_else() {
     project.forget_recording(log.path()).unwrap();
     assert_eq!(inside(&path.join("recordings")), Vec::<String>::new());
     let file = song.timeline_files().next().unwrap().file.clone();
-    assert_eq!(inside(&path.join("media")), [file.clone()]);
+    assert_eq!(inside(&path.join("media")), [file.as_str()]);
     let kept = read(&path.join("media").join(&file), 0..u64::MAX).unwrap();
     assert!(kept.iter().zip(&samples).all(|(a, b)| (a - b).abs() < 1e-6));
     drop((project, log));
