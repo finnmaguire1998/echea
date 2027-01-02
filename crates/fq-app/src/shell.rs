@@ -4,13 +4,16 @@
 use fq_gfx::{Rect, Scene};
 use fq_ui::look::ICON_BUTTON_WIDTH;
 use fq_ui::{
-    accesskit, look,
+    REFLOW, accesskit, look,
     menu::MenuButton,
+    progress,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget, WidgetId,
     },
 };
+
+use std::time::Instant;
 
 use crate::{instruments, rail, reshape_panel, track_list::shorten};
 
@@ -60,6 +63,8 @@ const DIVIDER: f32 = 8.0;
 pub const TABS: f32 = 40.0;
 /// The row of tabs is never asked to be narrower than this.
 const TABS_LEAST: f32 = 150.0;
+/// The tabs move this close together before the second of [`Parts::folding_tools`] is folded.
+const TABS_CLOSE: f32 = 200.0;
 /// With less than this, the song becomes a strip.
 const LEAST_PANEL: f32 = 280.0;
 /// How far a key moves the divider.
@@ -142,6 +147,8 @@ pub struct Parts {
     pub finder: WidgetId,
     /// The box of Send feedback, which covers everything too.
     pub feedback: WidgetId,
+    /// The card of the tour, which is placed wherever it is told to be.
+    pub guide: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
     /// The window of the sounds in the song, which also covers everything.
@@ -152,6 +159,14 @@ pub struct Parts {
     pub check: WidgetId,
     /// The words in the full window, which cover everything too.
     pub words_full: WidgetId,
+}
+
+/// The Instruments panel on its way.
+struct Slide {
+    /// How much of it showed when it set out.
+    from: f32,
+    /// `None` until the first layout after it was asked for.
+    start: Option<Instant>,
 }
 
 /// Arranges the whole window.
@@ -185,9 +200,15 @@ pub struct Shell {
     check_open: bool,
     feedback_open: bool,
     details_open: bool,
+    /// Where the card of the tour goes, while it shows.
+    guide_at: Option<[f32; 2]>,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
+    /// The panel is on its way out or in.
+    slide: Option<Slide>,
+    /// The time that the next frame shows.
+    now: Instant,
     /// The width the user chose for it. What is shown can be less.
     instruments_width: f32,
     /// Its width in the last layout, and the most it could have had.
@@ -224,8 +245,11 @@ impl Shell {
             check_open: false,
             feedback_open: false,
             details_open: false,
+            guide_at: None,
             words_full: false,
             instruments_open: true,
+            slide: None,
+            now: Instant::now(),
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
             wide: false,
@@ -318,6 +342,11 @@ impl Shell {
         self.feedback_open = open;
     }
 
+    /// Shows the card of the tour with its top left corner here, or not at all.
+    pub fn set_guide_at(&mut self, at: Option<[f32; 2]>) {
+        self.guide_at = at;
+    }
+
     /// Whether `Parts::words_full` covers everything.
     pub fn is_words_full(&self) -> bool {
         self.words_full
@@ -383,6 +412,37 @@ impl Shell {
 
     pub fn set_instruments_open(&mut self, open: bool) {
         self.instruments_open = open;
+        self.slide = None;
+    }
+
+    /// Opens or closes the panel, which slides from the side from the next layout on.
+    pub fn slide_instruments(&mut self, open: bool) {
+        let from = self.instruments_part();
+        self.instruments_open = open;
+        self.slide = Some(Slide { from, start: None });
+    }
+
+    pub fn set_time(&mut self, now: Instant) {
+        self.now = now;
+    }
+
+    /// Whether the panel is still on its way at this time.
+    pub fn is_sliding(&self, now: Instant) -> bool {
+        let is_over = |start| now.saturating_duration_since(start) >= REFLOW;
+        self.slide
+            .as_ref()
+            .is_some_and(|slide| !slide.start.is_some_and(is_over))
+    }
+
+    /// How much of the panel shows, from none of it to all.
+    fn instruments_part(&self) -> f32 {
+        let to = if self.instruments_open { 1.0 } else { 0.0 };
+        self.slide.as_ref().map_or(to, |slide| {
+            let done = slide
+                .start
+                .map_or(0.0, |start| progress(start, REFLOW, self.now));
+            slide.from + (to - slide.from) * done
+        })
     }
 
     pub fn instruments_width(&self) -> f32 {
@@ -560,23 +620,36 @@ impl Shell {
         } else {
             0.0
         };
-        let panel_width = if self.wide && self.instruments_open {
+        if let Some(slide) = &mut self.slide {
+            slide.start.get_or_insert(self.now);
+        }
+        if !self.is_sliding(self.now) {
+            self.slide = None;
+        }
+        let shows = self.instruments_open || self.slide.is_some();
+        let panel_width = if self.wide && shows {
             let most = (width - rail - instruments::LEAST_BESIDE)
                 .clamp(instruments::LEAST_WIDTH, instruments::MOST_WIDTH);
             let shown = self.instruments_width.min(most);
             self.edge = [shown, most];
             ctx.layout_child(parts.instruments, Size::new(shown, height));
-            ctx.place_child(parts.instruments, rail, BAR_HEIGHT);
-            rail + shown
+            let visible = shown * self.instruments_part();
+            ctx.place_child(parts.instruments, rail + visible - shown, BAR_HEIGHT);
+            if visible < shown {
+                // It comes out from under the rail.
+                let area = Rect::new(rail, BAR_HEIGHT, visible, height);
+                ctx.cut_child(parts.instruments, area);
+            }
+            rail + visible
         } else {
             rail
         };
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
-        // With every panel in a window of its own, only the row of tabs is below the song,
-        // unless the words show, which have no window.
-        let all_out =
-            self.panel < self.elsewhere.len() && self.elsewhere.iter().all(Option::is_some);
+        // With every panel in a window of its own, only the row of tabs is below the song.
+        // Score and the words have no window, and may still have to show.
+        let has_window = self.panel < self.elsewhere.len();
+        let all_out = has_window && self.elsewhere.iter().all(Option::is_some);
         let most = height - DIVIDER - TABS - LEAST_PANEL;
         let shown = self.song_height.min(most);
         self.both = (most >= LEAST_SONG && !all_out).then_some([shown, most]);
@@ -625,14 +698,21 @@ impl Shell {
         let stays = |tool: &&BarItem| !parts.folding_tools.contains(&tool.id);
         let stay: Vec<_> = tools.iter().filter(stays).copied().collect();
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
-        let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let mut tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let but_first = |tool: &&BarItem| tool.id != parts.folding_tools[0];
+        let most: Vec<_> = tools.iter().filter(but_first).copied().collect();
+        let beside = room - GAP - length(&most);
+        if (TABS_CLOSE..tabs.w).contains(&beside) {
+            tabs = ctx.layout_child(parts.tabs, Size::new(beside, h));
+        }
         ctx.place_child(parts.tabs, margin, top);
         self.folded.clear();
-        self.fold(parts, &mut tools, room - tabs.w - GAP);
+        // Tabs that closed up to what is left can come out a hair wider.
+        self.fold(parts, &mut tools, room - tabs.w - GAP + 0.01);
         let mut x = margin + room - length(&tools);
         let button = parts.own_window;
         let gap = if tools.is_empty() { 0.0 } else { button.gap };
-        if panel.is_some() && real && self.panel < self.elsewhere.len() {
+        if panel.is_some() && real && has_window {
             // The tabs move closer together for it, if that is all it takes. No tool moves.
             let beside = x - margin - GAP - button.width - gap;
             let narrowest = tabs.w > beside
@@ -777,6 +857,10 @@ impl Widget for Shell {
                 let below = (max.h - BAR_HEIGHT).max(0.0);
                 let size = ctx.layout_child(parts.bars_box, Size::new(max.w, below));
                 ctx.place_child(parts.bars_box, max.w - MARGIN - size.w, BAR_HEIGHT);
+            }
+            if let Some([x, y]) = self.guide_at {
+                ctx.layout_child(parts.guide, max);
+                ctx.place_child(parts.guide, x, y);
             }
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);

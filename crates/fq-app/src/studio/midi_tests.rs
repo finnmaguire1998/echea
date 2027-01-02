@@ -281,6 +281,32 @@ fn midi_notes_go_on_when_letters_can_no_longer_be_heard() {
 }
 
 #[test]
+fn stopping_all_sound_ends_keys_and_what_the_pedal_holds_until_they_are_pressed_again() {
+    let mut midi = Midi::new();
+    midi.hold_with_the_pedal();
+    midi.down(64);
+    midi.t.wait(4_096);
+    assert_eq!(midi.t.held(), [64]);
+    // Not even the studio has heard of this one yet.
+    midi.down(67);
+    midi.t.shortcut('.');
+    assert_eq!(midi.t.status(), "All sound stopped.");
+    midi.t.wait(2_400);
+    assert_eq!(midi.t.listen(4_800), 0.0);
+    assert!(midi.t.is_silent() && midi.t.held().is_empty());
+    // The fingers and the foot come up later.
+    midi.up(64);
+    midi.up(67);
+    midi.pedal(false);
+    assert!(midi.t.is_silent());
+    // Both wheels are at rest again, and the pedal holds nothing.
+    midi.down(60);
+    assert!(midi.t.device.record(STEP) == alone(60, 100, STEP));
+    midi.up(60);
+    assert!(midi.nothing_sticks());
+}
+
+#[test]
 fn stop_ends_midi_notes_but_not_letters() {
     let mut midi = Midi::new();
     midi.t.command_shift_k();

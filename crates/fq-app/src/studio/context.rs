@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use fq_devices::drum_kit;
 use fq_model::Key as SongKey;
 use fq_model::{
-    ChordKind, ClipId, ClipTimes, DeviceId, Effect, NoteId, Scale, Song, Spread, Track, TrackId,
+    ChordKind, ClipId, ClipTimes, DeviceId, NoteId, Scale, Song, Spread, Track, TrackId,
 };
 use fq_time::bar_start;
 use fq_ui::{
@@ -16,9 +16,9 @@ use fq_ui::{
     tree::WidgetId,
 };
 
-use super::in_key::PlayMode;
-use super::*;
+use super::{dials::Dial, in_key::PlayMode, *};
 use crate::{
+    dial_value,
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
     knobs::Target,
@@ -102,6 +102,9 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    CopyValue,
+    PasteValue,
+    UsualValue,
 }
 
 #[derive(Default)]
@@ -460,8 +463,7 @@ impl<O: Output> Studio<O> {
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
                 let place = ids.iter().position(|other| *other == id).unwrap_or(0);
-                let on = self.song().effect(id).is_some_and(Effect::is_on);
-                let room = (self.room_for_another(id), self.on_pad());
+                let now = self.effect_now(id);
                 let paste = self.paste_refusal().is_none();
                 let (place, count) = self.standing(place);
                 for choice in effect_row::Choice::ALL {
@@ -473,9 +475,10 @@ impl<O: Output> Studio<O> {
                     ) {
                         menu.line();
                     }
-                    let (name, can) = choice.item((place, count), on, room);
+                    let (name, can) = choice.item((place, count), now);
                     let action = Some(ActionId::Effect(choice));
                     menu.add(name, Does::Effect(choice), action, can);
+                    menu.tick(choice == effect_row::Choice::HearChange && now.hears_change);
                     if choice == effect_row::Choice::CopyAll {
                         let action = Some(ActionId::PasteEffect);
                         menu.add("Paste effect", Does::PasteEffect, action, paste);
@@ -553,7 +556,36 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
-            Subject::Knob { ref target, .. } => {
+            Subject::Knob {
+                widget,
+                ref target,
+                place,
+            } => {
+                let dial = Dial {
+                    widget,
+                    target: target.clone(),
+                    place,
+                };
+                let copy = Some(ActionId::Note(NoteAction::Copy));
+                menu.add("Copy", Does::CopyValue, copy, true);
+                let paste = self.value_to_paste(&dial);
+                let action = Some(ActionId::Note(NoteAction::Paste));
+                menu.add("Paste", Does::PasteValue, action, paste.is_ok());
+                // Says why Paste is faint, if there is something that could have gone.
+                if let Err(why) = paste
+                    && why != dial_value::NOTHING
+                {
+                    menu.add(why, Does::PasteValue, None, false);
+                }
+                let usual = self.tree.turn(widget).and_then(|turn| turn.usual());
+                let action = Some(ActionId::UsualValue);
+                menu.add(
+                    "Back to the usual value",
+                    Does::UsualValue,
+                    action,
+                    usual.is_some(),
+                );
+                menu.line();
                 let linked = self.is_knob_linked(target);
                 let action = Some(ActionId::ConnectKnob);
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
@@ -755,11 +787,25 @@ impl<O: Output> Studio<O> {
                 Does::UsualForNewTracks => self.choose_new_sound(None),
                 _ => {}
             },
-            Subject::Knob { target, .. } => match does {
-                Does::ConnectKnob => self.connect_knob(target),
-                Does::DisconnectKnob => self.disconnect_knob(&target),
-                _ => {}
-            },
+            Subject::Knob {
+                widget,
+                target,
+                place,
+            } => {
+                let dial = Dial {
+                    widget,
+                    target,
+                    place,
+                };
+                match does {
+                    Does::ConnectKnob => self.connect_knob(dial.target),
+                    Does::DisconnectKnob => self.disconnect_knob(&dial.target),
+                    Does::CopyValue => self.copy_value(&dial),
+                    Does::PasteValue => self.paste_value(&dial),
+                    Does::UsualValue => self.back_to_usual(&dial),
+                    _ => {}
+                }
+            }
             Subject::Notes {
                 clip,
                 ids,

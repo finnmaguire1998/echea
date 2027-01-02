@@ -10,7 +10,7 @@ use fq_devices::{
     tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
-use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
+use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Song, Sound, Track};
 use fq_ui::{
     icon::Icon,
     menu::{MenuButton, MenuItem},
@@ -68,6 +68,8 @@ pub const EFFECTS: [(&str, &str); 14] = [
 pub enum Choice {
     /// Turns it off or on.
     Switch,
+    /// Plays only what it changes, or everything again.
+    HearChange,
     /// Puts a copy just after it.
     Duplicate,
     /// Keeps it, to paste on a track.
@@ -80,8 +82,9 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Switch,
+        Self::HearChange,
         Self::Duplicate,
         Self::Copy,
         Self::CopyAll,
@@ -91,25 +94,49 @@ impl Choice {
     ];
 
     /// What a menu calls it, and whether it can be done to the effect at `place` out of
-    /// `count`, which is on or off. `room` is whether the song has room for another like it,
-    /// and `on_pad` whether the row is a drum pad's, whose effects are not copied.
-    pub fn item(
-        self,
-        (place, count): (usize, usize),
-        on: bool,
-        (room, on_pad): (bool, bool),
-    ) -> (&'static str, bool) {
+    /// `count`.
+    pub fn item(self, (place, count): (usize, usize), now: Now) -> (&'static str, bool) {
         match self {
-            Self::Switch if on => ("Turn off", true),
+            Self::Switch if now.on => ("Turn off", true),
             Self::Switch => ("Turn on", true),
-            Self::Duplicate => ("Duplicate", count < Track::MOST_EFFECTS && room),
-            Self::Copy => ("Copy", !on_pad),
-            Self::CopyAll => ("Copy all effects", !on_pad),
+            Self::HearChange => ("Hear the change", now.plays),
+            Self::Duplicate => ("Duplicate", count < Track::MOST_EFFECTS && now.room),
+            Self::Copy => ("Copy", !now.on_pad),
+            Self::CopyAll => ("Copy all effects", !now.on_pad),
             Self::Earlier => ("Move earlier", place > 0),
             Self::Later => ("Move later", place + 1 < count),
             Self::Remove => ("Remove", true),
         }
     }
+}
+
+/// How an effect is now, for its menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    pub on: bool,
+    /// It is on, and this version can play it.
+    pub plays: bool,
+    /// Only what it changes is heard.
+    pub hears_change: bool,
+    /// The song has room for another like it.
+    pub room: bool,
+    /// The row is a drum pad's, whose effects are not copied.
+    pub on_pad: bool,
+}
+
+/// Whether the sound goes through this effect. It does not if the effect is off, if this
+/// version cannot play it, if the song has too many like it, or if it works on notes.
+pub fn plays(song: &Song, id: DeviceId) -> bool {
+    song.effect(id).is_some_and(|effect| {
+        let is_full = || song.echoes_and_reverbs() > Song::MOST_ECHOES_AND_REVERBS;
+        let is_sound = || {
+            known_effect(effect.kind())
+                .is_some_and(|device| device.descriptor().kind == DeviceKind::Effect)
+        };
+        let is_silent =
+            || effect.is_echo_or_reverb() && is_full() && song.silent_effects().contains(&id);
+        effect.is_on() && is_sound() && !is_silent()
+    })
 }
 
 /// What someone asked for. Effects are given by their place on the track.
@@ -221,10 +248,11 @@ fn setting_items(
 }
 
 /// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
-fn menu_items(at: (usize, usize), on: bool, room: (bool, bool)) -> Vec<MenuItem> {
+fn menu_items(at: (usize, usize), now: Now) -> Vec<MenuItem> {
     let items = Choice::ALL.map(|choice| {
-        let (name, can) = choice.item(at, on, room);
+        let (name, can) = choice.item(at, now);
         let item = MenuItem::new(name);
+        let item = item.ticked(choice == Choice::HearChange && now.hears_change);
         if can { item } else { item.disabled() }
     });
     items.into()
@@ -447,25 +475,24 @@ impl EffectCard {
     }
 
     /// Makes the card agree with its effect. `place` is where that is on the track, out of
-    /// `count`. `room` is whether the song has room for a copy of it, and whether the row is a
-    /// drum pad's. Returns whether anything changed.
+    /// `count`. Returns whether anything changed.
     pub fn show(
         &mut self,
         tree: &mut Tree,
         effect: &Effect,
         name: &str,
         (place, count): (usize, usize),
-        (color, lit): (u8, bool),
-        room: (bool, bool),
+        (color, lit, travel): (u8, bool, bool),
+        now: Now,
     ) -> bool {
-        let on = effect.is_on();
+        let on = now.on;
         self.on = on;
         let widget = tree.get_mut::<Name>(self.name);
         let mut changed = widget.expect("this widget is a name").show(name, on);
         let switch = tree.get_mut::<Switch>(self.switch);
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
-        let mut items = menu_items((place, count), on, room);
+        let mut items = menu_items((place, count), now);
         if self.settings_in_menu() > 0 {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);
@@ -492,7 +519,9 @@ impl EffectCard {
         let card = tree.get_mut::<Card>(self.card);
         let card = card.expect("this widget is a card");
         changed |= std::mem::replace(&mut card.lit, lit) != lit;
-        changed |= self.shown.show(tree, effect.sound(), color);
+        let hears = now.hears_change;
+        changed |= std::mem::replace(&mut card.hears_change, hears) != hears;
+        changed |= self.shown.show(tree, effect.sound(), color, travel);
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
@@ -504,7 +533,7 @@ impl EffectCard {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
         if let Some(points) = &mut self.points {
-            changed |= points.show(tree, &self.shown, effect.sound(), color);
+            changed |= points.show(tree, &self.shown, effect.sound(), color, travel);
             let card = tree.get_mut::<Card>(self.card);
             card.expect("this widget is a card").body = Body::Panel(Box::new(points.parts.clone()));
         }

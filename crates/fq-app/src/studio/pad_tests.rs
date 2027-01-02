@@ -727,6 +727,30 @@ fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
 }
 
 #[test]
+fn choosing_another_drum_pad_turns_no_dial_bit_by_bit() {
+    let mut t = rack();
+    let start = std::time::Instant::now();
+    t.studio.set_motion(fq_ui::tree::Motion::Full);
+    let hands = |t: &mut Test, after: u64| {
+        t.studio
+            .set_time(start + std::time::Duration::from_millis(after));
+        t.studio.layout(t.size, &mut t.text);
+        t.studio.paint(&mut Scene::default());
+        let dials = t.controls().into_iter();
+        let dials = dials
+            .filter(|(id, _)| t.is_visible(*id))
+            .collect::<Vec<_>>();
+        let dials = dials.into_iter();
+        let dial = |(id, _)| Some(t.studio.tree.get::<fq_ui::dial::Dial>(id)?.hand());
+        dials.filter_map(dial).collect::<Vec<_>>()
+    };
+    hands(&mut t, 0);
+    t.click_on(t.pad(KICK + 2));
+    let there = hands(&mut t, 0);
+    assert_eq!(hands(&mut t, 250), there);
+}
+
+#[test]
 fn option_click_on_a_pad_hears_it_alone_and_mutes_the_others() {
     let mut t = rack();
     let option = Modifiers {

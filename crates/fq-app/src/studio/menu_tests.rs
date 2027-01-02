@@ -199,7 +199,10 @@ fn faint_items_follow_what_can_be_done() {
     let zoom = [
         ActionId::WindowZoomIn,
         ActionId::WindowZoomOut,
+        ActionId::ScrollTurnsDials,
         ActionId::Find,
+        ActionId::HeldShortcuts,
+        ActionId::ShowTour,
     ];
     let last: Vec<_> = last
         .into_iter()

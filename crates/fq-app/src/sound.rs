@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use fq_engine::{
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
+    scope::Scope,
     workers::Alone,
 };
 use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
@@ -29,12 +31,18 @@ use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
 use fq_time::{Tempo, bar_start};
 
-use crate::{click_file::Clicks, crew::Crew, midi::MIDI_KEYS};
-
-const CONFIG: StreamConfig = StreamConfig {
-    sample_rate: 48_000,
-    buffer_frames: 256,
+use crate::{
+    click_file::Clicks,
+    crew::Crew,
+    effect_row::plays,
+    midi::MIDI_KEYS,
+    steadiness::{self, Gaps},
 };
+
+/// The sample rate to ask for.
+const SAMPLE_RATE: u32 = 48_000;
+/// A gap counts only if something was played this lately, or it could not be heard.
+const HEARD_LATELY: Duration = Duration::from_secs(2);
 /// How long to keep the sound device open when nothing is played. Opening it
 /// again can delay the next note.
 const KEEP_OPEN: Duration = Duration::from_secs(30);
@@ -78,6 +86,7 @@ pub mod fragile {
 
     use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
     use fq_engine::sample::{Recordings, Runs, Sample};
+    use fq_engine::scope::Scope;
     use fq_model::{Track, TrackId};
 
     thread_local! {
@@ -124,6 +133,10 @@ pub mod fragile {
 
         fn set_runs(&mut self, runs: Option<Runs>) {
             self.1.set_runs(runs);
+        }
+
+        fn scope(&self) -> Option<Arc<Scope>> {
+            self.1.scope()
         }
     }
 
@@ -223,6 +236,8 @@ pub struct Sound<O> {
     watched: Option<TrackId>,
     /// What is listened to, and its track. It is no part of the song.
     listen: Option<(TrackId, Listen)>,
+    /// The effect of which only the change is heard, and its track. It is no part of the song.
+    change_of: Option<(TrackId, DeviceId)>,
     /// The song plays on past its end.
     open_ended: bool,
     /// Live notes rub out. And whether the engine has still to hear of a change to that.
@@ -276,6 +291,13 @@ pub struct Sound<O> {
     notice: Option<(String, Instant)>,
     /// A chosen output that the stream could not use, until someone takes this.
     missing: Option<OutputId>,
+    /// The size of block to ask for, in samples.
+    frames: u32,
+    /// The size that the device really uses for it, once that is known.
+    used_frames: Option<u32>,
+    /// The sample rate of the latest stream, or the one to ask for.
+    rate: u32,
+    gaps: Gaps,
 }
 
 /// What plays a phrase.
@@ -354,6 +376,8 @@ struct Link {
     fresh: bool,
     /// The latest song is another one, and the engine does not know that yet.
     another_song: bool,
+    /// What the band was told last about the effect of which only the change is heard.
+    change_of: Option<DeviceId>,
 }
 
 impl Link {
@@ -382,6 +406,7 @@ impl<O: Output> Sound<O> {
             count: 0,
             watched: None,
             listen: None,
+            change_of: None,
             open_ended: false,
             rubbing: false,
             rubbing_unsent: false,
@@ -408,6 +433,10 @@ impl<O: Output> Sound<O> {
             unplayable: None,
             notice: None,
             missing: None,
+            frames: steadiness::USUAL,
+            used_frames: None,
+            rate: SAMPLE_RATE,
+            gaps: Gaps::default(),
         }
     }
 
@@ -463,9 +492,69 @@ impl<O: Output> Sound<O> {
         self.problem.as_deref() == Some(DEVICE_LOST)
     }
 
+    /// The size of block that was chosen, in samples.
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    /// The size that the device really uses, if it has been asked for this one.
+    pub fn used_frames(&self) -> Option<u32> {
+        self.used_frames
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Asks for blocks of this size from now on. An open device is opened again, and the
+    /// song carries on from the same place.
+    pub fn set_frames(&mut self, frames: u32, song: &Song) {
+        if frames == self.frames {
+            return;
+        }
+        self.frames = frames;
+        self.used_frames = None;
+        if self.link.is_some() || self.is_opening() {
+            self.restart(self.rate, song);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn gaps(&mut self) -> &mut Gaps {
+        &mut self.gaps
+    }
+
+    /// Says so if the sound keeps breaking up, and something steadier can be chosen.
+    fn watch_gaps(&mut self) {
+        if !self.is_open() {
+            return;
+        }
+        let audible = self
+            .last_use
+            .is_some_and(|time| time.elapsed() < HEARD_LATELY);
+        let stats = self.output.stats();
+        let steadiest = steadiness::SIZES.iter().map(|(_, size)| *size).max();
+        let size = self.used_frames.unwrap_or(self.frames).max(self.frames);
+        // With nothing steadier to choose, gaps are not counted, so the message is kept
+        // for when it can help.
+        let counts = audible && Some(size) < steadiest;
+        if self.gaps.look(stats, counts, Instant::now()) {
+            self.notice = Some((steadiness::BROKE_UP.into(), Instant::now() + NOTICE_TIME));
+        }
+    }
+
+    /// Whether something stops the sound, which [`message`](Self::message) explains.
+    pub fn has_problem(&self) -> bool {
+        self.problem.is_some()
+    }
+
     /// Plays on this output from now on, or on the Mac's for `None`. Also clears a problem
     /// that another output may solve.
     pub fn choose(&mut self, output: Option<OutputId>) {
+        // Another device may use another size. An open one says which when it moves.
+        if self.link.is_none() && !self.is_opening() {
+            self.used_frames = None;
+        }
         self.output.choose(output);
         self.problem.take_if(|problem| problem != FAULT);
     }
@@ -569,6 +658,34 @@ impl<O: Output> Sound<O> {
         }
         self.send(song);
         self.explain_fault(self.fault(), song);
+    }
+
+    /// Ends everything that can be heard, at once. The song must have been stopped. Nothing of it
+    /// is heard later, even if the device is still opening, and a key that is down is silent
+    /// until it is pressed again.
+    pub fn stop_all(&mut self, song: &Song) {
+        self.forget_phrase();
+        self.file = None;
+        // The engine ends its own, so the ends that waited are no use either.
+        self.forget_waiting();
+        if let Some(link) = &mut self.link {
+            link.band.silence();
+            link.unsent = true;
+        }
+        self.send(song);
+        if self.is_opening() && !self.is_awaited() {
+            self.close();
+        }
+    }
+
+    /// Forgets the live notes that are down, and everything that no engine could take yet.
+    fn forget_waiting(&mut self) {
+        self.midi.discard();
+        self.live.clear();
+        self.unsent_notes.clear();
+        self.unsent_midi_ends.clear();
+        self.unsent_preview = None;
+        self.unsent_audition = None;
     }
 
     /// The song stops, and so does a loop in time with it, or a file that waits for its bar.
@@ -681,7 +798,8 @@ impl<O: Output> Sound<O> {
     pub fn choose_track(&mut self, track: TrackId, song: &Song) {
         self.chosen = Some(track);
         self.choose_live_track(song);
-        if self.listen.is_some_and(|(of, _)| of != track) {
+        let ends_listen = self.listen.is_some_and(|(of, _)| of != track);
+        if self.follow_change(song) || ends_listen {
             self.send(song);
         }
     }
@@ -744,6 +862,42 @@ impl<O: Output> Sound<O> {
         self.send(song);
     }
 
+    /// Plays only what this effect of the chosen track, or of one of its pads, does to the
+    /// sound. `None` plays everything again. So does another track or song, and turning the
+    /// effect off or removing it.
+    pub fn hear_change(&mut self, of: Option<DeviceId>, song: &Song) {
+        self.change_of = self.chosen_track(song).zip(of);
+        // One thing at a time is only for the ear.
+        let ends_listen = of.is_some() && self.listen.take().is_some();
+        if ends_listen && let Some(link) = &mut self.link {
+            link.unsent = true;
+        }
+        if self.follow_change(song) || ends_listen {
+            self.send(song);
+        }
+    }
+
+    /// The effect of which only the change is heard.
+    pub fn change_of(&self, song: &Song) -> Option<DeviceId> {
+        let (track, effect) = self.change_of?;
+        let is_there = self.chosen_track(song) == Some(track) && plays(song, effect);
+        is_there.then_some(effect)
+    }
+
+    /// Hears everything again if the effect no longer plays. Returns whether the engine has to
+    /// hear of a change, with the next [`send`](Self::send).
+    fn follow_change(&mut self, song: &Song) -> bool {
+        let of = self.change_of(song);
+        self.change_of = self.change_of.filter(|_| of.is_some());
+        let Some(link) = self.link.as_mut().filter(|link| link.change_of != of) else {
+            return false;
+        };
+        link.change_of = of;
+        link.band.hear_change(of);
+        link.unsent = true;
+        true
+    }
+
     /// The highest level of this track since the last call, after its volume and pan.
     pub fn take_track_peak(&mut self, track: TrackId) -> Peak {
         let link = self.link.as_mut();
@@ -794,6 +948,10 @@ impl<O: Output> Sound<O> {
     pub fn listen_to(&mut self, listen: Option<Listen>, song: &Song) {
         let track = self.chosen_track(song);
         self.listen = track.zip(listen);
+        if self.listen.is_some() {
+            self.change_of = None;
+            self.follow_change(song);
+        }
         if let Some(link) = &mut self.link {
             link.unsent = true;
         }
@@ -825,6 +983,16 @@ impl<O: Output> Sound<O> {
         // A song with no room for another value plays as it is.
         let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
         Some(heard)
+    }
+
+    /// Where a device of the watched track sends its sound for a picture. See [`Band::scope`].
+    pub fn scope(&self, device: Option<DeviceId>) -> Option<Arc<Scope>> {
+        self.link.as_ref()?.band.scope(device)
+    }
+
+    /// How many samples of it there are in a second.
+    pub fn rate(&self) -> f32 {
+        self.rate as f32
     }
 
     /// Plays one short note.
@@ -1270,18 +1438,14 @@ impl<O: Output> Sound<O> {
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
         self.listen = None;
+        self.change_of = None;
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
             link.band.stop_file();
         }
         if self.is_waiting_for_engine() {
-            self.midi.discard();
-            self.live.clear();
-            self.unsent_notes.clear();
-            self.unsent_midi_ends.clear();
-            self.unsent_preview = None;
-            self.unsent_audition = None;
+            self.forget_waiting();
         }
         if let Some(link) = &mut self.link {
             link.another_song = true;
@@ -1404,6 +1568,7 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.unsent = true;
         }
+        self.follow_change(song);
         self.send(song);
         self.explain_fault(self.fault(), song);
     }
@@ -1514,6 +1679,7 @@ impl<O: Output> Sound<O> {
             link.band.collect_garbage();
             link.unsent |= link.band.end_count();
         }
+        self.watch_gaps();
         self.remove_failed();
         self.follow_file();
         self.send(song);
@@ -1524,7 +1690,10 @@ impl<O: Output> Sound<O> {
         while let Some(event) = self.output.next_event() {
             match event {
                 ControlEvent::Opening => {}
-                ControlEvent::Ready(_) => self.opened(song),
+                ControlEvent::Ready(config) => {
+                    self.runs_as(config);
+                    self.opened(song);
+                }
                 ControlEvent::Failed(error) => self.failed(&error),
                 ControlEvent::Stream(event) => self.follow_stream(event, song),
             }
@@ -1533,7 +1702,11 @@ impl<O: Output> Sound<O> {
 
     fn follow_stream(&mut self, event: AudioEvent, song: &Song) {
         match event {
-            AudioEvent::DeviceChanged { rate_change, .. } => {
+            AudioEvent::DeviceChanged {
+                config,
+                rate_change,
+            } => {
+                self.runs_as(config);
                 self.problem = None;
                 if let Some(change) = rate_change {
                     self.explain_rate(change);
@@ -1545,11 +1718,18 @@ impl<O: Output> Sound<O> {
                 self.problem = Some("The sound device stopped responding. Trying again.".into());
             }
             AudioEvent::SampleRateChanged(sample_rate) => {
-                self.change_rate(sample_rate, song);
+                self.restart(sample_rate, song);
             }
             AudioEvent::RenderPanicked => self.stop_after_fault(),
             AudioEvent::OutputMissing(output) => self.missing = Some(output),
         }
+    }
+
+    /// The stream has opened, or moved to another device.
+    fn runs_as(&mut self, config: StreamConfig) {
+        self.used_frames = Some(config.buffer_frames);
+        self.rate = config.sample_rate;
+        self.gaps.settle(Instant::now());
     }
 
     /// Once the song has reached its end, this does what Stop does.
@@ -1560,12 +1740,14 @@ impl<O: Output> Sound<O> {
         }
     }
 
-    /// Makes the engine again at another sample rate, which carries on where the song was. A
-    /// count-in starts again.
-    fn change_rate(&mut self, sample_rate: u32, song: &Song) {
+    /// Makes the engine again, at this sample rate and with the chosen size of block. It
+    /// carries on where the song was. A count-in starts again.
+    fn restart(&mut self, sample_rate: u32, song: &Song) {
         // The old stream is over, so this is the last word on whether the song has ended.
         self.stop_at_end(song);
-        let place = self.reached().unwrap_or(0);
+        // While the device is still opening, the place is the one it was asked to start from.
+        let waiting = self.opening.as_ref().map(|opening| opening.from);
+        let place = waiting.or_else(|| self.reached()).unwrap_or(0);
         self.count = self.count_left().map_or(0, |_| self.count);
         self.close();
         self.start(sample_rate, place, song);
@@ -1586,7 +1768,7 @@ impl<O: Output> Sound<O> {
         self.last_use = Some(Instant::now());
         self.dozing = false;
         if self.link.is_none() && self.opening.is_none() && !self.quitting {
-            self.start(CONFIG.sample_rate, from, song);
+            self.start(SAMPLE_RATE, from, song);
         }
     }
 
@@ -1595,6 +1777,7 @@ impl<O: Output> Sound<O> {
     fn start(&mut self, sample_rate: u32, place: i64, song: &Song) {
         // What was played while nobody listened must not be heard late.
         self.midi.discard();
+        self.rate = sample_rate;
         let (sender, bands) = channel();
         self.opening = Some(Opening {
             since: Instant::now(),
@@ -1602,9 +1785,10 @@ impl<O: Output> Sound<O> {
             from: place,
             sample_rate,
         });
+        self.rate = sample_rate;
         let config = StreamConfig {
             sample_rate,
-            ..CONFIG
+            buffer_frames: self.frames,
         };
         self.output
             .start(config, make_render(sender, self.crew.clone()));
@@ -1648,7 +1832,9 @@ impl<O: Output> Sound<O> {
             unsent: true,
             fresh: true,
             another_song: false,
+            change_of: None,
         });
+        self.follow_change(song);
         self.start_file();
         self.send(song);
     }
@@ -3166,7 +3352,7 @@ mod tests {
             sound.output.play();
         }
         // As if it ended after `update` had looked.
-        sound.change_rate(24_000, &song);
+        sound.restart(24_000, &song);
         assert!(!sound.is_playing());
         sound.output.play();
         assert_eq!(sound.position(), None);

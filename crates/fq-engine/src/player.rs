@@ -21,6 +21,7 @@ use crate::note_stage::{NoteStage, StageFull};
 use crate::phrase::{self, Phrase, PhrasePlace, Phrasing};
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::sample::{Recordings, Runs, Sample, free_unused};
+use crate::scope::Scope;
 pub use crate::slides::PatternSlide;
 use crate::slides::Slides;
 use crate::song_time::SongTime;
@@ -698,6 +699,8 @@ pub struct PlayerControls {
     latency: u32,
     /// The sound of the device.
     level: Arc<Tap>,
+    /// Where the device sends its sound for a picture, if it does.
+    scope: Option<Arc<Scope>>,
     /// Whether the last cue has started.
     cue_started: Arc<AtomicBool>,
     /// The last phrase that was sent.
@@ -725,6 +728,11 @@ impl PlayerControls {
     /// The highest level of the device since the last call, while watched. Never busy.
     pub fn take_peak(&self) -> Peak {
         self.level.take()
+    }
+
+    /// Where the device sends its sound for a picture. `None` if it never does.
+    pub fn scope(&self) -> Option<&Arc<Scope>> {
+        self.scope.as_ref()
     }
 
     /// Changes the notes, the movements, the end, the loop or the tempo. While playing, the
@@ -1238,6 +1246,7 @@ impl Player {
             note_descriptor,
             latency: device.latency_samples(),
             level: Arc::clone(&level),
+            scope: device.scope(),
             cue_started: Arc::clone(&cue_started),
             phrase: None,
             phrase_news: Arc::clone(&phrase_news),
@@ -2328,6 +2337,26 @@ impl Node for Player {
         if rest.done > 0 || !self.events.events().is_empty() {
             self.render(rest.done, &mut rest);
         }
+        self.publish_position();
+    }
+
+    /// Ends all that plays, and says so to whoever records. A note of the song starts again when
+    /// that is played again, and a live note when its key is pressed again.
+    fn silence(&mut self) {
+        // First, so that the wheels then go back to rest at once, and not with a slide.
+        self.device.reset();
+        let (left, right) = (&mut [][..], &mut [][..]);
+        let output = StereoMut { left, right };
+        let mut rest = Rest { output, done: 0 };
+        // Relaxed: this value stands alone.
+        let now = self.block_nanos.load(Ordering::Relaxed);
+        self.end_live(0..=u64::MAX, now, &mut rest);
+        self.stop(&mut rest);
+        self.end_preview(&mut rest);
+        self.end_cue(&mut rest);
+        self.end_phrase(&mut rest);
+        // The device no longer knows any note that ended, so only the wheels count.
+        self.render(0, &mut rest);
         self.publish_position();
     }
 }

@@ -16,6 +16,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
@@ -34,6 +35,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
+use fq_engine::scope::Scope;
 use fq_engine::workers::WorkerHandle;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
@@ -54,6 +56,8 @@ const MAIN: NodeId = NodeId(1);
 const MESSAGES: usize = 3;
 /// Every bar is 4/4 for now.
 const BEATS_PER_BAR: i64 = 4;
+/// How long the fade takes that ends all sound.
+const SILENCE_SECONDS: f64 = 0.01;
 
 /// Makes the instrument for a track, unless that is a drum rack.
 type MakeDevice = Box<dyn FnMut(TrackId, &Track) -> Box<dyn Device> + Send>;
@@ -158,6 +162,7 @@ fn build(
         main_gain: 1.0,
         solo: BTreeSet::new(),
         solo_pads: BTreeSet::new(),
+        change_of: None,
         plan_unsent: true,
         sent_nodes: Vec::new(),
         sent_plans: 0,
@@ -178,6 +183,7 @@ fn build(
         conductor_wish: 0,
         samples_per_tick: None,
         part: None,
+        silence_again: false,
         open_ended: false,
         rubbing: false,
         least_end: 0,
@@ -211,6 +217,8 @@ pub struct Band {
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
     solo_pads: BTreeSet<PadId>,
+    /// The effect of which only what it changes is heard.
+    change_of: Option<DeviceId>,
     /// The engine does not have the latest list of nodes yet.
     plan_unsent: bool,
     /// The nodes in the last plan that was sent, in order of their numbers.
@@ -249,6 +257,8 @@ pub struct Band {
     samples_per_tick: Option<f64>,
     /// The part of the song that the conductor has.
     part: Option<Part>,
+    /// The engine has to end all sound once more, when it has the latest list of nodes.
+    silence_again: bool,
     /// See [`set_open_ended`](Self::set_open_ended).
     open_ended: bool,
     /// See [`set_rubbing`](Self::set_rubbing).
@@ -686,6 +696,7 @@ impl Band {
         self.set_main_gain(volume(song.main_volume_db()));
         self.find_members(song);
         self.find_files();
+        let silencing = self.is_silencing();
         let playing_plan = self.sent_plans - self.waiting_plans.len() as u64;
         let mut rows_done = true;
         let mut changes = Vec::new();
@@ -733,6 +744,7 @@ impl Band {
                     next_node: &mut self.next_node,
                     playing_plan,
                     silent: &silent,
+                    change_of: self.change_of,
                 };
                 if let Some(rack) = &mut member.rack {
                     let (solo, make) = (&self.solo_pads, &mut self.make_pad);
@@ -762,7 +774,9 @@ impl Band {
                 let send = |id, value| player.set_parameter(id, value).is_ok();
                 let sound = audition.track.instrument().1;
                 let mut sent = send_controls(&mut member.controls, sound, send);
-                if sent && let Some(play) = audition.play {
+                if silencing && audition.play.is_some() {
+                    sent = false;
+                } else if sent && let Some(play) = audition.play {
                     let player = &mut member.player;
                     sent = match play {
                         Play::Note(pitch, velocity) => player.preview(pitch, velocity),
@@ -814,13 +828,17 @@ impl Band {
             self.send_plan();
         }
         // Playing starts with the right sound, so the controls and the samples go first.
-        let sent = controlled && self.send(samples_per_tick, part, changes);
+        // All sound may have to end first, or it would end this too.
+        let sent = controlled && !silencing && self.send(samples_per_tick, part, changes);
         // They start in time with what was just sent.
         let mut cued = sent;
         for file in self.files.iter_mut().filter(|_| sent) {
             cued &= file.send_cue();
         }
         let planned = self.send_plan();
+        if planned && std::mem::take(&mut self.silence_again) {
+            self.end_sound();
+        }
         self.files.iter().for_each(HeardFile::fade_old);
         // The effects were told just now, so all of it happens together.
         self.set_waits();
@@ -943,6 +961,35 @@ impl Band {
         self.wish += 1;
     }
 
+    /// Stops the song and everything else that can be heard, within 50 ms and without a click:
+    /// every note, echo and reverb, the click, and sounds that are being tried. Nothing of it is
+    /// heard later. It changes no setting, so a solo stays. This needs no
+    /// [`update`](Self::update), but what starts after it does. A key that is down is silent
+    /// until it is pressed again.
+    pub fn silence(&mut self) {
+        self.stop();
+        self.stop_phrase();
+        self.phrase = None;
+        if let Some(audition) = &mut self.audition {
+            audition.play = None;
+        }
+        self.stop_file();
+        // Notes may already wait in a track that the engine does not have yet.
+        self.silence_again = self.plan_unsent;
+        self.end_sound();
+    }
+
+    fn end_sound(&mut self) {
+        // The cast is safe, because no rate is that high.
+        let fade = (f64::from(self.sample_rate) * SILENCE_SECONDS) as u32;
+        self.controller.silence(fade);
+    }
+
+    /// Whether what starts now could still be ended by [`silence`](Self::silence).
+    fn is_silencing(&self) -> bool {
+        self.silence_again || self.controller.is_silencing()
+    }
+
     /// While true, the song plays on past its end, up to [`Song::LONGEST`], such as while
     /// recording. When it is false again and the song is past its end, it stops at the next
     /// bar line. The next [`update`](Self::update) sends it.
@@ -992,6 +1039,14 @@ impl Band {
     /// The same for the pads of drum racks. This affects only racks that have any of them.
     pub fn set_solo_pads(&mut self, pads: BTreeSet<PadId>) {
         self.solo_pads = pads;
+    }
+
+    /// Only what this effect of a track or a pad changes is heard in its place, or everything
+    /// again for `None`. It counts from the next [`update`](Self::update) on, and only while the
+    /// effect is on. Like [`set_solo`](Self::set_solo), it is only for listening, and no part of
+    /// the song.
+    pub fn hear_change(&mut self, of: Option<DeviceId>) {
+        self.change_of = of;
     }
 
     /// The highest level of this track since the last call, after its volume and pan. 1 is
@@ -1046,6 +1101,20 @@ impl Band {
                 .reduce(Reading::and)
         });
         readings.reduce(Reading::and)
+    }
+
+    /// Where this device of the watched track, or of one of its pads, sends its sound for a
+    /// picture. `None` for the device is the track's instrument. Ask again before each use,
+    /// because another instrument has another. `None` if it never does, or is not playing.
+    pub fn scope(&self, device: Option<DeviceId>) -> Option<Arc<Scope>> {
+        let scopes = self.watched_members().filter_map(|member| match device {
+            None => member.player.scope(),
+            Some(id) => {
+                let pads = || member.rack.as_ref()?.scope(id);
+                member.row.scope(id).or_else(pads)
+            }
+        });
+        scopes.last().cloned()
     }
 
     /// The pieces that this effect of the watched track, or of one of its pads, started since
@@ -1114,6 +1183,9 @@ impl Band {
     ) -> Result<(), PlayerBusy> {
         self.stop_phrase();
         self.phrase = None;
+        if self.is_silencing() {
+            return Err(PlayerBusy);
+        }
         // Without a tempo, there was no song yet.
         let samples_per_tick = self.samples_per_tick.ok_or(PlayerBusy)?;
         let member = self.member(track).filter(|member| !member.leaving);
@@ -1198,8 +1270,11 @@ impl Band {
         std::mem::take(&mut self.file_failed)
     }
 
-    /// Plays one short note on this track.
+    /// Plays one short note on this track. This is busy until [`silence`](Self::silence) is over.
     pub fn preview(&mut self, track: TrackId, pitch: u8, velocity: u8) -> Result<(), PlayerBusy> {
+        if self.is_silencing() {
+            return Err(PlayerBusy);
+        }
         let member = self.member(track).filter(|member| !member.leaving);
         member.ok_or(PlayerBusy)?.player.preview(pitch, velocity)
     }
@@ -1804,6 +1879,9 @@ pub(crate) fn check(song: &Song, sample_rate: u32) -> Result<(), PatternError> {
             .map(drop)
     })
 }
+
+#[cfg(test)]
+mod silence_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4384,6 +4462,83 @@ mod tests {
         );
     }
 
+    /// Every built-in effect that can leave the sound as it is, set so that it does.
+    #[test]
+    fn the_change_of_an_effect_at_rest_is_silent() {
+        use fq_devices::{compressor, crush, drive, echo, equaliser, reverb, tone, utility};
+
+        for (kind, control, value) in [
+            (utility::ID, utility::LEVEL, 0.0),
+            (tone::ID, tone::LOW, 0.0),
+            (equaliser::ID, equaliser::LISTEN, 0.0),
+            (compressor::ID, compressor::BLEND, 0.0),
+            (crush::ID, crush::MIX, 0.0),
+            (echo::ID, echo::AMOUNT, 0.0),
+            (reverb::ID, reverb::AMOUNT, 0.0),
+            // This one is late.
+            (drive::ID, drive::MIX, 0.0),
+        ] {
+            let (mut song, bass, melody) = two_tracks();
+            song.apply(Command::RemoveTrack(melody)).unwrap();
+            let effect = add_effect(&mut song, bass, kind);
+            let set = |song: &mut Song, control: fq_engine::device::ParameterId, value| {
+                let control = ControlId(control.0);
+                song.apply(Command::SetControl(effect, control, Some(value)))
+                    .unwrap();
+            };
+            set(&mut song, control, value);
+            let mut playback = playback(RATE, 256, synth);
+            playback.band.play_from(0);
+            let heard = peak(&hear(&mut playback, &song));
+            assert!(heard > 0.01, "{kind}: {heard}");
+            playback.band.hear_change(Some(effect));
+            // Past the fades at the start.
+            hear(&mut playback, &song);
+            let change = peak(&hear(&mut playback, &song));
+            // −120 dB.
+            assert!(change < 1e-6, "{kind}: {change}");
+        }
+    }
+
+    #[test]
+    fn only_what_one_effect_changes_is_heard_on_its_track() {
+        use fq_devices::utility;
+
+        let (mut song, bass, melody) = two_tracks();
+        let effect = add_effect(&mut song, bass, utility::ID);
+        let level = ControlId(utility::LEVEL.0);
+        song.apply(Command::SetControl(effect, level, Some(-6.0)))
+            .unwrap();
+        let make = |_, _: &Track| Box::new(Level(0.25)) as Box<dyn Device>;
+        let mut playback = playback(RATE, 256, make);
+        let mut heard = |song: &Song, of| {
+            playback.band.hear_change(of);
+            hear(&mut playback, song);
+            let sound = hear(&mut playback, song);
+            assert!(sound.iter().all(|sample| *sample == sound[0]));
+            sound[0].abs()
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-6, "{a} and {b}");
+        let quieter = 0.25 * 10.0_f32.powf(-6.0 / 20.0);
+        // The other track always plays.
+        near(heard(&song, None), 0.25 + quieter);
+        near(heard(&song, Some(effect)), 0.25 + 0.25 - quieter);
+        // It follows the dial.
+        song.apply(Command::SetControl(effect, level, Some(-60.0)))
+            .unwrap();
+        near(heard(&song, Some(effect)), 0.25 + 0.25);
+        // Everything is heard while the effect is off.
+        song.apply(Command::SwitchEffect(effect, false)).unwrap();
+        near(heard(&song, Some(effect)), 0.5);
+        song.apply(Command::SwitchEffect(effect, true)).unwrap();
+        near(heard(&song, None), 0.25);
+        // One that is in no song does nothing.
+        near(heard(&song, Some(song.new_device_id())), 0.25);
+        // Other tracks stay as they are.
+        change(&mut song, melody, |info| info.muted = true);
+        near(heard(&song, Some(effect)), 0.25);
+    }
+
     #[test]
     fn a_compressor_on_a_track_says_what_it_did() {
         use fq_devices::compressor;
@@ -4429,6 +4584,47 @@ mod tests {
         // Switched off, it does nothing. Another track's effects are not watched.
         song.apply(Command::SwitchEffect(effect, false)).unwrap();
         assert_eq!(take(&song, Some(bass)).0, Some(Reading::default()));
+    }
+
+    #[test]
+    fn a_picture_gets_the_sound_of_its_own_device() {
+        let (mut song, bass, melody) = two_tracks();
+        let effect = song.new_device_id();
+        let filter = Box::new(Effect::new(fq_devices::filter::ID));
+        song.apply(Command::AddEffect(Chain::Track(bass), effect, 0, filter))
+            .unwrap();
+        let other = song.new_device_id();
+        let utility = Box::new(Effect::new(fq_devices::utility::ID));
+        song.apply(Command::AddEffect(Chain::Track(bass), other, 1, utility))
+            .unwrap();
+        let mut playback = playback(RATE, 256, real);
+        playback.band.watch_levels(Some(bass));
+        playback.band.play_from(0);
+        hear(&mut playback, &song);
+        let after = |scope: &Scope| {
+            let (mut before, mut after) = ([0.0; 64], [0.0; 64]);
+            scope.read(&mut before, &mut after);
+            after
+        };
+        let instrument = playback.band.scope(None).unwrap();
+        let filter = playback.band.scope(Some(effect)).unwrap();
+        assert!(playback.band.scope(Some(other)).is_none(), "it has none");
+        // Only what someone watches is sent.
+        filter.watch(true);
+        hear(&mut playback, &song);
+        assert_eq!(after(&instrument), [0.0; 64]);
+        assert!(after(&filter).iter().any(|sample| *sample != 0.0));
+        instrument.watch(true);
+        hear(&mut playback, &song);
+        assert!(after(&instrument).iter().any(|sample| *sample != 0.0));
+
+        // Only the watched track has any.
+        playback.band.watch_levels(Some(melody));
+        assert!(playback.band.scope(Some(effect)).is_none());
+        let instrument = playback.band.scope(None).unwrap();
+        assert!(!instrument.is_watched(), "it is another synth");
+        playback.band.watch_levels(None);
+        assert!(playback.band.scope(None).is_none());
     }
 
     #[test]

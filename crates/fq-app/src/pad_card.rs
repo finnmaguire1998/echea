@@ -153,9 +153,11 @@ impl PadCard {
         let solo = [word("Solo"), word("Stop soloing")];
         let volume = tree.add(
             card,
-            Dial::new("Volume", volume_range(), |v| shown(v, "dB", true), 0.0),
+            Dial::new("Volume", volume_range(), |v| shown(v, "dB", true), 0.0)
+                .about("How loud this drum is."),
         );
-        let pan = tree.add(card, Dial::new("Pan", pan_range(), pan_words, 0.0));
+        let pan = Dial::new("Pan", pan_range(), pan_words, 0.0);
+        let pan = tree.add(card, pan.about("Where this drum sits, from left to right."));
         let name_label = tree.add(card, Label::new("Name"));
         let name = tree.add(card, TextField::new("Name", "").bare());
         let cut_label = tree.add(card, Label::new("Cut off by"));
@@ -335,7 +337,7 @@ impl PadCard {
         }
         for place in &self.showing {
             if let Some(control) = self.shared[*place].on(first.kind()) {
-                changed |= control.show(tree, first.instrument().1).1;
+                changed |= control.show(tree, first.instrument().1, false).1;
             }
         }
         changed | self.show_words(tree, muted, solo)

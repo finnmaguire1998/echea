@@ -457,7 +457,11 @@ impl<O: Output> Studio<O> {
 
     pub(super) fn toggle_instruments(&mut self) {
         let open = !self.shell().instruments_open();
-        self.shell().set_instruments_open(open);
+        if self.tree.motion() == Motion::Full {
+            self.shell().slide_instruments(open);
+        } else {
+            self.shell().set_instruments_open(open);
+        }
         self.save_instruments();
         self.show_rail();
     }
@@ -492,9 +496,9 @@ impl<O: Output> Studio<O> {
 
     /// Remembers whether the panel is open and how wide it is.
     pub(super) fn save_instruments(&mut self) {
-        let shell = self.shell();
-        let (open, width) = (shell.instruments_open(), shell.instruments_width());
-        let files = self.instruments.tab(&self.tree) == crate::instruments::FILES_TAB;
+        // Not as the tour left it, which is not what anyone chose.
+        let (open, files) = self.remembered_panel();
+        let width = self.shell().instruments_width();
         let volume = self.sound.file_volume();
         let volume = (volume != crate::sound::FILE_VOLUME_DB).then_some(volume);
         let left = panel_file::Left {

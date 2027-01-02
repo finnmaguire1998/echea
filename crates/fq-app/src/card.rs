@@ -20,6 +20,7 @@ use crate::{
     song_area::draw_text,
     synth_cards::Core,
     track_list::shorten,
+    wave_now,
 };
 
 pub const RADIUS: f32 = 8.0;
@@ -29,6 +30,8 @@ pub const HEADER: f32 = 40.0;
 const LINE: f32 = 1.0;
 /// The edge of a card that is lit, which lines stop at.
 const EDGE: f32 = 1.5;
+/// The edge while only what the effect changes is heard.
+const HEARS_EDGE: f32 = 3.0;
 /// On each side of what a card holds.
 pub const SIDE: f32 = 16.0;
 const ABOVE: f32 = 10.0;
@@ -84,6 +87,8 @@ const HEAR: f32 = 24.0;
 const FILE: f32 = 180.0;
 const FILE_GAP: f32 = 12.0;
 const TOOL_GAP: f32 = 4.0;
+/// On each side of the wave that a synth makes now.
+const WAVE_GAP: f32 = 16.0;
 const NAME_PADDING: f32 = 8.0;
 /// Between a name and what comes after it.
 const WORD_GAP: f32 = 4.0;
@@ -99,6 +104,8 @@ pub struct Header {
     pub name: Option<WidgetId>,
     /// The sound before, the list of sounds and the sound after.
     pub sounds: Option<[WidgetId; 3]>,
+    /// The wave that a synth makes now, in the room that is left after the list of sounds.
+    pub wave: Option<WidgetId>,
     /// The ready-made settings of an effect, left of its menu.
     pub list: Option<WidgetId>,
     /// The name of a sound file, and a few words about it.
@@ -156,6 +163,11 @@ pub struct Card {
     pub meter: Option<WidgetId>,
     /// It is the effect that was chosen last.
     pub lit: bool,
+    /// Its picture is at least this wide, if the panel is. Its main dials make one line, so
+    /// that the picture has the rest of the height.
+    pub wide: Option<f32>,
+    /// Only what the effect changes is heard.
+    pub hears_change: bool,
     /// Measured from the card's top left corner.
     pub lines: Vec<Rect>,
 }
@@ -224,6 +236,11 @@ pub fn inside(height: f32) -> f32 {
 }
 
 impl Card {
+    /// How thick the blue edge is, if it has one.
+    fn edge(&self) -> f32 {
+        if self.hears_change { HEARS_EDGE } else { EDGE }
+    }
+
     /// Puts the top line in place, in a card this wide. Without a width, only returns how
     /// much it wants.
     fn lay_header(&self, ctx: &mut LayoutCtx, card: Option<f32>) -> f32 {
@@ -233,6 +250,7 @@ impl Card {
             switch,
             name,
             sounds,
+            wave,
             list,
             file,
             words,
@@ -292,6 +310,13 @@ impl Card {
             drop_in(ctx, *before, all(STEP), x, top);
             drop_in(ctx, *list, all(LIST), x + STEP, top);
             drop_in(ctx, *after, all(STEP), x + STEP + LIST, top);
+            let start = x + 2.0 * STEP + LIST + WAVE_GAP;
+            let room = width - end - right - WAVE_GAP - start;
+            // One that is not laid out is hidden.
+            if let Some(wave) = wave.filter(|_| room >= wave_now::WIDTHS[0]) {
+                let size = Size::new(room.min(wave_now::WIDTHS[1]), wave_now::HEIGHT);
+                drop_in(ctx, wave, size, start, (HEADER - size.h) / 2.0);
+            }
         }
         if let (Some([file, about]), Some([_, about_size])) = (file, file_sizes) {
             // The words after it always show. Only the name of the file is cut.
@@ -323,7 +348,11 @@ impl Card {
     /// Puts everything below the top line in place. Returns the width of the card, and how
     /// much of it the top line uses.
     fn lay_body(&mut self, ctx: &mut LayoutCtx, max: Size, header: f32) -> [f32; 2] {
-        let shares = Shares::new(max.h);
+        let mut shares = Shares::new(max.h);
+        if self.wide.is_some() {
+            shares.rows = 1;
+            shares.picture = (shares.inside - BETWEEN - dials(1)).max(0.0);
+        }
         let top = HEADER + ABOVE;
         match &self.body {
             Body::Empty => [header; 2],
@@ -361,7 +390,10 @@ impl Card {
                     (&pictures[..], ROW_GAP)
                 };
                 let count = pictures.len() as f32;
-                let beside = PICTURE_WIDTH * count + SIDE * (count - 1.0).max(0.0);
+                let beside = match self.wide {
+                    Some(wide) => wide.min(room),
+                    None => PICTURE_WIDTH * count + SIDE * (count - 1.0).max(0.0),
+                };
                 // One that is a little too wide for the panel loses the room between its
                 // controls, so that all of it can be seen.
                 let (spaced, tight) = (width_of(&columns), columns.iter().sum::<f32>());
@@ -554,23 +586,25 @@ impl Widget for Card {
         if let Some(meter) = self.meter {
             let top = HEADER + ABOVE;
             let size = Size::new(level::WIDTH, max.h - top - BELOW);
-            let x = width - level::WIDTH - EDGE;
+            let x = width - level::WIDTH - self.edge();
             drop_in(ctx, meter, size, x, top);
         }
+        let edge = self.edge();
         self.lines
-            .push(Rect::new(EDGE, HEADER - LINE, width - 2.0 * EDGE, LINE));
+            .push(Rect::new(edge, HEADER - LINE, width - 2.0 * edge, LINE));
         Size::new(width, max.h)
     }
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
         let area = ctx.rect();
+        let is_blue = self.lit || self.hears_change;
         scene.push(Primitive::Quad {
             rect: area,
             radius: RADIUS,
             fill: theme.card(),
-            border: if self.lit { EDGE } else { 1.0 },
-            border_color: if self.lit {
+            border: if is_blue { self.edge() } else { 1.0 },
+            border_color: if is_blue {
                 theme.accent()
             } else {
                 theme.bar_line()

@@ -446,6 +446,7 @@ impl<O: Output> Studio<O> {
         let name = match action {
             ActionId::Play => return either(self.is_playing(), "Stop", "Play"),
             ActionId::PlayOn => "Play from where it stopped",
+            ActionId::StopAll => "Stop all sound",
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
@@ -528,6 +529,15 @@ impl<O: Output> Studio<O> {
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
             ActionId::SongSounds => "Sounds in this song",
+            ActionId::HeldShortcuts => {
+                let hides = self.hides_held_shortcuts;
+                return either(
+                    hides,
+                    "Show shortcuts while I hold ⌘",
+                    "Stop showing shortcuts while I hold ⌘",
+                );
+            }
+            ActionId::ShowTour => "Show me around",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -539,6 +549,7 @@ impl<O: Output> Studio<O> {
                 let out = self.has_window(Place::Sound);
                 return either(out, "Put Sound back", "Open Sound in its own window");
             }
+            ActionId::ShowScore => "Show Score",
             ActionId::ShowWords => "Show Words",
             ActionId::WordsFull => "Show words in the full window",
             ActionId::MarkLine => "Start this line of the words here",
@@ -610,6 +621,8 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => touch.name(),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
+            ActionId::UsualValue => "Back to the usual value",
+            ActionId::ScrollTurnsDials => "Scrolling turns dials",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -693,6 +706,12 @@ impl<O: Output> Studio<O> {
                     let effect = effect.and_then(|id| self.song().effect(id));
                     let off = effect.is_some_and(|effect| !effect.is_on());
                     return either(off, "Turn the effect on", "Turn the effect off");
+                }
+                effect_row::Choice::HearChange => {
+                    let effect = self.sound.change_of(self.song());
+                    let hears = effect.is_some() && effect == self.sound_panel.chosen();
+                    let only = "Hear only what the effect changes";
+                    return either(hears, "Hear everything again", only);
                 }
                 effect_row::Choice::Duplicate => "Duplicate effect",
                 effect_row::Choice::Copy => "Copy the effect",
@@ -861,6 +880,11 @@ impl<O: Output> Studio<O> {
             }
             ActionId::ConnectKnob => return self.knob_refusal(false),
             ActionId::DisconnectKnob => return self.knob_refusal(true),
+            ActionId::UsualValue => return self.usual_refusal(),
+            // The clipboard is only read when Paste is asked for, so nothing is refused here.
+            ActionId::Note(NoteAction::Copy | NoteAction::Paste) if self.acts_on_dial(action) => {
+                return None;
+            }
             ActionId::AddWave if !self.sound_panel.is_synth() => {
                 (false, "Only the synth has waves.")
             }
@@ -1067,6 +1091,17 @@ impl<O: Output> Studio<O> {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
                     (None, _) => (false, "Show an effect first."),
+                    (Some(place), effect_row::Choice::HearChange) => {
+                        let now = self.effect_now(self.effect_ids()[place]);
+                        let why = if !now.on {
+                            "Turn the effect on first."
+                        } else if self.effect_on_notes() == Some(place) {
+                            "It changes the notes, not the sound."
+                        } else {
+                            "The effect cannot be heard."
+                        };
+                        (now.plays, why)
+                    }
                     (Some(place), effect_row::Choice::Duplicate)
                         if self.effect_on_notes() == Some(place) =>
                     {
@@ -1267,6 +1302,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(SCORE) if id == ids.tabs => Some(ActionId::ShowScore),
             Action::Selected(WORDS) if id == ids.tabs => Some(ActionId::ShowWords),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
@@ -1348,6 +1384,10 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        // See `is_stop_all`.
+        if action == ActionId::StopAll {
+            return self.run(action, repeat, text);
+        }
         if self.is_box_open() {
             return false;
         }
@@ -1362,7 +1402,7 @@ impl<O: Output> Studio<O> {
         }
         let tab = matches!(
             action,
-            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer
+            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer | ActionId::ShowScore
         );
         // It would cut the drag into two steps to undo. A click on the button is not a key.
         if action == ActionId::Keep && self.tree.is_dragging() {
@@ -1420,6 +1460,7 @@ impl<O: Output> Studio<O> {
                 || self.acts_on_clips(action)
                 || self.effect_with_keys(action).is_some()
                 || self.pad_with_keys(action).is_some())
+            || self.acts_on_dial(action)
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1447,6 +1488,16 @@ impl<O: Output> Studio<O> {
         if !explains && self.refusal(action).is_some() {
             return false;
         }
+        if let ActionId::Note(note @ (NoteAction::Copy | NoteAction::Paste)) = action
+            && let Some(dial) = self.dial_at_focus()
+        {
+            if note == NoteAction::Copy {
+                self.copy_value(&dial);
+            } else {
+                self.paste_value(&dial);
+            }
+            return true;
+        }
         if let ActionId::Note(note) = action
             && self.acts_on_clips(action)
         {
@@ -1466,7 +1517,10 @@ impl<O: Output> Studio<O> {
             return true;
         }
         // Anything but listening keeps a sound that is being tried.
-        if !matches!(action, ActionId::Play | ActionId::PlayOn) {
+        if !matches!(
+            action,
+            ActionId::Play | ActionId::PlayOn | ActionId::StopAll
+        ) {
             self.keep_tried();
         }
         match action {
@@ -1478,6 +1532,7 @@ impl<O: Output> Studio<O> {
                 self.play_on();
                 return false;
             }
+            ActionId::StopAll => self.stop_all_sound(),
             ActionId::Record => {
                 self.toggle_recording();
                 return false;
@@ -1583,6 +1638,8 @@ impl<O: Output> Studio<O> {
             }
             ActionId::SendFeedback => return self.open_feedback(text),
             ActionId::SongSounds => self.open_song_sounds(text),
+            ActionId::HeldShortcuts => self.toggle_held_shortcuts(),
+            ActionId::ShowTour => return self.start_tour(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
@@ -1605,6 +1662,7 @@ impl<O: Output> Studio<O> {
             ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
             ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
+            ActionId::ShowScore => self.reveal_panel(SCORE, false),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::AllEffects => {
@@ -1690,6 +1748,12 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => self.choose_touch(touch),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
+            ActionId::UsualValue => {
+                if let Some(dial) = self.dial_at_focus() {
+                    self.back_to_usual(&dial);
+                }
+            }
+            ActionId::ScrollTurnsDials => self.toggle_scroll_turns(),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);

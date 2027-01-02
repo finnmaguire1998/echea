@@ -24,6 +24,7 @@ use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::nodes::Mix;
 use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
+use fq_engine::scope::Scope;
 use fq_engine::song_time::SongTime;
 use fq_engine::spsc::{Consumer, Producer, channel};
 use fq_model::{ControlId, DeviceId, KitDials, Pad, PadId, Sound, Track, Zone};
@@ -67,6 +68,8 @@ struct Place {
     /// Of the instrument, as the last update had it.
     device: DeviceId,
     level: Arc<Level>,
+    /// Where the instrument sends its sound for a picture, if it does.
+    scope: Option<Arc<Scope>>,
     /// Takes new sounds to the instrument.
     samples: Producer<Option<Sample>>,
     /// The sound that the instrument has.
@@ -371,6 +374,17 @@ impl Rack {
         readings.reduce(Reading::and)
     }
 
+    /// Where this instrument or effect of a pad sends its sound for a picture. `None` if it
+    /// never does, or is not here.
+    pub fn scope(&self, id: DeviceId) -> Option<&Arc<Scope>> {
+        let places = self.places.iter().filter(|place| !place.leaving);
+        let scopes = places.map(|place| match place.device == id {
+            true => place.scope.as_ref(),
+            false => place.row.scope(id),
+        });
+        scopes.flatten().next()
+    }
+
     /// The pieces that this effect of a pad started since the last call, while watched.
     pub fn take_pieces(&self, id: DeviceId) -> impl Iterator<Item = Piece> + '_ {
         let places = self.places.iter();
@@ -537,6 +551,7 @@ impl Rack {
         let rate = tools.sample_rate;
         let time = Arc::clone(&self.time);
         let level = Arc::<Level>::default();
+        let scope = device.scope();
         let (samples, waiting) = channel(MOST_WAITING);
         let device = Box::new(WithSound {
             instrument: device,
@@ -564,6 +579,7 @@ impl Rack {
             instrument,
             device: pad.instrument().0,
             level,
+            scope,
             samples,
             sample: None,
             row: Row::new(Arc::clone(&self.time)),
@@ -1224,6 +1240,38 @@ mod tests {
         assert!(play(&song, &[song.new_pad_id()]) == play(&song, &[]));
         // Here nothing else could be silenced.
         assert!(play(&song, &[tom]) == play(&song, &[]));
+    }
+
+    #[test]
+    fn what_an_effect_of_a_pad_changes_is_heard_in_place_of_that_pad() {
+        use fq_devices::utility;
+
+        let (mut song, _, pads) = kit_song();
+        let effect = song.new_device_id();
+        let new = Box::new(Effect::new(utility::ID));
+        song.apply(Command::AddEffect(Chain::Pad(pads[0]), effect, 0, new))
+            .unwrap();
+        let play = |song: &Song, of| {
+            let mut playback = playback(RATE, 256, built_in);
+            playback.band.hear_change(of);
+            // The fade is over before the song starts.
+            settle(&mut playback, song);
+            hear(&mut playback, 1_024);
+            playback.band.play_from(0);
+            settle(&mut playback, song);
+            hear(&mut playback, 100_000)
+        };
+        // It changes nothing, so its pad is silent and the others play on.
+        let mut without = song.clone();
+        change(&mut without, pads[0], |info| info.muted = true);
+        assert_ne!(play(&song, None), play(&without, None));
+        assert!(apart(&play(&song, Some(effect)), &play(&without, None)) < 1e-6);
+        // Silence in place of the pad's own sound leaves that sound as the change.
+        let level = ControlId(utility::LEVEL.0);
+        let mut silenced = song.clone();
+        let silence = Command::SetControl(effect, level, Some(-60.0));
+        silenced.apply(silence).unwrap();
+        assert!(apart(&play(&silenced, Some(effect)), &play(&song, None)) < 1e-6);
     }
 
     #[test]

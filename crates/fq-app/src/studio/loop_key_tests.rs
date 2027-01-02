@@ -78,7 +78,7 @@ impl Test {
         self.finish_dropping();
     }
 
-    fn control(&self, id: ControlId) -> Option<f32> {
+    fn tuned(&self, id: ControlId) -> Option<f32> {
         let track = self.studio.song().track(self.studio.tracks.chosen);
         track.unwrap().instrument().1.control(id)
     }
@@ -100,9 +100,9 @@ fn a_files_loop_points_and_note_are_used_on_a_track() {
     let track = t.studio.song().track(t.studio.tracks.chosen).unwrap();
     let zone = track.zone().unwrap();
     assert_eq!((zone.loop_start, zone.loop_end), (1_000, 50_000));
-    assert_eq!(t.control(PLAY), Some(1.0));
-    assert_eq!(t.control(LOOP), Some(1.0));
-    assert_eq!(t.control(OWN_PITCH), Some(60.0));
+    assert_eq!(t.tuned(PLAY), Some(1.0));
+    assert_eq!(t.tuned(LOOP), Some(1.0));
+    assert_eq!(t.tuned(OWN_PITCH), Some(60.0));
     t.undo();
     assert_eq!(*t.studio.song(), before);
 }
@@ -127,8 +127,8 @@ fn a_file_that_replaces_a_sound_brings_its_loop_too() {
     t.add_file(file(&sounds, "Pad 120.wav"));
     let before = t.studio.song().clone();
     t.replace_with(file(&sounds, "Points.wav"));
-    assert_eq!(t.control(LOOP), Some(1.0));
-    assert_eq!(t.control(OWN_PITCH), Some(60.0));
+    assert_eq!(t.tuned(LOOP), Some(1.0));
+    assert_eq!(t.tuned(OWN_PITCH), Some(60.0));
     t.undo();
     assert_eq!(*t.studio.song(), before);
 }
@@ -141,11 +141,11 @@ fn what_one_file_set_does_not_stay_for_the_next() {
     t.choose_in_menu(FIT_KEY);
     t.add_file(file(&sounds, "Pad Fm 120.wav"));
     t.replace_with(file(&sounds, "Pad Am 120.wav"));
-    assert_eq!(t.control(TUNE), None, "it fits as it is");
+    assert_eq!(t.tuned(TUNE), None, "it fits as it is");
     t.replace_with(file(&sounds, "Points.wav"));
     t.replace_with(file(&sounds, "Pad 120.wav"));
     for id in [PLAY, LOOP, OWN_PITCH] {
-        assert_eq!(t.control(id), None, "{id:?}");
+        assert_eq!(t.tuned(id), None, "{id:?}");
     }
 }
 
@@ -190,7 +190,7 @@ fn a_loop_is_moved_to_the_key_only_while_the_choice_is_ticked() {
     let (sounds, mut t) = loops();
     t.set_song_key(Some(a_minor()));
     t.add_file(file(&sounds, "Pad Fm 120.wav"));
-    assert_eq!(t.control(TUNE), None);
+    assert_eq!(t.tuned(TUNE), None);
     t.undo();
     t.hear_name("Pad Fm 120.wav");
     t.choose_in_menu(FIT_KEY);
@@ -202,7 +202,7 @@ fn a_loop_is_moved_to_the_key_only_while_the_choice_is_ticked() {
     );
     let before = t.studio.song().clone();
     t.add_file(file(&sounds, "Pad Fm 120.wav"));
-    assert_eq!(t.control(TUNE), Some(4.0));
+    assert_eq!(t.tuned(TUNE), Some(4.0));
     t.undo();
     assert_eq!(*t.studio.song(), before);
     drop(t);
@@ -239,13 +239,13 @@ fn a_change_of_key_moves_nothing_until_the_button_is_pressed() {
     t.add_file(file(&sounds, "Pad Am 120.wav"));
     assert_eq!(t.fit_button(), None);
     t.set_song_key(Some(Key::new(11, Scale::Minor)));
-    assert_eq!(t.control(TUNE), None, "nothing moves by itself");
+    assert_eq!(t.tuned(TUNE), None, "nothing moves by itself");
     t.studio.show_panel(SOUND, false);
     t.studio.layout(t.size, &mut t.text);
     let button = t.fit_button().expect("it no longer fits");
     let before = t.studio.song().clone();
     t.click_on(button);
-    assert_eq!(t.control(TUNE), Some(2.0));
+    assert_eq!(t.tuned(TUNE), Some(2.0));
     assert_eq!(t.fit_button(), None);
     t.undo();
     assert_eq!(*t.studio.song(), before);

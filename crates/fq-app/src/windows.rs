@@ -158,7 +158,7 @@ impl Windows {
         place.tab().is_none_or(|tab| self.sizes[tab].is_some())
     }
 
-    /// Whether this tab's section has a window of its own.
+    /// Whether this tab's section has a window of its own. Score never has one.
     pub fn is_out(&self, tab: usize) -> bool {
         self.sizes.get(tab).is_some_and(Option::is_some)
     }

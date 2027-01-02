@@ -1,13 +1,13 @@
 //! Copies and moves effects between tracks as a person would.
 
 use fq_model::{Song, TrackId};
-use fq_ui::{menu::MenuItem, tree::Modifiers};
+use fq_ui::{dial::Dial, menu::MenuItem, tree::Modifiers};
 
 use super::*;
 use crate::studio::effects::{HAS_NOTES, ONLY_ON_A_SYNTH};
 
-const COPY: usize = 2;
-const COPY_ALL: usize = 3;
+const COPY: usize = 3;
+const COPY_ALL: usize = 4;
 
 const OPTION: Modifiers = Modifiers {
     word: true,
@@ -411,4 +411,22 @@ fn only_a_synth_takes_a_pasted_arpeggiator() {
     t.add_with(1);
     t.show_sound_tab();
     assert_eq!(t.studio.paste_refusal(), Some(ONLY_ON_A_SYNTH));
+}
+
+#[test]
+fn command_c_and_v_on_a_dial_of_a_card_mean_its_value() {
+    let mut t = two_tracks(1);
+    let mut inside = vec![t.studio.sound_panel.card(0)];
+    let dial = loop {
+        let id = inside.pop().expect("the card of an echo has a dial");
+        if t.studio.tree.get::<Dial>(id).is_some() {
+            break id;
+        }
+        inside.extend_from_slice(t.studio.tree.children(id));
+    };
+    t.focus(dial);
+    t.command_key('c');
+    t.command_key('v');
+    assert_eq!(t.effects_of(0).len(), 1, "no effect was pasted");
+    assert!(t.studio.clipboard.read().unwrap().is_some());
 }

@@ -23,7 +23,7 @@ use fq_compiler::Sounds;
 use fq_devices::{recorded, sampler, sound_track};
 use fq_engine::sample::{LongSound, Side, SmallSound, SoundData, free_unused};
 use fq_format::Media;
-use fq_media::{Audio, Info, LongAudio, Overview, Refused, Samples};
+use fq_media::{Audio, Info, LongAudio, Overview, Refused, Samples, peaks::Peaks};
 use fq_model::{Song, SoundFile};
 
 use crate::{
@@ -45,6 +45,13 @@ impl Trouble {
             Self::Damaged => "damaged",
         }
     }
+}
+
+/// A sound that is ready to play, and what its picture is drawn from. Copies share both.
+#[derive(Clone)]
+pub struct Prepared {
+    pub data: SoundData,
+    pub peaks: Arc<Peaks>,
 }
 
 /// A file that was read and kept, and is not in the song yet.
@@ -98,7 +105,7 @@ type Decode = fn(&[u8]) -> Result<(u32, Ready), Refused>;
 /// A file that is ready to play, in the form that was asked for. Copies share it.
 #[derive(Clone)]
 pub enum Ready {
-    Sampler(SoundData, Arc<Info>),
+    Sampler(Prepared, Arc<Info>),
     Recording(Option<(u64, u64)>, SmallSound),
     Timeline(LongSound, Arc<Overview>),
 }
@@ -107,14 +114,14 @@ impl Ready {
     /// The sound, if it was read for a sampler.
     pub fn sampler(&self) -> Option<&SoundData> {
         match self {
-            Self::Sampler(data, _) => Some(data),
+            Self::Sampler(sound, _) => Some(&sound.data),
             _ => None,
         }
     }
 
     fn add_to(self, sounds: &mut Sounds, file: String) {
         match self {
-            Self::Sampler(data, _) => sounds.insert(file, data),
+            Self::Sampler(sound, _) => sounds.insert(file, sound.data),
             Self::Recording(repeat, sound) => sounds.insert_recording(file, repeat, sound),
             Self::Timeline(sound, _) => sounds.insert_long(file, sound),
         }
@@ -123,7 +130,7 @@ impl Ready {
     /// Its length, as [`Form::most`] counts it.
     fn frames(&self) -> u64 {
         match self {
-            Self::Sampler(data, _) => data.frames() as u64,
+            Self::Sampler(sound, _) => sound.data.frames() as u64,
             Self::Recording(_, sound) => (sound.frames() as u64).div_ceil(2),
             Self::Timeline(sound, _) => sound.frames() as u64,
         }
@@ -198,6 +205,8 @@ pub struct Loader {
     sounds: Sounds,
     /// What the files of samplers say about themselves.
     infos: BTreeMap<String, Arc<Info>>,
+    /// For the picture of each sound of a sampler in `sounds`.
+    peaks: BTreeMap<String, Arc<Peaks>>,
     /// What the sounds of the timeline look like.
     overviews: BTreeMap<String, Arc<Overview>>,
     /// How many seconds each file that was measured lasts, or `None` while it is read or if
@@ -231,6 +240,7 @@ impl Loader {
             loading: BTreeMap::new(),
             sounds: Sounds::default(),
             infos: BTreeMap::new(),
+            peaks: BTreeMap::new(),
             overviews: BTreeMap::new(),
             lengths: BTreeMap::new(),
             measuring: 0,
@@ -307,10 +317,15 @@ impl Loader {
             whole.is_some_and(|level| level.right.is_some())
         });
         let stereo = stereo.or_else(|| self.sounds.is_recording_stereo(file));
+        let sound = self.sounds.get(file).zip(self.peaks.get(file));
         Heard {
             stereo,
             trouble: self.trouble(file),
             misfit: false,
+            sound: sound.map(|(data, peaks)| Prepared {
+                data: data.clone(),
+                peaks: Arc::clone(peaks),
+            }),
         }
     }
 
@@ -408,6 +423,9 @@ impl Loader {
         self.troubles.remove(&key);
         self.known.retain(|(other, _)| *other != key);
         self.known.push((key.clone(), ready.frames()));
+        if let Ready::Sampler(sound, _) = &ready {
+            self.peaks.insert(key.0.clone(), Arc::clone(&sound.peaks));
+        }
         if let Ready::Timeline(_, overview) = &ready {
             self.overviews.insert(key.0.clone(), overview.clone());
         }
@@ -482,7 +500,10 @@ impl Loader {
             if forget {
                 *over = over.saturating_sub(*frames);
                 match form {
-                    Form::Sampler => self.sounds.remove(file),
+                    Form::Sampler => {
+                        self.sounds.remove(file);
+                        self.peaks.remove(file);
+                    }
                     Form::Recording(repeat) => self.sounds.remove_recording(file, *repeat),
                     Form::Timeline => {
                         self.sounds.remove_long(file);
@@ -499,6 +520,7 @@ impl Loader {
     pub fn forget_all(&mut self) {
         self.known.clear();
         self.sounds = Sounds::default();
+        self.peaks.clear();
         self.overviews.clear();
     }
 
@@ -520,6 +542,7 @@ impl Loader {
         self.known.clear();
         self.sounds = Sounds::default();
         self.infos.clear();
+        self.peaks.clear();
         self.overviews.clear();
         free_unused();
     }
@@ -985,9 +1008,12 @@ fn measure(path: &Path) -> Result<Length, String> {
     })
 }
 
-fn prepare(audio: Audio) -> Option<SoundData> {
+fn prepare(audio: Audio) -> Option<Prepared> {
     let right = other_side(&audio.left, audio.right);
-    sampler::prepare(audio.sample_rate, audio.left, right)
+    let data = sampler::prepare(audio.sample_rate, audio.left, right)?;
+    let whole = data.levels().first()?;
+    let peaks = Arc::new(Peaks::new(&whole.left, whole.right.as_deref()));
+    Some(Prepared { data, peaks })
 }
 
 fn not_kept(error: &io::Error) -> String {
@@ -1076,10 +1102,10 @@ mod tests {
                 panic!("it was asked for a sampler")
             };
             for data in [added, opened] {
-                for level in data.levels() {
+                for level in data.data.levels() {
                     assert_eq!(level.right.is_some(), is_stereo);
                 }
-                assert_eq!(data.frames(), 1_000);
+                assert_eq!(data.data.frames(), 1_000);
             }
         }
         project.close().unwrap();

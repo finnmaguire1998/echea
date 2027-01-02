@@ -9,6 +9,7 @@ use std::{
     cell::Cell as Flag,
     collections::BTreeSet,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,9 +25,10 @@ use fq_devices::{
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
     meter::{Peak, Piece, Reading},
+    scope::Scope,
 };
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
-use fq_model::{Effect, Pad as ModelPad, PadId, Recorded};
+use fq_model::{Effect, Pad as ModelPad, PadId, Recorded, Zone};
 use fq_ui::{
     accesskit,
     button::Button,
@@ -36,22 +38,26 @@ use fq_ui::{
     tree::{Action, LayoutCtx, Size, Tree, Widget, WidgetId},
 };
 
+use crate::reflow::Reflow;
 use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
     cloud_picture::CloudPicture,
     compressor_panel::Press,
-    control::{Block, Cell, Control, dial_range},
+    control::{Block, Cell, Control, dial_range, shown},
     dimming::Dimming,
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     equaliser_panel::Followed,
+    filter_panel::Sentence,
     knobs::Target,
     label::Label,
     level::Level,
-    loader::{Trouble, recordings},
+    live_sound::{InSight, LiveSound, Moved, Part},
+    loader::{Prepared, Trouble, recordings},
     pad::Pad,
     pad_card::{PadCard, Start},
     pads::{Asked, PadBoard, PadFace},
+    piano_roll,
     pictures::{Picture, Shape},
     rack::{self, BANK},
     route_map::{self, Place, RouteMap, Stop},
@@ -61,7 +67,9 @@ use crate::{
     synth_cards::{self, SynthCards},
     synth_panels::{self, State, Waves},
     tool::{Face, Tool},
+    waveform::{self, Waveform},
 };
+use fq_format::SongId;
 
 /// What the list calls a sound that this version does not have.
 const UNKNOWN_SOUND: &str = "Unknown sound";
@@ -118,6 +126,107 @@ const DRIFT: f32 = 900.0;
 /// After a longer wait, they carry on as if it had been this long.
 const LONGEST_FRAME: Duration = Duration::from_millis(50);
 
+/// Whose sound a card shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Instrument(TrackId, Option<PadId>),
+    Effect(DeviceId),
+}
+
+/// How somebody changed a sound in this panel.
+#[derive(Clone, Copy)]
+enum How {
+    /// A dial or a point was turned or dragged.
+    Turned,
+    /// It was chosen, such as from a list or with Put back.
+    Chosen,
+}
+
+/// How the sound that a card is about to show differs from its last one.
+#[derive(Clone, Copy, Default)]
+struct Difference {
+    any: bool,
+    /// Another sound or setting, several controls at once, or one that is chosen from a
+    /// list, such as a wave's shape.
+    big: bool,
+}
+
+impl Difference {
+    /// Whether the dials and pictures should travel there. What a dial or a point was
+    /// turned to is there at once.
+    fn travels(self, how: Option<How>) -> bool {
+        match how {
+            Some(How::Turned) => false,
+            Some(How::Chosen) => self.any,
+            None => self.big,
+        }
+    }
+}
+
+/// How many choices are remembered, so that Undo and Redo of one travel.
+const CHOICES_KEPT: usize = 200;
+
+/// The sound that each card showed last.
+#[derive(Default)]
+struct OnCards {
+    last: std::collections::HashMap<WidgetId, (Owner, Sound)>,
+    /// What was chosen here, such as with Put back: the sound before and after.
+    chosen: std::collections::VecDeque<(Sound, Sound)>,
+}
+
+impl OnCards {
+    /// Notes what a card is about to show. Nothing differs from what another owner showed.
+    fn show(
+        &mut self,
+        card: WidgetId,
+        (owner, sound): (Owner, &Sound),
+        controls: &[Control],
+        how: Option<How>,
+    ) -> Difference {
+        let old = self.last.insert(card, (owner, sound.clone()));
+        let Some((_, old)) = old.filter(|(other, _)| *other == owner) else {
+            return Difference::default();
+        };
+        let changed = |control: &&Control| control.value(&old) != control.value(sound);
+        let mut changes = controls.iter().filter(changed);
+        let is_choice = |control: &Control| {
+            matches!(
+                control.parameter.kind,
+                fq_engine::device::ParameterKind::Choice { .. }
+            )
+        };
+        let first = changes.next();
+        let another = old.preset() != sound.preset();
+        let any = another || first.is_some();
+        let big = another || first.is_some_and(is_choice) || changes.next().is_some();
+        if any && matches!(how, Some(How::Chosen)) {
+            self.chosen.push_back((old.clone(), sound.clone()));
+            if self.chosen.len() > CHOICES_KEPT {
+                self.chosen.pop_front();
+            }
+        }
+        // Nobody here made this change, so it may be Undo or Redo of a choice.
+        let again = any
+            && how.is_none()
+            && self.chosen.iter().any(|(before, after)| {
+                (*before == old && after == sound) || (*after == old && before == sound)
+            });
+        Difference {
+            any,
+            big: big || again,
+        }
+    }
+}
+
+/// What a card is for, however the widgets are dealt.
+#[derive(PartialEq)]
+enum CardKey {
+    Effect(DeviceId),
+    Instrument,
+    Other(WidgetId),
+    Add,
+}
+
 /// The Sound tab's widgets. The song decides what they show.
 pub struct SoundPanel {
     /// Holds the pads of a drum rack, and the cards.
@@ -148,6 +257,8 @@ pub struct SoundPanel {
     pad_note_of: Option<u8>,
     /// The pads that are soloed.
     pub solo: BTreeSet<PadId>,
+    /// The effect of which only the change is heard.
+    pub change_of: Option<DeviceId>,
     /// A pad has been copied, so that it can be pasted.
     pub pad_copied: bool,
     /// The track that is shown.
@@ -169,6 +280,11 @@ pub struct SoundPanel {
     item: Option<usize>,
     /// Enough for every track that has been shown.
     effects: Vec<EffectCard>,
+    /// What each card showed last, so that only a change of that travels.
+    on_cards: OnCards,
+    /// How somebody here made the change that is about to show, if they did.
+    how: std::cell::Cell<Option<How>>,
+    reflow: Reflow<CardKey, (SongId, TrackId, Option<PadId>, bool)>,
     /// Which of them each effect of the track has, in order.
     row: Vec<usize>,
     /// Where the effect is that changes the notes, whose card is before the instrument.
@@ -191,7 +307,7 @@ pub struct SoundPanel {
 }
 
 /// What reading a sampler's sound has shown so far.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Heard {
     /// Whether it has two sides. `None` until it is ready.
     pub stereo: Option<bool>,
@@ -199,6 +315,8 @@ pub struct Heard {
     pub trouble: Option<Trouble>,
     /// It is a loop that no longer fits the song\'s key.
     pub misfit: bool,
+    /// The sound itself, once it is ready, unless it is one of many recordings.
+    pub sound: Option<Prepared>,
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +327,13 @@ struct Lift {
     x: f32,
     /// When the cards last scrolled.
     last: Instant,
+}
+
+/// A frequency with the note closest to it, such as "A2, 110 Hz".
+fn named_hertz(hertz: f32) -> String {
+    let pitch = 69.0 + 12.0 * (hertz / 440.0).log2();
+    let note = piano_roll::name(pitch.round() as u8);
+    format!("{note}, {}", shown(hertz.into(), "Hz", false))
 }
 
 /// The controls and pictures of one device.
@@ -312,10 +437,10 @@ impl Shown {
 
     /// Makes every control and picture agree with the device. `color` is the place of the
     /// track's colour. Returns whether anything changed.
-    pub fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8) -> bool {
+    pub fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8, travel: bool) -> bool {
         let mut changed = false;
         for control in &self.controls {
-            changed |= control.show(tree, sound).1;
+            changed |= control.show(tree, sound, travel).1;
         }
         self.hear_drums(sound);
         for (id, picture) in &self.pictures {
@@ -326,7 +451,11 @@ impl Shown {
             );
             let graph = tree.get_mut::<Graph>(*id);
             let graph = graph.expect("this widget is a picture");
-            changed |= graph.show(color, drawing, points);
+            changed |= if travel {
+                graph.travel_to(color, drawing, points, picture.travel_time())
+            } else {
+                graph.show(color, drawing, points)
+            };
         }
         changed
     }
@@ -414,6 +543,9 @@ struct FileTools {
     replace: WidgetId,
     /// Shows beside it while the loop does not fit the song's key.
     fit: WidgetId,
+    /// The picture of the sound, and its edges for the keyboard.
+    wave: WidgetId,
+    edges: [WidgetId; 4],
     /// Why there is nothing to turn.
     message: WidgetId,
     /// The controls, while the message is in their place.
@@ -442,6 +574,11 @@ enum Pick {
 fn meter_of(tree: &mut Tree, id: WidgetId) -> &mut Level {
     let meter = tree.get_mut::<Level>(id);
     meter.expect("this widget is a meter")
+}
+
+fn wave_of(tree: &mut Tree, id: WidgetId) -> &mut Waveform {
+    let wave = tree.get_mut::<Waveform>(id);
+    wave.expect("this widget is the picture of a sound")
 }
 
 const PASTE: &str = "Paste effect";
@@ -492,6 +629,9 @@ impl SoundPanel {
         area_widget.expect("this widget is the area").parts = [board_holder, map, chain];
         let pad_card = PadCard::new(tree, chain);
         let mut panel = Self {
+            on_cards: OnCards::default(),
+            how: std::cell::Cell::new(None),
+            reflow: Reflow::default(),
             area,
             chain,
             board,
@@ -506,6 +646,7 @@ impl SoundPanel {
             pad_device: None,
             pad_note_of: None,
             solo: BTreeSet::new(),
+            change_of: None,
             pad_copied: false,
             track,
             chosen: None,
@@ -634,8 +775,18 @@ impl SoundPanel {
         };
         let sound = pad.map_or(shown.instrument().1, |pad| pad.instrument().1);
         let color = pad.map_or(color, |pad| pad.info().color);
+        let how = self.how.get();
+        let mut differs = false;
         let (item, shown_changed) = if self.has_instrument() {
-            self.instruments[self.shown].show(tree, sound, color)
+            let instrument = &mut self.instruments[self.shown];
+            let was = self.on_cards.show(
+                instrument.card,
+                (Owner::Instrument(track, self.pad), sound),
+                &instrument.shown.controls,
+                how,
+            );
+            differs |= was.any;
+            instrument.show(tree, sound, color, was.travels(how))
         } else {
             (None, false)
         };
@@ -659,9 +810,16 @@ impl SoundPanel {
         if let Some(recorded) = shown.recorded().filter(|_| pad.is_none()) {
             changed |= self.instruments[self.shown].show_recorded(tree, recorded, &heard);
         }
-        let file = zone.map(|zone| &zone.sound);
-        let heard = file.map_or(Heard::default(), |sound| heard(&sound.file));
-        changed |= self.instruments[self.shown].show_file(tree, file, sound, heard);
+        let heard = zone.map_or(Heard::default(), |zone| heard(&zone.sound.file));
+        let device = pad.map_or(shown.instrument().0, |pad| pad.instrument().0);
+        let part = zone.map(|zone| (device, zone));
+        changed |= self.instruments[self.shown].show_file(tree, part, (sound, color), heard);
+        // The others let go of their sounds, and forget how far they were zoomed in.
+        for (place, other) in self.instruments.iter().enumerate() {
+            if let Some(file) = other.file.as_ref().filter(|_| place != self.shown) {
+                wave_of(tree, file.wave).show(None, None, false, color);
+            }
+        }
 
         self.row = EffectCard::deal(&mut self.effects, tree, self.chain, &row);
         // A rack gives each pad an instrument, and has nothing before them.
@@ -676,8 +834,26 @@ impl SoundPanel {
             let at = effect_row::standing(&row, place);
             let is_notes = self.notes == Some(place);
             let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
-            let room = (can_copy, self.pad.is_some());
-            changed |= card.show(tree, effect, name, at, (color, lit), room);
+            let now = effect_row::Now {
+                on: effect.is_on(),
+                plays: effect_row::plays(song, *id),
+                hears_change: self.change_of == Some(*id),
+                room: can_copy,
+                on_pad: self.pad.is_some(),
+            };
+            let travel = self.on_cards.show(
+                card.card,
+                (Owner::Effect(*id), effect.sound()),
+                card.controls(),
+                how,
+            );
+            let lit_and_travel = (color, lit, travel.travels(how));
+            differs |= travel.any;
+            changed |= card.show(tree, effect, name, at, lit_and_travel, now);
+        }
+        // The change may come a look or two after the press that asked for it.
+        if differs {
+            self.how.set(None);
         }
         self.put_in_order(tree);
         let cards = self.cards_shown();
@@ -822,6 +998,12 @@ impl SoundPanel {
                     self.all_drums,
                     self.bank,
                 )
+    }
+
+    /// Every button that adds to the track, whichever of them shows.
+    pub fn add_buttons(&self) -> [WidgetId; 4] {
+        let [map, after] = self.add_panel;
+        [after, map, self.add, self.board.add]
     }
 
     /// Whether the instrument is the synth, which has panels.
@@ -1061,6 +1243,12 @@ impl SoundPanel {
         first + self.panels.len()
     }
 
+    /// Whether the picture of a pad's own sound comes before the card of the pad. It would be
+    /// out of sight after it in a small window.
+    fn picture_first(&self) -> bool {
+        self.pad.is_some() && self.now().file.is_some()
+    }
+
     /// The card of the effect on notes, and those of the others.
     fn effect_cards(&self) -> (Option<WidgetId>, Vec<WidgetId>) {
         let card = |place: &usize| self.effects[*place].card;
@@ -1082,8 +1270,45 @@ impl SoundPanel {
         let panels = self.panels.iter();
         let panels = panels.filter_map(|panel| Some(synth?.panel(*panel).card));
         let (notes, effects) = self.effect_cards();
-        let first = notes.into_iter().chain(pad).chain(instrument);
+        let [first, second] = if self.picture_first() {
+            [instrument, pad]
+        } else {
+            [pad, instrument]
+        };
+        let first = notes.into_iter().chain(first).chain(second);
         first.chain(panels).chain(effects).collect()
+    }
+
+    /// Nothing travels from what was shown before, as for another song.
+    pub fn forget_shown(&mut self) {
+        self.on_cards = OnCards::default();
+        self.reflow.forget();
+    }
+
+    /// Slides the cards that have changed places. Call it after each layout. `song` is
+    /// `None` while the tab does not show.
+    pub fn follow(&mut self, tree: &mut Tree, song: Option<SongId>) {
+        let instrument = self
+            .has_instrument()
+            .then(|| self.instruments[self.shown].card);
+        let cards = self.cards_shown().into_iter().map(|card| {
+            let effect = self.effects.iter().find(|effect| effect.card == card);
+            let key = match effect.and_then(|effect| effect.effect) {
+                Some(device) => CardKey::Effect(device),
+                // Another instrument takes the same place.
+                None if Some(card) == instrument => CardKey::Instrument,
+                None => CardKey::Other(card),
+            };
+            (key, vec![card])
+        });
+        let add = tree.get::<Chain>(self.chain).and_then(Chain::add_shown);
+        let cards = cards
+            .chain(add.map(|add| (CardKey::Add, vec![add])))
+            .collect();
+        // A taller or shorter window moves "+ Add panel" into the row and out of it, which
+        // is no reason to slide.
+        let context = song.map(|song| (song, self.track, self.pad, add.is_some()));
+        self.reflow.follow(tree, context, cards);
     }
 
     /// Whether the track is a drum rack.
@@ -1291,6 +1516,123 @@ impl SoundPanel {
         })
     }
 
+    /// Moves `live`, the sound on the pictures of the filters that are in sight. `rate` is its
+    /// sample rate, and `scope` gives what a device sends, where `None` is the track's instrument.
+    /// Returns whether anything changed.
+    pub fn follow_sound(
+        &self,
+        live: &mut LiveSound,
+        tree: &mut Tree,
+        now: Instant,
+        rate: f32,
+        song: &Song,
+        scope: impl FnMut(Option<DeviceId>) -> Option<Arc<Scope>>,
+    ) -> bool {
+        let sound = self.synth_sound(song);
+        let view = sound.map(synth_panels::view);
+        let synth = sound.zip(view.as_ref()).map(|(sound, view)| {
+            let shown = &self.now().shown;
+            let parts = self.synth_parts(sound).into_iter();
+            parts.map(move |(widget, part, is_on)| {
+                (self.pad_device, widget, part, is_on, shown, view)
+            })
+        });
+        let row = self.row(song);
+        let effects = self.row.iter().filter_map(|place| {
+            let card = &self.effects[*place];
+            let graph = card.panel.as_ref()?.picture;
+            let part = Part::Picture(card.shown.picture(graph)?);
+            let (_, effect) = row.iter().find(|(id, _)| Some(*id) == card.effect)?;
+            let (sound, is_on) = (effect.sound(), effect.is_on());
+            Some((card.effect, graph, part, is_on, &card.shown, sound))
+        });
+        let all = synth.into_iter().flatten().chain(effects);
+        let all = all.filter(|(_, widget, ..)| !tree.seen(*widget).is_empty());
+        let all = all.map(|(device, widget, part, is_on, shown, sound)| {
+            let value = move |id| shown.value(sound, id);
+            (device, widget, part, is_on, value)
+        });
+        let all: Vec<_> = all.collect();
+        let in_sight = all
+            .iter()
+            .map(|(device, widget, part, is_on, value)| InSight {
+                device: *device,
+                widget: *widget,
+                part: *part,
+                is_on: *is_on,
+                value,
+            });
+        let in_sight: Vec<_> = in_sight.collect();
+        live.follow(tree, now, rate, &in_sight, scope)
+    }
+
+    /// Everything of the synth that its sound moves, and whether that does anything.
+    fn synth_parts(&self, sound: &Sound) -> Vec<(WidgetId, Part, bool)> {
+        let shown = &self.now().shown;
+        let Some(synth) = &self.now().synth else {
+            return Vec::new();
+        };
+        let filter = synth_panels::state(synth_panels::Panel::Filter, sound) == State::On;
+        let pictures = [
+            (synth.filter_page().picture, filter),
+            (synth.core.picture, true),
+        ];
+        let pictures = pictures.into_iter().filter_map(|(graph, is_on)| {
+            Some((graph, Part::Picture(shown.picture(graph)?), is_on))
+        });
+        let waves = (0..synth_panels::WAVE_NAMES.len()).flat_map(|wave| {
+            let is_on = synth_panels::wave_state(wave, sound) == State::On;
+            [Moved::Tuning(wave), Moved::Fine(wave)].map(|moved| (moved, is_on))
+        });
+        let dials = std::iter::once((Moved::Cutoff, filter)).chain(waves);
+        let dials = dials.filter_map(|(moved, is_on)| {
+            let control = shown.find(moved.control())?;
+            Some((control.id, Part::Dial(moved), is_on))
+        });
+        let wave = (synth.wave, Part::Wave, true);
+        pictures.chain(dials).chain([wave]).collect()
+    }
+
+    /// The sound of the instrument that shows, if it is a synth.
+    fn synth_sound<'a>(&self, song: &'a Song) -> Option<&'a Sound> {
+        let track = song.track(self.track).filter(|_| self.is_synth())?;
+        let pad = self.pad.and_then(|id| pad_of(track, id));
+        Some(pad.map_or(track.instrument().1, |pad| pad.instrument().1))
+    }
+
+    /// Writes the note above a picture of a sound, where the pointer is or else at the point
+    /// that the keyboard has chosen. Returns whether anything changed.
+    pub fn name_places(&self, tree: &mut Tree, pointer: Option<[f32; 2]>) -> bool {
+        let of_synth = self.now().synth.as_ref().map(|synth| synth.filter_page());
+        let of_effects = self.row.iter().map(|place| &self.effects[*place].panel);
+        let all = of_synth.into_iter().chain(of_effects.flatten());
+        let under = pointer.and_then(|point| Some((tree.hit_test(point)?, point)));
+        let keyed = tree.focused().filter(|_| tree.shows_ring());
+        let named = all.filter_map(|parts| {
+            let graph = tree.get::<Graph>(parts.picture)?;
+            let rect = tree.rect(parts.picture);
+            let pointed = under.filter(|(id, _)| *id == parts.picture);
+            let pointed =
+                pointed.map(|(_, [x, _])| graph.along(Size::new(rect.w, rect.h), x - rect.x));
+            let keyed = || {
+                let place = parts.keys.iter().position(|key| Some(*key) == keyed)?;
+                Some(graph.points().get(place)?.at[0])
+            };
+            let mut shown = std::iter::once(&self.now().shown)
+                .chain(self.row.iter().map(|place| &self.effects[*place].shown));
+            let picture = shown.find_map(|shown| shown.picture(parts.picture))?;
+            let x = pointed.or_else(keyed);
+            let name = x.and_then(|x| picture.hertz(x)).map(named_hertz);
+            Some((parts.sentence, name))
+        });
+        let named: Vec<_> = named.collect();
+        named.into_iter().fold(false, |changed, (id, name)| {
+            let sentence = tree.get_mut::<Sentence>(id);
+            let sentence = sentence.expect("this widget is the sentence");
+            changed | sentence.name_place(name)
+        })
+    }
+
     /// Whether a meter is still falling, or a picture is still dim.
     pub fn levels_move(&self, tree: &Tree) -> bool {
         let mut dimmings = self.effects.iter().filter_map(|card| card.dimming.as_ref());
@@ -1324,8 +1666,14 @@ impl SoundPanel {
     /// Makes Tab follow the order on the screen.
     fn put_in_order(&self, tree: &mut Tree) {
         let (notes, effects) = self.effect_cards();
-        let first = notes.into_iter().chain([self.pad_card.card]);
-        let instruments = first.chain(self.instruments.iter().map(|instrument| instrument.card));
+        let (pad, last) = if self.picture_first() {
+            (None, Some(self.pad_card.card))
+        } else {
+            (Some(self.pad_card.card), None)
+        };
+        let instruments = self.instruments.iter().map(|instrument| instrument.card);
+        let first = notes.into_iter().chain(pad);
+        let instruments = first.chain(instruments).chain(last);
         let synths = self.instruments.iter().filter_map(|i| i.synth.as_ref());
         let panels = synths.flat_map(|synth| synth.panels.iter().map(|panel| panel.card));
         let ends = [self.add, self.full, self.add_panel[1]];
@@ -1504,6 +1852,7 @@ impl SoundPanel {
             (Pick::After, _) => 0,
             (Pick::Same, item) => item?,
         };
+        self.how.set(Some(How::Chosen));
         Some(self.now().presets[*order.get(item)?].id)
     }
 
@@ -1557,6 +1906,16 @@ impl SoundPanel {
     /// Whether this is the small button that tries the drum that shows.
     pub fn is_hear_button(&self, id: WidgetId) -> bool {
         self.now().hear == Some(id)
+    }
+
+    /// What someone asked of the picture of a sound, once. `None` if this is something else.
+    pub fn take_wave(&self, tree: &mut Tree, id: WidgetId) -> Option<Option<waveform::Asked>> {
+        let file = self.now().file.as_ref()?;
+        if id == file.wave {
+            return Some(wave_of(tree, id).take_asked());
+        }
+        let is_edge = file.edges.contains(&id);
+        is_edge.then(|| waveform::take_step(tree, file.wave, id))
     }
 
     /// Whether this is a button about the instrument's sounds.
@@ -1684,6 +2043,12 @@ impl SoundPanel {
         {
             return vec![edit];
         }
+        // Only read by the next look at the sound, which these edits bring about.
+        let how = match action {
+            Action::Pressed | Action::Chosen(_) => How::Chosen,
+            _ => How::Turned,
+        };
+        self.how.set(Some(how));
         let (device, sound) =
             pad.map_or_else(|| instrument(song, track), |(_, pad)| pad.instrument());
         let presets = self.now().presets;
@@ -1804,14 +2169,23 @@ impl Instrument {
                 put_back: tool(Face::Word, PUT_BACK),
             }
         });
-        let file = (kind == Some(sampler::ID)).then(|| FileTools {
-            name: tree.add(id, FileName::default()),
-            about: tree.add(id, Label::new("")),
+        let file = (kind == Some(sampler::ID)).then(|| {
+            let name = tree.add(id, FileName::default());
+            let about = tree.add(id, Label::new(""));
             // Before "Replace", which is at its right, so that Tab goes that way too.
-            fit: tree.add(id, Tool::new(Face::Word, FIT)),
-            replace: tree.add(id, Tool::new(Face::Word, REPLACE)),
-            message: tree.add(id, Label::new("")),
-            hidden: None,
+            let fit = tree.add(id, Tool::new(Face::Word, FIT));
+            let replace = tree.add(id, Tool::new(Face::Word, REPLACE));
+            let (wave, edges) = Waveform::add(tree, id);
+            FileTools {
+                name,
+                about,
+                fit,
+                replace,
+                wave,
+                edges,
+                message: tree.add(id, Label::new("")),
+                hidden: None,
+            }
         });
         let recorded = (kind == Some(Track::RECORDED)).then(|| {
             [
@@ -1855,6 +2229,7 @@ impl Instrument {
         let header = Header {
             name: Some(name),
             sounds: sounds.map(|sounds| [sounds.before, sounds.list, sounds.after]),
+            wave: instrument.synth.as_ref().map(|synth| synth.wave),
             file: file.map(|file| [file.name, file.about]).or(recorded),
             words: file.iter().map(|file| file.replace).collect(),
             ..Header::default()
@@ -1862,6 +2237,7 @@ impl Instrument {
         instrument.meter = tree.add(id, Level::default());
         let widget = card(tree, id);
         (widget.header, widget.body) = (header, body);
+        widget.wide = file.map(|_| waveform::WIDTH);
         widget.meter = Some(instrument.meter);
         instrument
     }
@@ -1899,7 +2275,7 @@ impl Instrument {
             block.cells.push(cell);
         }
         Body::Controls {
-            pictures: Vec::new(),
+            pictures: self.file.iter().map(|file| file.wave).collect(),
             cells,
             blocks,
             more: true,
@@ -1949,7 +2325,13 @@ impl Instrument {
 
     /// Makes the card agree with the sound. Returns where that is in the list, and whether
     /// anything changed.
-    fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8) -> (Option<usize>, bool) {
+    fn show(
+        &mut self,
+        tree: &mut Tree,
+        sound: &Sound,
+        color: u8,
+        travel: bool,
+    ) -> (Option<usize>, bool) {
         let mut changed = false;
         if let Body::Drums(drums) = &mut card(tree, self.card).body {
             changed |= std::mem::replace(&mut drums.chosen, self.drum) != self.drum;
@@ -1959,10 +2341,10 @@ impl Instrument {
         }
         if let Some(synth) = &mut self.synth {
             let view = synth_panels::view(sound);
-            changed |= self.shown.show(tree, &view, color);
+            changed |= self.shown.show(tree, &view, color, travel);
             changed |= synth.show(tree, (sound, &view), color, &self.shown);
         } else {
-            changed |= self.shown.show(tree, sound, color);
+            changed |= self.shown.show(tree, sound, color, travel);
         }
         for (place, pad) in self.pads.iter().enumerate() {
             let shape = Drawing::Wave(self.shown.hits[place].1.levels.clone());
@@ -2009,14 +2391,15 @@ impl Instrument {
     fn show_file(
         &mut self,
         tree: &mut Tree,
-        sound: Option<&SoundFile>,
-        controls: &Sound,
+        part: Option<(DeviceId, &Zone)>,
+        (controls, color): (&Sound, u8),
         heard: Heard,
     ) -> bool {
         let Some(file) = &mut self.file else {
             return false;
         };
         let mut changed = false;
+        let sound = part.map(|(_, zone)| &zone.sound);
         if let Some(name) = tree.get_mut::<FileName>(file.name) {
             changed |= name.show(sound.map_or(NO_SOUND, |sound| &sound.name));
         }
@@ -2060,6 +2443,8 @@ impl Instrument {
         {
             changed |= id.set_faint(tree, is_hit);
         }
+        let loops = !is_hit && self.shown.value(controls, LOOP) != 0.0;
+        changed |= wave_of(tree, file.wave).show(part, heard.sound, loops, color);
         changed
     }
 
@@ -2271,6 +2656,12 @@ impl Widget for SoundArea {
 
 #[cfg(test)]
 impl SoundPanel {
+    /// The picture of a sampler's sound, and its edges for the keyboard.
+    pub fn wave(&self) -> (WidgetId, [WidgetId; 4]) {
+        let file = self.now().file.as_ref().unwrap();
+        (file.wave, file.edges)
+    }
+
     /// What the card of a recorded instrument says beside its name.
     pub fn recorded_state<'a>(&self, tree: &'a Tree) -> &'a str {
         let [_, about] = self.now().recorded.unwrap();
@@ -2437,6 +2828,35 @@ impl SoundPanel {
         let shows = move |id| points.is_none_or(|points| points.parts.dials.contains(&id));
         let controls = controls.iter().filter(move |c| c.id != card && shows(c.id));
         controls.map(|c| (c.id, &c.parameter))
+    }
+
+    /// What the keyboard moves first in a picture of the instrument or of an effect.
+    pub fn first_key(&self, picture: WidgetId) -> WidgetId {
+        let effects = self.effects.iter().map(|card| &card.shown);
+        let mut all = std::iter::once(&self.now().shown).chain(effects);
+        all.find_map(|shown| shown.keys_of(picture).first().copied())
+            .unwrap()
+    }
+
+    /// The wave that the synth makes now.
+    pub fn wave_now(&self) -> WidgetId {
+        self.now().synth.as_ref().unwrap().wave
+    }
+
+    /// The dial of something that moves during a note.
+    pub fn moved(&self, moved: Moved) -> WidgetId {
+        self.now().shown.find(moved.control()).unwrap().id
+    }
+
+    /// The tabs of the synth's filter.
+    pub fn filter_tabs(&self) -> WidgetId {
+        self.now()
+            .synth
+            .as_ref()
+            .unwrap()
+            .filter_page()
+            .tabs
+            .unwrap()
     }
 
     /// The widget of a picture of the instrument.

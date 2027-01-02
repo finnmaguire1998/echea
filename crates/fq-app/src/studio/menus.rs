@@ -13,12 +13,14 @@ impl<O: Output> Studio<O> {
         let recent = crate::recent_file::names(self.files.recent());
         let now = menu_bar::Now {
             recent: &recent,
+            scroll_turns: self.scroll_turns,
             start: self.files.has_start(),
             busy: self.shell().is_finder_open() || self.files.is_asking(),
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,
             theme: self.theme(),
             follows_mac: self.follows_mac(),
+            held_shortcuts: !self.hides_held_shortcuts,
             exporting: self.is_exporting(),
             full_screen,
             feedback: self.has_address,
@@ -32,7 +34,8 @@ impl<O: Output> Studio<O> {
         if self.is_box_open() {
             return edits_text(action);
         }
-        if !self.words_allow(action) {
+        let edits = self.is_in_text() && edits_text(action);
+        if !self.words_allow(action) || (!edits && !self.tour_allows(action)) {
             return false;
         }
         if self.is_in_text() && action.is_for_grid() {
@@ -53,6 +56,7 @@ impl<O: Output> Studio<O> {
         let Some(action) = menu_bar::chosen(id) else {
             return false;
         };
+        self.shortcut_panel.dismiss();
         // A menu that is open in the window would swallow the key press, and nothing would
         // happen. Opening the Mac's own menu does not close it.
         let close = Event::KeyDown {
@@ -66,7 +70,8 @@ impl<O: Output> Studio<O> {
             let press = usual.filter(|_| edits_text(action));
             return press.is_some_and(|press| self.event(&press, text));
         }
-        if !self.words_allow(action) {
+        let edits = self.is_in_text() && edits_text(action);
+        if !self.words_allow(action) || (!edits && !self.tour_allows(action)) {
             return false;
         }
         let closed = self.tree.popup().is_some() && self.event(&close, text);

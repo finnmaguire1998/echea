@@ -198,7 +198,7 @@ fn the_help_of_a_button_follows_its_keys() {
     };
     let usual = buttons(&t).map(|(id, ..)| hint(&mut t, id));
     assert_eq!(usual[0], "Undo ⌘Z");
-    let mut letters = "jypzmrg4ibw".chars();
+    let mut letters = "jypzmrg5ibw".chars();
     for (id, name, action) in buttons(&t) {
         let letter = letters.next().unwrap();
         t.give(action, letter);
@@ -465,6 +465,20 @@ fn fixed_keys_tracks_and_effects_say_why_they_cannot_change() {
         assert!(!t.is_open());
     }
     assert!(t.studio.is_playing());
+}
+
+#[test]
+fn the_keys_that_stop_all_sound_can_change_and_be_given_away() {
+    let mut t = Test::new();
+    // While the box asks for new keys, they are an answer.
+    t.start(ActionId::Export);
+    t.shortcut('.');
+    assert_ne!(t.status(), "All sound stopped.");
+    t.key(Key::Enter);
+    assert_eq!(t.keys_of(ActionId::Export), "⌘.");
+    t.key(Key::Escape);
+    t.shortcut('.');
+    assert_ne!(t.status(), "All sound stopped.");
 }
 
 #[test]

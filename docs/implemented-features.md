@@ -26,6 +26,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+- Choose how steady the sound is in the same list: Quickest (128 samples), Normal (256), Steady (512) or Steadiest (1024), each with the delay it adds. The choice is remembered on this Mac. A device that cannot use a size shows the one it uses.
+- If the sound breaks up several times, the app says so and suggests a steadier setting, once each time it is open.
 
 ## Sounds in a song
 
@@ -57,6 +59,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Play and stop with Space or the play button.
 - Carry on from where the song last stopped with ⇧Space.
+- Stop all sound with ⌘., or find "Stop all sound" by typing "stop" or "panic". Everything fades within 50 ms: the song, echoes, reverbs, the click, held notes and sounds you are trying. A key that is still down stays silent until you press it again. Nothing in the song changes. Stop leaves echoes to ring out, as before.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
@@ -77,6 +80,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Lock a track or a clip, from its right-click menu or from Find. It still plays, but cannot be moved, edited, deleted or recorded over until it is unlocked.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
+- See tracks and cards slide to their places when you add, move or remove one, and watch the Instruments panel slide in and out.
+- When you choose another sound or setting, watch the dials turn and the pictures bend to it, so you see what makes it different.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
 - A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.
 - Each sound says in two words what it is like, such as "Warm, mellow", and search understands those words and a few more, such as "piano" or "kick".
@@ -106,6 +111,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Clear every solo or mute at once, with the buttons above the strips and above the tracks.
 - See every effect in the song on one page with All effects. Switch them off, open them, search them, group them by kind, drag them into another order, or choose several and delete them.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
+
+## Score
+
+- Watch the song's notes drift by as thin lines in their tracks' colours, in a calm view to leave open while you listen. Each line firms up as its note sounds, then fades slowly.
+- The width is always 10 seconds of music, so a fast song does not rush past.
+- It rests where it is when you stop. Drums and sound files are not drawn.
 
 ## Timeline
 
@@ -186,6 +197,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
 - Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.
 - Move a dial or slider with a knob on your keyboard: right-click it, choose **Connect a knob**, then turn a knob. A small dot marks it. The dial moves once the knob passes its value, so it never jumps, and one turn is one step to undo. A knob on a synth's control follows the synth track you choose. **Disconnect knob** removes the link. Links are remembered on this computer. The pedal and the modulation wheel cannot be connected.
+- Rest the pointer on a dial, slider, fader or the tempo and scroll to turn it. Fingers or a wheel moving up turn it up, Shift makes the steps finer, and scrolling again within a second is the same step to undo. A panel that was already scrolling carries on past the dials. **Scrolling turns dials** in the View menu switches it off.
+- Right-click a dial or slider to **Copy** its exact value, **Paste** it on another, or put it **Back to the usual value**. ⌘C and ⌘V do the same for the dial you last used. A value from another app can be pasted, with or without its unit.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Choose beside Record to record 1, 2, 4 or 8 bars. It starts on the next bar line or after the count-in, counts down the bars, stops by itself and loops them. One undo takes it back.
 - While the song plays, press Rub out and hold a key or pad to remove its notes as the playhead passes them. In a narrow window it is in the menu beside Record.
@@ -200,6 +213,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
 - Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where. With three or four waves, choose any of them.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
+- While it plays, the Filter's picture shows the sound behind the curve: grey for what goes in, and the track's colour for what comes out. A thin line and a small dot show where the newest note is.
+- See what moves a sound. A faint second hand on Cutoff, Tuning and Fine tuning shows where each is now, and a dot goes along the picture of the note as it starts, holds and ends.
+- See the wave that the synth makes now, in the top line of its card. It changes shape as you turn a dial.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from two waves alone.
 - Play many notes at once, or one note at a time with glide (add Slide).
@@ -243,6 +259,9 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 - Drag a sound file onto the track names, or choose "Sound file played by notes…" from "+ Add track", and play it from the keyboard.
 - The sound is saved with the song and included in an export. Its card has Replace and eight controls.
+- A picture of the sound shows which part plays. Drag its start and end, and the edges of its loop when Play is on Hold and Loop is on. Hold Shift for finer moves, or use the arrow keys.
+- Pinch to zoom in, as far as single samples. Let go of an edge to hear the sound.
+- A sound on a drum pad has the same picture.
 
 ## Drum kit
 
@@ -280,18 +299,19 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - A song can have 128 echoes and reverbs in all. A file with more opens and keeps them, but only the first 128 are heard.
 - Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
 - Right-click an effect's card to turn it off or on, duplicate it, copy it, move it or remove it.
+- Hear only what an effect changes, with "Hear the change" in its "⋯" menu. It is only for listening, so it is never saved or exported.
 - Drag an effect's card on to another track in the list to move it there, or hold Option to copy it. It keeps every setting.
 - "Copy" and "Copy all effects" are on an effect's menu. "Paste effect" adds them after the other effects of a track: it is in "+ Effect" and in the box that finds actions. Command C and Command V do the same while an effect's card has the keyboard.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
 - Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
 - Turn up **Make way** on an Echo or a Reverb, and it steps back by up to 24 dB while the sound plays, then rises in the gaps. Return sets how quickly, from 50 ms to 1 second. The picture dims while the effect is held down.
-- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
+- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu. While sound plays, it shows behind the curve, before and after the filter. Point at the picture to read the note there, such as "A2, 110 Hz".
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder. Turn up Growl to feed the sound back into itself, until it snarls and rings. Drive and Tone change the growl.
-- **Utility:** level, width and keeping the bass in the middle.
+- **Utility:** level, width and keeping the bass in the middle. Flip turns the waveform upside down, on both sides or on one, for two recordings that sound thin together.
 - **Limiter:** makes a sound louder while no peak passes a ceiling. Its picture shows the last four seconds, the ceiling and what is being held back. Drag up or down on it to move the ceiling.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
 - **Equaliser:** draw how loud each part of a sound is, from the lowest to the highest. Double-click the picture to add a point, up to eight, and drag it. Scroll over a point to make it wider or narrower. Each point has one of six types, and a sentence says what it does. Press Listen to hear only the part that the chosen point is about.
@@ -311,13 +331,15 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - The same box gives the name that producers usually use where ours is plainer, such as "Also called feedback". Find knows "envelope", "ADSR", "LFO", "oscillator" and "portamento" too.
 - Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.
 - See what you can do before you press: the pointer becomes a hand, a drag arrow, a text cursor or a crosshair over what takes it.
-- Switch between Notes, Sound and Mixer with ⌘1, ⌘2 and ⌘3.
+- Switch between Notes, Sound, Mixer and Score with ⌘1, ⌘2, ⌘3 and ⌘4.
 
 ## Finding things and shortcuts
 
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
+- Hold ⌘ for a second to see the shortcuts for where you are. Turn this off in the Help menu or from Find.
 - Send feedback is built but hidden until there is an address to send it to. Then Help and Find offer it: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
+- The first time the app opens, it offers a tour of about three minutes that outlines the window one part at a time. Choose "Show me around" in Help or Find to see it again.
 
 ## Window and appearance
 

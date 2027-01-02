@@ -7,6 +7,7 @@
 use std::{cell::RefMut, collections::BTreeSet, ops::Range};
 
 use fq_devices::drum_kit;
+use fq_format::SongId;
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextStyle, TextSystem};
 use fq_model::{PresetId, Song, Track, TrackId, TrackInfo};
 use fq_ui::{
@@ -27,6 +28,7 @@ use fq_ui::{
 
 use crate::loudness::Line;
 use crate::movement;
+use crate::reflow::Reflow;
 use crate::{
     clears::Clears,
     mixer::is_heard,
@@ -187,10 +189,13 @@ pub struct TrackList {
     strip_menu: WidgetId,
     strip_clips: WidgetId,
     turn_loop: WidgetId,
+    ruler: WidgetId,
     clears: Clears,
     timeline: Shared,
     /// What is shown.
     infos: Vec<TrackInfo>,
+    ids: Vec<TrackId>,
+    reflow: Reflow<Option<TrackId>, SongId>,
     /// The tracks that are heard instead of all, if there are any.
     solo: BTreeSet<TrackId>,
     chosen: usize,
@@ -246,9 +251,12 @@ impl TrackList {
             strip_menu,
             strip_clips,
             turn_loop,
+            ruler,
             clears,
             timeline,
             infos: Vec::new(),
+            ids: Vec::new(),
+            reflow: Reflow::default(),
             solo: BTreeSet::new(),
             chosen: 0,
         }
@@ -265,6 +273,23 @@ impl TrackList {
 
     pub fn turn_loop(&self) -> WidgetId {
         self.turn_loop
+    }
+
+    /// Where the last layout put the list with "+ Add track", the clips, and the loop in
+    /// the ruler with its button. A song that is a strip has only its clips.
+    pub fn areas(&self, tree: &Tree) -> [Option<Rect>; 3] {
+        let song = tree.rect(self.song);
+        if !self.is_shown(tree) {
+            return [None, Some(tree.rect(self.strip_clips)), None];
+        }
+        let (ruler, button) = (tree.rect(self.ruler), tree.rect(self.turn_loop));
+        let top = ruler.y + ruler.h;
+        let height = song.y + song.h - top;
+        let list = Rect::new(song.x, top, ruler.x - song.x, height);
+        let clips = Rect::new(ruler.x, top, ruler.w, height);
+        let across = ruler.x + ruler.w - button.x;
+        let turns = Rect::new(button.x, ruler.y, across, ruler.h);
+        [Some(list), Some(clips), Some(turns)]
     }
 
     /// Lights "Clear solo" and "Clear mutes" above the tracks.
@@ -375,6 +400,7 @@ impl TrackList {
         let old = std::mem::take(&mut self.infos);
         let tracks = song.tracks();
         self.infos = tracks.map(|(_, track)| track.info().clone()).collect();
+        self.ids = song.tracks().map(|(id, _)| id).collect();
         self.chosen = place_of(song, chosen).unwrap_or(0);
         let count = self.infos.len();
         let rows = self.rows.iter().zip(song.tracks());
@@ -417,6 +443,27 @@ impl TrackList {
         rows.colors = self.infos.iter().map(|info| info.color).collect();
         rows.chosen = self.chosen;
         self.show_arrows(tree);
+    }
+
+    /// Nothing slides from what was shown before, as for another song.
+    pub fn forget_shown(&mut self) {
+        self.reflow.forget();
+    }
+
+    /// Slides the rows whose tracks have changed places. Call it after each layout.
+    pub fn follow(&mut self, tree: &mut Tree, song: SongId) {
+        let is_shown = self.is_shown(tree);
+        let rows = self.ids.iter().zip(&self.rows);
+        let mut rows: Vec<_> = rows
+            .map(|(id, row)| {
+                let [name, mute, volume, menu, clips] =
+                    [row.name, row.mute, row.volume, row.menu, row.clips];
+                // The clips first, because they are as high as the row.
+                (Some(*id), vec![clips, name, row.arrow, mute, volume, menu])
+            })
+            .collect();
+        rows.push((None, vec![self.add]));
+        self.reflow.follow(tree, is_shown.then_some(song), rows);
     }
 
     /// What an action asks for, if the widget is one of these.
@@ -821,6 +868,8 @@ fn menu_items(place: usize, count: usize, can_copy: Copies, locked: bool) -> Vec
 /// control has a use for them.
 struct Rows {
     timeline: Shared,
+    /// The part of the timeline of each row.
+    clips: Vec<WidgetId>,
     /// See [`TrackList::set_still`].
     still: bool,
     /// The colour of each track.
@@ -836,6 +885,7 @@ impl Rows {
     fn new(timeline: Shared) -> Self {
         Self {
             timeline,
+            clips: Vec::new(),
             still: false,
             colors: Vec::new(),
             chosen: 0,
@@ -856,6 +906,7 @@ impl Widget for Rows {
             ctx.layout_child(id, Size::new(w, h));
             ctx.place_child(id, x - SHIFT, y);
         };
+        self.clips = clips.to_vec();
         let rows = controls
             .chunks(5)
             .zip(clips)
@@ -930,10 +981,12 @@ impl Widget for Rows {
         // From the side of the window, but not over the scroll bar, which is drawn first.
         let (x, w) = (x - SHIFT, SHIFT + w);
         let timeline = self.timeline.borrow();
-        // A track's row, in the window.
+        // A track's row, in the window, which may still be on its way to its place.
         let span = |place| {
             let (top, height) = timeline.span(place);
-            (y + top, height)
+            let clips = self.clips.get(place);
+            let on_the_way = clips.map_or(0.0, |clips| ctx.offset_of(*clips)[1]);
+            (y + top + on_the_way, height)
         };
         let (top, height) = span(self.chosen);
         let row = Rect::new(x, top, w, height);
@@ -1206,7 +1259,8 @@ struct Volume(Slider);
 impl Volume {
     fn new() -> Self {
         let range = TrackInfo::SILENT_DB.into()..=TrackInfo::LOUDEST_DB.into();
-        Self(Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0).bare())
+        let slider = Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0);
+        Self(slider.bare().usual(0.0))
     }
 }
 

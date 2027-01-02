@@ -436,6 +436,7 @@ impl Strip {
         let range = f64::from(TrackInfo::SILENT_DB)..=0.0;
         let volume = Slider::new("Preview volume", " dB", range, 1.0, 0.0)
             .bare()
+            .usual(0.0)
             .tells();
         let volume = tree.add(id, volume);
         let menu = MenuButton::new("For the files you hear", Vec::new()).icon_only(Icon::More);

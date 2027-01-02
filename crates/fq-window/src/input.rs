@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use fq_ui::tree::{Event, Key, Modifiers};
+use fq_ui::{
+    tree::{Event, Key, Modifiers},
+    wheel::{ScrollKind, ScrollSource},
+};
 use winit::{
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{self, KeyCode, ModifiersState, NamedKey, PhysicalKey},
@@ -23,9 +26,16 @@ pub struct Input {
     last_click: Option<(Instant, [f32; 2], u32)>,
     /// The button that is down was a right-click, so its release says nothing.
     control_click: bool,
+    /// Where the latest scrolling was from.
+    scroll: ScrollSource,
 }
 
 impl Input {
+    /// Where the latest [`Event::Scroll`] was from.
+    pub fn scroll_source(&self) -> ScrollSource {
+        self.scroll
+    }
+
     /// The modifier keys that are down.
     pub fn held(&self) -> ModifiersState {
         self.held
@@ -100,13 +110,16 @@ impl Input {
                 point,
                 modifiers: modifiers(self.held),
             }],
-            WindowEvent::MouseWheel { delta, .. } => {
-                let [x, y] = match delta {
+            WindowEvent::MouseWheel {
+                delta: event_delta, ..
+            } => {
+                let [x, y] = match event_delta {
                     MouseScrollDelta::LineDelta(x, y) => [x * LINE, y * LINE],
                     MouseScrollDelta::PixelDelta(delta) => delta.to_logical::<f32>(scale).into(),
                 };
                 let delta = [-x, -y];
                 let held = modifiers(self.held);
+                self.scroll = scroll_source(event_delta, held.shift);
                 let by = (-delta[1] * ZOOM).exp();
                 vec![if held.command {
                     let amount = [by, 1.0];
@@ -165,6 +178,43 @@ impl Input {
         self.last_click = Some((now, self.pointer, clicks));
         clicks
     }
+}
+
+/// Where this scrolling is from, as far as the system says.
+fn scroll_source(delta: &MouseScrollDelta, fine: bool) -> ScrollSource {
+    #[cfg(target_os = "macos")]
+    let (glides, natural) = {
+        let latest = fq_platform::scroll::latest();
+        (latest.glides, latest.natural)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (glides, natural) = (false, false);
+    let kind = match delta {
+        _ if glides => ScrollKind::Glide,
+        MouseScrollDelta::LineDelta(..) => ScrollKind::Wheel,
+        MouseScrollDelta::PixelDelta(_) => ScrollKind::Fingers,
+    };
+    ScrollSource {
+        kind,
+        natural,
+        fine,
+    }
+}
+
+/// Whether this is the key that shortcuts are held with.
+pub fn is_command_key(key: KeyCode) -> bool {
+    if cfg!(target_os = "macos") {
+        matches!(key, KeyCode::SuperLeft | KeyCode::SuperRight)
+    } else {
+        matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight)
+    }
+}
+
+/// Whether Command is down and nothing else is.
+pub fn command_alone(held: Modifiers) -> bool {
+    // Elsewhere, Control is all of these.
+    let mac = cfg!(target_os = "macos");
+    held.command && !held.shift && !(mac && (held.word || held.control))
 }
 
 fn modifiers(held: ModifiersState) -> Modifiers {

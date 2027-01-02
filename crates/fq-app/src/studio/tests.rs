@@ -42,6 +42,10 @@ pub struct Device {
     pub events: VecDeque<AudioEvent>,
     /// Every output that it was told to use.
     pub chosen: Vec<Option<OutputId>>,
+    /// The only size of block that it uses, if it is fussy.
+    pub frames: Option<u32>,
+    /// What it counts.
+    pub stats: StreamStats,
 }
 
 impl Device {
@@ -75,7 +79,7 @@ impl AudioOutput for FakeOutput {
         }
         let accepted = StreamConfig {
             sample_rate: device.rate.unwrap_or(config.sample_rate),
-            ..config
+            buffer_frames: device.frames.unwrap_or(config.buffer_frames),
         };
         device.starts.push(accepted);
         device.render = Some(render);
@@ -87,7 +91,7 @@ impl AudioOutput for FakeOutput {
     }
 
     fn stats(&self) -> StreamStats {
-        StreamStats::default()
+        self.0.borrow().stats
     }
 
     fn choose(&mut self, output: Option<OutputId>) {
@@ -156,14 +160,16 @@ impl FakeMidi {
     }
 }
 
-struct FakeClipboard;
+#[derive(Default)]
+struct FakeClipboard(Option<String>);
 
 impl Clipboard for FakeClipboard {
     fn read(&mut self) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok(self.0.clone())
     }
 
-    fn write(&mut self, _: &str) -> Result<(), String> {
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        self.0 = Some(text.to_owned());
         Ok(())
     }
 }
@@ -194,7 +200,11 @@ impl Test {
     pub fn as_opened(folder: Option<&Path>) -> Self {
         let device = FakeOutput::default();
         let mut text = TextSystem::default();
-        let mut studio = Studio::new(ByHand::new(device.clone()), FakeClipboard, folder);
+        let mut studio = Studio::new(
+            ByHand::new(device.clone()),
+            FakeClipboard::default(),
+            folder,
+        );
         // So that Record begins at once. The tests of the count-in turn it on.
         let clicks = Clicks {
             count_in: 0,

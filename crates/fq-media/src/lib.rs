@@ -9,6 +9,7 @@ mod info;
 mod long;
 mod overview;
 mod parts;
+pub mod peaks;
 mod refused;
 mod samples;
 mod wav;

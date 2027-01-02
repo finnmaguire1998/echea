@@ -520,6 +520,8 @@ fn every_dial_and_list_says_what_it_does() {
             let others = others.iter().filter(|_| t.studio.sound_panel.is_synth());
             let fits = others.chain([&name]).any(|name| {
                 let rest = said.strip_prefix(&format!("{name} {about}"));
+                let rest =
+                    rest.map(|rest| rest.strip_prefix(" Scroll to turn it.").unwrap_or(rest));
                 rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" Also called"))
             });
             assert!(fits, "{name}: {said}");
@@ -643,9 +645,9 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
             }
         }
         // 10 of the synth, 6 of the kit, 1 of a pad, 4 of Echo, 4 of Reverb, 1 of Filter,
-        // 1 of Drive, 5 of the compressor, 2 of the limiter, 2 of Cloud, 1 of Halo and 2 of
-        // the arpeggiator.
-        assert_eq!(checked.len(), 39, "{size:?} {checked:?}");
+        // 1 of Drive, 1 of Utility, 5 of the compressor, 2 of the limiter, 2 of Cloud, 1 of Halo
+        // and 2 of the arpeggiator.
+        assert_eq!(checked.len(), 40, "{size:?} {checked:?}");
 
         let mut t = Test::new();
         t.resize(size);

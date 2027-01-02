@@ -23,6 +23,7 @@ use crate::{
     rack,
     sound_panel::{OWN_PITCH, PLAY},
     track_list::{Landing, place_of},
+    waveform::Asked,
 };
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
@@ -999,6 +1000,11 @@ impl<O: Output> Studio<O> {
     fn play_new(&mut self, id: TrackId) {
         self.set_chosen(id);
         self.show_new();
+        self.hear_track(id);
+    }
+
+    /// Plays the sound of a track once, unless the song plays.
+    fn hear_track(&mut self, id: TrackId) {
         if !self.is_playing() {
             let song = self.history.song();
             let sound = song.track(id).map(|track| track.instrument().1);
@@ -1022,6 +1028,33 @@ impl<O: Output> Studio<O> {
         if !self.is_playing() {
             self.hear_pad();
         }
+    }
+
+    /// Does what someone asked of the picture of a sound. Returns whether it was that.
+    pub(super) fn follow_wave(&mut self, id: WidgetId) -> bool {
+        let Some(asked) = self.sound_panel.take_wave(&mut self.tree, id) else {
+            return false;
+        };
+        let (track, pad) = (self.tracks.chosen, self.sound_panel.pad());
+        match asked {
+            Some(Asked::Change(zone)) => {
+                let song = self.song();
+                let device = match pad {
+                    Some(pad) => song.pad(pad).map(|pad| pad.instrument().0),
+                    None => song.track(track).map(|track| track.instrument().0),
+                };
+                let set = |device| Command::SetZone(device, Some(Box::new(zone)));
+                self.change_sound(device.map(set).into_iter().collect());
+            }
+            Some(Asked::Hear) if pad.is_some() => {
+                if !self.is_playing() {
+                    self.hear_pressed_pad();
+                }
+            }
+            Some(Asked::Hear) => self.hear_track(track),
+            None => {}
+        }
+        true
     }
 
     /// Shows the Sound tab with the instrument that has a new sound, ready for the letters.

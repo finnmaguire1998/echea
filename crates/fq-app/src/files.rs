@@ -41,7 +41,7 @@ const NOT_KEPT: &str = "Saved, but the earlier save of this song could not be ke
 
 /// Holds the path of the last song that was saved or opened. It is empty if there
 /// is none, and missing if nobody has made or opened anything here yet.
-const LAST_SONG: &str = "last-song.txt";
+pub(crate) const LAST_SONG: &str = "last-song.txt";
 /// The folder, among the app's own files, of the song that New copies.
 const START_SONG: &str = "Starting song.echea";
 /// How songs ended when the app was called Freequency. They are left as they are.

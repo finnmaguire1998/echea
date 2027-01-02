@@ -20,6 +20,8 @@ use fq_engine::device::{
     Tail, TimedEvent,
 };
 
+use fq_engine::scope::{KEPT_AT_FIRST, NUMBERS, Scope};
+
 use crate::controls::{self, *};
 use crate::level::{amplitude, from_db};
 use crate::lines::{self, KeyLines, Line, Lines, towards};
@@ -54,6 +56,93 @@ pub struct Synth {
     voices: Voices,
     /// Made by `prepare`.
     sound: Option<Box<Sound>>,
+    /// Gets what goes into the filters of all notes together, what comes out, and the whole
+    /// sound.
+    scope: Arc<Scope>,
+}
+
+/// Where the newest note is now, for drawing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteNow {
+    /// Where the filter is, with everything that moves it.
+    pub cutoff_hertz: f32,
+    pub q: f32,
+    /// How far the filter's own movement for the note is, as [`Envelope::place`], and how far
+    /// that opens the filter, from 0 to 1.
+    pub filter_place: f32,
+    pub filter_level: f32,
+    /// How many turns the sweep has made since the note began, and where it is, from -1 to 1.
+    pub sweep_turns: f32,
+    pub sweep: f32,
+    /// The same as the two of the filter, for the volume. How hard the key was hit does not count.
+    pub volume_place: f32,
+    pub volume_level: f32,
+    /// How far the pitch wheel and the note's own line bend it, in semitones.
+    pub bend: f32,
+    /// How far vibrato moves each wave, in semitones.
+    pub vibrato: [f32; MOST_WAVES],
+    /// How often its whole sound repeats, or nearly does.
+    pub hertz: f32,
+    /// Another number for each new note. They start again after a few thousand.
+    pub note: f32,
+}
+
+impl NoteNow {
+    /// `None` while no note sounds. Give it the synth's own [`Scope`].
+    pub fn read(scope: &Scope) -> Option<Self> {
+        let numbers = scope.numbers();
+        let [cutoff_hertz, q, filter_place, filter_level, ..] = numbers;
+        let [_, _, _, _, sweep_turns, sweep, ..] = numbers;
+        let [
+            ..,
+            volume_place,
+            volume_level,
+            bend,
+            v1,
+            v2,
+            v3,
+            v4,
+            hertz,
+            note,
+            _,
+        ] = numbers;
+        (cutoff_hertz > 0.0).then_some(Self {
+            cutoff_hertz,
+            q,
+            filter_place,
+            filter_level,
+            sweep_turns,
+            sweep,
+            volume_place,
+            volume_level,
+            bend,
+            vibrato: [v1, v2, v3, v4],
+            hertz,
+            note,
+        })
+    }
+
+    fn numbers(self) -> [f32; NUMBERS] {
+        let [v1, v2, v3, v4] = self.vibrato;
+        [
+            self.cutoff_hertz,
+            self.q,
+            self.filter_place,
+            self.filter_level,
+            self.sweep_turns,
+            self.sweep,
+            self.volume_place,
+            self.volume_level,
+            self.bend,
+            v1,
+            v2,
+            v3,
+            v4,
+            self.hertz,
+            self.note,
+            0.0,
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -97,6 +186,7 @@ impl Synth {
             wheels: Wheels::default(),
             voices: Voices::new(),
             sound: None,
+            scope: Arc::default(),
         };
         for (id, value) in values {
             synth.set(*id, *value);
@@ -217,18 +307,31 @@ impl Device for Synth {
         left.fill(0.0);
         right.fill(0.0);
         let frames = left.len().min(right.len());
+        let watched = self.scope.is_watched();
         let mut done = 0;
         for TimedEvent { frame, event } in context.events {
             let frame = (*frame).clamp(done, frames);
             if let Some(sound) = &mut self.sound {
-                sound.render(&mut left[done..frame], &mut right[done..frame]);
+                let scope = watched.then_some(&*self.scope);
+                sound.render(&mut left[done..frame], &mut right[done..frame], scope);
             }
             done = frame;
             self.handle(*event);
         }
         if let Some(sound) = &mut self.sound {
-            sound.render(&mut left[done..frames], &mut right[done..frames]);
+            let scope = watched.then_some(&*self.scope);
+            sound.render(&mut left[done..frames], &mut right[done..frames], scope);
             sound.free_silent(&mut self.voices);
+            if let Some(scope) = scope {
+                let now = sound.note_now();
+                // The picture of the wave needs up to 0.175 s of it, or two turns of one that
+                // takes longer. This leaves some to spare.
+                let seconds = now.map_or(0.0, |now| f32::max(0.2, 2.5 / now.hertz));
+                if seconds * sound.rate > KEPT_AT_FIRST as f32 {
+                    scope.keep_longer();
+                }
+                scope.note(now.map(NoteNow::numbers).unwrap_or_default());
+            }
         }
     }
 
@@ -248,6 +351,10 @@ impl Device for Synth {
             return Tail::Samples(0);
         };
         Tail::Samples(sound.tail(&self.values))
+    }
+
+    fn scope(&self) -> Option<Arc<Scope>> {
+        Some(Arc::clone(&self.scope))
     }
 }
 
@@ -664,6 +771,8 @@ struct Sound {
     keys: KeyLines,
     /// One for each place in `Voices`.
     voices: Vec<Voice>,
+    /// How often a note has started or gone to another key, for drawing.
+    notes: u64,
 }
 
 impl Sound {
@@ -708,6 +817,7 @@ impl Sound {
             clock: 0,
             keys: KeyLines::new(),
             voices: vec![Voice::new(rate); PLACES],
+            notes: 0,
         };
         sound.jump(values, wheels);
         sound
@@ -864,12 +974,16 @@ impl Sound {
                     voice.glide(pitch, glide_steps);
                 }
                 voice.changed_key = self.clock;
+                self.notes += 1;
+                (voice.order, voice.number) = (self.notes, self.notes as u16);
                 voice.move_on(&self.settings, self.pull, self.heard, self.clock);
                 voice.gain.jump(voice.gain.to);
             }
             Change::Move { key, pitch, .. } => {
                 voice.glide(pitch, glide_steps);
                 voice.follow_key(self.keys.get(key), self.clock);
+                self.notes += 1;
+                voice.order = self.notes;
             }
             Change::Release { .. } => {
                 voice.stay(self.clock);
@@ -983,13 +1097,60 @@ impl Sound {
         }
     }
 
-    /// Adds the sound to two blocks of the same length, which must be silent.
-    fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// Where the newest note is, of those that can still be heard.
+    fn note_now(&self) -> Option<NoteNow> {
+        let playing = self.voices.iter().filter(|voice| voice.playing);
+        let voice = playing.max_by_key(|voice| voice.order)?;
+        let (cutoff, q) = voice.filter_setting;
+        Some(NoteNow {
+            cutoff_hertz: cutoff.exp2().clamp(20.0, 20_000.0),
+            q,
+            filter_place: voice.filter_shape.place(),
+            filter_level: voice.filter_level,
+            sweep_turns: voice.sweep_turns as f32 + voice.sweep.place(),
+            sweep: voice.sweep_now,
+            volume_place: voice.volume.place(),
+            volume_level: voice.volume_level,
+            bend: self.pull.bend + voice.lines.pitch.at(self.clock),
+            vibrato: voice.vibrato,
+            hertz: hertz(self.main_pitch(voice)),
+            note: f32::from(voice.number),
+        })
+    }
+
+    /// The pitch that the whole sound of a note repeats with, or nearly: that of its lowest wave
+    /// that is not much quieter than the loudest. Of two that are only a little apart, it is
+    /// the louder one's.
+    fn main_pitch(&self, voice: &Voice) -> f32 {
+        let gains = self.tones.map(|[left, right]| left.to + right.to);
+        let waves = gains.into_iter().zip(voice.tone_pitches).zip(self.heard);
+        let waves = || {
+            waves
+                .clone()
+                .filter(|(_, heard)| *heard)
+                .map(|(wave, _)| wave)
+        };
+        let loudest = waves().fold(0.0, |most, (gain, _)| f32::max(most, gain));
+        let counts = waves().filter(|(gain, _)| *gain >= 0.25 * loudest);
+        let Some(lowest) = counts.map(|(_, pitch)| pitch).reduce(f32::min) else {
+            return voice.pitch;
+        };
+        let near = waves().filter(|(_, pitch)| (pitch - lowest).abs() < 1.0);
+        let first = near.reduce(|best, next| if next.0 > best.0 { next } else { best });
+        first.map_or(lowest, |(_, pitch)| pitch)
+    }
+
+    /// Adds the sound to two blocks of the same length, which must be silent. Sends what the
+    /// filters do to `scope`.
+    fn render(&mut self, left: &mut [f32], right: &mut [f32], scope: Option<&Scope>) {
         let mut rest = (left, right);
         while !rest.0.is_empty() {
             if self.is_quiet() {
                 self.sample = (self.sample + rest.0.len()) % STEP;
                 self.clock += rest.0.len() as u64;
+                if let Some(scope) = scope {
+                    scope.write_silence(rest.0.len());
+                }
                 return;
             }
             if self.sample == 0 {
@@ -1000,14 +1161,14 @@ impl Sound {
             let (left, right) = rest;
             let (left, more_left) = left.split_at_mut(frames);
             let (right, more_right) = right.split_at_mut(frames);
-            self.render_within_step(left, right);
+            self.render_within_step(left, right, scope);
             rest = (more_left, more_right);
             self.sample = (self.sample + frames) % STEP;
             self.clock += frames as u64;
         }
     }
 
-    fn render_within_step(&mut self, left: &mut [f32], right: &mut [f32]) {
+    fn render_within_step(&mut self, left: &mut [f32], right: &mut [f32], scope: Option<&Scope>) {
         // The voices share these, so work them out once.
         let at = |ramp: Ramp| array::from_fn(|i| ramp.at(self.sample + i));
         let mut gains = [[[0.0; STEP]; 2]; MOST_WAVES];
@@ -1041,15 +1202,32 @@ impl Sound {
             past,
             filtered,
         };
+        let mut seen = scope.map(|_| Seen::default());
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
             let (sample, now) = (self.sample, self.clock);
-            voice.render(left, right, &mix, sample, now);
+            voice.render(left, right, &mix, seen.as_mut(), sample, now);
             voice.stop_if_silent();
         }
-        for (i, (left, right)) in left.iter_mut().zip(right).enumerate() {
-            let output = self.output.at(self.sample + i);
+        let output: [f32; STEP] = at(self.output);
+        for ((left, right), output) in left.iter_mut().zip(right.iter_mut()).zip(output) {
             *left = ceiling(*left * output);
             *right = ceiling(*right * output);
+        }
+        if let (Some(scope), Some(mut seen)) = (scope, seen) {
+            let both = seen.before.iter_mut().zip(&mut seen.after);
+            for ((before, after), output) in both.zip(output) {
+                // Half, for the middle of the two sides.
+                *before *= 0.5 * output;
+                *after *= 0.5 * output;
+            }
+            let frames = left.len().min(STEP);
+            let mut whole = [0.0; STEP];
+            let sides = left.iter().zip(&*right);
+            for (whole, (left, right)) in whole.iter_mut().zip(sides) {
+                *whole = 0.5 * (left + right);
+            }
+            let Seen { before, after } = &seen;
+            scope.write(&before[..frames], &after[..frames], &whole[..frames]);
         }
     }
 
@@ -1134,6 +1312,14 @@ fn add_waves<const HEARD: u8>(
     sum
 }
 
+/// What goes into the filters of every note in a step, and what comes out, with both sides
+/// added.
+#[derive(Default)]
+struct Seen {
+    before: [f32; STEP],
+    after: [f32; STEP],
+}
+
 /// How a note would sound in this step, if it did not move by itself.
 #[derive(Clone, Copy, Default)]
 struct Still {
@@ -1185,6 +1371,16 @@ struct Voice {
     /// wave of its own, and then carry on from there.
     sweep: Lfo,
     sweep_level: Smoother,
+    /// For drawing: where the two that move the filter are now, and how many whole turns the
+    /// sweep has made.
+    filter_level: f32,
+    sweep_now: f32,
+    sweep_turns: u32,
+    /// For drawing too: how far vibrato moves each wave now, in semitones.
+    vibrato: Waves,
+    /// And which note is the newest, and a number for each.
+    order: u64,
+    number: u16,
     starting: bool,
     /// From how hard the key was pressed, and how loud the note is by itself.
     gain: Ramp,
@@ -1240,6 +1436,12 @@ impl Voice {
             lfo_level: Smoother::new(step_rate, FADE_SECONDS, 0.0),
             sweep: Lfo::new(step_rate),
             sweep_level: Smoother::new(step_rate, FADE_SECONDS, 0.0),
+            filter_level: 0.0,
+            sweep_now: 0.0,
+            sweep_turns: 0,
+            vibrato: [0.0; MOST_WAVES],
+            order: 0,
+            number: 0,
             starting: false,
             gain: Ramp::default(),
             still: Still::default(),
@@ -1282,6 +1484,7 @@ impl Voice {
         }
         self.lfo.reset(0.0);
         self.sweep.reset(0.0);
+        self.sweep_turns = 0;
         self.volume.set(settings.volume);
         self.volume.press();
         self.filter_shape.set(settings.filter);
@@ -1424,6 +1627,7 @@ impl Voice {
         self.lfo.set_shape(settings.lfo_shape);
         self.lfo.set_frequency(settings.lfo_hertz);
         let lfo = self.lfo.next_sample();
+        let place = self.sweep.place();
         let sweep = if let Some((shape, hertz)) = settings.sweep {
             self.sweep.set_shape(shape);
             self.sweep.set_frequency(hertz);
@@ -1432,6 +1636,7 @@ impl Voice {
             self.sweep.clone_from(&self.lfo);
             lfo
         };
+        self.sweep_turns += u32::from(self.sweep.place() < place);
         if std::mem::take(&mut self.starting) {
             self.lfo_level.jump(lfo);
             self.sweep_level.jump(sweep);
@@ -1441,9 +1646,12 @@ impl Voice {
         }
         let lfo = self.lfo_level.next_sample();
         let sweep = self.sweep_level.next_sample();
+        self.sweep_now = sweep;
+        self.filter_level = self.filter_shape.next_sample();
 
         // The wheel is for every wave, whichever Movement has.
         let vibrato = settings.vibrato.map(|own| (own + pull.vibrato) * lfo);
+        self.vibrato = vibrato;
         let bent = self.pitch + pull.bend;
         self.still.tuning = array::from_fn(|i| pull.bend + settings.tuning[i] + vibrato[i]);
         if self.has_moved {
@@ -1459,11 +1667,10 @@ impl Voice {
         }
 
         let softer = 1.0 - self.velocity;
-        let cutoff = settings.cutoff
-            + self.filter_shape.next_sample() * settings.shape_amount
-            + sweep * settings.wobble
-            - softer * settings.touch_brightness
-            + (bent - 60.0) * settings.follow_pitch;
+        let cutoff =
+            settings.cutoff + self.filter_level * settings.shape_amount + sweep * settings.wobble
+                - softer * settings.touch_brightness
+                + (bent - 60.0) * settings.follow_pitch;
         let gain = if self.velocity == 0.0 {
             0.0
         } else {
@@ -1487,7 +1694,35 @@ impl Voice {
         }
     }
 
-    fn render(&mut self, left: &mut [f32], right: &mut [f32], mix: &Mix, sample: usize, now: u64) {
+    /// Adds what goes into the filter and comes out to `seen`.
+    fn render(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mix: &Mix,
+        seen: Option<&mut Seen>,
+        sample: usize,
+        now: u64,
+    ) {
+        // Each has its own copy of the loops, so that nobody pays for a picture that is not
+        // there.
+        match seen {
+            Some(seen) => self.render_for::<true>(left, right, mix, seen, sample, now),
+            None => {
+                self.render_for::<false>(left, right, mix, &mut Seen::default(), sample, now);
+            }
+        }
+    }
+
+    fn render_for<const SEEN: bool>(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mix: &Mix,
+        seen: &mut Seen,
+        sample: usize,
+        now: u64,
+    ) {
         self.is_new = false;
         let bending = self.lines.pitch.left(now).min(left.len() as u64) as usize;
         if bending > 0 {
@@ -1495,7 +1730,7 @@ impl Voice {
             let ratio = (self.lines.pitch.slope() / 12.0).exp2();
             // `tune` puts it exactly on the line again at the start of each step.
             let (left, right) = (&mut left[..bending], &mut right[..bending]);
-            self.render_part(left, right, mix, 0, sample, Some(ratio));
+            self.render_part::<SEEN>(left, right, mix, seen, (0, sample), Some(ratio));
             let now = now + bending as u64;
             if self.lines.pitch.left(now) == 0 {
                 self.tune(now);
@@ -1503,7 +1738,7 @@ impl Voice {
         }
         if bending < left.len() {
             let (left, right) = (&mut left[bending..], &mut right[bending..]);
-            self.render_part(left, right, mix, bending, sample, None);
+            self.render_part::<SEEN>(left, right, mix, seen, (bending, sample), None);
         }
         let frames = left.len() as u64;
         self.attack_left = self.attack_left.saturating_sub(frames);
@@ -1512,30 +1747,43 @@ impl Voice {
         }
     }
 
-    /// `mix` starts this many samples earlier, at `sample` of the step. With a `ratio`, the
+    /// `mix` and `seen` start this many samples earlier, at `sample` of the step. With a `ratio`, the
     /// frequency grows by that much from each sample to the next.
-    fn render_part(
+    fn render_part<const SEEN: bool>(
         &mut self,
         left: &mut [f32],
         right: &mut [f32],
         mix: &Mix,
-        earlier: usize,
-        sample: usize,
+        seen: &mut Seen,
+        place: (usize, usize),
         ratio: Option<f32>,
     ) {
-        let place = (earlier, sample);
         // Each set of waves has its own copy of the loop, so that the others cost nothing.
         match mix.heard {
             [_, false, false, false] => {
-                self.render_waves::<1>(left, right, mix, place, ratio);
+                self.render_waves::<1, SEEN>(left, right, mix, seen, place, ratio);
             }
-            [_, true, false, false] => self.render_waves::<3>(left, right, mix, place, ratio),
-            [_, false, true, false] => self.render_waves::<5>(left, right, mix, place, ratio),
-            [_, true, true, false] => self.render_waves::<7>(left, right, mix, place, ratio),
-            [_, false, false, true] => self.render_waves::<9>(left, right, mix, place, ratio),
-            [_, true, false, true] => self.render_waves::<11>(left, right, mix, place, ratio),
-            [_, false, true, true] => self.render_waves::<13>(left, right, mix, place, ratio),
-            [_, true, true, true] => self.render_waves::<15>(left, right, mix, place, ratio),
+            [_, true, false, false] => {
+                self.render_waves::<3, SEEN>(left, right, mix, seen, place, ratio)
+            }
+            [_, false, true, false] => {
+                self.render_waves::<5, SEEN>(left, right, mix, seen, place, ratio)
+            }
+            [_, true, true, false] => {
+                self.render_waves::<7, SEEN>(left, right, mix, seen, place, ratio)
+            }
+            [_, false, false, true] => {
+                self.render_waves::<9, SEEN>(left, right, mix, seen, place, ratio)
+            }
+            [_, true, false, true] => {
+                self.render_waves::<11, SEEN>(left, right, mix, seen, place, ratio)
+            }
+            [_, false, true, true] => {
+                self.render_waves::<13, SEEN>(left, right, mix, seen, place, ratio)
+            }
+            [_, true, true, true] => {
+                self.render_waves::<15, SEEN>(left, right, mix, seen, place, ratio)
+            }
         }
         if !mix.heard[1] {
             self.tones[1].skip(left.len() as u32);
@@ -1543,11 +1791,12 @@ impl Voice {
     }
 
     /// `HEARD` is a sum of 1, 2, 4 and 8, for Waves 1 to 4. It always has Wave 1.
-    fn render_waves<const HEARD: u8>(
+    fn render_waves<const HEARD: u8, const SEEN: bool>(
         &mut self,
         left: &mut [f32],
         right: &mut [f32],
         mix: &Mix,
+        seen: &mut Seen,
         (earlier, sample): (usize, usize),
         ratio: Option<f32>,
     ) {
@@ -1572,6 +1821,10 @@ impl Voice {
             let [l, r] = [0, 1].map(|side| add_waves::<HEARD>(&mix.gains, &waves, side, i));
             // They always run, so that the sound is there when it goes through them again.
             let (mut low_l, mut low_r) = (self.filters[0].process(l), self.filters[1].process(r));
+            if SEEN {
+                seen.before[i] += (l + r) * gain;
+                seen.after[i] += (low_l + low_r) * gain;
+            }
             if let Some(past) = &mix.past {
                 let part = mix.filtered.as_ref().map_or(1.0, |filtered| filtered[i]);
                 low_l = low_l * part + add_waves::<HEARD>(past, &waves, 0, i);
@@ -1783,7 +2036,7 @@ mod tests {
                         filtered: None,
                     };
                     let now = sound.clock;
-                    sound.voices[place].render(&mut left, &mut right, &mix, 0, now);
+                    sound.voices[place].render(&mut left, &mut right, &mix, None, 0, now);
                     heard.extend(left.into_iter().chain(right));
                 }
                 sound.clock += STEP as u64;

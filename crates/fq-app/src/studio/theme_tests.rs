@@ -27,7 +27,7 @@ impl Test {
             } => Some(name),
             _ => None,
         });
-        ticked.collect()
+        ticked.filter(|name| name.starts_with("Theme: ")).collect()
     }
 }
 
