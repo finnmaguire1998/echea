@@ -28,9 +28,9 @@ pub const LENGTH: ParameterId = ParameterId(4);
 pub const KEEP_GOING: ParameterId = ParameterId(5);
 /// Plays the pattern below in place of [`ORDER`]. It is a switch of its own, so that an older
 /// version of the app, which does not know it, plays the order that is set.
-pub const OWN: ParameterId = ParameterId(6);
+pub const OWN: ParameterId = ParameterId(9);
 /// How many steps the pattern has, as a choice from 1 to [`PATTERN_STEPS`].
-pub const PATTERN_LENGTH: ParameterId = ParameterId(7);
+pub const PATTERN_LENGTH: ParameterId = ParameterId(10);
 
 /// The most steps that a pattern can have.
 pub const PATTERN_STEPS: usize = 16;

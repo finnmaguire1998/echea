@@ -331,8 +331,9 @@ fn play_at_random(
                         match random() % 3 {
                             0 => DeviceEvent::Bend { amount },
                             1 => DeviceEvent::Swing {
-                                step: amount.into(),
-                                late: f64::from(amount) / 3.0,
+                                step: i64::from(random() as i32),
+                                late: i64::from(random() as i32),
+                                ticks_per_quarter: i64::from(random() as i32 >> 8),
                             },
                             _ => DeviceEvent::Wheel { amount },
                         }

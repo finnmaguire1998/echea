@@ -274,20 +274,22 @@ const TICKS: f64 = 80_640.0;
 
 fn swing((step, late): (f64, f64)) -> DeviceEvent {
     DeviceEvent::Swing {
-        step: step / TICKS,
-        late: late / TICKS,
+        step: step as i64,
+        late: late as i64,
+        ticks_per_quarter: TICKS as i64,
     }
 }
 
-/// Where something written at this tick is heard.
+/// Where something written at this tick is heard, in whole ticks as a written note is.
 fn heard((step, late): (f64, f64), tick: f64) -> f64 {
+    let tick = tick.round();
     let into = tick % (2.0 * step);
     let moved = if into <= step {
         late * into / step
     } else {
         late * (2.0 * step - into) / step
     };
-    tick + moved
+    tick + moved.round()
 }
 
 #[test]
@@ -358,15 +360,20 @@ fn without_swing_or_without_the_song_every_step_is_where_it_was() {
         // There is no beat to swing against while the song is stopped.
         assert_eq!(swung == before, song.is_none());
         // A swing that makes no sense changes nothing.
-        for (step, late) in [
-            (0.0, 0.0),
-            (-1.0, 0.1),
-            (f64::NAN, 0.1),
-            (f64::INFINITY, 0.1),
-            (0.25, f64::NAN),
+        for (step, late, ticks_per_quarter) in [
+            (0, 0, 960),
+            (-240, 24, 960),
+            (i64::MAX, 24, 960),
+            (240, 24, 0),
+            (240, 24, i64::MIN),
         ] {
-            let bad = play(song, Some(DeviceEvent::Swing { step, late }));
-            assert_eq!(bad, before, "{step} {late}");
+            let event = DeviceEvent::Swing {
+                step,
+                late,
+                ticks_per_quarter,
+            };
+            let bad = play(song, Some(event));
+            assert_eq!(bad, before, "{step} {late} {ticks_per_quarter}");
         }
     }
 }

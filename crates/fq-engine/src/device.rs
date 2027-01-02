@@ -141,10 +141,13 @@ pub enum DeviceEvent {
     ///
     /// Steps of this length go in pairs, from the start of the song. The middle of each pair is
     /// heard this much late, and everything else in the pair stretches or shrinks evenly with
-    /// it. Both are in quarter notes. `late` is from 0, which is straight, to half a step.
+    /// it. Both are in ticks, of which there are `ticks_per_quarter` in a quarter note, so
+    /// that a device can round as written notes are rounded. `late` is from 0, which is
+    /// straight, to half a step.
     Swing {
-        step: f64,
-        late: f64,
+        step: i64,
+        late: i64,
+        ticks_per_quarter: i64,
     },
 }
 

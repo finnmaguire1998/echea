@@ -663,8 +663,9 @@ enum Message {
         value: f32,
     },
     NoteSwing {
-        step: f64,
-        late: f64,
+        step: i64,
+        late: i64,
+        ticks_per_quarter: i64,
     },
     Sample(Option<Sample>),
     Recordings(Option<Recordings>),
@@ -967,11 +968,20 @@ impl PlayerControls {
 
     /// Tells the note device the swing of the song, as in [`DeviceEvent::Swing`]. Takes effect as
     /// [`set_parameter`](Self::set_parameter) does.
-    pub fn set_note_swing(&mut self, step: f64, late: f64) -> Result<(), PlayerBusy> {
+    pub fn set_note_swing(
+        &mut self,
+        step: i64,
+        late: i64,
+        ticks_per_quarter: i64,
+    ) -> Result<(), PlayerBusy> {
         if self.note_descriptor.is_none() {
             return Ok(());
         }
-        self.send_now(Message::NoteSwing { step, late })
+        self.send_now(Message::NoteSwing {
+            step,
+            late,
+            ticks_per_quarter,
+        })
     }
 
     /// Gives the device a sound to play, or takes it away. Takes effect as
@@ -1387,8 +1397,17 @@ impl Player {
                 Message::NoteParameter { id, value } => {
                     self.tell_notes(DeviceEvent::SetParameter { id, value }, rest);
                 }
-                Message::NoteSwing { step, late } => {
-                    self.tell_notes(DeviceEvent::Swing { step, late }, rest);
+                Message::NoteSwing {
+                    step,
+                    late,
+                    ticks_per_quarter,
+                } => {
+                    let swing = DeviceEvent::Swing {
+                        step,
+                        late,
+                        ticks_per_quarter,
+                    };
+                    self.tell_notes(swing, rest);
                 }
                 Message::Sample(sample) => {
                     // What was sent before it goes first.
@@ -3619,7 +3638,7 @@ mod tests {
     #[derive(Default)]
     struct Higher {
         /// Each swing that it was told of.
-        swings: Arc<Mutex<Vec<(f64, f64)>>>,
+        swings: Arc<Mutex<Vec<(i64, i64)>>>,
         /// Each key that is down, and the number of its note.
         down: Vec<(NoteKey, u32)>,
         next: u32,
@@ -3671,7 +3690,7 @@ mod tests {
                             send(DeviceEvent::NoteOff { key });
                         }
                     }
-                    DeviceEvent::Swing { step, late } => {
+                    DeviceEvent::Swing { step, late, .. } => {
                         self.swings.lock().unwrap().push((step, late));
                     }
                     other => panic!("{other:?} is not for notes"),
@@ -3748,11 +3767,11 @@ mod tests {
             let (mut player, mut controls) =
                 Player::create(RATE, MAX_FRAMES, Box::new(recorder()), notes, None);
             // Even while it is off.
-            controls.set_note_swing(0.25, 0.125).unwrap();
+            controls.set_note_swing(240, 120, 960).unwrap();
             let (mut left, mut right) = ([0.0; 64], [0.0; 64]);
             let (left, right) = (&mut left[..], &mut right[..]);
             player.process(&[], StereoMut { left, right });
-            assert_eq!(*swings.lock().unwrap(), [(0.25, 0.125)]);
+            assert_eq!(*swings.lock().unwrap(), [(240, 120)]);
         }
         let calls = calls.lock().unwrap();
         assert!(calls.iter().all(|call| call.events.is_empty()));

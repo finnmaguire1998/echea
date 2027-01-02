@@ -541,9 +541,11 @@ impl Member {
         // The swing and the controls go first, so that its first note is right.
         if let Some(effect) = effect {
             if swing != self.note_swing {
-                let quarters = |ticks| ticks as f64 / TICKS_PER_QUARTER as f64;
-                let (step, late) = (quarters(swing.grid.ticks()), quarters(swing.late));
-                if player.set_note_swing(step, late).is_err() {
+                let (step, late) = (swing.grid.ticks(), swing.late);
+                if player
+                    .set_note_swing(step, late, TICKS_PER_QUARTER)
+                    .is_err()
+                {
                     return false;
                 }
                 self.note_swing = swing;
@@ -5495,6 +5497,77 @@ mod tests {
                             assert!(at.abs_diff(*other) <= 1, "{what}: {at} is not {other}");
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// A chord that begins off the beat is heard where swing puts a written note, and so must
+    /// be the first step of its arpeggio, which comes on that very sample or not at all.
+    #[test]
+    fn a_swung_arpeggio_of_a_chord_off_the_beat_starts_with_it() {
+        const STEP: i64 = TICKS_PER_SIXTEENTH;
+        let (plain, _) = chord_and_steps();
+        let effect = plain
+            .track(first(&plain))
+            .unwrap()
+            .effects()
+            .next()
+            .unwrap()
+            .0;
+        for (start, tempo, rate) in [1, 2, 3, 5, 7]
+            .into_iter()
+            .flat_map(|start| [100.0, 128.0, 173.0].map(|tempo| (start, tempo)))
+            .flat_map(|(start, tempo)| [44_100, RATE].map(|rate| (start, tempo, rate)))
+        {
+            let mut chord = plain.clone();
+            let tempo = Tempo::new(tempo).unwrap();
+            chord.apply(Command::SetTempo(tempo)).unwrap();
+            let track = first(&chord);
+            let clip = clip(&chord, track);
+            let notes: Vec<_> = chord.notes().map(|(id, _)| id).collect();
+            for id in notes {
+                chord.apply(Command::RemoveNote(id)).unwrap();
+            }
+            let mut steps = chord.clone();
+            steps.apply(Command::RemoveEffect(effect)).unwrap();
+            let add = |song: &mut Song, pitch, from, to| {
+                let id = song.new_note_id();
+                let note = note_from(pitch, from, to);
+                song.apply(Command::AddNote(clip, id, note)).unwrap();
+            };
+            for pitch in [60, 64, 67] {
+                add(&mut chord, pitch, start * STEP, bar_start(1));
+            }
+            for (place, pitch) in (start..16).zip([60, 64, 67].into_iter().cycle()) {
+                add(
+                    &mut steps,
+                    pitch,
+                    place * STEP,
+                    place * STEP + STEP * 6 / 10,
+                );
+            }
+            // Once through the loop.
+            let frames = (bar_start(1) as f64 * tempo.samples_per_tick(rate.into())) as usize;
+            for (grid, late) in SWINGS {
+                let starts = |song: &Song| {
+                    let song = swung(song, grid, late);
+                    let (mut playback, logs) = recording_at(rate, 256);
+                    playback.band.play_from(0);
+                    playback.band.update(&song, &Sounds::default()).unwrap();
+                    for _ in 0..frames / 256 {
+                        block(&mut playback, 256);
+                    }
+                    let log = log_of(&logs, track);
+                    let log = log.lock().unwrap();
+                    log.starts.clone()
+                };
+                let (heard, expected) = (starts(&chord), starts(&steps));
+                let what = format!("{grid:?} {late} from {start} at {tempo:?}, {rate} Hz");
+                assert_eq!(heard.len(), expected.len(), "{what}");
+                for ((at, pitch), (other, same)) in heard.iter().zip(&expected) {
+                    assert_eq!(pitch, same, "{what}");
+                    assert!(at.abs_diff(*other) <= 1, "{what}: {at} is not {other}");
                 }
             }
         }
