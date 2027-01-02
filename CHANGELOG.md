@@ -21,6 +21,7 @@ The first version. It runs on macOS.
 ### Instruments and sounds
 
 - 124 synth sounds, and a synth with up to four waves and panels you can add.
+- An electric piano that rings like a bell when played softly and growls when played hard, with four sounds.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.

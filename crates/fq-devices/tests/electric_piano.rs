@@ -324,7 +324,7 @@ fn chord(notes: usize) -> Vec<TimedEvent> {
 }
 
 #[test]
-fn thirty_two_notes_sound_and_a_thirty_third_does_not_click() {
+fn thirty_two_notes_sound_at_once() {
     assert_eq!(NOTES, 32);
     let settings = [set(0, BELL, 0.0), set(0, GROWL, 0.0)];
     let mut events = settings.to_vec();
@@ -335,18 +335,34 @@ fn thirty_two_notes_sound_and_a_thirty_third_does_not_click() {
         let size = size_of(&full[4_800..], hertz(36 + 2 * i), RATE);
         assert!(size > 0.01, "note {i}: {size}");
     }
+}
 
-    // A 33rd takes the place of another.
-    events.push(on(12_000, 32, 85, 100));
-    let more = render(&mut ready(RATE), &events, 24_000, &[256]).0;
-    assert_eq!(more[..12_000], full[..12_000]);
-    assert!(size_of(&more[14_400..], hertz(85), RATE) > 0.01);
-    // A click is a jump that a smooth sound does not make. Count what changes between the
-    // two, which is the note that goes and the one that comes.
+#[test]
+fn a_note_that_makes_way_fades_and_does_not_click() {
+    let settings = [set(0, BELL, 0.0), set(0, GROWL, 0.0)];
+    // The first is the lowest and the softest of 32, so it is the one that makes way.
+    let mut events = settings.to_vec();
+    events.push(on(0, 0, 36, 100));
+    events.extend((1..32).map(|i| on(0, i, 36 + i as u8, 127)));
+    // It goes where its own wave is furthest from the middle, which a sudden stop would show.
+    let mut alone = settings.to_vec();
+    alone.push(on(0, 0, 36, 100));
+    let alone = render(&mut ready(RATE), &alone, 14_400, &[256]).0;
+    let at = (12_000..13_000)
+        .max_by(|a, b| alone[*a].abs().total_cmp(&alone[*b].abs()))
+        .unwrap();
+    assert!(alone[at].abs() > 0.05, "{}", alone[at]);
+
+    let full = render(&mut ready(RATE), &events, 14_400, &[256]).0;
+    // The 33rd is too soft to hear, so that all that changes is the note that goes.
+    events.push(on(at, 32, 84, 1));
+    let more = render(&mut ready(RATE), &events, 14_400, &[256]).0;
+    assert_eq!(more[..at], full[..at]);
     let change: Vec<f32> = more.iter().zip(&full).map(|(a, b)| a - b).collect();
+    assert!(peak(&change) > 0.05, "no note made way");
     let jumps = change.windows(2).map(|w| (w[1] - w[0]).abs());
     let most = jumps.fold(0.0, f32::max);
-    assert!(most < 0.05, "a jump of {most}");
+    assert!(most < 0.005, "a jump of {most}");
 }
 
 #[test]
