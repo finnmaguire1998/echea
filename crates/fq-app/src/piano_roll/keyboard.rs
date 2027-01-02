@@ -53,6 +53,10 @@ impl PianoRoll {
     /// whether it means anything here.
     pub fn command_arrow(&mut self, key: Key, shift: bool) -> bool {
         let is_sideways = matches!(key, Key::Left | Key::Right);
+        if is_sideways && self.lane_place().is_some() && !self.is_dragging() {
+            self.lane_sideways(key == Key::Right, shift, false, true);
+            return true;
+        }
         if !is_sideways || self.chosen.is_empty() || self.is_dragging() {
             return false;
         }
@@ -233,7 +237,10 @@ impl PianoRoll {
                 } else if let Some((id, _)) = self.note_here() {
                     self.commands.push(Command::RemoveNote(id));
                 } else if self.places_chords() {
-                    self.place_chord(self.pitch, self.tick);
+                    let pitch = self.kept(self.pitch);
+                    if self.place_chord(pitch, self.tick) {
+                        self.pitch = pitch;
+                    }
                     // Not chosen, so the arrows carry on along the grid.
                     self.chosen.clear();
                 } else if let Some((id, note)) = self.new_note(self.kept(self.pitch), self.tick) {

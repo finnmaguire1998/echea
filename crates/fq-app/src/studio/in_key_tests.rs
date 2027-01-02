@@ -248,3 +248,23 @@ fn drum_tracks_do_not_count_towards_the_key() {
     assert!(!t.notes().is_empty());
     assert_eq!(t.studio.likely_keys(), before);
 }
+
+#[test]
+fn a_recorded_chord_is_the_notes_that_were_heard() {
+    let mut t = playing_in(0);
+    run(&mut t, KeyChoice::Chords);
+    t.studio.run(ActionId::Record, false, &mut t.text);
+    letter(&mut t, 0, true);
+    let heard = sounding(&t);
+    assert_eq!(heard.len(), 3);
+    t.listen(9_600);
+    letter(&mut t, 0, false);
+    t.listen(4_800);
+    t.studio.update();
+    t.studio.run(ActionId::Record, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    let mut pitches: Vec<_> = t.notes().iter().map(|n| n.0).collect();
+    pitches.sort_unstable();
+    assert_eq!(pitches, heard);
+}

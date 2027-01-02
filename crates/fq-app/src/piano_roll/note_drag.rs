@@ -8,6 +8,19 @@ impl PianoRoll {
     pub(super) fn follow_drag(&mut self) {
         let Some(drag) = &self.drag else { return };
         let (now, kind, outside) = (drag.now, drag.kind, drag.outside);
+        if let DragKind::Stretch(fixed) = kind {
+            // The notes are not what is held, so only the held end of them is followed.
+            let span = note_edits::span(&drag.placed);
+            let end = match fixed {
+                Edge::Start => span.end,
+                Edge::End => span.start,
+            };
+            if outside {
+                let moved = self.across.show(end as f64..end as f64);
+                self.moved(moved, false);
+            }
+            return;
+        }
         let held = drag.tick as i64;
         let held = match kind {
             DragKind::Move => held - drag.note.start + now.start,
@@ -25,7 +38,7 @@ impl PianoRoll {
         let start = match kind {
             DragKind::Move => now.start + (held - now.start) / part * part,
             DragKind::Start => now.start,
-            DragKind::End | DragKind::Draw => now.end() - part,
+            DragKind::End | DragKind::Draw | DragKind::Stretch(_) => now.end() - part,
         };
         self.reveal(now.pitch, start..(start + part).min(now.end()));
         // At either end a moved note can go no further, so the rest of it can show too.
@@ -63,6 +76,13 @@ impl PianoRoll {
             return self.commands.push(Command::RemoveNote(drag.id));
         }
         self.commands.extend(drag.commands);
+        if matches!(drag.kind, DragKind::Stretch(_)) {
+            // The same notes stay chosen.
+            if drag.changed {
+                self.chosen = drag.placed.iter().map(|(id, _)| *id).collect();
+            }
+            return;
+        }
         // A click means only this one, even if others were chosen with it.
         self.choose(drag.id, drag.now);
         if drag.changed {
@@ -186,6 +206,9 @@ impl PianoRoll {
 
     pub(super) fn press(&mut self, size: Size, point: [f32; 2], clicks: u32, held: Modifiers) {
         let grid = self.grid(size.area());
+        if let Some(fixed) = self.handle_at(size.area(), point) {
+            return self.press_handle(size, point, fixed, held.command);
+        }
         if self.lane_area(size.area()).contains(point) {
             match self.lane().control() {
                 Some(kind) => self.press_lane(kind, size, point, held.command),
@@ -237,7 +260,8 @@ impl PianoRoll {
         // Two quick clicks can be on different things, which is not a double click.
         let is_double = clicks == 2 && self.pressed_note == on;
         self.pressed_note = on;
-        let adds = self.draws || is_double;
+        // A chord takes one click, with Draw or without.
+        let adds = self.draws || is_double || self.places_chords();
         match old {
             Some(target) if held.shift => {
                 self.pasted_to_end = false;
@@ -385,6 +409,14 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         drag.point = point;
         drag.outside = !self.grid(size.area()).contains(point);
+        if let DragKind::Stretch(fixed) = drag.kind {
+            // The handle is above the grid, so only the sides count.
+            let grid = self.grid(size.area());
+            drag.outside = !(grid.x..=grid.x + grid.w).contains(&point[0]);
+            self.stretch_to(&mut drag, fixed, size, point[0]);
+            self.drag = Some(drag);
+            return self.follow_drag();
+        }
         let by = at - drag.tick;
         let far = (by * self.across.scale()).abs() >= SLACK;
         drag.moved |= far;
@@ -432,7 +464,7 @@ impl PianoRoll {
             DragKind::End if changes_time => {
                 self.stretch(&drag.group, (drag.id, note), Edge::End, by, free)
             }
-            DragKind::Start | DragKind::End => drag.group.clone(),
+            DragKind::Start | DragKind::End | DragKind::Stretch(_) => drag.group.clone(),
         };
         let held = placed.iter().find(|(id, _)| *id == drag.id);
         let now = held.map_or(note, |(_, note)| *note);

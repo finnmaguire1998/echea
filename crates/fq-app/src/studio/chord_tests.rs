@@ -222,3 +222,125 @@ fn a_name_takes_no_click_while_chords_are_not_being_placed() {
     });
     assert!(t.studio.tree.popup().is_some());
 }
+
+#[test]
+fn one_click_places_a_chord_with_draw_as_it_first_is() {
+    let mut t = Test::as_opened(None);
+    act(&mut t, ActionId::Key(KeyChoice::Root(0)));
+    note(&mut t, NoteAction::Chords);
+    t.click(60, 0);
+    assert_eq!(pitches(&t), [60, 64, 67]);
+}
+
+#[test]
+fn placing_a_chord_leaves_the_notes_there_as_they_are() {
+    // A later note, and one that already sounds, of the chord's E.
+    for (from, to, click) in [(1, 1, 0), (0, 5, 2)] {
+        let mut t = Test::new();
+        act(&mut t, ActionId::Key(KeyChoice::Root(0)));
+        let points = (t.point(64, from, 0.1), t.point(64, to, 0.9));
+        t.drag(points.0, points.1);
+        // So that the chord is long.
+        let points = (t.point(72, 0, 0.1), t.point(72, 7, 0.9));
+        t.drag(points.0, points.1);
+        note(&mut t, NoteAction::Chords);
+        let before = t.notes();
+        t.click(60, click);
+        let after = t.notes();
+        assert!(
+            before.iter().all(|n| after.contains(n)),
+            "{before:?} {after:?}"
+        );
+        assert!(after.len() > before.len());
+    }
+}
+
+#[test]
+fn enter_on_a_row_outside_the_key_places_a_chord_of_the_key() {
+    let mut t = placing();
+    act(&mut t, ActionId::Key(KeyChoice::Keep));
+    t.click(60, 0);
+    t.key(Key::Escape);
+    for _ in 0..5 {
+        t.key(Key::Right);
+    }
+    t.key(Key::Up);
+    t.key(Key::Enter);
+    let key = fq_model::Key::new(0, fq_model::Scale::Major);
+    assert_eq!(t.notes().len(), 6);
+    assert!(
+        pitches(&t).iter().all(|pitch| key.contains(*pitch)),
+        "{:?}",
+        pitches(&t)
+    );
+}
+
+fn roll(t: &Test) -> &PianoRoll {
+    let roll = t.studio.tree.get::<PianoRoll>(t.studio.ids.roll);
+    roll.expect("the roll")
+}
+
+#[test]
+fn the_chord_under_the_pointer_is_shown_before_it_is_placed() {
+    let mut t = placing();
+    t.scroll_to(62, 0);
+    let point = t.point(62, 0, 0.5);
+    t.send(Event::PointerMove { point });
+    let size = t.studio.tree.rect(t.studio.ids.roll);
+    let size = fq_ui::tree::Size {
+        w: size.w,
+        h: size.h,
+    };
+    assert_eq!(roll(&t).previewed(size), [62, 65, 69]);
+    assert!(t.notes().is_empty());
+}
+
+#[test]
+fn clicking_a_chord_in_the_row_tries_it() {
+    let mut t = placing();
+    let chips = roll(&t).chord_chips(t.studio.tree.rect(t.studio.ids.roll));
+    let point = chips[4];
+    t.down(point);
+    t.send(Event::PointerUp { point });
+    assert!(t.notes().is_empty());
+    t.click(60, 0);
+    assert_eq!(named(&t), ["G"]);
+}
+
+#[test]
+fn the_name_menu_spreads_a_chord_out() {
+    let mut t = placing();
+    t.click(60, 0);
+    choose(&mut t, ChordKind::ALL.len() + 3);
+    assert_eq!(pitches(&t), [60, 67, 76]);
+    assert_eq!(named(&t), ["C"]);
+}
+
+#[test]
+fn more_can_change_the_chosen_chord() {
+    let mut t = placing();
+    t.click(60, 0);
+    note(&mut t, NoteAction::ChangeChord);
+    assert!(t.studio.tree.popup().is_some());
+}
+
+#[test]
+fn the_row_and_the_menu_fit_the_smallest_window() {
+    let mut t = placing();
+    t.resize((640.0, 420.0));
+    let rect = t.studio.tree.rect(t.studio.ids.roll);
+    let chips = roll(&t).chord_chips(rect);
+    assert_eq!(chips.len(), 7);
+    for [x, y] in chips {
+        assert!(x > 0.0 && x < 640.0 && y > 0.0 && y < 420.0, "{x} {y}");
+    }
+    note(&mut t, NoteAction::ChooseAll);
+    t.click(60, 0);
+    note(&mut t, NoteAction::ChangeChord);
+    let (_, menu) = t.studio.tree.popup().expect("the chord's menu");
+    assert!(menu.x >= 0.0 && menu.y >= 0.0, "{menu:?}");
+    assert!(
+        menu.x + menu.w <= 640.0 && menu.y + menu.h <= 420.0,
+        "{menu:?}"
+    );
+}

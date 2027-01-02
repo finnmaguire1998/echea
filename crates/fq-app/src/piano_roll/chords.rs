@@ -265,13 +265,28 @@ impl PianoRoll {
             tick
         };
         let (length, velocity) = self.last;
-        let length = length.max(self.grid.ticks()).min(self.length - start);
+        let mut length = length.max(self.grid.ticks()).min(self.length - start);
         let shape = self.shape;
         let voicing =
             self.chord_at(pitch)
                 .voicing(pitch, usize::from(shape.inversion), shape.spread);
         let pitches = voicing.unwrap_or_default();
-        let notes = pitches.pitches().iter().map(|&pitch| Note {
+        // No note that is there changes. A pitch that already sounds is left out, and the
+        // chord ends where the next note of one of its pitches starts.
+        let there = |pitch| {
+            let notes = self.notes.iter().map(|(_, note)| *note);
+            notes.filter(move |note| note.pitch == pitch)
+        };
+        let mut free = Vec::with_capacity(pitches.pitches().len());
+        for &pitch in pitches.pitches() {
+            if there(pitch).any(|note| note.start <= start && note.end() > start) {
+                continue;
+            }
+            let later = there(pitch).filter(|note| note.start > start);
+            length = later.fold(length, |length, note| length.min(note.start - start));
+            free.push(pitch);
+        }
+        let notes = free.into_iter().map(|pitch| Note {
             pitch,
             start,
             length,
@@ -513,7 +528,7 @@ impl PianoRoll {
             });
         }
         if ring && self.note_here().is_none() {
-            return self.chord_notes(self.pitch, self.tick);
+            return self.chord_notes(self.kept(self.pitch), self.tick);
         }
         Vec::new()
     }
@@ -533,5 +548,22 @@ impl PianoRoll {
             Some((name, [area.x + area.w / 2.0, area.y + area.h / 2.0]))
         });
         named.collect()
+    }
+}
+
+#[cfg(test)]
+impl PianoRoll {
+    /// The pitches of the chord shown faintly under the pointer, in a roll of this size.
+    pub fn previewed(&self, size: Size) -> Vec<u8> {
+        let notes = self.chord_preview(size, true, false);
+        notes.iter().map(|(_, note)| note.pitch).collect()
+    }
+
+    /// The middle of each chord of the row, in a roll.
+    pub fn chord_chips(&self, roll: Rect) -> Vec<[f32; 2]> {
+        let chips = self.chord_row(self.grid(roll)).into_iter();
+        chips
+            .map(|(_, chip)| [chip.x + chip.w / 2.0, chip.y + chip.h / 2.0])
+            .collect()
     }
 }
