@@ -59,7 +59,7 @@ impl PianoRoll {
         if let Some(drag) = self.end_drag.take() {
             self.fit_content();
             if drag.now != self.length {
-                self.new_length = Some(drag.now);
+                self.new_length = Some(self.repeat_ending_at(drag.now));
             }
             return;
         }

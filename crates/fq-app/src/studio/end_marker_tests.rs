@@ -259,3 +259,34 @@ fn the_side_drags_the_end_in_steps_too() {
     drag_side(&mut t, 36, length + bar_start(2));
     assert_eq!(times(&t).loop_length, length + bar_start(2));
 }
+
+#[test]
+fn with_a_later_repeat_the_end_goes_where_it_is_dragged() {
+    let mut t = Test::new();
+    // A bar that plays once, then a bar that repeats.
+    let new = ClipTimes {
+        length: bar_start(6),
+        loop_start: bar_start(1),
+        loop_length: bar_start(1),
+        ..times(&t)
+    };
+    set_times(&mut t, new);
+    let drag_end = |t: &mut Test, tick: i64| {
+        let [x, y] = numbers(t, times(t).content_end());
+        let (from, to) = ([x - 3.0, y], numbers(t, tick));
+        t.send(Event::PointerDown {
+            point: from,
+            clicks: 1,
+            modifiers: NONE,
+        });
+        t.send(Event::PointerMove { point: to });
+        t.send(Event::PointerUp { point: to });
+    };
+    drag_end(&mut t, bar_start(3));
+    assert_eq!(times(&t).content_end(), bar_start(3));
+    assert_eq!(times(&t).loop_start, bar_start(1));
+    // Never to where the repeat starts, or before it.
+    drag_end(&mut t, 0);
+    assert_eq!(times(&t).content_end(), bar_start(2));
+    assert_eq!(times(&t).length, bar_start(6));
+}

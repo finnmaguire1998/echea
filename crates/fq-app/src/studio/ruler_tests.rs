@@ -225,3 +225,28 @@ fn option_shift_drag_slides_the_notes_inside_the_clip() {
     assert!(t.undo());
     assert_eq!(*t.studio.song(), before);
 }
+
+#[test]
+fn option_shift_drag_slides_the_notes_earlier_in_a_clip_at_the_start_of_the_song() {
+    let mut t = two_notes();
+    let old = times(&t);
+    assert_eq!(old.start, 0);
+    let from = t.row_point(0, bar_start(1));
+    let to = t.row_point(0, bar_start(1) / 2);
+    let held = Modifiers {
+        shift: true,
+        word: true,
+        ..NONE
+    };
+    t.send(Event::PointerDown {
+        point: from,
+        clicks: 1,
+        modifiers: held,
+    });
+    t.send(Event::PointerMove { point: to });
+    t.send(Event::PointerUp { point: to });
+    let now = times(&t);
+    assert_eq!((now.start, now.length), (old.start, old.length));
+    // Half a bar earlier, so the clip begins half a bar into its notes.
+    assert_eq!(now.offset, bar_start(1) / 2);
+}

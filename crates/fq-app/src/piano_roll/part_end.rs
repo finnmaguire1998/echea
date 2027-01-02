@@ -11,7 +11,16 @@ impl PianoRoll {
     /// The length that a drag of the end would give, while it lasts.
     pub fn dragged_end(&self) -> Option<i64> {
         let drag = self.end_drag.as_ref().filter(|drag| drag.moved)?;
-        (drag.now != self.length).then_some(drag.now)
+        (drag.now != self.length).then(|| self.repeat_ending_at(drag.now))
+    }
+
+    /// How long the repeat is if the notes of the clip end at `end`.
+    pub(super) fn repeat_ending_at(&self, end: i64) -> i64 {
+        end - self.repeat_start()
+    }
+
+    fn repeat_start(&self) -> i64 {
+        self.times.map_or(0, |times| times.loop_start)
     }
 
     /// Where the end of the part is drawn.
@@ -60,7 +69,7 @@ impl PianoRoll {
     pub(super) fn drag_end(&mut self, size: Size, point: [f32; 2]) {
         let grid = self.grid(size.area());
         let at = self.across.at(point[0] - grid.x);
-        let length = self.length;
+        let (length, repeat_start) = (self.length, self.repeat_start());
         let Some(drag) = &mut self.end_drag else {
             return;
         };
@@ -75,7 +84,9 @@ impl PianoRoll {
             bar_start(1)
         };
         let units = (at / unit as f64).round() as i64;
-        drag.now = units.clamp(1, Song::LONGEST / unit) * unit;
+        // The repeat stays at least this long.
+        let first = repeat_start / unit + 1;
+        drag.now = units.clamp(first, (Song::LONGEST / unit).max(first)) * unit;
         // Room for one more bar, so that there is somewhere to scroll to.
         let content = drag.now.max(length) + bar_start(1);
         let scale = drag.scale;

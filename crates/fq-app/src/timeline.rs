@@ -1149,12 +1149,11 @@ impl Timeline {
         }
         if drag.slips {
             let by = (at - drag.tick).round() as i64;
-            let from = drag.old.start;
-            // By whole steps of the grid, unless Command is held.
+            // By whole steps of the grid, earlier or later, unless Command is held.
             let by = if drag.free {
                 by
             } else {
-                grid.nearest((from + by).max(0)) - from
+                grid.nearest(by.abs()) * by.signum()
             };
             drag.now = drag.old.slipped(by).unwrap_or(drag.now);
             return;

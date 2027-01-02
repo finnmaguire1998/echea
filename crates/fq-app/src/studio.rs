@@ -2837,7 +2837,8 @@ fn length_message(before: &Song, song: &Song, id: ClipId) -> String {
     let times = clip.times();
     let part = times.loop_length;
     let length = part_length::words(part);
-    let hides = part < old.times().loop_length && clip.notes().any(|(_, note)| note.start >= part);
+    let end = times.content_end();
+    let hides = part < old.times().loop_length && clip.notes().any(|(_, note)| note.start >= end);
     if hides {
         format!("This clip is now {length} long. Notes after that are hidden, not deleted.")
     } else if times.length > part {
