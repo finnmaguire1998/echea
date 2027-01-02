@@ -451,6 +451,8 @@ pub struct Chosen<'a> {
 pub struct Outcome {
     pub changed: Vec<(NoteId, Note)>,
     pub added: Vec<Note>,
+    /// For Add notes, the note that each added one is a copy of, in the same order.
+    pub copied_from: Vec<NoteId>,
     pub removed: Vec<NoteId>,
     /// New movements of one kind for a note, in place of those it had.
     pub moves: Vec<Moved>,
@@ -560,6 +562,7 @@ struct Change {
     notice: Option<&'static str>,
     /// New notes that there was no place for.
     left_out: usize,
+    copied_from: Vec<NoteId>,
 }
 
 impl From<Vec<Made>> for Change {
@@ -816,12 +819,14 @@ fn settle(old: &[(NoteId, Note)], change: Change) -> Outcome {
         moves,
         notice,
         left_out,
+        copied_from,
     } = change;
     let mut outcome = Outcome {
         removed,
         moves,
         notice,
         left_out,
+        copied_from,
         ..Outcome::default()
     };
     let ids = (NOT_YET..).map(NoteId::new);

@@ -29,6 +29,8 @@ The first version. It runs on macOS.
 
 - Up to 16 synth and drum tracks, with clips on a timeline and a loop.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
+- Switch notes off without deleting them.
+- Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
@@ -38,6 +40,7 @@ The first version. It runs on macOS.
 - Add a second note above or below each one, for octaves, fifths and thirds.
 - Move or copy a drum pad to a track of its own.
 - A mixer with volume, pan, mute, solo and level meters.
+- Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 
 ### The app

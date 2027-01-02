@@ -193,7 +193,7 @@ fn a_click_on_the_ruler_or_an_empty_place_moves_the_cursor() {
 fn the_top_bar_shows_the_cursor_while_stopped() {
     let mut t = Test::new();
     let shown = |t: &Test| {
-        let label = t.studio.tree.get::<Label>(t.studio.ids.position);
+        let label = t.studio.tree.get::<Position>(t.studio.ids.position);
         label.unwrap().text().to_owned()
     };
     t.click_ruler(1);

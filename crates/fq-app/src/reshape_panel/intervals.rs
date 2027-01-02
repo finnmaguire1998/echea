@@ -1,13 +1,16 @@
 //! The controls of Add notes.
 
-use fq_ui::tree::{Action, Tree, WidgetId};
+use fq_ui::{
+    slider::Slider,
+    tree::{Action, Tree, WidgetId},
+};
 
 use super::{Fits, number, slider, turn};
 use crate::{
     label::Label,
     reshape::{
         Tool,
-        intervals::{AddNotes, FURTHEST, name},
+        intervals::{AddNotes, furthest, name},
     },
 };
 
@@ -24,7 +27,8 @@ impl Controls {
     /// Adds them, in the order for the Tab key.
     pub fn new(tree: &mut Tree, parent: WidgetId) -> Self {
         let distance = |tree: &mut Tree, unit| {
-            let range = f64::from(-FURTHEST)..=f64::from(FURTHEST);
+            let most = f64::from(furthest(12));
+            let range = -most..=most;
             tree.add(parent, slider("Distance", unit, range, 12.0).centered())
         };
         let loudness = AddNotes::default().loudness.into();
@@ -46,12 +50,18 @@ impl Controls {
         let Tool::AddNotes(add) = tool else {
             return Vec::new();
         };
-        let distance = add.distance.unwrap_or(fits.octave);
+        let most = furthest(fits.octave);
+        let distance = add.distance.unwrap_or(fits.octave).clamp(-most, most);
         let shown = if fits.keyed {
             self.steps
         } else {
             self.semitones
         };
+        let slider = tree.get_mut::<Slider>(shown);
+        // Not a new slider, which would let go of a drag.
+        slider
+            .expect("this widget is a slider")
+            .set_range(f64::from(-most)..=f64::from(most));
         turn(tree, shown, distance.into());
         turn(tree, self.loudness, add.loudness.into());
         let label = tree.get_mut::<Label>(self.name);

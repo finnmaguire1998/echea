@@ -1,5 +1,6 @@
 //! Add notes, used as a person would.
 
+use fq_model::{NoteId, NoteMoves};
 use fq_ui::slider::Slider;
 
 use super::{
@@ -97,6 +98,35 @@ fn with_a_key_the_distance_is_in_its_steps() {
         t.studio.tree.rect(t.studio.reshape.intervals.semitones).h,
         0.0
     );
+}
+
+#[test]
+fn with_a_key_the_distance_stops_at_two_octaves() {
+    let mut t = with(&LINE);
+    in_c(&mut t);
+    add_notes(&mut t);
+    let steps = t.studio.reshape.intervals.steps;
+    t.turn_dial(steps, Key::End);
+    assert_eq!(t.said(), "2 octaves up");
+    t.turn_dial(steps, Key::Home);
+    assert_eq!(t.said(), "2 octaves down");
+}
+
+#[test]
+fn a_copy_of_a_switched_off_note_is_switched_off_too() {
+    let mut t = with(&LINE);
+    let command = Command::SwitchNote(NoteId::new(0), false);
+    t.studio.apply(command);
+    t.studio.refresh();
+    add_notes(&mut t);
+    let song = t.studio.song();
+    let heard: Vec<_> = song
+        .notes()
+        .map(|(id, note)| (note.pitch, song.note_moves(id).is_none_or(NoteMoves::is_on)))
+        .collect();
+    for (pitch, on) in [(60, false), (72, false), (64, true), (76, true)] {
+        assert!(heard.contains(&(pitch, on)), "{heard:?}");
+    }
 }
 
 #[test]

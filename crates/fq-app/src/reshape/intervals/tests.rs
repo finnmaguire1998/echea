@@ -18,7 +18,7 @@ fn pitches(notes: &[Note]) -> Vec<u8> {
 #[test]
 fn every_note_gets_one_copy_at_every_distance_and_none_is_changed() {
     let given = [note(60, 0, 2 * S), note(64, 3 * S, 7 * S)];
-    for distance in -FURTHEST..=FURTHEST {
+    for distance in -24..=24 {
         let outcome = Given::new(&given).outcome(tool(distance));
         assert!(outcome.changed.is_empty() && outcome.removed.is_empty());
         if distance == 0 {
@@ -134,4 +134,14 @@ fn distances_have_their_usual_names() {
     assert_eq!(name(9, 7), "Octave + third up");
     assert_eq!(name(1, 5), "1 step up");
     assert_eq!(name(7, 5), "Octave + 2 steps up");
+}
+
+#[test]
+fn in_a_key_it_still_reaches_no_further_than_two_octaves() {
+    for (scale, furthest) in [(Scale::Major, 14), (Scale::MajorPentatonic, 10)] {
+        let given = Given::new(&[note(60, 0, S)]).in_key(Key::new(0, scale));
+        assert_eq!(2 * octave(Some(Key::new(0, scale))), furthest);
+        assert_eq!(pitches(&given.outcome(tool(24)).added), [84]);
+        assert_eq!(pitches(&given.outcome(tool(-24)).added), [36]);
+    }
 }

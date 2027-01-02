@@ -9,9 +9,6 @@ use super::{Change, Chosen, steps_from};
 #[cfg(test)]
 mod tests;
 
-/// The furthest that a copy can be, either way.
-pub const FURTHEST: i32 = 24;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AddNotes {
     /// Semitones, or steps of the key. Without one, it is an octave up.
@@ -34,17 +31,24 @@ pub fn octave(key: Option<Key>) -> i32 {
     key.map_or(12, |key| key.steps_between(0, 12) as i32)
 }
 
+/// The furthest that a copy can be, either way: two octaves.
+pub fn furthest(octave: i32) -> i32 {
+    2 * octave
+}
+
 /// A copy of each note, unless it would leave the pitches or cover a note.
 pub(super) fn add_notes(notes: &[(NoteId, Note)], chosen: &Chosen, add: AddNotes) -> Change {
     let mut change = Change::default();
     let octave = octave(chosen.key);
-    let distance = add.distance.unwrap_or(octave);
+    // A key can be chosen after the distance was.
+    let most = furthest(octave);
+    let distance = add.distance.unwrap_or(octave).clamp(-most, most);
     // Where each note starts and ends, by pitch. No two of one pitch overlap.
     let every = chosen.notes.iter().chain(chosen.others);
     let mut taken: BTreeMap<_, _> = every
         .map(|(_, note)| ((note.pitch, note.start), note.end()))
         .collect();
-    for (_, note) in notes {
+    for (id, note) in notes {
         // Whole octaves go by semitones, so that a note outside the key keeps its name.
         let pitch = if distance % octave == 0 {
             steps_from(None, note.pitch, distance / octave * 12)
@@ -62,6 +66,7 @@ pub(super) fn add_notes(notes: &[(NoteId, Note)], chosen: &Chosen, add: AddNotes
         };
         taken.insert((pitch, note.start), note.end());
         let velocity = u32::from(note.velocity) * add.loudness / 100;
+        change.copied_from.push(*id);
         change.added.push(Note {
             pitch,
             velocity: velocity.clamp(1, 127) as u8,

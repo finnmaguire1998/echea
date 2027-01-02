@@ -2,7 +2,8 @@
 //!
 //! A clip keeps these beside its notes, under the id of the note. So a note that does not move
 //! costs nothing more, and [`Note`] stays small enough to copy. Anything else that only some
-//! notes have can be kept in the same way.
+//! notes have can be kept in the same way. So whether a note is switched off is kept here too,
+//! and everything that takes a note's movements along takes that along.
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -44,6 +45,7 @@ pub struct NoteMoves {
     pitch: Vec<(i64, i16)>,
     brightness: Vec<(i64, i16)>,
     loudness: Vec<(i64, i16)>,
+    off: bool,
 }
 
 impl NoteMoves {
@@ -65,6 +67,16 @@ impl NoteMoves {
         self
     }
 
+    /// Whether the note is heard. It is unless it was switched off.
+    pub fn is_on(&self) -> bool {
+        !self.off
+    }
+
+    pub fn with_on(mut self, on: bool) -> Self {
+        self.off = !on;
+        self
+    }
+
     /// Returns the points that were there.
     fn replace(&mut self, kind: NoteMoveKind, points: Vec<(i64, i16)>) -> Vec<(i64, i16)> {
         let old = match kind {
@@ -83,8 +95,9 @@ impl NoteMoves {
             .sum()
     }
 
+    /// Whether there is nothing to keep: no points, and the note is on.
     pub fn is_empty(&self) -> bool {
-        self.count() == 0
+        self.count() == 0 && !self.off
     }
 
     /// The value at a time in the note.
@@ -105,7 +118,8 @@ impl NoteMoves {
     /// The movements of both halves of a note that is cut at this time in it. The second half
     /// starts at the value that the note had there, to the nearest cent or percent.
     pub fn split(&self, at: i64) -> (Self, Self) {
-        let (mut first, mut second) = (Self::default(), Self::default());
+        let off = Self::default().with_on(!self.off);
+        let (mut first, mut second) = (off.clone(), off);
         for kind in NoteMoveKind::ALL {
             let points = self.points(kind);
             if points.is_empty() {
@@ -161,7 +175,7 @@ impl ByNote {
         self.moves.get(&id)
     }
 
-    /// Without points, there is nothing to keep.
+    /// With nothing in them, there is nothing to keep.
     pub fn set(&mut self, id: NoteId, moves: Arc<NoteMoves>) {
         self.remove(id);
         if !moves.is_empty() {
@@ -188,7 +202,12 @@ impl Clip {
         self.note_moves.get(id).map(|moves| &**moves)
     }
 
-    /// The notes that move by themselves. A copy of what is shared here costs little.
+    /// Whether one of its notes is heard. Also true for a note that it does not have.
+    pub fn is_on(&self, id: NoteId) -> bool {
+        self.note_moves(id).is_none_or(NoteMoves::is_on)
+    }
+
+    /// The notes that move by themselves or are off. A copy of what is shared here costs little.
     pub fn moving_notes(&self) -> impl Iterator<Item = (NoteId, &Arc<NoteMoves>)> {
         self.note_moves.moves.iter().map(|(id, moves)| (*id, moves))
     }
@@ -228,6 +247,22 @@ impl Song {
     /// How a note moves by itself. `None` if it does not.
     pub fn note_moves(&self, id: NoteId) -> Option<&NoteMoves> {
         self.clip(*self.clip_of.get(&id)?)?.note_moves(id)
+    }
+
+    /// Whether a note is heard. Also true for a note that is not there.
+    pub fn is_on(&self, id: NoteId) -> bool {
+        self.note_moves(id).is_none_or(NoteMoves::is_on)
+    }
+
+    /// See [`Command::SwitchNote`].
+    pub(crate) fn switch_note(&mut self, id: NoteId, on: bool) -> Result<Command, EditError> {
+        let clip_id = self.clip_with(id)?;
+        let clip = self.clip(clip_id).ok_or(EditError::MissingClip)?;
+        let was = clip.is_on(id);
+        let moves = clip.note_moves(id).cloned().unwrap_or_default();
+        self.clip_mut(clip_id)?
+            .set_note_moves(id, moves.with_on(on));
+        Ok(Command::SwitchNote(id, was))
     }
 
     /// Makes commands that take notes out and put them back under the same id keep how those
@@ -606,5 +641,69 @@ mod tests {
             history.song().note_moves(ids[0]).unwrap().at(Pitch, 0),
             99.0
         );
+    }
+
+    #[test]
+    fn a_note_is_switched_off_and_on_and_keeps_the_rest() {
+        let (mut song, ids) = song(&[note(60, 0, 4), note(64, 0, 4)]);
+        let original = song.clone();
+        let on = song.apply(Command::SwitchNote(ids[0], false)).unwrap();
+        assert_eq!(on, Command::SwitchNote(ids[0], true));
+        assert!(!song.is_on(ids[0]));
+        assert!(song.is_on(ids[1]));
+        assert_eq!(song.note(ids[0]), Some(note(60, 0, 4)), "it is still there");
+        assert_ne!(song, original, "it is part of the song");
+        song.apply(on).unwrap();
+        assert_eq!(song, original);
+        assert!(song.is_on(ids[0]));
+    }
+
+    #[test]
+    fn an_off_note_stays_off_through_edits_and_when_it_is_put_back() {
+        let (mut song, ids) = song(&[note(60, 0, 4)]);
+        song.apply(Command::SwitchNote(ids[0], false)).unwrap();
+        song.apply(Command::ChangeNote(ids[0], note(61, 4, 2)))
+            .unwrap();
+        // Clearing every movement leaves it off.
+        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![(0, 5)]))
+            .unwrap();
+        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![]))
+            .unwrap();
+        assert!(!song.is_on(ids[0]));
+        let back = song.apply(Command::RemoveNote(ids[0])).unwrap();
+        song.apply(back).unwrap();
+        assert!(!song.is_on(ids[0]));
+        // Nothing may go on top of it.
+        let on_top = Command::AddNote(CLIP, song.new_note_id(), note(61, 4, 2));
+        assert_eq!(song.apply(on_top), Err(EditError::Overlap));
+        assert_eq!(
+            song.apply(Command::SwitchNote(NoteId::new(99), false)),
+            Err(EditError::MissingNote)
+        );
+    }
+
+    #[test]
+    fn both_halves_of_an_off_note_are_off() {
+        let off = NoteMoves::default().with_on(false);
+        let (first, second) = off.split(20);
+        assert!(!first.is_on() && !second.is_on());
+        assert!(!first.is_empty() && first.count() == 0);
+    }
+
+    #[test]
+    fn switching_off_and_on_are_one_undo_step_each() {
+        let mut history = History::default();
+        let id = history.song().new_note_id();
+        history
+            .apply(Command::AddNote(CLIP, id, note(60, 0, 4)))
+            .unwrap();
+        history.end_step();
+        history.apply(Command::SwitchNote(id, false)).unwrap();
+        history.end_step();
+        history.apply(Command::SwitchNote(id, true)).unwrap();
+        assert!(history.undo());
+        assert!(!history.song().is_on(id));
+        assert!(history.undo());
+        assert!(history.song().is_on(id) && history.song().note(id).is_some());
     }
 }
