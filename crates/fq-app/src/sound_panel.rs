@@ -117,6 +117,8 @@ pub struct SoundPanel {
     pad_card: PadCard,
     /// The track is a drum rack.
     is_rack: bool,
+    /// The track holds sound, so it has effects and no instrument.
+    is_sound: bool,
     /// "All drums": the cards are the effects of the track, not of a pad. This and the two
     /// below are not part of the song.
     all_drums: bool,
@@ -479,6 +481,7 @@ impl SoundPanel {
             board,
             pad_card,
             is_rack: false,
+            is_sound: false,
             all_drums: false,
             pad: None,
             also: BTreeSet::new(),
@@ -610,7 +613,7 @@ impl SoundPanel {
         let color = shown.info().color;
         self.shown = match pad {
             Some(pad) => self.place_for(tree, pad.kind(), true),
-            None if self.is_rack => self.shown,
+            None if self.is_rack || self.is_sound => self.shown,
             None => self.place_for(tree, shown.kind(), false),
         };
         let sound = pad.map_or(shown.instrument().1, |pad| pad.instrument().1);
@@ -764,12 +767,19 @@ impl SoundPanel {
     /// Keeps the choice of pad to what the track has.
     fn follow_pads(&mut self, track: &Track) -> bool {
         let several = self.also.len();
-        let was = (self.is_rack, self.pad, self.all_drums, self.bank);
+        let was = (
+            self.is_rack,
+            self.is_sound,
+            self.pad,
+            self.all_drums,
+            self.bank,
+        );
         self.also.retain(|id| pad_of(track, *id).is_some());
         if self.pad.is_some_and(|id| pad_of(track, id).is_none()) {
             self.pad = self.also.pop_first();
         }
         self.is_rack = track.kind() == Track::RACK;
+        self.is_sound = track.is_sound();
         if !self.is_rack {
             (self.pad, self.all_drums) = (None, false);
         } else if self.all_drums {
@@ -787,7 +797,15 @@ impl SoundPanel {
         if !self.is_rack {
             self.also.clear();
         }
-        several != self.also.len() || was != (self.is_rack, self.pad, self.all_drums, self.bank)
+        several != self.also.len()
+            || was
+                != (
+                    self.is_rack,
+                    self.is_sound,
+                    self.pad,
+                    self.all_drums,
+                    self.bank,
+                )
     }
 
     /// Whether the instrument is the synth, which has panels.
@@ -1003,7 +1021,7 @@ impl SoundPanel {
 
     /// Whether the instrument has a card, which "All drums" does not.
     pub fn has_instrument(&self) -> bool {
-        !self.is_rack || (self.pad.is_some() && !self.is_several())
+        !self.is_sound && (!self.is_rack || (self.pad.is_some() && !self.is_several()))
     }
 
     /// The place in the row of an effect that is counted without the one on notes.
@@ -2027,6 +2045,9 @@ fn about_file(sound: &SoundFile, stereo: Option<bool>) -> String {
 
 /// What a track plays, in a few words: its preset, or else its instrument.
 pub fn sound_name(track: &Track) -> String {
+    if track.is_sound() {
+        return "Sound".into();
+    }
     if track.kind() == Track::RACK {
         let kit = rack::kit_of(track);
         let kit = kit.and_then(|id| presets::KITS.iter().find(|kit| kit.id == id));

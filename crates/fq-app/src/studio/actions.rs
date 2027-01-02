@@ -493,6 +493,7 @@ impl<O: Output> Studio<O> {
                     "Lock the chosen clips",
                 );
             }
+            ActionId::FindSound => "Find the sound file of the clip",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -593,6 +594,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddTrack(kind) if kind == Track::SYNTH => "Add a synth track",
             ActionId::AddTrack(_) => "Add a track",
             ActionId::AddSound => "Add a sound file",
+            ActionId::AddPlayed => "Add a sound file played by notes",
             ActionId::ReplaceSound => "Replace the sound",
             ActionId::MuteTrack => {
                 let track = self.song().track(self.tracks.chosen);
@@ -747,9 +749,32 @@ impl<O: Output> Studio<O> {
                 let can = auto_grid::coarser(self.roll().grid_size()).is_some();
                 (can, "There is no coarser grid.")
             }
-            ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::Key(KeyChoice::Part) => {
+                let notes = self.tracks.clip.and_then(|id| self.song().clip(id));
+                (notes.is_some(), CHOOSE_CLIP)
+            }
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
-            ActionId::LockClips => (!self.chosen_for_lock().is_empty(), CHOOSE_CLIP),
+            ActionId::LockClips => {
+                let clip = self.tracks.clip;
+                let sound = clip.is_some_and(|clip| self.song().sound_clip(clip).is_some());
+                let reason = if sound {
+                    "A clip of sound is locked with its track."
+                } else {
+                    CHOOSE_CLIP
+                };
+                (!self.chosen_for_lock().is_empty(), reason)
+            }
+            ActionId::FindSound => {
+                let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
+                (lost, "Choose a missing or damaged clip.")
+            }
+            ActionId::SplitClips => {
+                let chosen = self.tracks.list.timeline().selection();
+                let song = self.song();
+                let is_sound = |id: &fq_model::ClipId| song.sound_clip(*id).is_some();
+                let can = chosen.is_empty() || !chosen.iter().all(is_sound);
+                (can, "A clip of sound cannot be split yet.")
+            }
             ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
@@ -819,6 +844,10 @@ impl<O: Output> Studio<O> {
                 None => (false, "Choose a pad first."),
             },
             // Any track can take one, unless its notes are for drums.
+            ActionId::Preset(_) if self.holds_sound() => (
+                self.song().tracks().count() < Song::MOST_TRACKS,
+                track_list::FULL,
+            ),
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
                 self.may_become(Track::RECORDED),
                 "This track has notes for drums.",
@@ -923,7 +952,7 @@ impl<O: Output> Studio<O> {
                     reason,
                 )
             }
-            ActionId::AddTrack(_) | ActionId::AddSound => {
+            ActionId::AddTrack(_) | ActionId::AddSound | ActionId::AddPlayed => {
                 let count = self.song().tracks().count();
                 (count < Song::MOST_TRACKS, track_list::FULL)
             }
@@ -1039,8 +1068,12 @@ impl<O: Output> Studio<O> {
                 Asked::AddSound => Some(ActionId::AddSound),
                 Asked::ClearSolo => Some(ActionId::ClearSolo),
                 Asked::ClearMutes => Some(ActionId::ClearMutes),
+                Asked::AddPlayed => Some(ActionId::AddPlayed),
                 _ => None,
             };
+        }
+        if id == self.ids.find_file {
+            return Some(ActionId::FindSound);
         }
         if let Some(asked) = self.sound_panel.asked(&self.tree, id, action) {
             return Some(match asked {
@@ -1453,6 +1486,7 @@ impl<O: Output> Studio<O> {
                 let chosen = self.tracks.list.timeline().selection();
                 self.split_clips(&chosen);
             }
+            ActionId::FindSound => self.find_file(),
             ActionId::StartEmpty => self.start_empty(text),
             ActionId::Find => {
                 if self.shell().is_finder_open() {
@@ -1585,7 +1619,8 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::AddTrack(kind) => self.change_tracks(Asked::Add(kind), None, text),
-            ActionId::AddSound => self.files.ask_for_sounds(None, true),
+            ActionId::AddSound => self.put_chosen_files(),
+            ActionId::AddPlayed => self.files.ask_for_sounds(None, true),
             ActionId::ReplaceSound => {
                 let track = self.tracks.chosen;
                 let pad = self.chosen_pad();
@@ -1638,6 +1673,16 @@ impl<O: Output> Studio<O> {
             ActionId::MovePad(way) => {
                 if let Some(pad) = self.sound_panel.pad() {
                     self.move_pad_by(pad, way);
+                }
+            }
+            ActionId::Preset(id) if self.holds_sound() => {
+                let recorded = self.packs.find(id).map(|found| found.item);
+                let built_in = || {
+                    let mut all = crate::instruments::items(&[]).into_iter();
+                    all.find(|item| item.id == id)
+                };
+                if let Some(item) = recorded.or_else(built_in) {
+                    self.add_sound(item, text);
                 }
             }
             ActionId::Preset(id) if self.packs.find(id).is_some() => {

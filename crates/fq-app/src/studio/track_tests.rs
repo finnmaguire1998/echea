@@ -67,7 +67,7 @@ impl Test {
         self.click_on(add);
         let (owner, popup) = self.studio.tree.popup().expect("the menu is open");
         assert_eq!(owner, add);
-        let row = (popup.h - 8.0) / (INSTRUMENTS.len() + 1) as f32;
+        let row = (popup.h - 8.0) / (INSTRUMENTS.len() + 2) as f32;
         let point = [popup.x + 30.0, popup.y + 4.0 + (item as f32 + 0.5) * row];
         self.drag(point, point);
     }

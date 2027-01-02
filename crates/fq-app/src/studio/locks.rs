@@ -8,22 +8,30 @@ use crate::track_list::short_name;
 impl<O: Output> Studio<O> {
     /// The clips that "Lock the chosen clips" is about.
     pub(super) fn chosen_for_lock(&self) -> Vec<ClipId> {
-        let chosen = self.tracks.list.timeline().selection();
+        let mut chosen = self.tracks.list.timeline().selection();
         if chosen.is_empty() {
-            self.tracks.clip.into_iter().collect()
-        } else {
-            chosen
+            chosen = self.tracks.clip.into_iter().collect();
         }
+        self.lockable(&chosen)
+    }
+
+    /// Those of these that have a lock of their own. A clip of sound is locked with its track.
+    fn lockable(&self, clips: &[ClipId]) -> Vec<ClipId> {
+        let song = self.song();
+        let clips = clips.iter().copied();
+        clips.filter(|id| song.sound_clip(*id).is_none()).collect()
     }
 
     /// Whether every one of these is locked, so that the choice is to unlock them.
     pub(super) fn all_locked(&self, clips: &[ClipId]) -> bool {
+        let clips = self.lockable(clips);
         !clips.is_empty() && clips.iter().all(|id| self.song().clip_is_locked(*id))
     }
 
     /// Locks these, or unlocks them if all are locked, as one step to undo. A clip on a locked
     /// track is unlocked with its track.
     pub(super) fn toggle_clip_locks(&mut self, clips: &[ClipId], text: &mut TextSystem) {
+        let clips = &self.lockable(clips);
         let lock = !self.all_locked(clips);
         let song = self.song();
         let mut commands: Vec<_> = clips

@@ -1,7 +1,7 @@
 //! Locked tracks and clips, and a copy of a track without its clips.
 
 use fq_devices::drum_kit;
-use fq_model::{Clip, ClipId, Command, Song, TrackId};
+use fq_model::{Clip, ClipId, Command, Song, SoundClip, SoundFile, SoundTimes, Track, TrackId};
 use fq_time::bar_start;
 
 use super::{context_tests::names, live_tests::STEP, tests::Test, *};
@@ -491,4 +491,39 @@ fn rubbing_across_a_locked_clip_takes_the_notes_of_the_next_one() {
     t.wait(STEP);
     let notes = |id| t.studio.song().clip(id).unwrap().notes().count();
     assert_eq!((notes(ids[0]), notes(ids[1])), (1, 0));
+}
+
+#[test]
+fn a_clip_of_sound_is_not_offered_a_lock_of_its_own() {
+    let mut t = two_tracks();
+    let sound = SoundFile {
+        file: format!("{:016x}.wav", 1),
+        name: "Loop.wav".into(),
+        sample_rate: 48_000,
+        frames: 96_000,
+    };
+    let times = SoundTimes::whole(0, &sound);
+    let song = t.studio.song();
+    let (track, loose) = (song.new_track_id(), song.new_clip_id());
+    let new = Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
+    for command in [
+        Command::AddTrack(track, 2, Box::new(new)),
+        Command::AddSoundClip(track, loose, Box::new(SoundClip { sound, times })),
+    ] {
+        t.studio.apply(command);
+    }
+    // Both kinds chosen: the clip of notes is still locked.
+    let notes = clip(&t);
+    t.studio.tracks.list.timeline().set_others([loose]);
+    run(&mut t, ActionId::LockClips);
+    assert!(t.studio.song().clip_is_locked(notes));
+    // The clip of sound alone: nothing to lock, and it says why.
+    t.studio.tracks.list.timeline().set_others([]);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    let point = t.row_point(2, bar_start(0) + 1);
+    t.secondary(point);
+    assert_eq!(t.studio.chosen_for_lock(), []);
+    let refused = t.studio.refusal(ActionId::LockClips);
+    assert_eq!(refused, Some("A clip of sound is locked with its track."));
 }

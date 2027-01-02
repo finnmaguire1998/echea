@@ -229,6 +229,10 @@ impl Live {
     }
 }
 
+/// Said when someone plays or records on a track of sound.
+pub const NO_NOTES_HERE: &str =
+    "This track plays sound files. Choose a track with an instrument to record notes.";
+
 impl<O: Output> Studio<O> {
     /// Call this before passing on any input, with the time at which it happened.
     pub fn set_input_time(&mut self, nanos: u64) {
@@ -370,6 +374,10 @@ impl<O: Output> Studio<O> {
     fn start_live(&mut self, source: Source, pressed: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
+        if self.holds_sound() {
+            self.note_message = Some(NO_NOTES_HERE.into());
+            return;
+        }
         let play = self.play();
         let velocity = self.keys().velocity();
         for &pitch in self.live.player.press(play, pressed).pitches() {
@@ -469,6 +477,10 @@ impl<O: Output> Studio<O> {
         if self.say_if_locked(self.tracks.chosen) {
             return;
         }
+        if self.holds_sound() {
+            self.note_message = Some(NO_NOTES_HERE.into());
+            return;
+        }
         self.stop_rubbing();
         // Before anything is recorded, so that it is heard where it was asked for.
         self.take_back_output();
@@ -543,22 +555,30 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
-                    }
-                    let rubs = match played {
-                        Played::Note { note, place } => self.live.rub.played(track, note, place),
-                        Played::Stopped { place } => {
-                            self.rubbing_stopped_at(place.total);
-                            false
+                        if self.holds_sound() {
+                            self.note_message = Some(NO_NOTES_HERE.into());
                         }
-                    };
-                    if !rubs {
-                        self.remember(track, played, repeat.clone());
                     }
-                    if let Played::Note { note, place } = played {
-                        self.play_into_set_take(track, note, place);
+                    // A track of sound has no notes to record, rub out or keep.
+                    if !self.song().track(track).is_some_and(Track::is_sound) {
+                        let rubs = match played {
+                            Played::Note { note, place } => {
+                                self.live.rub.played(track, note, place)
+                            }
+                            Played::Stopped { place } => {
+                                self.rubbing_stopped_at(place.total);
+                                false
+                            }
+                        };
+                        if !rubs {
+                            self.remember(track, played, repeat.clone());
+                        }
+                        if let Played::Note { note, place } = played {
+                            self.play_into_set_take(track, note, place);
+                        }
+                        let recorder = &mut self.live.recorder;
+                        recorder.played(track, played, repeat.clone(), now_nanos());
                     }
-                    let recorder = &mut self.live.recorder;
-                    recorder.played(track, played, repeat.clone(), now_nanos());
                     matches!(played, Played::Stopped { .. })
                 }
                 LiveNews::Restarted => {
