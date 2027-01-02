@@ -58,27 +58,41 @@ pub enum Choice {
     Switch,
     /// Puts a copy just after it.
     Duplicate,
+    /// Keeps it, to paste on a track.
+    Copy,
+    /// Keeps the whole row.
+    CopyAll,
     Earlier,
     Later,
     Remove,
 }
 
 impl Choice {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Switch,
         Self::Duplicate,
+        Self::Copy,
+        Self::CopyAll,
         Self::Earlier,
         Self::Later,
         Self::Remove,
     ];
 
     /// What a menu calls it, and whether it can be done to the effect at `place` out of
-    /// `count`, which is on or off. `room` is whether the song has room for another like it.
-    pub fn item(self, place: usize, count: usize, on: bool, room: bool) -> (&'static str, bool) {
+    /// `count`, which is on or off. `room` is whether the song has room for another like it,
+    /// and `on_pad` whether the row is a drum pad's, whose effects are not copied.
+    pub fn item(
+        self,
+        (place, count): (usize, usize),
+        on: bool,
+        (room, on_pad): (bool, bool),
+    ) -> (&'static str, bool) {
         match self {
             Self::Switch if on => ("Turn off", true),
             Self::Switch => ("Turn on", true),
             Self::Duplicate => ("Duplicate", count < Track::MOST_EFFECTS && room),
+            Self::Copy => ("Copy", !on_pad),
+            Self::CopyAll => ("Copy all effects", !on_pad),
             Self::Earlier => ("Move earlier", place > 0),
             Self::Later => ("Move later", place + 1 < count),
             Self::Remove => ("Remove", true),
@@ -98,12 +112,21 @@ pub enum Request {
     Move(usize, usize),
     /// An effect of this type.
     Add(&'static str),
+    /// What was copied, after the other effects of the track.
+    Paste,
     /// Bring this panel of the synth into view.
     ShowPanel(Panel),
     AddPanel(Panel),
     /// Turns it off or on.
     SwitchPanel(Panel),
     RemovePanel(Panel),
+    /// The first wave of the synth that is missing.
+    AddWave,
+    /// Bring the wave at this place into view.
+    ShowWave(usize),
+    /// Turns it off or on.
+    SwitchWave(usize),
+    RemoveWave(usize),
 }
 
 /// What changes the notes before the instrument plays them. Its card is the first one.
@@ -177,9 +200,9 @@ fn setting_items(presets: &[EffectPreset], chosen: Option<usize>) -> Vec<MenuIte
 }
 
 /// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
-fn menu_items(place: usize, count: usize, on: bool, room: bool) -> Vec<MenuItem> {
+fn menu_items(at: (usize, usize), on: bool, room: (bool, bool)) -> Vec<MenuItem> {
     let items = Choice::ALL.map(|choice| {
-        let (name, can) = choice.item(place, count, on, room);
+        let (name, can) = choice.item(at, on, room);
         let item = MenuItem::new(name);
         if can { item } else { item.disabled() }
     });
@@ -234,7 +257,10 @@ impl EffectCard {
             let list = MenuButton::choice(UNKNOWN_SETTING, items.collect(), None);
             tree.add(card, list)
         });
-        let menu = MenuButton::new("Turn on or off, duplicate, move or remove", Vec::new());
+        let menu = MenuButton::new(
+            "Turn on or off, duplicate, copy, move or remove",
+            Vec::new(),
+        );
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
         let mut panel = None;
@@ -355,8 +381,8 @@ impl EffectCard {
     }
 
     /// Makes the card agree with its effect. `place` is where that is on the track, out of
-    /// `count`. `room` is whether the song has room for a copy of it. Returns whether anything
-    /// changed.
+    /// `count`. `room` is whether the song has room for a copy of it, and whether the row is a
+    /// drum pad's. Returns whether anything changed.
     pub fn show(
         &mut self,
         tree: &mut Tree,
@@ -364,7 +390,7 @@ impl EffectCard {
         name: &str,
         (place, count): (usize, usize),
         (color, lit): (u8, bool),
-        room: bool,
+        room: (bool, bool),
     ) -> bool {
         let on = effect.is_on();
         self.on = on;
@@ -373,7 +399,7 @@ impl EffectCard {
         let switch = tree.get_mut::<Switch>(self.switch);
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
-        let mut items = menu_items(place, count, on, room);
+        let mut items = menu_items((place, count), on, room);
         if self.panel.is_some() {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);

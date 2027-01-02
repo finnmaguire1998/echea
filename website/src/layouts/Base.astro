@@ -223,6 +223,9 @@ kbd{font:inherit;font-size:20px;background:var(--tile);border-radius:8px;padding
 .list{columns:4 230px;column-gap:36px;margin-top:clamp(36px,5vw,68px)}
 .list section{padding:0 0 36px;break-inside:avoid}.list h3{font-size:19px;padding-bottom:10px}
 .list li{font-size:15.5px;line-height:1.42;color:var(--faint);padding-block:5px}
+/* On the roadmap each part has its colour, and says how much is in it. */
+#all .list h3::before{content:"";display:inline-block;width:10px;height:10px;margin-right:9px;border-radius:50%;background:var(--c)}
+.list h3 span{color:var(--faint);font-weight:400}
 footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-size:13px;color:var(--faint)}footer .in{padding-block:22px 34px;display:flex;flex-wrap:wrap;align-items:center;gap:0 22px}footer span:first-child{margin-right:auto;padding-block:12px}footer a{text-decoration:none;padding-block:12px}footer a:hover{text-decoration:underline}
 
 /* The way on from the foot of a page. */

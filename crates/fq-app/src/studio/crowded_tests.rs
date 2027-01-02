@@ -1,7 +1,7 @@
 //! Marking low notes that crowd each other, and opening them up.
 
 use fq_devices::{
-    controls::{TUNING_2, WAVE_2_ON},
+    controls::{LEVEL_3, TUNING_2, WAVE_2_ON, WAVE_3_STATE, WAVE_OFF, WAVE_ON},
     drum_kit, sampler,
 };
 use fq_model::{Clip, ClipId, ClipTimes, Command, ControlId, Note, NoteId, Timing, Track, TrackId};
@@ -203,6 +203,26 @@ fn a_wave_that_is_off_is_not_counted() {
     set(&mut t, TUNING_2, -12.0);
     assert_eq!(t.marked_pitches(), [55, 59]);
     set(&mut t, WAVE_2_ON, 0.0);
+    assert_eq!(t.marked_pitches(), NONE);
+}
+
+#[test]
+fn every_wave_that_is_on_is_counted() {
+    let mut t = with(&[(55, 0, 4 * S), (59, 0, 4 * S)]);
+    let synth = t.studio.song().tracks().next().unwrap().1.instrument().0;
+    let set = |t: &mut Test, id: fq_engine::device::ParameterId, value| {
+        t.alter(Command::SetControl(synth, ControlId(id.0), Some(value)));
+    };
+    assert_eq!(t.marked_pitches(), NONE);
+    // It starts an octave down.
+    set(&mut t, WAVE_3_STATE, WAVE_ON);
+    assert_eq!(t.marked_pitches(), [55, 59]);
+    // More than 12 dB quieter than the loudest.
+    set(&mut t, LEVEL_3, -12.5);
+    assert_eq!(t.marked_pitches(), NONE);
+    set(&mut t, LEVEL_3, -11.5);
+    assert_eq!(t.marked_pitches(), [55, 59]);
+    set(&mut t, WAVE_3_STATE, WAVE_OFF);
     assert_eq!(t.marked_pitches(), NONE);
 }
 

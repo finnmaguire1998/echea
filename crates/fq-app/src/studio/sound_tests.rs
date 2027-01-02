@@ -392,14 +392,16 @@ fn what_fits_can_be_reached_without_scrolling() {
         let panel = t.studio.tree.rect(t.studio.ids.sound.id);
         let synth = t.studio.sound_panel.synth();
         let core = &synth.core;
-        let mut ids: Vec<_> = core.waves.iter().flat_map(|wave| wave.dials).collect();
+        let waves = &core.waves[..2];
+        let mut ids: Vec<_> = waves.iter().flat_map(|wave| wave.dials).collect();
         ids.extend(core.dials);
         ids.extend(core.waves[1].switch);
         if size == crate::SMALLEST_WINDOW {
-            ids.extend(core.waves.iter().map(|wave| wave.list));
+            ids.extend(waves.iter().map(|wave| wave.list));
+            ids.extend(t.studio.sound_panel.add_wave());
         } else {
             // The filter fits beside it.
-            ids.extend(core.waves.iter().flat_map(|wave| wave.types.clone()));
+            ids.extend(waves.iter().flat_map(|wave| wave.types.clone()));
             ids.extend(&synth.pages[0].dials);
             ids.push(t.studio.sound_panel.add_panel()[0]);
         }
