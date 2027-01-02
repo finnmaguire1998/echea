@@ -3257,14 +3257,14 @@ mod tests {
             assert!(playback.band.update(&song, &Sounds::default()).unwrap());
             let mut ears = Ears::default();
             // Just after the second beat.
-            let old = every_part(&song, RATE, before.into(), 20);
+            let old = every_part(&song, RATE, before, 20);
             let changed = old[usize::from(before)] as usize + 256;
             while ears.heard < changed {
                 ears.hear(&mut playback, 256);
             }
             playback.band.set_click_pattern(parts(after));
             assert!(playback.band.update(&song, &Sounds::default()).unwrap());
-            let new = every_part(&song, RATE, after.into(), 20);
+            let new = every_part(&song, RATE, after, 20);
             let third = new[2 * usize::from(after)] as usize;
             let end = new[3 * usize::from(after)] as usize + 100;
             while ears.heard < end {
