@@ -12,7 +12,10 @@ use super::{
     tests::Test,
     *,
 };
-use crate::{knobs::Target, touch::Touch};
+use crate::{
+    knobs::{Does, Kind, Target},
+    touch::Touch,
+};
 
 const KNOB: u8 = 74;
 
@@ -143,8 +146,10 @@ fn the_more_menu_ticks_the_touch_and_it_is_remembered() {
         .get::<MenuButton>(midi.t.studio.ids.note_menu);
     let names: Vec<&str> = menu.unwrap().items().iter().map(MenuItem::label).collect();
     let touches = Touch::ALL.map(Touch::name);
-    assert_eq!(&names[names.len() - 4..], touches);
-    let first = names.len() - 4;
+    // What connects buttons comes after them.
+    let first = names.len() - 8;
+    assert_eq!(&names[first..first + 4], touches);
+    assert_eq!(names[names.len() - 1], "Connected knobs and buttons");
     let menu = midi.t.studio.ids.note_menu;
     let chosen = midi.t.studio.meaning(menu, &Action::Chosen(first + 2));
     assert_eq!(chosen, Some(ActionId::Touch(Touch::Heavy)));
@@ -178,8 +183,12 @@ fn a_knob_is_connected_from_a_dials_menu_and_disconnected_there() {
     midi.t.key(Key::Escape);
     let at = midi.middle(&main);
     midi.right_click(at);
-    assert_eq!(midi.menu_names(), ["Connect a knob", "Disconnect knob"]);
-    midi.t.key(Key::Up);
+    assert_eq!(
+        midi.menu_names()[..2],
+        ["Connect a knob", "Disconnect knob"]
+    );
+    midi.t.key(Key::Down);
+    midi.t.key(Key::Down);
     midi.t.key(Key::Enter);
     assert!(!midi.t.studio.is_knob_linked(&main));
     let before = midi.main_volume();
@@ -201,15 +210,23 @@ fn escape_and_a_click_elsewhere_stop_the_wait_for_a_knob() {
 }
 
 #[test]
-fn the_pedal_and_the_modulation_wheel_are_not_taken_for_knobs() {
-    let mut midi = Midi::new();
-    midi.t.studio.connect_knob(Target::MainVolume);
-    for controller in [1, 64, 123] {
+fn the_pedal_and_the_modulation_wheel_are_asked_about_first() {
+    for (controller, name) in [(64, "sustain pedal"), (1, "modulation wheel")] {
+        let mut midi = Midi::new();
+        midi.t.studio.connect_knob(Target::MainVolume);
+        // Numbers that tell instruments to stop are never knobs.
+        midi.control_on(PIANO, 123, 100);
         midi.control_on(PIANO, controller, 100);
+        midi.t.studio.update();
+        assert!(!midi.t.studio.is_knob_linked(&Target::MainVolume));
+        midi.t.press(name, "Cancel");
+        assert!(!midi.t.studio.is_knob_linked(&Target::MainVolume));
+        midi.t.studio.connect_knob(Target::MainVolume);
+        midi.control_on(PIANO, controller, 100);
+        midi.t.studio.update();
+        midi.t.press(name, "Use It");
+        assert!(midi.t.studio.is_knob_linked(&Target::MainVolume));
     }
-    midi.t.studio.update();
-    assert!(midi.t.studio.from_keyboard.prompt().is_some());
-    assert!(!midi.t.studio.is_knob_linked(&Target::MainVolume));
 }
 
 #[test]
@@ -343,7 +360,7 @@ fn links_outlast_the_keyboard_and_the_app() {
     let folder = Folder::new();
     let mut midi = Midi::start(folder.start());
     midi.connect(PIANO, "Stage piano");
-    midi.link(Target::MainVolume, 127);
+    midi.link(Target::MainVolume, 100);
     midi.disconnect(PIANO);
     midi.connect(PIANO, "Stage piano");
     midi.turn(127);
@@ -553,4 +570,222 @@ fn a_knob_turns_a_slider_of_reshape() {
     let top = value(&midi);
     midi.turn(0);
     assert!(value(&midi) < top);
+}
+
+/// A keyboard whose button on this controller sends 127 when pressed and 0 when let go.
+fn push(midi: &mut Midi, controller: u8) {
+    for value in [127, 0] {
+        midi.control_on(PIANO, controller, value);
+        midi.t.studio.update();
+    }
+}
+
+fn connect(midi: &mut Midi, does: Does, controller: u8) {
+    midi.run(ActionId::ConnectButton(does));
+    assert!(midi.t.studio.from_keyboard.prompt().is_some());
+    push(midi, controller);
+    assert!(midi.t.studio.from_keyboard.prompt().is_none());
+}
+
+#[test]
+fn a_connected_button_works_like_the_one_on_screen_once_for_each_press() {
+    let mut midi = Midi::new();
+    connect(&mut midi, Does::Play, 20);
+    connect(&mut midi, Does::Record, 21);
+    connect(&mut midi, Does::Loop, 22);
+    let looped = midi.t.studio.song().loop_range().on;
+    push(&mut midi, 22);
+    assert_eq!(midi.t.studio.song().loop_range().on, !looped);
+    push(&mut midi, 20);
+    assert!(midi.t.studio.is_playing());
+    push(&mut midi, 20);
+    assert!(!midi.t.studio.is_playing());
+    push(&mut midi, 21);
+    assert!(midi.t.is_recording());
+    push(&mut midi, 21);
+    assert!(!midi.t.is_recording());
+}
+
+#[test]
+fn a_key_that_is_a_button_plays_no_note() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ConnectButton(Does::Loop));
+    midi.down_on(PIANO, 0, 40, 100);
+    midi.t.studio.update();
+    midi.up_on(PIANO, 0, 40);
+    midi.t.wait(STEP);
+    assert!(midi.t.held().is_empty());
+    let looped = midi.t.studio.song().loop_range().on;
+    midi.down_on(PIANO, 0, 40, 5);
+    midi.t.studio.update();
+    midi.t.wait(STEP);
+    assert_eq!(midi.t.studio.song().loop_range().on, !looped);
+    assert!(midi.t.held().is_empty());
+    midi.up_on(PIANO, 0, 40);
+    // Its neighbour still plays.
+    midi.down_on(PIANO, 0, 41, 100);
+    midi.t.wait(STEP);
+    assert_eq!(midi.t.held(), [41]);
+}
+
+#[test]
+fn a_connected_pedal_no_longer_holds_notes() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ConnectButton(Does::Loop));
+    midi.control_on(PIANO, 64, 127);
+    midi.t.studio.update();
+    midi.t.press("sustain pedal", "Use It");
+    midi.control_on(PIANO, 64, 127);
+    midi.down_on(PIANO, 0, 40, 100);
+    midi.t.wait(STEP);
+    midi.up_on(PIANO, 0, 40);
+    assert!(midi.t.is_silent());
+}
+
+#[test]
+fn an_endless_knob_steps_the_dial_at_once() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ShowMixer);
+    // The volume is far from where a knob with ends would have to pass it.
+    midi.link(Target::MainVolume, 127);
+    midi.turn(127);
+    midi.turn(127);
+    let one = midi.main_volume();
+    assert!(one < 0.0, "{one}");
+    midi.turn(127);
+    let two = midi.main_volume();
+    assert_eq!(two - one, one / 2.0, "one click is one step");
+    midi.turn(124);
+    assert_eq!(midi.main_volume() - two, (two - one) * 4.0, "a fast turn");
+    assert_eq!(
+        midi.t.studio.knob_kind(&Target::MainVolume),
+        Some(Kind::EndlessA)
+    );
+}
+
+#[test]
+fn the_kind_of_knob_is_chosen_in_the_dials_menu() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ShowMixer);
+    let main = Target::MainVolume;
+    midi.link(main.clone(), 20);
+    let at = midi.middle(&main);
+    midi.right_click(at);
+    let names = midi.menu_names();
+    assert_eq!(
+        names,
+        [
+            "Connect a knob",
+            "Disconnect knob",
+            "With ends",
+            "Endless A",
+            "Endless B",
+            "Endless C"
+        ]
+    );
+    midi.t.key(Key::Up);
+    midi.t.key(Key::Enter);
+    assert_eq!(midi.t.studio.knob_kind(&main), Some(Kind::EndlessC));
+    let before = midi.main_volume();
+    midi.turn(65);
+    assert!(midi.main_volume() < before);
+}
+
+#[test]
+fn the_list_shows_every_link_and_changes_it() {
+    let folder = Folder::new();
+    let mut midi = Midi::start(folder.start());
+    midi.connect(PIANO, "Stage piano");
+    midi.run(ActionId::ShowMixer);
+    midi.link(Target::MainVolume, 127);
+    midi.turn(0);
+    connect(&mut midi, Does::Play, 20);
+    midi.run(ActionId::ConnectButton(Does::Record));
+    midi.down_on(PIANO, 0, 36, 100);
+    midi.t.studio.update();
+    midi.run(ActionId::ConnectedList);
+    let window = midi.t.studio.links_window;
+    let rows = window.rows(&midi.t.studio.tree).to_vec();
+    let words: Vec<_> = rows.iter().map(|row| (&row.title, &row.detail)).collect();
+    assert_eq!(
+        words,
+        [
+            (
+                &"Main volume: knob 74, channel 1".to_owned(),
+                &"Stage piano. With ends.".to_owned()
+            ),
+            (
+                &"Play: button 20, channel 1".to_owned(),
+                &"Stage piano.".to_owned()
+            ),
+            (
+                &"Record: key C2, channel 1".to_owned(),
+                &"Stage piano. It no longer plays a note.".to_owned()
+            ),
+        ]
+    );
+    // The lowest and highest can be swapped, which turns the knob round.
+    let [low, high, _] = window.controls(0);
+    for (slider, key) in [(low, Key::End), (high, Key::Home)] {
+        midi.t.focus(slider);
+        midi.t.key(key);
+    }
+    // It passes the value, and then its other end is the highest.
+    for value in [64, 127, 0] {
+        midi.turn(value);
+    }
+    assert_eq!(midi.main_volume(), 6.0);
+    let [.., disconnect] = window.controls(1);
+    midi.t.click_on(disconnect);
+    assert_eq!(window.rows(&midi.t.studio.tree).len(), 2);
+    midi.t.key(Key::Escape);
+    assert!(!midi.t.studio.shell().is_links_open());
+    push(&mut midi, 20);
+    assert!(!midi.t.studio.is_playing());
+    drop(midi);
+    let mut midi = Midi::start(folder.launch());
+    midi.connect(PIANO, "Stage piano");
+    midi.run(ActionId::ConnectedList);
+    let rows = midi.t.studio.links_window.rows(&midi.t.studio.tree);
+    assert_eq!(rows[0].range, Some([1.0, 0.0]), "the ends are remembered");
+}
+
+#[test]
+fn the_list_fits_the_smallest_window_and_has_pages() {
+    let mut midi = Midi::new();
+    midi.t.resize((640.0, 420.0));
+    midi.run(ActionId::ShowMixer);
+    let targets = [
+        Target::MainVolume,
+        Target::TrackVolume,
+        Target::TrackPan,
+        Target::PreviewVolume,
+        Target::PadPan,
+    ];
+    for (controller, target) in (80..).zip(targets) {
+        midi.t.studio.connect_knob(target);
+        midi.control_on(PIANO, controller, 10);
+        midi.t.studio.update();
+    }
+    midi.run(ActionId::ConnectedList);
+    let window = midi.t.studio.links_window;
+    let shown = |midi: &Midi, id| {
+        let rect = midi.t.studio.tree.rect(id);
+        midi.t.studio.tree.is_shown(id)
+            && rect.w > 0.0
+            && rect.x >= 0.0
+            && rect.y >= 0.0
+            && rect.x + rect.w <= 640.0
+            && rect.y + rect.h <= 420.0
+    };
+    for place in 0..4 {
+        for id in window.controls(place) {
+            assert!(shown(&midi, id), "{place}");
+        }
+    }
+    let [_, on] = window.pages();
+    assert!(shown(&midi, on));
+    midi.t.click_on(on);
+    assert!(shown(&midi, window.controls(0)[2]));
+    assert_eq!(window.rows(&midi.t.studio.tree).len(), 5);
 }

@@ -17,9 +17,19 @@ pub(crate) const LIVE_QUEUE: usize = 256;
 
 /// A queue of live notes that outlasts any one player. Holds 256 notes.
 pub fn live_queue() -> (LiveSender, LiveKeeper) {
+    queue_counting(Starts::default())
+}
+
+/// As [`live_queue`], this many times over. They count their starts together, so that
+/// [`LiveKeeper::starts`] of any one of them tells of a note in any of them.
+pub fn live_queues(count: usize) -> (Vec<LiveSender>, Vec<LiveKeeper>) {
+    let starts = Starts::default();
+    (0..count).map(|_| queue_counting(starts.clone())).unzip()
+}
+
+fn queue_counting(starts: Starts) -> (LiveSender, LiveKeeper) {
     let (notes, receiving) = channel(LIVE_QUEUE);
     let lost_an_end = Arc::new(AtomicBool::new(false));
-    let starts = Starts::default();
     let sender = LiveSender {
         starts: starts.clone(),
         notes,

@@ -262,7 +262,9 @@ impl<O: Output> Studio<O> {
                 }
             }
             LiveAction::End => {
-                let held = take.held.iter().position(|held| held.key == note.key);
+                // Two tracks may play one keyboard, and each has its own note.
+                let mut held = take.held.iter();
+                let held = held.position(|held| held.key == note.key && held.track == track);
                 let Some(held) = held.map(|at| take.held.remove(at)) else {
                     return;
                 };
@@ -279,7 +281,7 @@ impl<O: Output> Studio<O> {
             }
             LiveAction::Press(pressure) => {
                 let mut held = take.held.iter_mut();
-                let held = held.find(|held| held.key == note.key);
+                let held = held.find(|held| held.key == note.key && held.track == track);
                 if let (Some(held), Some(place)) = (held, place) {
                     // From the start of its note, which an early one has on the first beat.
                     let tick = (place.total - held.down + held.from.min(0)).max(0);

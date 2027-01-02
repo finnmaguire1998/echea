@@ -105,6 +105,8 @@ enum Next {
 #[derive(Debug)]
 enum Waiting {
     Project,
+    /// A question of yes or no that the studio asked.
+    Confirm,
     /// Where to save, and what to do after that.
     Place(Option<Next>),
     /// Where to put the sound.
@@ -188,6 +190,8 @@ pub struct Files {
     /// The sound files that the user chose, until they are taken.
     chosen_sounds: Option<(Vec<PathBuf>, Option<Over>)>,
     sound_folder: Option<PathBuf>,
+    /// The answer to a question of the studio's, until it is taken.
+    confirmed: Option<usize>,
     pack: Option<PathBuf>,
     /// The MIDI file that the user chose, until it is taken.
     midi: Option<PathBuf>,
@@ -232,6 +236,7 @@ impl Files {
             export_place: None,
             chosen_sounds: None,
             sound_folder: None,
+            confirmed: None,
             pack: None,
             midi: None,
             midi_saved: None,
@@ -821,6 +826,7 @@ impl Files {
                 return self.ask_about_found();
             }
             (Waiting::Read, _) => return self.ask_about_found(),
+            (Waiting::Confirm, Reply::Button(button)) => self.confirmed = Some(button),
             _ => {}
         }
         None
@@ -1188,6 +1194,20 @@ impl Files {
     }
 
     /// Lets the user read something. Only call this while nothing is being asked.
+    pub fn confirm(&mut self, title: &str, detail: &str, buttons: &'static [&'static str]) {
+        self.waiting = Some(Waiting::Confirm);
+        self.requests.push_back(Request::Ask {
+            title: title.into(),
+            detail: detail.into(),
+            buttons,
+        });
+    }
+
+    /// The button that answered [`confirm`](Self::confirm), once.
+    pub fn take_confirmed(&mut self) -> Option<usize> {
+        self.confirmed.take()
+    }
+
     pub fn tell(&mut self, title: &str, detail: &str) {
         self.waiting = Some(Waiting::Read);
         self.requests.push_back(Request::Ask {

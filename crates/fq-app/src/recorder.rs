@@ -146,6 +146,13 @@ pub fn add_pressure(
     }
 }
 
+impl Held {
+    /// A keyboard that two tracks chose gives both the same key.
+    fn is(&self, track: TrackId, key: LiveKey) -> bool {
+        self.key == key && self.note.track == track
+    }
+}
+
 /// A note that ended before the first beat of the song.
 struct Early {
     note: RecordedNote,
@@ -391,7 +398,7 @@ impl Recorder {
             if let (true, Some(note)) = (other, note) {
                 // Its track is gone, but the song plays on.
                 if !matches!(note.action, LiveAction::Move(_)) {
-                    self.held.retain(|held| held.key != note.key);
+                    self.held.retain(|held| !held.is(track, note.key));
                 }
                 return;
             }
@@ -428,8 +435,9 @@ impl Recorder {
         // The key of a movement only says which keyboard it came from.
         let key = (!matches!(note.action, LiveAction::Move(_))).then_some(note.key);
         // A second start with the same key ends the first.
-        self.cut_earlier_passes(place, |held| Some(held) == key);
-        self.finish(place, |held| Some(held.key) == key);
+        let is_it = |held: &Held| key.is_some_and(|key| held.is(track, key));
+        self.cut_earlier_passes(place, is_it);
+        self.finish(place, is_it);
         if let LiveAction::Start { pitch, velocity } = note.action
             && self.takes(note.time_nanos, Some(place))
         {
@@ -471,7 +479,7 @@ impl Recorder {
         }
         let begins = self.after(nanos, -place.total);
         // A second start with the same key ends the first.
-        if let Some(index) = self.held.iter().position(|held| held.key == note.key) {
+        if let Some(index) = self.held.iter().position(|held| held.is(track, note.key)) {
             let held = self.held.remove(index);
             let length = (place.total + held.early).max(1);
             let note = RecordedNote {
@@ -882,7 +890,7 @@ impl Recorder {
 
     /// Ends the notes of passes before this one where their loop ended. `is_ending` says which
     /// keys are coming up now.
-    fn cut_earlier_passes(&mut self, place: Place, is_ending: impl Fn(LiveKey) -> bool) {
+    fn cut_earlier_passes(&mut self, place: Place, is_ending: impl Fn(&Held) -> bool) {
         // One pass at a time, so that they finish in order.
         while let Some(earliest) = self.held.iter().map(|held| held.note.pass).min()
             && earliest < place.pass
@@ -901,7 +909,7 @@ impl Recorder {
                 } else {
                     lasted
                 };
-                let ends = is_ending(held.key);
+                let ends = is_ending(&held);
                 let held_past = !ends || place.total > held.total + left;
                 // A loop shorter than this has no such thing as just before its end.
                 let may_be_early = in_loop && held.note.start > self.repeat.start;
@@ -1355,6 +1363,36 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    /// A keyboard that two tracks chose sends both the same key.
+    #[test]
+    fn two_tracks_can_hold_the_same_key() {
+        let mut recorder = Recorder::new();
+        recorder.set_speed(1.0, 0);
+        recorder.start(0);
+        let second = TrackId::new(1);
+        let mut act = |track, action, total| {
+            let note = LiveNote {
+                key: LiveKey(5),
+                time_nanos: total as u64,
+                action,
+            };
+            let place = Some(place(total));
+            recorder.played(track, Played::Note { note, place }, Some(0..LOOP), 0);
+        };
+        let start = LiveAction::Start {
+            pitch: 60,
+            velocity: 100,
+        };
+        act(first(), start, 10);
+        act(second, start, 20);
+        act(second, LiveAction::End, 50);
+        act(first(), LiveAction::End, 90);
+        let notes: Vec<_> = next_notes(&mut recorder)
+            .map(|note| (note.track, note.start, note.length))
+            .collect();
+        assert_eq!(notes, [(second, 20, 30), (first(), 10, 80)]);
     }
 
     #[test]

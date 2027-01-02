@@ -70,13 +70,17 @@ impl Rub {
             }
             LiveAction::End => {
                 let mut keys = self.keys.iter_mut();
-                let key = keys.find(|key| key.key == note.key && key.up.is_none());
+                let key =
+                    keys.find(|key| key.key == note.key && key.track == track && key.up.is_none());
                 let Some(key) = key else { return false };
                 key.up = Some(place.map_or(key.total, |place| place.total));
                 true
             }
             // The pressure of a key that rubs out is not music either.
-            LiveAction::Press(_) => self.keys.iter().any(|key| key.key == note.key),
+            LiveAction::Press(_) => {
+                let mut keys = self.keys.iter();
+                keys.any(|key| key.key == note.key && key.track == track)
+            }
             LiveAction::Move(_) => false,
         }
     }
