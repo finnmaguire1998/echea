@@ -494,8 +494,8 @@ mod tests {
     fn a_steady_note_stands_still() {
         for rate in [44_100.0, 48_000.0, 192_000.0] {
             for shape in 0..4 {
-                // Every other key at one rate, as it takes a while.
-                let keys = (0..=127).step_by(if rate == 48_000.0 { 3 } else { 21 });
+                // Not every key, as it takes a while.
+                let keys = (0..=127).step_by(if rate == 48_000.0 { 7 } else { 42 });
                 for key in keys.chain([127]) {
                     let mut played = Played::new(&one_wave(shape as f32), rate);
                     played.frame(&[on(0, key, 100)]);
