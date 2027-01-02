@@ -39,11 +39,11 @@ import { version } from '../release.js';
 <li>You already have plug-ins you rely on</li>
 <li>You want controls that change by themselves as the song plays</li>
 <li>Your song changes tempo or time signature, or needs more than 16 tracks</li>
-<li>You work on Windows, or need a finished app you can download today</li>
+<li>You work on Windows{!version && ', or need a finished app you can download today'}</li>
 </ul></div>
 </div></div></section>
 
-<section id="sources"><div class="in"><div class="head"><h2>Where this comes from</h2><p class="small">Checked on {checked}, against each maker’s own pages. Prices are US list prices and leave out sales and discounts. Ableton says Live 13 is due in early 2027. “Not yet” means Echea can’t do it. “Not listed” means we found nothing about it on the maker’s pages we read, so it may still be there. Products change, so follow the links before you decide.</p></div>
+<section id="sources"><div class="in"><div class="head"><h2>Where this comes from</h2><p class="small">Checked on {checked}, against each maker’s own pages. Prices are US list prices and leave out sales and discounts. Ableton’s comparison page now describes Live 13, due in early 2027, and its column follows that page. “Not yet” means Echea can’t do it. “Not listed” means we found nothing about it on the maker’s pages we read, so it may still be there. Products change, so follow the links before you decide.</p></div>
 <dl class="spec">{sources.map(([studio, links]) => (
 <div><dt>{studio}</dt><dd><span class="links">{links.map(([name, url]) => <a href={url}>{name}</a>)}</span></dd></div>
 ))}</dl>

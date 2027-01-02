@@ -25,7 +25,7 @@ test('the install guide shows how to download and open the app', async ({ page }
 for (const path of ['', 'features/', 'compare/', 'performance/', 'technical/', 'roadmap/', 'changelog/', 'help/', 'help/install/', '404.html']) {
   test(`/${path} no longer says there is no download`, async ({ page }) => {
     await page.goto(`./${path}`);
-    await expect(page.locator('body')).not.toContainText(/no download yet|Coming soon\.|isn't out yet/i);
+    await expect(page.locator('body')).not.toContainText(/no download yet|Coming soon\.|isn't out yet|app you can download today/i);
   });
 }
 

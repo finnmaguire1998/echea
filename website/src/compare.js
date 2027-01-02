@@ -4,6 +4,9 @@
 // A change that adds something here should update its row in the same pull request.
 // The other columns come from their makers' pages, listed in `sources`. After checking
 // those pages again, change `checked`.
+//
+// Live’s comparison page describes Live 13, which is not on sale yet. A cell says so where
+// something is new in it.
 import { version } from './release.js';
 
 const Y = 'Yes';
@@ -43,10 +46,10 @@ export const tables = [
     heading: 'Writing music',
     rows: [
       ['Write notes in a piano roll', Y, Y, Y, Y, Y],
-      ['Build a drum beat step by step', Y, U, Y, U, Y],
+      ['Build a drum beat step by step', Y, U, Y, 'From Live 13, due early 2027', Y],
       ['Set the song’s key or scale', Y, Y, Y, Y, Y],
       ['Quantise notes on to the beat', Y, Y, Y, Y, Y],
-      ['Place whole chords at once', N, U, 'Yes, with a chord track', 'Yes, in Standard and Suite', Y],
+      ['Place whole chords at once', N, U, 'Yes, with a chord track', Y, Y],
       ['Arpeggiator, which plays a held chord one note at a time', Y, Y, Y, Y, Y],
       ['A drummer that plays along for you', N, Y, Y, U, U],
       ['Write and print sheet music', N, Y, Y, U, U],
@@ -75,7 +78,7 @@ export const tables = [
       ['Record several takes and pick the best', 'Not yet. For notes, each time round the loop adds to the last', Y, Y, Y, Y],
       ['Put sound files on the timeline', 'Not yet. A sound file can be played from notes or a drum pad', Y, Y, Y, 'Yes. Up to 8 in the Fruity edition'],
       ['Stretch a recording to fit the tempo', N, Y, Y, Y, Y],
-      ['Correct the pitch of singing', N, Y, Y, U, 'Producer edition and above'],
+      ['Correct the pitch of singing', N, Y, Y, Y, 'Producer edition and above'],
       ['Split a finished song into vocals, drums and so on', N, U, Y, 'Suite only', 'Producer edition and above'],
     ],
   },
