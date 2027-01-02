@@ -96,21 +96,30 @@ pub fn live_note(event: MidiEvent) -> Option<LiveNote> {
     })
 }
 
+/// What the window and the thread that listens to keyboards tell each other.
+#[derive(Debug, Default)]
+pub struct Shared {
+    /// How keys play now. See [`Play::pack`].
+    pub plays: AtomicU32,
+    /// One more than the place in the key's scale of the last chord that a keyboard played,
+    /// until the window has taken it. 0 if there is none.
+    pub chord: AtomicU32,
+}
+
 /// Turns what a keyboard plays into live notes, as the song's key and the choices for
 /// playing in it say. It remembers what each held key started, so that letting go ends
 /// that, even after the choices have changed. It does not allocate once made.
 pub struct Translator {
-    /// See [`Play::pack`].
-    plays: Arc<AtomicU32>,
+    shared: Arc<Shared>,
     player: Player,
     /// How many voices each held note has, by channel and note. 0 while it is up.
     voices: Box<[u8; 16 * 128]>,
 }
 
 impl Translator {
-    pub fn new(plays: Arc<AtomicU32>) -> Self {
+    pub fn new(shared: Arc<Shared>) -> Self {
         Self {
-            plays,
+            shared,
             player: Player::default(),
             voices: Box::new([0; 16 * 128]),
         }
@@ -140,8 +149,12 @@ impl Translator {
         let LiveAction::Start { velocity, .. } = note.action else {
             return;
         };
-        let play = Play::unpack(self.plays.load(Ordering::Relaxed));
+        let play = Play::unpack(self.shared.plays.load(Ordering::Relaxed));
         let voicing = self.player.press(play, pressed);
+        if let Some((_, degree)) = play.and_then(|play| play.chord(pressed)) {
+            let last = degree as u32 + 1;
+            self.shared.chord.store(last, Ordering::Relaxed);
+        }
         for (voice, &pitch) in (0..).zip(voicing.pitches()) {
             send(LiveNote {
                 key: key(voice),
@@ -154,8 +167,8 @@ impl Translator {
 }
 
 /// What to give to `MidiInput::start`. It is real-time safe.
-pub fn receiver(mut sender: LiveSender, plays: Arc<AtomicU32>) -> MidiFn {
-    let mut translator = Translator::new(plays);
+pub fn receiver(mut sender: LiveSender, shared: Arc<Shared>) -> MidiFn {
+    let mut translator = Translator::new(shared);
     Box::new(move |event| {
         translator.translate(event, |note| {
             sender.send(LiveNote {

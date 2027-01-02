@@ -7,7 +7,7 @@ use super::tests::Test;
 use crate::{
     actions::{ActionId, KeyChoice},
     keys::Letter,
-    midi::Translator,
+    midi::{Shared, Translator},
     studio::{KeyChange, in_key::PlayMode},
 };
 
@@ -114,12 +114,12 @@ fn too_few_notes_say_so_and_offer_nothing() {
 
 #[test]
 fn a_music_keyboard_plays_chords_and_letting_go_ends_them() {
-    let plays = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let shared = std::sync::Arc::new(Shared::default());
     let chords = Some(fq_model::Play {
         key: SongKey::new(0, Scale::Major),
         chords: Some(fq_model::Chords::default()),
     });
-    let mut translator = Translator::new(plays.clone());
+    let mut translator = Translator::new(shared.clone());
     let mut sent = Vec::new();
     let mut send = |message| {
         let event = MidiEvent {
@@ -140,13 +140,13 @@ fn a_music_keyboard_plays_chords_and_letting_go_ends_them() {
         channel: 0,
         note: 60,
     };
-    plays.store(
+    shared.plays.store(
         fq_model::Play::pack(chords),
         std::sync::atomic::Ordering::Relaxed,
     );
     send(on);
     // The choice changes while the key is down.
-    plays.store(0, std::sync::atomic::Ordering::Relaxed);
+    shared.plays.store(0, std::sync::atomic::Ordering::Relaxed);
     send(off);
     send(on);
     assert_eq!(sent[0].len(), 3);
@@ -156,6 +156,8 @@ fn a_music_keyboard_plays_chords_and_letting_go_ends_them() {
     };
     assert_eq!(keys(&sent[0]), keys(&sent[1]));
     assert_eq!(sent[2].len(), 1, "one note again");
+    // The window hears which chord it was, for what comes next.
+    assert_eq!(shared.chord.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -178,4 +180,17 @@ fn the_keys_name_their_chords_and_mark_what_often_comes_next() {
     assert_eq!(shown(&mut t, 50), Some(("Dm".into(), false)));
     run(&mut t, KeyChoice::Chords);
     assert_eq!(shown(&mut t, 48), None);
+}
+
+#[test]
+fn a_popup_of_keys_fits_the_smallest_window() {
+    let mut t = Test::new();
+    t.resize((640.0, 420.0));
+    run(&mut t, KeyChoice::InKey);
+    let (_, menu) = t.studio.tree.popup().expect("a menu of keys");
+    assert!(menu.x >= 0.0 && menu.y >= 0.0, "{menu:?}");
+    assert!(
+        menu.x + menu.w <= 640.0 && menu.y + menu.h <= 420.0,
+        "{menu:?}"
+    );
 }

@@ -321,7 +321,7 @@ pub struct Studio<O> {
     /// Playing in key, and chords with one key.
     playing: in_key::KeyPlaying,
     /// The same, for the thread that listens to keyboards.
-    plays: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    plays: std::sync::Arc<crate::midi::Shared>,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
     /// Where the pointer is, while it is in the window.

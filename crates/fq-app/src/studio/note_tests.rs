@@ -1963,15 +1963,19 @@ fn more_shows_what_can_be_used() {
     let mut t = Test::new();
     // Wide enough for Reshape to have its own button, so More does not list it.
     t.resize((1280.0, 700.0));
-    assert_eq!(t.usable(), [MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [MarkCrowded, Chords, Fit]);
     t.click(127, 0);
     let mut expected = NoteAction::ALL.to_vec();
     // Join needs two notes of one pitch, and this one does not move.
     expected.retain(|action| ![Paste, OctaveUp, Join, ToKey, ClearMoves, OpenUp].contains(action));
+    // Chords are not being placed, and one note is no chord.
+    expected.retain(|action| {
+        ![ChordSize, ChordTurn, ChordSpread, ChordTry, ChangeChord].contains(action)
+    });
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
-    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Chords, Fit]);
     t.click(0, 4);
     assert!(t.usable().contains(&OctaveUp) && !t.usable().contains(&OctaveDown));
     t.shortcut('a');

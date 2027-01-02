@@ -1,9 +1,6 @@
 //! Playing in key, chords with one key, and finding the song's key from its notes.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 
 use fq_devices::drum_kit;
 use fq_model::{Chords, Command, Key as SongKey, Play, Track, follows, likely_keys};
@@ -11,6 +8,7 @@ use fq_model::{Chords, Command, Key as SongKey, Play, Track, follows, likely_key
 use super::actions::stays_put;
 use super::context::Subject;
 use super::*;
+use crate::midi::Shared;
 
 const TOO_FEW: &str = "There are too few different notes to tell the key yet.";
 
@@ -49,11 +47,15 @@ impl<O: Output> Studio<O> {
 
     /// Passes on how keys play now. Returns whether the on-screen keys changed.
     pub(super) fn show_key_play(&mut self) -> bool {
+        let heard = self.plays.chord.swap(0, Ordering::Relaxed);
+        if let Some(degree) = heard.checked_sub(1) {
+            self.playing.last = Some(degree as usize);
+        }
         let play = self.play();
         let packed = Play::pack(play);
         if self.playing.shared != packed {
             self.playing.shared = packed;
-            self.plays.store(packed, Ordering::Relaxed);
+            self.plays.plays.store(packed, Ordering::Relaxed);
         }
         let next = match (play, self.playing.last) {
             (Some(play), Some(last)) if self.playing.next && play.chords.is_some() => {
@@ -73,8 +75,8 @@ impl<O: Output> Studio<O> {
         self.keys().show_chords(words)
     }
 
-    /// What the thread that listens to keyboards reads.
-    pub(super) fn plays(&self) -> Arc<AtomicU32> {
+    /// What the thread that listens to keyboards reads and writes.
+    pub(super) fn plays(&self) -> Arc<Shared> {
         self.plays.clone()
     }
 
