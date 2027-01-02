@@ -13,6 +13,7 @@ The first version. It runs on macOS.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 
@@ -25,6 +26,7 @@ The first version. It runs on macOS.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
 
@@ -32,6 +34,8 @@ The first version. It runs on macOS.
 
 - Up to 16 synth and drum tracks, with clips on a timeline and a loop.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
+- Stretch a phrase by its ends, keeping the spacing of its notes.
+- Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
@@ -55,6 +59,6 @@ The first version. It runs on macOS.
 
 ### Instrument maker
 
-- A second app opens beside Echea, with the same themes and zoom. It is the start of turning recordings into instruments, and cannot read them yet. Its name is a working one.
+- A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, and play them at once. It cannot add them to Echea yet. Its name is a working one.
 
 [What you can do today](docs/implemented-features.md) has the whole list.

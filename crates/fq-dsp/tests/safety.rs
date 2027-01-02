@@ -7,6 +7,7 @@ use std::hint::black_box;
 use fq_dsp::envelope::{Envelope, EnvelopeSettings};
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_dsp::lfo::{Lfo, LfoShape};
+use fq_dsp::loudness::{Loudness, PeakFinder};
 use fq_dsp::oscillator::{Oscillator, Waveform};
 use fq_dsp::oversample::Oversampler;
 use fq_dsp::smoother::Smoother;
@@ -254,9 +255,30 @@ fn only_new_uses_the_heap() {
 }
 
 #[test]
+fn measuring_uses_the_heap_only_in_new() {
+    let mut loudness = Loudness::new(48_000.0);
+    let mut peaks = PeakFinder::new();
+    let mut random = Random(3);
+    let calls = heap_calls(|| {
+        for _ in 0..1_000 {
+            let left: [f32; 256] = std::array::from_fn(|_| random.number());
+            let right: [f32; 256] = std::array::from_fn(|_| random.number());
+            loudness.add(&left, &right);
+            for (left, right) in left.into_iter().zip(right) {
+                assert!(peaks.next(left, right).is_finite());
+            }
+            black_box((loudness.recent(), loudness.whole()));
+        }
+        loudness.reset();
+    });
+    assert_eq!(calls, 0);
+}
+
+#[test]
 fn new_refuses_a_bad_sample_rate() {
     for rate in [0.0, -48_000.0, f32::NAN, f32::INFINITY] {
-        let makers: [fn(f32); 6] = [
+        let makers: [fn(f32); 7] = [
+            |rate| _ = Loudness::new(rate),
             |rate| _ = Oscillator::new(rate),
             |rate| _ = Filter::new(rate),
             |rate| _ = Envelope::new(rate),
@@ -278,5 +300,7 @@ fn every_part_can_move_to_another_thread() {
     check::<Envelope>();
     check::<Lfo>();
     check::<Smoother>();
+    check::<Loudness>();
+    check::<PeakFinder>();
     check::<Oversampler>();
 }

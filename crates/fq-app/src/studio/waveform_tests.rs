@@ -156,7 +156,7 @@ impl Test {
     }
 
     /// The handle of an edge, if it shows.
-    fn handle(&mut self, edge: Edge) -> Option<[f32; 2]> {
+    fn handle_of(&mut self, edge: Edge) -> Option<[f32; 2]> {
         // Beside the pads it can be partly out of sight.
         self.reach(self.studio.sound_panel.wave().0);
         self.picture().hold(self.picture_area(), edge)
@@ -182,7 +182,7 @@ impl Test {
 
     /// Drags an edge this far, in three moves.
     fn pull_edge(&mut self, edge: Edge, by: f32, modifiers: Modifiers) {
-        let [x, y] = self.handle(edge).expect("it shows");
+        let [x, y] = self.handle_of(edge).expect("it shows");
         self.press_with([x, y], 1, modifiers);
         for part in [0.3, 0.7, 1.0] {
             let point = [x + by * part, y];
@@ -192,7 +192,7 @@ impl Test {
     }
 
     fn double_click_edge(&mut self, edge: Edge) {
-        let point = self.handle(edge).expect("it shows");
+        let point = self.handle_of(edge).expect("it shows");
         for clicks in [1, 2] {
             self.press_with(point, clicks, PLAIN);
             self.lift_edge(point);
@@ -267,7 +267,7 @@ fn a_drag_follows_the_pointer_without_jumping() {
             for (modifiers, finer) in [(PLAIN, 1.0), (SHIFT, 10.0)] {
                 let (before, from) = (t.studio.song().clone(), t.places()[place]);
                 // Held beside its line, and not where the others are.
-                let [x, y] = t.handle(edge).unwrap();
+                let [x, y] = t.handle_of(edge).unwrap();
                 let held = [x + 3.0, y];
                 t.press_with(held, 1, modifiers);
                 assert_eq!(t.places()[place], from, "a press does not move it");
@@ -290,7 +290,7 @@ fn what_an_edge_pushed_comes_back_with_it() {
     let mut t = Test::with_loop(&folder, &kick());
     t.set_zone(0, [4_000, 8_000], 12_000);
     let before = t.studio.song().clone();
-    let [x, y] = t.handle(Edge::Start).unwrap();
+    let [x, y] = t.handle_of(Edge::Start).unwrap();
     let (_, scale) = t.picture().view();
     let at = |samples: f64| [x + (samples * scale) as f32, y];
     t.press_with([x, y], 1, PLAIN);
@@ -309,7 +309,7 @@ fn a_drag_stops_at_the_side_of_the_picture() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &kick());
     t.set_zone(0, [4_000, 8_000], 12_000);
-    let x = t.handle(Edge::LoopStart).unwrap()[0];
+    let x = t.handle_of(Edge::LoopStart).unwrap()[0];
     t.zoom_by(8.0, x);
     let (seen, _) = t.picture().view();
     t.pull_edge(Edge::LoopStart, -3_000.0, PLAIN);
@@ -342,11 +342,11 @@ fn edges_in_their_first_places_can_each_be_held() {
     // The start and the end of a loop in one place can both be held, each from its side.
     let mut t = Test::with_loop(&folder, &kick());
     t.set_zone(0, [6_000, 6_064], 12_000);
-    let [x, y] = t.handle(Edge::LoopStart).unwrap();
+    let [x, y] = t.handle_of(Edge::LoopStart).unwrap();
     t.drag([x - 8.0, y], [x - 48.0, y]);
     assert!(t.places()[1] < 6_000 && t.places()[2] == 6_064);
     t.undo();
-    let [x, y] = t.handle(Edge::LoopEnd).unwrap();
+    let [x, y] = t.handle_of(Edge::LoopEnd).unwrap();
     t.drag([x + 8.0, y], [x + 48.0, y]);
     assert!(t.places()[1] == 6_000 && t.places()[2] > 6_064);
 }
@@ -374,10 +374,10 @@ fn a_hand_that_shakes_does_not_spoil_a_double_click() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
     t.set_zone(3_000, [3_000, 10_000], 10_000);
-    let [x, _] = t.handle(Edge::Start).unwrap();
+    let [x, _] = t.handle_of(Edge::Start).unwrap();
     t.zoom_by(4.0, x);
     t.slide([40.0, 0.0]);
-    let point = t.handle(Edge::Start).unwrap();
+    let point = t.handle_of(Edge::Start).unwrap();
     t.press_with(point, 1, PLAIN);
     t.lift_edge(point);
     t.press_with(point, 2, PLAIN);
@@ -392,11 +392,11 @@ fn an_edge_out_of_sight_cannot_be_held() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
     t.set_zone(3_000, [3_000, 10_000], 10_000);
-    let [x, y] = t.handle(Edge::Start).unwrap();
+    let [x, y] = t.handle_of(Edge::Start).unwrap();
     t.zoom_by(4.0, x);
     let left = t.picture_area().x + 12.0;
     // The line is 4 points left of the middle of its handle.
-    let line = t.handle(Edge::Start).unwrap()[0] - 4.0;
+    let line = t.handle_of(Edge::Start).unwrap()[0] - 4.0;
     t.slide([line - left + 6.0, 0.0]);
     assert_eq!(t.edges(), []);
     let before = t.studio.song().clone();
@@ -424,7 +424,7 @@ fn a_click_on_an_edge_changes_nothing() {
     let mut t = Test::with_loop(&folder, &kick());
     let before = t.studio.song().clone();
     for edge in Edge::ALL {
-        let point = t.handle(edge).unwrap();
+        let point = t.handle_of(edge).unwrap();
         t.drag(point, point);
         t.double_click_edge(edge);
     }
@@ -465,7 +465,7 @@ fn zoomed_in_an_arrow_key_still_moves_a_sample() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
     t.set_zone(2_000, [2_000, 10_000], 10_000);
-    let x = t.handle(Edge::Start).unwrap()[0];
+    let x = t.handle_of(Edge::Start).unwrap()[0];
     t.zoom_by(1e6, x);
     assert_eq!(t.picture().view().1, 8.0);
     t.focus_by_key(t.edge_keys()[0]);
@@ -530,7 +530,7 @@ fn the_pointer_is_an_arrow_over_an_edge() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &kick());
     for edge in Edge::ALL {
-        let point = t.handle(edge).unwrap();
+        let point = t.handle_of(edge).unwrap();
         t.move_to(point);
         assert_eq!(t.studio.tree.pointer_shape(), PointerShape::Sideways);
     }
@@ -611,7 +611,7 @@ fn nothing_scrolls_or_zooms_during_a_drag() {
     let area = t.picture_area();
     t.zoom_by(4.0, area.x + 12.0);
     let (seen, _) = t.picture().view();
-    let [x, y] = t.handle(Edge::Start).unwrap();
+    let [x, y] = t.handle_of(Edge::Start).unwrap();
     t.press_with([x, y], 1, PLAIN);
     t.send(Event::PointerMove {
         point: [x + 50.0, y],
@@ -678,7 +678,7 @@ fn the_line_says_where_the_edges_are() {
     t.key_with(Key::Right, WORD);
     assert!(t.line_says(&["Loop start 0.120 s"]));
     t.focus(t.dial(ControlId(1)));
-    let point = t.handle(Edge::End).unwrap();
+    let point = t.handle_of(Edge::End).unwrap();
     t.press_with(point, 1, PLAIN);
     assert!(t.line_says(&["End 1 min 3.250 s"]));
     t.lift_edge(point);
@@ -693,7 +693,7 @@ fn letting_go_plays_the_sound_once() {
         let mut t = make(&folder, &kick());
         t.wait(60_000);
         assert!(!t.is_heard());
-        let [x, y] = t.handle(Edge::End).unwrap();
+        let [x, y] = t.handle_of(Edge::End).unwrap();
         t.press_with([x, y], 1, PLAIN);
         t.send(Event::PointerMove {
             point: [x - 20.0, y],
@@ -738,7 +738,7 @@ fn a_held_note_follows_the_loop_and_never_clicks() {
     assert!(largest_step(&steady) < most);
     let mut heard = vec![*steady.last().unwrap()];
     for edge in [Edge::LoopStart, Edge::LoopEnd, Edge::Start, Edge::End] {
-        let [x, y] = t.handle(edge).unwrap();
+        let [x, y] = t.handle_of(edge).unwrap();
         t.press_with([x, y], 1, PLAIN);
         for step in 0..120 {
             let far = 90.0 * (step as f32 * 0.37).sin();
@@ -775,7 +775,7 @@ fn a_held_note_changes_while_the_loop_is_dragged() {
         t.wait(120_000);
         t.play('a');
         t.listen(4_800);
-        let [x, y] = t.handle(Edge::LoopEnd).unwrap();
+        let [x, y] = t.handle_of(Edge::LoopEnd).unwrap();
         t.press_with([x, y], 1, PLAIN);
         t.send(Event::PointerMove { point: [x + by, y] });
         // The button is still down.
