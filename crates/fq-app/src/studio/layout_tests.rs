@@ -572,8 +572,8 @@ fn the_empty_parts_of_the_top_bar_move_the_window() {
                 assert!(!t.studio.moves_window([x, 53.0]));
             }
         }
-        assert!(t.studio.moves_window(t.middle(t.studio.ids.position)));
-        for id in [t.studio.ids.song_menu, t.studio.ids.play, t.studio.ids.find] {
+        let ids = &t.studio.ids;
+        for id in [ids.song_menu, ids.play, ids.find, ids.position] {
             assert!(!t.studio.moves_window(t.middle(id)));
         }
     }

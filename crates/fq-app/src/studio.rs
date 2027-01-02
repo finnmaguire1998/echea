@@ -114,13 +114,14 @@ mod rubbing;
 mod shortcuts;
 #[cfg(test)]
 mod start_tests;
+mod track_drag;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
-use go_to::{Going, Position};
+use go_to::{Going, Position, Scrub};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
 use reshaping::Reshaping;
@@ -358,6 +359,8 @@ pub struct Studio<O> {
     shown_length: Option<(Option<ClipTimes>, bool, Option<&'static str>)>,
     typing_length: Option<typed_length::Typing>,
     going: Option<Going>,
+    /// The position, while it is dragged or stepped.
+    scrub: Option<Scrub>,
     history: History,
     /// The undo step for the notes that a held key is changing.
     note_step: Option<StepId>,
@@ -369,6 +372,7 @@ pub struct Studio<O> {
     effect_drag: Option<effect_drag::Held>,
     /// Whether Option is held, which makes a dragged effect a copy.
     option_held: bool,
+    shift_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
     /// The pointer's button is down, so there may be a drag.
@@ -631,12 +635,14 @@ impl<O: Output> Studio<O> {
             shown_length: None,
             typing_length: None,
             going: None,
+            scrub: None,
             history,
             note_step: None,
             clip_step: None,
             copied_effects: Vec::new(),
             effect_drag: None,
             option_held: false,
+            shift_held: false,
             copied: Vec::new(),
             pressed: false,
             files,
@@ -832,7 +838,7 @@ impl<O: Output> Studio<O> {
     /// Whether pressing here should move the window: an empty part of the top
     /// bar, while nothing else is being dragged.
     pub fn moves_window(&self, point: [f32; 2]) -> bool {
-        let empty = [self.tree.root(), self.ids.position, self.ids.time];
+        let empty = [self.tree.root(), self.ids.time];
         let hit = self.tree.hit_test(point);
         point[1] < BAR_HEIGHT
             && !self.tree.is_dragging()
@@ -861,6 +867,7 @@ impl<O: Output> Studio<O> {
         self.focus_context(text);
         self.focus_share(text);
         self.show_drop(text);
+        self.show_new_track(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
@@ -880,6 +887,7 @@ impl<O: Output> Studio<O> {
         let caret = self.tree.paint(scene);
         self.paint_drop(scene);
         self.paint_effect_drag(scene);
+        self.paint_new_track(scene);
         caret
     }
 
@@ -1461,6 +1469,8 @@ impl<O: Output> Studio<O> {
         let size = self.tree.rect(self.ids.roll);
         let size = Size::new(size.w, size.h);
         scrolled |= self.roll().auto_scroll(size, Instant::now());
+        scrolled |= self.scroll_for_track(Instant::now());
+        scrolled |= self.follow_scrub();
         self.refresh() || turned || changed || helped || drifted || heard || scrolled || listed
     }
 
@@ -1477,6 +1487,8 @@ impl<O: Output> Studio<O> {
             || self.sound_panel.levels_move(&self.tree)
             || self.shows_mixer_panel() && self.mixer.is_moving(&self.tree)
             || self.tracks.list.timeline_scrolls()
+            || self.track_drag_scrolls()
+            || self.scrub_waits()
             || self.roll_scrolls()
             || self.is_fading()
             // Nothing else says that the pointer moved.
@@ -2017,6 +2029,8 @@ impl<O: Output> Studio<O> {
         self.pressed = false;
         // The list is told, but what it answers is not heard here.
         self.dragged = None;
+        self.cancel_track_drag();
+        self.scrub = None;
         self.cancel_file_drag();
         self.effect_drag = None;
         self.tracks.list.show_drop(&mut self.tree, None);
@@ -3093,6 +3107,8 @@ mod row_tests;
 #[cfg(test)]
 mod rub_tests;
 #[cfg(test)]
+mod scrub_tests;
+#[cfg(test)]
 mod set_take_tests;
 #[cfg(test)]
 mod share_tests;
@@ -3114,6 +3130,8 @@ mod theme_tests;
 mod timeline_sound_tests;
 #[cfg(test)]
 mod timeline_tests;
+#[cfg(test)]
+mod track_drag_tests;
 #[cfg(test)]
 mod track_tests;
 #[cfg(test)]

@@ -17,9 +17,12 @@ impl<O: Output> Studio<O> {
     /// Keeps up with whether Option is held. Returns whether the label changed.
     pub(super) fn follow_option(&mut self, event: &Event, text: &mut TextSystem) -> bool {
         let modifiers = match *event {
-            Event::PointerDown { modifiers, .. } | Event::ModifiersChanged(modifiers) => modifiers,
+            Event::PointerDown { modifiers, .. }
+            | Event::KeyDown { modifiers, .. }
+            | Event::ModifiersChanged(modifiers) => modifiers,
             _ => return false,
         };
+        self.shift_held = modifiers.shift;
         let changed = std::mem::replace(&mut self.option_held, modifiers.word) != modifiers.word;
         match &self.effect_drag {
             Some(held) if changed => {

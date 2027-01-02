@@ -1360,11 +1360,10 @@ fn only_empty_parts_of_the_top_bar_move_the_window() {
     } = t.studio.ids;
     for id in [
         play, record, undo, redo, export, find, song_menu, tempo, song, tabs, roll, show_keys,
-        status,
+        status, position,
     ] {
         assert!(!t.studio.moves_window(middle(&t, id)), "{id:?}");
     }
-    assert!(t.studio.moves_window(middle(&t, position)));
     assert!(t.studio.moves_window([WINDOW.w / 2.0, 4.0]));
     // Not beside the grid or below it.
     assert!(!t.studio.moves_window([2.0, WINDOW.h / 2.0]));
