@@ -11,8 +11,8 @@ use crate::{
     help::Help,
     look,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
-        Pointing, Size, Widget,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
+        Widget,
     },
     turn::{self, Turn},
     value_box::{Typed, ValueBox},
