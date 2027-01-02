@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{cloud, compressor, crush, drive, echo, filter, reverb, tone, utility};
+use crate::{cloud, compressor, crush, drive, echo, filter, halo, reverb, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -353,6 +353,38 @@ const CLOUD: &[EffectPreset] = &[
     ),
 ];
 
+/// Direction is Up, Down or Both.
+const HALO: &[EffectPreset] = &[
+    preset(1, "Gentle glow", &[]),
+    preset(
+        2,
+        "Long ascent",
+        &[
+            (halo::LENGTH, 11.0),
+            (halo::CLIMB, 80.0),
+            (halo::TONE, 9_000.0),
+            (halo::MIX, 38.0),
+        ],
+    ),
+    preset(
+        3,
+        "Deep shadow",
+        &[
+            (halo::LENGTH, 8.0),
+            (halo::CLIMB, 60.0),
+            (halo::DIRECTION, halo::DOWN),
+            (halo::TONE, 2_500.0),
+            (halo::LEAVE_BASS, 50.0),
+            (halo::MIX, 32.0),
+        ],
+    ),
+    preset(
+        4,
+        "Plain hall",
+        &[(halo::LENGTH, 3.0), (halo::CLIMB, 0.0), (halo::MIX, 30.0)],
+    ),
+];
+
 /// Auto release is on unless a setting names it.
 const COMPRESSOR: &[EffectPreset] = &[
     preset(1, "Steady", &[]),
@@ -428,6 +460,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         drive::ID => DRIVE,
         compressor::ID => COMPRESSOR,
         cloud::ID => CLOUD,
+        halo::ID => HALO,
         _ => &[],
     }
 }

@@ -9,10 +9,10 @@ use std::thread;
 use common::{RATE, noise, prepare, run, sine};
 use fq_devices::effect_presets::{EffectPreset, effect_presets};
 use fq_devices::{
-    cloud, compressor, create, crush, drive, echo, equaliser, filter, reverb, tone, utility,
+    cloud, compressor, create, crush, drive, echo, equaliser, filter, halo, reverb, tone, utility,
 };
 
-const EFFECTS: [&str; 10] = [
+const EFFECTS: [&str; 11] = [
     echo::ID,
     filter::ID,
     utility::ID,
@@ -23,6 +23,7 @@ const EFFECTS: [&str; 10] = [
     drive::ID,
     compressor::ID,
     cloud::ID,
+    halo::ID,
 ];
 
 #[test]

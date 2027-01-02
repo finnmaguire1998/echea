@@ -14,6 +14,7 @@ mod effect;
 pub mod effect_presets;
 pub mod equaliser;
 pub mod filter;
+pub mod halo;
 mod level;
 mod lines;
 pub mod one_drum;
@@ -50,6 +51,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
         cloud::ID => Box::new(cloud::Cloud::new()),
+        halo::ID => Box::new(halo::Halo::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -77,6 +79,7 @@ mod tests {
             reverb::ID,
             crush::ID,
             cloud::ID,
+            halo::ID,
             arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));

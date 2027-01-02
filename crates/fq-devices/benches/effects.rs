@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor and Cloud take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Cloud and Halo take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{cloud, compressor, crush, drive, equaliser, filter, reverb, tone, utility};
+use fq_devices::{cloud, compressor, crush, drive, equaliser, filter, halo, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -97,6 +97,14 @@ fn main() {
         (cloud::WIDTH, [0.0, 100.0]),
         (cloud::MIX, [10.0, 100.0]),
     ];
+    let halo_values = [
+        (halo::LENGTH, [1.0, 12.0]),
+        (halo::CLIMB, [0.0, 100.0]),
+        (halo::DIRECTION, [0.0, 2.0]),
+        (halo::TONE, [500.0, 18_000.0]),
+        (halo::LEAVE_BASS, [20.0, 500.0]),
+        (halo::MIX, [10.0, 100.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -150,6 +158,9 @@ fn main() {
             (cloud::OCTAVES, 100.0),
         ]);
         measure(&format!("Cloud, {name}"), &mut device, cloud_values, moving);
+        // The way up costs more than the way down.
+        let mut device = halo::Halo::new();
+        measure(&format!("Halo, {name}"), &mut device, halo_values, moving);
         for watched in [false, true] {
             let mut device = compressor::Compressor::with_values(&[(compressor::STARTS_AT, -30.0)]);
             if let Some(readings) = device.readings() {
