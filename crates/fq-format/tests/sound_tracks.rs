@@ -249,6 +249,6 @@ fn a_file_with_far_too_much_sound_opens_with_some_of_it() {
 
 #[test]
 fn a_song_made_by_a_newer_version_is_refused() {
-    let text = text_of(&song().0).replacen("\"version\": 20", "\"version\": 21", 1);
+    let text = text_of(&song().0).replacen("\"version\": 20", "\"version\": 22", 1);
     assert!(matches!(open_text(&text), Err(OpenError::Newer)));
 }

@@ -905,7 +905,7 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["21", "999999999999999999999999", "20.5"] {
+    for version in ["22", "999999999999999999999999", "21.5"] {
         let newer = text().replacen(r#""version": 20"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {

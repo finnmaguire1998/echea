@@ -32,6 +32,11 @@ use crate::{
 /// no clips of sound, version 19 no swing, and version 20 no words. Edits that follow recovered
 /// ones go into the same file, so lines of this version can come after a first line that says an
 /// older one.
+///
+/// So can the edits of chances, which came later and did not raise this. Every journal has this
+/// line, also an empty one. A higher number would have an older app report lost edits in each
+/// song that it opens, although it can open those without chances. If there are such edits, it
+/// says that the last changes are missing.
 const VERSION: u32 = 21;
 
 #[derive(Serialize)]
@@ -81,6 +86,13 @@ enum Line {
         note: u64,
         on: bool,
     },
+    /// The note, and how likely it is to play each time round, in percent.
+    SetChance {
+        note: u64,
+        chance: u8,
+    },
+    /// The number that decides which notes play.
+    ChanceSeed(u32),
     Tempo(f64),
     Swing(SwingData),
     MainVolume(f32),
@@ -198,6 +210,8 @@ impl Line {
             } => Command::SetNoteMoves(NoteId::new(note), control.into(), points),
             Self::Remove(id) => Command::RemoveNote(NoteId::new(id)),
             Self::SwitchNote { note, on } => Command::SwitchNote(NoteId::new(note), on),
+            Self::SetChance { note, chance } => Command::SetChance(NoteId::new(note), chance),
+            Self::ChanceSeed(seed) => Command::SetChanceSeed(seed),
             Self::Change(note) => {
                 let (id, note) = note.parts()?;
                 Command::ChangeNote(id, note)
@@ -381,6 +395,11 @@ fn line(edit: &Command) -> Line {
             note: id.number(),
             on: *on,
         },
+        Command::SetChance(id, chance) => Line::SetChance {
+            note: id.number(),
+            chance: *chance,
+        },
+        Command::SetChanceSeed(seed) => Line::ChanceSeed(*seed),
         Command::ChangeNote(id, note) => Line::Change(NoteData::new(*id, *note)),
         Command::SetTempo(tempo) => Line::Tempo(tempo.bpm()),
         Command::SetSwing(swing) => Line::Swing(SwingData::new(*swing)),

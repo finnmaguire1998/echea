@@ -33,8 +33,11 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, and version 19 no words. In version 20 every note always played.
+const VERSION: u32 = 21;
+/// What a song without any chances is written as. Nothing in it is new since then, so that
+/// version of the app can still open it.
+const WITHOUT_CHANCES: u32 = 20;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -74,6 +77,11 @@ struct SongData {
     keys: Vec<String>,
     /// It is there from version 19 on. One that is straight is written too.
     swing: SwingData,
+    /// The number that decides which notes play. It is there if a note does not always play, and
+    /// also if one did before: undo can bring that back, and the same notes must play then.
+    /// Version 20 of the app passes over it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chance_seed: Option<u32>,
     /// The words of the song. Left out while it has none. They are there from version 20 on,
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -528,6 +536,10 @@ pub struct MovingNoteData {
     /// The note is switched off. Left out when it is not. It is there from version 17 on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     off: bool,
+    /// How likely it is to play each time round, in percent. Left out when it always does. It
+    /// is there from version 21 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chance: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pitch_moves: PointsData,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -549,6 +561,9 @@ impl MovingNoteData {
         Self {
             note: NoteData::new(id, note),
             off: moves.is_some_and(|moves| !moves.is_on()),
+            chance: moves
+                .map(NoteMoves::chance)
+                .filter(|chance| *chance != NoteMoves::ALWAYS),
             pitch_moves: points(NoteMoveKind::Pitch),
             brightness_moves: points(NoteMoveKind::Brightness),
             loudness_moves: points(NoteMoveKind::Loudness),
@@ -562,7 +577,8 @@ impl MovingNoteData {
             .with(NoteMoveKind::Pitch, self.pitch_moves)
             .with(NoteMoveKind::Brightness, self.brightness_moves)
             .with(NoteMoveKind::Loudness, self.loudness_moves)
-            .with_on(!self.off);
+            .with_on(!self.off)
+            .with_chance(self.chance.unwrap_or(NoteMoves::ALWAYS));
         Some((id, note, moves))
     }
 }
@@ -1012,9 +1028,14 @@ impl TrackData {
 
 /// The text of a file that holds this song.
 pub fn write(song: &Song, identity: &Identity) -> String {
+    let has_chances = song.has_chances();
     let data = SongData {
         format: FORMAT,
-        version: VERSION,
+        version: if has_chances {
+            VERSION
+        } else {
+            WITHOUT_CHANCES
+        },
         identity: IdentityData::new(identity),
         tempo: song.tempo().bpm(),
         main_volume_db: song.main_volume_db(),
@@ -1031,6 +1052,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .collect(),
         words: song.words().iter().map(WordData::new).collect(),
         swing: SwingData::new(song.swing()),
+        chance_seed: Some(song.chance_seed()).filter(|seed| has_chances || *seed != 0),
         scenes: [],
         tracks: song
             .tracks()
@@ -1076,6 +1098,7 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
         None => {}
     }
     reader.swing = value.get("swing").map(SwingData::deserialize);
+    reader.chance_seed = value.get("chance_seed").cloned();
     let list = |name| value.get(name).and_then(Value::as_array);
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
@@ -1313,6 +1336,7 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
         let end = swing.find('}').map_or(0, |end| end + 1);
         serde_json::from_str(&swing[..end])
     });
+    reader.chance_seed = whole_value_after(text, "chance_seed");
     let volume = number("\"main_volume_db\"");
     Ok(reader.finish(identity, number("\"tempo\""), volume))
 }
@@ -1478,6 +1502,7 @@ pub fn with_low_ids(song: &Song) -> Song {
     let whole = [
         Command::SetTempo(song.tempo()),
         Command::SetSwing(song.swing()),
+        Command::SetChanceSeed(song.chance_seed()),
         Command::SetMainVolume(song.main_volume_db()),
         Command::SetLoop(song.loop_range()),
         Command::SetKey(song.key()),
@@ -1704,6 +1729,8 @@ fn timing_of(value: &Value) -> ReadTiming {
 struct ReadNote {
     note: NoteData,
     off: bool,
+    /// `Err` if it could not be read.
+    chance: Result<u8, ()>,
     moves: Vec<(NoteMoveKind, Vec<(i64, i16)>)>,
     /// How many of its points could not be read.
     damaged: usize,
@@ -1715,6 +1742,12 @@ impl ReadNote {
         let mut read = Self {
             note: NoteData::deserialize(value).ok()?,
             off: value.get("off") == Some(&Value::Bool(true)),
+            chance: value.get("chance").map_or(Ok(NoteMoves::ALWAYS), |chance| {
+                let chance = u8::deserialize(chance).ok();
+                chance
+                    .filter(|chance| *chance <= NoteMoves::ALWAYS)
+                    .ok_or(())
+            }),
             moves: Vec::new(),
             damaged: 0,
         };
@@ -1819,6 +1852,8 @@ struct Reader {
     keys: Option<Value>,
     /// What the file says about the swing, if it is there.
     swing: Option<serde_json::Result<SwingData>>,
+    /// What the file has for the number that decides which notes play.
+    chance_seed: Option<Value>,
     /// The file is new enough to have a swing.
     has_swing: bool,
     /// The file is new enough to have one.
@@ -2886,9 +2921,9 @@ impl Reader {
         let song = self.song.get_or_insert_default();
         let parts = read.and_then(|read| {
             let parts = read.note.parts()?;
-            Some((parts, read.off, read.moves, read.damaged))
+            Some((parts, read.off, read.chance, read.moves, read.damaged))
         });
-        let Some(((id, note), off, moves, damaged)) = parts else {
+        let Some(((id, note), off, chance, moves, damaged)) = parts else {
             return self.skip_note(number, EditError::OutOfRange);
         };
         if let Err(error) = song.apply(Command::AddNote(clip, id, note)) {
@@ -2898,12 +2933,22 @@ impl Reader {
             // It was just added, so it is there.
             let _ = song.apply(Command::SwitchNote(id, false));
         }
+        let always = NoteMoves::ALWAYS;
+        if chance != Ok(always) {
+            // It is one that is allowed.
+            let _ = song.apply(Command::SetChance(id, chance.unwrap_or(always)));
+        }
         let mut refused = None;
         for (kind, points) in moves {
             let set = song.apply(Command::SetNoteMoves(id, kind, points));
             refused = refused.or(set.err());
         }
         let of = self.of_track();
+        if chance.is_err() {
+            self.problems.push(format!(
+                "Note {number}{of} now always plays, because its chance could not be read."
+            ));
+        }
         if damaged > 0 {
             let (points, were) = match damaged {
                 1 => ("1 point".to_owned(), "it was"),
@@ -3007,6 +3052,19 @@ impl Reader {
         if !good {
             let problem = "The swing could not be read, so the song now plays straight.";
             loaded.problems.push(problem.into());
+        }
+        let seed = self.chance_seed.as_ref();
+        match seed.and_then(|seed| u32::deserialize(seed).ok()) {
+            Some(seed) => {
+                // Any number is allowed.
+                let _ = song.apply(Command::SetChanceSeed(seed));
+            }
+            None if song.has_chances() => {
+                let problem = "The number that decides which notes play by chance could not be \
+                               read, so other notes may play now.";
+                loaded.problems.push(problem.into());
+            }
+            None => {}
         }
         let range = match self.loop_range {
             Some(Ok(range)) => song.apply(Command::SetLoop(range.range())).is_ok(),

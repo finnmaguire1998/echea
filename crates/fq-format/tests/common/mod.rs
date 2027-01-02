@@ -121,7 +121,9 @@ impl Random {
                 Command::SpliceWords(Splice { at, remove, insert })
             }
             43 | 44 => Command::SetTiming(clip, self.timing()),
-            39..=41 => {
+            39 => Command::SetChance(some, self.below(102) as u8),
+            40 if self.below(4) == 0 => Command::SetChanceSeed(self.below(1 << 32) as u32),
+            40 | 41 => {
                 let kind = NoteMoveKind::ALL[self.below(3) as usize];
                 Command::SetNoteMoves(some, kind, self.points(kind))
             }
@@ -351,10 +353,11 @@ impl Random {
     }
 
     fn note_moves(&mut self) -> NoteMoves {
+        // Most always play.
+        let chance = [100, self.below(101) as u8][usize::from(self.below(4) == 0)];
+        let moves = NoteMoves::default().with_chance(chance);
         let kinds = NoteMoveKind::ALL.into_iter();
-        kinds.fold(NoteMoves::default(), |moves, kind| {
-            moves.with(kind, self.points(kind))
-        })
+        kinds.fold(moves, |moves, kind| moves.with(kind, self.points(kind)))
     }
 
     /// Up to five movements in order, with any allowed values.
