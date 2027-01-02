@@ -3,11 +3,15 @@
 use std::{collections::VecDeque, ops::Range, time::Duration};
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Played};
-use fq_model::{ClipId, StepId, TrackId};
+use fq_model::{ClipId, Player, StepId, TrackId};
 use fq_platform::{
     clock::now_nanos,
     midi::{MidiError, MidiFn, MidiInput},
 };
+
+mod set_take;
+
+use set_take::SetTake;
 
 use super::*;
 use crate::{
@@ -17,6 +21,7 @@ use crate::{
     piano_roll,
     recorder::{self, Recorded, RecordedMoves, RecordedNote, Recorder},
     sound::LiveNews,
+    studio::rubbing::Rub,
 };
 
 /// How often to look for what was played while a key is down or recording is on.
@@ -42,6 +47,8 @@ pub struct KeyChange {
 enum Source {
     Letter(Letter),
     Pointer,
+    /// The pointer on a pad, while rubbing out.
+    Pad,
 }
 
 struct Held {
@@ -65,7 +72,7 @@ pub struct Live {
     /// The window is not in front.
     inactive: bool,
     /// When the input now being handled happened.
-    input_time: u64,
+    pub(super) input_time: u64,
     /// A widget used the key or text now being handled.
     used: bool,
     held: Vec<Held>,
@@ -74,8 +81,16 @@ pub struct Live {
     octaves: Vec<bool>,
     /// The notes that MIDI keyboards hold, as far as the engine has said, and their pitch.
     midi_held: Vec<(LiveKey, u8)>,
+    /// What rubbing out is doing.
+    pub(super) rub: Rub,
+    /// A recording of a set number of bars, while there is one.
+    set: Option<SetTake>,
+    /// The take that has ended, while its last notes are added to the song.
+    ending: Option<SetTake>,
     /// For the next note.
     next_key: u64,
+    /// Turns keys into notes, for letters and the pointer.
+    player: Player,
     recorder: Recorder,
     /// What was played while nothing recorded it.
     memory: Memory,
@@ -99,7 +114,7 @@ pub struct Live {
 
 impl Live {
     pub fn is_recording(&self) -> bool {
-        self.recorder.is_recording()
+        self.set.is_some() || self.recorder.is_recording()
     }
 
     /// Whether there is anything for Keep.
@@ -126,6 +141,7 @@ impl Live {
             || self.holds_midi()
             || self.is_recording()
             || self.recorder.is_holding()
+            || self.rub.is_busy()
     }
 
     pub fn holds_midi(&self) -> bool {
@@ -162,6 +178,10 @@ impl Live {
         self.lost_moves = false;
     }
 
+    pub fn is_set_take(&self) -> bool {
+        self.set.is_some()
+    }
+
     /// The song is about to be stopped, or moved while it plays.
     pub fn song_stops(&mut self) {
         self.memory.interrupt();
@@ -176,8 +196,12 @@ impl Live {
     /// What to say when nothing is wrong. `keys` are the first and last pitch shown.
     /// `counts` means that the count-in goes on.
     pub fn hint(&self, rack: bool, drums: bool, keys: (u8, u8), counts: bool) -> Option<String> {
-        if self.is_recording() && counts {
+        if self.rub.is_on() {
+            Some("Rubbing out. Hold a key or pad to remove its notes.".into())
+        } else if self.is_recording() && counts {
             Some("Recording starts after the count.".into())
+        } else if self.set.is_some() {
+            Some("Recording. It stops by itself, and the bars go round.".into())
         } else if self.is_recording() {
             Some("Recording. Each time round adds notes.".into())
         } else if self.shown && rack {
@@ -204,6 +228,10 @@ impl Live {
         }
     }
 }
+
+/// Said when someone plays or records on a track of sound.
+pub const NO_NOTES_HERE: &str =
+    "This track plays sound files. Choose a track with an instrument to record notes.";
 
 impl<O: Output> Studio<O> {
     /// Call this before passing on any input, with the time at which it happened.
@@ -273,7 +301,9 @@ impl<O: Output> Studio<O> {
 
     /// What the MIDI thread should call. `None` after the first time.
     pub fn take_midi_receiver(&mut self) -> Option<MidiFn> {
-        self.sound.take_midi_sender().map(midi::receiver)
+        let plays = self.plays();
+        let sender = self.sound.take_midi_sender()?;
+        Some(self.from_keyboard.receiver(sender, plays))
     }
 
     /// MIDI input has started, or could not. Returns whether to draw again.
@@ -288,7 +318,10 @@ impl<O: Output> Studio<O> {
         while let Some(change) = self.keyboards.next_change() {
             match change {
                 Change::Connected => self.sound.stay_ready(self.history.song()),
-                Change::Disconnected(id) => self.sound.end_midi(midi::keys_of(id), now_nanos()),
+                Change::Disconnected(id) => {
+                    self.sound.end_midi(midi::keys_of(id), now_nanos());
+                    self.from_keyboard.unplugged(id);
+                }
             }
             self.keep_ready();
         }
@@ -337,27 +370,38 @@ impl<O: Output> Studio<O> {
         self.sound.set_ready(ready, self.history.song());
     }
 
-    fn start_live(&mut self, source: Source, pitch: u8) {
+    /// Starts what a pressed key plays: its note, or with playing in key a note or a chord.
+    fn start_live(&mut self, source: Source, pressed: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
-        let key = LiveKey(self.live.next_key);
-        self.live.next_key = self.live.next_key.wrapping_add(1);
-        let velocity = self.keys().velocity();
-        let action = LiveAction::Start { pitch, velocity };
-        let note = LiveNote {
-            key,
-            time_nanos: self.live.input_time,
-            action,
-        };
-        if self.sound.play_live(note, self.history.song()) {
-            self.live.held.push(Held { source, key, pitch });
-            self.show_played(pitch);
+        if self.holds_sound() {
+            self.note_message = Some(NO_NOTES_HERE.into());
+            return;
         }
+        let play = self.play();
+        let velocity = self.keys().velocity();
+        for &pitch in self.live.player.press(play, pressed).pitches() {
+            let key = LiveKey(self.live.next_key);
+            self.live.next_key = self.live.next_key.wrapping_add(1);
+            let action = LiveAction::Start { pitch, velocity };
+            let note = LiveNote {
+                key,
+                time_nanos: self.live.input_time,
+                action,
+            };
+            if self.sound.play_live(note, self.history.song()) {
+                self.live.held.push(Held { source, key, pitch });
+                self.show_played(pitch);
+            }
+        }
+        self.played(play, pressed);
     }
 
     /// Whether something is being dragged. Playing the on-screen keys does not count.
     pub(super) fn is_dragging(&mut self) -> bool {
-        self.pressed && !self.keys().is_pressed()
+        // A held pad is not a drag: rubbing out goes on under it.
+        let on_a_pad = self.live.held.iter().any(|held| held.source == Source::Pad);
+        self.pressed && !on_a_pad && !self.keys().is_pressed()
     }
 
     /// Scrolls the grid if a note that was played is out of sight.
@@ -367,17 +411,25 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Ends every note that a key started, whatever keys play now.
     fn end_live(&mut self, source: Source, time_nanos: u64) {
-        let mut held = self.live.held.iter();
-        let Some(index) = held.position(|held| held.source == source) else {
-            return;
-        };
-        let note = LiveNote {
-            key: self.live.held.remove(index).key,
-            time_nanos,
-            action: LiveAction::End,
-        };
-        self.sound.play_live(note, self.history.song());
+        while let Some(index) = self.live.held.iter().position(|held| held.source == source) {
+            let note = LiveNote {
+                key: self.live.held.remove(index).key,
+                time_nanos,
+                action: LiveAction::End,
+            };
+            self.sound.play_live(note, self.history.song());
+        }
+    }
+
+    /// Holds or lets go of a pad's note, which only rubbing out does.
+    pub(super) fn hold_pad(&mut self, pitch: Option<u8>) {
+        match pitch {
+            Some(pitch) if self.live.rub.is_on() => self.start_live(Source::Pad, pitch),
+            Some(_) => {}
+            None => self.end_live(Source::Pad, self.live.input_time),
+        }
     }
 
     /// Plays what the pointer did to the on-screen keys.
@@ -422,21 +474,33 @@ impl<O: Output> Studio<O> {
         if self.live.is_recording() {
             return self.stop_recording();
         }
+        if self.holds_sound() {
+            self.note_message = Some(NO_NOTES_HERE.into());
+            return;
+        }
+        self.stop_rubbing();
         // Before anything is recorded, so that it is heard where it was asked for.
         self.take_back_output();
         self.live.forget_messages();
         self.new_run();
         self.live.added.clear();
         self.live.showing = self.tracks.clip;
-        self.live.recorder.start(self.live.input_time);
+        let bars = self.record_bars;
+        let from = if bars > 0 {
+            Some(self.start_set_take(bars))
+        } else {
+            self.live.recorder.start(self.live.input_time);
+            None
+        };
         // If the view was moved, it goes back to where the notes will land.
         self.roll().follow();
         self.tracks.list.timeline().follow();
         self.sound.set_open_ended(true, self.history.song());
         if !self.sound.is_playing() {
             // Anywhere, even past the end.
-            let from = self.tracks.list.timeline().cursor();
-            self.sound.count_in(from, self.history.song());
+            let from = from.unwrap_or_else(|| self.tracks.list.timeline().cursor());
+            self.sound
+                .count_in(self.heard_from(from), self.history.song());
         }
         if !self.sound.is_playing() {
             // The app is closing, or it is already known that there is no sound.
@@ -445,6 +509,10 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn stop_recording(&mut self) {
+        // One of set length that is stopped here.
+        self.follow_set_take();
+        self.end_full_set_take();
+        self.end_set_take(false);
         self.live.recorder.stop(self.live.input_time);
         // Past the end, it stops at the next bar line.
         self.sound.set_open_ended(false, self.history.song());
@@ -452,8 +520,12 @@ impl<O: Output> Studio<O> {
 
     /// The song reached its end, so this does what Stop does.
     pub(super) fn song_ended(&mut self) {
+        self.follow_set_take();
+        self.end_full_set_take();
+        self.end_set_take(false);
         // The last input may have been long ago, and what was played since then counts.
         self.live.recorder.stop(now_nanos());
+        self.stop_rubbing();
         self.end_midi();
     }
 
@@ -471,6 +543,7 @@ impl<O: Output> Studio<O> {
         let repeat = loop_range.on.then_some(repeat);
         let nanos_per_tick = self.song().tempo().samples_per_tick(1e9);
         self.live.recorder.set_speed(nanos_per_tick, now_nanos());
+        self.follow_set_take();
         while let Some(news) = self.sound.next_live_news() {
             let ends_run = match news {
                 LiveNews::Played(track, played) => {
@@ -479,10 +552,30 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        if self.holds_sound() {
+                            self.note_message = Some(NO_NOTES_HERE.into());
+                        }
                     }
-                    self.remember(track, played, repeat.clone());
-                    let recorder = &mut self.live.recorder;
-                    recorder.played(track, played, repeat.clone(), now_nanos());
+                    // A track of sound has no notes to record, rub out or keep.
+                    if !self.song().track(track).is_some_and(Track::is_sound) {
+                        let rubs = match played {
+                            Played::Note { note, place } => {
+                                self.live.rub.played(track, note, place)
+                            }
+                            Played::Stopped { place } => {
+                                self.rubbing_stopped_at(place.total);
+                                false
+                            }
+                        };
+                        if !rubs {
+                            self.remember(track, played, repeat.clone());
+                        }
+                        if let Played::Note { note, place } = played {
+                            self.play_into_set_take(track, note, place);
+                        }
+                        let recorder = &mut self.live.recorder;
+                        recorder.played(track, played, repeat.clone(), now_nanos());
+                    }
                     matches!(played, Played::Stopped { .. })
                 }
                 LiveNews::Restarted => {
@@ -492,7 +585,9 @@ impl<O: Output> Studio<O> {
                     self.live.memory.restarted(now_nanos(), tempo);
                     self.live.held.clear();
                     self.live.midi_held.clear();
+                    self.forget_rubbing();
                     if !self.sound.is_playing() {
+                        self.end_set_take(false);
                         self.live.recorder.stop(now_nanos());
                     }
                     true
@@ -503,13 +598,28 @@ impl<O: Output> Studio<O> {
                 self.new_run();
             }
         }
+        self.follow_set_take();
+        self.end_full_set_take();
         self.live.recorder.catch_up(now_nanos());
         self.take_finished();
-        self.add_finished()
+        let rubbed = self.rub_out();
+        let changed = self.add_finished();
+        // Once its notes are in, a take that has ended is done with.
+        if self.live.finished.is_empty() {
+            self.live.ending = None;
+        }
+        changed || rubbed
     }
 
     /// Keeps what was played for Keep, unless Record takes it.
     fn remember(&mut self, track: TrackId, played: Played, repeat: Option<Range<i64>>) {
+        let starts_in_take = match played {
+            Played::Note { note, place } => match self.live.set {
+                Some(_) => self.live.set_takes(place),
+                None => self.live.recorder.takes(note.time_nanos, place),
+            },
+            Played::Stopped { .. } => false,
+        };
         let memory = &mut self.live.memory;
         match played {
             // The count-in ended before the song began, so no note of the song did.
@@ -518,7 +628,7 @@ impl<O: Output> Studio<O> {
             Played::Note { note, place } => {
                 let starts = matches!(note.action, LiveAction::Start { .. });
                 // A start that Record takes is in the song already.
-                if !starts || !self.live.recorder.takes(note.time_nanos, place) {
+                if !starts || !starts_in_take {
                     // During the count-in, the song is still stopped.
                     let place = place.filter(|place| place.total >= 0);
                     memory.played(track, Played::Note { note, place }, repeat);
@@ -528,6 +638,10 @@ impl<O: Output> Studio<O> {
     }
 
     fn take_finished(&mut self) {
+        // A take of set length keeps its own notes, and its movements until it ends.
+        if self.live.set.is_some() {
+            return;
+        }
         let run = self.live.run;
         while let Some(recorded) = self.live.recorder.next_recorded() {
             let pass = recorded.pass();
@@ -542,9 +656,10 @@ impl<O: Output> Studio<O> {
             return false;
         }
         let mut changed = false;
+        let swing = self.song().swing();
         while let Some((pass, recorded)) = self.live.finished.pop_front() {
             self.live.waiting.retain(|(other, _)| *other == pass);
-            changed |= match recorded {
+            changed |= match recorded.written(swing) {
                 Recorded::Note(note) => self.add_note(pass, note),
                 Recorded::Moves(moves) => self.add_moves(pass, &moves),
             };
@@ -558,6 +673,7 @@ impl<O: Output> Studio<O> {
 
     /// Returns whether the song changed.
     fn add_note(&mut self, pass: Pass, note: RecordedNote) -> bool {
+        self.add_take_clip(pass, &note);
         let song = self.history.song();
         let mut added = self.live.added.iter();
         let own = added.find(|(track, _)| *track == note.track);
@@ -602,6 +718,7 @@ impl<O: Output> Studio<O> {
                     FULL
                 };
                 self.live.full = Some((into, message));
+                self.live.set = None;
                 self.live.recorder.clear();
                 self.live.finished.clear();
                 false
@@ -635,7 +752,12 @@ impl<O: Output> Studio<O> {
     /// Makes these changes in the undo step of this pass.
     fn apply_recorded(&mut self, pass: Pass, commands: &[Command]) -> Result<(), EditError> {
         let step = self.live.step.filter(|(other, _)| *other == pass);
-        let id = self.history.apply_to(step.map(|(_, id)| id), commands)?;
+        let step = step.map(|(_, id)| id);
+        // What a knob has turned stays one step, with these beneath it.
+        let id = match self.knob_step() {
+            Some(turn) => self.history.apply_beneath(turn, step, commands)?,
+            None => self.history.apply_to(step, commands)?,
+        };
         self.live.step = Some((pass, id));
         for command in commands {
             if let Command::AddNote(clip, ..)
@@ -681,6 +803,9 @@ impl<O: Output> Studio<O> {
         self.end_midi();
         while self.sound.next_live_news().is_some() {}
         self.live.midi_held.clear();
+        self.forget_rubbing();
+        self.live.set = None;
+        self.live.ending = None;
         self.live.recorder.clear();
         self.live.recorder.release_controls();
         self.live.memory.clear();
@@ -698,7 +823,7 @@ impl<O: Output> Studio<O> {
         if self.roll().is_dragging() || self.tracks.list.timeline().is_dragging() {
             return false;
         }
-        let from = self.start_place();
+        let from = self.heard_from(self.start_place());
         let song = self.history.song();
         let loop_range = song.loop_range();
         let repeat = loop_range.start..loop_range.start + loop_range.length;
@@ -772,8 +897,11 @@ fn into_song(song: &Song, kept: &Kept) -> Result<Added, EditError> {
         notes: 0,
         last: None,
     };
+    let swing = song.swing();
+    let recorded = kept.recorded.iter().cloned();
+    let recorded: Vec<_> = recorded.map(|new| new.written(swing)).collect();
     let mut own = None;
-    for recorded in &kept.recorded {
+    for recorded in &recorded {
         let Recorded::Note(note) = recorded else {
             continue;
         };
@@ -794,7 +922,7 @@ fn into_song(song: &Song, kept: &Kept) -> Result<Added, EditError> {
         added.last = recorder::clip_at(copy.song(), note).map(|(id, _)| (id, note.pitch));
     }
     // After the notes, which may have added the clips that these go into.
-    for recorded in &kept.recorded {
+    for recorded in &recorded {
         let Recorded::Moves(moves) = recorded else {
             continue;
         };

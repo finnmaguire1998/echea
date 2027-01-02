@@ -13,7 +13,7 @@ use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
     live::{LiveKeeper, LiveSender, live_queue},
-    meter::{Peak, Reading},
+    meter::{Peak, Piece, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
@@ -207,6 +207,9 @@ pub struct Sound<O> {
     listen: Option<(TrackId, Listen)>,
     /// The song plays on past its end.
     open_ended: bool,
+    /// Live notes rub out. And whether the engine has still to hear of a change to that.
+    rubbing: bool,
+    rubbing_unsent: bool,
     /// The tracks to hear instead of all.
     solo: BTreeSet<TrackId>,
     /// Keep the device open, because someone may play at any moment.
@@ -352,6 +355,8 @@ impl<O: Output> Sound<O> {
             watched: None,
             listen: None,
             open_ended: false,
+            rubbing: false,
+            rubbing_unsent: false,
             solo: BTreeSet::new(),
             ready: false,
             dozing: false,
@@ -733,6 +738,13 @@ impl<O: Output> Sound<O> {
     /// [`Band::take_device_reading`].
     pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
         self.link.as_mut()?.band.take_device_reading(device)
+    }
+
+    /// The pieces that this effect of the watched track has started since the last call. See
+    /// [`Band::take_device_pieces`].
+    pub fn take_device_pieces(&mut self, device: DeviceId) -> Vec<Piece> {
+        let link = self.link.as_mut();
+        link.map_or_else(Vec::new, |link| link.band.take_device_pieces(device))
     }
 
     /// What is listened to, of an effect of the chosen track.
@@ -1324,6 +1336,21 @@ impl<O: Output> Sound<O> {
         }
     }
 
+    /// While true, live notes make no sound and rub the song out. See [`Band::set_rubbing`].
+    pub fn set_rubbing(&mut self, on: bool) {
+        self.rubbing = on;
+        self.rubbing_unsent = true;
+        self.send_rubbing();
+    }
+
+    fn send_rubbing(&mut self) {
+        if let Some(link) = &mut self.link
+            && self.rubbing_unsent
+        {
+            self.rubbing_unsent = link.band.set_rubbing(self.rubbing).is_err();
+        }
+    }
+
     /// While true, the song plays on past its end. See [`Band::set_open_ended`].
     pub fn set_open_ended(&mut self, open: bool, song: &Song) {
         if std::mem::replace(&mut self.open_ended, open) == open {
@@ -1421,6 +1448,7 @@ impl<O: Output> Sound<O> {
     /// Deals with news from the sound device. Call this regularly while the
     /// device is open.
     pub fn update(&mut self, song: &Song) {
+        self.send_rubbing();
         self.stop_at_end(song);
         self.follow_output(song);
         if self.midi.lost_an_end() {
@@ -1561,6 +1589,8 @@ impl<O: Output> Sound<O> {
         band.watch_levels(self.watched);
         band.set_file_volume(self.file_volume);
         band.set_open_ended(self.open_ended);
+        // A new engine has no players yet, so there is nothing to refuse it.
+        let _ = band.set_rubbing(self.rubbing);
         band.set_solo(self.solo.clone());
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);

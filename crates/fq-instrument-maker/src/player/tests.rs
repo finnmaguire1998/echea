@@ -71,7 +71,7 @@ fn piano() -> Instrument {
 }
 
 fn give(player: &mut Player, instrument: &Instrument) {
-    player.set_instrument(instrument.song(None), instrument.sounds());
+    player.set_instrument(instrument.song(), instrument.sounds());
     player.update();
 }
 
@@ -86,7 +86,7 @@ fn nothing_opens_until_there_is_something_to_play() {
     let (mut player, device) = player();
     player.stay_ready();
     player.start(LiveKey(1), 60, 100);
-    player.set_instrument(Instrument::default().song(None), Sounds::default());
+    player.set_instrument(Instrument::default().song(), Sounds::default());
     assert!(device.lock().unwrap().is_none());
     assert_eq!(player.wake(false), None);
     give(&mut player, &piano());
@@ -109,7 +109,7 @@ fn a_note_sounds_as_it_does_in_echea_sample_for_sample() {
     } = playback(48_000, BLOCK, |_, track| {
         fq_devices::create(track.kind()).unwrap()
     });
-    let song = instrument.song(None);
+    let song = instrument.song();
     while band.update(&song, &instrument.sounds()) == Ok(false) {}
     let track = track_of(&song).unwrap();
     let note = LiveNote {

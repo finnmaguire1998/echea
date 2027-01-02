@@ -11,6 +11,7 @@ use super::{
     *,
 };
 use crate::piano_roll::{FULL, NONE_CAN_MOVE, ON_GRID};
+use crate::touch::Touch;
 
 const LOOP: i64 = 32 * STEP;
 const NONE: Modifiers = Modifiers {
@@ -109,12 +110,14 @@ impl Test {
         let expected = note_items(
             folded,
             self.roll().marks_crowded(),
+            (self.roll().places_chords(), self.roll().chord_shape().2),
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
         let (notes, timing) = menu.unwrap().items().split_at(expected.len());
         assert_eq!(notes, expected);
-        assert_eq!(timing.len(), 4);
+        // The four for Timing, then the four for a MIDI keyboard's touch.
+        assert_eq!(timing.len(), 4 + Touch::ALL.len());
         let mut actions = note_actions(folded);
         actions.retain(|action| self.roll().can(*action));
         actions
@@ -1962,7 +1965,7 @@ fn more_shows_what_can_be_used() {
     let mut t = Test::new();
     // Wide enough for Reshape to have its own button, so More does not list it.
     t.resize((1280.0, 700.0));
-    assert_eq!(t.usable(), [MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [MarkCrowded, Chords, Fit]);
     t.click(127, 0);
     let mut expected = NoteAction::ALL.to_vec();
     // Join needs two notes of one pitch, and this one does not move.
@@ -1978,12 +1981,18 @@ fn more_shows_what_can_be_used() {
         // One note has no spacing to stretch.
         StretchLonger,
         StretchShorter,
+        // Chords are not being placed, and one note is no chord.
+        ChordSize,
+        ChordTurn,
+        ChordSpread,
+        ChordTry,
+        ChangeChord,
     ];
     expected.retain(|action| !faint.contains(action));
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
-    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Chords, Fit]);
     t.click(0, 4);
     assert!(t.usable().contains(&OctaveUp) && !t.usable().contains(&OctaveDown));
     t.shortcut('a');
@@ -2009,7 +2018,13 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::StretchShorter
             | NoteAction::EditLane
             | NoteAction::OpenUp
-            | NoteAction::MarkCrowded => unreachable!("it is passed over below"),
+            | NoteAction::MarkCrowded
+            | NoteAction::Chords
+            | NoteAction::ChordSize
+            | NoteAction::ChordTurn
+            | NoteAction::ChordSpread
+            | NoteAction::ChordTry
+            | NoteAction::ChangeChord => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
             NoteAction::OctaveDown => return t.key(Key::PageDown),
@@ -2030,6 +2045,12 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
+                | NoteAction::ChangeChord
         ) {
             continue;
         }
@@ -3253,12 +3274,14 @@ impl Test {
     fn timing_menu(&self) -> Vec<MenuItem> {
         let menu = self.studio.ids.note_menu;
         let items = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
-        items[items.len() - TIMINGS.len()..].to_vec()
+        // The four for a MIDI keyboard's touch come after them.
+        let end = items.len() - Touch::ALL.len();
+        items[end - TIMINGS.len()..end].to_vec()
     }
 
     fn choose_timing(&mut self, strength: Option<u8>, by: By) {
         let up = TIMINGS.iter().rev().position(|other| *other == strength);
-        let up = up.unwrap();
+        let up = up.unwrap() + Touch::ALL.len();
         match by {
             By::Mouse => {
                 self.click_on(self.studio.ids.note_menu);

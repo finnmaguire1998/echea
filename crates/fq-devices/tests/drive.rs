@@ -3,8 +3,10 @@
 
 mod common;
 
-use common::{RATE, RATES, Sound, check_safety, db, noise, prepare, run, set, sine, size_of};
-use fq_devices::drive::{CLEAN_BASS, DRIVE, Drive, ID, LEVEL, MIX, SHAPE, TONE};
+use common::{
+    RATE, RATES, Random, Sound, check_safety, db, noise, prepare, run, set, sine, size_of,
+};
+use fq_devices::drive::{CLEAN_BASS, DRIVE, Drive, GROWL, ID, LEVEL, MIX, SHAPE, TONE};
 use fq_devices::{drum_kit, synth};
 use fq_dsp::eq::{Band, BandShape};
 use fq_engine::device::{
@@ -403,6 +405,7 @@ fn the_controls_are_permanent() {
         (1, "Shape", "Warm Strong Fuzz", [0.0, 2.0], 0.0),
         (2, "Drive", "%", [0.0, 100.0], 30.0),
         (3, "Tone", "%", [-100.0, 100.0], 0.0),
+        (7, "Growl", "%", [0.0, 100.0], 0.0),
         (4, "Keep bass clean", "switch", [0.0, 1.0], 0.0),
         (5, "Mix", "%", [0.0, 100.0], 100.0),
         (6, "Level", "dB", [-24.0, 24.0], 0.0),
@@ -450,6 +453,7 @@ fn nothing_clicks() {
             (CLEAN_BASS, 0.0, 1.0),
             (MIX, 0.0, 100.0),
             (LEVEL, -24.0, 24.0),
+            (GROWL, 0.0, 100.0),
         ] {
             for (from, to) in [(low, high), (high, low)] {
                 let values = [(SHAPE, shape as f32), (DRIVE, 60.0), (id, from)];
@@ -482,4 +486,318 @@ fn it_is_safe() {
         },
         0.25,
     );
+    check_safety(|| Box::new(Drive::with_values(&[(GROWL, 100.0)])), 0.5);
+}
+
+/// What these came out as before Drive had Growl. Songs from then must still sound the same.
+#[test]
+fn without_growl_it_sounds_as_it_did_before() {
+    let before = [
+        [
+            0.364_942_52,
+            -0.453_629_52,
+            0.184_094_44,
+            -0.251_899_72,
+            -0.651_854_4,
+        ],
+        [
+            0.191_414_48,
+            -0.165_219_81,
+            0.095_041_54,
+            -0.174_810_16,
+            -0.287_094_18,
+        ],
+        [
+            0.039_281_24,
+            -0.075_591_885,
+            0.028_442_62,
+            -0.070_642_73,
+            -0.101_927_936,
+        ],
+    ];
+    let sound = (noise(6_000, 3), noise(6_000, 4));
+    for (shape, before) in before.into_iter().enumerate() {
+        let values = [(SHAPE, shape as f32), (DRIVE, 70.0), (TONE, 40.0)];
+        let out = run(&mut prepared(&values, RATE), &sound, &[], &[256]).0;
+        for (i, before) in before.into_iter().enumerate() {
+            let now: f32 = out[1_000 + 999 * i];
+            // Other processors may round the last digits of the settings otherwise.
+            assert!(
+                (now - before).abs() < 1e-6,
+                "{}: {now} {before}",
+                SHAPES[shape]
+            );
+        }
+    }
+}
+
+/// The frequency that is loudest between these, to about a tenth of a
+/// percent.
+fn loudest_from(sound: &[f32], from: f64, to: f64, rate: f64) -> f64 {
+    let size = |hertz| size_of(sound, hertz, rate);
+    let (mut best, mut step) = (from, 1.01);
+    let mut hertz = from;
+    while hertz < to {
+        if size(hertz) > size(best) {
+            best = hertz;
+        }
+        hertz *= step;
+    }
+    while step > 1.0005 {
+        step = 1.0 + (step - 1.0) / 2.0;
+        for hertz in [best / step, best * step] {
+            if size(hertz) > size(best) {
+                best = hertz;
+            }
+        }
+    }
+    best
+}
+
+/// What is left of the growl just after a short burst of noise stops.
+fn ringing(values: &[(ParameterId, f32)], rate: f64) -> Vec<f32> {
+    let burst = rate as usize / 10;
+    let mut wave: Vec<f32> = (0..rate as usize / 2)
+        // The same wave at every rate.
+        .map(|i| {
+            let at = i as f64 / rate * std::f64::consts::TAU;
+            (0.3 * (at * 110.0).sin() + 0.2 * (at * 1_730.0).sin()) as f32
+        })
+        .collect();
+    wave[burst..].fill(0.0);
+    let mut device = prepared(values, rate);
+    let start = burst + device.latency_samples() as usize + rate as usize / 100;
+    let out = run(&mut device, &(wave.clone(), wave), &[], &[256]).0;
+    out[start..start + rate as usize / 20].to_vec()
+}
+
+#[test]
+fn growl_rings_at_the_same_pitch_at_every_rate() {
+    for (shape, name) in SHAPES.iter().enumerate() {
+        for (tone, hertz) in [(-100.0, 295.0), (0.0, 700.0), (100.0, 1_660.0)] {
+            let values = [(SHAPE, shape as f32), (GROWL, 100.0), (TONE, tone)];
+            let found =
+                RATES.map(|rate| loudest_from(&ringing(&values, rate), 150.0, 3_000.0, rate));
+            println!("{}, Tone {tone}: {found:.1?} Hz, {hertz} wanted", name);
+            let (least, most) = (
+                found.into_iter().fold(f64::INFINITY, f64::min),
+                found.into_iter().fold(0.0, f64::max),
+            );
+            assert!(most / least < 1.02, "{found:?}");
+            assert!((least / hertz).ln().abs() < 0.15, "{found:?}");
+        }
+    }
+}
+
+/// A low saw, as a bass plays it.
+fn bass_note(size: f32, frames: usize) -> Sound {
+    let wave: Vec<f32> = (0..frames)
+        .map(|i| size * ((i as f64 * 55.0 / RATE).fract() * 2.0 - 1.0) as f32)
+        .collect();
+    (wave.clone(), wave)
+}
+
+/// How loud the sound around where it rings is, next to all of it, in dB.
+fn growling(values: &[(ParameterId, f32)], sound: &Sound) -> f64 {
+    let out = run(&mut prepared(values, RATE), sound, &[], &[256]).0;
+    let start = out.len() - RATE as usize;
+    let all = out[start..]
+        .iter()
+        .map(|s| f64::from(*s).powi(2))
+        .sum::<f64>()
+        / RATE;
+    let near = |hertz: f64| size_of(&out[start..], hertz, RATE).powi(2) / 2.0;
+    let near = (11..=15)
+        .map(|times| near(55.0 * f64::from(times)))
+        .sum::<f64>();
+    10.0 * (near / all).log10()
+}
+
+#[test]
+fn more_growl_growls_more_at_any_loudness_and_drive() {
+    for (shape, name) in SHAPES.iter().enumerate() {
+        for drive in [30.0, 80.0] {
+            for size in [0.05, 0.4] {
+                let sound = bass_note(size, 2 * RATE as usize);
+                let all = [0.0, 25.0, 50.0, 100.0].map(|growl| {
+                    let values = [(SHAPE, shape as f32), (DRIVE, drive), (GROWL, growl)];
+                    growling(&values, &sound)
+                });
+                println!("{name} at {drive}%, sound of {size}: {all:.1?} dB");
+                assert!(all[1] > all[0] + 1.0, "{name} at {drive}%, {size}: {all:?}");
+                assert!(all[3] > all[0] + 5.0, "{name} at {drive}%, {size}: {all:?}");
+            }
+        }
+    }
+}
+
+/// How much of a growling sound is well above where it rings, in dB. Tone moves the pitch, which
+/// the test of the pitch checks.
+#[test]
+fn more_drive_makes_the_growl_harsher() {
+    let sound = bass_note(0.4, 2 * RATE as usize);
+    for (shape, name) in SHAPES.iter().enumerate() {
+        let all = [0.0, 30.0, 100.0].map(|drive| {
+            let values = [(SHAPE, shape as f32), (DRIVE, drive), (GROWL, 100.0)];
+            let out = run(&mut prepared(&values, RATE), &sound, &[], &[256]).0;
+            let mut above = Band::new(RATE as f32, BandShape::LowCut);
+            above.set(2_500.0, 0.707, 0.0);
+            let (mut high, mut all) = (0.0, 0.0);
+            for sample in &out[RATE as usize..] {
+                let sample = f64::from(*sample);
+                high += above.process([sample; 2])[0].powi(2);
+                all += sample * sample;
+            }
+            10.0 * (high / all).log10()
+        });
+        println!("{name}: {all:.1?} dB");
+        assert!(all[2] > all[0] + 2.0, "{name}: {all:?}");
+    }
+}
+
+/// The tail says so too, so the song is not cut off before.
+#[test]
+fn the_growl_dies_within_half_a_second() {
+    let stop = RATE as usize / 2;
+    for rate in [44_100.0, 48_000.0, 96_000.0] {
+        for (shape, name) in SHAPES.iter().enumerate() {
+            for (drive, tone, size) in [
+                (0.0, -100.0, 1.0),
+                (30.0, 0.0, 0.5),
+                (100.0, 100.0, 1.0),
+                (100.0, 0.0, 30.0),
+            ] {
+                let mut sound = bass_note(size, stop + rate as usize);
+                sound.0[stop..].fill(0.0);
+                sound.1[stop..].fill(0.0);
+                let values = [
+                    (SHAPE, shape as f32),
+                    (DRIVE, drive),
+                    (TONE, tone),
+                    (GROWL, 100.0),
+                ];
+                let mut device = prepared(&values, rate);
+                assert_eq!(device.tail(), Tail::Samples((rate / 2.0) as u64));
+                let out = run(&mut device, &sound, &[], &[256]).0;
+                let peak = |part: &[f32]| part.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+                let end = stop + (rate / 2.0) as usize;
+                let left = db((peak(&out[end..]) / peak(&out[..stop])).into());
+                println!("{name} at {rate}, {drive}% {tone}% {size}: {left:.1} dB");
+                assert!(
+                    left < -60.0,
+                    "{name} at {rate}, {drive}% {tone}% {size}: {left}"
+                );
+            }
+        }
+    }
+}
+
+/// What sounds as loud as can be: every sample is at the top or the bottom.
+fn loudest(random: &mut Random, frames: usize) -> Sound {
+    let mut side = || {
+        let half = [1, 7, 40, 55, 300, 2_000][random.below(6)];
+        let mut now = 1.0;
+        (0..frames)
+            .map(|i| {
+                if half == 1 {
+                    now = if random.below(2) == 0 { 1.0 } else { -1.0 };
+                } else if i % half == 0 {
+                    now = -now;
+                }
+                now
+            })
+            .collect()
+    };
+    (side(), side())
+}
+
+#[test]
+fn ten_thousand_growls_never_reach_full_level() {
+    const THREADS: u32 = 4;
+    let most = std::thread::scope(|scope| {
+        let all = [0, 1, 2, 3].map(|thread: u32| {
+            scope.spawn(move || {
+                let mut random = Random(71 + thread);
+                let parameters = Drive::new().descriptor().parameters.clone();
+                let rate = RATES[thread as usize];
+                let mut most = 0.0_f32;
+                for n in 0..10_000 / THREADS {
+                    let values: Vec<_> = (parameters.iter())
+                        .map(|p| {
+                            let [low, high] =
+                                [f32::MIN, f32::MAX].map(|value| p.limit(value).unwrap());
+                            // Often at an end, where it is the fiercest.
+                            let place = match random.below(4) {
+                                0 => 1.0,
+                                1 if p.id != GROWL => 0.0,
+                                _ => random.part(),
+                            };
+                            (p.id, low + (high - low) * place)
+                        })
+                        .map(|(id, value)| (id, if id == GROWL { value.max(0.01) } else { value }))
+                        .collect();
+                    let sound = loudest(&mut random, 1_500);
+                    let out = run(&mut prepared(&values, rate), &sound, &[], &[256]);
+                    for sample in out.0.iter().chain(&out.1) {
+                        assert!(sample.is_finite() && sample.abs() < 1.0, "{n}: {values:?}");
+                        most = most.max(sample.abs());
+                    }
+                }
+                most
+            })
+        });
+        all.map(|thread| thread.join().unwrap())
+    });
+    println!("the loudest sample of each thread: {most:?}");
+}
+
+/// Changes while it plays must be as safe as settings that stay.
+#[test]
+fn a_moving_growl_stays_below_full_level() {
+    let mut random = Random(81);
+    let parameters = Drive::new().descriptor().parameters.clone();
+    let frames = 20 * RATE as usize;
+    let sound = loudest(&mut random, frames);
+    let (mut events, mut frame) = (Vec::new(), 1);
+    while frame < frames {
+        let p = &parameters[random.below(parameters.len())];
+        let [low, high] = [f32::MIN, f32::MAX].map(|value| p.limit(value).unwrap());
+        let low = if p.id == GROWL { 1.0 } else { low };
+        events.push(set(frame, p.id, low + (high - low) * random.part()));
+        frame += random.below(1_000);
+    }
+    let out = run(
+        &mut prepared(&[(GROWL, 50.0)], RATE),
+        &sound,
+        &events,
+        &[256],
+    );
+    assert!(out.0.iter().chain(&out.1).all(|sample| sample.abs() < 1.0));
+}
+
+/// Some speakers run this slowly, where the growl rings close to the highest tone there is.
+#[test]
+fn growl_stays_safe_at_low_rates() {
+    for rate in [8_000.0, 11_025.0, 16_000.0, 22_050.0] {
+        for shape in 0..3 {
+            let values = [(SHAPE, shape as f32), (DRIVE, 100.0), (GROWL, 100.0)];
+            let sound = bass_note(1.0, 60_000);
+            let events: Vec<_> = (0..=50)
+                .map(|i| set(1_000 * i, TONE, 4.0 * i as f32 - 100.0))
+                .collect();
+            let mut device = prepared(&values, rate);
+            let out = run(&mut device, &sound, &events, &[256]);
+            assert!(
+                out.0.iter().all(|sample| sample.abs() < 1.0),
+                "shape {shape} at {rate}"
+            );
+            let silence = (vec![0.0; rate as usize], vec![0.0; rate as usize]);
+            let out = run(&mut device, &silence, &[], &[256]).0;
+            let end = &out[rate as usize * 9 / 10..];
+            assert!(
+                end.iter().all(|sample| sample.abs() < 0.001),
+                "shape {shape} at {rate} never ends"
+            );
+        }
+    }
 }

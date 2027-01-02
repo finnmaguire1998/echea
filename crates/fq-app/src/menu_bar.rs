@@ -35,7 +35,7 @@ const FILE: [&[ActionId]; 5] = [
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
     ],
-    &[ActionId::Export],
+    &[ActionId::Export, ActionId::ShareLast],
 ];
 const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
@@ -51,6 +51,7 @@ const THEMES: [&[ActionId]; 1] = [&[
     ActionId::Theme(Theme::Charcoal),
     ActionId::Theme(Theme::Black),
     ActionId::Theme(Theme::Light),
+    ActionId::MatchMac,
 ]];
 const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomIn,
@@ -80,6 +81,8 @@ pub fn chosen(id: usize) -> Option<ActionId> {
 pub struct Now<'a> {
     pub shortcuts: &'a Shortcuts,
     pub theme: Theme,
+    /// The theme follows the Mac.
+    pub follows_mac: bool,
     pub exporting: bool,
     pub full_screen: bool,
     /// Something must be answered or closed first, so nearly everything is faint.
@@ -105,7 +108,11 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             _ => name(action, now.exporting),
         },
         keys: now.shortcuts.keys(action).and_then(shown_keys),
-        ticked: action == ActionId::Theme(now.theme),
+        ticked: if now.follows_mac {
+            action == ActionId::MatchMac
+        } else {
+            action == ActionId::Theme(now.theme)
+        },
         enabled: !now.busy && can(action),
     };
     let mut groups = |groups: &[&[ActionId]]| {
@@ -196,6 +203,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::SaveSongMidi => "Save song as MIDI file…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
+        ActionId::ShareLast => "Share last export…",
         ActionId::Undo => "Undo",
         ActionId::Redo => "Redo",
         ActionId::Note(NoteAction::Cut) => "Cut",
@@ -204,6 +212,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::Note(NoteAction::ChooseAll) => "Select all",
         ActionId::Note(NoteAction::SwitchOff) => "Switch off",
         ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
+        ActionId::MatchMac => "Theme: Match the Mac",
         ActionId::WindowZoomIn => "Zoom in",
         ActionId::WindowZoomOut => "Zoom out",
         ActionId::WindowZoomReset => "Actual size",
@@ -269,6 +278,7 @@ mod tests {
         Now {
             shortcuts,
             theme: Theme::Charcoal,
+            follows_mac: false,
             exporting: false,
             full_screen: false,
             busy: false,
@@ -337,6 +347,7 @@ mod tests {
                     "Save song as MIDI file…",
                     "-",
                     "Export WAV… ⌘E",
+                    "Share last export…",
                 ],
             ),
             (
@@ -359,6 +370,7 @@ mod tests {
                     "Theme: Charcoal ✓",
                     "Theme: Black",
                     "Theme: Light",
+                    "Theme: Match the Mac",
                     "-",
                     "Zoom in ⌘=",
                     "Zoom out ⌘-",
@@ -439,7 +451,8 @@ mod tests {
             ..now(&shortcuts)
         };
         let menus = menus(&now, |_| true);
-        assert_eq!(written(&menus)[1].1.last().unwrap(), "Cancel export ⌘E");
+        let file = &written(&menus)[1].1;
+        assert!(file.contains(&"Cancel export ⌘E".to_owned()), "{file:?}");
     }
 
     #[test]
@@ -492,7 +505,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 24);
+        assert_eq!(ids.len(), 26);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

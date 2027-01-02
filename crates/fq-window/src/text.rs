@@ -4,7 +4,7 @@ use fq_gfx::Rect;
 use fq_ui::tree::Event;
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
-    window::Window,
+    window::{Window, WindowId},
 };
 
 /// Text that `winit` does not report as a key press, and where typing goes.
@@ -12,14 +12,16 @@ use winit::{
 pub struct TextInput {
     /// Collected before the next event, so that text stays in order.
     waiting: Rc<RefCell<VecDeque<Event>>>,
-    caret: Option<Rect>,
+    /// The window and place that the system was last told.
+    caret: Option<(WindowId, Option<Rect>)>,
 }
 
 impl TextInput {
     /// Collects text that `winit` does not report. `wake` is called when there
     /// is some, and should make the program call [`next`](Self::next).
     ///
-    /// Call it once, for the program's only window, before the window is shown.
+    /// Call it once for each window, before the window is shown. The text of all of them
+    /// comes out of [`next`](Self::next), in order.
     #[cfg(target_os = "macos")]
     pub fn watch(&self, window: &Window, wake: impl Fn() + 'static) {
         let Some(view) = crate::view(window) else {
@@ -46,7 +48,9 @@ impl TextInput {
     /// Tells the system where the caret is, or that nothing takes text. Returns
     /// whether that changed.
     pub fn place_caret(&mut self, window: &Window, caret: Option<Rect>) -> bool {
-        if caret == self.caret {
+        let told = (window.id(), caret);
+        // Nothing was ever told, and nothing takes text.
+        if self.caret == Some(told) || self.caret.is_none() && caret.is_none() {
             return false;
         }
         window.set_ime_allowed(caret.is_some());
@@ -56,7 +60,7 @@ impl TextInput {
                 LogicalSize::new(area.w, area.h),
             );
         }
-        self.caret = caret;
+        self.caret = Some(told);
         true
     }
 

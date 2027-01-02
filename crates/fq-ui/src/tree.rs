@@ -18,6 +18,7 @@ use crate::{
     help::{Help, HelpBox},
     look::Theme,
     motion::Movements,
+    turn::Turn,
 };
 
 /// Identifies a widget within its tree.
@@ -210,6 +211,12 @@ pub enum Action {
     PointStepped(usize, [i8; 2]),
     /// A point was asked for here, in a picture whose points can be added and taken away.
     PointAdded([f32; 2]),
+    /// Another point was asked for beside this one.
+    PointAddedBeside(usize),
+    /// A point of a picture that has a chosen one was pressed, or got Enter.
+    PointChosen(usize),
+    /// The pointer scrolled this far down over a point of a picture.
+    PointScrolled(usize, f32),
     /// It is being dragged, and the pointer is this far to the right of its left edge.
     Lifted(f32),
     /// It was let go after [`Lifted`](Self::Lifted), or put back where it was if `false`.
@@ -262,6 +269,11 @@ pub trait Widget: Any {
     /// Draws this widget's popup, above every other widget and never cut off.
     /// `ctx.rect()` is the popup's area in the window.
     fn paint_popup(&self, _: &mut PaintCtx, _: &mut Scene) {}
+    /// What can turn this control other than the pointer and the keys, if it is one that
+    /// can be turned.
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        None
+    }
     /// Whether keys type into this widget, so that Space must reach it.
     fn takes_text(&self) -> bool {
         false
@@ -341,10 +353,10 @@ pub struct Tree {
     /// Receives pointer events until the button is released.
     captured: Option<WidgetId>,
     window_active: bool,
-    /// What a second window shows, if there is one. The first always shows the root's area.
-    second: Option<Rect>,
-    /// The second window has the keyboard, and not the first.
-    second_in_front: bool,
+    /// What the other windows show, if there are any. The first always shows the root's area.
+    others: Vec<Rect>,
+    /// The left edge of what the window with the keyboard shows: 0 for the first.
+    front: f32,
     /// Whether what has the keyboard shows a ring. It does once it is reached or used
     /// with a key, until the next press.
     ring: bool,
@@ -378,8 +390,8 @@ impl Tree {
             popup: None,
             captured: None,
             window_active: true,
-            second: None,
-            second_in_front: false,
+            others: Vec::new(),
+            front: 0.0,
             ring: true,
             asked: false,
             by_key: true,
@@ -541,6 +553,11 @@ impl Tree {
         (widget as &mut dyn Any).downcast_mut()
     }
 
+    /// This widget as something that can be turned, if it is one.
+    pub fn turn(&mut self, id: WidgetId) -> Option<&mut dyn Turn> {
+        self.nodes.get_mut(&id)?.widget.as_mut()?.turn()
+    }
+
     /// Changes a widget from outside when that may affect more than the widget,
     /// such as an input method. Act on the outcome as after an event.
     ///
@@ -591,36 +608,45 @@ impl Tree {
         self.window_active = active;
     }
 
-    /// Lets a second window show an area beside the root's. It must be far enough along that
-    /// nothing in either reaches the other. Lay out again afterwards.
-    pub fn set_second_area(&mut self, area: Option<Rect>) {
-        self.second = area;
-        self.second_in_front &= area.is_some();
+    /// Lets other windows show areas beside the root's. Each must be far enough along, both
+    /// from it and from one another, that nothing in one reaches another. Lay out again
+    /// afterwards.
+    pub fn set_other_areas(&mut self, areas: Vec<Rect>) {
+        self.others = areas;
+        self.set_front_window(self.front);
     }
 
-    /// Which window Tab moves around in.
-    pub fn set_second_in_front(&mut self, in_front: bool) {
-        self.second_in_front = in_front && self.second.is_some();
+    /// Which window Tab moves around in, by the left edge of its area. 0 is the first.
+    pub fn set_front_window(&mut self, left: f32) {
+        let is_open = self.others.iter().any(|area| area.x == left);
+        self.front = if is_open { left } else { 0.0 };
     }
 
-    /// Whether the second window is where this area is, or would be after scrolling.
-    fn is_second(&self, area: Rect) -> bool {
-        // Nothing is further from its own window than from the other.
-        self.second.is_some_and(|second| area.x > second.x / 2.0)
+    /// The left edge of the area of the window where this area is, or would be after
+    /// scrolling. 0 for the first.
+    fn window_of(&self, area: Rect) -> f32 {
+        // Nothing is further from its own window than from another.
+        let from = |left: f32| (area.x - left).abs();
+        let others = self.others.iter().map(|other| other.x);
+        others.fold(
+            0.0,
+            |best, left| if from(left) < from(best) { left } else { best },
+        )
     }
 
-    /// Whether the second window shows this widget.
-    pub fn is_in_second(&self, id: WidgetId) -> bool {
-        self.is_second(self.rect(id))
+    /// The left edge of the area of the window that shows this widget.
+    pub fn window_of_widget(&self, id: WidgetId) -> f32 {
+        self.window_of(self.rect(id))
     }
 
     /// Finds a place for a popup in the window that shows its owner. `first` is the size of
     /// the first one.
     fn place_beside(&self, owner: Rect, size: Size, first: Size) -> Rect {
-        let Some(second) = self.second.filter(|_| self.is_second(owner)) else {
+        let left = self.window_of(owner);
+        let Some(other) = self.others.iter().find(|other| other.x == left) else {
             return place_popup(owner, size, first);
         };
-        let Rect { x, y, w, h } = second;
+        let Rect { x, y, w, h } = *other;
         let owner = Rect::new(owner.x - x, owner.y - y, owner.w, owner.h);
         let area = place_popup(owner, size, Size::new(w, h));
         Rect::new(area.x + x, area.y + y, area.w, area.h)
@@ -698,8 +724,9 @@ impl Tree {
         }
     }
 
-    /// Whether the last layout reached this widget. False if it was removed.
-    pub(crate) fn is_shown(&self, id: WidgetId) -> bool {
+    /// Whether the last layout reached this widget, so that it shows. False if it was
+    /// removed.
+    pub fn is_shown(&self, id: WidgetId) -> bool {
         self.nodes.get(&id).is_some_and(|node| node.shown)
     }
 
@@ -897,7 +924,7 @@ impl Tree {
     pub fn hit_test(&self, point: [f32; 2]) -> Option<WidgetId> {
         match self.popup {
             Some((owner, _)) => Some(owner),
-            None if self.second.is_some_and(|area| area.contains(point)) => {
+            None if self.others.iter().any(|area| area.contains(point)) => {
                 // The root's own area does not reach this far.
                 self.hit_test_children(ROOT, point)
             }
@@ -1109,9 +1136,8 @@ impl Tree {
             Some(Place::After(id)) => (index(id) + 1, index(id) + 1),
             None => (0, 0),
         };
-        let accepts = |id: &&WidgetId| {
-            self.node(**id).focusable && self.is_in_second(**id) == self.second_in_front
-        };
+        let accepts =
+            |id: &&WidgetId| self.node(**id).focusable && self.window_of_widget(**id) == self.front;
         let next = if back {
             let (earlier, later) = order.split_at(before);
             earlier.iter().rev().chain(later.iter().rev()).find(accepts)
@@ -2602,7 +2628,7 @@ mod tests {
         let mut f = Fixture::new();
         f.size = Size::new(300.0, 200.0);
         f.tree = Tree::new(Apart(places.to_vec()));
-        f.tree.set_second_area(Some(SECOND));
+        f.tree.set_other_areas(vec![SECOND]);
         let ids = places.map(|_| f.add(widget()));
         (f, ids)
     }
@@ -2627,7 +2653,7 @@ mod tests {
         for nowhere in [[400.0, 35.0], [ALONG - 1.0, 35.0], [ALONG + 201.0, 35.0]] {
             assert_eq!(f.tree.hit_test(nowhere), None);
         }
-        f.tree.set_second_area(None);
+        f.tree.set_other_areas(Vec::new());
         assert_eq!(f.tree.hit_test(point), None);
     }
 
@@ -2669,7 +2695,7 @@ mod tests {
         ];
         let mut f = Fixture::new();
         f.tree = Tree::new(Apart(places.to_vec()));
-        f.tree.set_second_area(Some(SECOND));
+        f.tree.set_other_areas(vec![SECOND]);
         let [a, b, c, d] = places.map(|_| f.add(Button::new("A")));
         let order = |f: &mut Fixture, modifiers| {
             let mut next = || {
@@ -2679,11 +2705,11 @@ mod tests {
             [next(), next(), next()]
         };
         assert_eq!(order(&mut f, NONE), [a, c, a]);
-        f.tree.set_second_in_front(true);
+        f.tree.set_front_window(ALONG);
         assert_eq!(order(&mut f, NONE), [b, d, b]);
         assert_eq!(order(&mut f, SHIFT), [d, b, d]);
         // Once it has closed, everything is in the first window.
-        f.tree.set_second_area(None);
+        f.tree.set_other_areas(Vec::new());
         assert_eq!(order(&mut f, SHIFT), [c, b, a]);
     }
 

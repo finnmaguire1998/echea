@@ -11,6 +11,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
+    turn::{self, Turn},
 };
 
 /// How far the pointer moves to cross the whole range, in points.
@@ -139,6 +140,8 @@ pub struct Dial {
     value: f64,
     shape: &'static Shape,
     faint: bool,
+    /// A knob is linked to it.
+    linked: bool,
     drag: Option<Drag>,
     shaped_label: Option<TextLayout>,
     shaped_value: Option<TextLayout>,
@@ -180,6 +183,7 @@ impl Dial {
             value: range.nearest(range.default),
             shape: &LARGE,
             faint: false,
+            linked: false,
             drag: None,
             shaped_label: None,
             shaped_value: None,
@@ -288,7 +292,27 @@ fn on_circle(circle: Rect, radius: f32, along: f32) -> [f32; 2] {
     [x + radius * cos, y + radius * sin]
 }
 
+impl Turn for Dial {
+    fn place(&self) -> f64 {
+        self.range.along(self.value)
+    }
+
+    fn turn_to(&mut self, place: f64) -> Option<Action> {
+        let value = self.range.at(place);
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn set_linked(&mut self, linked: bool) -> bool {
+        std::mem::replace(&mut self.linked, linked) != linked
+    }
+}
+
 impl Widget for Dial {
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        Some(self)
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let style = self.shape.text;
@@ -300,7 +324,9 @@ impl Widget for Dial {
             self.shaped_value = Some(ctx.text.layout(&value, style, None));
         }
         let size = self.shape.size;
-        Size::new(size.w.min(max.w), size.h.min(max.h))
+        // A long name has more room where there is any.
+        let name = self.shaped_label.as_ref().map_or(0.0, TextLayout::width);
+        Size::new(size.w.max(name.ceil()).min(max.w), size.h.min(max.h))
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
@@ -386,6 +412,9 @@ impl Widget for Dial {
             width: LINE,
             color: ink,
         });
+        if self.linked {
+            turn::mark(scene, theme, rect);
+        }
         if ctx.shows_ring() {
             // Close in, to stay clear of the text.
             let inner = Rect::new(

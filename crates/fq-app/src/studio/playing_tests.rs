@@ -4,8 +4,10 @@ use std::time::{Duration, Instant};
 
 use fq_devices::echo;
 use fq_gfx::{Color, Primitive, Rect, Scene};
-use fq_model::{Chain, Clip, ClipTimes, ControlId, DeviceId, Effect, LoopRange, Note, NoteId};
-use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo};
+use fq_model::{
+    Chain, Clip, ClipTimes, ControlId, DeviceId, Effect, LoopRange, Note, NoteId, Swing,
+};
+use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, grid::GridSize};
 use fq_ui::tree::Motion;
 
 use super::{tests::Test, *};
@@ -588,4 +590,25 @@ fn switching_an_echo_off_empties_it() {
     p.play_to(4.5);
     p.settle();
     assert_eq!(p.bars_heard(), [0_usize; 0]);
+}
+
+#[test]
+fn the_bars_of_a_swung_note_wait_for_it() {
+    let (mut p, _) = echoing();
+    // The second sixteenth of each pair is heard half a sixteenth late.
+    let late = Swing {
+        grid: GridSize::Sixteenth,
+        late: STEP / 2,
+    };
+    p.t.studio.apply(Command::SetSwing(late));
+    p.add(60, 3 * STEP, STEP / 4, 102);
+    p.press_space();
+    p.play_to(0.5);
+    p.frame(800);
+    p.play_to(7.2);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "not yet");
+    p.play_to(7.55);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
 }

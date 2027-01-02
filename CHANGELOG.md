@@ -16,6 +16,7 @@ The first version. It runs on macOS.
 - After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
+- Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 
 ### Instruments and sounds
 
@@ -25,6 +26,10 @@ The first version. It runs on macOS.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- Cloud, Halo and Smear effects, for texture: tiny pieces, a climbing reverb and a soft wash.
+- An equaliser that you draw on a picture, with a button to hear only one part.
+- Soften S, which calms sharp S and T sounds in a voice.
+- Make an echo or a reverb step back while the sound plays, and add a growl to Drive.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
@@ -37,9 +42,14 @@ The first version. It runs on macOS.
 - Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
+- Place a whole chord with one click, and change its type, inversion or spread.
+- Play only the notes of the song's key, or a whole chord from one key.
+- Find the song's key from the notes already there.
+- Give the whole song a swing, without moving its notes.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
@@ -48,16 +58,22 @@ The first version. It runs on macOS.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
-- Open the Mixer in a window of its own, beside the notes or on another screen.
+- Record a set number of bars, which then loop.
+- Rub out notes while the loop plays, by holding their key or pad.
+- Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
 
 ### The app
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
-- Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
 
-- A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, and play them at once. It cannot add them to Echea yet. Its name is a working one.
+- A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, play them, put right what was found and add the instrument to Echea. Its name is a working one.
+
+### Mastering app
+
+- A second app beside Echea finishes songs. Drop them on it, see each one before and after, and switch between the original and the finished sound while it plays. It cannot export yet. Its name is a working one.
 
 [What you can do today](docs/implemented-features.md) has the whole list.

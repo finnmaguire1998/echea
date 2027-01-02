@@ -9,13 +9,16 @@ mod carry_over;
 mod chain;
 mod click_file;
 mod clip_drag;
+mod cloud_picture;
 mod compressor_panel;
 mod control;
 mod crowded;
+mod dimming;
 mod drop;
 mod echo_live;
 mod edge_scroll;
 mod effect_row;
+mod equaliser_panel;
 mod export;
 mod feedback;
 mod file_browser;
@@ -31,6 +34,7 @@ mod instruments;
 mod kept_file;
 mod kept_list;
 mod keys;
+mod knobs;
 mod label;
 mod level;
 mod loader;
@@ -59,12 +63,14 @@ mod playing;
 mod rack;
 mod rail;
 mod recent_file;
+mod record_file;
 mod recorder;
 mod reshape;
 mod reshape_panel;
 mod route_map;
 mod row_height;
 mod shell;
+mod soften_panel;
 mod song_area;
 mod sound;
 mod sound_history;
@@ -72,17 +78,22 @@ mod sound_panel;
 mod starter;
 mod steps;
 mod studio;
+mod swing;
 mod synth_cards;
 mod synth_panels;
 mod timeline;
 mod tool;
+mod touch;
 mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
+mod wave_view;
+mod window_file;
 mod windows;
 
 use std::{
+    path::PathBuf,
     process::ExitCode,
     sync::Arc,
     thread,
@@ -111,10 +122,11 @@ use fq_ui::{
 use fq_window::{TextInput, WindowClipboard};
 use winit::{
     application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalPosition},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{ModifiersState, PhysicalKey},
+    monitor::MonitorHandle,
     window::{Window, WindowId},
 };
 
@@ -123,7 +135,8 @@ use files::{Reply, Request};
 use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
-use studio::{KeyChange, Studio, Wake};
+use studio::{KeyChange, Share, Studio, Wake};
+use window_file::Spot;
 use windows::{Pane, Place};
 
 /// How often to follow the sound while no frames are drawn, for example because
@@ -136,6 +149,9 @@ const LOSE_GRAPHICS_EVERY: Duration = Duration::from_secs(5);
 
 /// Any smaller, and the top bar or the grid would not fit.
 const SMALLEST_WINDOW: (f32, f32) = (640.0, 420.0);
+
+/// A window's place is remembered once it has stopped moving for this long.
+const SETTLED: Duration = Duration::from_secs(1);
 
 /// Wakes the app from outside its window's own events.
 enum Message {
@@ -163,6 +179,8 @@ enum Message {
 struct App {
     started: Instant,
     smoke_test: bool,
+    /// The same, which stays so.
+    smoked: bool,
     /// Print how punctual the sound was, once the app closes.
     sound_stats: bool,
     studio: Studio<OutputControl>,
@@ -180,19 +198,29 @@ struct App {
     painted: Option<Instant>,
     /// Something may have changed since then.
     changed: bool,
-    /// The main window, once it is open, and then the Mixer's while it has one.
+    /// The main window, once it is open, and then those of the sections that have one.
     panes: Vec<Pane>,
     /// The window that the pointer was last in.
     pointer_in: Place,
+    /// The window that sets when every window draws next.
+    leader: Place,
     pointer: PointerShape,
     #[cfg(target_os = "macos")]
     menu_bar: Option<fq_platform::menu::MenuBar>,
     /// The theme that the title bar matches.
     theme: Theme,
+    /// The title bars were last left to follow the Mac.
+    follows_mac: bool,
     /// The window that files were last held over.
     files_in: Place,
     /// Files that were dropped and are not with the studio yet.
     dropped: Drops,
+    /// Where the windows are remembered, if anywhere.
+    folder: Option<PathBuf>,
+    /// Where each window was, and which were open.
+    saved: window_file::Saved,
+    /// When to remember that again, after something moved.
+    save_at: Option<Instant>,
     /// Where the window was when its top bar was last pressed.
     pressed_at: Option<PhysicalPosition<i32>>,
     /// The open project's name, and whether it is all saved, as last shown.
@@ -216,12 +244,20 @@ impl App {
                 bar_height: shell::BAR_HEIGHT,
             },
         )?;
+        if let Some(was) = self.saved.spot(Place::Main) {
+            let screens: Vec<Spot> = event_loop.available_monitors().map(screen_spot).collect();
+            let first = event_loop.primary_monitor().map(screen_spot);
+            if let Some(first) = first.or_else(|| screens.first().copied()) {
+                put(&window, window_file::choose(was, &screens, first));
+            }
+        }
         #[cfg(target_os = "macos")]
-        {
-            let messages = self.messages.clone();
-            // Waking only fails when the app is closing.
-            let wake = move || drop(messages.send_event(Message::Text));
-            self.typing.watch(&window, wake);
+        self.watch_typing(&window);
+        // Before the first frame, so that it is not in the other theme.
+        if self.studio.follows_mac() {
+            self.follows_mac = true;
+            self.ask_the_mac(&window);
+            self.theme = self.studio.theme();
         }
         let window = Arc::new(window);
         let size = window.inner_size();
@@ -246,6 +282,8 @@ impl App {
         // Until the system says otherwise.
         pane.focused = true;
         self.panes.push(pane);
+        let open = Place::OWN.map(|place| self.saved.is_open(place));
+        self.studio.restore_windows(open, &mut self.text);
         Ok(())
     }
 
@@ -258,69 +296,146 @@ impl App {
         self.pane(Place::Main).map(|pane| &pane.window)
     }
 
-    /// Opens or closes the Mixer's own window, as the studio wants it.
-    fn follow_mixer_window(&mut self, event_loop: &ActiveEventLoop) {
-        let wanted = self.studio.has_mixer_window();
-        if wanted == self.pane(Place::Mixer).is_some() {
-            return;
-        }
-        if wanted {
-            if let Err(why) = self.open_mixer(event_loop) {
-                self.studio.no_mixer_window(&why, &mut self.text);
-            }
-        } else {
-            let had_keyboard = self.pane(Place::Mixer).is_some_and(|pane| pane.focused);
-            self.panes.retain(|pane| pane.place != Place::Mixer);
-            (self.pointer_in, self.files_in) = (Place::Main, Place::Main);
-            if let Some(main) = self.panes.first_mut() {
-                // The system gives it the keyboard now, but only says so in a moment.
-                main.focused |= had_keyboard;
-            }
-        }
-        self.show_change();
+    /// Collects the text that a window is given without key presses.
+    #[cfg(target_os = "macos")]
+    fn watch_typing(&self, window: &Window) {
+        let messages = self.messages.clone();
+        // Waking only fails when the app is closing.
+        let wake = move || drop(messages.send_event(Message::Text));
+        self.typing.watch(window, wake);
     }
 
-    fn open_mixer(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+    /// Lets a window follow the Mac again, and hears from it whether that is dark.
+    fn ask_the_mac(&mut self, window: &Window) {
+        window.set_theme(None);
+        if let Some(theme) = window.theme() {
+            self.studio
+                .set_mac_dark(theme == winit::window::Theme::Dark);
+        }
+    }
+
+    /// Opens or closes the windows of the sections, as the studio wants them.
+    fn follow_own_windows(&mut self, event_loop: &ActiveEventLoop) {
+        for place in Place::OWN {
+            let wanted = self.studio.has_window(place);
+            if wanted == self.pane(place).is_some() {
+                continue;
+            }
+            if wanted {
+                if let Err(why) = self.open_own(event_loop, place) {
+                    self.studio.no_window(place, &why, &mut self.text);
+                }
+            } else {
+                // To open it there again.
+                self.note_spots();
+                let had_keyboard = self.pane(place).is_some_and(|pane| pane.focused);
+                self.panes.retain(|pane| pane.place != place);
+                if self.pointer_in == place {
+                    self.pointer_in = Place::Main;
+                }
+                if self.files_in == place {
+                    self.files_in = Place::Main;
+                }
+                if let Some(main) = self.panes.first_mut() {
+                    // The system gives it the keyboard now, but only says so in a moment.
+                    main.focused |= had_keyboard;
+                }
+            }
+            self.save_at = Some(Instant::now() + SETTLED);
+            self.show_change();
+        }
+    }
+
+    /// Notes where each window is. One that fills the screen or is in the Dock keeps the
+    /// place that it had before.
+    fn note_spots(&mut self) {
+        for pane in &self.panes {
+            let window = &pane.window;
+            if window.fullscreen().is_some() || window.is_minimized() == Some(true) {
+                continue;
+            }
+            // Not every system says.
+            let Ok(at) = window.outer_position() else {
+                continue;
+            };
+            let scale = window.scale_factor();
+            let at = at.to_logical::<f64>(scale);
+            let size = window.inner_size().to_logical::<f64>(scale);
+            if size.width >= 1.0 && size.height >= 1.0 {
+                let spot = Spot {
+                    x: at.x,
+                    y: at.y,
+                    w: size.width,
+                    h: size.height,
+                };
+                self.saved.set_spot(pane.place, spot);
+            }
+        }
+    }
+
+    /// Remembers where the windows are, and which sections have their own.
+    fn save_windows(&mut self) {
+        self.save_at = None;
+        // A run that only measures the start leaves no trace.
+        if self.panes.is_empty() {
+            return;
+        }
+        self.note_spots();
+        for place in Place::OWN {
+            self.saved.set_open(place, self.studio.has_window(place));
+        }
+        window_file::save(self.folder.as_deref(), &self.saved);
+    }
+
+    fn open_own(&mut self, event_loop: &ActiveEventLoop, place: Place) -> Result<(), String> {
         let main = self.pane(Place::Main);
         let Some((main, gpu)) = main.and_then(|main| Some((main, main.gpu.as_ref()?))) else {
             // The app is closing.
             return Ok(());
         };
         let attributes = Window::default_attributes()
-            .with_title(mixer_title(&self.studio.title().0))
-            .with_inner_size(LogicalSize::<f32>::from(windows::FIRST_MIXER))
-            .with_min_inner_size(LogicalSize::<f32>::from(windows::SMALLEST_MIXER))
-            .with_theme(Some(title_bar_style(self.theme)))
+            .with_title(own_title(place, &self.studio.title().0))
+            .with_inner_size(LogicalSize::<f32>::from(place.first_size()))
+            .with_min_inner_size(LogicalSize::<f32>::from(place.smallest_size()))
+            .with_theme((!self.follows_mac).then(|| title_bar_style(self.theme)))
             // Until it is in its place.
             .with_visible(false);
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| e.to_string())?;
-        if let Ok(inner) = main.window.inner_position() {
+        if let Some(was) = self.saved.spot(place) {
+            let screens: Vec<Spot> = window.available_monitors().map(screen_spot).collect();
+            let mains = main.window.current_monitor().map(screen_spot);
+            if let Some(mains) = mains.or_else(|| screens.first().copied()) {
+                put(&window, window_file::choose(was, &screens, mains));
+            }
+        } else if let Ok(inner) = main.window.inner_position() {
             let scale = zoom::scale(main.window.scale_factor(), main.zoom);
-            let [x, y] = self.studio.mixer_came_from().map(f64::from);
-            let mut place = [
+            let [x, y] = self.studio.came_from(place).map(f64::from);
+            let mut at = [
                 f64::from(inner.x) + x * scale,
                 f64::from(inner.y) + y * scale,
             ];
             if let Some(screen) = main.window.current_monitor() {
-                let (at, room) = (screen.position(), screen.size());
+                let (corner, room) = (screen.position(), screen.size());
                 let size = window.outer_size();
-                place = windows::on_screen(
-                    place,
+                at = windows::on_screen(
+                    at,
                     [size.width.into(), size.height.into()],
-                    [at.x.into(), at.y.into()],
+                    [corner.x.into(), corner.y.into()],
                     [room.width.into(), room.height.into()],
                 );
             }
-            window.set_outer_position(PhysicalPosition::new(place[0], place[1]));
+            window.set_outer_position(PhysicalPosition::new(at[0], at[1]));
         }
         let window = Arc::new(window);
         let size = window.inner_size();
         let gpu = gpu.beside(Arc::clone(&window), size.width, size.height)?;
+        #[cfg(target_os = "macos")]
+        self.watch_typing(&window);
         window.set_visible(true);
         window.request_redraw();
-        self.panes.push(Pane::new(Place::Mixer, window, gpu));
+        self.panes.push(Pane::new(place, window, gpu));
         Ok(())
     }
 
@@ -329,9 +444,34 @@ impl App {
     /// other notes of a chord, wait for the display.
     fn show_change(&mut self) {
         self.changed = true;
-        for pane in self.panes.iter().filter(|pane| pane.next_draw.is_none()) {
-            pane.window.request_redraw();
+        self.ask_to_draw(None);
+    }
+
+    /// Asks for a frame in each window that sets its own beat and is not waiting to draw,
+    /// apart from `but`. The leader draws the rest.
+    fn ask_to_draw(&mut self, but: Option<Place>) {
+        let with_leader = self.with_leader();
+        for pane in &self.panes {
+            let leads = pane.place == self.leader;
+            let own = leads || !with_leader.contains(&pane.place);
+            if own && pane.next_draw.is_none() && but != Some(pane.place) {
+                pane.window.request_redraw();
+            }
         }
+    }
+
+    /// The windows that the leader draws, with itself among them. It also takes the lead
+    /// from a window that has closed.
+    fn with_leader(&mut self) -> Vec<Place> {
+        if self.pane(self.leader).is_none() {
+            self.leader = Place::Main;
+        }
+        let screens: Vec<_> = self
+            .panes
+            .iter_mut()
+            .map(|pane| (pane.place, pane.frame_time()))
+            .collect();
+        windows::drawn_with(self.leader, &screens)
     }
 
     fn send(&mut self, event: &Event) {
@@ -341,10 +481,13 @@ impl App {
 
     /// Does what the window must do after input, which says whether to draw again.
     fn follow(&mut self, redraw: bool) {
-        let Some(window) = self.window() else { return };
-        let window = Arc::clone(window);
-        if self.studio.take_input_method_reset() {
-            self.typing.reset(&window);
+        if self.window().is_none() {
+            return;
+        }
+        if self.studio.take_input_method_reset()
+            && let Some(pane) = self.panes.iter().find(|pane| pane.focused)
+        {
+            self.typing.reset(&pane.window);
         }
         self.show_pointer();
         if redraw {
@@ -367,6 +510,39 @@ impl App {
         };
         if self.studio.key_changed(change) {
             self.show_change();
+        }
+    }
+
+    /// Asks the Mac to do what was chosen from the Share menu.
+    #[cfg(target_os = "macos")]
+    fn share(&mut self, share: &Share) {
+        use fq_platform::share;
+        match share {
+            Share::Upload(file) => {
+                let opened = share::open_upload_page();
+                // Last, so that the file is in front, ready to drag.
+                share::show_in_finder(file);
+                self.studio.upload_opened(opened);
+            }
+            Share::Reveal(file) => share::show_in_finder(file),
+            Share::Send(file) => {
+                let point = self.studio.share_anchor();
+                if let Some(pane) = self.pane(Place::Main)
+                    && let Some(view) = fq_window::view(&pane.window)
+                {
+                    let point = point.map(|side| f64::from(zoom::to_system(side, pane.zoom)));
+                    // SAFETY: The view was just taken from a live `winit` window.
+                    unsafe { share::show_sharing_menu(view, point, file) };
+                }
+            }
+        }
+    }
+
+    /// Only the Mac can share a file yet.
+    #[cfg(not(target_os = "macos"))]
+    fn share(&mut self, share: &Share) {
+        if matches!(share, Share::Upload(_)) {
+            self.studio.upload_opened(false);
         }
     }
 
@@ -423,18 +599,26 @@ impl App {
             return;
         };
         let buttons = window::window_buttons(&main.window);
+        let follows = self.studio.follows_mac();
+        let turned = std::mem::replace(&mut self.follows_mac, follows) != follows;
+        if turned && follows {
+            let windows: Vec<_> = self.panes.iter().map(|pane| pane.window.clone()).collect();
+            for window in windows {
+                self.ask_the_mac(&window);
+            }
+        }
         let theme = self.studio.theme();
         let themed = std::mem::replace(&mut self.theme, theme) != theme;
         let mut main_size = Size::new(0.0, 0.0);
         let mut zoomed = false;
         for pane in &mut self.panes {
-            if themed {
+            if !follows && (themed || turned) {
                 pane.window.set_theme(Some(title_bar_style(theme)));
             }
             let size = pane.size();
             let zoom = match pane.place {
                 Place::Main => self.studio.zoom_for(size),
-                Place::Mixer => self.studio.zoom_for_mixer(size),
+                place => self.studio.zoom_for_window(place, size),
             };
             let before = std::mem::replace(&mut pane.zoom, zoom);
             if before != zoom {
@@ -445,7 +629,7 @@ impl App {
             let size = Size::new(width, height);
             match pane.place {
                 Place::Main => main_size = size,
-                Place::Mixer => self.studio.set_mixer_size(size),
+                place => self.studio.set_window_size(place, size),
             }
         }
         if zoomed {
@@ -462,14 +646,28 @@ impl App {
         (self.painted, self.changed) = (Some(now), false);
         // Another app may be in front only briefly, so leave typing as it was.
         if self.active {
-            let caret = caret.map(|area| Rect {
-                x: zoom::to_system(area.x, zoom),
-                y: zoom::to_system(area.y, zoom),
-                w: zoom::to_system(area.w, zoom),
-                h: zoom::to_system(area.h, zoom),
-            });
-            self.typing.place_caret(&self.panes[0].window, caret);
+            self.place_caret(caret);
         }
+    }
+
+    /// Tells the window that the caret is in where it is, or the one with the keyboard that
+    /// nothing takes text.
+    fn place_caret(&mut self, caret: Option<Rect>) {
+        let has_caret =
+            |pane: &&Pane| caret.is_some_and(|area| Place::nearest(area.x) == pane.place);
+        let pane = self.panes.iter().find(has_caret);
+        let pane = pane.or_else(|| self.panes.iter().find(|pane| pane.focused));
+        let Some(pane) = pane.or(self.panes.first()) else {
+            return;
+        };
+        let ([left, top], zoom) = (pane.place.corner(), pane.zoom);
+        let caret = caret.map(|area| Rect {
+            x: zoom::to_system(area.x - left, zoom),
+            y: zoom::to_system(area.y - top, zoom),
+            w: zoom::to_system(area.w, zoom),
+            h: zoom::to_system(area.h, zoom),
+        });
+        self.typing.place_caret(&pane.window, caret);
     }
 
     /// Gives the pointer the shape of what is under it, in the window that it is in.
@@ -483,25 +681,51 @@ impl App {
         }
     }
 
-    /// Draws one of the windows, which may have closed meanwhile.
+    /// Draws the window that asked to be drawn. The leader draws those on screens with the
+    /// same rate straight after itself, so that they keep to the screen's beat and only one
+    /// of them waits for it. A window on a screen with another rate keeps its own beat.
+    ///
+    /// The leader is the main window, unless that one could not be drawn the last time.
     fn draw(&mut self, event_loop: &ActiveEventLoop, place: Place) {
-        let Some(index) = self.panes.iter().position(|pane| pane.place == place) else {
+        let with_leader = self.with_leader();
+        if place != self.leader {
+            let own = !with_leader.contains(&place);
+            self.draw_one(event_loop, place, false, own);
             return;
+        }
+        let mut paced = false;
+        for place in with_leader {
+            if self.draw_one(event_loop, place, true, !paced) && !paced {
+                (paced, self.leader) = (true, place);
+            }
+        }
+    }
+
+    /// Draws one of the windows, which may have closed meanwhile. `together` is whether
+    /// the leader is drawing it with others, and `paces` whether it is to set when it is
+    /// drawn next. Says whether it was drawn.
+    fn draw_one(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        place: Place,
+        together: bool,
+        paces: bool,
+    ) -> bool {
+        let Some(index) = self.panes.iter().position(|pane| pane.place == place) else {
+            return false;
         };
         let began = Instant::now();
         self.panes[index].next_draw = None;
         // The scene has every window, and another one may just have painted it.
         let painted = self.painted.filter(|painted| {
             let age = began.saturating_duration_since(*painted);
-            self.panes.len() > 1 && !self.changed && windows::is_fresh(age)
+            self.panes.len() > 1 && !self.changed && (together && !paces || windows::is_fresh(age))
         });
         if painted.is_none() {
-            if self.studio.update() {
-                for other in self.panes.iter().filter(|pane| pane.place != place) {
-                    if other.next_draw.is_none() {
-                        other.window.request_redraw();
-                    }
-                }
+            // Those drawn together show the change anyway.
+            if self.studio.update() && !together {
+                self.changed = true;
+                self.ask_to_draw(Some(place));
             }
             if self.studio.has_files_over() {
                 self.studio.move_files(self.files_at());
@@ -526,7 +750,7 @@ impl App {
         }
         let background = self.theme.window();
         let Some(drawn) = pane.draw(&self.scene, place.corner(), background) else {
-            return;
+            return false;
         };
         match drawn {
             Ok(Frame::Drawn(_)) if self.smoke_test => {
@@ -540,14 +764,18 @@ impl App {
             Ok(Frame::Drawn(_)) => {
                 // By the time of this frame, so that one always follows with everything
                 // where it ends up.
-                pane.pace(began, self.studio.wake_at(shown) == Wake::NextFrame);
+                if paces {
+                    pane.pace(began, self.studio.wake_at(shown) == Wake::NextFrame);
+                }
                 self.start_midi();
                 self.watch_outputs();
+                return true;
             }
             Ok(Frame::Retry) => pane.window.request_redraw(),
             Ok(Frame::Hidden) => {}
             Err(error) => self.fail(event_loop, error),
         }
+        false
     }
 
     /// Starts to hear which speakers and headphones there are, the first time that this
@@ -594,8 +822,8 @@ impl App {
         if request == Request::Quit {
             return event_loop.exit();
         }
-        // It is asked on the main window, which may be behind the Mixer's or in the Dock.
-        let another = self.pane(Place::Mixer).is_some();
+        // It is asked on the main window, which may be behind another or in the Dock.
+        let another = self.panes.len() > 1;
         if let Some(main) = self
             .pane(Place::Main)
             .filter(|main| another && !main.focused)
@@ -678,8 +906,8 @@ impl App {
         window.set_title(&format!("{} – Echea", title.0));
         #[cfg(target_os = "macos")]
         winit::platform::macos::WindowExtMacOS::set_document_edited(&**window, !title.1);
-        if let Some(mixer) = self.pane(Place::Mixer) {
-            mixer.window.set_title(&mixer_title(&title.0));
+        for pane in self.panes.iter().filter(|pane| pane.place != Place::Main) {
+            pane.window.set_title(&own_title(pane.place, &title.0));
         }
         self.title = Some(title);
     }
@@ -732,20 +960,20 @@ impl App {
         }
         let done = match place {
             Place::Main => self.move_window(&event),
-            Place::Mixer if windows::closes(&event) => {
-                self.close_mixer();
+            place if windows::closes(&event) => {
+                self.close_own(place);
                 true
             }
-            Place::Mixer => false,
+            _ => false,
         };
         if !done {
             self.send(&event);
         }
     }
 
-    /// Puts the Mixer back in its tab. Its window closes once this event is dealt with.
-    fn close_mixer(&mut self) {
-        self.studio.put_mixer_back(&mut self.text);
+    /// Puts a section back in its tab. Its window closes once this event is dealt with.
+    fn close_own(&mut self, place: Place) {
+        self.studio.put_back(place, &mut self.text);
         self.show_change();
     }
 
@@ -794,7 +1022,7 @@ impl ApplicationHandler<Message> for App {
             return;
         };
         match &event {
-            WindowEvent::CloseRequested if place == Place::Mixer => self.close_mixer(),
+            WindowEvent::CloseRequested if place != Place::Main => self.close_own(place),
             // Without dialogs, unsaved edits are offered the next time instead.
             WindowEvent::CloseRequested if cfg!(not(target_os = "macos")) => event_loop.exit(),
             WindowEvent::CloseRequested => self.studio.ask_to_quit(&mut self.text),
@@ -802,6 +1030,7 @@ impl ApplicationHandler<Message> for App {
                 gpu.resize(size.width, size.height);
                 pane.window.request_redraw();
                 self.changed = true;
+                self.save_at = Some(Instant::now() + SETTLED);
             }
             WindowEvent::Focused(active) => {
                 pane.focused = *active;
@@ -818,8 +1047,17 @@ impl ApplicationHandler<Message> for App {
                 self.show_change();
             }
             // It may be on another screen now.
-            WindowEvent::Moved(_) => pane.screen_frame = None,
+            WindowEvent::Moved(_) => {
+                pane.screen_frame = None;
+                self.save_at = Some(Instant::now() + SETTLED);
+            }
             WindowEvent::Occluded(false) => pane.window.request_redraw(),
+            WindowEvent::ThemeChanged(theme) => {
+                let dark = *theme == winit::window::Theme::Dark;
+                if self.studio.set_mac_dark(dark) {
+                    self.show_change();
+                }
+            }
             WindowEvent::RedrawRequested => self.draw(event_loop, place),
             WindowEvent::HoveredFile(path) => {
                 self.files_in = place;
@@ -887,6 +1125,9 @@ impl ApplicationHandler<Message> for App {
     /// This is also how the app hears about Quit in the Dock and logging out. The program
     /// then ends without dropping anything, so whatever must happen has to happen here.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if !self.smoked {
+            self.save_windows();
+        }
         self.studio.close(&mut self.text);
         if std::mem::take(&mut self.sound_stats) {
             println!("{:?}", self.studio.sound_stats());
@@ -895,6 +1136,9 @@ impl ApplicationHandler<Message> for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         let now = Instant::now();
+        if self.save_at.is_some_and(|at| at <= now) {
+            self.save_windows();
+        }
         let mut due = false;
         for pane in &mut self.panes {
             if pane.next_draw.take_if(|next| *next <= now).is_some() {
@@ -911,7 +1155,7 @@ impl ApplicationHandler<Message> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.drop_files();
-        self.follow_mixer_window(event_loop);
+        self.follow_own_windows(event_loop);
         if let Some(place) = self.studio.take_to_front()
             && let Some(pane) = self.pane(place)
         {
@@ -919,6 +1163,10 @@ impl ApplicationHandler<Message> for App {
         }
         while let Some(request) = self.studio.next_request() {
             self.handle(request, event_loop);
+        }
+        if let Some(share) = self.studio.take_share() {
+            self.share(&share);
+            self.show_change();
         }
         if let Some(address) = self.studio.take_mail() {
             let opened = fq_platform::about_mac::open_mail(&address);
@@ -930,19 +1178,45 @@ impl ApplicationHandler<Message> for App {
         self.show_menus();
         self.go_behind();
         let next_draw = windows::soonest(self.panes.iter().map(|pane| pane.next_draw));
-        event_loop.set_control_flow(match self.studio.wake() {
-            _ if let Some(next) = next_draw => ControlFlow::WaitUntil(next),
-            Wake::Never => ControlFlow::Wait,
-            Wake::After(time) => ControlFlow::wait_duration(time),
+        let next = windows::soonest([next_draw, self.save_at]);
+        let studio = match self.studio.wake() {
+            _ if next_draw.is_some() => None,
+            Wake::Never => None,
+            Wake::After(time) => Some(time),
             // Each frame asks for the next, but covered windows draw no frames.
-            Wake::NextFrame => ControlFlow::wait_duration(HIDDEN_UPDATE),
+            Wake::NextFrame => Some(HIDDEN_UPDATE),
+        };
+        let studio = studio.and_then(|time| Instant::now().checked_add(time));
+        event_loop.set_control_flow(match windows::soonest([next, studio]) {
+            Some(next) => ControlFlow::WaitUntil(next),
+            None => ControlFlow::Wait,
         });
     }
 }
 
-/// The title of the Mixer's own window, for a song of this name.
-fn mixer_title(song: &str) -> String {
-    format!("Mixer – {song}")
+/// A screen's place.
+fn screen_spot(screen: MonitorHandle) -> Spot {
+    let scale = screen.scale_factor();
+    let at = screen.position().to_logical::<f64>(scale);
+    let size = screen.size().to_logical::<f64>(scale);
+    Spot {
+        x: at.x,
+        y: at.y,
+        w: size.width,
+        h: size.height,
+    }
+}
+
+/// Puts a window in a place.
+fn put(window: &Window, spot: Spot) {
+    // The system says the new size in an event, if not at once.
+    let _ = window.request_inner_size(LogicalSize::new(spot.w, spot.h));
+    window.set_outer_position(LogicalPosition::new(spot.x, spot.y));
+}
+
+/// The title of a section's own window, for a song of this name.
+fn own_title(place: Place, song: &str) -> String {
+    format!("{} – {song}", place.name())
 }
 
 fn run() -> Result<(), String> {
@@ -989,6 +1263,7 @@ fn run() -> Result<(), String> {
         smoke_test: options.smoke_test,
         sound_stats: options.sound_stats,
         theme: studio.theme(),
+        follows_mac: false,
         studio,
         watch: None,
         watched: false,
@@ -1000,12 +1275,17 @@ fn run() -> Result<(), String> {
         changed: true,
         panes: Vec::new(),
         pointer_in: Place::Main,
+        leader: Place::Main,
         pointer: PointerShape::Usual,
         files_in: Place::Main,
         dropped: Drops::default(),
         #[cfg(target_os = "macos")]
         menu_bar: None,
         pressed_at: None,
+        saved: window_file::load(options.folder.as_deref()),
+        folder: options.folder.clone(),
+        save_at: None,
+        smoked: options.smoke_test,
         title: None,
         messages: event_loop.create_proxy(),
         error: None,

@@ -6,8 +6,8 @@ use std::{
     time::Instant,
 };
 
-use fq_model::{DeviceId, PadId, Track, TrackId};
-use fq_time::TICKS_PER_SIXTEENTH;
+use fq_model::{DeviceId, PadId, Swing, Track, TrackId};
+use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH};
 
 use crate::playing::{AFTER_JUMP, JUMP, Playing, Reach};
 
@@ -192,22 +192,26 @@ impl Card {
 }
 
 /// Where each note of a track that starts in this stretch of the song starts and ends, for
-/// the pitches that are `wanted`. As the clips play them, with their loops and timing.
+/// the pitches that are `wanted`. As they are heard: with the loops and timing of their clips,
+/// and the swing of the song.
 pub fn starting_in(
     track: &Track,
     window: Range<i64>,
+    swing: Swing,
     wanted: impl Fn(u8) -> bool,
 ) -> Vec<[i64; 2]> {
     let mut found = Vec::new();
+    // Swing makes a note late by less than this.
+    let written = window.start - TICKS_PER_QUARTER..window.end;
     for (_, clip) in track.clips() {
         let times = clip.times();
-        if times.end() <= window.start || times.start >= window.end {
+        if times.end() <= written.start || times.start >= written.end {
             continue;
         }
         let notes = clip.heard_notes();
         for pass in times.passes() {
             let end = pass.at + (pass.content.end - pass.content.start);
-            if end <= window.start || pass.at >= window.end {
+            if end <= written.start || pass.at >= written.end {
                 continue;
             }
             for (_, note) in notes.iter().filter(|(_, note)| wanted(note.pitch)) {
@@ -220,8 +224,9 @@ pub fn starting_in(
                     1
                 };
                 let at = pass.at + (start - pass.content.start);
-                if length >= shortest && window.contains(&at) {
-                    found.push([at, at + length]);
+                let heard = swing.heard(at)..swing.heard(at + length.max(0));
+                if length >= shortest && window.contains(&heard.start) {
+                    found.push([heard.start, heard.end]);
                 }
             }
         }
@@ -306,8 +311,6 @@ impl EchoLive {
 
 #[cfg(test)]
 mod tests {
-    use fq_time::TICKS_PER_QUARTER;
-
     use super::*;
 
     const QUARTER: i64 = TICKS_PER_QUARTER;

@@ -2,16 +2,26 @@
 //! effect or a sound. Opening it never changes the song. Each item does what its button or
 //! shortcut does.
 
-use fq_devices::drum_kit;
-use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
-use fq_time::bar_start;
-use fq_ui::menu::{MenuButton, MenuItem};
+use std::borrow::Cow;
 
+use fq_devices::drum_kit;
+use fq_model::Key as SongKey;
+use fq_model::{
+    ChordKind, ClipId, ClipTimes, DeviceId, Effect, NoteId, Scale, Song, Spread, Track, TrackId,
+};
+use fq_time::bar_start;
+use fq_ui::{
+    menu::{MenuButton, MenuItem},
+    tree::WidgetId,
+};
+
+use super::in_key::PlayMode;
 use super::*;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
-    piano_roll::Pointed,
+    knobs::Target,
+    piano_roll::{ChordChange, Pointed},
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
 };
 
@@ -35,7 +45,18 @@ pub(super) enum Subject {
     Effect(DeviceId),
     /// A sound in the Instruments panel.
     Sound(Sound),
+    /// Keys suggested for the song. With a way to play, that starts once one is chosen.
+    Keys(Option<PlayMode>),
+    /// The notes of a chord, by their names.
+    Chord(Vec<NoteId>),
     /// Notes, or with `steps` the hits of the step grid.
+    /// A dial or a slider, which a knob can be linked to. `place` is that of its track, if
+    /// it is about one.
+    Knob {
+        widget: WidgetId,
+        target: Target,
+        place: Option<usize>,
+    },
     Notes {
         clip: ClipId,
         ids: Vec<NoteId>,
@@ -56,6 +77,8 @@ enum Does {
     PasteHere,
     AddTrack(&'static str),
     AddSound,
+    AddPlayed,
+    FindFile,
     Rename,
     Mute,
     Change(Choice),
@@ -68,6 +91,13 @@ enum Does {
     AddAsTrack,
     ForNewTracks,
     UsualForNewTracks,
+    /// Sets the song's key, and then perhaps plays in it.
+    SetKey(SongKey, Option<PlayMode>),
+    /// Only says something.
+    Nothing,
+    Chord(ChordChange),
+    ConnectKnob,
+    DisconnectKnob,
 }
 
 #[derive(Default)]
@@ -76,6 +106,9 @@ pub(super) struct Context {
     pub clicked: Option<Subject>,
     /// What the open menu is about, and what its items do.
     open: Option<(Subject, Vec<Does>)>,
+    /// The dial or slider that was right-clicked, if the open menu is also about what it is
+    /// part of.
+    knob: Option<Subject>,
     /// The menu gets the keyboard once it has been laid out.
     to_menu: bool,
     /// The menu of a sound was opened by key, so the keyboard goes back to the list.
@@ -90,7 +123,7 @@ struct Items {
 }
 
 struct Item {
-    name: &'static str,
+    name: Cow<'static, str>,
     does: Does,
     /// Its shortcut is shown, if it has one.
     action: Option<ActionId>,
@@ -105,9 +138,15 @@ impl Items {
         self.line = true;
     }
 
-    fn add(&mut self, name: &'static str, does: Does, action: Option<ActionId>, can: bool) {
+    fn add(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        does: Does,
+        action: Option<ActionId>,
+        can: bool,
+    ) {
         self.items.push(Item {
-            name,
+            name: name.into(),
             does,
             action,
             can,
@@ -195,6 +234,7 @@ impl<O: Output> Studio<O> {
         if self.tree.is_dragging() {
             return false;
         }
+        let mut knob = self.clicked_knob(point);
         let subject = self
             .context
             .clicked
@@ -207,11 +247,37 @@ impl<O: Output> Studio<O> {
             })
             .or_else(|| self.clicked_effect(point, used))
             .or_else(|| self.clicked_track(point, used));
-        let Some(subject) = subject else {
+        let Some(subject) = subject.or_else(|| knob.take()) else {
             return false;
         };
         self.choose_for_context(&subject, text);
+        let (mut items, mut does) = self.context_items(&subject);
+        if let Some(knob) = &knob {
+            // A volume or a pan is that of its track, which the knob then follows.
+            self.choose_for_context(knob, text);
+            let (mut more, what) = self.context_items(knob);
+            more[0] = more[0].clone().line_above();
+            items.extend(more);
+            does.extend(what);
+        }
+        self.context.knob = knob;
+        self.open_menu(subject, items, does, point)
+    }
+
+    /// Opens the menu about something at a point. Returns whether there was anything to show.
+    pub(super) fn show_context(&mut self, subject: Subject, point: [f32; 2]) -> bool {
         let (items, does) = self.context_items(&subject);
+        self.context.knob = None;
+        self.open_menu(subject, items, does, point)
+    }
+
+    fn open_menu(
+        &mut self,
+        subject: Subject,
+        items: Vec<MenuItem>,
+        does: Vec<Does>,
+        point: [f32; 2],
+    ) -> bool {
         if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
             shell.context_at = point;
         }
@@ -221,6 +287,15 @@ impl<O: Output> Studio<O> {
         self.context.to_menu = true;
         self.context.by_key = false;
         true
+    }
+
+    /// Opens the menu of the chord whose name was clicked, or that "More" asked about.
+    pub(super) fn open_chord_menu(&mut self) {
+        let Some((ids, [x, y])) = self.roll().take_asked_chord() else {
+            return;
+        };
+        let roll = self.tree.rect(self.ids.roll);
+        self.show_context(Subject::Chord(ids), [roll.x + x, roll.y + y]);
     }
 
     fn clicked_note(&mut self) -> Option<Subject> {
@@ -236,6 +311,17 @@ impl<O: Output> Studio<O> {
             under,
             tick,
             steps,
+        })
+    }
+
+    /// The dial or slider under the pointer.
+    fn clicked_knob(&mut self, point: [f32; 2]) -> Option<Subject> {
+        let widget = self.tree.hit_test(point)?;
+        let (target, place) = self.knob_target(widget)?;
+        Some(Subject::Knob {
+            widget,
+            target,
+            place,
         })
     }
 
@@ -261,6 +347,13 @@ impl<O: Output> Studio<O> {
 
     /// What was clicked becomes chosen, unless it already is one of several that are.
     fn choose_for_context(&mut self, subject: &Subject, text: &mut TextSystem) {
+        if let Subject::Knob {
+            place: Some(place), ..
+        } = subject
+        {
+            // A volume or a pan is that of the chosen track.
+            self.choose_knob_track(*place);
+        }
         if let Subject::Clips { under, .. } = subject {
             let chosen = self.tracks.list.timeline().selection();
             if !chosen.contains(under) {
@@ -274,7 +367,14 @@ impl<O: Output> Studio<O> {
         match *subject {
             Subject::Clips { under, at, .. } => {
                 let split = self.split_place(under, at).is_some();
-                menu.add("Open notes", Does::OpenNotes, None, true);
+                if self.song().sound_clip(under).is_some() {
+                    menu.add("Open the wave", Does::OpenNotes, None, true);
+                    if self.is_lost(under) {
+                        menu.add(crate::wave_view::FIND, Does::FindFile, None, true);
+                    }
+                } else {
+                    menu.add("Open notes", Does::OpenNotes, None, true);
+                }
                 menu.line();
                 menu.clip("Cut", NoteAction::Cut);
                 menu.clip("Copy", NoteAction::Copy);
@@ -287,8 +387,11 @@ impl<O: Output> Studio<O> {
                 menu.line();
                 menu.clip("Delete", NoteAction::Delete);
             }
-            Subject::Space { .. } => {
-                menu.add("Add a clip here", Does::AddClip, None, true);
+            Subject::Space { track, .. } => {
+                // A track of sound gets clips from files.
+                if !self.song().track(track).is_some_and(Track::is_sound) {
+                    menu.add("Add a clip here", Does::AddClip, None, true);
+                }
                 let paste = self.can_arrange(NoteAction::Paste).0;
                 let action = Some(ActionId::Note(NoteAction::Paste));
                 menu.add("Paste here", Does::PasteHere, action, paste);
@@ -307,7 +410,9 @@ impl<O: Output> Studio<O> {
                     menu.add(name, Does::AddTrack(kind), action, room);
                 }
                 let action = Some(ActionId::AddSound);
-                menu.add("Sound file…", Does::AddSound, action, room);
+                menu.add(track_list::SOUND_FILE, Does::AddSound, action, room);
+                let action = Some(ActionId::AddPlayed);
+                menu.add(track_list::PLAYED_FILE, Does::AddPlayed, action, room);
             }
             Subject::Track(id) => {
                 let count = self.song().tracks().count();
@@ -380,6 +485,60 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::Chord(ref ids) => {
+                if let Some(found) = self.roll().chord_of(ids) {
+                    for kind in ChordKind::ALL {
+                        let does = Does::Chord(ChordChange::Kind(kind));
+                        menu.add(kind.name(), does, None, true);
+                        menu.tick(found.chord.kind == kind);
+                    }
+                    menu.line();
+                    let names = [
+                        "Root position",
+                        "First inversion",
+                        "Second inversion",
+                        "Third inversion",
+                        "Fourth inversion",
+                    ];
+                    let size = found.chord.kind.intervals().len();
+                    for (inversion, name) in (0..).zip(names).take(size) {
+                        let does = Does::Chord(ChordChange::Inversion(inversion));
+                        menu.add(name, does, None, true);
+                        menu.tick(found.inversion == inversion);
+                    }
+                    menu.line();
+                    menu.add("Spread out", Does::Chord(ChordChange::Spread), None, true);
+                    menu.tick(found.spread == Spread::Open);
+                }
+            }
+            Subject::Keys(then) => {
+                for (key, outside) in self.likely_keys() {
+                    let s = if outside == 1 { "note" } else { "notes" };
+                    let fits = match outside {
+                        0 => "every note fits".into(),
+                        outside => format!("{outside} {s} outside"),
+                    };
+                    let name = format!("{}, {fits}", key.name());
+                    menu.add(name, Does::SetKey(key, then), None, true);
+                }
+                if then.is_some() {
+                    menu.line();
+                    menu.add("Or choose a key:", Does::Nothing, None, false);
+                    for scale in [Scale::Major, Scale::Minor] {
+                        for root in 0..12 {
+                            let key = SongKey::new(root, scale);
+                            menu.add(key.name(), Does::SetKey(key, then), None, true);
+                        }
+                    }
+                }
+            }
+            Subject::Knob { ref target, .. } => {
+                let linked = self.is_knob_linked(target);
+                let action = Some(ActionId::ConnectKnob);
+                menu.add("Connect a knob", Does::ConnectKnob, action, true);
+                let action = Some(ActionId::DisconnectKnob);
+                menu.add("Disconnect knob", Does::DisconnectKnob, action, linked);
+            }
             Subject::Notes { under, steps, .. } => {
                 let roll = self.roll();
                 let can = |action| roll.can(action);
@@ -432,7 +591,17 @@ impl<O: Output> Studio<O> {
             _ if self.tree.focused().is_some_and(|id| id != self.ids.context) => return,
             _ => None,
         };
-        if matches!(subject, Subject::Notes { .. }) {
+        let knob = self.context.knob.take();
+        let subject = match chosen {
+            Some(Does::ConnectKnob | Does::DisconnectKnob) => knob.unwrap_or(subject),
+            _ => subject,
+        };
+        if let Subject::Knob { widget, .. } = subject {
+            self.focus(widget, text);
+        } else if matches!(
+            subject,
+            Subject::Notes { .. } | Subject::Keys(_) | Subject::Chord(_)
+        ) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
@@ -453,7 +622,7 @@ impl<O: Output> Studio<O> {
                 if chosen.contains(&under) {
                     ids = chosen;
                 }
-                ids.retain(|id| self.song().clip(*id).is_some());
+                ids.retain(|id| self.song().track_of(*id).is_some());
                 let Some(&first) = ids.first() else { return };
                 let primary = if ids.contains(&under) { under } else { first };
                 let shown = self.tracks.clip.filter(|id| ids.contains(id));
@@ -468,6 +637,7 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Does::Loop if primary == under => self.loop_around(under),
+                    Does::FindFile if primary == under => self.find_file_of(under),
                     _ => {}
                 }
             }
@@ -489,6 +659,7 @@ impl<O: Output> Studio<O> {
                     self.change_tracks(track_list::Request::Add(kind), None, text)
                 }
                 Does::AddSound => self.change_tracks(track_list::Request::AddSound, None, text),
+                Does::AddPlayed => self.change_tracks(track_list::Request::AddPlayed, None, text),
                 _ => {}
             },
             Subject::Track(id) => {
@@ -518,12 +689,31 @@ impl<O: Output> Studio<O> {
                     _ => {}
                 }
             }
+            Subject::Chord(ids) => {
+                if let Does::Chord(change) = does {
+                    // A step of its own, whatever was done just before.
+                    self.history.end_step();
+                    self.note_step = None;
+                    self.roll().change_chord(&ids, change);
+                    self.edit_notes();
+                }
+            }
+            Subject::Keys(_) => {
+                if let Does::SetKey(key, then) = does {
+                    self.use_key(key, then);
+                }
+            }
             Subject::Sound(item) => match does {
                 Does::HearSound => self.use_instruments(AskedOfPanel::Again(item), text),
                 Does::UseSound => self.use_instruments(AskedOfPanel::Use(item), text),
                 Does::AddAsTrack => self.use_instruments(AskedOfPanel::Add(item), text),
                 Does::ForNewTracks => self.choose_new_sound(Some(item)),
                 Does::UsualForNewTracks => self.choose_new_sound(None),
+                _ => {}
+            },
+            Subject::Knob { target, .. } => match does {
+                Does::ConnectKnob => self.connect_knob(target),
+                Does::DisconnectKnob => self.disconnect_knob(&target),
                 _ => {}
             },
             Subject::Notes {

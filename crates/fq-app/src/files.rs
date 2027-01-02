@@ -1481,6 +1481,7 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         }
     }
     edit(&mut song, Command::SetTempo(to.tempo()));
+    edit(&mut song, Command::SetSwing(to.swing()));
     edit(&mut song, Command::SetKey(to.key()));
     edit(&mut song, Command::SetMainVolume(to.main_volume_db()));
     edit(&mut song, Command::SetLoop(to.loop_range()));
@@ -1822,7 +1823,7 @@ mod tests {
     use super::*;
     use fq_model::{
         Clip, ClipId, ClipTimes, ControlId, Key, LoopRange, MoveKind, Note, NoteId, NoteMoveKind,
-        NoteMoves, PadId, PadInfo, PresetId, Scale, Sound, SoundClip, SoundFile, SoundTimes,
+        NoteMoves, PadId, PadInfo, PresetId, Scale, Sound, SoundClip, SoundFile, SoundTimes, Swing,
         Timing, TrackId, TrackInfo, Zone,
     };
     use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
@@ -2013,6 +2014,9 @@ mod tests {
         song.apply(Command::SetTempo(tempo)).unwrap();
         let volume = Command::SetMainVolume(below(3) as f32 - 1.0);
         song.apply(volume).unwrap();
+        let grid = [GridSize::Eighth, GridSize::Sixteenth][below(2) as usize];
+        let late = below(3) as i64 * 3_226;
+        song.apply(Command::SetSwing(Swing { grid, late })).unwrap();
         let key = (below(3) > 0).then(|| Key::new(below(2) as u8, Scale::Major));
         song.apply(Command::SetKey(key)).unwrap();
         let range = LoopRange {

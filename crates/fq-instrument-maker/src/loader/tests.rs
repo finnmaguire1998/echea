@@ -6,7 +6,7 @@ use crate::testing::{Folder, sine, wav};
 /// Everything that is said about these, once it is done.
 fn all(paths: Vec<PathBuf>, room: (usize, u64)) -> (usize, Vec<Arc<Item>>, Vec<(String, String)>) {
     let mut loader = Loader::default();
-    loader.read(paths, room);
+    loader.read(paths, room, None, 1);
     let (mut total, mut items, mut refused) = (0, Vec::new(), Vec::new());
     let started = Instant::now();
     while loader.is_busy() {
@@ -15,7 +15,7 @@ fn all(paths: Vec<PathBuf>, room: (usize, u64)) -> (usize, Vec<Arc<Item>>, Vec<(
             Some(News::Found(found)) => total = found,
             Some(News::Read(item)) => items.push(item),
             Some(News::Refused { name, why }) => refused.push((name, why)),
-            Some(News::Done) | None => thread::sleep(Duration::from_millis(1)),
+            Some(_) | None => thread::sleep(Duration::from_millis(1)),
         }
     }
     (total, items, refused)

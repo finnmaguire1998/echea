@@ -181,7 +181,7 @@ impl Sound {
         let glide = || Smoother::new(rate, GLIDE_MS / 1_000.0, 0.0);
         let mut sound = Self {
             ear: Ear::new(rate),
-            turn: Turn::new(rate.into()),
+            turn: Turn::new(rate.into(), HOLD_SECONDS),
             starts_at: glide(),
             slope: glide(),
             blend: glide(),
@@ -341,8 +341,9 @@ impl Ear {
     }
 }
 
-/// How far the sound is turned down from one sample to the next. Everything here is in dB.
-struct Turn {
+/// How far a sound is turned down from one sample to the next. Everything here is in dB, or in
+/// whatever else it is asked for in.
+pub(crate) struct Turn {
     rate: f64,
     /// How much of the way `down` goes with each sample, from Attack.
     rise: f64,
@@ -369,13 +370,14 @@ struct Turn {
 }
 
 impl Turn {
-    fn new(rate: f64) -> Self {
+    /// `hold` is how many seconds it waits before it lets go.
+    pub(crate) fn new(rate: f64, hold: f64) -> Self {
         Self {
             rate,
             rise: 1.0,
             fall: 0.0,
             auto_release: false,
-            hold_samples: (HOLD_SECONDS * rate).round() as u32,
+            hold_samples: (hold * rate).round() as u32,
             quick_fall: left_after_a_sample(QUICK_SECONDS, rate),
             slow_rise: 1.0 - left_after_a_sample(SLOW_RISE_SECONDS, rate),
             slow_fall: 1.0 - left_after_a_sample(SLOW_FALL_SECONDS, rate),
@@ -388,19 +390,19 @@ impl Turn {
     }
 
     /// Attack and Release are in milliseconds.
-    fn set(&mut self, attack: f32, release: f32, auto_release: bool) {
+    pub(crate) fn set(&mut self, attack: f32, release: f32, auto_release: bool) {
         self.rise = 1.0 - left_after_a_sample(f64::from(attack) / 1_000.0, self.rate);
         self.fall = left_after_a_sample(f64::from(release) / 1_000.0, self.rate);
         self.auto_release = auto_release;
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         (self.peak, self.hold, self.down) = (0.0, 0, 0.0);
         (self.quick, self.slow) = (0.0, 0.0);
     }
 
     /// Takes how far the sound should be turned down by now, and gives how far it is.
-    fn next(&mut self, want: f64) -> f64 {
+    pub(crate) fn next(&mut self, want: f64) -> f64 {
         self.quick = something(want.max(self.quick * self.quick_fall));
         self.slow = if self.quick > self.slow {
             self.slow + self.slow_rise * (self.quick - self.slow)

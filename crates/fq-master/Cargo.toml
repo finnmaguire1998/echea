@@ -1,0 +1,29 @@
+[package]
+name = "fq-master"
+description = "Works out finished songs, for the mastering app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fq-devices = { workspace = true }
+fq-dsp = { workspace = true }
+fq-engine = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# Plays the songs that the tests work on.
+fq-compiler = { workspace = true }
+fq-model = { workspace = true }
+fq-time = { workspace = true }
+
+[[bench]]
+name = "finish"
+harness = false
+
+[lints]
+workspace = true

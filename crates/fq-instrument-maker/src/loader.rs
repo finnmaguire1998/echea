@@ -13,11 +13,10 @@ use std::{
     thread,
 };
 
-use fq_devices::recorded;
 use fq_maker::Named;
 use fq_media::{EXTENSIONS, MOST_BYTES, Refused};
 
-use crate::instrument::Item;
+use crate::{instrument::Item, project, project::Kept};
 
 #[cfg(test)]
 mod tests;
@@ -37,20 +36,38 @@ pub const NO_ROOM: &str = "There is no room for it. An instrument holds up to 25
 pub enum News {
     Found(usize),
     Read(Arc<Item>),
-    Refused { name: String, why: String },
+    Refused {
+        name: String,
+        why: String,
+    },
+    /// A recording that was kept from before, and what was kept about it.
+    Restored(Arc<Item>, Kept),
+    /// One that was kept and cannot be read now.
+    Lost(Kept, String),
+    /// A copy of one that was read could not be made.
+    NotKept(String),
     Done,
 }
 
-struct Job {
-    paths: Vec<PathBuf>,
-    /// How many more recordings and samples the instrument has room for.
-    room: (usize, u64),
+enum Job {
+    Add {
+        paths: Vec<PathBuf>,
+        /// How many more recordings and samples the instrument has room for.
+        room: (usize, u64),
+        /// Where copies are kept, if they are.
+        keep: Option<PathBuf>,
+    },
+    Restore {
+        sounds: PathBuf,
+        kept: Vec<Kept>,
+    },
 }
 
 #[derive(Default)]
 pub struct Loader {
     /// `None` until there is something to read.
-    jobs: Option<Sender<Job>>,
+    jobs: Option<Sender<(Job, u64)>>,
+    next_id: u64,
     news: Option<Receiver<News>>,
     /// Drops that are not done.
     waiting: usize,
@@ -59,14 +76,37 @@ pub struct Loader {
 }
 
 impl Loader {
-    /// Reads these files, and those in these folders.
-    pub fn read(&mut self, paths: Vec<PathBuf>, room: (usize, u64)) {
+    /// Reads these files, and those in these folders, and keeps a copy of each in `keep`.
+    /// Their numbers start at `first_id` or above.
+    pub fn read(
+        &mut self,
+        paths: Vec<PathBuf>,
+        room: (usize, u64),
+        keep: Option<PathBuf>,
+        first_id: u64,
+    ) {
+        self.next_id = self.next_id.max(first_id);
+        self.give(Job::Add { paths, room, keep });
+    }
+
+    /// Reads the copies that were kept.
+    pub fn restore(&mut self, sounds: PathBuf, kept: Vec<Kept>) {
+        self.give(Job::Restore { sounds, kept });
+    }
+
+    /// The number that the next recording gets, at least.
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
+    fn give(&mut self, job: Job) {
         if self.jobs.is_none() {
-            let (jobs, theirs) = mpsc::channel::<Job>();
+            let (jobs, theirs) = mpsc::channel::<(Job, u64)>();
             let (sender, news) = mpsc::channel();
             let work = move || {
                 let mut id = 0;
-                for job in theirs {
+                for (job, first) in theirs {
+                    id = id.max(first);
                     work(job, &mut id, |news| drop(sender.send(news)));
                 }
             };
@@ -76,11 +116,11 @@ impl Loader {
             }
         }
         self.waiting += 1;
-        let job = Job { paths, room };
+        let first = self.next_id;
         if !self
             .jobs
             .as_ref()
-            .is_some_and(|jobs| jobs.send(job).is_ok())
+            .is_some_and(|jobs| jobs.send((job, first)).is_ok())
         {
             self.failed.push_back(News::Refused {
                 name: "the files".into(),
@@ -98,6 +138,9 @@ impl Loader {
     pub fn next(&mut self) -> Option<News> {
         let failed = self.failed.pop_front();
         let news = failed.or_else(|| self.news.as_ref()?.try_recv().ok())?;
+        if let News::Read(item) = &news {
+            self.next_id = self.next_id.max(item.id + 1);
+        }
         if matches!(news, News::Done) {
             self.waiting = self.waiting.saturating_sub(1);
         }
@@ -106,8 +149,38 @@ impl Loader {
 }
 
 fn work(job: Job, id: &mut u64, mut tell: impl FnMut(News)) {
-    let (mut count, mut frames) = job.room;
-    let files = files_in(job.paths);
+    match job {
+        Job::Add { paths, room, keep } => add(paths, room, keep.as_deref(), id, &mut tell),
+        Job::Restore { sounds, kept } => {
+            tell(News::Found(kept.len()));
+            for one in kept {
+                *id = (*id).max(one.id + 1);
+                let path = sounds.join(&one.file);
+                let news = match attempt(&path, one.id) {
+                    Ok((mut item, _)) => {
+                        item.name.clone_from(&one.name);
+                        item.named = Named::read(&one.name);
+                        item.stored = Some(one.file.clone());
+                        News::Restored(Arc::new(item), one)
+                    }
+                    Err(why) => News::Lost(one, why),
+                };
+                tell(news);
+            }
+        }
+    }
+    tell(News::Done);
+}
+
+fn add(
+    paths: Vec<PathBuf>,
+    room: (usize, u64),
+    keep: Option<&Path>,
+    id: &mut u64,
+    tell: &mut impl FnMut(News),
+) {
+    let (mut count, mut frames) = room;
+    let files = files_in(paths);
     tell(News::Found(files.len()));
     for path in files {
         let name = name_of(&path);
@@ -116,14 +189,18 @@ fn work(job: Job, id: &mut u64, mut tell: impl FnMut(News)) {
             tell(News::Refused { name, why });
             continue;
         }
+        let this = *id;
         *id += 1;
-        // A fault in what reads the files counts as a damaged one, and must not close the app.
-        let read = catch_unwind(AssertUnwindSafe(|| read(&path, *id)));
-        let read = read.unwrap_or_else(|_| Err(Refused::Damaged.to_string()));
-        tell(match read {
-            Ok(item) if item.frames <= frames => {
+        let news = match attempt(&path, this) {
+            Ok((mut item, bytes)) if item.frames <= frames => {
                 count -= 1;
                 frames -= item.frames;
+                if let Some(keep) = keep {
+                    item.stored = copy(keep, this, &path, &bytes);
+                    if item.stored.is_none() {
+                        tell(News::NotKept(name));
+                    }
+                }
                 News::Read(Arc::new(item))
             }
             Ok(_) => {
@@ -131,9 +208,31 @@ fn work(job: Job, id: &mut u64, mut tell: impl FnMut(News)) {
                 News::Refused { name, why }
             }
             Err(why) => News::Refused { name, why },
-        });
+        };
+        tell(news);
     }
-    tell(News::Done);
+}
+
+/// Reads one file. A fault in what reads the files counts as a damaged one, and must not
+/// close the app.
+fn attempt(path: &Path, id: u64) -> Result<(Item, Vec<u8>), String> {
+    let read = catch_unwind(AssertUnwindSafe(|| read(path, id)));
+    read.unwrap_or_else(|_| Err(Refused::Damaged.to_string()))
+}
+
+/// Keeps a copy of a recording under its number, and returns the copy's name.
+fn copy(folder: &Path, id: u64, from: &Path, bytes: &[u8]) -> Option<String> {
+    let ending = from.extension().and_then(|ending| ending.to_str());
+    let ending = ending.unwrap_or("wav").to_ascii_lowercase();
+    let name = format!("{id}.{ending}");
+    let name = if fq_format::pack::is_good_name(&name) {
+        name
+    } else {
+        format!("{id}.wav")
+    };
+    fs::create_dir_all(folder).ok()?;
+    project::write(&folder.join(&name), bytes).ok()?;
+    Some(name)
 }
 
 pub fn name_of(path: &Path) -> String {
@@ -211,28 +310,16 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Reads one recording, listens to it, and gets it ready to play as Echea does.
-fn read(path: &Path, id: u64) -> Result<Item, String> {
-    let audio = fq_media::read(&read_file(path)?).map_err(|why| why.to_string())?;
+fn read(path: &Path, id: u64) -> Result<(Item, Vec<u8>), String> {
+    let bytes = read_file(path)?;
+    let audio = fq_media::read(&bytes).map_err(|why| why.to_string())?;
     let heard = fq_maker::hear(&audio).map_err(|why| why.to_string())?;
     let name = name_of(path);
-    let frames = audio.left.len();
     let picture = picture(&audio.left, audio.right.as_deref());
-    let sample_rate = audio.sample_rate;
-    let left = audio.left;
-    // As Echea does, a sound that is the same on both sides is kept once.
-    let right = audio.right.filter(|right| *right != left);
-    let sound = recorded::prepare(sample_rate, left, right, None);
-    let sound = sound.ok_or_else(|| Refused::Empty.to_string())?;
-    Ok(Item {
-        id,
-        named: Named::read(&name),
-        name,
-        heard,
-        sound,
-        sample_rate,
-        frames: frames as u64,
-        picture,
-    })
+    let named = Named::read(&name);
+    let item = Item::read(id, name, heard, named, audio, picture);
+    let item = item.ok_or_else(|| Refused::Empty.to_string())?;
+    Ok((item, bytes))
 }
 
 /// The highest level of each part of a sound, from 0 to 1, where 1 is its highest.
