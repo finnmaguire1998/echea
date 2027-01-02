@@ -173,7 +173,8 @@ fn export(
     // Everything comes out of the engine this much later. All the times below are the
     // engine's, and the start is left out at the end.
     let late = band.latency_samples() as usize;
-    let ticks = (song.end() - first) as f64;
+    // Swing can take the last notes a little past where they are written.
+    let ticks = (song.swing().heard(song.end()) - first) as f64;
     // The players round in the same way.
     let end = (ticks * song.tempo().samples_per_tick(sample_rate.into())).round() as usize;
     let rate = sample_rate as usize;
@@ -820,6 +821,38 @@ mod tests {
         let (left, _) = render_offline(&song, &sounds, 0, own, RATE, 256, end).unwrap();
         assert!(file[..end] == left);
         assert!(export(&straight)[..end] != left);
+    }
+
+    #[test]
+    fn an_exported_song_has_the_notes_that_swing_plays_after_its_written_end() {
+        let step = TICKS_PER_SIXTEENTH;
+        let mut song = Song::default();
+        let (track, clip) = (song.tracks().next().unwrap().0, first_clip(&song));
+        let note = Note {
+            pitch: 60,
+            start: 5 * step / 2,
+            length: step / 2,
+            velocity: 100,
+        };
+        let swing = Swing {
+            grid: GridSize::Eighth,
+            late: 13_440,
+        };
+        for command in [
+            Command::ChangeClip(clip, track, ClipTimes::new(0, 3 * step)),
+            Command::AddNote(clip, song.new_note_id(), note),
+            Command::SetSwing(swing),
+        ] {
+            song.apply(command).unwrap();
+        }
+        let heard = swing.heard(3 * step);
+        assert!(swing.heard(note.start) >= song.end());
+        let until = (heard as f64 * song.tempo().samples_per_tick(RATE.into())).round() as usize;
+        let sounds = Sounds::default();
+        let file = render_to_end(&song, &sounds, synth, RATE, &mut |_| true);
+        let (left, _) = render_offline(&song, &sounds, 0, synth, RATE, 256, until).unwrap();
+        assert!(left.iter().any(|sample| *sample != 0.0));
+        assert!(file.unwrap().unwrap().0[..until] == left);
     }
 
     /// Writes down the pitch of each note that ends.

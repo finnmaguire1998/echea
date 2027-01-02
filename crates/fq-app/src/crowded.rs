@@ -13,7 +13,8 @@ use std::{
 use fq_compiler::track_notes;
 use fq_devices::controls::{LEVEL_1, LEVEL_2, TUNING_1, TUNING_2, WAVE_2_ON};
 use fq_engine::device::ParameterId;
-use fq_model::{ClipId, ControlId, Note, NoteId, Song, Track, TrackId};
+use fq_engine::player::PatternNote;
+use fq_model::{ClipId, ControlId, Note, NoteId, Song, Swing, Track, TrackId};
 use fq_time::TICKS_PER_SIXTEENTH;
 
 /// Notes this long together, or longer, count as sounding at the same time.
@@ -153,17 +154,22 @@ impl Crowding {
             }
         }
         let open_shift = shift(open);
+        // Swing makes every second step shorter, but that alone is no reason to lose a mark. So
+        // this counts how long notes are together as they are written. Going back and forth can
+        // take a tick off each end.
+        let spare = if swing == Swing::STRAIGHT { 0 } else { 2 };
+        let sounding = |track, shift, note: &PatternNote| Sounding {
+            track,
+            pitch: i16::from(note.pitch) + shift,
+            start: swing.written(note.start),
+            end: swing.written(note.start + note.length) + spare,
+        };
         // These have their length with the pedal.
         for note in track_notes(song, track) {
             let Some(id) = starting.get(&(note.pitch, note.start)) else {
                 continue;
             };
-            crowding.sounding.push(Sounding {
-                track,
-                pitch: i16::from(note.pitch) + open_shift,
-                start: note.start,
-                end: note.start + note.length,
-            });
+            crowding.sounding.push(sounding(track, open_shift, &note));
             crowding.ids.push(*id);
         }
         let span = clip.times().start..clip.times().end();
@@ -173,15 +179,9 @@ impl Crowding {
             }
             let shift = shift(theirs);
             let notes = track_notes(song, other);
-            let near = notes
-                .iter()
-                .filter(|note| note.start < span.end && note.start + note.length > span.start);
-            crowding.sounding.extend(near.map(|note| Sounding {
-                track: other,
-                pitch: i16::from(note.pitch) + shift,
-                start: note.start,
-                end: note.start + note.length,
-            }));
+            let near = notes.iter().map(|note| sounding(other, shift, note));
+            let near = near.filter(|note| note.start < span.end && note.end > span.start);
+            crowding.sounding.extend(near);
             let name = crate::track_list::short_name(theirs.info());
             crowding.names.insert(other, name);
         }

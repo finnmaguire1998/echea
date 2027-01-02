@@ -382,8 +382,9 @@ fn kept_notes_from_a_stopped_song_start_at_the_cursor() {
 fn crowded_low_notes_are_marked_the_same_with_swing() {
     let step = TICKS_PER_SIXTEENTH;
     let notes = [
-        (36, step, 3 * step),
-        (38, step, 3 * step),
+        // One step is as long as they must be together, and swing makes this one shorter.
+        (36, step, 2 * step),
+        (38, step, 2 * step),
         (41, 5 * step, 7 * step),
         (42, 5 * step + 700, 7 * step),
         (60, 9 * step, 10 * step),
