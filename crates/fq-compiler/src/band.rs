@@ -3349,6 +3349,94 @@ mod tests {
     }
 
     #[test]
+    fn at_half_speed_drums_and_echo_repeats_come_twice_as_late() {
+        // One hit on the second sixteenth, and when its sound is first loud.
+        let first_loud = |kind: &str, echo: bool, speed: f64, from: usize| {
+            let empty = Song::default();
+            let track = new_track(&empty);
+            let mut song = Song::with_track(first(&empty), track.with_kind(kind)).unwrap();
+            let track = first(&song);
+            add_note(&mut song, track, 36, 1, 1);
+            if echo {
+                add_effect(&mut song, track, "freequency.echo");
+            }
+            let mut playback = playback(RATE, 256, real);
+            playback.band.set_speed(speed);
+            playback.band.play_from(0);
+            let sound = listen(&mut playback, &song, 200_000);
+            let heard = sound.iter().enumerate().skip(from);
+            let mut loud = heard.filter(|(_, sample)| sample.abs() > 0.01);
+            loud.next().expect("it is heard").0
+        };
+        let drums = fq_devices::drum_kit::ID;
+        let full = first_loud(drums, false, 1.0, 0);
+        let half = first_loud(drums, false, 0.5, 0);
+        assert!(half.abs_diff(2 * full) < 200, "{full} and {half}");
+        // The first repeat of an echo, well after the hit itself has died.
+        let repeat = |speed: f64| {
+            let hit = first_loud(drums, true, speed, 0);
+            first_loud(drums, true, speed, hit + (15_000.0 / speed) as usize) - hit
+        };
+        let (full, half) = (repeat(1.0), repeat(0.5));
+        assert!(half.abs_diff(2 * full) < 400, "{full} and {half}");
+    }
+
+    #[test]
+    fn a_count_in_clicks_the_parts_of_each_beat_also_at_half_speed() {
+        for (parts, speed) in [(2, 1.0), (3, 0.5), (4, 0.75)] {
+            let song = note_on_every_beat();
+            let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+            playback.band.set_speed(speed);
+            playback.band.set_click_pattern(ClickPattern {
+                parts,
+                ..ClickPattern::default()
+            });
+            playback.band.set_metronome(true);
+            playback.band.count_in(0, 4 * TICKS_PER_QUARTER);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            // The count of four beats, and two of the song.
+            let expected: Vec<_> = every_part(&song, RATE, parts, 6)
+                .iter()
+                .map(|at| at / speed)
+                .collect();
+            let end = expected[expected.len() - 1] as usize + 100;
+            let mut ears = Ears::default();
+            while ears.heard < end {
+                ears.hear(&mut playback, 256);
+            }
+            assert_near(&ears.clicks, &expected);
+        }
+    }
+
+    #[test]
+    fn new_strong_beats_are_heard_while_the_song_plays() {
+        let all = |kind| ClickPattern {
+            parts: 1,
+            beats: [kind; 4],
+        };
+        let song = note_on_every_beat();
+        let beat = every_part(&song, RATE, 1, 2)[1] as usize;
+        let hear = |at_first: ClickPattern, later: ClickPattern| {
+            let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+            playback.band.set_click_pattern(at_first);
+            playback.band.set_metronome(true);
+            playback.band.play_from(0);
+            let mut heard = listen(&mut playback, &song, beat + 512);
+            playback.band.set_click_pattern(later);
+            heard.extend(listen(&mut playback, &song, 2 * beat));
+            heard
+        };
+        let changed = hear(all(Kind::Ordinary), all(Kind::Strong));
+        let ordinary = hear(all(Kind::Ordinary), all(Kind::Ordinary));
+        let strong = hear(all(Kind::Strong), all(Kind::Strong));
+        // The third beat, after the change, against both.
+        let third = 2 * beat..2 * beat + 2_000;
+        assert_ne!(ordinary[third.clone()], strong[third.clone()]);
+        assert_eq!(changed[third.clone()], strong[third]);
+        assert_eq!(changed[..beat], ordinary[..beat]);
+    }
+
+    #[test]
     fn a_song_that_waits_starts_with_the_first_note_and_clicks_on_it() {
         for by_queue in [false, true] {
             let song = note_on_every_beat();
