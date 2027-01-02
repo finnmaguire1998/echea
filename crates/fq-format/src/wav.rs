@@ -73,6 +73,23 @@ pub fn write_decimals(
     Ok(())
 }
 
+/// As [`write_decimals`] for stereo, without a copy of the sound: `frame` gives the left and
+/// right sample at each place from 0 to `frames`.
+pub fn write_decimals_from(
+    out: &mut impl Write,
+    sample_rate: u32,
+    frames: usize,
+    mut frame: impl FnMut(usize) -> [f32; 2],
+) -> io::Result<()> {
+    out.write_all(&header_of(sample_rate, 2, 32, frames)?)?;
+    for at in 0..frames {
+        for sample in frame(at) {
+            out.write_all(&sample.to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
 fn sides<'a, T>(left: &'a [T], right: Option<&'a [T]>) -> io::Result<Vec<&'a [T]>> {
     if right.is_some_and(|right| right.len() != left.len()) {
         return Err(refused("the left and right differ in length"));

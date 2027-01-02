@@ -40,6 +40,15 @@ pub struct Hovering {
     /// `None` until the window says.
     point: Option<[f32; 2]>,
     sign: Option<Sign>,
+    /// How many seconds long it is, for what was just heard, which is no file until it
+    /// is let go.
+    unwritten: Option<f64>,
+}
+
+impl Hovering {
+    pub(super) fn point(&self) -> Option<[f32; 2]> {
+        self.point
+    }
 }
 
 /// A track or pad that an export leaves out, because its sound cannot be played.
@@ -79,6 +88,26 @@ impl<O: Output> Studio<O> {
     /// Another file is held over the window. Draw again afterwards.
     pub fn hover_file(&mut self, path: PathBuf) {
         self.hovering.get_or_insert_default().files.add(path);
+    }
+
+    /// Holds what was just heard over the window, as the file that it would be.
+    pub(super) fn hover_heard(&mut self, path: PathBuf, seconds: f64) {
+        self.hovering = Some(Hovering {
+            files: drop::Files::new(vec![path]),
+            unwritten: Some(seconds),
+            ..Hovering::default()
+        });
+    }
+
+    /// Why the timeline could not take this much more sound there.
+    pub(super) fn why_too_long(&self, plan: &Plan, seconds: f64) -> Option<String> {
+        let on_timeline = matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..));
+        let (held, samples) = self.timeline_size(None);
+        // A file that is made from what was heard runs at the device's rate, which is
+        // counted as 48 kHz here. The loader checks it exactly.
+        let more = (seconds * 48_000.0) as u64;
+        (on_timeline && over_limit(held + seconds, samples + more))
+            .then(|| TOO_MUCH_ON_TIMELINE.into())
     }
 
     /// Whether [`move_files`](Self::move_files) wants to know where the pointer is.
@@ -213,15 +242,20 @@ impl<O: Output> Studio<O> {
             (!others.is_empty() && others.len() < paths.len()).then(|| drop::Files::new(others));
         let files = files.as_ref().unwrap_or(&hovering.files);
         let (mut plan, mut label) = drop::plan(self.song(), files, over, can_keep);
-        if matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..))
-            && let Some(why) = self.why_too_much(&files.paths)
-        {
+        let why = match hovering.unwritten {
+            Some(seconds) => self.why_too_long(&plan, seconds),
+            None if matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..)) => {
+                self.why_too_much(&files.paths)
+            }
+            None => None,
+        };
+        if let Some(why) = why {
             (plan, label) = (Plan::Nothing, why);
         }
         if let Plan::Clip(..) | Plan::SoundTracks(..) = plan {
             // Until a file has been read, whether it fits and how long it is are not known.
             let unread = |path: &PathBuf| self.loader.length(path).is_none();
-            if files.paths.iter().any(unread) {
+            if hovering.unwritten.is_none() && files.paths.iter().any(unread) {
                 label = format!("{label}, if it fits · Reading…");
             }
             self.show_clip_outline(&plan, label, &mut hovering, text);
@@ -284,7 +318,7 @@ impl<O: Output> Studio<O> {
         let mut outlines = Vec::new();
         for (down, path) in hovering.files.paths.iter().enumerate() {
             // Until it is known, a bar.
-            let seconds = self.loader.length(path);
+            let seconds = hovering.unwritten.or_else(|| self.loader.length(path));
             let ticks = seconds.map_or(fq_time::bar_start(1), |seconds| {
                 (seconds / tempo.samples_per_tick(1.0).max(f64::MIN_POSITIVE)).ceil() as i64
             });

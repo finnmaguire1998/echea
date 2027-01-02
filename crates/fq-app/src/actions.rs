@@ -156,6 +156,8 @@ pub enum ActionId {
     RubOut,
     /// Add what was played while Record was off.
     Keep,
+    /// Open the strip of what was just heard, or close it.
+    KeepHeard,
     Undo,
     Redo,
     New,
@@ -342,6 +344,7 @@ pub fn all() -> Vec<ActionId> {
         RecordFor(8),
         RubOut,
         Keep,
+        KeepHeard,
         Undo,
         Redo,
         New,
@@ -526,6 +529,7 @@ impl ActionId {
             Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
             Self::RubOut => "song.rub_out",
             Self::Keep => "song.keep",
+            Self::KeepHeard => "song.keep_heard",
             Self::Undo => "song.undo",
             Self::Redo => "song.redo",
             Self::New => "song.new",
@@ -745,6 +749,7 @@ impl ActionId {
             | Self::RecordFor(_)
             | Self::RubOut
             | Self::Keep
+            | Self::KeepHeard
             | Self::Undo
             | Self::Redo
             | Self::New
@@ -864,6 +869,7 @@ impl ActionId {
             Self::RecordFor(_) => "record length loop",
             Self::RubOut => "erase delete remove notes hits",
             Self::Keep => "capture before missed retrospective",
+            Self::KeepHeard => "capture before missed sound audio sample retrospective",
             Self::Undo => "back mistake",
             Self::Redo => "again",
             Self::New => "create project",
@@ -1596,6 +1602,7 @@ mod tests {
             "song.record_for_8",
             "song.rub_out",
             "song.keep",
+            "song.keep_heard",
             "song.undo",
             "song.redo",
             "song.new",

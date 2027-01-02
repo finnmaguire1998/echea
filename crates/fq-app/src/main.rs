@@ -34,6 +34,8 @@ mod filter_panel;
 mod folders_file;
 mod glides;
 mod go_to;
+mod heard;
+mod heard_strip;
 mod instruments;
 mod kept_file;
 mod kept_list;

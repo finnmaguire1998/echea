@@ -437,6 +437,7 @@ impl<O: Output> Studio<O> {
                 return either(self.live.rub.is_on(), "Stop rubbing out", "Rub out");
             }
             ActionId::Keep => "Keep what you just played",
+            ActionId::KeepHeard => "Keep what you just heard",
             ActionId::Undo => "Undo",
             ActionId::Redo => "Redo",
             ActionId::New => "New song",
@@ -1198,8 +1199,13 @@ impl<O: Output> Studio<O> {
                     .get(item)
                     .copied()
                     .map(ActionId::RecordFor);
-                // The menu has Rub out after the lengths, where the bar has no room for it.
-                Some(bars.unwrap_or(ActionId::RubOut))
+                // After the lengths come what was just heard, and then Rub out where the
+                // bar has no room for it.
+                let after = item.checked_sub(record_file::BARS.len());
+                bars.or(match after {
+                    Some(0) => Some(ActionId::KeepHeard),
+                    _ => Some(ActionId::RubOut),
+                })
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
@@ -1445,6 +1451,7 @@ impl<O: Output> Studio<O> {
             ActionId::RecordFor(bars) => self.choose_record_length(bars),
             ActionId::RubOut => self.toggle_rubbing(),
             ActionId::Keep => return self.keep(text),
+            ActionId::KeepHeard => self.toggle_heard(text),
             ActionId::Undo => return self.undo(text),
             ActionId::Redo => return self.redo(text),
             ActionId::New => return self.new_song(text),

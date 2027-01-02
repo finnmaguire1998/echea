@@ -106,6 +106,8 @@ pub struct Parts {
     /// After the middle where there is room for it, and else one icon before `right`.
     pub key: BarItem,
     pub right: Vec<BarItem>,
+    /// What was just heard, above the song, while it is looked at.
+    pub heard: WidgetId,
     pub song: WidgetId,
     pub divider: WidgetId,
     pub tabs: WidgetId,
@@ -170,6 +172,7 @@ pub struct Shell {
     finder_open: bool,
     packs_open: bool,
     check_open: bool,
+    heard_open: bool,
     feedback_open: bool,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
@@ -205,6 +208,7 @@ impl Shell {
             finder_open: false,
             packs_open: false,
             check_open: false,
+            heard_open: false,
             feedback_open: false,
             words_full: false,
             instruments_open: true,
@@ -252,6 +256,11 @@ impl Shell {
 
     pub fn set_check_open(&mut self, open: bool) {
         self.check_open = open;
+    }
+
+    /// Whether `Parts::heard` shows.
+    pub fn set_heard_open(&mut self, open: bool) {
+        self.heard_open = open;
     }
 
     /// Whether `Parts::finder` covers everything.
@@ -501,6 +510,15 @@ impl Shell {
         };
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
+        // The strip takes the top of it, and the rest makes room.
+        let heard = if self.heard_open {
+            let size = ctx.layout_child(parts.heard, Size::new(width, height));
+            ctx.place_child(parts.heard, panel_width, BAR_HEIGHT);
+            size.h
+        } else {
+            0.0
+        };
+        let height = (height - heard).max(0.0);
         // With every panel in a window of its own, only the row of tabs is below the song,
         // unless the words show, which have no window.
         let all_out =
@@ -510,7 +528,7 @@ impl Shell {
         self.both = (most >= LEAST_SONG && !all_out).then_some([shown, most]);
         let is_strip = !all_out && (self.expanded || self.both.is_none());
 
-        let mut y = BAR_HEIGHT;
+        let mut y = BAR_HEIGHT + heard;
         let mut left = height;
         let mut take = |wanted: f32| {
             let (top, height) = (y, wanted.min(left).max(0.0));

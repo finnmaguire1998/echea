@@ -4,8 +4,9 @@
 //! engine, and sends them again if the engine could not take them the first time.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fq_compiler::{
@@ -18,6 +19,7 @@ use fq_engine::{
     meter::{Peak, Piece, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
+    recent::Recent,
     sample::free_unused,
     workers::Alone,
 };
@@ -203,6 +205,8 @@ pub struct Sound<O> {
     crew: Option<Crew>,
     /// Present while the sound device is open.
     link: Option<Link>,
+    /// The last minutes of what went out.
+    kept: KeptSlot,
     /// Present while the sound device is being opened.
     opening: Option<Opening>,
     /// The app is closing, so nothing may open the device again.
@@ -372,6 +376,7 @@ impl<O: Output> Sound<O> {
             crew: output.group().map(Crew::new),
             output,
             link: None,
+            kept: KeptSlot::default(),
             opening: None,
             quitting: false,
             sounds: Sounds::default(),
@@ -674,6 +679,44 @@ impl<O: Output> Sound<O> {
             || self.unsent_audition.is_some()
             || self.plays_phrase()
             || self.file.is_some()
+            || self.is_hearing_again()
+    }
+
+    /// The last minutes of what went out, once the sound device has been open.
+    pub fn recent(&self) -> Option<Arc<Recent>> {
+        let slot = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.clone()
+    }
+
+    /// Plays this part of what is kept, which must be frozen.
+    pub fn hear_again(&mut self, part: Range<u64>, song: &Song) {
+        let Some(recent) = self.recent() else {
+            return;
+        };
+        recent.play(part);
+        self.open(song);
+        self.send(song);
+    }
+
+    /// Whether a part of what is kept is heard again, or will be once the device is open.
+    pub fn is_hearing_again(&self) -> bool {
+        let slot = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.as_ref()
+            .is_some_and(|kept| kept.playing_at().is_some())
+    }
+
+    /// Goes back to keeping what sounds.
+    pub fn keep_listening(&mut self) {
+        if let Some(recent) = self.recent() {
+            recent.resume();
+        }
+    }
+
+    /// How late the song comes out, in samples.
+    pub fn latency_samples(&self) -> u32 {
+        self.link
+            .as_ref()
+            .map_or(0, |link| link.band.latency_samples())
     }
 
     /// Plays previews and live notes on this track from now on. A live note that is down
@@ -1498,7 +1541,7 @@ impl<O: Output> Sound<O> {
         }
         let keep = if self.ready { KEEP_READY } else { KEEP_OPEN };
         self.follow_phrase();
-        let previews = self.file.is_some() || self.plays_phrase();
+        let previews = self.file.is_some() || self.plays_phrase() || self.is_hearing_again();
         if self.playing || !self.live.is_empty() || previews {
             self.last_use = Some(Instant::now());
         } else if self.is_open() && self.last_use.is_none_or(|time| time.elapsed() > keep) {
@@ -1606,8 +1649,10 @@ impl<O: Output> Sound<O> {
             sample_rate,
             ..CONFIG
         };
-        self.output
-            .start(config, make_render(sender, self.crew.clone()));
+        self.output.start(
+            config,
+            make_render(sender, self.crew.clone(), self.kept.clone()),
+        );
         // An output that has nothing to wait for is ready now.
         self.follow_output(song);
     }
@@ -1744,11 +1789,11 @@ impl<O: Output> Sound<O> {
 
 /// Builds an engine for whatever sample rate the device has. This runs on the thread
 /// that owns the output, which also frees the engine. The band goes to the window.
-fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
+fn make_render(bands: Sender<Band>, crew: Option<Crew>, kept: KeptSlot) -> MakeRender {
     Box::new(move |config| {
         let Playback {
             mut engine,
-            band,
+            mut band,
             clock,
         } = playback_with_workers(
             config.sample_rate,
@@ -1760,6 +1805,7 @@ fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
             clock: now_nanos,
             nanos_per_frame: ALONE * 1e9 / f64::from(config.sample_rate),
         });
+        band.keep_recent(kept_for(&kept, config.sample_rate));
         // Nobody wants it if the device is not needed any more.
         let _ = bands.send(band);
         Box::new(move |left, right, time| {
@@ -1767,6 +1813,20 @@ fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
             engine.render(left, right);
         })
     })
+}
+
+/// Where the last minutes of sound are kept, from the first time that the device opens.
+/// It stays when the device closes.
+type KeptSlot = Arc<Mutex<Option<Arc<Recent>>>>;
+
+/// What is kept, made anew if the device runs at another rate.
+fn kept_for(slot: &KeptSlot, sample_rate: u32) -> Arc<Recent> {
+    // A panic elsewhere cannot leave this half changed.
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    let recent = slot.take().filter(|old| old.sample_rate() == sample_rate);
+    let recent = recent.unwrap_or_else(|| Recent::new(sample_rate));
+    *slot = Some(Arc::clone(&recent));
+    recent
 }
 
 /// The next news for whoever records live notes on this track. Every track says when it

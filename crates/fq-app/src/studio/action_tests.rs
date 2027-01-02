@@ -283,6 +283,8 @@ fn check_every_button(t: &mut Test) {
     left_out.extend(t.studio.pack_window.buttons());
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
+    // The strip of what was just heard is about that sound. The actions open it.
+    left_out.extend(t.studio.heard_strip.buttons());
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);

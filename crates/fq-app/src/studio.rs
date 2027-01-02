@@ -44,6 +44,7 @@ use crate::{
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
+    heard_strip::HeardStrip,
     instruments::Instruments,
     keys::Keys,
     label::Label,
@@ -98,6 +99,9 @@ mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
+mod heard;
+#[cfg(test)]
+mod heard_tests;
 mod in_key;
 #[cfg(test)]
 mod in_key_tests;
@@ -284,6 +288,7 @@ struct Ids {
     /// The window of sound packs.
     packs: WidgetId,
     check: WidgetId,
+    heard: WidgetId,
 }
 
 impl Ids {
@@ -362,6 +367,7 @@ impl Ids {
             feedback: self.feedback,
             packs: self.packs,
             check: self.check,
+            heard: self.heard,
             words_full: self.words_full,
         }
     }
@@ -425,6 +431,9 @@ pub struct Studio<O> {
     mixer_drag: Option<mixer_effects::Held>,
     check_window: CheckWindow,
     checking: Option<checking::Checking>,
+    heard_strip: HeardStrip,
+    /// The strip of what was just heard, while it is open.
+    looking: Option<heard::Looking>,
     /// Where the song first went over full level when it was last played.
     over_at: Option<i64>,
     /// The songs whose muted tracks are not mentioned before an export.
@@ -575,6 +584,7 @@ impl<O: Output> Studio<O> {
         let mut rail = None;
         let mut pack_window = None;
         let mut check_window = None;
+        let mut heard_strip = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -622,6 +632,7 @@ impl<O: Output> Studio<O> {
                 list.id()
             },
             turn_loop,
+            heard: heard_strip.insert(HeardStrip::new(&mut tree, root)).id(),
             divider: tree.add(root, Divider::default()),
             tabs: tree.add(root, Tabs::new("Panel", &TABS[..WORDS]).height(shell::TABS)),
             steps: tree.add(root, steps_button(false, &shortcuts)),
@@ -734,6 +745,8 @@ impl<O: Output> Studio<O> {
             effect_drag: None,
             mixer_drag: None,
             check_window: check_window.expect("the window was just added"),
+            heard_strip: heard_strip.expect("the strip was just added"),
+            looking: None,
             checking: None,
             over_at: None,
             unmentioned: muted_file::load(folder),
@@ -1140,6 +1153,8 @@ impl<O: Output> Studio<O> {
             && !self.tree.shows_ring()
             && self.tree.popup().is_none()
             && !self.tree.takes_text()
+            // There it hears the chosen part.
+            && self.tree.focused() != Some(self.heard_strip.id())
     }
 
     /// Does what the widgets asked for. Returns whether to draw again.
@@ -1180,6 +1195,14 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.check_window.asked(id, &action) {
                 self.follow_check_window(asked, text);
+                redraw = true;
+                continue;
+            }
+            let asked = self.heard_strip.asked(&mut self.tree, id, &action);
+            if !asked.is_empty() {
+                for asked in asked {
+                    self.follow_heard_asked(asked);
+                }
                 redraw = true;
                 continue;
             }
@@ -1647,6 +1670,7 @@ impl<O: Output> Studio<O> {
             || self.tracks.list.timeline_scrolls()
             || self.roll_scrolls()
             || self.is_fading()
+            || self.is_hearing_again()
             // Nothing else says that the pointer moved.
             || self.hovering.is_some()
         {
@@ -2542,6 +2566,7 @@ impl<O: Output> Studio<O> {
         let mut changed = self.show_outputs();
         self.drop_stale_try();
         changed |= self.show_phrase();
+        changed |= self.follow_heard();
         // Another track may have been chosen, or a chord played.
         changed |= self.show_key_play();
         changed |= self.shows_playing != playing;
@@ -2829,16 +2854,17 @@ fn record_menu(bars: u8) -> MenuButton {
         .about("How long a recording goes on. After a set number of bars, they loop.")
 }
 
-/// `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
+/// "Keep what you just heard" comes after the lengths, and `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
 /// for its button.
 fn record_items(chosen: u8, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
     let items = record_file::BARS
         .map(|bars| MenuItem::new(actions::record_for_name(bars)).ticked(bars == chosen));
+    let heard = MenuItem::new("Keep what you just heard").line_above();
     let rub = rub.map(|(on, can)| {
         let item = MenuItem::new("Rub out").ticked(on).line_above();
         if can { item } else { item.disabled() }
     });
-    items.into_iter().chain(rub).collect()
+    items.into_iter().chain([heard]).chain(rub).collect()
 }
 
 /// Lit while rubbing out, and faint while the song is stopped.

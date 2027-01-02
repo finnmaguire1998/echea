@@ -178,6 +178,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
 - Keep what you just played while Record was off, with the Keep button or ⇧⌘R. Press it again for what you played before that. Undo takes it back.
+- Keep what you just heard. The last 2 minutes of what Echea played are always there, without the metronome, and stay in memory until you keep some. Choose "Keep what you just heard" beside Record, or find it with ⌘K. A strip shows the waveform (the shape of the sound) above the song. Drag its edges, or press the arrow keys, to choose a part, which snaps to bars. Space plays it. Drag it onto the song, a track or a drum pad, or press Return. Playing the song puts the strip away.
 
 ## Synth
 
