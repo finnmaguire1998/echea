@@ -75,6 +75,8 @@ mod arrange;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
+#[cfg(test)]
+mod chord_tests;
 mod context;
 mod share;
 pub use share::Share;
@@ -89,6 +91,9 @@ mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
+mod in_key;
+#[cfg(test)]
+mod in_key_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
@@ -345,6 +350,10 @@ pub struct Studio<O> {
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
+    /// Playing in key, and chords with one key.
+    playing: in_key::KeyPlaying,
+    /// The same, for the thread that listens to keyboards.
+    plays: std::sync::Arc<crate::midi::Shared>,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
     /// Where the pointer is, while it is in the window.
@@ -565,7 +574,7 @@ impl<O: Output> Studio<O> {
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                let mut items = note_items([false; 2], true, (false, false), |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
@@ -622,6 +631,8 @@ impl<O: Output> Studio<O> {
             clipboard_error: None,
             note_message: None,
             moves_with_key: false,
+            playing: in_key::KeyPlaying::default(),
+            plays: Default::default(),
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
@@ -846,7 +857,12 @@ impl<O: Output> Studio<O> {
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
         self.tree.layout(size, text);
-        if self.show_note_actions() | self.show_song_menu() | self.show_grid() | self.show_key() {
+        if self.show_note_actions()
+            | self.show_song_menu()
+            | self.show_grid()
+            | self.show_key()
+            | self.show_key_play()
+        {
             // The menus have to shape their new items.
             self.tree.layout(size, text);
         }
@@ -1757,6 +1773,7 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        self.open_chord_menu();
         for (pitch, velocity) in self.roll().take_heard() {
             self.sound.preview(pitch, velocity, self.history.song());
         }
@@ -2159,7 +2176,8 @@ impl<O: Output> Studio<O> {
         let roll = roll.expect("this widget is the piano roll");
         let view = (roll.keeps_in_key(), roll.shows_only_key());
         let moves = self.moves_with_key;
-        let items = key_items(key, own, has_clip, view, moves, &self.shortcuts);
+        let playing = &self.playing;
+        let items = key_items(key, own, has_clip, view, moves, playing, &self.shortcuts);
         let changed = self.set_items(self.ids.key, items);
         let menu = self.tree.get_mut::<MenuButton>(self.ids.key);
         let menu = menu.expect("this widget is a menu");
@@ -2294,7 +2312,9 @@ impl<O: Output> Studio<O> {
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
         let marks = roll.marks_crowded();
-        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        let chords = (roll.places_chords(), roll.chord_shape().2);
+        let can = |action| roll.can(action);
+        let mut items = note_items(folded, marks, chords, can, &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
@@ -2337,6 +2357,8 @@ impl<O: Output> Studio<O> {
         let mut changed = self.show_outputs();
         self.drop_stale_try();
         changed |= self.show_phrase();
+        // Another track may have been chosen, or a chord played.
+        changed |= self.show_key_play();
         changed |= self.shows_playing != playing;
         if self.shows_playing != playing {
             self.shows_playing = playing;

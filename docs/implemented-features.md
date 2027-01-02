@@ -116,6 +116,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
 - Tick "Move notes with the key" in the Key menu, and choosing another note or scale moves the notes of every synth and sampled part with it, as one step to undo. Drums stay where they are.
 - "Keep notes in key" makes new and dragged notes land on the key, and "Show only the key's notes" hides the other rows. "Move to the key" mends notes that are outside it. Reshape then counts in steps of the key too.
+- "Find the key from my notes", in the Key menu and in Find, offers up to three major and minor keys, each saying how many notes fall outside it. Drum tracks are left out, and longer notes count for more.
+- "Place whole chords", in "More" beside the notes: one click adds a chord that fits the key, with three to five notes, turned upside down or spread if you like. A row along the top lets you hear the key's chords before placing one.
+- Chords whose notes start together are named above them. Click a name to change the chord's type, inversion or spread.
 - A thin line marks low notes that sit so close together that they can sound muddy, in one clip or on two synth tracks. Resting the pointer on one says which note it is close to, and "Open up low notes" moves the upper one up an octave. The marks can be hidden.
 - Turn Snap on or off, or hold ⌘ while dragging to ignore the grid.
 - Quantise notes, which moves them on to the grid (⌘U).
@@ -144,6 +147,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Playing and recording
 
+- "Play in key", in the Key menu: letters, the on-screen keys and a music keyboard play only the notes of the song's key, and what is recorded is what you heard.
+- "One key plays a chord": every key plays a chord of the key, named on the on-screen keys, with three to five notes, spread out or moving smoothly from one to the next. "Show what fits next" marks the keys of the chords that often follow.
 - Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
