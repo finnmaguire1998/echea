@@ -27,6 +27,38 @@ pub const BEND: Duration = Duration::from_millis(300);
 /// For what must feel direct.
 pub const AT_ONCE: Duration = Duration::ZERO;
 
+/// A movement that a widget keeps for itself, for a view or for many things at once. It
+/// slows down like the values of [`PaintCtx::ease`](crate::tree::PaintCtx::ease). It starts
+/// at the first time that it is asked about, so that what begins between two frames is
+/// first drawn where it was.
+#[derive(Clone, Copy, Debug)]
+pub struct Glide {
+    time: Duration,
+    start: Option<Instant>,
+}
+
+impl Glide {
+    pub fn new(time: Duration) -> Self {
+        Self { time, start: None }
+    }
+
+    /// How long it has been going.
+    pub fn passed(&mut self, now: Instant) -> Duration {
+        let start = *self.start.get_or_insert(now);
+        now.saturating_duration_since(start)
+    }
+
+    /// How much of the way is behind it, from 0 to 1.
+    pub fn progress(&mut self, now: Instant) -> f32 {
+        let passed = self.passed(now);
+        if passed >= self.time {
+            return 1.0;
+        }
+        let left = 1.0 - passed.as_secs_f32() / self.time.as_secs_f32();
+        1.0 - left.powi(3)
+    }
+}
+
 /// How long it takes to show whether the pointer is over something.
 pub fn hover(on: bool) -> Duration {
     if on { FADE_IN } else { FADE_OUT }
@@ -214,6 +246,17 @@ mod tests {
         assert_eq!(values.ask(ID, 0.0, TIME, start), 0.0);
         assert_eq!(values.ask(ID, 1.0, TIME, start), 0.0);
         (values, start)
+    }
+
+    #[test]
+    fn a_glide_starts_when_first_asked_and_ends_exactly() {
+        let (mut glide, start) = (Glide::new(TIME), Instant::now());
+        assert_eq!(glide.progress(start + ms(500)), 0.0);
+        let halfway = glide.progress(start + ms(550));
+        assert!((halfway - 0.875).abs() < 1e-5, "{halfway}");
+        assert_eq!(glide.progress(start + ms(600)), 1.0);
+        assert_eq!(glide.passed(start + ms(900)), ms(400));
+        assert_eq!(Glide::new(AT_ONCE).progress(start), 1.0);
     }
 
     #[test]

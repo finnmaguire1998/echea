@@ -144,6 +144,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The words in the full window, which cover everything too.
+    pub words_full: WidgetId,
 }
 
 /// The Instruments panel on its way.
@@ -179,6 +181,7 @@ pub struct Shell {
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
+    words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The panel is on its way out or in.
@@ -216,6 +219,7 @@ impl Shell {
             finder_open: false,
             packs_open: false,
             feedback_open: false,
+            words_full: false,
             instruments_open: true,
             slide: None,
             now: Instant::now(),
@@ -272,6 +276,15 @@ impl Shell {
 
     pub fn set_feedback_open(&mut self, open: bool) {
         self.feedback_open = open;
+    }
+
+    /// Whether `Parts::words_full` covers everything.
+    pub fn is_words_full(&self) -> bool {
+        self.words_full
+    }
+
+    pub fn set_words_full(&mut self, full: bool) {
+        self.words_full = full;
     }
 
     /// Which panel to show.
@@ -539,7 +552,7 @@ impl Shell {
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
         // With every panel in a window of its own, only the row of tabs is below the song.
-        // A panel that cannot have a window, such as Score, may still have to show.
+        // Score and the words have no window, and may still have to show.
         let has_window = self.panel < self.elsewhere.len();
         let all_out = has_window && self.elsewhere.iter().all(Option::is_some);
         let most = height - DIVIDER - TABS - LEAST_PANEL;
@@ -756,6 +769,10 @@ impl Widget for Shell {
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);
                 ctx.place_child(parts.feedback, 0.0, 0.0);
+            }
+            if self.words_full {
+                ctx.layout_child(parts.words_full, max);
+                ctx.place_child(parts.words_full, 0.0, 0.0);
             }
             self.parts = Some(parts);
         }

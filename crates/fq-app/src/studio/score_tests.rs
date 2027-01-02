@@ -360,7 +360,7 @@ fn how_long_a_frame_of_a_big_song_takes() {
         let rows = median(&mut |_, scene| {
             for row in 0..16 {
                 let area = Rect::new(0.0, row as f32 * 46.0, 1280.0, 45.0);
-                timeline.paint_row(row, area, theme, scene);
+                timeline.paint_row(row, area, theme, 0.0, scene);
             }
         });
         println!("notes {apart} ticks apart: Score {drawn:?}, timeline {rows:?}");

@@ -16,6 +16,7 @@ The first version. It runs on macOS.
 - After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
+- Keep a song's words with it, tap each line in as it plays, and read them large as it goes.
 - Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 
 ### Instruments and sounds
@@ -67,6 +68,7 @@ The first version. It runs on macOS.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
 - Watch a slow drawing of the song's notes while it plays, in the Score tab.
 - See rows and cards slide to make room, and dials and pictures travel to another sound.
+- What an edit changed glides or fades into place, so you can follow it.
 
 ### The app
 

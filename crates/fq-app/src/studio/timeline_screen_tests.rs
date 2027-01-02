@@ -90,7 +90,7 @@ impl Test {
     }
 
     /// Puts a file on a new sound track at bar 1 and shows its clip.
-    fn with_clip(folder: &Folder, seconds: usize) -> Self {
+    pub(super) fn with_clip(folder: &Folder, seconds: usize) -> Self {
         let mut t = folder.start();
         let file = write(&folder.join("Vocal.wav"), &long(seconds));
         let point = t.under_all(0);
