@@ -4,6 +4,8 @@ use fq_devices::{echo, effect_presets::effect_presets, filter, reverb, utility};
 use fq_model::{Chain, ControlId, DeviceId, Effect, Pad, PadInfo, Song, Track};
 use fq_ui::{dial::Dial, tree::Key};
 
+mod copy_tests;
+
 use super::{context_tests::names, file_tests::Folder, tests::Test, *};
 use crate::{
     actions::ActionId,
@@ -95,9 +97,9 @@ use By::{Keyboard, Mouse};
 const BOTH: [By; 2] = [Mouse, Keyboard];
 const SWITCH: usize = 0;
 const DUPLICATE: usize = 1;
-const EARLIER: usize = 2;
-const LATER: usize = 3;
-const REMOVE: usize = 4;
+const EARLIER: usize = 4;
+const LATER: usize = 5;
+const REMOVE: usize = 6;
 
 impl Test {
     fn with_effects(count: usize) -> Self {
@@ -341,7 +343,7 @@ fn the_menu_of_an_effect_says_what_it_does() {
     t.rest();
     assert_eq!(
         t.help().as_deref(),
-        Some("Turn on or off, duplicate, move or remove")
+        Some("Turn on or off, duplicate, copy, move or remove")
     );
 }
 
@@ -1354,6 +1356,10 @@ fn the_menu_of_an_effects_card() {
             [
                 "Turn off".to_owned(),
                 "Duplicate".to_owned(),
+                "-".to_owned(),
+                "Copy".to_owned(),
+                "Copy all effects".to_owned(),
+                "(Paste effect)".to_owned(),
                 "-".to_owned(),
                 faint("Move earlier", faint_earlier),
                 faint("Move later", faint_later),
