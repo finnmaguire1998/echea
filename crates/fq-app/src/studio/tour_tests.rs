@@ -559,3 +559,18 @@ fn stops_are_found_again_when_the_window_shrinks() {
     let card = t.card().unwrap();
     assert!(card.chapters.iter().all(|(name, _)| name != "Sounds"));
 }
+
+#[test]
+fn a_take_can_be_ended_at_a_later_stop() {
+    let mut t = Test::new();
+    t.start_tour();
+    t.shortcut('r');
+    t.go_to_stop("Set the speed and key");
+    assert!(t.studio.live.is_recording());
+    let record = t.middle(t.studio.ids.record);
+    t.click_at_point(record);
+    assert!(!t.studio.live.is_recording());
+    // With no take, the button is outside the outline again.
+    t.click_at_point(record);
+    assert!(!t.studio.live.is_recording());
+}

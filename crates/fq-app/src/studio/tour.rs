@@ -614,8 +614,10 @@ impl<O: Output> Studio<O> {
         let is_on = |id| self.tree.rect(id).contains(point);
         // The message about a lost output says to choose another, so that stays possible.
         let lost = self.sound.is_lost() && self.tour_part().is_some();
+        let recording = self.live.is_recording() && self.tour_part().is_some();
         spot.is_some_and(|spot| spot.contains(point))
             || play && is_on(self.ids.play)
+            || recording && is_on(self.ids.record)
             || lost && is_on(self.ids.output)
     }
 
@@ -655,6 +657,10 @@ impl<O: Output> Studio<O> {
         let Some(part) = self.tour_part() else {
             return false;
         };
+        // A take that was started at an earlier stop can be ended at any.
+        if action == ActionId::Record && self.live.is_recording() {
+            return true;
+        }
         match part {
             Part::Play | Part::Record => matches!(action, ActionId::Record | ActionId::Keep),
             Part::Keys => action == ActionId::ShowKeys,
