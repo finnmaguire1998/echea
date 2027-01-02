@@ -28,7 +28,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fq_engine::record::{Mark, Marked, Piece, RecordFeed};
-use fq_format::recording_file::RecordingFile;
+use fq_format::{SavedRecording, recording_file::RecordingFile};
+use fq_model::PlayedPass;
 
 use history::History;
 
@@ -153,6 +154,15 @@ pub enum Event {
     NeedsFile,
     /// This file is being written.
     Started(PathBuf),
+    /// A take of that file has begun, or has come to its end. Note it down, so that a crash
+    /// does not lose where it belongs. While it goes on, its `shown` ends where it starts. What
+    /// is left open when the recording finishes is not told again.
+    Take {
+        /// Its place among the takes of the file.
+        number: usize,
+        take: Take,
+        is_over: bool,
+    },
     /// At this rate, the disk is full in so many seconds. Told once for each recording.
     SpaceIsLow {
         seconds_left: u64,
@@ -316,6 +326,8 @@ struct Writing {
     too_loud: Vec<u64>,
     last_loud: Option<u64>,
     peak: f32,
+    /// For each take that was told, whether its end was too.
+    told: Vec<bool>,
 }
 
 /// What the thread does.
@@ -546,6 +558,7 @@ impl Worker {
                 self.tell(Event::Failed(ErrorKind::TimedOut));
             }
         }
+        self.tell_takes(play);
         let State::Writing(writing) = &mut play.state else {
             return;
         };
@@ -560,6 +573,41 @@ impl Worker {
             Err(error) => why(&error),
         };
         self.finish(play, ended);
+    }
+
+    /// Tells which takes have begun or ended since the last time.
+    fn tell_takes(&self, play: &mut Play) {
+        let parts: Vec<_> = play.wanted_parts().collect();
+        let State::Writing(writing) = &mut play.state else {
+            return;
+        };
+        for (number, part) in parts.iter().enumerate() {
+            let is_over = part.end_tick.is_some() && play.stop.is_none();
+            let told = writing.told.get(number).copied();
+            if told == Some(true) || (told == Some(false) && !is_over) {
+                continue;
+            }
+            if play.stop.is_some() {
+                // The recording itself says everything in a moment.
+                continue;
+            }
+            let Some(mut take) = part.take(writing.start..i64::MAX, play.latency) else {
+                continue;
+            };
+            if !is_over {
+                take.shown.end = take.shown.start;
+            }
+            if told.is_none() {
+                writing.told.push(is_over);
+            } else if let Some(told) = writing.told.get_mut(number) {
+                *told = is_over;
+            }
+            self.tell(Event::Take {
+                number,
+                take,
+                is_over,
+            });
+        }
     }
 
     /// Makes a file for the sound from this place on, as far as it is remembered.
@@ -581,6 +629,7 @@ impl Worker {
             too_loud: Vec::new(),
             last_loud: None,
             peak: 0.0,
+            told: Vec::new(),
         })
     }
 
@@ -792,7 +841,40 @@ impl Part {
     }
 }
 
+impl Recording {
+    /// The same, for [`Project::keep_recording`](fq_format::Project::keep_recording). `name` is
+    /// what its takes are called.
+    pub fn saved(&self, name: String) -> SavedRecording {
+        let gap = |gap: &Gap| fq_model::Gap {
+            at: gap.at,
+            silent: gap.silent,
+            cut: gap.cut,
+        };
+        SavedRecording {
+            path: self.path.clone(),
+            name,
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+            frames: self.frames,
+            passes: self.takes.iter().map(Take::pass).collect(),
+            gaps: self.gaps.iter().map(gap).collect(),
+            too_loud: self.too_loud.clone(),
+        }
+    }
+}
+
 impl Take {
+    /// The same, as the song and the journal of a recording have it.
+    pub fn pass(&self) -> PlayedPass {
+        PlayedPass {
+            shown: self.shown.clone(),
+            tick: self.tick,
+            skipped: self.skipped,
+            captured: self.captured,
+            correction: self.correction,
+        }
+    }
+
     /// The same take in a file that has this many more frames before it.
     fn moved(self, frames: i64) -> Self {
         let by = frames.max(0) as u64;

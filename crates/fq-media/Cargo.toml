@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 fq-engine = { workspace = true }
 fq-format = { workspace = true }
+fq-model = { workspace = true }
 symphonia = { workspace = true }
 
 [[bench]]

@@ -4,17 +4,21 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use fq_compiler::{Sounds, render_offline};
 use fq_engine::conductor::{Conductor, ConductorControls};
 use fq_engine::engine::Engine;
 use fq_engine::input::{self as engine_input, InputMeter, InputNode, input_queue};
 use fq_engine::plan::{GraphSpec, Node, NodeId, Stereo, StereoMut, compile};
 use fq_engine::record::{RecordControls, RecordNode, Window};
-use fq_format::recording_file;
+use fq_engine::sample::Side;
+use fq_format::{Identity, Project, RecordingInfo, recording_file};
 use fq_media::recording::{Event, Recorder, Recording, Settings, Worker};
+use fq_model::{Command, Heard, Song, TakeId, Track};
 use fq_platform::input::{
     InputBlock, InputChannels, InputClock, InputConfig, InputControl, InputEvent, InputRequest,
 };
 use fq_platform::simulated::{SimulatedConfig, SimulatedDevice};
+use fq_time::TICKS_PER_QUARTER;
 
 /// 120 beats a minute at 48 kHz, with 960 ticks in a quarter note.
 const SPEED: f64 = 25.0;
@@ -298,4 +302,90 @@ fn unplugging_it_while_recording_keeps_the_rest_in_time() {
     for (found, frame) in sound.iter().zip(first..) {
         assert!(*found == 0.0 || *found == number(frame));
     }
+}
+
+/// From the pretend microphone into a project, and out of the speakers again.
+#[test]
+fn a_recorded_loop_plays_back_from_the_song_on_the_exact_sample() {
+    // From a second into the song, round one beat, at a place that is on no whole sample.
+    const TICKS: i64 = 161_281;
+    const BEAT: i64 = TICKS_PER_QUARTER;
+    let folder = std::env::temp_dir().join(format!("fq-simulated-song-{}", std::process::id()));
+    let mut song = Song::default();
+    let track = song.new_track_id();
+    let new = Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
+    song.apply(Command::AddTrack(track, 1, Box::new(new)))
+        .unwrap();
+    let identity = Identity::new(std::time::SystemTime::now());
+    let mut project = Project::create(&folder, &song, &identity, None).unwrap();
+
+    let mut studio = Studio::new(DEVICE, "song");
+    let per_tick = song.tempo().samples_per_tick(48_000.0);
+    studio.song.set_tempo(per_tick).unwrap();
+    let range = TICKS..TICKS + BEAT;
+    studio.song.set_range(100 * BEAT, Some(range)).unwrap();
+    let info = RecordingInfo {
+        track,
+        name: "Voice 1".into(),
+        free: 0,
+    };
+    let mut log = project.start_recording(&info).unwrap();
+    studio.recorder.record_to(log.path().to_owned());
+    studio.controls.record(Some(Window::Everything)).unwrap();
+    studio.song.play_from(TICKS).unwrap();
+    studio.song.commit();
+    let first = studio.played;
+    // Three passes of 24,000 samples, and a little.
+    studio.run(1_200);
+    studio.song.stop().unwrap();
+    studio.song.commit();
+    studio.run(200);
+    let recording = loop {
+        match studio.recorder.next_event().expect("a recording") {
+            Event::Finished(recording) => break recording,
+            Event::Take {
+                number,
+                take,
+                is_over,
+            } => log.pass(number, &take.pass(), is_over).unwrap(),
+            _ => continue,
+        }
+    };
+    let performance = project
+        .keep_recording(&recording.saved("Voice 1".into()))
+        .unwrap();
+    let edits = song.record(track, &performance, 0).unwrap();
+    for edit in &edits {
+        song.apply(edit.clone()).unwrap();
+    }
+    project.record(&edits).unwrap();
+    project.forget_recording(log.path()).unwrap();
+
+    let (clip, takes) = {
+        let (id, clip) = song.track(track).unwrap().sound_clips().next().unwrap();
+        (id, clip.takes.clone().unwrap())
+    };
+    assert_eq!(takes.count(), 4);
+    let mut sounds = Sounds::default();
+    for file in song.timeline_files() {
+        let sound = fq_media::read(&project.media().read(&file.file).unwrap()).unwrap();
+        let side = Side::Decimal(sound.left.into());
+        let sound = fq_devices::sound_track::prepare(sound.sample_rate, side, None).unwrap();
+        sounds.insert_long(file.file.clone(), sound);
+    }
+    let start = (TICKS as f64 * per_tick).round() as usize;
+    for pass in 0..3 {
+        song.apply(Command::Hear(clip, Heard::Take(TakeId::new(pass as u64))))
+            .unwrap();
+        let device = |_, track: &Track| fq_devices::create(track.kind()).unwrap();
+        let heard = render_offline(&song, &sounds, 0, device, 48_000, 256, start + 24_000);
+        let (left, _) = heard.unwrap();
+        // All but the fades at its ends.
+        for at in 200..23_800 {
+            let sung = number(first + (pass * 24_000 + at) as u64);
+            assert_eq!(left[start + at], sung, "pass {pass}, sample {at}");
+        }
+    }
+    drop(project);
+    std::fs::remove_dir_all(folder).unwrap();
 }

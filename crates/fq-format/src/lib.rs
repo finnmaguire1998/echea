@@ -5,6 +5,7 @@
 //!   project.json   the song as it was last saved
 //!   journal.log    edits since then, while the project is open or after a crash
 //!   media/         the sound files that the song uses
+//!   recordings/    what is being recorded, or was when the app crashed
 //!   versions/      the song file as it was before each of the latest saves
 //! ```
 //!
@@ -20,6 +21,7 @@ pub mod midi_file;
 pub mod pack;
 mod project;
 pub mod recording_file;
+mod recordings;
 mod safe_file;
 mod settings;
 mod song_file;
@@ -34,6 +36,7 @@ use fq_model::Song;
 pub use identity::{Identity, SongId};
 pub use media::Media;
 pub use project::{OpenError, Opened, Project};
+pub use recordings::{RecordingInfo, RecordingLog, SavedRecording, Unfinished};
 pub use settings::{Settings, SettingsFile};
 pub use versions::{Version, versions};
 

@@ -173,6 +173,10 @@ impl Project {
         Ok(project)
     }
 
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// The sounds of this project. This also finds them if the project is moved or deleted while
     /// it is open.
     pub fn media(&self) -> Media {

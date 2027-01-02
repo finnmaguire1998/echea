@@ -72,9 +72,13 @@ objc2-foundation = { version = "0.2.2", features = [
 
 [dev-dependencies]
 # For tests that record from a pretend device.
+fq-compiler = { workspace = true }
+fq-devices = { workspace = true }
 fq-engine = { workspace = true }
 fq-format = { workspace = true }
 fq-media = { workspace = true }
+fq-model = { workspace = true }
+fq-time = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.2.2", features = [

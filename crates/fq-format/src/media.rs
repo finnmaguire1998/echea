@@ -17,7 +17,7 @@ use crate::{Fingerprint, project::sync_folder, safe_file};
 
 const FOLDER: &str = "media";
 /// The largest file, in bytes. The app cannot read sound from a larger one.
-const MOST_BYTES: u64 = 512 << 20;
+pub(crate) const MOST_BYTES: u64 = 512 << 20;
 /// How much of a file is copied at a time.
 const PIECE: usize = 1 << 20;
 /// How many bytes of recordings are held in memory, for a song that is moved or deleted. Its
@@ -98,6 +98,37 @@ impl Media {
             self.write(&name, |new| new.write_all(file))?;
         }
         Ok(name)
+    }
+
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// What a file on the disk would be called here.
+    pub(crate) fn name_for(&self, path: &Path, extension: &str) -> io::Result<String> {
+        let mut file = safe_file::open(OpenOptions::new().read(true), path)?;
+        let mut fingerprint = Fingerprint::default();
+        let mut piece = vec![0; PIECE];
+        loop {
+            match file.read(&mut piece)? {
+                0 => return Ok(format!("{fingerprint}.{extension}")),
+                count => fingerprint.add(&piece[..count]),
+            }
+        }
+    }
+
+    /// Moves a file of the same disk here, under the name that [`name_for`](Self::name_for)
+    /// gave it. It must be safely on the disk already.
+    pub(crate) fn adopt(&self, path: &Path, name: &str) -> io::Result<()> {
+        let to = self.path(name)?;
+        {
+            let _writing = lock(&self.shared.writing);
+            self.make_folder()?;
+            fs::rename(path, to)?;
+            sync_folder(&self.folder);
+        }
+        self.hold(name);
+        Ok(())
     }
 
     /// Fails if it is missing, damaged or not an ordinary file.
@@ -335,14 +366,8 @@ impl Media {
         Err(io::Error::new(ErrorKind::InvalidInput, reason))
     }
 
-    /// Writes a new file, forces it to the disk, and then gives it its name. So a file that has
-    /// its name is whole.
-    fn write(
-        &self,
-        file: &str,
-        contents: impl FnOnce(&mut File) -> io::Result<()>,
-    ) -> io::Result<()> {
-        let path = self.path(file)?;
+    /// Makes `media/` if it is not there.
+    fn make_folder(&self) -> io::Result<()> {
         match fs::create_dir(&self.folder) {
             Ok(()) => {
                 if let Some(project) = self.folder.parent() {
@@ -352,7 +377,18 @@ impl Media {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
-        self.check_folder()?;
+        self.check_folder()
+    }
+
+    /// Writes a new file, forces it to the disk, and then gives it its name. So a file that has
+    /// its name is whole.
+    fn write(
+        &self,
+        file: &str,
+        contents: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let path = self.path(file)?;
+        self.make_folder()?;
         // A crash can leave this behind. It is replaced when the same sound is added again.
         let new = self.folder.join(format!("{file}.new"));
         let written = safe_file::replace(&new)

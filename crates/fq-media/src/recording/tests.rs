@@ -281,6 +281,59 @@ fn each_pass_of_a_loop_is_a_take() {
     assert_eq!(recording.takes.len(), 2);
 }
 
+/// So that someone can note them down, and a crash does not lose where each of them belongs.
+#[test]
+fn each_take_is_told_when_it_begins_and_ends() {
+    let mut rig = Rig::new();
+    rig.recorder.record_to(rig.folder.file("take.wav"));
+    rig.song.set_range(100_000, Some(960..4_801)).unwrap();
+    rig.play(0, Some(Window::Everything));
+    let told = |rig: &Rig| {
+        let events = rig.events().into_iter();
+        let takes = events.filter_map(|event| match event {
+            Event::Take {
+                number,
+                take,
+                is_over,
+            } => Some((number, take, is_over)),
+            _ => None,
+        });
+        takes.collect::<Vec<_>>()
+    };
+    rig.run(SECOND);
+    let first = told(&rig);
+    let [(0, begun, false)] = &first[..] else {
+        panic!("{first:?}");
+    };
+    assert_eq!((begun.tick, begun.end_tick), (Some(0), None));
+    rig.run(5 * SECOND);
+    let later = told(&rig);
+    let order: Vec<_> = later.iter().map(|(n, _, is_over)| (*n, *is_over)).collect();
+    assert_eq!(order, [(0, true), (1, false), (1, true), (2, false)]);
+    rig.stop();
+    let last = told(&rig);
+    assert_eq!(last.len(), 0, "the recording itself says so");
+    // They are the same as those of the recording.
+    let mut rig = Rig::new();
+    rig.recorder.record_to(rig.folder.file("take.wav"));
+    rig.play(960, Some(Window::Part(1_000..2_000)));
+    rig.run(3 * SECOND);
+    rig.stop();
+    let events = rig.events();
+    let mut takes = events.iter().filter_map(|event| match event {
+        Event::Take { take, is_over, .. } => Some((take, *is_over)),
+        _ => None,
+    });
+    let (begun, ended) = (takes.next().unwrap(), takes.next().unwrap());
+    let Some(Event::Finished(recording)) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(ended, (&recording.takes[0], true));
+    let same = |take: &Take| (take.shown.start, take.tick, take.skipped, take.captured);
+    assert_eq!(same(begun.0), same(ended.0));
+    assert!(!begun.1);
+}
+
 #[test]
 fn a_short_recording_without_a_loop_is_never_dropped() {
     let mut rig = Rig::new();
@@ -516,7 +569,7 @@ fn a_disk_that_fills_up_ends_the_recording_cleanly() {
     rig.run(3 * SECOND);
     let low: Vec<_> = rig.events();
     assert!(
-        matches!(&low[..], [Event::Started(_), Event::SpaceIsLow { seconds_left }]
+        matches!(&low[..], [Event::Started(_), Event::Take { .. }, Event::SpaceIsLow { seconds_left }]
             if (28 * 60..=29 * 60).contains(seconds_left)),
         "{low:?}"
     );
