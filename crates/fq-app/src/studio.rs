@@ -1222,8 +1222,15 @@ impl<O: Output> Studio<O> {
         if let Some((paths, over)) = self.files.take_chosen_sounds() {
             self.use_files(&crate::drop::Files::new(paths), over);
         }
+        self.follow_second_copy();
         self.follow_export();
         self.refresh() || changed
+    }
+
+    fn follow_second_copy(&mut self) {
+        if let Some(status) = self.files.follow_second_copy() {
+            self.note_message = Some(status);
+        }
     }
 
     /// The user wants to close the window. If they may,
@@ -1333,6 +1340,7 @@ impl<O: Output> Studio<O> {
         let mut packs_changed = false;
         self.follow_packs(&mut packs_changed);
         let loaded = loaded || packs_changed;
+        self.follow_second_copy();
         let changed = self.follow_playing() || changed || loaded;
         if changed {
             self.record();
@@ -2825,6 +2833,8 @@ mod recorded_tests;
 mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod second_copy_tests;
 #[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]
