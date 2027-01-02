@@ -1,28 +1,34 @@
 //! The cards of the synth: the core, which is always there, and one for each of its panels.
 
+use std::array;
+
 use fq_devices::{controls::*, synth};
 use fq_engine::device::ParameterId;
-use fq_gfx::Rect;
+use fq_gfx::{Rect, Scene};
 use fq_model::{Command, Sound};
 use fq_ui::{
+    accesskit,
     graph::{self, Graph},
     icon::Icon,
+    look,
     menu::{MenuButton, MenuItem},
     tabs::Tabs,
-    tree::{Action, LayoutCtx, Size, Tree, WidgetId},
+    tree::{Action, LayoutCtx, PaintCtx, Size, Tree, Widget, WidgetId},
 };
 
 use crate::{
-    card::{Body, Card, Header, Name, SIDE, Switch},
+    card::{self, Body, Card, Header, Name, SIDE, Switch},
     control::{CELL, Cell, Control, drop_in, shown as with_unit},
     effect_row::Request,
-    filter_panel::{Curve, NAMED, Parts, dim_types, mark_type, type_row},
+    filter_panel::{Curve, NAMED, Parts, dim_types, draw_curve, mark_type, type_row},
     label::Label,
     pictures::Picture,
     sound_panel::Shown,
-    synth_panels::{self, NOTE_SHAPES, Panel, State, parameter, value},
+    synth_panels::{
+        self, NOTE_SHAPES, Panel, State, WAVE_CONTROLS, WAVE_NAMES, Waves, parameter, value,
+    },
     usual_names::also_called,
-    wave_button::{self, WaveButton},
+    wave_button::{WaveButton, WaveChoice},
 };
 
 /// The four waves, on a field of 26 by 16.
@@ -101,6 +107,8 @@ const TABS: [&str; 3] = ["Shape", "Each note", "Movement"];
 
 /// The width of each part of the core, and of a wave and the notes in a low card.
 const COLUMN: f32 = 216.0;
+/// The width of a wave beside two and three others, so that all of them fit a window.
+const NARROW_WAVE: [f32; 2] = [166.0, 154.0];
 const LOW_WAVE: f32 = 154.0;
 const LOW_NOTE: f32 = 226.0;
 /// On each side of the lines between the parts, and how thick those are.
@@ -109,6 +117,10 @@ const LINE: f32 = 1.0;
 const TITLE: f32 = 20.0;
 const GAP: f32 = 8.0;
 const SWITCH: f32 = 20.0;
+const MENU: f32 = 24.0;
+/// The field of a [`Curve`], and the room that it takes before the name of a shape.
+const CURVE: [f32; 2] = [26.0, 16.0];
+const SHAPE: f32 = 28.0;
 /// The lowest picture of each note that is still worth two lines of dials below it.
 const LEAST_PICTURE: f32 = 56.0 + graph::WORDS;
 /// From this height, each part has its picture above everything else.
@@ -121,17 +133,64 @@ const LOW_DIAL: f32 = 66.0;
 /// On the panels that cannot be for one wave.
 const USES_BOTH: &str = "Uses both waves together";
 
+/// How the parts of the core are laid out.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    /// Two waves, each with its picture above everything else.
+    Wide,
+    /// More waves, each with a list of shapes in place of the buttons.
+    Narrow,
+    /// Without the pictures of the waves.
+    Low,
+}
+
+impl Form {
+    fn new(waves: Waves, inside: f32) -> Self {
+        if inside < TALL {
+            Self::Low
+        } else if waves[2..].contains(&true) {
+            Self::Narrow
+        } else {
+            Self::Wide
+        }
+    }
+
+    /// The width of each wave, and the room on each side of the lines.
+    fn widths(self, waves: Waves) -> [f32; 2] {
+        match self {
+            Self::Wide => [COLUMN, BESIDE[0]],
+            Self::Narrow => {
+                let is_full = waves.iter().all(|there| *there);
+                [NARROW_WAVE[usize::from(is_full)], BESIDE[1]]
+            }
+            Self::Low => [LOW_WAVE, BESIDE[1]],
+        }
+    }
+}
+
+/// Where a wave starts and ends in a card this high with these waves.
+pub fn place_of(wave: usize, waves: Waves, height: f32) -> [f32; 2] {
+    let [width, beside] = Form::new(waves, card::inside(height)).widths(waves);
+    let before = waves[..wave].iter().filter(|there| **there).count();
+    let start = SIDE + before as f32 * (width + 2.0 * beside + LINE);
+    [start, start + width]
+}
+
 /// The widgets of one wave.
 #[derive(Clone)]
 pub struct Wave {
     pub title: WidgetId,
-    /// Turns it off and on. Only Wave 2 has it.
+    /// Turns it off and on. Wave 1 does not have it.
     pub switch: Option<WidgetId>,
+    /// Turns it off or takes it away. Only those that were added have it.
+    pub menu: Option<WidgetId>,
     pub picture: WidgetId,
-    /// The four shapes as buttons, and as a list for a low card.
+    /// The four shapes as buttons, and as a list where those have no room.
     pub row: WidgetId,
     pub types: Vec<WidgetId>,
     pub list: WidgetId,
+    /// A small picture of the shape, before the list.
+    pub shape: WidgetId,
     /// Tuning, Fine tuning and Level.
     pub dials: [WidgetId; 3],
 }
@@ -139,11 +198,48 @@ pub struct Wave {
 /// The widgets of the card that is always there.
 #[derive(Clone)]
 pub struct Core {
-    pub waves: [Wave; 2],
+    pub waves: [Wave; MOST_WAVES],
+    /// Which waves the sound has.
+    pub there: Waves,
     pub title: WidgetId,
     pub picture: WidgetId,
     /// Softness, Length, Touch, Level and Bend range.
     pub dials: [WidgetId; 5],
+}
+
+/// A small picture of a wave's shape.
+struct ShapePicture {
+    shape: usize,
+    faint: bool,
+}
+
+impl ShapePicture {
+    /// Returns whether anything changed.
+    fn show(&mut self, shape: usize, faint: bool) -> bool {
+        let before = (self.shape, self.faint);
+        (self.shape, self.faint) = (shape, faint);
+        before != (shape, faint)
+    }
+}
+
+impl Widget for ShapePicture {
+    fn layout(&mut self, _: &mut LayoutCtx, _: Size) -> Size {
+        Size::new(CURVE[0], CURVE[1])
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let (theme, area) = (ctx.theme(), ctx.rect());
+        let color = if self.faint {
+            theme.faint_text()
+        } else {
+            theme.text()
+        };
+        draw_curve(scene, WAVES[self.shape].1, [area.x, area.y], color);
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+    }
 }
 
 /// Puts something in the middle of this much width.
@@ -162,15 +258,13 @@ fn lay_dials(ctx: &mut LayoutCtx, dials: &[WidgetId], [x, y, width]: [f32; 3]) {
 
 impl Wave {
     fn new(tree: &mut Tree, card: WidgetId, place: usize, shown: &mut Shown) -> Self {
-        let name = ["Wave 1", "Wave 2"][place];
+        let name = WAVE_NAMES[place];
         let title = tree.add(card, Label::value(name));
-        let switch = (place == 1).then(|| tree.add(card, Switch::new(true)));
+        let switch = (place > 0).then(|| tree.add(card, Switch::new(true)));
+        let menu = (place > 1).then(|| tree.add(card, more_menu()));
         let picture = shown.add_picture(tree, card, Picture::Wave(place));
         set_wave(tree, picture, place);
-        let ids = [
-            [WAVE_1, TUNING_1, FINE_1, LEVEL_1],
-            [WAVE_2, TUNING_2, FINE_2, LEVEL_2],
-        ][place];
+        let ids = WAVE_CONTROLS[place];
         let (row, types) = type_row(tree, card, &WAVES, None);
         let items = WAVES.map(|(name, _)| MenuItem::new(name));
         let shape = parameter(ids[0]);
@@ -179,6 +273,8 @@ impl Wave {
         let also = also_called(synth::ID, ids[0]).unwrap_or_default();
         let list = list.also(also);
         let list = tree.add(card, list);
+        let faint = false;
+        let small = tree.add(card, ShapePicture { shape: 0, faint });
         shown.controls.push(Control::new(list, shape));
         let dials = [ids[1], ids[2], ids[3]].map(|id| {
             let parameter = parameter(id);
@@ -189,51 +285,82 @@ impl Wave {
         Self {
             title,
             switch,
+            menu,
             picture,
             row,
             types,
             list,
+            shape: small,
             dials,
         }
     }
 
-    fn lay_out(&self, ctx: &mut LayoutCtx, [x, top]: [f32; 2], width: f32, inside: f32) {
-        let is_low = inside < TALL;
-        let room = if is_low { width / 2.0 } else { width };
-        drop_in(ctx, self.title, Size::new(room - SWITCH, TITLE), x, top);
-        let [tuning, fine, level] = self.dials;
-        if is_low {
-            // Two lines of two. The first is for the name and the shape.
-            let half = width / 2.0;
-            if let Some(switch) = self.switch {
-                let size = Size::new(SWITCH, TITLE);
-                drop_in(ctx, switch, size, x + half - SWITCH, top);
-            }
-            // The longest name has to fit.
-            let level_at = width - LOW_LEVEL;
-            let list = Size::new(level_at + GAP, TITLE + GAP);
-            drop_in(ctx, self.list, list, x - GAP, top + TITLE + GAP);
-            centre(ctx, level, Size::new(LOW_LEVEL, CELL), x + level_at, top);
-            lay_dials(ctx, &[tuning, fine], [x, top + inside - CELL, width]);
-            return;
-        }
+    fn lay_out(
+        &self,
+        ctx: &mut LayoutCtx,
+        form: Form,
+        [x, top]: [f32; 2],
+        [width, inside]: [f32; 2],
+    ) {
+        let is_low = form == Form::Low;
+        // A low card has the level beside the name.
+        let end = if is_low { width / 2.0 } else { width };
+        let end = if is_low && self.menu.is_some() {
+            width - LOW_LEVEL
+        } else {
+            end
+        };
+        let menu = self.menu.map_or(0.0, |_| MENU);
+        let room = end - menu - self.switch.map_or(0.0, |_| SWITCH);
+        drop_in(ctx, self.title, Size::new(room, TITLE), x, top);
         if let Some(switch) = self.switch {
             let size = Size::new(SWITCH, TITLE);
-            drop_in(ctx, switch, size, x + width - SWITCH, top);
+            drop_in(ctx, switch, size, x + room, top);
         }
-        let dials = top + inside - CELL;
-        let row = dials - GAP - NAMED;
-        let picture = top + TITLE + GAP;
-        let size = Size::new(width, row - GAP - picture);
-        drop_in(ctx, self.picture, size, x, picture);
-        drop_in(ctx, self.row, Size::new(width, NAMED), x, row);
-        lay_dials(ctx, &self.dials, [x, dials, width]);
+        if let Some(id) = self.menu {
+            drop_in(ctx, id, Size::new(MENU, TITLE), x + end - MENU, top);
+        }
+        let [tuning, fine, level] = self.dials;
+        let last = top + inside - CELL;
+        match form {
+            Form::Low => {
+                // Two lines of two. The first is for the name and the shape.
+                // The longest name has to fit.
+                let level_at = width - LOW_LEVEL;
+                let list = Size::new(level_at + GAP, TITLE + GAP);
+                drop_in(ctx, self.list, list, x - GAP, top + TITLE + GAP);
+                centre(ctx, level, Size::new(LOW_LEVEL, CELL), x + level_at, top);
+                lay_dials(ctx, &[tuning, fine], [x, last, width]);
+            }
+            Form::Narrow => {
+                let level_at = last - GAP - CELL;
+                let list = level_at - GAP - look::CONTROL_HEIGHT;
+                let picture = top + TITLE + GAP;
+                let size = Size::new(width, list - GAP - picture);
+                drop_in(ctx, self.picture, size, x, picture);
+                let size = Size::new(CURVE[0], CURVE[1]);
+                let down = (look::CONTROL_HEIGHT - CURVE[1]) / 2.0;
+                drop_in(ctx, self.shape, size, x, list + down);
+                let size = Size::new(width - SHAPE, look::CONTROL_HEIGHT);
+                drop_in(ctx, self.list, size, x + SHAPE, list);
+                lay_dials(ctx, &[level], [x, level_at, width]);
+                lay_dials(ctx, &[tuning, fine], [x, last, width]);
+            }
+            Form::Wide => {
+                let row = last - GAP - NAMED;
+                let picture = top + TITLE + GAP;
+                let size = Size::new(width, row - GAP - picture);
+                drop_in(ctx, self.picture, size, x, picture);
+                drop_in(ctx, self.row, Size::new(width, NAMED), x, row);
+                lay_dials(ctx, &self.dials, [x, last, width]);
+            }
+        }
     }
 }
 
 impl Core {
     fn new(tree: &mut Tree, card: WidgetId, shown: &mut Shown) -> Self {
-        let waves = [0, 1].map(|place| Wave::new(tree, card, place, shown));
+        let waves = array::from_fn(|place| Wave::new(tree, card, place, shown));
         let title = tree.add(card, Label::value("Each note"));
         let picture = shown.add_picture(tree, card, Picture::Note);
         let dials = [
@@ -250,6 +377,7 @@ impl Core {
         });
         Self {
             waves,
+            there: [true, true, false, false],
             title,
             picture,
             dials,
@@ -265,16 +393,16 @@ impl Core {
         inside: f32,
         lines: &mut Vec<Rect>,
     ) -> f32 {
-        let is_low = inside < TALL;
-        let (wave, note, beside) = if is_low {
-            (LOW_WAVE, LOW_NOTE, BESIDE[1])
-        } else {
-            (COLUMN, COLUMN, BESIDE[0])
-        };
+        let form = Form::new(self.there, inside);
+        let is_low = form == Form::Low;
+        let [width, beside] = form.widths(self.there);
+        let note = if is_low { LOW_NOTE } else { COLUMN };
         let mut x = SIDE;
-        for part in &self.waves {
-            part.lay_out(ctx, [x, top], wave, inside);
-            x += wave + beside;
+        // One that is not laid out is hidden.
+        let waves = self.waves.iter().zip(self.there);
+        for (wave, _) in waves.filter(|(_, there)| *there) {
+            wave.lay_out(ctx, form, [x, top], [width, inside]);
+            x += width + beside;
             lines.push(Rect::new(x, top, LINE, inside));
             x += LINE + beside;
         }
@@ -308,13 +436,15 @@ pub struct PanelCard {
     pub card: WidgetId,
     pub switch: WidgetId,
     pub name: WidgetId,
-    /// Which waves it is for, if it can be for one.
-    pub waves: Option<[WidgetId; wave_button::COUNT]>,
+    /// Which waves it is for, if it can be for some of them.
+    pub waves: Option<WaveChoice>,
     pub menu: WidgetId,
 }
 
 /// Everything that only the synth has.
 pub struct SynthCards {
+    /// The card of the core.
+    card: WidgetId,
     pub core: Core,
     /// In the order of [`Panel::ALL`].
     pub panels: [PanelCard; 4],
@@ -333,15 +463,20 @@ fn panel_items(on: bool) -> Vec<MenuItem> {
     vec![MenuItem::new(switch), MenuItem::new("Remove").line_above()]
 }
 
+/// The menu of a panel or a wave.
+fn more_menu() -> MenuButton {
+    let menu = MenuButton::new("Turn on or off, or remove", panel_items(true));
+    menu.icon_only(Icon::More)
+}
+
 impl PanelCard {
     /// Adds the widgets of its top line.
     fn new(tree: &mut Tree, parent: WidgetId, panel: Panel) -> Self {
         let card = tree.add(parent, Card::default());
         let switch = tree.add(card, Switch::new(true));
         let name = tree.add(card, Name::new(panel.name()));
-        let waves = panel.waves().map(|_| WaveButton::add(tree, card));
-        let menu = MenuButton::new("Turn on or off, or remove", panel_items(true));
-        let menu = tree.add(card, menu.icon_only(Icon::More));
+        let waves = panel.waves().map(|_| WaveChoice::add(tree, card));
+        let menu = tree.add(card, more_menu());
         Self {
             panel,
             card,
@@ -354,7 +489,7 @@ impl PanelCard {
 
     fn fill(&self, tree: &mut Tree, body: Body) {
         let words = match self.waves {
-            Some(waves) => waves.into(),
+            Some(waves) => waves.two.into(),
             None => vec![tree.add(self.card, Label::new(USES_BOTH))],
         };
         let card = tree.get_mut::<Card>(self.card);
@@ -384,24 +519,41 @@ impl PanelCard {
         changed | show_switch(tree, self.switch, on)
     }
 
-    /// Makes its three buttons agree with the sound. Without Wave 2 there is nothing to choose,
-    /// so they go. Returns whether anything changed.
+    /// Makes its buttons for the waves agree with the sound. Without Wave 2 or more, there is
+    /// nothing to choose, so they go. Returns whether anything changed.
     fn show_waves(&self, tree: &mut Tree, sound: &Sound, color: u8, faint: bool) -> bool {
-        let Some((buttons, id)) = self.waves.zip(self.panel.waves()) else {
+        let Some(choice) = self.waves else {
             return false;
         };
-        let chosen = value(sound, id) as usize;
+        let chosen = synth_panels::chosen_waves(self.panel, sound);
+        let there = synth_panels::waves_there(sound);
         let mut changed = false;
-        for (place, button) in buttons.into_iter().enumerate() {
-            let button = tree.get_mut::<WaveButton>(button);
+        let mut words = Vec::new();
+        let (buttons, shows) = if synth_panels::has_more_waves(sound) {
+            (&choice.more[..], true)
+        } else {
+            let wave_2 = synth_panels::wave_state(1, sound);
+            (&choice.two[..], wave_2 == State::On)
+        };
+        for (place, id) in buttons.iter().enumerate().filter(|_| shows) {
+            let wave = place.checked_sub(1);
+            if wave.is_some_and(|wave| !there[wave]) {
+                continue;
+            }
+            let is_chosen = match (wave, chosen) {
+                (None, chosen) => chosen.is_none(),
+                (Some(wave), Some(chosen)) => chosen[wave],
+                (Some(_), None) => false,
+            };
+            let button = tree.get_mut::<WaveButton>(*id);
             let button = button.expect("this widget chooses waves");
-            changed |= button.show(color, place == chosen, faint);
+            changed |= button.show(color, is_chosen, faint);
+            words.push(*id);
         }
-        let shows = value(sound, WAVE_2_ON) != 0.0;
         let card = tree.get_mut::<Card>(self.card);
-        let words = &mut card.expect("this widget is a card").header.words;
-        if words.is_empty() == shows {
-            *words = if shows { buttons.into() } else { Vec::new() };
+        let shown = &mut card.expect("this widget is a card").header.words;
+        if *shown != words {
+            *shown = words;
             changed = true;
         }
         changed
@@ -489,6 +641,7 @@ impl SynthCards {
         }
         let body = Body::Core(Box::new(core.clone()));
         let cards = Self {
+            card: core_card,
             core,
             panels,
             tabs,
@@ -520,18 +673,24 @@ impl SynthCards {
     /// `view` is the [view](synth_panels::view). `color` is the place of the track's colour.
     /// Returns whether anything changed.
     pub fn show(
-        &self,
+        &mut self,
         tree: &mut Tree,
         (sound, view): (&Sound, &Sound),
         color: u8,
         shown: &Shown,
     ) -> bool {
         let mut changed = false;
-        for (wave, id) in self.core.waves.iter().zip([WAVE_1, WAVE_2]) {
-            changed |= mark_type(tree, &wave.types, Some(value(view, id) as usize));
+        let there = synth_panels::waves_there(sound);
+        if self.core.there != there {
+            self.core.there = there;
+            let card = tree.get_mut::<Card>(self.card);
+            let card = card.expect("this widget is a card");
+            card.body = Body::Core(Box::new(self.core.clone()));
+            changed = true;
         }
-        let is_off = value(sound, WAVE_2_ON) == 0.0;
-        changed |= self.show_wave_2(tree, is_off, shown);
+        for place in 0..MOST_WAVES {
+            changed |= self.show_wave(tree, place, sound, shown);
+        }
 
         let states = Panel::ALL.map(|panel| synth_panels::state(panel, sound));
         for (panel, state) in self.panels.iter().zip(states) {
@@ -539,7 +698,7 @@ impl SynthCards {
             changed |= panel.show_waves(tree, sound, color, state == State::Off);
         }
         let [movement, filter, spread, slide] = states.map(|state| state == State::Off);
-        let apart = spread || !synth_panels::hears_wave_2(sound);
+        let apart = spread || !synth_panels::hears_pair(sound);
         let mut dim = |ids: &[ParameterId], faint| {
             let found = shown.controls.iter();
             for control in found.filter(|control| ids.contains(&control.parameter.id)) {
@@ -569,23 +728,38 @@ impl SynthCards {
         changed | self.show_pages(tree, view)
     }
 
-    fn show_wave_2(&self, tree: &mut Tree, is_off: bool, shown: &Shown) -> bool {
-        let wave = &self.core.waves[1];
-        let mut changed = false;
+    /// Makes a wave agree with the sound, apart from its dials, its list and its picture.
+    fn show_wave(&self, tree: &mut Tree, place: usize, sound: &Sound, shown: &Shown) -> bool {
+        let wave = &self.core.waves[place];
+        let shape = value(sound, WAVE_CONTROLS[place][0]) as usize;
+        let is_off = synth_panels::wave_state(place, sound) == State::Off;
+        let mut changed = mark_type(tree, &wave.types, Some(shape));
+        let picture = tree.get_mut::<ShapePicture>(wave.shape);
+        let picture = picture.expect("this widget is a picture of a shape");
+        changed |= picture.show(shape, is_off);
         if let Some(switch) = wave.switch {
             changed |= show_switch(tree, switch, !is_off);
+        }
+        if let Some(menu) = wave.menu.and_then(|id| tree.get_mut::<MenuButton>(id)) {
+            let items = panel_items(!is_off);
+            if menu.items() != items {
+                menu.set_items(items);
+                changed = true;
+            }
         }
         if let Some(title) = tree.get_mut::<Label>(wave.title) {
             changed |= title.set_faint(is_off);
         }
         changed |= dim_picture(tree, wave.picture, is_off);
         changed |= dim_types(tree, &wave.types, is_off);
-        let own = [WAVE_2, TUNING_2, FINE_2, LEVEL_2];
-        for id in own {
-            let control = shown.controls.iter().find(|c| c.parameter.id == id);
-            changed |= control.is_some_and(|control| control.set_faint(tree, is_off));
-        }
-        changed
+        let own = WAVE_CONTROLS[place];
+        let own = shown
+            .controls
+            .iter()
+            .filter(|c| own.contains(&c.parameter.id));
+        own.fold(changed, |changed, control| {
+            changed | control.set_faint(tree, is_off)
+        })
     }
 
     /// The sentences, choices and dots of the Filter.
@@ -629,14 +803,25 @@ impl SynthCards {
         true
     }
 
-    /// What an action asks for, if the widget is in the top line of a panel.
+    /// What an action asks for, if the widget is in the top line of a panel or a wave.
     pub fn asked(&self, id: WidgetId, action: &Action) -> Option<Request> {
-        self.panels.iter().find_map(|panel| match *action {
+        let of_panel = self.panels.iter().find_map(|panel| match *action {
             Action::Pressed if id == panel.name => Some(Request::ShowPanel(panel.panel)),
             Action::Pressed if id == panel.switch => Some(Request::SwitchPanel(panel.panel)),
             Action::Chosen(TURN_OFF) if id == panel.menu => Some(Request::SwitchPanel(panel.panel)),
             Action::Chosen(REMOVE) if id == panel.menu => Some(Request::RemovePanel(panel.panel)),
             _ => None,
+        });
+        let mut waves = self.core.waves.iter().enumerate();
+        of_panel.or_else(|| {
+            waves.find_map(|(place, wave)| match *action {
+                Action::Pressed if wave.switch == Some(id) => Some(Request::SwitchWave(place)),
+                Action::Chosen(TURN_OFF) if wave.menu == Some(id) => {
+                    Some(Request::SwitchWave(place))
+                }
+                Action::Chosen(REMOVE) if wave.menu == Some(id) => Some(Request::RemoveWave(place)),
+                _ => None,
+            })
         })
     }
 
@@ -653,21 +838,17 @@ impl SynthCards {
         let mut after = sound.clone();
         if *action == Action::Pressed {
             let place = |types: &[WidgetId]| types.iter().position(|other| *other == id);
-            let [first, second] = &self.core.waves;
             let [_, note, sweep] = &self.pages;
             let waves = self.panels.iter().find_map(|panel| {
-                let choice = place(panel.waves.as_ref()?)?;
-                Some((panel.panel.waves()?, choice))
+                let wave = panel.waves.as_ref()?.place_of(id)?;
+                Some((panel.panel, wave))
             });
-            if let Some((control, choice)) = waves {
-                synth_panels::turn(&mut after, control, choice as f32);
-            } else if let Some(shape) = place(&first.types) {
-                synth_panels::turn(&mut after, WAVE_1, shape as f32);
-            } else if let Some(shape) = place(&second.types) {
-                synth_panels::turn(&mut after, WAVE_2, shape as f32);
-            } else if second.switch == Some(id) {
-                let on = value(sound, WAVE_2_ON);
-                synth_panels::turn(&mut after, WAVE_2_ON, 1.0 - on);
+            let mut all = self.core.waves.iter().zip(WAVE_CONTROLS);
+            let of_wave = all.find_map(|(wave, [id, ..])| Some((id, place(&wave.types)?)));
+            if let Some((panel, wave)) = waves {
+                synth_panels::press_wave(&mut after, panel, wave);
+            } else if let Some((control, shape)) = of_wave {
+                synth_panels::turn(&mut after, control, shape as f32);
             } else if let Some(shape) = place(&note.types) {
                 synth_panels::choose_note_shape(&mut after, shape);
             } else {
