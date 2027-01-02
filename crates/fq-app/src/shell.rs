@@ -32,6 +32,7 @@ const STATUS_HEIGHT: f32 = 28.0;
 /// Low enough for a whole focus ring above the bottom of the window.
 const STATUS_CONTROL: f32 = STATUS_HEIGHT - 2.0 * look::RING_REACH;
 pub const START_EMPTY_WIDTH: f32 = 88.0;
+pub const SHARE_WIDTH: f32 = 52.0;
 /// The button at the left of the status line.
 pub const KEYS_WIDTH: f32 = 46.0;
 /// The button that shows the sound output, in a window this wide or wider.
@@ -115,6 +116,10 @@ pub struct Parts {
     pub status: WidgetId,
     /// The menu of what was right-clicked.
     pub context: WidgetId,
+    /// At the right of the status line beside the news of an export.
+    pub share: WidgetId,
+    /// The menu of ways to share, which opens there.
+    pub share_menu: WidgetId,
     /// At the right of the status line while the starter loop's note is shown.
     pub start_empty: WidgetId,
     /// Chooses the sound output, at the right end of the status line.
@@ -137,6 +142,7 @@ pub struct Shell {
     /// Width that the window's own buttons cover in the top left corner.
     window_buttons: f32,
     starter: bool,
+    share: bool,
     panel: usize,
     expanded: bool,
     /// The height the user chose for the song. What is shown can be less.
@@ -175,6 +181,7 @@ impl Shell {
             context_at: [0.0; 2],
             window_buttons: 0.0,
             starter: false,
+            share: false,
             panel: 0,
             expanded: false,
             song_height: SONG_HEIGHT,
@@ -207,6 +214,11 @@ impl Shell {
     /// Shows the "Start empty" button in the status line.
     pub fn set_starter(&mut self, shown: bool) {
         self.starter = shown;
+    }
+
+    /// Shows the "Share" button in the status line.
+    pub fn set_share(&mut self, shown: bool) {
+        self.share = shown;
     }
 
     /// Whether `Parts::packs` covers everything.
@@ -502,12 +514,12 @@ impl Shell {
     }
 
     fn lay_out_status(&self, parts: &Parts, ctx: &mut LayoutCtx, window: Size) {
-        let mut place = |id, x, width| {
+        let place = |ctx: &mut LayoutCtx, id, x, width| {
             let size = ctx.layout_child(id, Size::new(width, STATUS_CONTROL));
             ctx.place_child(id, x, window.h - (STATUS_HEIGHT + size.h) / 2.0);
         };
         let width = (window.w - 2.0 * MARGIN).max(0.0);
-        place(parts.show_keys, MARGIN, KEYS_WIDTH.min(width));
+        place(ctx, parts.show_keys, MARGIN, KEYS_WIDTH.min(width));
         let left = MARGIN + KEYS_WIDTH + GAP;
         let mut room = (width - KEYS_WIDTH - GAP).max(0.0);
         let (output, before) = if window.w >= WIDE_STATUS {
@@ -516,14 +528,29 @@ impl Shell {
             (OUTPUT_NARROW, LEAST_GAP)
         };
         let output = output.min(room);
-        place(parts.output, MARGIN + width - output, output);
+        place(ctx, parts.output, MARGIN + width - output, output);
         room = (room - before - output).max(0.0);
         if self.starter {
             let button = START_EMPTY_WIDTH.min(room);
-            place(parts.start_empty, left + room - button, button);
+            place(ctx, parts.start_empty, left + room - button, button);
             room = (room - GAP - button).max(0.0);
         }
-        place(parts.status, left, room);
+        // Where the button is, or would be, which is where its menu opens.
+        let button = SHARE_WIDTH.min(room);
+        let at = left + room - button;
+        ctx.layout_child(parts.share_menu, Size::new(0.0, 0.0));
+        ctx.place_child(parts.share_menu, at, window.h - STATUS_HEIGHT);
+        if self.share {
+            place(ctx, parts.share, at, button);
+            // Close, so that the news of an export fits in the smallest window.
+            room = (room - LEAST_GAP - button).max(0.0);
+        }
+        // A narrow window has no room to spare between "Keys" and that news.
+        let closer = match self.share && window.w < WIDE_STATUS {
+            true => GAP - LEAST_GAP,
+            false => 0.0,
+        };
+        place(ctx, parts.status, left - closer, room + closer);
     }
 }
 

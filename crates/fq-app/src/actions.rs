@@ -30,6 +30,7 @@ use crate::{
     reshape::ToolKind,
     row_height::Height,
     synth_panels::Panel,
+    touch::Touch,
     track_list::Choice,
 };
 
@@ -139,6 +140,8 @@ pub enum ActionId {
     SaveClipMidi,
     SaveSongMidi,
     Export,
+    /// Opens the menu of ways to share the last export.
+    ShareLast,
     StartEmpty,
     Find,
     SendFeedback,
@@ -215,6 +218,11 @@ pub enum ActionId {
     /// Plays the chosen clip this much closer to the grid than it was played, in percent of
     /// the way. `None` is as played.
     Timing(Option<u8>),
+    /// How hard a MIDI keyboard's keys have to be hit.
+    Touch(Touch),
+    /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
+    ConnectKnob,
+    DisconnectKnob,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -286,6 +294,7 @@ pub fn all() -> Vec<ActionId> {
         DeleteClip,
         SplitClips,
         Export,
+        ShareLast,
         StartEmpty,
         Find,
         SendFeedback,
@@ -384,6 +393,8 @@ pub fn all() -> Vec<ActionId> {
         ShowInstrument,
         MoreInstruments,
     ]);
+    all.extend(crate::touch::Touch::ALL.map(Touch));
+    all.extend([ConnectKnob, DisconnectKnob]);
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
@@ -442,6 +453,7 @@ impl ActionId {
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
+            Self::ShareLast => "song.share_last",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -501,6 +513,9 @@ impl ActionId {
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
             Self::Reshape(kind) => kind.id(),
+            Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
+            Self::ConnectKnob => "keyboard.connect_knob",
+            Self::DisconnectKnob => "keyboard.disconnect_knob",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -617,6 +632,7 @@ impl ActionId {
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
+            | Self::ShareLast
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -671,6 +687,7 @@ impl ActionId {
             | Self::ShowInstrument
             | Self::ShowEffect(_) => "Effects",
             Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
+            Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
         }
     }
 
@@ -724,6 +741,7 @@ impl ActionId {
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
+            Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::ShowTour => "tour guide walk through getting started onboarding help new",
@@ -776,6 +794,9 @@ impl ActionId {
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
+            Self::Touch(_) => "velocity sensitivity curve loudness",
+            Self::ConnectKnob => "midi learn map controller link",
+            Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
@@ -1395,6 +1416,7 @@ mod tests {
             "clip.delete",
             "clip.split",
             "song.export",
+            "song.share_last",
             "song.start_empty",
             "view.find",
             "help.feedback",
@@ -1549,6 +1571,12 @@ mod tests {
             "effects.paste",
             "effects.show_instrument",
             "sound.more_instruments",
+            "keyboard.as_played",
+            "keyboard.light",
+            "keyboard.heavy",
+            "keyboard.same",
+            "keyboard.connect_knob",
+            "keyboard.disconnect_knob",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",

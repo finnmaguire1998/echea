@@ -35,7 +35,7 @@ const FILE: [&[ActionId]; 5] = [
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
     ],
-    &[ActionId::Export],
+    &[ActionId::Export, ActionId::ShareLast],
 ];
 const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
@@ -196,6 +196,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::SaveSongMidi => "Save song as MIDI file…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
+        ActionId::ShareLast => "Share last export…",
         ActionId::Undo => "Undo",
         ActionId::Redo => "Redo",
         ActionId::Note(NoteAction::Cut) => "Cut",
@@ -338,6 +339,7 @@ mod tests {
                     "Save song as MIDI file…",
                     "-",
                     "Export WAV… ⌘E",
+                    "Share last export…",
                 ],
             ),
             (
@@ -440,7 +442,8 @@ mod tests {
             ..now(&shortcuts)
         };
         let menus = menus(&now, |_| true);
-        assert_eq!(written(&menus)[1].1.last().unwrap(), "Cancel export ⌘E");
+        let file = &written(&menus)[1].1;
+        assert!(file.contains(&"Cancel export ⌘E".to_owned()), "{file:?}");
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
+    turn::{self, Turn},
 };
 
 /// The quietest, which is off, and the loudest, in decibels.
@@ -58,6 +59,8 @@ struct Drag {
 pub struct Fader {
     label: String,
     value: f64,
+    /// A knob is linked to it.
+    linked: bool,
     drag: Option<Drag>,
 }
 
@@ -66,6 +69,7 @@ impl Fader {
         let mut fader = Self {
             label: label.into(),
             value: 0.0,
+            linked: false,
             drag: None,
         };
         fader.set_value(value);
@@ -111,7 +115,26 @@ impl Fader {
     }
 }
 
+impl Turn for Fader {
+    fn place(&self) -> f64 {
+        f64::from(along(self.value as f32))
+    }
+
+    fn turn_to(&mut self, place: f64) -> Option<Action> {
+        self.set_value(at(place))
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn set_linked(&mut self, linked: bool) -> bool {
+        std::mem::replace(&mut self.linked, linked) != linked
+    }
+}
+
 impl Widget for Fader {
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        Some(self)
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let height = if max.h.is_finite() { max.h } else { HEIGHT };
@@ -181,6 +204,9 @@ impl Widget for Fader {
         scene.fill(track(y), TRACK / 2.0, theme.accent());
         let knob = Rect::new(middle - KNOB / 2.0, y - KNOB / 2.0, KNOB, KNOB);
         scene.fill(knob, KNOB / 2.0, theme.text());
+        if self.linked {
+            turn::mark(scene, theme, area);
+        }
         if ctx.shows_ring() {
             look::ring(scene, theme, knob, KNOB / 2.0);
         }
