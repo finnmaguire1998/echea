@@ -21,6 +21,7 @@ impl<O: Output> Studio<O> {
             held_shortcuts: !self.hides_held_shortcuts,
             exporting: self.is_exporting(),
             full_screen,
+            feedback: self.has_address,
         };
         menu_bar::menus(&now, |action| can.contains(&(action, true)))
     }
