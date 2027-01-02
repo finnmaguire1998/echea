@@ -417,3 +417,20 @@ fn crowded_low_notes_are_marked_the_same_with_swing() {
         assert_eq!(marks(&t), straight, "{choice:?}");
     }
 }
+
+#[test]
+fn a_clip_saved_as_midi_keeps_the_notes_that_swing_plays_after_its_end() {
+    let step = TICKS_PER_SIXTEENTH;
+    let mut t = Test::with_notes(&[(60, 0, step), (62, 3 * step / 2, 2 * step)]);
+    let (track, clip) = (t.studio.tracks.chosen, t.studio.tracks.clip);
+    // It begins on a step that swing plays late.
+    let times = ClipTimes::new(step, 2 * step);
+    t.studio
+        .apply(Command::ChangeClip(clip.unwrap(), track, times));
+    for choice in Choice::all() {
+        t.choose_swing(choice);
+        let (_, part) = t.studio.chosen_part().unwrap();
+        assert_eq!(part.notes.len(), 2, "{choice:?}");
+        assert_eq!(part.notes[0].start, 0, "{choice:?}");
+    }
+}
