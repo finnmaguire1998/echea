@@ -156,6 +156,18 @@ const DRIVE: &[EffectPreset] = &[
             (drive::LEVEL, -2.0),
         ],
     ),
+    preset(
+        6,
+        "Snarling bass",
+        &[
+            (drive::SHAPE, 1.0),
+            (drive::DRIVE, 50.0),
+            (drive::TONE, -40.0),
+            (drive::GROWL, 65.0),
+            (drive::CLEAN_BASS, 1.0),
+            (drive::MIX, 80.0),
+        ],
+    ),
 ];
 
 /// Type is Bell, Low shelf, High shelf, Cut lows, Cut highs or Notch.

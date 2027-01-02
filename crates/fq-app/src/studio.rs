@@ -3080,6 +3080,8 @@ mod loop_tests;
 #[cfg(test)]
 mod loudness_tests;
 #[cfg(test)]
+mod make_way_tests;
+#[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod midi_tests;

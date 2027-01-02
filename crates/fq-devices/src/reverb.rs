@@ -13,10 +13,12 @@ use fq_engine::device::{
     Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
     ProcessConfig, ProcessContext, Tail,
 };
+use fq_engine::meter::Readings;
 
 use crate::echo::{Distance, FASTEST_BPM, Memory, SLOWEST_BPM};
 use crate::effect::{Controls, GLIDE_MS, Step, go_through};
 use crate::level::narrowed;
+use crate::make_way::{self, MakeWay};
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.reverb";
@@ -29,8 +31,10 @@ pub const WAIT_AS: ParameterId = ParameterId(5);
 pub const WIDTH: ParameterId = ParameterId(6);
 pub const BASS_IN_MIDDLE: ParameterId = ParameterId(7);
 pub const AMOUNT: ParameterId = ParameterId(8);
+pub const MAKE_WAY: ParameterId = ParameterId(9);
+pub const RETURN: ParameterId = ParameterId(10);
 
-const CONTROLS: usize = 8;
+const CONTROLS: usize = 10;
 const LONGEST_WAIT_MS: f32 = 200.0;
 /// How many beats each choice of Wait as lasts, after the first.
 const BEATS: [f64; 4] = [0.0625, 0.125, 0.25, 0.5];
@@ -76,6 +80,7 @@ pub struct Reverb {
     bpm: f64,
     /// Made by `prepare`.
     sound: Option<Sound>,
+    readings: Arc<Readings>,
 }
 
 impl Reverb {
@@ -91,6 +96,7 @@ impl Reverb {
             controls: Controls::new(descriptor(), values),
             bpm: 120.0,
             sound: None,
+            readings: Arc::default(),
         }
     }
 }
@@ -116,6 +122,7 @@ impl Device for Reverb {
             controls,
             bpm,
             sound,
+            readings,
         } = self;
         let now = context.transport.bpm;
         if now.is_finite() && now != *bpm {
@@ -137,6 +144,10 @@ impl Device for Reverb {
                 }
             }
         });
+        if let Some(sound) = sound {
+            // Taken even if nobody asks, so that nothing old is left.
+            readings.note(sound.way.take_reading());
+        }
     }
 
     fn reset(&mut self) {
@@ -151,6 +162,11 @@ impl Device for Reverb {
 
     fn tail(&self) -> Tail {
         Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
+    }
+
+    /// How far Make way turns the room down.
+    fn readings(&self) -> Option<Arc<Readings>> {
+        Some(Arc::clone(&self.readings))
     }
 }
 
@@ -171,11 +187,25 @@ struct Settings {
     /// These are from 0 to 1.
     width: f32,
     bass: f32,
+    /// In dB and in milliseconds.
+    make_way: f32,
+    return_ms: f32,
 }
 
 impl Settings {
     fn new(values: &[f32; CONTROLS], bpm: f64) -> Self {
-        let [size, length, tone, wait, wait_as, width, bass, amount] = *values;
+        let [
+            size,
+            length,
+            tone,
+            wait,
+            wait_as,
+            width,
+            bass,
+            amount,
+            make_way,
+            return_ms,
+        ] = *values;
         let size = SMALLEST * (LARGEST / SMALLEST).powf(f64::from(size) / 100.0);
         let wait = match (wait_as as usize).checked_sub(1) {
             None => f64::from(wait) / 1_000.0,
@@ -191,6 +221,8 @@ impl Settings {
             wet: (amount / 50.0).min(1.0),
             width: width / 100.0,
             bass,
+            make_way,
+            return_ms,
         }
     }
 
@@ -252,6 +284,7 @@ struct Sound {
     wet: Smoother,
     width: Smoother,
     bass: Smoother,
+    way: MakeWay,
     /// Nothing has been played since `prepare` or `reset`, so changes need no glide.
     fresh: bool,
 }
@@ -277,6 +310,7 @@ impl Sound {
             wet: glide(),
             width: glide(),
             bass: glide(),
+            way: MakeWay::new(rate),
             fresh: true,
         }
     }
@@ -287,6 +321,8 @@ impl Sound {
         if !self.fresh {
             self.wait.wanted = self.wait_samples();
             self.room.follow(&settings);
+            self.way
+                .follow(settings.make_way, settings.return_ms, false);
             for (control, value) in self.controls() {
                 control.set_target(value);
             }
@@ -298,6 +334,12 @@ impl Sound {
         self.fresh = false;
         self.wait.jump(self.wait_samples());
         self.room.begin(&self.settings);
+        let Settings {
+            make_way,
+            return_ms,
+            ..
+        } = self.settings;
+        self.way.follow(make_way, return_ms, true);
         for (control, value) in self.controls() {
             control.jump(value);
         }
@@ -326,6 +368,7 @@ impl Sound {
             spread.memory.forget();
         }
         self.room.forget();
+        self.way.reset();
         self.filter.reset();
         self.fresh = true;
     }
@@ -360,6 +403,7 @@ impl Sound {
             // The sums could change the last bit, so leave them out where they do nothing.
             let away = self.settings.wet == 0.0 && !self.wet.is_moving();
             let (dry, wet) = (self.dry.next_sample(), self.wet.next_sample() * loudness);
+            let wet = wet * self.way.next(input);
             [*left, *right] = if away {
                 input
             } else {
@@ -797,6 +841,18 @@ fn descriptor() -> DeviceDescriptor {
                 "Amount",
                 number("%", 0.0, 100.0, 20.0, Curve::Linear),
                 "How loud the room is. Above 50% the original sound gets quieter, and at 100% only the room is left.",
+            ),
+            control(
+                MAKE_WAY,
+                make_way::MAKE_WAY,
+                make_way::amount_kind(),
+                "Turns the room down while the sound plays, and lets it rise in the gaps.",
+            ),
+            control(
+                RETURN,
+                make_way::RETURN,
+                make_way::return_kind(),
+                make_way::RETURN_HELP,
             ),
         ],
     }

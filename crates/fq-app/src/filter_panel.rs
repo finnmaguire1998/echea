@@ -165,7 +165,7 @@ impl Parts {
             shown.controls.push(control);
             match cell {
                 Cell::Dial(id) | Cell::Wide(id) | Cell::Main(id) => id,
-                Cell::Menu { .. } => unreachable!("a panel's dials are numbers"),
+                Cell::Menu { .. } | Cell::Pair(_) => unreachable!("a panel's dials are numbers"),
             }
         });
         let dials = dials.collect();

@@ -22,6 +22,7 @@ use crate::{
     cloud_picture::CloudPicture,
     compressor_panel::{self, Press},
     control::{Cell, Control},
+    dimming::Dimming,
     equaliser_panel::{self, Followed},
     filter_panel::{self, Parts},
     label::Label,
@@ -37,6 +38,9 @@ const UNKNOWN: &str = "This version of Echea cannot play this effect. It is kept
 pub const FULL: &str = "A track can have 8 effects for now.";
 /// Says the same as [`Song::MOST_ECHOES_AND_REVERBS`].
 pub const SONG_FULL: &str = "A song can have 128 Echoes, Reverbs, Clouds, Halos and Smears.";
+/// Three lines of three. With more controls than this, two lists that follow each other share
+/// the room of one, from the last, so that the card is no wider.
+const MOST_CELLS: usize = 9;
 /// What the list calls a setting that this version does not have.
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
@@ -250,6 +254,8 @@ pub struct EffectCard {
     pub soften: Option<soften_panel::Parts>,
     /// The picture of a cloud.
     pub cloud: Option<WidgetId>,
+    /// Dims the picture of an Echo or a Reverb while it makes way.
+    pub dimming: Option<Dimming>,
     /// The effect is on.
     pub on: bool,
     /// The panel of an equaliser, which has its settings in the menu too.
@@ -285,7 +291,7 @@ impl EffectCard {
         let mut shown = Shown::default();
         let (mut panel, mut points) = (None, None);
         let (mut compressor, mut soften) = (None, None);
-        let mut cloud = None;
+        let (mut cloud, mut dimming) = (None, None);
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -319,6 +325,9 @@ impl EffectCard {
                     _ => None,
                 };
                 let pictures = picture.map(|picture| shown.add_picture(tree, card, picture));
+                if let Some(Picture::Echo | Picture::Room) = picture {
+                    dimming = pictures.map(Dimming::new);
+                }
                 let mut pictures: Vec<_> = pictures.into_iter().collect();
                 if &*device.id == cloud::ID {
                     let picture = tree.add(card, CloudPicture::default());
@@ -336,8 +345,14 @@ impl EffectCard {
                     shown.controls.push(control);
                     cell
                 });
+                let mut cells: Vec<_> = cells.collect();
+                for first in (0..cells.len()).rev() {
+                    if cells.len() > MOST_CELLS {
+                        Cell::pair(&mut cells, first);
+                    }
+                }
                 Body::Controls {
-                    cells: cells.collect(),
+                    cells,
                     pictures,
                     blocks: Vec::new(),
                     more: false,
@@ -374,6 +389,7 @@ impl EffectCard {
             compressor,
             soften,
             cloud,
+            dimming,
             on: true,
             points,
         }
@@ -494,8 +510,12 @@ impl EffectCard {
         compressor.or_else(|| self.soften.as_ref().map(|parts| parts.picture))
     }
 
-    /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
+    /// Empties the picture of what was heard, if it has one, and lights up one that was dim.
+    /// Returns whether that is a change.
     pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
+        if let Some(dimming) = &mut self.dimming {
+            return dimming.rest(tree);
+        }
         if let Some(picture) = self.cloud {
             let picture = tree.get_mut::<CloudPicture>(picture);
             return picture.expect("this widget is the picture").clear();

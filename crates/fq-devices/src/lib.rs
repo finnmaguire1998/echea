@@ -17,6 +17,7 @@ pub mod filter;
 pub mod halo;
 mod level;
 mod lines;
+pub mod make_way;
 pub mod one_drum;
 mod percussion;
 pub mod phrases;

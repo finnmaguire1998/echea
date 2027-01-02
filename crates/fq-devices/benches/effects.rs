@@ -159,6 +159,18 @@ fn main() {
             reverb_values,
             moving,
         );
+        let mut device = reverb::Reverb::with_values(&[(reverb::MAKE_WAY, 24.0)]);
+        let [size, length, tone, wait, wait_as, width, bass, amount] = reverb_values;
+        let make_way = (reverb::MAKE_WAY, [6.0, 24.0]);
+        let rise = (reverb::RETURN, [50.0, 1_000.0]);
+        measure(
+            &format!("Reverb that makes way, {name}"),
+            &mut device,
+            [
+                size, length, tone, wait, wait_as, width, bass, amount, make_way, rise,
+            ],
+            moving,
+        );
         let mut device = crush::Crush::with_values(&[
             (crush::RATE, 48_000.0),
             (crush::JITTER, 100.0),
@@ -179,6 +191,21 @@ fn main() {
         measure(&format!("Halo, {name}"), &mut device, halo_values, moving);
         let mut device = smear::Smear::new();
         measure(&format!("Smear, {name}"), &mut device, smear_values, moving);
+        // Every shape costs the same.
+        let mut device = drive::Drive::with_values(&[
+            (drive::SHAPE, 2.0),
+            (drive::DRIVE, 100.0),
+            (drive::GROWL, 100.0),
+        ]);
+        let [shape, drive, tone, clean_bass, mix, level] = drive_values;
+        let growl = (drive::GROWL, [50.0, 100.0]);
+        let values = [shape, drive, tone, clean_bass, mix, level, growl];
+        measure(
+            &format!("Drive with Growl, {name}"),
+            &mut device,
+            values,
+            moving,
+        );
         for watched in [false, true] {
             let mut device = compressor::Compressor::with_values(&[(compressor::STARTS_AT, -30.0)]);
             if let Some(readings) = device.readings() {

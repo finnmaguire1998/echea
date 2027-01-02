@@ -117,6 +117,8 @@ pub enum Cell {
         name: WidgetId,
         id: WidgetId,
     },
+    /// Two lists, one above the other, each with its name.
+    Pair([[WidgetId; 2]; 2]),
 }
 
 impl Cell {
@@ -185,10 +187,31 @@ impl Cell {
         (Self::Main(id), Control::new(id, parameter))
     }
 
-    /// The widget that holds the value.
+    /// Puts two lists that follow each other in the room of one. Anything else stays as it is.
+    pub fn pair(cells: &mut Vec<Self>, first: usize) {
+        if let Some(
+            [
+                Self::Menu { name, id },
+                Self::Menu {
+                    name: below,
+                    id: last,
+                },
+            ],
+        ) = cells.get(first..first + 2)
+        {
+            cells[first] = Self::Pair([[*name, *id], [*below, *last]]);
+            cells.remove(first + 1);
+        }
+    }
+
+    /// The widget that holds the value. The first, if there are two.
     pub fn id(&self) -> WidgetId {
         match *self {
-            Self::Main(id) | Self::Dial(id) | Self::Wide(id) | Self::Menu { id, .. } => id,
+            Self::Main(id)
+            | Self::Dial(id)
+            | Self::Wide(id)
+            | Self::Menu { id, .. }
+            | Self::Pair([[_, id], _]) => id,
         }
     }
 
@@ -197,7 +220,7 @@ impl Cell {
             Self::Main(_) => MAIN_WIDTH,
             Self::Dial(_) => DIAL_WIDTH,
             Self::Wide(_) => WIDE_WIDTH,
-            Self::Menu { .. } => MENU_WIDTH,
+            Self::Menu { .. } | Self::Pair(_) => MENU_WIDTH,
         }
     }
 
@@ -216,6 +239,18 @@ impl Cell {
                 for (id, max, y) in [(name, all, y), (id, max, y + MENU_TOP)] {
                     let size = ctx.layout_child(id, max);
                     ctx.place_child(id, x + (width - size.w) / 2.0, y);
+                }
+            }
+            Self::Pair(both) => {
+                let all = Size::new(f32::INFINITY, CELL);
+                let half = CELL / 2.0;
+                for (i, [name, id]) in both.into_iter().enumerate() {
+                    let y = y + half * i as f32;
+                    let button = y + half - look::CONTROL_HEIGHT;
+                    for (id, max, y) in [(name, all, y), (id, max, button)] {
+                        let size = ctx.layout_child(id, max);
+                        ctx.place_child(id, x + (width - size.w) / 2.0, y);
+                    }
                 }
             }
         }
