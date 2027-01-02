@@ -75,6 +75,41 @@ const SHAPES: [Shape; 3] = [
     },
 ];
 
+/// One of the shapes on its own, for another effect. It keeps about the same loudness.
+#[derive(Clone, Copy)]
+pub(crate) struct Bender {
+    push: f32,
+    lean: f32,
+    hump: f32,
+    rest: f32,
+    evens_out: f32,
+}
+
+impl Bender {
+    /// `shape` is the place in the list of shapes, and `drive` goes from 0 to 1.
+    pub(crate) fn new(shape: usize, drive: f32) -> Self {
+        let shape = &SHAPES[shape.min(SHAPES.len() - 1)];
+        let drive = drive.clamp(0.0, 1.0);
+        let [low, high] = shape.push;
+        Self {
+            push: times(low + (high - low) * drive),
+            lean: shape.lean,
+            hump: shape.hump,
+            rest: bent(shape.lean, shape.lean, shape.hump),
+            evens_out: times(between(&shape.evens_out, 10.0 * drive)),
+        }
+    }
+
+    /// Bends the next sample. `last` is kept between samples, and starts at 0.
+    #[inline]
+    pub(crate) fn next(&self, sample: f32, last: &mut f32) -> f32 {
+        let now = sample * self.push + self.lean;
+        let out = bent(*last, now, self.hump) - self.rest;
+        *last = now;
+        out * self.evens_out
+    }
+}
+
 /// Below this, the sound goes round the drive while Keep bass clean is on.
 pub const BASS_HERTZ: f32 = 150.0;
 /// Flat up to there. The rest is the sound without this bass. To take one from the other
