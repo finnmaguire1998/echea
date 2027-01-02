@@ -2,6 +2,7 @@
 
 pub mod arpeggiator;
 pub mod click;
+pub mod cloud;
 pub mod compressor;
 pub mod controls;
 pub mod crush;
@@ -13,10 +14,12 @@ mod effect;
 pub mod effect_presets;
 pub mod equaliser;
 pub mod filter;
+pub mod halo;
 pub mod kit_dials;
 mod level;
 pub mod limiter;
 mod lines;
+pub mod make_way;
 pub mod one_drum;
 mod percussion;
 pub mod phrases;
@@ -25,6 +28,8 @@ pub mod recorded;
 pub mod reverb;
 pub mod sampler;
 pub mod silent;
+pub mod smear;
+pub mod soften_s;
 pub mod sound_track;
 pub mod synth;
 pub mod tone;
@@ -48,9 +53,13 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         equaliser::ID => Box::new(equaliser::Equaliser::new()),
         drive::ID => Box::new(drive::Drive::new()),
         compressor::ID => Box::new(compressor::Compressor::new()),
+        soften_s::ID => Box::new(soften_s::SoftenS::new()),
         limiter::ID => Box::new(limiter::Limiter::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
+        cloud::ID => Box::new(cloud::Cloud::new()),
+        halo::ID => Box::new(halo::Halo::new()),
+        smear::ID => Box::new(smear::Smear::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -75,9 +84,13 @@ mod tests {
             equaliser::ID,
             drive::ID,
             compressor::ID,
+            soften_s::ID,
             limiter::ID,
             reverb::ID,
             crush::ID,
+            cloud::ID,
+            halo::ID,
+            smear::ID,
             arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));

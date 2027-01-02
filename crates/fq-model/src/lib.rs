@@ -431,8 +431,9 @@ impl Song {
     pub const MOST_RECORDINGS: usize = 1_024;
     /// In all of the tracks together.
     pub const MOST_PADS: usize = 256;
-    /// Echoes and reverbs, on all of the tracks and pads together. Each one keeps seconds of
-    /// sound ready, which is megabytes. A song may hold more, and only these are heard.
+    /// Echoes and reverbs, on all of the tracks and pads together, and clouds, halos and smears,
+    /// which count as the same. Each one keeps seconds of sound ready, which is megabytes. A
+    /// song may hold more, and only these are heard.
     pub const MOST_ECHOES_AND_REVERBS: usize = 128;
 
     /// As [`Song::default`], but with this track instead of an empty one. For

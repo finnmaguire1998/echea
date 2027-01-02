@@ -20,7 +20,7 @@ use fq_engine::channel::{Channel, ChannelControls};
 use fq_engine::dealer::{DealerControls, PadControls, PadLine};
 use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
 use fq_engine::engine::Controller;
-use fq_engine::meter::{Peak, Reading};
+use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::nodes::Mix;
 use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
@@ -369,6 +369,12 @@ impl Rack {
         let places = self.places.iter();
         let readings = places.filter_map(|place| place.row.take_reading(id));
         readings.reduce(Reading::and)
+    }
+
+    /// The pieces that this effect of a pad started since the last call, while watched.
+    pub fn take_pieces(&self, id: DeviceId) -> impl Iterator<Item = Piece> + '_ {
+        let places = self.places.iter();
+        places.flat_map(move |place| place.row.take_pieces(id))
     }
 
     /// Frees what the engine no longer uses.

@@ -22,6 +22,7 @@ use std::time::Duration;
 use crate::audio::{
     AudioError, AudioEvent, AudioOutput, RenderFn, StreamConfig, StreamStats, SystemOutput,
 };
+use crate::audio_group::AudioGroup;
 use crate::outputs::OutputId;
 
 /// How many times to try to open a device that wants another sample rate.
@@ -48,11 +49,21 @@ pub type MakeRender = Box<dyn FnMut(StreamConfig) -> RenderFn + Send>;
 pub trait Output: AudioOutput {
     /// The next thing that happened to the stream, if there is one. Never waits.
     fn next_event(&mut self) -> Option<AudioEvent>;
+    /// Where threads that help the audio thread belong. By default no device ever opens it,
+    /// so they stay asleep.
+    fn group(&self) -> AudioGroup {
+        AudioGroup::default()
+    }
 }
 
 impl Output for SystemOutput {
     fn next_event(&mut self) -> Option<AudioEvent> {
         SystemOutput::next_event(self)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn group(&self) -> AudioGroup {
+        SystemOutput::group(self)
     }
 }
 
@@ -97,6 +108,7 @@ pub struct OutputControl {
     /// Whether the caller wants sound and has not heard that there is none.
     wanted: Cell<bool>,
     stats: Arc<Mutex<StreamStats>>,
+    group: AudioGroup,
     /// Closes when the control thread has finished with the output.
     finished: Receiver<()>,
 }
@@ -132,6 +144,7 @@ impl OutputControl {
         let (sender, events) = channel();
         let (finishing, finished) = channel();
         let stats = Arc::default();
+        let group = output.group();
         let worker = Worker {
             output,
             messages: received,
@@ -148,6 +161,7 @@ impl OutputControl {
             latest: Cell::new(0),
             wanted: Cell::new(false),
             stats,
+            group,
             finished,
         };
         (control, worker)
@@ -216,6 +230,11 @@ impl OutputControl {
     pub fn stats(&self) -> StreamStats {
         // Held only to copy a few numbers, and never by the audio thread.
         *self.stats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Open while a device plays. See [`AudioGroup`].
+    pub fn group(&self) -> &AudioGroup {
+        &self.group
     }
 
     /// Stops and waits, for when the app quits. The device then has its own sample

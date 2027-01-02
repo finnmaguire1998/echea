@@ -80,10 +80,7 @@ impl Filter {
         if let Some(q) = limited(q, 0.5, 20.0) {
             self.damping = 1.0 / f64::from(q);
         }
-        let g = self.warped;
-        self.a1 = 1.0 / (1.0 + g * (g + self.damping));
-        self.a2 = g * self.a1;
-        self.a3 = g * self.a2;
+        self.work_out();
     }
 
     /// Forgets the sound so far.
@@ -104,26 +101,48 @@ impl Filter {
         crate::response_db(mix, self.warped, k, f64::from(hertz) / self.rate)
     }
 
+    /// Takes the cutoff of another filter at the same sample rate, and keeps its own `q`.
+    /// Cheaper than [`Self::set`] when several filters move together.
+    pub fn set_cutoff_of(&mut self, other: &Self) {
+        self.warped = other.warped;
+        self.work_out();
+    }
+
+    fn work_out(&mut self) {
+        let g = self.warped;
+        self.a1 = 1.0 / (1.0 + g * (g + self.damping));
+        self.a2 = g * self.a1;
+        self.a3 = g * self.a2;
+    }
+
     pub fn process(&mut self, input: f32) -> f32 {
         let input = if input.is_finite() {
             f64::from(input)
         } else {
             0.0
         };
-        let rest = input - self.low;
-        let band = self.a1 * self.band + self.a2 * rest;
-        let low = self.low + self.a2 * self.band + self.a3 * rest;
-        self.band = without_tiny(2.0 * band - self.band);
-        self.low = without_tiny(2.0 * low - self.low);
+        let [low, band, high] = self.split(input);
         let output = match self.mode {
             FilterMode::LowPass => low,
-            FilterMode::HighPass => input - self.damping * band - low,
-            FilterMode::BandPass => self.damping * band,
+            FilterMode::HighPass => high,
+            FilterMode::BandPass => band,
         };
         // The loudest possible inputs could otherwise become infinite here.
         without_tiny(output)
             .max(f64::from(f32::MIN))
             .min(f64::from(f32::MAX)) as f32
+    }
+
+    /// Splits the sound into what each [`FilterMode`] would keep: the low, the band and the
+    /// high part. They add up to the input. The input must be finite.
+    pub fn split(&mut self, input: f64) -> [f64; 3] {
+        let rest = input - self.low;
+        let band = self.a1 * self.band + self.a2 * rest;
+        let low = self.low + self.a2 * self.band + self.a3 * rest;
+        self.band = without_tiny(2.0 * band - self.band);
+        self.low = without_tiny(2.0 * low - self.low);
+        let band = self.damping * band;
+        [low, band, input - band - low]
     }
 }
 
@@ -171,6 +190,33 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_three_parts_are_what_each_mode_keeps_and_add_up_to_the_input() {
+        let modes = [
+            FilterMode::LowPass,
+            FilterMode::BandPass,
+            FilterMode::HighPass,
+        ];
+        let mut filters = modes.map(|mode| {
+            let mut filter = Filter::new(48_000.0);
+            filter.set_mode(mode);
+            filter.set(4_000.0, 0.541);
+            filter
+        });
+        let mut split = Filter::new(48_000.0);
+        split.set(300.0, 0.541);
+        split.set_cutoff_of(&filters[0]);
+        for i in 0..2_000 {
+            let input = (i as f32 * 0.37).sin() * (i as f32 * 0.011).cos();
+            let parts = split.split(input.into());
+            for (part, filter) in parts.iter().zip(&mut filters) {
+                assert_eq!(*part as f32, filter.process(input));
+            }
+            let sum: f64 = parts.iter().sum();
+            assert!((sum - f64::from(input)).abs() < 1e-12);
         }
     }
 

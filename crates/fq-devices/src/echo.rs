@@ -11,8 +11,10 @@ use fq_engine::device::{
     Curve, Device, DeviceDescriptor, DeviceEvent, DeviceKind, ParameterDescriptor, ParameterId,
     ParameterKind, ProcessConfig, ProcessContext, Tail, TimedEvent,
 };
+use fq_engine::meter::Readings;
 
 use crate::effect::copy;
+use crate::make_way::{self, MakeWay};
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.echo";
@@ -26,6 +28,11 @@ pub const HOLD: ParameterId = ParameterId(6);
 pub const RIGHT_TIME: ParameterId = ParameterId(7);
 pub const WOW: ParameterId = ParameterId(8);
 pub const NUDGE: ParameterId = ParameterId(9);
+// 10 is taken: an open change gives it to the Echo's Swing.
+pub const MAKE_WAY: ParameterId = ParameterId(11);
+pub const RETURN: ParameterId = ParameterId(12);
+
+const CONTROLS: usize = 11;
 
 /// How long Amount, Repeats, Tone, Side to side and Hold take to reach a new value.
 const GLIDE_MS: f32 = 20.0;
@@ -53,10 +60,11 @@ const SILENT: f32 = 1e-15;
 pub struct Echo {
     descriptor: Arc<DeviceDescriptor>,
     /// What each control is set to, in the order of the descriptor.
-    values: [f32; 9],
+    values: [f32; CONTROLS],
     bpm: f64,
     /// Made by `prepare`.
     sound: Option<Sound>,
+    readings: Arc<Readings>,
 }
 
 impl Echo {
@@ -69,7 +77,7 @@ impl Echo {
     /// ignores controls it does not have.
     pub fn with_values(values: &[(ParameterId, f32)]) -> Self {
         let descriptor = descriptor();
-        let mut defaults = [0.0; 9];
+        let mut defaults = [0.0; CONTROLS];
         for (value, parameter) in defaults.iter_mut().zip(&descriptor.parameters) {
             *value = parameter.default_value();
         }
@@ -78,6 +86,7 @@ impl Echo {
             values: defaults,
             bpm: 120.0,
             sound: None,
+            readings: Arc::default(),
         };
         for (id, value) in values {
             echo.set(*id, *value);
@@ -108,14 +117,16 @@ impl Echo {
     fn settings(&self) -> Settings {
         let [
             time,
+            right_time,
             repeats,
             amount,
-            right_time,
             tone,
             side_to_side,
+            hold,
             wow,
             nudge,
-            hold,
+            make_way,
+            return_ms,
         ] = self.values;
         // `limit` keeps the choice in the list.
         let beats = |choice| BEATS.get(choice).copied().unwrap_or(LONGEST_BEATS);
@@ -131,6 +142,8 @@ impl Echo {
             amount: amount / 100.0,
             tone,
             side_to_side,
+            make_way,
+            return_ms,
         }
     }
 }
@@ -177,6 +190,8 @@ impl Device for Echo {
         }
         if let Some(sound) = &mut self.sound {
             sound.render(&mut left[done..frames], &mut right[done..frames]);
+            // Taken even if nobody asks, so that nothing old is left.
+            self.readings.note(sound.way.take_reading());
         }
     }
 
@@ -209,6 +224,11 @@ impl Device for Echo {
         };
         Tail::Samples(later * longest(&sound.round) as u64 + sound.latest() as u64)
     }
+
+    /// How far Make way turns the echoes down.
+    fn readings(&self) -> Option<Arc<Readings>> {
+        Some(Arc::clone(&self.readings))
+    }
 }
 
 /// What the controls and the tempo ask for.
@@ -226,6 +246,9 @@ struct Settings {
     wow: f32,
     /// In hertz.
     tone: f32,
+    /// In dB and in milliseconds.
+    make_way: f32,
+    return_ms: f32,
 }
 
 /// Everything that `prepare` makes.
@@ -253,6 +276,8 @@ struct Sound {
     strength: Smoother,
     /// Where the filter is now, on each side.
     filtered: [f32; 2],
+    /// Turns down what is heard, and never what goes round.
+    way: MakeWay,
     /// Nothing has been played since `prepare` or `reset`, so changes need no glide.
     fresh: bool,
 }
@@ -283,6 +308,7 @@ impl Sound {
             side_to_side: glide(),
             strength: glide(),
             filtered: [0.0; 2],
+            way: MakeWay::new(rate),
             fresh: true,
         };
         sound.follow(settings);
@@ -297,6 +323,8 @@ impl Sound {
         let wow = settings.wow * (WOW_SECONDS * self.rate) as f32;
         self.wavers = wow > 0.0;
         self.hold_is_on = settings.hold;
+        self.way
+            .follow(settings.make_way, settings.return_ms, self.fresh);
         let strength = 1.0 - (-TAU * settings.tone / self.rate as f32).exp();
         let controls = [
             (&mut self.repeats, settings.repeats),
@@ -337,6 +365,7 @@ impl Sound {
         self.memory.forget();
         self.filtered = [0.0; 2];
         self.waver.reset(0.0);
+        self.way.reset();
         self.fresh = true;
         self.follow(settings);
     }
@@ -404,7 +433,7 @@ impl Sound {
             }
             self.memory.write(new.map(clean));
 
-            let amount = self.amount.next_sample();
+            let amount = self.amount.next_sample() * self.way.next([*left, *right]);
             *left += out[0] * amount;
             *right += out[1] * amount;
         }
@@ -606,8 +635,8 @@ fn descriptor() -> DeviceDescriptor {
         id: ID.into(),
         name: "Echo".into(),
         kind: DeviceKind::Effect,
-        // In this order the Echo's card is narrowest, because its lists are in two columns
-        // both when it has two lines and when it has three.
+        // The two times follow each other, and so do the two switches, so that each pair can
+        // share the room of one control. Otherwise the Echo's card would be too wide.
         parameters: vec![
             control(
                 TIME,
@@ -617,6 +646,15 @@ fn descriptor() -> DeviceDescriptor {
                     default: 2,
                 },
                 "How long each echo waits, as a length of note.",
+            ),
+            control(
+                RIGHT_TIME,
+                "Right time",
+                ParameterKind::Choice {
+                    names: iter::once("Same").chain(times).map(Into::into).collect(),
+                    default: 0,
+                },
+                "How long each echo waits on the right side, if that is not the same as Time.",
             ),
             control(
                 REPEATS,
@@ -631,15 +669,6 @@ fn descriptor() -> DeviceDescriptor {
                 "How loud the echoes are. The original sound stays the same.",
             ),
             control(
-                RIGHT_TIME,
-                "Right time",
-                ParameterKind::Choice {
-                    names: iter::once("Same").chain(times).map(Into::into).collect(),
-                    default: 0,
-                },
-                "How long each echo waits on the right side, if that is not the same as Time.",
-            ),
-            control(
                 TONE,
                 "Tone",
                 number("Hz", 500.0, 18_000.0, 5_000.0, Curve::Exponential),
@@ -650,6 +679,12 @@ fn descriptor() -> DeviceDescriptor {
                 "Side to side",
                 ParameterKind::Switch { default: false },
                 "Sends the echoes to the left and right in turn.",
+            ),
+            control(
+                HOLD,
+                "Hold",
+                ParameterKind::Switch { default: false },
+                "Keeps what is in the echo going round without fading. New sound is not added to it.",
             ),
             control(
                 WOW,
@@ -671,10 +706,16 @@ fn descriptor() -> DeviceDescriptor {
                 "Plays every echo a little before or after the beat.",
             ),
             control(
-                HOLD,
-                "Hold",
-                ParameterKind::Switch { default: false },
-                "Keeps what is in the echo going round without fading. New sound is not added to it.",
+                MAKE_WAY,
+                make_way::MAKE_WAY,
+                make_way::amount_kind(),
+                "Turns the echoes down while the sound plays, and lets them rise in the gaps.",
+            ),
+            control(
+                RETURN,
+                make_way::RETURN,
+                make_way::return_kind(),
+                make_way::RETURN_HELP,
             ),
         ],
     }

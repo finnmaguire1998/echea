@@ -197,6 +197,8 @@ impl PadCard {
                 Cell::Main(id) => Cell::Main(id),
                 Cell::Dial(id) => Cell::Dial(id),
                 Cell::Menu { name, id } => Cell::Menu { name, id },
+                Cell::Wide(id) => Cell::Wide(id),
+                Cell::Pair(ids) => Cell::Pair(ids),
             }));
         } else {
             cells.push(Cell::Menu {
