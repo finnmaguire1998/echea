@@ -102,14 +102,15 @@ const BACK_AFTER: usize = 2;
 /// How much later still it is, in samples. Worked out by listening to every shape at every rate,
 /// so that the growl rings at the same pitch.
 const BACK_MORE: f64 = 0.15;
-/// How much louder a little ringing is after one round, with all of Growl. Above 1, it rings by
+/// How much louder a little ringing is after one round, with all of Growl and Drive. Above 1, it rings by
 /// itself.
 const MOST_ROUND: f32 = 4.0;
-/// The ringing that comes back is at most this much of the sound that goes in, so that it is
-/// as loud beside a quiet sound as beside a loud one, and goes when the sound does.
-const MOST_BACK: f32 = 0.7;
+/// The ringing that comes back is at most this much of the sound that goes in, at Drive 0% and
+/// 100%. So it is as loud beside a quiet sound as beside a loud one, and goes when the sound
+/// does.
+const BACK: [f32; 2] = [0.35, 1.0];
 /// How much stronger the filter's sound is sent back, before it is limited to that.
-const SENT_BACK: f32 = MOST_ROUND / (MOST_BACK * RING_Q as f32);
+const SENT_BACK: f32 = MOST_ROUND / (BACK[1] * RING_Q as f32);
 /// The growl adds to the sound, so it is turned down by this much, in dB, with all of Growl.
 const GROWL_EVENS_OUT: f32 = 3.0;
 /// The most that the sound counts as, once it is pushed: a full sound with the most push.
@@ -348,7 +349,7 @@ impl Round {
         // What the curve makes of a sound of this size is about `size / (1 + size)`. Against
         // that, the ringing is equally strong at every loudness.
         let part = middle * SENT_BACK * (1.0 + self.size) / (self.size + HARDLY_ANY);
-        let new = step.growl * MOST_BACK * softly_limited(part);
+        let new = step.back * softly_limited(part);
         self.waiting = [later, new];
     }
 }
@@ -364,8 +365,8 @@ fn softly_limited(value: f32) -> f32 {
 #[derive(Clone, Copy, Default)]
 struct RoundStep {
     ring: Ring,
-    /// From 0 to 1. At 0, nothing comes back.
-    growl: f32,
+    /// The most that comes back, as [`BACK`] has it. At 0, nothing does.
+    back: f32,
 }
 
 /// How much of the way Growl goes with each sample.
@@ -475,6 +476,8 @@ struct Sound {
     rounding: Smoother,
     /// Growl is above 0, or soon will be.
     growls: bool,
+    /// As [`BACK`] has it, for the Drive of the moment.
+    back: f32,
     ring: Ring,
     /// How many samples of glides of Tone went by, below [`RING_EVERY`].
     ring_waits: usize,
@@ -595,7 +598,7 @@ impl Side {
         self.oversampler.process(sound, |place, sound| {
             if let Some(step) = steps.get(place) {
                 let around = rounds.and_then(|rounds| rounds.get(place));
-                if let Some(around) = around.filter(|around| around.growl > 0.0) {
+                if let Some(around) = around.filter(|around| around.back > 0.0) {
                     round.apply(&step.bend, around, paces, sound, last);
                 } else {
                     *round = Round::default();
@@ -644,6 +647,7 @@ impl Sound {
             growl: glide(),
             rounding: glide(),
             growls: false,
+            back: 0.0,
             ring: Ring::default(),
             ring_waits: 0,
             ring_angle: std::f64::consts::PI * RING_HERTZ / f64::from(rate),
@@ -708,7 +712,9 @@ impl Sound {
     fn move_bend(&mut self, clean_bass: f32, growl: f32) {
         let [warm, strong, fuzz] = &mut self.shares;
         let shares = [warm.next_sample(), strong.next_sample(), fuzz.next_sample()];
-        self.bend = Bend::new(shares, self.drive.next_sample(), clean_bass, growl);
+        let drive = self.drive.next_sample();
+        self.back = BACK[0] + (BACK[1] - BACK[0]) * drive;
+        self.bend = Bend::new(shares, drive, clean_bass, growl);
     }
 
     fn move_tone(&mut self) {
@@ -753,7 +759,7 @@ impl Sound {
             step.shelf = self.shelf;
             if growls {
                 around.ring = self.ring;
-                around.growl = growl;
+                around.back = growl * self.back;
             }
         }
         let rounds = growls.then_some(&rounds[..]);

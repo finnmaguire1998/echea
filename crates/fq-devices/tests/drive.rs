@@ -634,17 +634,27 @@ fn more_growl_growls_more_at_any_loudness_and_drive() {
     }
 }
 
-/// Tone moves its pitch, which the test of the pitch checks.
+/// How much of a growling sound is well above where it rings, in dB. Tone moves the pitch, which
+/// the test of the pitch checks.
 #[test]
-fn drive_changes_the_growl() {
+fn more_drive_makes_the_growl_harsher() {
     let sound = bass_note(0.4, 2 * RATE as usize);
     for (shape, name) in SHAPES.iter().enumerate() {
-        let [soft, hard] = [30.0, 90.0].map(|drive| {
+        let all = [0.0, 30.0, 100.0].map(|drive| {
             let values = [(SHAPE, shape as f32), (DRIVE, drive), (GROWL, 100.0)];
-            growling(&values, &sound)
+            let out = run(&mut prepared(&values, RATE), &sound, &[], &[256]).0;
+            let mut above = Band::new(RATE as f32, BandShape::LowCut);
+            above.set(2_500.0, 0.707, 0.0);
+            let (mut high, mut all) = (0.0, 0.0);
+            for sample in &out[RATE as usize..] {
+                let sample = f64::from(*sample);
+                high += above.process([sample; 2])[0].powi(2);
+                all += sample * sample;
+            }
+            10.0 * (high / all).log10()
         });
-        println!("{name}: {soft:.1} dB, and {hard:.1} dB with more Drive");
-        assert!((hard - soft).abs() > 1.0, "{name}: {soft} {hard}");
+        println!("{name}: {all:.1?} dB");
+        assert!(all[2] > all[0] + 2.0, "{name}: {all:?}");
     }
 }
 
