@@ -628,7 +628,7 @@ mod tests {
         let of_wave = |wave: usize| -> Vec<_> {
             let states = [WAVE_2_ON, WAVE_3_STATE, WAVE_4_STATE];
             let mine = parameters()
-                .into_iter()
+                .iter()
                 .filter(|p| p.group == WAVE_NAMES[wave] && !states.contains(&p.id));
             mine.collect()
         };
