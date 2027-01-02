@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use fq_dsp::filter::{Filter, FilterMode};
-use fq_dsp::oversample::{MOST_FRAMES, Oversampler};
+use fq_dsp::oversample::{MOST_FRAMES, MOST_HIGH, Oversampler};
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
     Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
@@ -601,17 +601,16 @@ impl Side {
         self.low = 0.0;
     }
 
-    /// Drives the sound where it is. `steps` has as many.
-    fn process(
+    /// Brings the sound to the higher rate, and returns how many each sample became. `steps` has
+    /// as many samples.
+    fn up(
         &mut self,
         sound: &mut [f32],
         steps: &[SoundStep],
-        rounds: Option<&[RoundStep]>,
-        centring: f64,
-        paces: Paces,
-    ) -> [Parts; MOST_FRAMES] {
-        let mut parts = [Parts::default(); MOST_FRAMES];
-        for ((sample, step), part) in sound.iter_mut().zip(steps).zip(&mut parts) {
+        parts: &mut [Parts; MOST_FRAMES],
+        high: &mut [f32; MOST_HIGH],
+    ) -> usize {
+        for ((sample, step), part) in sound.iter_mut().zip(steps).zip(parts) {
             let input = if sample.is_finite() { *sample } else { 0.0 };
             let bass = step.clean_bass * self.bass.process(input.clamp(-MOST, MOST));
             let input = self.early.swap(input);
@@ -619,24 +618,35 @@ impl Side {
             let late = self.waiting.swap([input, bass]);
             [part.dry, part.bass] = late.map(f64::from);
         }
-        let (last, round) = (&mut self.last, &mut self.round);
-        self.oversampler.process(sound, |place, sound| {
-            if let Some(step) = steps.get(place) {
-                let around = rounds.and_then(|rounds| rounds.get(place));
-                if let Some(around) = around.filter(|around| around.back > 0.0) {
-                    round.apply(&step.bend, around, paces, sound, last);
-                } else {
-                    *round = Round::default();
-                    step.bend.apply(sound, last);
-                }
-            }
-        });
-        for ((sample, step), part) in sound.iter().zip(steps).zip(&mut parts) {
+        self.oversampler.up(sound, high)
+    }
+
+    /// Bends what one sample became.
+    #[inline]
+    fn bend(&mut self, bend: &Bend, around: Option<&RoundStep>, paces: Paces, sound: &mut [f32]) {
+        if let Some(around) = around.filter(|around| around.back > 0.0) {
+            self.round.apply(bend, around, paces, sound, &mut self.last);
+        } else {
+            self.round = Round::default();
+            bend.apply(sound, &mut self.last);
+        }
+    }
+
+    /// Brings the bent sound back. `sound` is only room to work in.
+    fn down(
+        &mut self,
+        high: &[f32; MOST_HIGH],
+        sound: &mut [f32],
+        steps: &[SoundStep],
+        parts: &mut [Parts; MOST_FRAMES],
+        centring: f64,
+    ) {
+        self.oversampler.down(high, sound);
+        for ((sample, step), part) in sound.iter().zip(steps).zip(parts) {
             let driven = f64::from(*sample) * step.bend.evens_out;
             self.centre = without_tiny(self.centre + centring * (driven - self.centre));
             part.driven = step.shelf.apply(driven - self.centre, &mut self.low);
         }
-        parts
     }
 }
 
@@ -789,9 +799,25 @@ impl Sound {
         }
         let rounds = growls.then_some(&rounds[..]);
         let [first, second] = &mut self.sides;
-        let first = first.process(left, &steps, rounds, self.centring, self.paces);
-        let second = second.process(right, &steps, rounds, self.centring, self.paces);
-        let parts = first.into_iter().zip(second);
+        let mut parts = [[Parts::default(); MOST_FRAMES]; 2];
+        let mut high = [[0.0; MOST_HIGH]; 2];
+        let ([left_parts, right_parts], [left_high, right_high]) = (&mut parts, &mut high);
+        // Both sides have the same rate.
+        let times = first.up(left, &steps, left_parts, left_high);
+        second.up(right, &steps, right_parts, right_high);
+        // What comes back round makes the processor wait for it. With the sides in turn, it can
+        // work on one while it waits for the other.
+        let both = left_high.chunks_exact_mut(times);
+        let both = both.zip(right_high.chunks_exact_mut(times));
+        for (place, (step, (left, right))) in steps.iter().zip(both).take(left.len()).enumerate() {
+            let around = rounds.and_then(|rounds| rounds.get(place));
+            first.bend(&step.bend, around, self.paces, left);
+            second.bend(&step.bend, around, self.paces, right);
+        }
+        first.down(left_high, left, &steps, left_parts, self.centring);
+        second.down(right_high, right, &steps, right_parts, self.centring);
+        let [left_parts, right_parts] = parts;
+        let parts = left_parts.into_iter().zip(right_parts);
         for ((left, right), (first, second)) in left.iter_mut().zip(right).zip(parts) {
             let mix = f64::from(self.mix.next_sample());
             let level = f64::from(self.level.next_sample());
