@@ -1,6 +1,8 @@
 //! Checks the deep bass: its tuning, its hit, its slide, its Drive, and that it cannot harm
 //! the audio thread.
 
+// Each test file uses some of what the tests share.
+#[allow(dead_code)]
 mod common;
 
 use std::f64::consts::TAU;

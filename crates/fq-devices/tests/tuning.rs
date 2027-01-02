@@ -1,6 +1,8 @@
 //! Checks that the synth, the sampler and recorded instruments follow the song's tuning, that
 //! it does nothing at 440 Hz, and that moving it while a note sounds does not click.
 
+// Each test file uses some of what the tests share.
+#[allow(dead_code)]
 mod common;
 
 use common::{RATE, Sound, prepare};
