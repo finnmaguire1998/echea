@@ -130,6 +130,11 @@ pub enum Command {
     /// Switches a note on or off. One that is off is not heard, and is otherwise as any
     /// other.
     SwitchNote(NoteId, bool),
+    /// Sets how likely a note is to play each time round, from 0 to 100 percent.
+    SetChance(NoteId, u8),
+    /// Sets the number that decides which notes play when. Send a random one in the same step
+    /// that gives a song its first chance, so that no two songs fall the same way.
+    SetChanceSeed(u32),
     /// Adds a clip under an id from [`Song::new_clip_id`], or puts back one that was
     /// removed, with its notes. [`Song::place`] makes room for it.
     AddClip(TrackId, ClipId, Box<Clip>),
@@ -253,6 +258,8 @@ pub enum EditError {
     TooManyNoteMoves,
     /// Counting repeats, the song would play more than [`Song::MOST_NOTE_MOVES_HEARD`].
     TooManyNoteMovesToPlay,
+    /// A chance above 100 percent.
+    BadChance,
     /// A strength outside 1 to 100.
     BadTiming,
     /// Another grid, or a time outside 0 to half a step.
@@ -314,6 +321,7 @@ impl fmt::Display for EditError {
             Self::TooManyMovesInNote => "the note has no room for more movements",
             Self::TooManyNoteMoves => "the song has no room for more movements in its notes",
             Self::TooManyNoteMovesToPlay => "the clips would repeat too many movements in notes",
+            Self::BadChance => "a note cannot play more than 100% of the time",
             Self::BadTiming => "a clip cannot have that timing",
             Self::BadSwing => "a song cannot have that swing",
             Self::NotANumber => "a control cannot have that value",
@@ -337,6 +345,7 @@ impl std::error::Error for EditError {}
 pub struct Song {
     tempo: Tempo,
     swing: Swing,
+    chance_seed: u32,
     key: Option<Key>,
     main_volume_db: f32,
     loop_range: LoopRange,
@@ -365,6 +374,8 @@ impl PartialEq for Song {
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
             && self.words == other.words
+            // Without any chance, it decides nothing.
+            && (self.chance_seed == other.chance_seed || !self.has_chances())
     }
 }
 
@@ -378,6 +389,7 @@ impl Default for Song {
             key: None,
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
             swing: Swing::STRAIGHT,
+            chance_seed: 0,
             main_volume_db: 0.0,
             loop_range: LoopRange {
                 start: 0,
@@ -711,6 +723,10 @@ impl Song {
             }
             Command::SetNoteMoves(id, kind, points) => self.set_note_moves(id, kind, points)?,
             Command::SwitchNote(id, on) => self.switch_note(id, on)?,
+            Command::SetChance(id, percent) => self.set_chance(id, percent)?,
+            Command::SetChanceSeed(seed) => {
+                Command::SetChanceSeed(std::mem::replace(&mut self.chance_seed, seed))
+            }
             Command::RemoveNote(id) => {
                 let clip = self.clip_with(id)?;
                 let (old, moves) = self.clip_mut(clip)?.remove(id);
@@ -2168,7 +2184,10 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(59) {
+        match below(61) {
+            // Some are refused.
+            59 => Command::SetChance(some, below(102) as u8),
+            60 => Command::SetChanceSeed(below(3) as u32),
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);

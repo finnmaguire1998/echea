@@ -2,8 +2,9 @@
 //!
 //! A clip keeps these beside its notes, under the id of the note. So a note that does not move
 //! costs nothing more, and [`Note`] stays small enough to copy. Anything else that only some
-//! notes have can be kept in the same way. So whether a note is switched off is kept here too,
-//! and everything that takes a note's movements along takes that along.
+//! notes have can be kept in the same way. So whether a note is switched off, and its chance of
+//! playing, are kept here too, and everything that takes a note's movements along takes those
+//! along.
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -40,15 +41,31 @@ impl NoteMoveKind {
 /// Between points, the value moves in a straight line. Before the first it is already there,
 /// and after the last it stays. Without points, it is at rest. Points after the end of the note
 /// are not heard, and come back when the note is made longer.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NoteMoves {
     pitch: Vec<(i64, i16)>,
     brightness: Vec<(i64, i16)>,
     loudness: Vec<(i64, i16)>,
     off: bool,
+    chance: u8,
+}
+
+impl Default for NoteMoves {
+    /// As any other note: it stays as it is, is on, and always plays.
+    fn default() -> Self {
+        Self {
+            pitch: Vec::new(),
+            brightness: Vec::new(),
+            loudness: Vec::new(),
+            off: false,
+            chance: Self::ALWAYS,
+        }
+    }
 }
 
 impl NoteMoves {
+    /// The chance of a note that plays every time.
+    pub const ALWAYS: u8 = 100;
     /// The most points in one note, with all kinds together.
     pub const MOST: usize = 4_096;
 
@@ -77,6 +94,17 @@ impl NoteMoves {
         self
     }
 
+    /// How likely the note is to play each time round, in percent. One at 0 never does.
+    pub fn chance(&self) -> u8 {
+        self.chance
+    }
+
+    /// Checked when the note joins a song.
+    pub fn with_chance(mut self, percent: u8) -> Self {
+        self.chance = percent;
+        self
+    }
+
     /// Returns the points that were there.
     fn replace(&mut self, kind: NoteMoveKind, points: Vec<(i64, i16)>) -> Vec<(i64, i16)> {
         let old = match kind {
@@ -95,9 +123,9 @@ impl NoteMoves {
             .sum()
     }
 
-    /// Whether there is nothing to keep: no points, and the note is on.
+    /// Whether there is nothing to keep: no points, and the note is on and always plays.
     pub fn is_empty(&self) -> bool {
-        self.count() == 0 && !self.off
+        self.count() == 0 && !self.off && self.chance == Self::ALWAYS
     }
 
     /// The value at a time in the note.
@@ -118,8 +146,8 @@ impl NoteMoves {
     /// The movements of both halves of a note that is cut at this time in it. The second half
     /// starts at the value that the note had there, to the nearest cent or percent.
     pub fn split(&self, at: i64) -> (Self, Self) {
-        let off = Self::default().with_on(!self.off);
-        let (mut first, mut second) = (off.clone(), off);
+        let same = Self::default().with_on(!self.off).with_chance(self.chance);
+        let (mut first, mut second) = (same.clone(), same);
         for kind in NoteMoveKind::ALL {
             let points = self.points(kind);
             if points.is_empty() {
@@ -146,6 +174,9 @@ impl NoteMoves {
 
     /// Whether a note in a song could have these.
     pub(crate) fn check(&self) -> Result<(), EditError> {
+        if self.chance > Self::ALWAYS {
+            return Err(EditError::BadChance);
+        }
         for kind in NoteMoveKind::ALL {
             let points = self.points(kind);
             let (times, values) = (0..Song::LONGEST, kind.values());
@@ -207,7 +238,14 @@ impl Clip {
         self.note_moves(id).is_none_or(NoteMoves::is_on)
     }
 
-    /// The notes that move by themselves or are off. A copy of what is shared here costs little.
+    /// How likely one of its notes is to play each time round, in percent. Also 100 for a note
+    /// that it does not have.
+    pub fn chance(&self, id: NoteId) -> u8 {
+        self.note_moves(id)
+            .map_or(NoteMoves::ALWAYS, NoteMoves::chance)
+    }
+
+    /// The notes that move by themselves, are off or do not always play. A copy of what is shared here costs little.
     pub fn moving_notes(&self) -> impl Iterator<Item = (NoteId, &Arc<NoteMoves>)> {
         self.note_moves.moves.iter().map(|(id, moves)| (*id, moves))
     }
@@ -252,6 +290,37 @@ impl Song {
     /// Whether a note is heard. Also true for a note that is not there.
     pub fn is_on(&self, id: NoteId) -> bool {
         self.note_moves(id).is_none_or(NoteMoves::is_on)
+    }
+
+    /// How likely a note is to play each time round, in percent. Also 100 for a note that is not
+    /// there.
+    pub fn chance(&self, id: NoteId) -> u8 {
+        self.note_moves(id)
+            .map_or(NoteMoves::ALWAYS, NoteMoves::chance)
+    }
+
+    /// Whether any note does not always play.
+    pub fn has_chances(&self) -> bool {
+        let mut notes = self.all_clips().flat_map(|(_, clip)| clip.moving_notes());
+        notes.any(|(_, moves)| moves.chance != NoteMoves::ALWAYS)
+    }
+
+    /// The number that decides, with the id of a note and how often the song has gone round,
+    /// whether that note plays. See [`Command::SetChanceSeed`].
+    pub fn chance_seed(&self) -> u32 {
+        self.chance_seed
+    }
+
+    /// See [`Command::SetChance`].
+    pub(crate) fn set_chance(&mut self, id: NoteId, percent: u8) -> Result<Command, EditError> {
+        let clip_id = self.clip_with(id)?;
+        let clip = self.clip(clip_id).ok_or(EditError::MissingClip)?;
+        let was = clip.chance(id);
+        let moves = clip.note_moves(id).cloned().unwrap_or_default();
+        let moves = moves.with_chance(percent);
+        moves.check()?;
+        self.clip_mut(clip_id)?.set_note_moves(id, moves);
+        Ok(Command::SetChance(id, was))
     }
 
     /// See [`Command::SwitchNote`].
@@ -705,5 +774,110 @@ mod tests {
         assert!(!history.song().is_on(id));
         assert!(history.undo());
         assert!(history.song().is_on(id) && history.song().note(id).is_some());
+    }
+
+    #[test]
+    fn a_note_always_plays_until_it_is_given_a_chance() {
+        let (mut song, ids) = song(&[note(60, 0, 4), note(64, 0, 4)]);
+        let original = song.clone();
+        assert_eq!(song.chance(ids[0]), NoteMoves::ALWAYS);
+        assert!(!song.has_chances());
+        let back = song.apply(Command::SetChance(ids[0], 40)).unwrap();
+        assert_eq!(back, Command::SetChance(ids[0], 100));
+        assert_eq!((song.chance(ids[0]), song.chance(ids[1])), (40, 100));
+        assert!(song.has_chances());
+        assert_ne!(song, original, "it is part of the song");
+        assert!(song.is_on(ids[0]), "it is still on");
+        song.apply(back).unwrap();
+        assert_eq!(song, original);
+        assert_eq!(song.note_moves(ids[0]), None, "nothing is left behind");
+
+        for (id, chance, error) in [
+            (ids[0], 101, EditError::BadChance),
+            (ids[0], 255, EditError::BadChance),
+            (NoteId::new(99), 50, EditError::MissingNote),
+        ] {
+            assert_eq!(song.apply(Command::SetChance(id, chance)), Err(error));
+        }
+        let moves = Box::new(NoteMoves::default().with_chance(101));
+        let new = Command::AddMovingNote(CLIP, song.new_note_id(), note(70, 0, 1), moves);
+        assert_eq!(song.apply(new), Err(EditError::BadChance));
+        assert_eq!(song, original);
+    }
+
+    #[test]
+    fn a_chance_stays_through_edits_and_both_halves_have_it() {
+        let (mut song, ids) = song(&[note(60, 0, 4)]);
+        song.apply(Command::SetChance(ids[0], 0)).unwrap();
+        song.apply(Command::SwitchNote(ids[0], false)).unwrap();
+        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![(0, 5)]))
+            .unwrap();
+        song.apply(Command::SetNoteMoves(ids[0], Pitch, vec![]))
+            .unwrap();
+        song.apply(Command::SwitchNote(ids[0], true)).unwrap();
+        song.apply(Command::ChangeNote(ids[0], note(61, 4, 2)))
+            .unwrap();
+        let back = song.apply(Command::RemoveNote(ids[0])).unwrap();
+        song.apply(back).unwrap();
+        assert_eq!(song.chance(ids[0]), 0);
+        let (first, second) = NoteMoves::default().with_chance(30).split(20);
+        assert_eq!((first.chance(), second.chance()), (30, 30));
+        assert!(!first.is_empty() && first.count() == 0);
+    }
+
+    #[test]
+    fn copies_of_a_part_keep_the_chances_of_its_notes() {
+        let bar = fq_time::bar_start(1);
+        let (mut song, ids) = song(&[note(60, 0, 4)]);
+        song.apply(Command::SetChance(ids[0], 40)).unwrap();
+        let source = song.clip(CLIP).unwrap().clone();
+        let copy = Placed {
+            track: track(),
+            times: ClipTimes::new(4 * bar, bar),
+            what: What::Copy(Box::new(source)),
+        };
+        for command in song.place(&[copy]).unwrap() {
+            song.apply(command).unwrap();
+        }
+        let chances: Vec<_> = song.notes().map(|(id, _)| song.chance(id)).collect();
+        assert_eq!(chances, [40, 40]);
+    }
+
+    #[test]
+    fn dragging_a_chance_is_one_undo_step() {
+        let (song, ids) = song(&[note(60, 0, 4), note(64, 0, 4)]);
+        let mut history = History::new(song);
+        let before = history.song().clone();
+        history.apply(Command::SetChanceSeed(7)).unwrap();
+        for chance in (20..100).rev() {
+            for id in &ids {
+                history.apply(Command::SetChance(*id, chance)).unwrap();
+            }
+        }
+        history.end_step();
+        assert_eq!(history.song().chance(ids[1]), 20);
+        assert!(history.undo());
+        assert_eq!(*history.song(), before);
+        assert_eq!(history.song().chance_seed(), 0);
+        assert!(!history.can_undo());
+        // Back where it began, there is nothing to undo.
+        history.apply(Command::SetChance(ids[0], 50)).unwrap();
+        history.apply(Command::SetChance(ids[0], 100)).unwrap();
+        history.end_step();
+        assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn the_seed_counts_only_in_a_song_with_chances() {
+        let (mut song, ids) = song(&[note(60, 0, 4)]);
+        let original = song.clone();
+        let back = song.apply(Command::SetChanceSeed(5)).unwrap();
+        assert_eq!(back, Command::SetChanceSeed(0));
+        assert_eq!(song.chance_seed(), 5);
+        assert_eq!(song, original, "it sounds the same");
+        song.apply(Command::SetChance(ids[0], 50)).unwrap();
+        let other = song.clone();
+        song.apply(back).unwrap();
+        assert_ne!(song, other, "other notes may play");
     }
 }

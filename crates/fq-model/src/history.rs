@@ -275,6 +275,10 @@ impl History {
             Command::SwitchNote(id, on) => {
                 self.song.note(*id).is_some() && self.song.is_on(*id) == *on
             }
+            Command::SetChance(id, percent) => {
+                self.song.note(*id).is_some() && self.song.chance(*id) == *percent
+            }
+            Command::SetChanceSeed(seed) => self.song.chance_seed() == *seed,
             Command::ChangeClip(id, track, times) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.times() == *times)
@@ -419,6 +423,7 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         (Command::SetNoteMoves(a, x, _), Command::SetNoteMoves(b, y, _)) => (a, x) == (b, y),
         (Command::RemoveNote(a), Command::SetNoteMoves(b, ..)) => a == b,
         (Command::SwitchNote(a, _) | Command::RemoveNote(a), Command::SwitchNote(b, _)) => a == b,
+        (Command::SetChance(a, _) | Command::RemoveNote(a), Command::SetChance(b, _)) => a == b,
         (Command::ChangeClip(a, ..) | Command::RemoveClip(a), Command::ChangeClip(b, ..)) => a == b,
         (
             Command::ChangeSoundClip(a, ..) | Command::RemoveClip(a),
@@ -441,6 +446,7 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
         (Command::SetTempo(_), Command::SetTempo(_))
         | (Command::SetSwing(_), Command::SetSwing(_))
+        | (Command::SetChanceSeed(_), Command::SetChanceSeed(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,
         // The same line, typed in again.
