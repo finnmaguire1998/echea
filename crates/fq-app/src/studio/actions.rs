@@ -22,6 +22,7 @@ use crate::{
     actions::{Entry, Keys, RECENT, all, find},
     drop::Over,
     effect_row::{self, Request as AskedOfRow},
+    mixer::Asked as InStrip,
     mixer::Request,
     recent_file,
     reshape::ToolKind,
@@ -490,6 +491,7 @@ impl<O: Output> Studio<O> {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
             ActionId::ShareLast => "Share last export",
+            ActionId::CheckSong => "Check the song",
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
@@ -504,6 +506,10 @@ impl<O: Output> Studio<O> {
                 let out = self.has_window(Place::Sound);
                 return either(out, "Put Sound back", "Open Sound in its own window");
             }
+            ActionId::ShowWords => "Show Words",
+            ActionId::WordsFull => "Show words in the full window",
+            ActionId::MarkLine => "Start this line of the words here",
+            ActionId::LineBar => "Type the bar of this line of the words",
             ActionId::MixerWindow => {
                 let out = self.has_window(Place::Mixer);
                 return either(
@@ -631,6 +637,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
             ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(kind) if kind == fq_devices::compressor::ID => "Add a compressor",
+            ActionId::AddEffect(kind) if kind == fq_devices::limiter::ID => "Add a limiter",
             ActionId::AddEffect(kind) if kind == fq_devices::equaliser::ID => "Add an equaliser",
             ActionId::AddEffect(kind) if kind == fq_devices::soften_s::ID => "Add Soften S",
             ActionId::AddEffect(kind) if kind == fq_devices::cloud::ID => "Add a cloud",
@@ -1057,6 +1064,19 @@ impl<O: Output> Studio<O> {
         match self.mixer.respond(id, action) {
             Some(Request::Mute(_)) => return Some(ActionId::MuteTrack),
             Some(Request::Solo(_)) => return Some(ActionId::Solo),
+            Some(Request::Effect(place, asked)) => {
+                return match asked {
+                    InStrip::Add(kind) => Some(ActionId::AddEffect(kind)),
+                    InStrip::Paste => Some(ActionId::PasteEffect),
+                    InStrip::Switch(_) => Some(ActionId::Effect(crate::effect_row::Choice::Switch)),
+                    InStrip::Open(row) => {
+                        let effect = self.mixer.effect(place, row);
+                        effect.map(|fx| ActionId::ShowEffect(fx.id))
+                    }
+                    // A drag and the keys that move, which have no button.
+                    InStrip::Lift(_) | InStrip::Drop(..) | InStrip::Step(..) => None,
+                };
+            }
             _ => {}
         }
         let ids = &self.ids;
@@ -1086,6 +1106,8 @@ impl<O: Output> Studio<O> {
                         window_action(self.shell_ref().shown_panel()),
                     ),
                     (ids.show_keys, ActionId::ShowKeys),
+                    (self.words.open_full, ActionId::WordsFull),
+                    (self.words.close, ActionId::WordsFull),
                     (self.instruments.close(), ActionId::Instruments),
                 ];
                 let button = buttons.into_iter().find(|(button, _)| *button == id);
@@ -1150,6 +1172,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(WORDS) if id == ids.tabs => Some(ActionId::ShowWords),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
                 preset.map(ActionId::Preset)
@@ -1230,10 +1253,13 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        if self.shell().is_feedback_open() {
+        if self.shell().is_feedback_open() || self.shell().is_check_open() {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
+            return false;
+        }
+        if !self.words_allow(action) {
             return false;
         }
         if action.is_for_grid() && !self.grid_has_keys(action) {
@@ -1282,6 +1308,7 @@ impl<O: Output> Studio<O> {
             self.ids.length_field,
             self.ids.position_field,
             self.instruments.field(),
+            self.words.typing,
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
     }
@@ -1384,10 +1411,14 @@ impl<O: Output> Studio<O> {
             ActionId::SaveClipMidi => self.save_clip_midi(),
             ActionId::SaveSongMidi => self.save_song_midi(),
             ActionId::Export => {
-                self.export_or_cancel();
+                self.export_or_cancel(text);
                 return false;
             }
             ActionId::ShareLast => self.open_share_menu(),
+            ActionId::CheckSong => {
+                self.open_check(false, text);
+                return true;
+            }
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
@@ -1436,6 +1467,16 @@ impl<O: Output> Studio<O> {
             ActionId::ShowNotes => self.reveal_panel(NOTES, false),
             ActionId::ShowSound => self.reveal_panel(SOUND, false),
             ActionId::ShowMixer => self.show_mixer(),
+            ActionId::ShowWords => self.open_words(text),
+            ActionId::WordsFull => {
+                if self.shell().is_words_full() {
+                    self.close_words_full(text);
+                } else {
+                    self.open_words_full(text);
+                }
+            }
+            ActionId::MarkLine => self.mark_line(),
+            ActionId::LineBar => self.type_line_bar(text),
             ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
             ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),

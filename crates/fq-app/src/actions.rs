@@ -9,7 +9,7 @@ use crate::auto_grid::Auto;
 use fq_devices::{
     arpeggiator, cloud, compressor, crush, drive,
     drum::DrumKind,
-    drum_kit, echo, equaliser, filter, halo, one_drum,
+    drum_kit, echo, equaliser, filter, halo, limiter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, smear, soften_s, tone, utility,
 };
@@ -182,12 +182,22 @@ pub enum ActionId {
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
+    /// List what may be wrong with the song, without exporting it.
+    CheckSong,
     StartEmpty,
     Find,
     SendFeedback,
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// Show the words of the song, with the keyboard in them.
+    ShowWords,
+    /// Show the words over the whole window.
+    WordsFull,
+    /// Start the caret's line of the words at the bar that is playing.
+    MarkLine,
+    /// Type the bar of the caret's line of the words.
+    LineBar,
     /// Give the Mixer a window of its own, or put it back in its tab.
     MixerWindow,
     /// The same for the notes.
@@ -352,12 +362,17 @@ pub fn all() -> Vec<ActionId> {
         FindSound,
         Export,
         ShareLast,
+        CheckSong,
         StartEmpty,
         Find,
         SendFeedback,
         ShowNotes,
         ShowSound,
         ShowMixer,
+        ShowWords,
+        WordsFull,
+        MarkLine,
+        LineBar,
         MixerWindow,
         NotesWindow,
         SoundWindow,
@@ -456,6 +471,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(crush::ID),
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
+        AddEffect(limiter::ID),
         AddEffect(equaliser::ID),
         AddEffect(soften_s::ID),
         AddEffect(cloud::ID),
@@ -531,12 +547,17 @@ impl ActionId {
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
+            Self::CheckSong => "song.check",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::ShowWords => "view.words",
+            Self::WordsFull => "view.words_full",
+            Self::MarkLine => "words.mark_line",
+            Self::LineBar => "words.line_bar",
             Self::MixerWindow => "view.mixer_window",
             Self::NotesWindow => "view.notes_window",
             Self::SoundWindow => "view.sound_window",
@@ -631,6 +652,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
+            Self::AddEffect(kind) if kind == limiter::ID => "effects.add_limiter",
             Self::AddEffect(kind) if kind == equaliser::ID => "effects.add_equaliser",
             Self::AddEffect(kind) if kind == soften_s::ID => "effects.add_soften_s",
             Self::AddEffect(kind) if kind == cloud::ID => "effects.add_cloud",
@@ -729,12 +751,17 @@ impl ActionId {
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
+            | Self::CheckSong
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::ShowWords
+            | Self::WordsFull
+            | Self::MarkLine
+            | Self::LineBar
             | Self::MixerWindow
             | Self::NotesWindow
             | Self::SoundWindow
@@ -846,12 +873,17 @@ impl ActionId {
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
+            Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::ShowWords => "lyrics sing text type",
+            Self::WordsFull => "lyrics sing large big screen karaoke",
+            Self::MarkLine => "lyrics tap time bar",
+            Self::LineBar => "lyrics move time number",
             Self::MixerWindow | Self::NotesWindow | Self::SoundWindow => {
                 "separate second screen pop out detach float dock"
             }
@@ -959,6 +991,9 @@ impl ActionId {
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
             }
+            Self::AddEffect(kind) if kind == limiter::ID => {
+                "loud louder maximise peak ceiling master dynamics fx"
+            }
             Self::AddEffect(kind) if kind == soften_s::ID => {
                 "de-esser deesser sibilance harsh sharp voice vocal fx"
             }
@@ -1057,6 +1092,7 @@ impl ActionId {
             Self::ShowNotes => letter('1'),
             Self::ShowSound => letter('2'),
             Self::ShowMixer => letter('3'),
+            Self::MarkLine => command(Key::Enter),
             Self::ShowKeys => shifted('k'),
             Self::ZoomIn => letter(']'),
             Self::ZoomOut => letter('['),
@@ -1560,12 +1596,17 @@ mod tests {
             "clip.find_file",
             "song.export",
             "song.share_last",
+            "song.check",
             "song.start_empty",
             "view.find",
             "help.feedback",
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.words",
+            "view.words_full",
+            "words.mark_line",
+            "words.line_bar",
             "view.mixer_window",
             "view.notes_window",
             "view.sound_window",
@@ -1737,6 +1778,7 @@ mod tests {
             "effects.add_crush",
             "effects.add_drive",
             "effects.add_compressor",
+            "effects.add_limiter",
             "effects.add_equaliser",
             "effects.add_soften_s",
             "effects.add_cloud",

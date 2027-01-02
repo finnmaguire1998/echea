@@ -12,7 +12,11 @@ The project owner approved this look on 29 December 2026. Open [approved-look.ht
 - **Icons for familiar actions,** 16 points across with strokes of 1.25. Words for the rest.
 - **Small, exact type** in the system font. Digits all have the same width.
 - **No glow, no bright gradients, and no piano keyboard beside the notes.**
-- **Short, calm movement:** 120 to 250 ms, and none while dragging, typing, scrolling or editing notes.
+- **Short, calm movement:** 120 to 280 ms. Nothing follows behind while you drag, type or scroll: what you hold moves with the pointer.
+- **Edits glide.** Quantise, a note tool, Undo and Redo slide notes to their places over 0.2 s, and Undo and Redo outline them for about a second. An added note grows over 0.14 s, a deleted one fades over 0.18 s, and a copy of a note or clip comes out of its original over 0.22 s. A clip that is dragged rises on a soft shadow and settles when let go. The notes can be edited from the first frame, where they are going.
+- **The view glides** only when you ask it to fit (⌘9, over 0.28 s) and when it turns a page to keep up with the song (0.26 s). Scrolling or zooming takes over at once.
+- **Mute, solo and the loop fade.** A silenced track sinks back over 0.2 s, and the rows outside the loop dim to half over 0.22 s. The playhead fades away over 0.25 s on Stop. While recording, the record light swells once every 2 s and never goes out.
+- **Reduce motion** (the Mac's setting): nothing slides, grows, rises or swells, and fades stay.
 - **Notes and clips may fade while the song plays.** Notes that are not heard dim by 30% and clips by 20%, over 0.25 s. What is heard returns to its normal colour over 0.15 s and dims again over 0.5 s, and everything is back within 0.4 s of Stop. Nothing gets brighter than it is when stopped, and chosen or dragged notes never change.
 - **The compressor's picture moves with the sound,** as [compressor.png](compressor.png) shows. It holds the last four seconds, which drift to the left while the song plays or while the card's level is up, and otherwise stand still. It is information, so it also moves with Reduce motion. Soft tints of the track's colour, and no glow or flashing.
 - **The equaliser uses the Filter's panel,** as [equaliser.png](equaliser.png) shows. Its points are white, so that they stand out from the line, and only the chosen one is filled. The sound behind the line in the third picture comes later.

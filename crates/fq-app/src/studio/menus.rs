@@ -27,10 +27,13 @@ impl<O: Output> Studio<O> {
     }
 
     /// Whether choosing this from the menu bar would do anything.
-    fn can_choose(&mut self, action: ActionId) -> bool {
+    pub(super) fn can_choose(&mut self, action: ActionId) -> bool {
         // Only what changes the message.
-        if self.shell().is_feedback_open() {
+        if self.shell().is_feedback_open() || self.shell().is_check_open() {
             return edits_text(action);
+        }
+        if !self.words_allow(action) {
+            return false;
         }
         if self.is_in_text() && action.is_for_grid() {
             // They change the text.
@@ -57,11 +60,14 @@ impl<O: Output> Studio<O> {
             modifiers: Default::default(),
             repeat: false,
         };
-        if self.shell().is_feedback_open() {
+        if self.shell().is_feedback_open() || self.shell().is_check_open() {
             // The message knows the usual keys, whatever people chose.
             let usual = menu_bar::key_press(action, true, &Shortcuts::default());
             let press = usual.filter(|_| edits_text(action));
             return press.is_some_and(|press| self.event(&press, text));
+        }
+        if !self.words_allow(action) {
+            return false;
         }
         let closed = self.tree.popup().is_some() && self.event(&close, text);
         if let Some(press) = menu_bar::key_press(action, self.is_in_text(), &self.shortcuts) {

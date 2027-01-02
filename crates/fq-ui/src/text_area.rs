@@ -21,6 +21,23 @@ const INSET: f32 = 6.0;
 /// The most changes that can be undone.
 const MOST_UNDOS: usize = 200;
 
+/// How wide the margin is, when there is one.
+pub const MARGIN: f32 = 48.0;
+/// The most digits that can be typed in the margin.
+const DIGITS: usize = 4;
+
+/// A column at the left with a number for each line that was typed, which a click changes.
+struct Margin {
+    /// One for each line. `None` shows as a dash.
+    numbers: Vec<Option<i64>>,
+    /// The line whose number is being typed, and what has been typed.
+    typing: Option<(usize, String)>,
+    /// What was typed last, until it is taken.
+    typed: Option<(usize, Option<i64>)>,
+    /// Each number that shows, and how far down the text it is.
+    shaped: Vec<(f32, TextLayout)>,
+}
+
 /// What the last change did, so that a run of the same kind is undone at once.
 #[derive(Clone, Copy, PartialEq)]
 enum Change {
@@ -57,6 +74,11 @@ pub struct TextArea {
     /// Whether the caret and the selection show.
     active: bool,
     dragging: bool,
+    /// Someone else keeps the undo steps, and may want Command with Return.
+    handed_on: bool,
+    margin: Option<Margin>,
+    /// The line, counted from 0, that is lit.
+    lit: Option<usize>,
 }
 
 impl TextArea {
@@ -81,7 +103,130 @@ impl TextArea {
             follow: true,
             active: true,
             dragging: false,
+            handed_on: false,
+            margin: None,
+            lit: None,
         }
+    }
+
+    /// Leaves undo, redo and Command with Return to whatever is around it.
+    pub fn without_undo(mut self) -> Self {
+        self.handed_on = true;
+        self
+    }
+
+    /// Adds a column of numbers at the left, one for each line. A click on one lets another
+    /// be typed, and Return then sends [`Action::Submitted`].
+    pub fn margin(mut self) -> Self {
+        self.margin = Some(Margin {
+            numbers: Vec::new(),
+            typing: None,
+            typed: None,
+            shaped: Vec::new(),
+        });
+        self
+    }
+
+    /// Replaces the text, without saying so. The caret stays as near as it can.
+    pub fn set_text(&mut self, text: &str) {
+        if self.edit.text() == text {
+            return;
+        }
+        let mut caret = self.edit.caret().min(text.len());
+        while !text.is_char_boundary(caret) {
+            caret -= 1;
+        }
+        self.edit.select_all();
+        self.edit.insert(text);
+        self.edit.set_selection(caret, caret);
+        self.shaped = None;
+        self.joins = None;
+        self.column = None;
+        if let Some(margin) = &mut self.margin {
+            margin.typing = None;
+        }
+    }
+
+    pub fn set_numbers(&mut self, numbers: Vec<Option<i64>>) {
+        if let Some(margin) = &mut self.margin {
+            margin.numbers = numbers;
+        }
+    }
+
+    pub fn set_lit(&mut self, line: Option<usize>) {
+        self.lit = line;
+    }
+
+    /// The line that the caret is in, counted from 0.
+    pub fn caret_line(&self) -> usize {
+        let before = &self.edit.text()[..self.edit.caret()];
+        before.matches('\n').count()
+    }
+
+    /// Where a line starts in the text.
+    fn line_start(&self, line: usize) -> Option<usize> {
+        let text = self.edit.text();
+        let breaks = text.match_indices('\n').map(|(at, _)| at + 1);
+        std::iter::once(0).chain(breaks).nth(line)
+    }
+
+    /// Puts the caret at the start of a line, if there is such a line.
+    pub fn go_to_line(&mut self, line: usize) {
+        if let Some(start) = self.line_start(line) {
+            self.select_to(start, false);
+            self.side = CaretSide::Next;
+        }
+    }
+
+    /// Starts typing the number of a line.
+    pub fn type_number(&mut self, line: usize) {
+        self.go_to_line(line);
+        if let Some(margin) = &mut self.margin {
+            margin.typing = Some((line, String::new()));
+        }
+    }
+
+    /// The line and the number that were typed in the margin, once. No number means that the
+    /// line is to have none.
+    pub fn take_number(&mut self) -> Option<(usize, Option<i64>)> {
+        self.margin.as_mut()?.typed.take()
+    }
+
+    fn margin_width(&self) -> f32 {
+        if self.margin.is_some() { MARGIN } else { 0.0 }
+    }
+
+    /// Takes the keys and the text while a number is being typed. Returns `None` if none is.
+    fn number_event(&mut self, ctx: &mut EventCtx, event: &Event) -> Option<Handled> {
+        let margin = self.margin.as_mut()?;
+        let (line, typed) = margin.typing.as_mut()?;
+        match event {
+            Event::Text(text) => {
+                let digits = text.chars().filter(char::is_ascii_digit);
+                let room = DIGITS - typed.len();
+                typed.extend(digits.take(room));
+            }
+            Event::KeyDown { key, modifiers, .. } if !modifiers.command => match key {
+                Key::Enter => {
+                    margin.typed = Some((*line, typed.parse().ok()));
+                    margin.typing = None;
+                    ctx.emit(Action::Submitted);
+                }
+                Key::Escape => margin.typing = None,
+                Key::Backspace => {
+                    typed.pop();
+                }
+                Key::Tab => return Some(Handled::No),
+                _ => {}
+            },
+            Event::PointerDown { .. } | Event::FocusLost => {
+                margin.typing = None;
+                return None;
+            }
+            _ => return None,
+        }
+        ctx.redraw();
+        Some(Handled::Yes)
     }
 
     /// Makes it no higher than this.
@@ -311,6 +456,9 @@ impl TextArea {
         } = modifiers;
         if let Key::Character(letter) = key {
             if command {
+                if letter == 'z' && self.handed_on {
+                    return Handled::No;
+                }
                 if !matches!(letter, 'a' | 'c' | 'x' | 'v' | 'z') {
                     return Handled::No;
                 }
@@ -337,6 +485,7 @@ impl TextArea {
         let line = command && !word;
         let column = self.column.take();
         match key {
+            Key::Enter if command && self.handed_on => return Handled::No,
             Key::Enter => self.insert("\n", Change::Other, ctx),
             Key::Space => {}
             Key::Backspace | Key::Delete => {
@@ -396,7 +545,7 @@ impl TextArea {
     /// The place in the text under the pointer.
     fn under(&mut self, point: [f32; 2], text: &mut TextSystem) -> (usize, CaretSide) {
         let layout = self.shape(text);
-        let x = point[0] - look::PADDING;
+        let x = point[0] - look::PADDING - self.margin_width();
         let y = point[1] - INSET + self.scroll;
         Self::place(&layout, [x, y.clamp(0.0, (layout.height() - 1.0).max(0.0))])
     }
@@ -452,6 +601,49 @@ impl TextArea {
         ]
     }
 
+    /// Shapes the numbers of the lines that show.
+    fn shape_numbers(&mut self, layout: &TextLayout, text: &mut TextSystem) {
+        let Some(margin) = &mut self.margin else {
+            return;
+        };
+        margin.shaped.clear();
+        let typed = self.edit.text();
+        if typed.is_empty() {
+            return;
+        }
+        // The last line that starts above the top, so that a wrapped line keeps its number.
+        let mut offset = 0;
+        for (line, words) in typed.split('\n').enumerate() {
+            let top = layout.caret(offset, CaretSide::Next).y;
+            offset += words.len() + 1;
+            if top - self.scroll > self.shown {
+                break;
+            }
+            let number = match &margin.typing {
+                Some((typing, digits)) if *typing == line => format!("{digits}_"),
+                _ => match margin.numbers.get(line).copied().flatten() {
+                    Some(number) => number.to_string(),
+                    None => "–".into(),
+                },
+            };
+            let shaped = text.layout(&number, look::SMALL_TEXT, None);
+            if top - self.scroll >= -shaped.height() {
+                margin.shaped.push((top, shaped));
+            }
+        }
+    }
+
+    /// The line whose number is at this height in the box.
+    fn number_at(&mut self, y: f32, text: &mut TextSystem) -> Option<usize> {
+        if self.edit.text().is_empty() {
+            return None;
+        }
+        let layout = self.shape(text);
+        let (offset, _) = Self::place(&layout, [0.0, y - INSET + self.scroll]);
+        let below = y - INSET + self.scroll >= layout.height();
+        (!below).then(|| self.edit.text()[..offset].matches('\n').count())
+    }
+
     fn furthest(&self) -> f32 {
         let height = self.shaped.as_ref().map_or(0.0, TextLayout::height);
         (height + 2.0 * INSET - self.shown).max(0.0)
@@ -476,7 +668,7 @@ impl Widget for TextArea {
 
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
-        let width = (max.w - 2.0 * look::PADDING).max(0.0);
+        let width = (max.w - 2.0 * look::PADDING - self.margin_width()).max(0.0);
         if width != self.width {
             (self.width, self.shaped, self.shaped_placeholder) = (width, None, None);
         }
@@ -492,10 +684,24 @@ impl Widget for TextArea {
             self.scroll = self.scroll.max(below).min(caret.y);
         }
         self.scroll = self.scroll.clamp(0.0, self.furthest());
+        self.shape_numbers(&layout, ctx.text);
         size
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        if let Some(handled) = self.number_event(ctx, event) {
+            return handled;
+        }
+        if let Event::PointerDown { point, .. } = event
+            && point[0] < self.margin_width()
+        {
+            if let Some(line) = self.number_at(point[1], ctx.text) {
+                ctx.request_focus();
+                self.type_number(line);
+                ctx.redraw();
+            }
+            return Handled::Yes;
+        }
         match event {
             Event::PointerDown {
                 point,
@@ -546,8 +752,35 @@ impl Widget for TextArea {
         let (Some(layout), Some(placeholder)) = (&self.shaped, &self.shaped_placeholder) else {
             return;
         };
-        let origin = [rect.x + look::PADDING, rect.y + INSET - self.scroll];
+        let left = rect.x + look::PADDING + self.margin_width();
+        let origin = [left, rect.y + INSET - self.scroll];
         let [x, y] = origin;
+        if let Some(margin) = &self.margin {
+            scene.push_clip(Rect::new(
+                rect.x,
+                rect.y + 1.0,
+                rect.w,
+                (rect.h - 2.0).max(0.0),
+            ));
+            for (top, number) in &margin.shaped {
+                scene.push(Primitive::Text {
+                    layout: number.clone(),
+                    origin: [x - look::PADDING - number.width(), y + top],
+                    color: theme.faint_text(),
+                });
+            }
+            scene.pop_clip();
+        }
+        if let Some(start) = self.lit.and_then(|line| self.line_start(line)) {
+            let end = self.edit.text()[start..].find('\n');
+            let end = end.map_or(self.edit.text().len(), |at| start + at);
+            let top = layout.caret(start, CaretSide::Next).y;
+            let last = layout.caret(end, CaretSide::Previous);
+            let area = Rect::new(rect.x + 1.0, y + top, rect.w - 2.0, last.y + last.h - top);
+            scene.push_clip(rect);
+            scene.fill(area, 0.0, theme.control_hovered());
+            scene.pop_clip();
+        }
         // One extra point on each side leaves room for the caret.
         scene.push_clip(Rect::new(
             x - 1.0,
@@ -655,6 +888,37 @@ mod tests {
             let line = layout.caret(0, CaretSide::Next).h;
             (layout.height() / line).round() as usize
         }
+    }
+
+    #[test]
+    fn a_margin_takes_a_number_for_a_line() {
+        let widget = TextArea::new("Words", "", 2000).without_undo().margin();
+        let (f, id) = Fixture::with(widget);
+        let mut area = Area { f, id };
+        area.paste("one\ntwo");
+        let line = {
+            let layout = area.widget().shaped.as_ref().unwrap();
+            layout.caret(0, CaretSide::Next).h
+        };
+        let at = area.f.tree.rect(id);
+        area.f.send(Event::PointerDown {
+            point: [at.x + 10.0, at.y + INSET + 1.5 * line],
+            clicks: 1,
+            modifiers: NONE,
+        });
+        area.type_text("1x7");
+        assert_eq!(area.text(), "one\ntwo");
+        area.key(Key::Backspace, NONE);
+        area.type_text("2");
+        let out = area.f.key(Key::Enter, NONE);
+        assert_eq!(actions(out), [Action::Submitted]);
+        let widget = area.f.tree.get_mut::<TextArea>(id).unwrap();
+        assert_eq!(widget.take_number(), Some((1, Some(12))));
+        assert_eq!(widget.take_number(), None);
+        // Undo and Command with Return are left for others.
+        assert!(!area.command('z').used);
+        assert!(!area.f.key(Key::Enter, COMMAND).used);
+        assert_eq!(area.text(), "one\ntwo");
     }
 
     const LONG: &str = "one two three four five six seven eight nine ten eleven twelve \

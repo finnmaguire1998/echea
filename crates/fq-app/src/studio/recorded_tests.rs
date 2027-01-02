@@ -223,7 +223,7 @@ fn it_says_which_recordings_are_missing_and_plays_the_others() {
     let why = "The recordings of “Concert grand” are missing, so “Track 1” is silent.";
     assert_eq!(t.status(), why);
     assert_eq!(t.level_of_letter(), 0.0);
-    t.export();
+    t.export_anyway();
     t.export_to(folder.join("Tune.wav"));
     t.finish();
     let why = t.press("There is nothing to export", "OK");

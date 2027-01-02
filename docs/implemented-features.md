@@ -39,6 +39,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - You can keep working while it exports, see how far it has got, and cancel it.
 - Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
 - After an export, Share beside the message, or "Share last export…" in the File menu, opens SoundCloud's upload page with the file ready to drag on, offers the Mac's own ways to send it, or shows it in Finder.
+- Before an export, a short list names what may be wrong: a missing sound, a level over 0 dB when last played, a solo, muted tracks or drum pads, effects that are off or cannot be played, empty bars at the start and sound after the loop. Press a line to go there, or "Export anyway". It stays away when there is nothing to say, and a song can be told not to mention muted tracks. "Check the song" in Find opens it at any time.
 
 ## Playing the song
 
@@ -83,6 +84,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Balance every track in one place, with a strip for each and one for the whole song.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
+- Each strip lists its track's effects. Press a dot to turn one off or on, or a name to open its card. Drag a name to change the order or to move it to another track (Option copies it), and add one with "+". With the keyboard, ⌘ and an arrow moves the chosen name. In a low window the list is one line with a menu.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
@@ -99,6 +101,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - In a small window, the song shrinks to one track, with a menu to choose which.
 - Double-click an empty place to add a clip. Move, trim, repeat or delete clips by mouse or keyboard.
 - Choose several clips and move them together, or copy, cut, paste and duplicate them. Split a clip at the cursor (⌘T).
+
+## Words
+
+- Type or paste the words of a song in the Words panel, found with Find. Each line of text is a line of the song, and they are saved with it, with undo.
+- While the song plays, ⌘Return starts the caret's line at that bar and goes to the next. Click the number beside a line to type its bar.
+- The present line shows large, with the next two in grey, beside the typing or over the whole window with the bar and the record light.
 
 ## Piano roll
 
@@ -261,6 +269,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder. Turn up Growl to feed the sound back into itself, until it snarls and rings. Drive and Tone change the growl.
 - **Utility:** level, width and keeping the bass in the middle.
+- **Limiter:** makes a sound louder while no peak passes a ceiling. Its picture shows the last four seconds, the ceiling and what is being held back. Drag up or down on it to move the ceiling.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
 - **Equaliser:** draw how loud each part of a sound is, from the lowest to the highest. Double-click the picture to add a point, up to eight, and drag it. Scroll over a point to make it wider or narrower. Each point has one of six types, and a sentence says what it does. Press Listen to hear only the part that the chosen point is about.
 - **Soften S:** calms sharp S and T sounds in a voice, only while they last. Its picture marks each sharp moment of the last two seconds. Set how far to turn them down, where the sharp sounds start and how sharp a sound must be, and press "Hear what goes" to hear only what is taken away.
@@ -289,6 +298,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 ## Window and appearance
 
+- What an edit changed glides or fades into place, so you can follow it, and so does the view when it fits the song. With "Reduce motion" on in System Settings, nothing slides.
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
 - "Match the Mac", beside the themes, turns the app light and dark with the Mac. In the dark it uses Charcoal or Black, whichever you used last.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.

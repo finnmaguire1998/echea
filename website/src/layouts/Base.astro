@@ -1,4 +1,6 @@
 ---
+import { sitemap } from '../sitemap.js';
+
 interface Props {
   title: string;
   description: string;
@@ -7,8 +9,9 @@ interface Props {
 }
 const { title, description, page } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const pages = [['features/', 'Features'], ['compare/', 'Compare'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['roadmap/', 'Roadmap'], ['changelog/', 'Changelog'], ['help/', 'Help']];
-const current = (path: string) => (path === page || (path === 'help/' && page.startsWith(path)) ? 'page' : undefined);
+const current = (path: string) => (path === page ? 'page' : undefined);
+const isPage = (path: string) => !path.includes('#') && !path.startsWith('https:');
+const to = (path: string) => (path.startsWith('https:') ? path : `${base}${path}`);
 ---
 
 <!doctype html>
@@ -23,6 +26,7 @@ try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.do
 </script>
 <title>{title}</title>
 <meta name="description" content={description}>
+<link rel="stylesheet" href={`${base}menu.css`}>
 <link rel="icon" type="image/svg+xml" href={`${base}icon.svg`}>
 <style is:global>
 /* Blue and the track colours are the app's own, from its Charcoal and Light themes. */
@@ -72,11 +76,6 @@ header .name,header .code{display:flex;align-items:center;min-height:44px}
 header .name{gap:9px}.mark{width:24px;height:24px}
 .mark circle{fill:light-dark(#E3DAF2,#4A4163)}.mark circle:nth-child(2){fill:light-dark(#C3B2E2,#6C5E90)}.mark circle:nth-child(3){fill:light-dark(#8F78BE,#A792CD)}.mark circle:nth-child(4){fill:light-dark(#4B3A78,#EBE3F7)}
 header .code{margin-left:auto;justify-content:center;min-width:44px}
-header nav{display:flex;gap:clamp(0px,1.4vw,14px);overflow-x:auto;scrollbar-width:none;padding:4px}header nav::-webkit-scrollbar{display:none}
-header nav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(8px,1.3vw,12px);position:relative;white-space:nowrap;border-radius:99px}
-header nav a::before{content:"";position:absolute;inset:8px 0;z-index:-1;border-radius:99px;transition:background .25s}
-header nav a:focus-visible{outline-offset:-5px;border-radius:99px}
-header nav a[aria-current]{color:var(--ink)}header nav a[aria-current]::before{background:var(--tile)}
 #theme{width:44px;min-height:44px;flex:none;padding:0;background:none;color:var(--faint)}#theme:hover{background:var(--tile);color:var(--ink)}#theme[hidden]{display:block;visibility:hidden}
 #theme svg{width:18px;height:18px;margin:auto}#theme .moon,#theme[data-to=dark] .sun{display:none}#theme[data-to=dark] .moon{display:block}
 #menu{display:none}
@@ -88,11 +87,7 @@ html:not(.js) header .code{order:1}html:not(.js) #theme{order:2}html:not(.js) he
 #menu svg{width:22px;height:22px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
 #menu path{transform-origin:12px 12px;transition:transform .25s,opacity .15s}
 header.open #menu .one{transform:rotate(45deg) translateY(5px)}header.open #menu .bar{opacity:0}header.open #menu .two{transform:rotate(-45deg) translateY(-5px)}
-.js header nav{display:none}
-.js header.open nav{display:flex;flex-direction:column;align-items:stretch;gap:0;position:absolute;top:100%;left:0;right:0;height:calc(100vh - var(--bar));height:calc(100dvh - var(--bar));padding:12px max(7vw,24px);background:var(--bg)}
-header.open::before{background:var(--bg)}
-.js header nav a{font-size:30px;font-weight:600;letter-spacing:-.025em;min-height:68px;padding:0;border-radius:0;border-bottom:1px solid var(--line);color:var(--ink)}
-.js header nav a::before{display:none}.js header nav a[aria-current]{color:var(--ac)}
+
 }
 
 
@@ -226,13 +221,7 @@ kbd{font:inherit;font-size:20px;background:var(--tile);border-radius:8px;padding
 /* On the roadmap each part has its colour, and says how much is in it. */
 #all .list h3::before{content:"";display:inline-block;width:10px;height:10px;margin-right:9px;border-radius:50%;background:var(--c)}
 .list h3 span{color:var(--faint);font-weight:400}
-footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-size:13px;color:var(--faint)}footer .in{padding-block:22px 34px;display:flex;flex-wrap:wrap;align-items:center;gap:0 22px}footer span:first-child{margin-right:auto;padding-block:12px}footer a{text-decoration:none;padding-block:12px}footer a:hover{text-decoration:underline}
-
-/* The way on from the foot of a page. */
-.index a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 24px;align-items:baseline;padding-block:32px;border-block:1px solid var(--line);text-decoration:none}
-.index h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.025em;transition:color .2s}.index a:hover h2{color:var(--ac)}
-.index p{color:var(--faint);font-size:clamp(17px,1.6vw,21px)}
-
+footer{margin-top:clamp(80px,10vw,140px);border-top:1px solid var(--line);font-size:13px;color:var(--faint)}footer a{text-decoration:none}footer a:hover{color:var(--ink);text-decoration:underline}
 /* Names on the left, what is true of them on the right. */
 .spec{margin-top:clamp(28px,4vw,48px)}
 .spec>div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:4px 24px;padding-block:22px;border-top:1px solid var(--line)}
@@ -274,7 +263,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.93em}
 @media(max-width:900px){.flow,.flow.three,.split,.doors,.trio{grid-template-columns:minmax(0,1fr)}.flow li+li::before{left:32px;top:-19px;transform:rotate(135deg)}}
 @media(max-width:1100px){.split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.tr[aria-pressed=false]{background:var(--bg)}}
-@media(max-width:600px){.index a,.spec>div{grid-template-columns:minmax(0,1fr)}.crates li{grid-template-columns:minmax(0,1fr) auto}.crates li span:not(.lines){grid-row:2;grid-column:1/-1}
+@media(max-width:600px){.spec>div{grid-template-columns:minmax(0,1fr)}.crates li{grid-template-columns:minmax(0,1fr) auto}.crates li span:not(.lines){grid-row:2;grid-column:1/-1}
 .transport{background:none;padding:0}.transport #play{width:100%}.tr{width:96px;background:var(--tile)}.pair{grid-template-columns:minmax(0,1fr)}.pair>div:last-child{width:100%;max-width:420px;margin-inline:auto}}
 @media(max-width:640px){.crop{overflow-x:auto;scrollbar-width:none}.crop img{width:680px}}
 
@@ -296,7 +285,6 @@ section{--pad:68px}.banner{padding-top:36px;gap:14px}main>:is(.hero,.banner){pad
 .never li{font-size:17px;padding-block:9px}
 pre{padding:16px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .crates li{padding-block:10px;font-size:15px}
-.index a{padding-block:22px}.next{--pad:48px}
 .list{margin-top:24px;columns:auto}.list section{border-top:1px solid var(--line);padding:0}
 }
 summary{list-style:none}summary::-webkit-details-marker{display:none}
@@ -307,10 +295,6 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 @media(prefers-reduced-motion:no-preference){
 /* One page fades into the next, where the browser can do that. */
 @view-transition{navigation:auto}
-.hero .mid>*{animation:rise .9s cubic-bezier(.2,.7,.2,1) backwards}
-.hero .mid>:nth-child(2){animation-delay:.08s}.hero .mid>:nth-child(3){animation-delay:.16s}.hero .mid>:nth-child(4){animation-delay:.24s}
-.used{animation:fill 1.2s .3s cubic-bezier(.2,.7,.2,1) backwards}
-@supports(animation-timeline:view()){.stage .win{animation:grow linear both;animation-timeline:view();animation-range:entry 0% cover 42%}}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
 </style>
@@ -320,7 +304,21 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 <a class="name" href={page === '' ? '#top' : base} data-page="" aria-current={current('')}><!-- The app's icon, drawn here so that it follows the header's theme button. -->
 <svg class="mark" viewBox="4.74 4.74 22.52 22.52" aria-hidden="true"><circle cx="16" cy="16" r="11.26"/><circle cx="13.2" cy="16" r="8.47"/><circle cx="10.41" cy="16" r="5.67"/><circle cx="7.61" cy="16" r="2.87"/></svg>Echea</a>
 <nav aria-label="Pages" id="pages">
-{pages.map(([path, name]) => <a href={`${base}${path}`} data-page={path} aria-current={current(path)}>{name}</a>)}
+{sitemap.map((group, g) => (
+<div class="group">
+<button type="button" tabindex="0" class:list={['top', { here: group.links.some((link) => link.path === page) || (group.name === 'Help' && page.startsWith('help/')) }]} aria-expanded="false" aria-controls={`menu-${g}`}>{group.name}<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.500 5 6.500 8 3.500"/></svg></button>
+<div class="panel" id={`menu-${g}`}>
+<div class="cols">
+{group.columns.map(([heading, links], c) => (
+<div class="col" style={`--c:var(--t${(g + c) % 5})`}><p>{heading}</p><ul>
+{links.map(([path, name, about]) => <li><a href={to(path)} data-page={isPage(path) ? path : undefined} aria-current={current(path)}><b>{name}</b><small>{about}</small></a></li>)}
+</ul></div>
+))}
+</div>
+{group.all && <p class="all"><a href={to(group.all[0])} data-page={group.all[0]} aria-current={current(group.all[0])}>{group.all[1]}</a></p>}
+</div>
+</div>
+))}
 </nav>
 <!-- GitHub's own mark, from its Octicons (MIT licence). -->
 <a class="code" href="https://github.com/finnmaguire1998/echea" aria-label="GitHub"><svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg></a>
@@ -329,12 +327,22 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.500 3.500 8.5 8.5 0 1 0 20.5 14.5Z"/></svg>
 </button>
 <button id="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="one" d="M4 7h16"/><path class="bar" d="M4 12h16"/><path class="two" d="M4 17h16"/></svg></button>
-</div></header>
+</div><div class="veil"></div><div class="sheet"></div></header>
 
 <main id="top">
 <slot />
 </main>
-<footer><div class="in"><span>Echea, a free and open source music studio for the Mac. The code is under the GPL.</span><a href="https://github.com/finnmaguire1998/echea">Source code</a></div></footer>
+<footer><div class="in">
+<nav class="map" aria-label="Site map">
+{sitemap.map((group) => (
+<div><p>{group.name}</p><ul>
+{group.links.map((link) => <li><a href={`${base}${link.path}`}>{link.name}</a></li>)}
+</ul></div>
+))}
+</nav>
+<div class="end"><span>Echea, a free and open source music studio for the Mac. The code is under the GPL.</span><a href={base}>Home</a><a href="https://github.com/finnmaguire1998/echea">Source code</a></div>
+</div></footer>
+<script is:inline src={`${base}menu.js`} defer></script>
 <script is:inline>{
 const button=document.getElementById('theme'),root=document.documentElement,light=matchMedia('(prefers-color-scheme: light)');
 const shown=()=>root.dataset.theme??(light.matches?'light':'dark');
@@ -342,20 +350,6 @@ const name=()=>{const to=shown()==='light'?'dark':'light';button.dataset.to=to;b
 button.addEventListener('click',()=>{root.dataset.theme=button.dataset.to;try{localStorage.setItem('theme',root.dataset.theme)}catch{}name()});
 light.addEventListener('change',name);
 name();button.hidden=false;
-}
-{
-// On a phone the page links are behind a button.
-const header=document.querySelector('header'),menu=document.getElementById('menu');
-const open=to=>{header.classList.toggle('open',to);menu.setAttribute('aria-expanded',to)};
-menu.addEventListener('click',e=>{const to=menu.getAttribute('aria-expanded')!=='true';open(to);
-  // Opened from the keyboard, the next key must be among the links.
-  if(to&&e.detail===0)header.querySelector('nav a').focus()});
-// The menu covers the page, so it shuts when the keyboard goes on to the page.
-header.addEventListener('focusout',e=>{if(e.relatedTarget&&!header.contains(e.relatedTarget))open(false)});
-addEventListener('keydown',e=>{if(e.key==='Escape'&&header.classList.contains('open')){open(false);menu.focus()}});
-header.addEventListener('click',e=>{if(e.target.closest('a'))open(false)});
-// Coming back to a page must not find the menu still open.
-addEventListener('pageshow',()=>open(false));
 }
 {
 // The header gets a line under it once the page moves.

@@ -203,7 +203,8 @@ impl Parts {
     /// Lets Match loudness be pressed once the picture holds a sound. Returns whether that is
     /// a change.
     pub fn follow_picture(&mut self, tree: &mut Tree) -> bool {
-        let ready = picture_of(tree, self.picture).has_sound();
+        let picture = picture_of(tree, self.picture);
+        let ready = matched(picture.history.energies()).is_some();
         if self.ready == ready {
             return false;
         }
