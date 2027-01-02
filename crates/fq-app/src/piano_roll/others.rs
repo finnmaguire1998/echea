@@ -39,8 +39,8 @@ pub(super) fn behind(song: &Song, track: TrackId, clip: ClipId, length: i64) -> 
                 if pass.at + passed <= seen.start || pass.at >= seen.end {
                     continue;
                 }
-                for (_, mut note) in clip.notes() {
-                    if !pass.content.contains(&note.start) {
+                for (note_id, mut note) in clip.notes() {
+                    if !clip.is_on(note_id) || !pass.content.contains(&note.start) {
                         continue;
                     }
                     let at = pass.at + (note.start - pass.content.start);

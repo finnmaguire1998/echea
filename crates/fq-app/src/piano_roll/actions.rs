@@ -15,9 +15,9 @@ impl PianoRoll {
             NoteAction::ChooseAll | NoteAction::Choose | NoteAction::Quantise => {
                 self.reachable().next().is_some()
             }
-            // A synth part with no notes can be given a melody.
-            NoteAction::Reshape => !self.is_drums() || self.reachable().next().is_some(),
-            NoteAction::ChooseRow => {
+            // A part with no notes can be given a melody, or a rhythm if it has drums.
+            NoteAction::Reshape => !self.is_drums() || !self.drums().is_empty(),
+            NoteAction::ChooseRow | NoteAction::AddRow => {
                 let pitch = self.pitch;
                 self.reachable().any(|(_, note)| note.pitch == pitch)
             }
@@ -25,10 +25,15 @@ impl PianoRoll {
             NoteAction::SwitchPart => self.seen_behind().next().is_some(),
             NoteAction::PlayChosen => !self.chosen.is_empty(),
             NoteAction::Paste => !self.copied.is_empty(),
-            NoteAction::Cut | NoteAction::Copy | NoteAction::Duplicate | NoteAction::Delete => {
-                self.has_target()
-            }
-            NoteAction::ClearMoves => !self.target_moves().is_empty(),
+            NoteAction::Cut
+            | NoteAction::Copy
+            | NoteAction::Duplicate
+            | NoteAction::Delete
+            | NoteAction::SwitchOff => self.has_target(),
+            NoteAction::ClearMoves => self
+                .target_moves()
+                .iter()
+                .any(|(_, moves)| moves.count() > 0),
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
             NoteAction::OpenUp => {
@@ -61,6 +66,8 @@ impl PianoRoll {
         }
         match action {
             NoteAction::ChooseAll => {
+                // The keys are for the notes again, which now look chosen.
+                self.lane_place = None;
                 self.chosen = self.reachable().map(|(id, _)| *id).collect();
             }
             NoteAction::Copy => self.copy(),
@@ -110,6 +117,16 @@ impl PianoRoll {
                 }
             }
             NoteAction::Delete => self.remove_targets(),
+            NoteAction::SwitchOff => {
+                let targets = self.targets();
+                let all_off = targets.iter().all(|(id, _)| !self.is_on(*id));
+                let others = targets
+                    .into_iter()
+                    .filter(|(id, _)| self.is_on(*id) != all_off);
+                let switch = |(id, _)| Command::SwitchNote(id, all_off);
+                let commands: Vec<_> = others.map(switch).collect();
+                self.commands.extend(commands);
+            }
             NoteAction::Join => self.commands.extend(self.joined()),
             NoteAction::ToKey => {
                 let placed = self.moved_to_key();
@@ -136,6 +153,7 @@ impl PianoRoll {
             NoteAction::OpenUp => self.open_up(),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
             NoteAction::ChooseRow => self.choose_row(self.pitch, false),
+            NoteAction::AddRow => self.choose_row(self.pitch, true),
             NoteAction::ShowOthers => self.show_others = !self.show_others,
             NoteAction::SwitchPart => self.ask_for_part(),
             // The studio does these.
@@ -171,6 +189,12 @@ impl PianoRoll {
         }
         self.chosen.extend(row);
         self.anchor = None;
+    }
+
+    /// Puts the keyboard's place on this row.
+    #[cfg(test)]
+    pub fn set_keyboard_pitch(&mut self, pitch: u8) {
+        self.pitch = pitch;
     }
 
     /// Remembers a right-click, for the menu.

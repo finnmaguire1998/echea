@@ -1993,6 +1993,7 @@ fn more_shows_what_can_be_used() {
             ChooseAll,
             Choose,
             ChooseRow,
+            AddRow,
             Paste,
             ShowOthers,
             MarkCrowded,
@@ -2027,12 +2028,14 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::MarkCrowded
             | NoteAction::Choose
             | NoteAction::ChooseRow
+            | NoteAction::AddRow
             | NoteAction::PlayChosen
             | NoteAction::ShowOthers
             | NoteAction::SwitchPart => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
             NoteAction::OctaveDown => return t.key(Key::PageDown),
+            NoteAction::SwitchOff => return t.command_shift_d(),
         };
         t.shortcut(letter);
     };
@@ -2050,6 +2053,7 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::OpenUp
                 | NoteAction::Choose
                 | NoteAction::ChooseRow
+                | NoteAction::AddRow
                 | NoteAction::PlayChosen
                 | NoteAction::ShowOthers
                 | NoteAction::SwitchPart
@@ -2074,7 +2078,9 @@ fn every_item_in_more_works_like_its_keys() {
             }
             let looks = [NoteAction::ChooseAll, NoteAction::Copy, NoteAction::Fit];
             let edits = !looks.contains(&action);
-            assert_eq!(t.ticks() != all_played(), edits, "{action:?}");
+            // It leaves every note where it is.
+            let moves = edits && action != NoteAction::SwitchOff;
+            assert_eq!(t.ticks() != all_played(), moves, "{action:?}");
             let result = (t.ticks(), t.chosen(), t.described(), t.cell(60, 0));
             assert_eq!(t.undo(), edits);
             assert_eq!(t.ticks(), all_played(), "{action:?}");

@@ -23,7 +23,7 @@ use crate::device::{
     Device, DeviceDescriptor, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext,
     TimedEvent,
 };
-use crate::meter::{Peak, Tap};
+use crate::meter::{Peak, Reading, Readings, Tap};
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::song_time::SongTime;
@@ -98,6 +98,8 @@ pub struct EffectControls {
     shared: Arc<Shared>,
     messages: Producer<(ParameterId, f32)>,
     descriptor: Arc<DeviceDescriptor>,
+    /// Where the device reports what it does, if it does.
+    readings: Option<Arc<Readings>>,
     latency: u32,
 }
 
@@ -142,16 +144,25 @@ impl EffectControls {
         }
     }
 
-    /// Whether to measure the sound after the effect, for [`take_peak`](Self::take_peak).
-    /// Never busy.
+    /// Whether to measure the sound after the effect, for [`take_peak`](Self::take_peak), and
+    /// what the device does, for [`take_reading`](Self::take_reading). Never busy.
     pub fn watch(&self, on: bool) {
         self.shared.level.watch(on);
+        if let Some(readings) = &self.readings {
+            readings.watch(on);
+        }
     }
 
     /// The highest level after the effect since the last call, while watched. When the effect
     /// is not heard, this is the sound that goes past it. Never busy.
     pub fn take_peak(&self) -> Peak {
         self.shared.level.take()
+    }
+
+    /// What the device heard and did since the last call, while watched. `None` if it never
+    /// says. Nothing while it is off, because it does not run then. Never busy.
+    pub fn take_reading(&self) -> Option<Reading> {
+        self.readings.as_ref().map(|readings| readings.take())
     }
 
     /// The device's description, for drawing its controls.
@@ -342,6 +353,7 @@ impl EffectNode {
             shared: Arc::clone(&shared),
             messages: messages_in,
             descriptor: device.descriptor(),
+            readings: device.readings(),
             latency: device.latency_samples(),
         };
         let latency = controls.latency as usize;

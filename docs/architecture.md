@@ -47,7 +47,9 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
 | `window` | Passes a window's input, typed text and the clipboard to `ui` | no |
+| `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files | no |
 | `app` | The studio itself: tracks, piano roll, sound controls, and the panel of instruments and your own sound files. Planned: mixer | planned for M8 |
+| `instrument-maker` | A second app, which will turn recordings into instruments. So far it opens its window and its empty screen. A working name | no |
 | `cli` | Planned: rendering and checking projects without a window, and running tests | no |
 | `plugin-host`, `plugin-sandbox` | Planned for M4: plugin formats and the isolated child process | no |
 
@@ -112,6 +114,7 @@ pub trait Device: Send {
     fn tail(&self) -> Tail;
     fn set_sample(&mut self, sample: Option<Sample>) {} // real-time safe; only for devices that play one
     fn set_recordings(&mut self, all: Option<Recordings>) {} // the same, for devices that play many
+    fn readings(&self) -> Option<Arc<Readings>> { None } // what it does to the sound, for the screen; never on the audio thread
 }
 ```
 

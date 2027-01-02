@@ -12,7 +12,7 @@ use crate::{
     effect_row::{self, EFFECTS, Request as Asked},
     keys::RackKeys,
     pad_card::pad_name,
-    pads::{ACROSS, Asked as PadAsked, Choice, DrumPad},
+    pads::{Asked as PadAsked, Choice, DrumPad, Way, place_beside},
     piano_roll,
     rack::{self, BANK, move_pad, step_bank},
     studio::tracks::free_name,
@@ -362,12 +362,14 @@ impl<O: Output> Studio<O> {
                 let velocity = self.keys().velocity();
                 self.sound.preview(note, velocity, self.history.song());
             }
-            PadAsked::Step(right, up) => {
-                let column = (place % ACROSS).saturating_add_signed(right);
-                let line = (place / ACROSS).saturating_add_signed(up);
-                if column < ACROSS && line < ACROSS {
-                    let next = self.sound_panel.board.pads[line * ACROSS + column];
-                    self.tracks.to_focus = Some(next);
+            PadAsked::Step(way) => {
+                if let Some(next) = place_beside(place, way.steps()) {
+                    self.tracks.to_focus = Some(self.sound_panel.board.pads[next]);
+                }
+            }
+            PadAsked::Move(way) => {
+                if let Some(pad) = pad {
+                    self.move_pad_by(pad, way);
                 }
             }
             PadAsked::Drag(point) => {
@@ -388,6 +390,38 @@ impl<O: Output> Studio<O> {
                     self.one_step(commands);
                 }
             }
+        }
+    }
+
+    /// The sixteen that show a pad, and where it is among them after going this way.
+    pub(super) fn pad_beside(&self, pad: PadId, way: Way) -> Option<(u8, usize)> {
+        let note = self.song().pad(pad)?.info().note;
+        let mut bank = self.sound_panel.bank();
+        if !(bank..bank.saturating_add(BANK)).contains(&note) {
+            bank = rack::bank_of(note);
+        }
+        let place = place_beside(usize::from(note - bank), way.steps())?;
+        Some((bank, place))
+    }
+
+    /// Moves a pad of the chosen track one pad over, as dragging it there does. It is the
+    /// chosen pad afterwards, and the keyboard stays with it if it was on a pad.
+    pub(super) fn move_pad_by(&mut self, pad: PadId, way: Way) {
+        let Some((bank, place)) = self.pad_beside(pad, way) else {
+            return;
+        };
+        let note = bank + place as u8;
+        let commands = move_pad(self.song(), self.tracks.chosen, pad, note);
+        let on_a_pad = self
+            .tree
+            .focused()
+            .is_some_and(|id| self.sound_panel.pad_place(id).is_some());
+        self.end_held_now();
+        self.sound_panel.show_bank(bank);
+        self.sound_panel.choose_pad(Some(pad));
+        self.one_step(commands);
+        if on_a_pad {
+            self.tracks.to_focus = Some(self.sound_panel.board.pads[place]);
         }
     }
 
@@ -427,7 +461,8 @@ impl<O: Output> Studio<O> {
                 let Some(at) = clip.times().content_at(playing) else {
                     continue;
                 };
-                let sounding = clip.notes().filter(|(_, note)| {
+                let on = clip.notes().filter(|(id, _)| clip.is_on(*id));
+                let sounding = on.filter(|(_, note)| {
                     let length = note.length.min(TICKS_PER_SIXTEENTH);
                     (note.start..note.start + length).contains(&at)
                 });

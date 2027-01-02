@@ -26,6 +26,7 @@ use fq_model::{
     Song, Track, TrackId, quantised, quantised_among,
 };
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start, grid::GridSize};
+pub use fq_ui::piano::{is_black, name};
 use fq_ui::{
     accesskit,
     look::{self, Theme},
@@ -117,6 +118,10 @@ const DOT: f32 = 4.0;
 const NOTE_GAP: f32 = 1.5;
 /// The corners of a note, which are less in a small one.
 const CORNER: f32 = 2.5;
+/// How a note that is off is drawn: how strong its inside and edge are, and how wide the edge.
+pub(crate) const OFF_FILL: f32 = 0.12;
+pub(crate) const OFF_BORDER: f32 = 0.6;
+pub(crate) const OFF_EDGE: f32 = 1.5;
 /// The thickness of the lines beside and above the grid, and under each C.
 const LINE: f32 = 1.0;
 const ROW: f64 = 18.0;
@@ -189,6 +194,8 @@ pub enum NoteAction {
     Join,
     /// Takes off how notes bend and change by themselves.
     ClearMoves,
+    /// Chosen notes are no longer heard, or are again if all of them are off.
+    SwitchOff,
     OctaveUp,
     OctaveDown,
     /// The keyboard goes to the pedal or a wheel, in the lane below the notes.
@@ -207,6 +214,8 @@ pub enum NoteAction {
     Choose,
     /// Chooses every note on the keyboard's row.
     ChooseRow,
+    /// The same, as well as those chosen already.
+    AddRow,
     /// Plays the chosen notes and nothing else.
     PlayChosen,
     /// Shows or hides the notes of other tracks behind this part.
@@ -221,15 +230,17 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::ChooseAll,
         Self::Choose,
         Self::ChooseRow,
+        Self::AddRow,
         Self::Cut,
         Self::Copy,
         Self::Paste,
         Self::Duplicate,
         Self::Delete,
+        Self::SwitchOff,
         Self::Join,
         Self::ClearMoves,
         Self::OctaveUp,
@@ -414,6 +425,8 @@ pub struct PianoRoll {
     lane_drag: Option<LaneDrag>,
     /// Where the keyboard is in that lane, while it works there.
     lane_place: Option<i64>,
+    /// The step of a wheel's movement that it is inside.
+    lane_step: Option<i64>,
     /// How many ticks a point lasts when a line is drawn.
     move_step: i64,
     /// The instrument, and its control for how far it bends notes.
@@ -613,6 +626,7 @@ impl PianoRoll {
             lane_moves: Default::default(),
             lane_drag: None,
             lane_place: None,
+            lane_step: None,
             move_step: 1,
             kind: String::new(),
             bend_control: None,
@@ -768,8 +782,13 @@ impl PianoRoll {
         self.moves = moving.map(|(id, moves)| (id, Arc::clone(moves))).collect();
         self.heard_starts.clear();
         if let Some(clip) = clip.filter(|clip| clip.timing().is_some()) {
-            let pairs = self.notes.iter().zip(clip.heard_notes());
-            let starts = pairs.map(|((id, note), (_, heard))| (*id, (note.start, heard.start)));
+            // Notes that are off are not among those that are heard.
+            let played: BTreeMap<_, _> = self.notes.iter().copied().collect();
+            let pairs = clip.heard_notes().into_iter();
+            let starts = pairs.filter_map(|(id, heard)| {
+                let note = played.get(&id)?;
+                Some((id, (note.start, heard.start)))
+            });
             self.heard_starts
                 .extend(starts.filter(|(_, (start, heard))| start != heard));
         }
@@ -1491,6 +1510,18 @@ impl PianoRoll {
         self.heard.push((note.pitch, note.velocity));
     }
 
+    /// Plays a note of the clip, unless it is switched off.
+    fn hear_of(&mut self, id: NoteId, note: Note) {
+        if self.is_on(id) {
+            self.hear(note);
+        }
+    }
+
+    /// Whether a note is heard. A new one is.
+    fn is_on(&self, id: NoteId) -> bool {
+        self.moves.get(&id).is_none_or(|moves| moves.is_on())
+    }
+
     fn note_at(&self, pitch: u8, tick: i64) -> Option<(NoteId, Note)> {
         let at = |(_, note): &&(NoteId, Note)| {
             note.pitch == pitch && (note.start..note.end()).contains(&tick)
@@ -1617,18 +1648,4 @@ impl PianoRoll {
             PointerShape::Usual
         }
     }
-}
-
-/// Whether a pitch is a black key of a piano.
-pub fn is_black(pitch: u8) -> bool {
-    matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
-}
-
-/// A pitch's name, where C4 is middle C.
-pub fn name(pitch: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
-    ];
-    let octave = i32::from(pitch / 12) - 1;
-    format!("{}{octave}", NAMES[usize::from(pitch % 12)])
 }

@@ -471,7 +471,7 @@ impl PianoRoll {
         let held = placed.iter().find(|(id, _)| *id == drag.id);
         let now = held.map_or(note, |(_, note)| *note);
         if now.pitch != drag.now.pitch {
-            self.hear(now);
+            self.hear_of(drag.id, now);
         }
         drag.now = now;
         // A copy that has not moved would only take the place of the note itself.

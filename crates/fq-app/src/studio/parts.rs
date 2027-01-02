@@ -1,6 +1,6 @@
 //! Going to the part behind, and playing only the chosen notes.
 
-use fq_model::{Command, History, NoteId, Song};
+use fq_model::{Command, History, LoopRange, NoteId, Song};
 
 use std::collections::BTreeSet;
 
@@ -12,12 +12,17 @@ pub struct Only {
 }
 
 impl Only {
-    /// A copy of the song with no other notes. The song itself does not change.
+    /// A copy of the song with no other notes, and no loop: going round would keep it from
+    /// ever reaching the last of them. The song itself does not change.
     pub fn of(&self, song: &Song) -> Song {
         let others = song.notes().filter(|(id, _)| !self.notes.contains(id));
-        let others: Vec<_> = others.map(|(id, _)| Command::RemoveNote(id)).collect();
+        let mut others: Vec<_> = others.map(|(id, _)| Command::RemoveNote(id)).collect();
+        others.push(Command::SetLoop(LoopRange {
+            on: false,
+            ..song.loop_range()
+        }));
         let mut copy = History::new(song.clone());
-        // Taking notes away is always allowed.
+        // Taking notes away and switching the loop off are always allowed.
         let _ = copy.apply_to(None, &others);
         copy.song().clone()
     }
@@ -61,6 +66,13 @@ impl<O: Output> Studio<O> {
         self.plays_chosen_until = Some(until);
     }
 
+    /// Lets every note be heard again.
+    pub(super) fn end_chosen(&mut self) {
+        if self.plays_chosen_until.take().is_some() {
+            self.sound.set_only(None);
+        }
+    }
+
     /// Stops once the last of the chosen notes has been heard. Every note is heard again as
     /// soon as the song has stopped.
     pub(super) fn follow_chosen(&mut self) {
@@ -72,8 +84,7 @@ impl<O: Output> Studio<O> {
             self.sound.set_playing(None, self.history.song());
         }
         if !self.sound.is_playing() {
-            self.plays_chosen_until = None;
-            self.sound.set_only(None);
+            self.end_chosen();
         }
     }
 }

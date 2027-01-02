@@ -83,7 +83,7 @@ impl PianoRoll {
         }
         let by = if louder { LOUDER } else { -LOUDER };
         let group = self.targets();
-        let Some((_, first)) = earliest(&group) else {
+        let Some((id, first)) = earliest(&group) else {
             return;
         };
         self.anchor = None;
@@ -100,7 +100,7 @@ impl PianoRoll {
         self.message = Some(loudness_text(first.velocity));
         self.last.1 = first.velocity;
         if heard && !commands.is_empty() {
-            self.hear(first);
+            self.hear_of(id, first);
         }
         self.commands.extend(commands);
     }
@@ -180,7 +180,7 @@ impl PianoRoll {
         let Some((id, note)) = last else { return };
         if let Some(velocity) = drag.velocity(id) {
             self.last.1 = velocity;
-            self.hear(Note { velocity, ..note });
+            self.hear_of(id, Note { velocity, ..note });
         } else {
             // A click means only this one, as it does in the grid.
             self.choose(id, note);

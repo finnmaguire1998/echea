@@ -485,6 +485,8 @@ impl<O: Output> Studio<O> {
         }
         // Before anything is recorded, so that it is heard where it was asked for.
         self.take_back_output();
+        // Recording goes on past the chosen notes, with everything to be heard.
+        self.end_chosen();
         self.live.forget_messages();
         self.new_run();
         self.live.added.clear();

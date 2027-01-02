@@ -49,7 +49,7 @@ impl Test {
         self.drag(from, to);
     }
 
-    fn said(&self) -> Option<String> {
+    fn stretch_said(&self) -> Option<String> {
         self.studio.note_message.clone()
     }
 }
@@ -95,7 +95,7 @@ fn a_handle_stretches_from_the_other_end() {
     t.stretch(true, 4 * STEP);
     let doubled = [(60, STEP, 3 * STEP), (64, 7 * STEP, 9 * STEP)];
     assert_eq!(t.ticks(), doubled);
-    assert_eq!(t.said().as_deref(), Some("200%"));
+    assert_eq!(t.stretch_said().as_deref(), Some("200%"));
     assert_eq!(t.chosen(), doubled);
     assert!(t.undo());
     assert_eq!(t.ticks(), PHRASE, "one drag is one step");
@@ -108,7 +108,7 @@ fn a_handle_stretches_from_the_other_end() {
         (64, 9 * STEP / 2, 5 * STEP),
     ];
     assert_eq!(t.ticks(), half);
-    assert_eq!(t.said().as_deref(), Some("50%"));
+    assert_eq!(t.stretch_said().as_deref(), Some("50%"));
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn the_menu_stretches_a_step_at_a_time() {
         (64, STEP + STEP * 15 / 4, 6 * STEP),
     ];
     assert_eq!(t.ticks(), longer);
-    assert_eq!(t.said().as_deref(), Some("125%"));
+    assert_eq!(t.stretch_said().as_deref(), Some("125%"));
     t.choose_action(NoteAction::StretchShorter);
     assert_eq!(t.ticks(), PHRASE);
     assert!(t.undo());

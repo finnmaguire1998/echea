@@ -1,6 +1,6 @@
 //! Choosing notes that are alike, and seeing and hearing parts.
 
-use fq_model::{ClipTimes, Command, Song, Track, TrackId};
+use fq_model::{ClipTimes, Command, LoopRange, Song, Track, TrackId};
 
 use fq_model::Note;
 use fq_time::TICKS_PER_SIXTEENTH as STEP;
@@ -239,4 +239,111 @@ fn playing_the_chosen_notes_leaves_the_others_out_and_then_stops() {
     assert!(!t.studio.sound.is_playing());
     assert_eq!(t.studio.plays_chosen_until, None);
     assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn playing_the_chosen_notes_stops_with_a_loop_that_ends_at_the_last_of_them() {
+    let mut t = three_notes();
+    t.resize((1280.0, 800.0));
+    let range = LoopRange {
+        start: 0,
+        length: 9 * STEP,
+        on: true,
+    };
+    t.studio.apply(Command::SetLoop(range));
+    let name = t.name_of(64);
+    t.drag(name, name);
+    t.listen(40_000);
+    t.choose_action(NoteAction::PlayChosen);
+    for _ in 0..60 {
+        t.listen(4_800);
+        t.studio.refresh();
+    }
+    assert!(!t.studio.sound.is_playing());
+    assert_eq!(t.studio.song().loop_range(), range);
+}
+
+#[test]
+fn record_while_the_chosen_notes_play_goes_on_with_every_note() {
+    let mut t = three_notes();
+    t.resize((1280.0, 800.0));
+    let name = t.name_of(64);
+    t.drag(name, name);
+    t.listen(40_000);
+    t.choose_action(NoteAction::PlayChosen);
+    t.click_on(t.studio.ids.record);
+    assert_eq!(t.studio.plays_chosen_until, None);
+    for _ in 0..40 {
+        t.listen(4_800);
+        t.studio.refresh();
+    }
+    assert!(t.studio.sound.is_playing() && t.studio.live.is_recording());
+}
+
+#[test]
+fn the_keyboard_can_add_a_row_to_the_choice() {
+    let mut t = three_notes();
+    t.resize((1280.0, 800.0));
+    let name = t.name_of(60);
+    t.drag(name, name);
+    // Up to the row of the note at 64.
+    t.roll_mut().set_keyboard_pitch(64);
+    t.choose_action(NoteAction::AddRow);
+    assert_eq!(t.chosen_pitches(), [60, 60, 64]);
+}
+
+#[test]
+fn a_note_that_is_off_does_not_show_behind() {
+    let mut t = with_another_track();
+    let behind = t.studio.song().notes().find(|(_, note)| note.pitch == 67);
+    let id = behind.unwrap().0;
+    t.studio.apply(Command::SwitchNote(id, false));
+    t.resize((1280.0, 800.0));
+    t.choose_action(NoteAction::ShowOthers);
+    assert!(!t.roll_mut().can(NoteAction::SwitchPart));
+}
+
+/// Run by hand in a release build to report the measurement.
+#[test]
+#[ignore = "a measurement"]
+fn measure_choosing_among_four_thousand_notes() {
+    let mut song = Song::default();
+    let other = Track::new(song.new_track_info(), song.new_device_id());
+    let other_id = song.new_track_id();
+    let add = Command::AddTrack(other_id, 1, Box::new(other));
+    song.apply(add).unwrap();
+    let first = ClipId::new(0);
+    let second = song.new_clip_id();
+    let times = ClipTimes::new(0, 32 * STEP);
+    let add = Command::AddClip(other_id, second, Box::new(fq_model::Clip::new(times)));
+    song.apply(add).unwrap();
+    for clip in [first, second] {
+        for n in 0..4096_i64 {
+            let note = Note {
+                pitch: (36 + n / 32) as u8,
+                velocity: 80,
+                start: (n % 32) * STEP,
+                length: STEP,
+            };
+            let add = Command::AddNote(clip, song.new_note_id(), note);
+            song.apply(add).unwrap();
+        }
+    }
+    let mut t = Test::new();
+    t.studio.replace_song(Some(song), &mut t.text);
+    t.resize((1280.0, 800.0));
+    t.studio.refresh();
+    t.choose_action(NoteAction::ShowOthers);
+    t.choose_action(NoteAction::Choose);
+    let c = t.studio.choose.names[0];
+    let mut worst = std::time::Duration::ZERO;
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        t.click_on(c);
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        t.studio.paint(&mut fq_gfx::Scene::default());
+        worst = worst.max(start.elapsed());
+    }
+    println!("worst update with 4096 notes and 4096 faint ones: {worst:?}");
 }
