@@ -133,7 +133,7 @@ impl<O: Output> Studio<O> {
                 if let Some(place) = place_of(self, track) {
                     self.choose_place(place, text);
                     self.sound_panel.choose_pad(Some(pad));
-                    self.show_panel(SOUND, false);
+                    self.reveal_panel(SOUND, false);
                     self.show_sound();
                 }
             }
@@ -150,7 +150,7 @@ impl<O: Output> Studio<O> {
                 if pad.is_some() || self.on_pad() {
                     self.sound_panel.choose_pad(pad);
                 }
-                self.show_panel(SOUND, false);
+                self.reveal_panel(SOUND, false);
                 self.show_device(Some(effect));
             }
             Go::Place(at) => {

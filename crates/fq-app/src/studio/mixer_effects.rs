@@ -139,8 +139,7 @@ impl<O: Output> Studio<O> {
         if self.on_pad() {
             self.sound_panel.choose_pad(None);
         }
-        self.bring_main();
-        self.show_panel(SOUND, false);
+        self.reveal_panel(SOUND, false);
         self.show_device(Some(effect));
     }
 

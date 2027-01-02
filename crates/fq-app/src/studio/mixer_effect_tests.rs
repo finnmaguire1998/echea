@@ -454,3 +454,15 @@ fn keys_stay_near_an_effect_that_moves_past_the_fourth_line() {
     assert_eq!(row, ["tone", "echo", "utility", "echo", "tone"]);
     assert_eq!(t.focused(), Some(ids.more));
 }
+
+#[test]
+fn a_press_on_a_name_brings_the_sounds_own_window_forward() {
+    let mut t = Test::fx_mixing();
+    t.fx_give(0, &[echo()]);
+    t.studio.toggle_window(Place::Sound, &mut t.text);
+    t.studio.take_to_front();
+    t.studio.show_panel(MIXER, false);
+    t.studio.layout(t.size, &mut t.text);
+    t.click_on(t.fx(0).names[0]);
+    assert_eq!(t.studio.take_to_front(), Some(Place::Sound));
+}

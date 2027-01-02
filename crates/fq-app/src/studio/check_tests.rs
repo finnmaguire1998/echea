@@ -3,7 +3,10 @@
 use fq_model::{Chain, Command, Effect};
 
 use super::{file_tests::Folder, tests::Test, *};
-use crate::check_window::{MOST, TICK, View};
+use crate::{
+    check_window::{MOST, TICK, View},
+    windows::Place,
+};
 
 /// Three tracks with a note on each, and no loop to end after.
 fn song(folder: &Folder) -> Test {
@@ -298,4 +301,24 @@ fn time_of_the_check_opening() {
     println!("opened in {took:?}");
     assert!(t.check_view().is_some());
     assert!(took.as_millis() < 50);
+}
+
+#[test]
+fn a_line_about_an_effect_brings_the_sounds_own_window_forward() {
+    let folder = Folder::new();
+    let mut t = song(&folder);
+    let track = t.studio.song().tracks().next().unwrap().0;
+    let id = t.studio.song().new_device_id();
+    let effect = Box::new(Effect::new(fq_devices::echo::ID));
+    let add = Command::AddEffect(Chain::Track(track), id, 0, effect);
+    let off = Command::SwitchEffect(id, false);
+    assert!(t.studio.change_sound(vec![add]));
+    assert!(t.studio.change_sound(vec![off]));
+    t.studio.refresh();
+    t.studio.toggle_window(Place::Sound, &mut t.text);
+    t.studio.take_to_front();
+    t.studio.layout(t.size, &mut t.text);
+    t.export();
+    t.click_on(t.studio.check_window.line(0));
+    assert_eq!(t.studio.take_to_front(), Some(Place::Sound));
 }
