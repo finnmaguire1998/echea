@@ -25,7 +25,11 @@ pub fn phrase(category: Category) -> Phrase {
         | Category::Guitar
         | Category::Woodwind => ARPEGGIO,
         // These can take a while to swell, so short notes would hardly be heard.
-        Category::Pad | Category::Strings | Category::Brass | Category::Effects => CHORDS,
+        Category::Pad
+        | Category::Strings
+        | Category::Brass
+        | Category::Effects
+        | Category::Texture => CHORDS,
     }
 }
 

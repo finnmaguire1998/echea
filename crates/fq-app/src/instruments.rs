@@ -97,7 +97,7 @@ const RIGHT: f32 = 8.0;
 const DRAG_AFTER: f32 = 4.0;
 const LINE: f32 = 1.0;
 /// The groups in the order that the list has them.
-pub(crate) const GROUPS: [Category; 13] = [
+pub(crate) const GROUPS: [Category; 14] = [
     Category::Drums,
     Category::Bass,
     Category::Keys,
@@ -111,6 +111,7 @@ pub(crate) const GROUPS: [Category; 13] = [
     Category::Pluck,
     Category::Bells,
     Category::Effects,
+    Category::Texture,
 ];
 
 /// One row of the list. Files and effects will join the same list.
@@ -1902,20 +1903,21 @@ mod tests {
         assert_eq!(items.len(), KITS.len() + PRESETS.len());
         let mut groups: Vec<_> = items.iter().map(|item| item.category).collect();
         groups.dedup();
-        // Only packs have guitars and woodwind.
+        // Only packs have guitars, woodwind and textures.
+        let packs = [Category::Guitar, Category::Woodwind, Category::Texture];
         let own = GROUPS.into_iter();
-        let own = own.filter(|g| ![Category::Guitar, Category::Woodwind].contains(g));
+        let own = own.filter(|group| !packs.contains(group));
         assert_eq!(groups, own.collect::<Vec<_>>());
         assert_eq!(items[0].name, "Plain Oak");
         assert_eq!(items[0].kind, drum_kit::ID);
     }
 
     #[test]
-    fn the_list_has_thirteen_groups() {
+    fn the_list_has_fourteen_groups() {
         let names: Vec<_> = GROUPS.iter().map(|group| group.name()).collect();
         let expected = [
             "Drums", "Bass", "Keys", "Organ", "Guitar", "Lead", "Pad", "Strings", "Brass",
-            "Woodwind", "Pluck", "Bells", "Effects",
+            "Woodwind", "Pluck", "Bells", "Effects", "Textures",
         ];
         assert_eq!(names, expected);
     }

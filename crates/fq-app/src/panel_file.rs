@@ -231,6 +231,12 @@ mod tests {
         assert_eq!(load(Some(&folder)), effects);
         let text = fs::read_to_string(folder.join(FILE)).unwrap();
         assert_eq!(text, "open 200 folded=effects");
+        let textures = Left {
+            folded: bit(Category::Texture),
+            ..left(true, 200.0, false)
+        };
+        save(Some(&folder), textures);
+        assert_eq!(load(Some(&folder)), textures);
         let files = fs::read_dir(&folder).unwrap();
         let names: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
         assert_eq!(names, [FILE], "nothing else is left behind");
