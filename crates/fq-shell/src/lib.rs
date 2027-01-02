@@ -4,6 +4,7 @@
 //! Programs keep their own event loop, widgets and settings folder.
 
 pub mod drops;
+pub mod midi;
 pub mod options;
 pub mod pacer;
 pub mod theme_file;
