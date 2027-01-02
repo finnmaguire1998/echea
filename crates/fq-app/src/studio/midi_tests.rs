@@ -281,6 +281,32 @@ fn midi_notes_go_on_when_letters_can_no_longer_be_heard() {
 }
 
 #[test]
+fn stopping_all_sound_ends_keys_and_what_the_pedal_holds_until_they_are_pressed_again() {
+    let mut midi = Midi::new();
+    midi.hold_with_the_pedal();
+    midi.down(64);
+    midi.t.wait(4_096);
+    assert_eq!(midi.t.held(), [64]);
+    // Not even the studio has heard of this one yet.
+    midi.down(67);
+    midi.t.shortcut('.');
+    assert_eq!(midi.t.status(), "All sound stopped.");
+    midi.t.wait(2_400);
+    assert_eq!(midi.t.listen(4_800), 0.0);
+    assert!(midi.t.is_silent() && midi.t.held().is_empty());
+    // The fingers and the foot come up later.
+    midi.up(64);
+    midi.up(67);
+    midi.pedal(false);
+    assert!(midi.t.is_silent());
+    // Both wheels are at rest again, and the pedal holds nothing.
+    midi.down(60);
+    assert!(midi.t.device.record(STEP) == alone(60, 100, STEP));
+    midi.up(60);
+    assert!(midi.nothing_sticks());
+}
+
+#[test]
 fn stop_ends_midi_notes_but_not_letters() {
     let mut midi = Midi::new();
     midi.t.command_shift_k();
@@ -1268,4 +1294,46 @@ fn keep_takes_letters_and_a_midi_keyboard_together_while_stopped() {
     let mut pitches: Vec<_> = midi.t.notes().iter().map(|note| note.0).collect();
     pitches.sort_unstable();
     assert_eq!(pitches, [48, 60]);
+}
+
+/// A wheel moved across a locked clip and one that is not still reaches the second.
+#[test]
+fn a_bend_across_a_locked_clip_reaches_the_one_that_is_not_locked() {
+    let step = fq_time::TICKS_PER_SIXTEENTH;
+    let mut midi = Midi::new();
+    let song = midi.t.studio.song();
+    let track = song.tracks().next().unwrap().0;
+    let locked = song.new_clip_id();
+    let first = fq_model::ClipTimes::new(0, 2 * step);
+    let rest = fq_model::ClipTimes::new(2 * step, 30 * step);
+    midi.t.studio.apply(Command::RemoveClip(ClipId::new(0)));
+    let add = Command::AddClip(track, locked, Box::new(fq_model::Clip::new(first)));
+    midi.t.studio.apply(add);
+    let open = midi.t.studio.song().new_clip_id();
+    let add = Command::AddClip(track, open, Box::new(fq_model::Clip::new(rest)));
+    midi.t.studio.apply(add);
+    midi.t.studio.apply(Command::LockClip(locked, true));
+    let before = midi.t.studio.song().clip(locked).unwrap().clone();
+
+    let began = half_a_second_ago();
+    midi.t.device.0.borrow_mut().time = began;
+    midi.t.shortcut('r');
+    let bend = |value| MidiMessage::PitchBend { channel: 0, value };
+    let played = [(9_000, bend(4_000)), (17_000, bend(0))];
+    for block in 0..100 {
+        midi.t.wait(256);
+        let block = block * 256..(block + 1) * 256;
+        for (at, message) in played.iter().filter(|(at, _)| block.contains(at)) {
+            midi.event(PIANO, began + at * 1_000_000_000 / 48_000, *message);
+        }
+    }
+    assert!(midi.t.status().contains("is locked"), "{}", midi.t.status());
+    midi.t.key(Key::Space);
+    midi.t.wait(512);
+
+    let song = midi.t.studio.song();
+    assert_eq!(*song.clip(locked).unwrap(), before);
+    let heard = fq_compiler::track_moves(song, track);
+    assert!(!heard.is_empty(), "the other clip has the rest of it");
+    assert!(heard.iter().all(|new| new.tick >= 2 * step));
 }

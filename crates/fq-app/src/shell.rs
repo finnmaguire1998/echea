@@ -137,8 +137,12 @@ pub struct Parts {
     pub finder: WidgetId,
     /// The box of Send feedback, which covers everything too.
     pub feedback: WidgetId,
+    /// The card of the tour, which is placed wherever it is told to be.
+    pub guide: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The list of what may be wrong before an export, which covers everything too.
+    pub check: WidgetId,
     /// The words in the full window, which cover everything too.
     pub words_full: WidgetId,
 }
@@ -167,7 +171,10 @@ pub struct Shell {
     bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
+    check_open: bool,
     feedback_open: bool,
+    /// Where the card of the tour goes, while it shows.
+    guide_at: Option<[f32; 2]>,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
@@ -201,7 +208,9 @@ impl Shell {
             bar_folded: false,
             finder_open: false,
             packs_open: false,
+            check_open: false,
             feedback_open: false,
+            guide_at: None,
             words_full: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
@@ -241,6 +250,15 @@ impl Shell {
         self.packs_open = open;
     }
 
+    /// Whether `Parts::check` covers everything.
+    pub fn is_check_open(&self) -> bool {
+        self.check_open
+    }
+
+    pub fn set_check_open(&mut self, open: bool) {
+        self.check_open = open;
+    }
+
     /// Whether `Parts::finder` covers everything.
     pub fn is_finder_open(&self) -> bool {
         self.finder_open
@@ -257,6 +275,11 @@ impl Shell {
 
     pub fn set_feedback_open(&mut self, open: bool) {
         self.feedback_open = open;
+    }
+
+    /// Shows the card of the tour with its top left corner here, or not at all.
+    pub fn set_guide_at(&mut self, at: Option<[f32; 2]>) {
+        self.guide_at = at;
     }
 
     /// Whether `Parts::words_full` covers everything.
@@ -688,6 +711,10 @@ impl Widget for Shell {
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
             ctx.place_child(parts.context, x, y);
+            if let Some([x, y]) = self.guide_at {
+                ctx.layout_child(parts.guide, max);
+                ctx.place_child(parts.guide, x, y);
+            }
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);
                 ctx.place_child(parts.finder, 0.0, 0.0);
@@ -695,6 +722,10 @@ impl Widget for Shell {
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
+            }
+            if self.check_open {
+                ctx.layout_child(parts.check, max);
+                ctx.place_child(parts.check, 0.0, 0.0);
             }
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);

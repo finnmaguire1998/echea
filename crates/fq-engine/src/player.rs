@@ -2330,6 +2330,26 @@ impl Node for Player {
         }
         self.publish_position();
     }
+
+    /// Ends all that plays, and says so to whoever records. A note of the song starts again when
+    /// that is played again, and a live note when its key is pressed again.
+    fn silence(&mut self) {
+        // First, so that the wheels then go back to rest at once, and not with a slide.
+        self.device.reset();
+        let (left, right) = (&mut [][..], &mut [][..]);
+        let output = StereoMut { left, right };
+        let mut rest = Rest { output, done: 0 };
+        // Relaxed: this value stands alone.
+        let now = self.block_nanos.load(Ordering::Relaxed);
+        self.end_live(0..=u64::MAX, now, &mut rest);
+        self.stop(&mut rest);
+        self.end_preview(&mut rest);
+        self.end_cue(&mut rest);
+        self.end_phrase(&mut rest);
+        // The device no longer knows any note that ended, so only the wheels count.
+        self.render(0, &mut rest);
+        self.publish_position();
+    }
 }
 
 #[cfg(test)]

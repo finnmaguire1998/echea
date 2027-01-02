@@ -4,7 +4,7 @@
 mod common;
 
 use common::{RATE, RATES, Sound, check_safety, db, noise, prepare, run, set, sine, size_of};
-use fq_devices::utility::{BASS_IN_MIDDLE, ID, LEVEL, Utility, WIDTH};
+use fq_devices::utility::{BASS_IN_MIDDLE, FLIP, ID, LEVEL, Utility, WIDTH};
 use fq_engine::device::{Curve, Device, DeviceKind, ParameterKind, Tail};
 
 /// Prepares the effect at 48 kHz, and gives it this sound.
@@ -54,9 +54,11 @@ fn going_back_to_the_defaults_changes_nothing() {
         set(100, LEVEL, -20.0),
         set(100, WIDTH, 0.0),
         set(100, BASS_IN_MIDDLE, 1.0),
+        set(100, FLIP, 1.0),
         set(3_000, LEVEL, 0.0),
         set(3_000, WIDTH, 100.0),
         set(3_000, BASS_IN_MIDDLE, 0.0),
+        set(3_000, FLIP, 0.0),
     ];
     let out = run(&mut utility, &sound, &events, &[256]);
     assert_eq!(out.0[..100], sound.0[..100]);
@@ -83,6 +85,7 @@ fn the_controls_are_permanent() {
         (1, "Level", [-60.0, 24.0], 0.0),
         (2, "Width", [0.0, 200.0], 100.0),
         (3, "Bass in middle", [0.0, 1.0], 0.0),
+        (4, "Flip", [0.0, 3.0], 0.0),
     ];
     assert_eq!(found, expected);
     let units = descriptor.parameters.iter().filter_map(|p| match &p.kind {
@@ -91,6 +94,94 @@ fn the_controls_are_permanent() {
     });
     let expected = [("dB", Curve::Linear), ("%", Curve::Linear)];
     assert_eq!(units.collect::<Vec<_>>(), expected);
+    let ParameterKind::Choice { names, .. } = &descriptor.parameters[3].kind else {
+        panic!("Flip is a choice");
+    };
+    assert_eq!(names.join(" "), "Off Both Left Right");
+}
+
+/// Whatever the other controls are, as long as both copies have the same.
+#[test]
+fn a_flipped_copy_and_a_plain_one_add_up_to_silence() {
+    let sound = (noise(10_000, 1), noise(10_000, 2));
+    for rate in RATES {
+        for (level, width, bass) in [
+            (0.0, 100.0, 0.0),
+            (-7.0, 100.0, 0.0),
+            (3.0, 150.0, 1.0),
+            (0.0, 0.0, 1.0),
+        ] {
+            let play = |flip| {
+                let others = [(LEVEL, level), (WIDTH, width), (BASS_IN_MIDDLE, bass)];
+                let mut utility = Utility::with_values(&others);
+                prepare(&mut utility, rate, 256);
+                // It is chosen later, as in the app.
+                run(&mut utility, &sound, &[set(0, FLIP, flip)], &[256])
+            };
+            let (plain, flipped) = (play(0.0), play(1.0));
+            assert!(plain.0.iter().any(|s| s.abs() > 0.1));
+            for (a, b) in [(&plain.0, &flipped.0), (&plain.1, &flipped.1)] {
+                let mut sums = a.iter().zip(b).map(|(a, b)| a + b);
+                assert!(sums.all(|sum| sum == 0.0), "{level} {width} {bass} {rate}");
+            }
+        }
+    }
+}
+
+#[test]
+fn each_choice_flips_its_own_sides() {
+    let sound = (noise(1_000, 1), noise(1_000, 2));
+    for (flip, left, right) in [
+        (0.0, 1.0, 1.0),
+        (1.0, -1.0, -1.0),
+        (2.0, -1.0, 1.0),
+        (3.0, 1.0, -1.0),
+    ] {
+        let mut utility = Utility::with_values(&[(FLIP, flip)]);
+        let out = play(&mut utility, &sound, 256);
+        let times = |side: &[f32], by: f32| side.iter().map(|s| s * by).collect::<Vec<_>>();
+        assert!(
+            out == (times(&sound.0, left), times(&sound.1, right)),
+            "{flip}"
+        );
+    }
+}
+
+/// The sides are flipped first, so these do to them what they do to any sound.
+#[test]
+fn width_and_bass_in_middle_work_on_the_flipped_sound() {
+    let sound = (noise(10_000, 1), noise(10_000, 2));
+    let upside_down: Vec<_> = sound.0.iter().map(|s| -s).collect();
+    let others = [(WIDTH, 30.0), (BASS_IN_MIDDLE, 1.0)];
+    let mut plain = Utility::with_values(&others);
+    let expected = play(&mut plain, &(upside_down, sound.1.clone()), 256);
+    let mut flipped = Utility::with_values(&[others[0], others[1], (FLIP, 2.0)]);
+    assert!(play(&mut flipped, &sound, 256) == expected);
+}
+
+#[test]
+fn a_flip_passes_through_silence_over_10_ms() {
+    let sound = (vec![0.5; 2_000], vec![0.5; 2_000]);
+    for (from, to, sides) in [
+        (0.0, 1.0, [[0.5, -0.5], [0.5, -0.5]]),
+        (1.0, 0.0, [[-0.5, 0.5], [-0.5, 0.5]]),
+        (0.0, 2.0, [[0.5, -0.5], [0.5, 0.5]]),
+        (2.0, 3.0, [[-0.5, 0.5], [0.5, -0.5]]),
+    ] {
+        let mut utility = Utility::with_values(&[(FLIP, from)]);
+        prepare(&mut utility, RATE, 256);
+        let out = run(&mut utility, &sound, &[set(1_000, FLIP, to)], &[256]);
+        for (side, [before, after]) in [&out.0, &out.1].into_iter().zip(sides) {
+            assert!(side[..1_000].iter().all(|s| *s == before));
+            // 480 samples, and the middle one is silent.
+            assert!(side[1_479..].iter().all(|s| *s == after), "{from} to {to}");
+            if before != after {
+                assert_ne!(side[1_478], after);
+                assert_eq!(side[1_239], 0.0, "{from} to {to}");
+            }
+            assert!(largest_step(side) <= 1.0 / 480.0 + 1e-6);
+        }
+    }
 }
 
 #[test]

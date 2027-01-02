@@ -2,6 +2,8 @@
 
 use fq_devices::drum_kit;
 use fq_format::SongId;
+
+use crate::muted_file;
 use fq_model::{
     Clip, ClipId, ClipTimes, LoopRange, Placed, PlacedSound, SoundTimes, Track, TrackId, TrackInfo,
     What, WhatSound,
@@ -92,7 +94,7 @@ fn copy_name(song: &Song, name: &str) -> String {
 }
 
 /// The name with a number after it, cut so that both fit.
-fn numbered(name: &str, number: u64) -> String {
+pub(super) fn numbered(name: &str, number: u64) -> String {
     let number = format!(" {number}");
     let room = TrackInfo::MOST_NAME - number.len();
     let start: String = name.chars().take(room).collect();
@@ -200,6 +202,12 @@ impl<O: Output> Studio<O> {
     /// Save As makes another song of the same music, which is viewed the same way.
     pub(super) fn keep_heights(&mut self) {
         if self.tracks.heights_song != self.files.song_id() {
+            let old = self.tracks.heights_song.to_string();
+            if self.unmentioned.contains(&old) {
+                let new = self.files.song_id().to_string();
+                muted_file::set(&mut self.unmentioned, &new, true);
+                muted_file::save(self.folder.as_deref(), &self.unmentioned);
+            }
             self.save_heights();
         }
     }
@@ -252,7 +260,21 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Mute(place) => {
-                self.change_info(place, |info| info.muted = !info.muted);
+                // Without an event it was a shortcut or Find, where Option means nothing.
+                let option = event.is_some() && self.option_held;
+                self.press_mute(place, option);
+                if let Some(event) = event {
+                    self.free_space(event, text);
+                }
+            }
+            Asked::ClearSolo => {
+                self.clear_solo();
+                if let Some(event) = event {
+                    self.free_space(event, text);
+                }
+            }
+            Asked::ClearMutes => {
+                self.clear_mutes();
                 if let Some(event) = event {
                     self.free_space(event, text);
                 }
@@ -318,6 +340,22 @@ impl<O: Output> Studio<O> {
                 };
                 command
             }
+            Choice::DuplicateEmpty => {
+                let song = self.song();
+                let Some(track) = song.track(id) else {
+                    return false;
+                };
+                let name = copy_name(song, &track.info().name);
+                let times = self.new_clip_times(song);
+                let Ok(command) = song.copy_track_without_clips(id, name, times) else {
+                    return false;
+                };
+                command
+            }
+            Choice::Lock => {
+                let locked = self.song().track(id).is_some_and(Track::is_locked);
+                Command::LockTrack(id, !locked)
+            }
             Choice::Up => Command::MoveTrack(id, place.saturating_sub(1)),
             Choice::Down => Command::MoveTrack(id, place + 1),
             Choice::Delete => Command::RemoveTrack(id),
@@ -331,6 +369,16 @@ impl<O: Output> Studio<O> {
         }
         self.history.end_step();
         self.choose_after(&before);
+        if choice == Choice::DuplicateEmpty
+            && let Some(copy) = self.track_at(place + 1)
+        {
+            let song = self.history.song();
+            let clip = song.track(copy).and_then(|track| track.clips().next());
+            let clip = clip.map(|(clip, _)| clip);
+            self.set_chosen(copy);
+            self.tracks.clip = clip;
+            self.tracks.reveal = true;
+        }
         if choice == Choice::Duplicate
             && let Some(copy) = self.track_at(place + 1)
         {
@@ -411,6 +459,16 @@ impl<O: Output> Studio<O> {
             info.name = free_name(song, name);
         }
         // Without a clip, there would be nowhere to write.
+        let clip = Clip::new(self.new_clip_times(song));
+        let clip_id = song.new_clip_id();
+        let track = Track::new(info, song.new_device_id()).with_clip(clip_id, clip);
+        let track = build(song, track);
+        let add = Command::AddTrack(id, usize::MAX, Box::new(track));
+        (add, id, clip_id)
+    }
+
+    /// Where the empty clip of a new track goes.
+    fn new_clip_times(&self, song: &Song) -> ClipTimes {
         let range = song.loop_range();
         // In a longer loop, two bars would leave silence.
         let (start, length) = if range.on {
@@ -420,12 +478,7 @@ impl<O: Output> Studio<O> {
             (start, bar_start(2))
         };
         let start = start.min(Song::LONGEST - length);
-        let clip = Clip::new(ClipTimes::new(start, length));
-        let clip_id = song.new_clip_id();
-        let track = Track::new(info, song.new_device_id()).with_clip(clip_id, clip);
-        let track = build(song, track);
-        let add = Command::AddTrack(id, usize::MAX, Box::new(track));
-        (add, id, clip_id)
+        ClipTimes::new(start, length)
     }
 
     /// A drum kit on one track, as songs had them before there were pads.
@@ -811,6 +864,9 @@ impl<O: Output> Studio<O> {
         let Some(track) = self.track_at(place) else {
             return;
         };
+        if self.say_if_locked(track) {
+            return;
+        }
         let mut services = Services {
             text,
             clipboard: &mut *self.clipboard,

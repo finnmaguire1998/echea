@@ -16,6 +16,7 @@ use crate::{
     rack,
     sound_panel::{OWN_PITCH, PLAY},
     track_list::{Landing, place_of},
+    waveform::Asked,
 };
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
@@ -50,6 +51,20 @@ pub struct Silent {
     what: What,
     sound: String,
     trouble: Trouble,
+    /// The track it is on, and the pad if it is one.
+    pub(super) track: TrackId,
+    pub(super) pad: Option<PadId>,
+}
+
+impl Silent {
+    /// The name of the track or pad, and "is missing" or "is damaged".
+    pub(super) fn said(&self) -> (&str, &'static str) {
+        let word = match self.trouble {
+            Trouble::Missing => "is missing",
+            _ => "is damaged",
+        };
+        (&self.name, word)
+    }
 }
 
 /// What has a sound that cannot be played.
@@ -796,6 +811,11 @@ impl<O: Output> Studio<O> {
     fn play_new(&mut self, id: TrackId) {
         self.set_chosen(id);
         self.show_new();
+        self.hear_track(id);
+    }
+
+    /// Plays the sound of a track once, unless the song plays.
+    fn hear_track(&mut self, id: TrackId) {
         if !self.is_playing() {
             let song = self.history.song();
             let sound = song.track(id).map(|track| track.instrument().1);
@@ -819,6 +839,33 @@ impl<O: Output> Studio<O> {
         if !self.is_playing() {
             self.hear_pad();
         }
+    }
+
+    /// Does what someone asked of the picture of a sound. Returns whether it was that.
+    pub(super) fn follow_wave(&mut self, id: WidgetId) -> bool {
+        let Some(asked) = self.sound_panel.take_wave(&mut self.tree, id) else {
+            return false;
+        };
+        let (track, pad) = (self.tracks.chosen, self.sound_panel.pad());
+        match asked {
+            Some(Asked::Change(zone)) => {
+                let song = self.song();
+                let device = match pad {
+                    Some(pad) => song.pad(pad).map(|pad| pad.instrument().0),
+                    None => song.track(track).map(|track| track.instrument().0),
+                };
+                let set = |device| Command::SetZone(device, Some(Box::new(zone)));
+                self.change_sound(device.map(set).into_iter().collect());
+            }
+            Some(Asked::Hear) if pad.is_some() => {
+                if !self.is_playing() {
+                    self.hear_pressed_pad();
+                }
+            }
+            Some(Asked::Hear) => self.hear_track(track),
+            None => {}
+        }
+        true
     }
 
     /// Shows the Sound tab with the instrument that has a new sound, ready for the letters.
@@ -965,11 +1012,13 @@ fn refused_text(batch: &Batch) -> Option<String> {
 }
 
 /// The tracks and pads that would be heard if their sound could be played.
-fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<Silent> {
-    let silent = |name: &str, zone: Option<&Zone>, what| {
+pub(super) fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<Silent> {
+    let silent = |name: &str, zone: Option<&Zone>, what, track, pad| {
         let sound = &zone?.sound;
         Some(Silent {
             name: name.to_owned(),
+            track,
+            pad,
             what,
             sound: sound.name.clone(),
             trouble: trouble(&sound.file)?,
@@ -978,7 +1027,7 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
     let is_loud = |muted: bool, volume_db: f32| !muted && volume_db > TrackInfo::SILENT_DB;
     let mut all = Vec::new();
     let mut seen = BTreeSet::new();
-    for (_, track) in song.tracks() {
+    for (id, track) in song.tracks() {
         let info = track.info();
         if is_loud(info.muted, info.volume_db) {
             let files = track.sound_clips().map(|(_, clip)| &clip.sound);
@@ -986,6 +1035,8 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
             all.extend(files.filter_map(|sound| {
                 Some(Silent {
                     name: sound.name.clone(),
+                    track: id,
+                    pad: None,
                     what: What::File,
                     sound: sound.name.clone(),
                     trouble: trouble(&sound.file)?,
@@ -1000,21 +1051,24 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
         if played.is_empty() || !is_loud(info.muted, info.volume_db) {
             continue;
         }
-        all.extend(silent(&info.name, track.zone(), What::Track));
+        all.extend(silent(&info.name, track.zone(), What::Track, id, None));
         if let Some(recorded) = track.recorded()
             && let Some(Lost::All(trouble)) = recordings_lost(recorded, &trouble)
         {
             all.push(Silent {
+                track: id,
+                pad: None,
                 name: info.name.clone(),
                 what: What::Track,
                 sound: recorded.name.clone(),
                 trouble,
             });
         }
-        all.extend(track.pads().filter_map(|(_, pad)| {
+        all.extend(track.pads().filter_map(|(pad_id, pad)| {
             let info = pad.info();
             let is_heard = played.contains(&info.note) && is_loud(info.muted, info.volume_db);
-            silent(&info.name, pad.zone().filter(|_| is_heard), What::Pad)
+            let zone = pad.zone().filter(|_| is_heard);
+            silent(&info.name, zone, What::Pad, id, Some(pad_id))
         }));
     }
     all
@@ -1071,6 +1125,9 @@ pub fn silent_examples(name: &str) -> [String; 5] {
         what,
         sound: name.into(),
         trouble,
+        // The words do not depend on where it is.
+        track: TrackId::new(0),
+        pad: None,
     };
     let (missing, damaged) = (Trouble::Missing, Trouble::Damaged);
     let some = |what| {

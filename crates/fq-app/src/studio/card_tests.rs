@@ -480,14 +480,17 @@ impl Test {
 
 /// Every card that the app can show: each instrument, and each effect on a synth track.
 fn every_device(size: (f32, f32)) -> Vec<Test> {
-    let instruments = INSTRUMENTS.map(|(_, kind)| with_instrument(kind, size));
-    let effects = EFFECTS.map(|(_, kind)| {
+    // One at a time: `map` on the arrays would hold every app on the test's small stack at once.
+    let instruments = INSTRUMENTS
+        .iter()
+        .map(|&(_, kind)| with_instrument(kind, size));
+    let effects = EFFECTS.iter().map(|&(_, kind)| {
         let mut t = with_instrument(Track::SYNTH, size);
         t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
         t.studio.layout(t.size, &mut t.text);
         t
     });
-    instruments.into_iter().chain(effects).collect()
+    instruments.chain(effects).collect()
 }
 
 #[test]
@@ -640,8 +643,9 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
             }
         }
         // 10 of the synth, 6 of the kit, 1 of a pad, 4 of Echo, 4 of Reverb, 1 of Filter,
-        // 1 of Drive, 5 of the compressor, 2 of Cloud, 1 of Halo and 2 of the arpeggiator.
-        assert_eq!(checked.len(), 37, "{size:?} {checked:?}");
+        // 1 of Drive, 1 of Utility, 5 of the compressor, 2 of the limiter, 2 of Cloud, 1 of Halo
+        // and 2 of the arpeggiator.
+        assert_eq!(checked.len(), 40, "{size:?} {checked:?}");
 
         let mut t = Test::new();
         t.resize(size);

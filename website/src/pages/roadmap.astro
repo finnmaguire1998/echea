@@ -1,6 +1,5 @@
 ---
 import Base from '../layouts/Base.astro';
-import Next from '../components/Next.astro';
 import { lanes } from '../lanes.js';
 import { planned } from '../planned.js';
 import Player from '../components/Player.astro';
@@ -48,7 +47,5 @@ const used = lanes.filter(([id]) => stages.some(([, items]) => items[id]));
 <div class="list">{planned.map(([name, colour, items]) => (
 <section style={`--c:var(--${colour})`}><details open><summary><h3>{name} <span>{items.length}</span></h3></summary><ul>{items.map((item) => <li>{item}</li>)}</ul></details></section>
 ))}</div></div></section>
-
-<Next path="changelog/" name="Changelog" about="What has changed in each version." />
 <Player />
 </Base>

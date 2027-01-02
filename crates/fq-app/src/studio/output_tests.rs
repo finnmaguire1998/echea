@@ -14,6 +14,8 @@ const PHONES: &str = "External Headphones";
 /// Places in the list.
 const SAME: usize = 0;
 const PHONES_ITEM: usize = 2;
+/// The settings for how steady the sound is follow the outputs.
+const SETTINGS: usize = crate::steadiness::SIZES.len();
 
 fn id(name: &str) -> OutputId {
     OutputId(format!("{name} id"))
@@ -74,7 +76,7 @@ impl Test {
         self.device.0.borrow().starts.len()
     }
 
-    fn report(&mut self, event: AudioEvent) {
+    pub(super) fn report(&mut self, event: AudioEvent) {
         self.device.0.borrow_mut().events.push_back(event);
         self.studio.update();
         self.studio.layout(self.size, &mut self.text);
@@ -345,10 +347,10 @@ fn an_open_list_follows_what_is_plugged_in() {
     t.plug(list(&[SPEAKERS]));
     t.click_on(t.studio.ids.output);
     assert!(t.button().is_open());
-    assert_eq!(t.button().items().len(), 2);
+    assert_eq!(t.button().items().len(), 2 + SETTINGS);
     t.plug(both());
     assert!(t.button().is_open(), "it stays open");
-    assert_eq!(t.button().items().len(), 3);
+    assert_eq!(t.button().items().len(), 3 + SETTINGS);
     assert_eq!(t.button().chosen(), Some(SAME));
 }
 
@@ -360,7 +362,11 @@ fn choosing_an_output_is_not_an_edit() {
     // With the pointer, as most people would. The headphones are the third row.
     t.click_on(t.studio.ids.output);
     let (_, list) = t.studio.tree.popup().expect("the list is open");
-    let row = [list.x + list.w / 2.0, list.y + list.h - 17.0];
+    // Two rows of 26 points and a line of 9 are above it, inside a margin of 4.
+    let row = [
+        list.x + list.w / 2.0,
+        list.y + 4.0 + 2.0 * 26.0 + 9.0 + 13.0,
+    ];
     t.drag(row, row);
     assert_eq!(t.output(), PHONES);
     assert_eq!(t.studio.title(), title);
@@ -387,7 +393,10 @@ fn the_output_is_chosen_with_the_keyboard_alone() {
         t.key(Key::Escape);
     }
     t.key(Key::Enter);
-    t.key(Key::End);
+    t.key(Key::Home);
+    for _ in 0..PHONES_ITEM {
+        t.key(Key::Down);
+    }
     t.key(Key::Enter);
     assert_eq!(t.output(), PHONES);
 }

@@ -180,6 +180,7 @@ impl LoopRange {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     pub(crate) times: ClipTimes,
+    pub(crate) locked: bool,
     notes: Sorted<NoteId, Note>,
     /// The end and id of each of the same notes by its [`place`], to find what is in the way
     /// of another without looking at them all.
@@ -196,6 +197,7 @@ impl Clip {
     pub fn new(times: ClipTimes) -> Self {
         Self {
             times,
+            locked: false,
             notes: Sorted::new(),
             by_place: Sorted::new(),
             moves: Moves::default(),
@@ -207,6 +209,18 @@ impl Clip {
 
     pub fn times(&self) -> ClipTimes {
         self.times
+    }
+
+    /// Whether it is locked by itself. It can also be locked with its track: see
+    /// [`Song::clip_is_locked`].
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// The same clip, locked or not. For reading a saved song.
+    pub fn with_lock(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
     }
 
     /// Its own key, which can be none. `None` while it follows the song's.

@@ -621,6 +621,14 @@ impl Node for PadNode {
             done = end;
         }
     }
+
+    fn silence(&mut self) {
+        self.device.reset();
+        // The dealer runs first, and has just written that everything ends. Nothing is left that
+        // could. Relaxed: see `List`.
+        self.read = self.list.written.load(Ordering::Relaxed);
+        self.list.read.store(self.read, Ordering::Relaxed);
+    }
 }
 
 #[cfg(test)]

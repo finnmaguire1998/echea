@@ -224,7 +224,16 @@ impl<O: Output> Studio<O> {
             if ticks > 0 {
                 let (places, tick) = passed(key.tick, ticks, repeat);
                 (key.tick, key.total) = (tick, key.total + ticks);
-                let commands = removals(self.history.song(), key.track, key.pitch, &places);
+                let song = self.history.song();
+                // A locked clip is left alone, and does not stop the others from losing theirs.
+                let (locked, commands): (Vec<_>, Vec<_>) =
+                    removals(song, key.track, key.pitch, &places)
+                        .into_iter()
+                        .partition(|command| song.lock_on(command).is_some());
+                let refused = locked.first().and_then(|command| song.lock_on(command));
+                if let Some(refused) = refused {
+                    self.note_message = self.locked_message(refused);
+                }
                 if !commands.is_empty()
                     && let Ok(step) = self.history.remove_in(key.step, &commands)
                 {

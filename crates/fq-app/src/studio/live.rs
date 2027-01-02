@@ -474,6 +474,9 @@ impl<O: Output> Studio<O> {
         if self.live.is_recording() {
             return self.stop_recording();
         }
+        if self.say_if_locked(self.tracks.chosen) {
+            return;
+        }
         if self.holds_sound() {
             self.note_message = Some(NO_NOTES_HERE.into());
             return;
@@ -724,7 +727,7 @@ impl<O: Output> Studio<O> {
                 self.live.finished.clear();
                 false
             }
-            // The other errors cannot happen, and only cost the one note.
+            // A lock, which the status line says, or what cannot happen. Only the one note goes.
             Err(_) => false,
         }
     }
@@ -734,9 +737,16 @@ impl<O: Output> Studio<O> {
     fn add_moves(&mut self, pass: Pass, moves: &RecordedMoves) -> bool {
         let song = self.history.song();
         let rest = recorder::without_clip(song, moves);
-        let commands = recorder::move_commands(song, moves);
+        // A locked clip is left alone, and does not stop the others from getting theirs.
+        let (locked, commands): (Vec<_>, Vec<_>) = recorder::move_commands(song, moves)
+            .into_iter()
+            .partition(|command| song.lock_on(command).is_some());
+        let refused = locked.first().and_then(|command| song.lock_on(command));
         let rest = rest.into_iter().map(|moves| (pass, moves));
         self.live.waiting.extend(rest);
+        if let Some(refused) = refused {
+            self.note_message = self.locked_message(refused);
+        }
         if commands.is_empty() {
             return false;
         }
@@ -842,9 +852,18 @@ impl<O: Output> Studio<O> {
                 break kept;
             }
         };
-        let Ok(added) = into_song(song, &kept) else {
-            self.note_message = Some("The song has no room for these notes.".into());
-            return true;
+        let added = match into_song(song, &kept) {
+            Ok(added) => added,
+            Err(error) => {
+                // The notes stay to be kept once it is unlocked.
+                if error != EditError::Locked || !self.say_if_locked(kept.track) {
+                    self.note_message = Some(match error {
+                        EditError::Locked => "A locked clip is in the way of these notes.".into(),
+                        _ => "The song has no room for these notes.".into(),
+                    });
+                }
+                return true;
+            }
         };
         self.history.end_step();
         let made = match added.commands.is_empty() {
