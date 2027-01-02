@@ -72,10 +72,10 @@ impl Chain {
 
     /// The first `fixed` cards stay where they are while another is moved. Returns whether that
     /// is a change.
-    pub fn show(&mut self, cards: Vec<WidgetId>, add: WidgetId, fixed: usize) -> bool {
+    pub fn show(&mut self, cards: Vec<WidgetId>, add: Option<WidgetId>, fixed: usize) -> bool {
         self.fixed = fixed;
-        let same = self.cards == cards && self.add == Some(add);
-        (self.cards, self.add) = (cards, Some(add));
+        let same = self.cards == cards && self.add == add;
+        (self.cards, self.add) = (cards, add);
         !same
     }
 

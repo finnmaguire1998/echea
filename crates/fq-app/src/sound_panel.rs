@@ -45,7 +45,7 @@ use crate::{
     level::Level,
     loader::{Trouble, recordings},
     pad::Pad,
-    pad_card::PadCard,
+    pad_card::{PadCard, Start},
     pads::{Asked, PadBoard, PadFace},
     pictures::{Picture, Shape},
     rack::{self, BANK},
@@ -118,6 +118,10 @@ pub struct SoundPanel {
     all_drums: bool,
     /// The pad whose cards show.
     pad: Option<PadId>,
+    /// The other pads that are chosen with it.
+    also: BTreeSet<PadId>,
+    /// Where their values were when a movement of a dial began.
+    start: Start,
     /// The first note of the sixteen pads that show.
     bank: u8,
     /// What plays the chosen pad, as it was last shown.
@@ -442,6 +446,8 @@ impl SoundPanel {
             is_rack: false,
             all_drums: false,
             pad: None,
+            also: BTreeSet::new(),
+            start: Start::default(),
             bank: rack::BANKS[3],
             pad_device: None,
             pad_note_of: None,
@@ -537,6 +543,7 @@ impl SoundPanel {
         if is_other {
             self.choose(None);
             (self.pad, self.all_drums, self.bank) = (None, false, rack::BANKS[3]);
+            self.also.clear();
             for meter in self.meters() {
                 meter_of(tree, meter).clear();
             }
@@ -549,7 +556,11 @@ impl SoundPanel {
         let pad = self.pad.and_then(|id| pad_of(shown, id));
         self.pad_note_of = pad.map(|pad| pad.info().note);
         self.pad_device = pad.map(|pad| pad.instrument().0);
-        let row = row_of(shown, pad);
+        let row = if self.is_several() {
+            Vec::new()
+        } else {
+            row_of(shown, pad)
+        };
         self.chosen = self
             .chosen
             .filter(|id| effect_row::place_of(&row, *id).is_some());
@@ -572,8 +583,12 @@ impl SoundPanel {
         let is_synth = self.is_synth();
         self.panels
             .retain(|panel| is_synth && synth_panels::state(*panel, sound) != State::Hidden);
-        changed |= self.show_kit(tree, shown, pad);
-        if let (Some(id), Some(pad)) = (self.pad, pad) {
+        changed |= self.show_kit(tree, shown, pad.filter(|_| !self.is_several()));
+        if self.is_several() {
+            let pads = self.pads_of(shown);
+            let solo = pads.iter().all(|(id, _)| self.solo.contains(id));
+            changed |= self.pad_card.show_several(tree, &pads, solo);
+        } else if let (Some(id), Some(pad)) = (self.pad, pad) {
             let solo = self.solo.contains(&id);
             changed |= self.pad_card.show(tree, shown, (id, pad), solo);
         }
@@ -603,9 +618,11 @@ impl SoundPanel {
         self.put_in_order(tree);
         let cards = self.cards_shown();
         let add = match has_room {
-            _ if self.is_synth() => self.add_panel[1],
-            true => self.add,
-            false => self.full,
+            // Effects are added to one pad at a time.
+            _ if self.is_several() => None,
+            _ if self.is_synth() => Some(self.add_panel[1]),
+            true => Some(self.add),
+            false => Some(self.full),
         };
         if self.is_synth() {
             changed |= self.show_map(tree, sound, color, &names, &row);
@@ -681,7 +698,12 @@ impl SoundPanel {
 
     /// Keeps the choice of pad to what the track has.
     fn follow_pads(&mut self, track: &Track) -> bool {
+        let several = self.also.len();
         let was = (self.is_rack, self.pad, self.all_drums, self.bank);
+        self.also.retain(|id| pad_of(track, *id).is_some());
+        if self.pad.is_some_and(|id| pad_of(track, id).is_none()) {
+            self.pad = self.also.pop_first();
+        }
         self.is_rack = track.kind() == Track::RACK;
         if !self.is_rack {
             (self.pad, self.all_drums) = (None, false);
@@ -697,7 +719,10 @@ impl SoundPanel {
                 self.bank = rack::bank_of(pad.info().note);
             }
         }
-        was != (self.is_rack, self.pad, self.all_drums, self.bank)
+        if !self.is_rack {
+            self.also.clear();
+        }
+        several != self.also.len() || was != (self.is_rack, self.pad, self.all_drums, self.bank)
     }
 
     /// Whether the instrument is the synth, which has panels.
@@ -867,7 +892,8 @@ impl SoundPanel {
                     color: info.color,
                     muted: info.muted,
                     solo: self.solo.contains(&id),
-                    chosen: self.pad == Some(id),
+                    chosen: self.pad == Some(id) || self.also.contains(&id),
+                    several: self.is_several() && (self.pad == Some(id) || self.also.contains(&id)),
                     cut: !info.cut_by.is_empty(),
                     no_room,
                 }
@@ -881,7 +907,7 @@ impl SoundPanel {
 
     /// Whether the instrument has a card, which "All drums" does not.
     pub fn has_instrument(&self) -> bool {
-        !self.is_rack || self.pad.is_some()
+        !self.is_rack || (self.pad.is_some() && !self.is_several())
     }
 
     /// The place in the row of an effect that is counted without the one on notes.
@@ -956,6 +982,7 @@ impl SoundPanel {
     /// The effects of the cards that show.
     pub fn row<'a>(&self, song: &'a Song) -> Vec<(DeviceId, &'a Effect)> {
         let track = song.track(self.track);
+        let track = track.filter(|_| !self.is_several());
         track.map_or(Vec::new(), |track| {
             row_of(track, self.pad.and_then(|id| pad_of(track, id)))
         })
@@ -967,6 +994,45 @@ impl SoundPanel {
             self.go_to(None);
         }
         (self.pad, self.all_drums) = (pad, pad.is_none());
+        self.also.clear();
+    }
+
+    /// Whether more than one pad is chosen.
+    pub fn is_several(&self) -> bool {
+        !self.also.is_empty()
+    }
+
+    /// Every pad that is chosen, with the one whose values show first.
+    pub fn chosen_pads(&self) -> Vec<PadId> {
+        self.pad
+            .into_iter()
+            .chain(self.also.iter().copied())
+            .collect()
+    }
+
+    fn pads_of<'a>(&self, track: &'a Track) -> Vec<(PadId, &'a ModelPad)> {
+        let pads = self.chosen_pads().into_iter();
+        pads.filter_map(|id| Some((id, pad_of(track, id)?)))
+            .collect()
+    }
+
+    /// Adds a pad to those that are chosen, or takes it from them. One always stays. Show
+    /// the song afterwards.
+    pub fn toggle_pad(&mut self, id: PadId) {
+        if self.pad.is_none() {
+            return self.choose_pad(Some(id));
+        }
+        self.go_to(None);
+        if self.pad == Some(id) {
+            self.pad = self.also.pop_first().or(self.pad);
+        } else if !self.also.remove(&id) {
+            self.also.insert(id);
+        }
+    }
+
+    /// The next change of a dial begins a new movement.
+    pub fn forget_start(&mut self) {
+        self.start.forget();
     }
 
     /// Shows other sixteen pads. Show the song afterwards.
@@ -1347,7 +1413,7 @@ impl SoundPanel {
     /// The edits that an action asks for, in the order to make them. Empty if
     /// the widget is not one of these.
     pub fn respond(
-        &self,
+        &mut self,
         id: WidgetId,
         action: &Action,
         (song, track): (&Song, TrackId),
@@ -1364,6 +1430,11 @@ impl SoundPanel {
                 _ => dials.punch = value,
             }
             return vec![Command::SetKitDials(track, dials)];
+        }
+        if self.is_several() {
+            let pads = self.pads_of(shown);
+            let card = &self.pad_card;
+            return card.respond_several(id, action, &pads, &mut self.start);
         }
         let pad = self.pad.and_then(|id| Some((id, pad_of(shown, id)?)));
         if let Some((id_, pad)) = pad

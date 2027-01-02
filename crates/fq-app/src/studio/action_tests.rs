@@ -275,6 +275,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.other_tab());
     // "Keep this search" is about the words in the panel's box, and shows only with some.
     left_out.push(instruments.keep_button());
+    // Choosing from a list that several pads share is like turning a control.
+    left_out.extend(t.studio.sound_panel.pad_card().shared_widgets());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
     let ornaments = &panel.ornaments;

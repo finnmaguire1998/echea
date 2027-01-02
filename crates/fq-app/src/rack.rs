@@ -1,7 +1,10 @@
 //! What the app does to the pads of a drum rack. Nothing here changes the song: each
 //! function returns the edits, which are made as one undo step.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use fq_devices::{
     drum::DrumKind,
@@ -323,60 +326,102 @@ pub fn kit_of(track: &Track) -> Option<PresetId> {
 /// Gives a pad another note, and takes its notes along. A pad that has that note already
 /// takes the old one, with its notes.
 pub fn move_pad(song: &Song, id: TrackId, pad: PadId, to: u8) -> Vec<Command> {
-    let Some(track) = song.track(id) else {
-        return Vec::new();
-    };
-    let Some((_, moved)) = track.pads().find(|(other, _)| *other == pad) else {
-        return Vec::new();
-    };
-    let from = moved.info().note;
-    if from == to {
-        return Vec::new();
+    let from = song.pad(pad).map(|pad| pad.info().note);
+    let by = from.map_or(0, |from| i16::from(to) - i16::from(from));
+    move_pads(song, id, &[pad], by).unwrap_or_default()
+}
+
+/// Gives these pads notes that are `by` higher, all together, with their notes of the
+/// timeline. Pads in the way take the places that are left. `None` if there is no key that
+/// far for one of them.
+pub fn move_pads(song: &Song, id: TrackId, pads: &[PadId], by: i16) -> Option<Vec<Command>> {
+    let track = song.track(id)?;
+    let moving = track.pads().filter(|(id, _)| pads.contains(id));
+    let from: BTreeSet<u8> = moving.map(|(_, pad)| pad.info().note).collect();
+    if by == 0 || from.is_empty() {
+        return Some(Vec::new());
     }
+    let to = |note: u8| {
+        let to = u8::try_from(i16::from(note) + by).ok();
+        to.filter(|to| *to <= 127)
+    };
+    let targets: Option<BTreeSet<u8>> = from.iter().map(|note| to(*note)).collect();
+    let targets = targets?;
+    // Where each note goes: the chosen ones `by` higher, and what is in their way to the
+    // places that they leave, in order.
+    let mut map = BTreeMap::new();
+    for note in &from {
+        map.insert(*note, to(*note)?);
+    }
+    let in_the_way = targets.difference(&from);
+    map.extend(in_the_way.copied().zip(from.difference(&targets).copied()));
+
     let mut removed = Vec::new();
     let mut added = Vec::new();
     for (clip_id, clip) in track.clips() {
         for (note_id, note) in clip.notes() {
-            let pitch = match note.pitch {
-                p if p == from => to,
-                p if p == to => from,
-                _ => continue,
+            let Some(pitch) = map.get(&note.pitch).copied() else {
+                continue;
             };
             removed.push(Command::RemoveNote(note_id));
             let note = fq_model::Note { pitch, ..note };
             added.push(Command::AddNote(clip_id, note_id, note));
         }
     }
-    let at = |note| {
-        let mut pads = track.pads();
-        pads.find(|(_, pad)| pad.info().note == note)
-    };
-    let change = |id, pad: &Pad, note| {
+    song.keep_note_moves(&mut added);
+    let mut commands = removed;
+    commands.extend(new_notes_for_pads(track, &map));
+    // A sound file plays as it was recorded on whichever pad it is.
+    for (_, pad) in track.pads() {
+        let new = map.get(&pad.info().note);
+        if let Some(note) = new.filter(|_| pad.kind() == sampler::ID) {
+            let own = Some(f32::from(*note));
+            commands.push(Command::SetControl(pad.instrument().0, OWN_PITCH, own));
+        }
+    }
+    commands.extend(added);
+    Some(commands)
+}
+
+/// The changes that give each pad the note that `map` has for its own, one at a time, and
+/// never two pads on one note.
+fn new_notes_for_pads(track: &Track, map: &BTreeMap<u8, u8>) -> Vec<Command> {
+    let change = |id: PadId, pad: &Pad, note| {
         let mut info = pad.info().clone();
         info.note = note;
         Command::ChangePad(id, info)
     };
-    song.keep_note_moves(&mut added);
-    let mut commands = removed;
-    match at(to) {
-        Some((other_id, other)) => {
-            // For a moment the other one has a note that no pad has.
-            let free = (0..=127).find(|note| at(*note).is_none() && *note != to);
-            let free = free.expect("a rack has fewer pads than there are notes");
-            commands.push(change(other_id, other, free));
-            commands.push(change(pad, moved, to));
-            commands.push(change(other_id, other, from));
+    let mut taken: BTreeSet<u8> = track.pads().map(|(_, pad)| pad.info().note).collect();
+    // The pads that have not arrived: where each is now, and where it goes.
+    let mut waiting: Vec<_> = track
+        .pads()
+        .filter_map(|(id, pad)| {
+            let note = pad.info().note;
+            Some((id, pad, note, *map.get(&note)?))
+        })
+        .collect();
+    let mut commands = Vec::new();
+    while !waiting.is_empty() {
+        let free = waiting.iter().position(|(.., to)| !taken.contains(to));
+        let (place, to) = match free {
+            Some(place) => (place, waiting[place].3),
+            None => {
+                // They go round in a ring. One stands aside for a moment.
+                let aside = (0..=127).find(|note| !taken.contains(note));
+                let aside = aside.expect("a rack has fewer pads than there are notes");
+                (0, aside)
+            }
+        };
+        let (id, pad, now, goal) = waiting[place];
+        commands.push(change(id, pad, to));
+        taken.remove(&now);
+        taken.insert(to);
+        if to == goal {
+            waiting.remove(place);
+        } else {
+            waiting[place].2 = to;
         }
-        None => commands.push(change(pad, moved, to)),
     }
-    // A sound file plays as it was recorded on whichever pad it is.
-    for (moved, note) in [(Some(moved), to), (at(to).map(|(_, other)| other), from)] {
-        if let Some(moved) = moved.filter(|pad| pad.kind() == sampler::ID) {
-            let own = Some(f32::from(note));
-            commands.push(Command::SetControl(moved.instrument().0, OWN_PITCH, own));
-        }
-    }
-    commands.extend(added);
     commands
 }
 

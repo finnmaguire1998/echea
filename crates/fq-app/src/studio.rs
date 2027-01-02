@@ -810,6 +810,14 @@ impl<O: Output> Studio<O> {
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
         }
+        // A dial of several pads measures a drag from where it began.
+        if matches!(
+            event,
+            Event::PointerDown { .. } | Event::PointerUp { .. } | Event::PointerCancel
+        ) || matches!(event, Event::KeyDown { .. } if !self.pressed)
+        {
+            self.sound_panel.forget_start();
+        }
         if self.waits_for_answer() && windows::is_new_input(event) {
             // Whoever clicks or types here may not have seen the question.
             self.bring_main();
@@ -2880,6 +2888,8 @@ mod note_off_tests;
 mod note_tests;
 #[cfg(test)]
 mod output_tests;
+#[cfg(test)]
+mod pad_group_tests;
 #[cfg(test)]
 mod pad_key_tests;
 #[cfg(test)]

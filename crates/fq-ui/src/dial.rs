@@ -116,6 +116,20 @@ impl DialRange {
         }
     }
 
+    /// Where `value` ends up if it moves as a dial did that went from `from` to `to`: by
+    /// the same amount, or for an exponential range by the same share of the turn.
+    pub fn moved_as(&self, value: f64, from: f64, to: f64) -> f64 {
+        if from == to {
+            return value;
+        }
+        let moved = if self.exponential {
+            self.at(self.along(value) + self.along(to) - self.along(from))
+        } else {
+            value + (to - from)
+        };
+        self.nearest(moved)
+    }
+
     /// The nearest value that is allowed.
     fn nearest(&self, value: f64) -> f64 {
         let value = if self.whole { value.round() } else { value };

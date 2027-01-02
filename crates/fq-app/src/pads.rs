@@ -144,8 +144,9 @@ pub fn place_beside(place: usize, (right, up): (isize, isize)) -> Option<usize> 
 /// What someone asked of a pad.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Asked {
-    /// It was pressed, so it plays and its controls show.
-    Press,
+    /// It was pressed, so it plays and its controls show. With `true`, Shift or Command
+    /// was held, so it joins the pads that are chosen, or leaves them.
+    Press(bool),
     /// Plays it.
     Play,
     /// It is being dragged, to this point measured from its own top left corner.
@@ -166,6 +167,8 @@ pub struct PadFace {
     pub muted: bool,
     pub solo: bool,
     pub chosen: bool,
+    /// It is one of several that are chosen.
+    pub several: bool,
     pub cut: bool,
     /// The song has no room for another track.
     pub no_room: bool,
@@ -180,6 +183,8 @@ pub struct DrumPad {
     menu: MenuButton,
     /// Where a press began, and whether it has become a drag.
     pressed: Option<([f32; 2], bool)>,
+    /// Shift or Command was held at that press.
+    joins: bool,
     asked: Option<Asked>,
     shaped: Option<(Option<TextLayout>, f32)>,
     letter: Option<TextLayout>,
@@ -206,6 +211,12 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
             });
             // Why they are faint stands where a shortcut would.
             match choice {
+                // These are for one pad.
+                Choice::Rename | Choice::Replace | Choice::MoveOut | Choice::CopyOut
+                    if face.several =>
+                {
+                    item.disabled()
+                }
                 Choice::MoveOut | Choice::CopyOut if face.no_room => {
                     item.shortcut("16 tracks").disabled()
                 }
@@ -225,6 +236,7 @@ impl DrumPad {
             lit: false,
             menu,
             pressed: None,
+            joins: false,
             asked: None,
             shaped: None,
             letter: None,
@@ -322,8 +334,11 @@ impl Widget for DrumPad {
         }
         let filled = self.face.name.is_some();
         match *event {
-            Event::PointerDown { point, .. } => {
+            Event::PointerDown {
+                point, modifiers, ..
+            } => {
                 ctx.request_focus();
+                self.joins = modifiers.shift || modifiers.command;
                 self.pressed = Some((point, false));
                 Handled::Yes
             }
@@ -343,7 +358,7 @@ impl Widget for DrumPad {
                     Some((_, true)) => self.ask(Asked::Drop(Some(point)), ctx),
                     Some(_) if ctx.contains(point) => {
                         if filled {
-                            self.ask(Asked::Press, ctx);
+                            self.ask(Asked::Press(self.joins), ctx);
                         } else {
                             self.open_menu(ctx);
                         }
@@ -362,6 +377,14 @@ impl Widget for DrumPad {
                 if filled {
                     self.open_menu(ctx);
                 }
+                Handled::Yes
+            }
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } if filled && (modifiers.shift || modifiers.command) => {
+                self.ask(Asked::Press(true), ctx);
                 Handled::Yes
             }
             // Where Option is Control, it counts as Command too.
@@ -388,7 +411,7 @@ impl Widget for DrumPad {
                 }
                 match key {
                     Key::Space if filled && !repeat => self.ask(Asked::Play, ctx),
-                    Key::Enter if filled && !repeat => self.ask(Asked::Press, ctx),
+                    Key::Enter if filled && !repeat => self.ask(Asked::Press(false), ctx),
                     Key::Space | Key::Enter if !filled && !repeat => self.open_menu(ctx),
                     Key::Space | Key::Enter => {}
                     _ => return Handled::No,
@@ -420,7 +443,14 @@ impl Widget for DrumPad {
         } else {
             back
         };
-        scene.fill(area, look::RADIUS, back);
+        if face.chosen && face.several {
+            // A line around each of several, besides its brighter colour.
+            scene.fill(area, look::RADIUS, theme.text());
+            let inner = Rect::new(area.x + 2.0, area.y + 2.0, area.w - 4.0, area.h - 4.0);
+            scene.fill(inner, look::RADIUS - 2.0, back);
+        } else {
+            scene.fill(area, look::RADIUS, back);
+        }
         if let Some(letter) = &self.letter {
             let at = Rect::new(area.x + 4.0, area.y + 3.0, area.w, letter.height());
             draw_text(scene, letter, at, words);
