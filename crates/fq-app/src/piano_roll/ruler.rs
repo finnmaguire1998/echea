@@ -45,12 +45,14 @@ pub struct PointedTime;
 /// The content before and after all that a clip ever plays, of content this long.
 fn never_played(times: ClipTimes, length: i64) -> [Range<i64>; 2] {
     let end = times.content_end();
-    // One that ends before its content does never gets further.
-    let reached = end.min(times.offset.saturating_add(times.length));
-    [
-        0..times.offset.min(times.loop_start),
-        reached..length.max(end),
-    ]
+    // One that ends before its content does never goes round.
+    let stops = times.offset.saturating_add(times.length);
+    let first = if stops <= end {
+        times.offset
+    } else {
+        times.offset.min(times.loop_start)
+    };
+    [0..first, stops.min(end)..length.max(end)]
 }
 
 impl PianoRoll {
@@ -301,6 +303,8 @@ mod tests {
         assert_eq!(never_played(times(0, 900), 200), [0..0, 200..200]);
         // It ends halfway through its notes.
         assert_eq!(never_played(times(0, 100), 200), [0..0, 100..200]);
+        // The right half of a clip that was cut in two.
+        assert_eq!(never_played(times(100, 100), 200), [0..100, 200..200]);
         // There are notes past what repeats.
         assert_eq!(never_played(times(0, 900), 300), [0..0, 200..300]);
     }

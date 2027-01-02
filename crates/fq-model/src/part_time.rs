@@ -5,7 +5,9 @@
 
 use std::ops::Range;
 
-use crate::{Clip, ClipId, ClipTimes, Command, MoveKind, Note, NoteId, Song};
+use crate::{
+    Clip, ClipId, ClipTimes, Command, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Song,
+};
 
 /// What to do with a stretch of time in a part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -123,6 +125,49 @@ fn moves_after(clip: &Clip, kind: MoveKind, edit: TimeEdit, range: &Range<i64>) 
     new
 }
 
+/// A note's own movements as they are after the edit, so that they stay with the time they
+/// were at.
+fn note_moves_after(
+    clip: &Clip,
+    id: NoteId,
+    moves: &NoteMoves,
+    edit: TimeEdit,
+    range: &Range<i64>,
+) -> NoteMoves {
+    let Some((_, note)) = clip.notes().find(|(other, _)| *other == id) else {
+        return moves.clone();
+    };
+    let (start, end) = (range.start, range.end);
+    let length = end - start;
+    // Where the edit is, from the start of the note.
+    let at = start - note.start;
+    let held = |place: i64| note.start < place && note.end() > place;
+    let shifted = |from: i64, by: i64, gone: Range<i64>| {
+        let mut new = moves.clone();
+        for kind in NoteMoveKind::ALL {
+            let points = moves.points(kind).iter().copied();
+            let points = points.filter(|(tick, _)| !gone.contains(tick));
+            let points = points.map(|(tick, value)| {
+                let tick = if tick >= from { tick + by } else { tick };
+                (tick, value)
+            });
+            new = new.with(kind, points.collect());
+        }
+        new
+    };
+    match edit {
+        TimeEdit::Insert if held(start) => shifted(at, length, 0..0),
+        TimeEdit::Repeat if note.start < start && note.end() >= end => {
+            shifted(end - note.start, length, 0..0)
+        }
+        TimeEdit::Remove if note.start < start && note.end() > end => {
+            shifted(at + length, -length, at..at + length)
+        }
+        TimeEdit::Keep if held(start) => moves.split(start - note.start).1,
+        _ => moves.clone(),
+    }
+}
+
 /// The clip with its notes and movements as they are after the edit. `new_id` gives the ids
 /// of notes that are copies. The times are not changed.
 fn content_after(
@@ -186,7 +231,17 @@ fn content_after(
         }
         notes.push((id, new));
     }
+    // A note's own movements are timed from its start, so they move within it.
+    let moved: Vec<_> = clip
+        .moving_notes()
+        .map(|(id, moves)| (id, note_moves_after(clip, id, moves, edit, range)))
+        .collect();
     let mut after = clip.clone().with_notes(notes);
+    for (id, moves) in moved {
+        if after.notes().any(|(other, _)| other == id) {
+            after = after.with_note_moves(id, moves);
+        }
+    }
     for (copy, original) in copies {
         if let Some(moves) = clip.note_moves(original) {
             after = after.with_note_moves(copy, moves.clone());
@@ -267,8 +322,8 @@ mod tests {
     use fq_time::{TICKS_PER_SIXTEENTH as STEP, bar_start};
 
     use super::*;
+    use crate::TrackId;
     use crate::tests::random_numbers;
-    use crate::{NoteMoveKind, NoteMoves, TrackId};
 
     fn first(song: &Song) -> (TrackId, ClipId) {
         let (track, entry) = song.tracks().next().unwrap();
@@ -526,6 +581,31 @@ mod tests {
                 "round {round}: {times:?} {start}..{end}"
             );
         }
+    }
+
+    #[test]
+    fn a_notes_own_movements_stay_with_the_music() {
+        let (mut song, id) = song_with(ClipTimes::new(0, bar_start(2)), &[note(60, 8, 16)], &[]);
+        let (note_id, _) = song.clip(id).unwrap().notes().next().unwrap();
+        let pitch = NoteMoveKind::Pitch;
+        // Level, then up between the 12th and 14th steps of the note.
+        let points = [(0, 0), (12 * STEP, 0), (14 * STEP, 100)];
+        song.apply(Command::SetNoteMoves(note_id, pitch, points.to_vec()))
+            .unwrap();
+        let moved = |song: &Song| {
+            let clip = song.clip(id).unwrap();
+            let moves = clip.note_moves(note_id).unwrap();
+            moves.points(pitch).to_vec()
+        };
+        let before = song.clip(id).unwrap().clone();
+        // Time put into the middle of the held note, and taken out again.
+        apply(&mut song, id, TimeEdit::Insert, 16..20);
+        assert_eq!(moved(&song), [(0, 0), (16 * STEP, 0), (18 * STEP, 100)]);
+        apply(&mut song, id, TimeEdit::Remove, 16..20);
+        assert_eq!(song.clip(id), Some(&before));
+        // The start of the note is cut away.
+        apply(&mut song, id, TimeEdit::Keep, 16..32);
+        assert_eq!(moved(&song), [(0, 0), (4 * STEP, 0), (6 * STEP, 100)]);
     }
 
     #[test]
