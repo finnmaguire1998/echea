@@ -13,6 +13,7 @@ use fq_dsp::envelope::Envelope;
 pub use fq_dsp::envelope::EnvelopeSettings;
 use fq_dsp::filter::Filter;
 use fq_dsp::lfo::{Lfo, LfoShape};
+use fq_dsp::noise::Noise;
 use fq_dsp::oscillator::{Oscillator, Waveform};
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
@@ -23,6 +24,7 @@ use fq_engine::device::{
 use crate::controls::{self, *};
 use crate::level::{amplitude, from_db};
 use crate::lines::{self, KeyLines, Line, Lines, towards};
+use crate::synth_copies::{Copies, MOST, STARTS, Slope};
 use crate::voices::{Change, PLACES, Voices};
 
 /// Permanent. Saved songs will use it.
@@ -33,6 +35,8 @@ pub(crate) const STEP: usize = 16;
 /// The time to fade a voice that must make way, a tone that changes its wave, and
 /// the jumps of the LFO.
 const FADE_SECONDS: f32 = 0.003;
+/// The time for copies of a wave to come and go.
+const COPY_SECONDS: f32 = 0.02;
 /// The time to reach each new position of a wheel. Some wheels send only 128 of them.
 pub(crate) const WHEEL_SECONDS: f32 = 0.01;
 /// How much vibrato the modulation wheel adds at its end, in semitones.
@@ -44,6 +48,21 @@ const VOICE_GAIN: f32 = 0.15;
 /// `Envelope` allows no longer time.
 const LONGEST_SECONDS: f32 = 60.0;
 
+/// How far a Width amount of 100% moves the width of a square each way, as part of a cycle.
+const WIDTH_SWEEP: f32 = 0.45;
+/// How far the width of a square can go while it moves, as part of a cycle.
+const WIDTHS: [f32; 2] = [0.05, 0.95];
+/// The most that notes differ at a Variation of 100%: in semitones, octaves of cutoff and dB.
+const VARIATIONS: [f32; 3] = [0.15, 0.2, 1.0];
+/// How finely the place of a note in the song is told apart, in parts of a quarter note.
+const PLACES_PER_QUARTER: f64 = 48.0;
+/// Below this pitch the copies of a wave stay near the middle, and from an octave and a half
+/// higher they are as far apart as Stereo spread says. Otherwise a wide bass would be weak on
+/// one speaker.
+const LOW_PITCHES: [f32; 2] = [24.0, 60.0];
+/// Noise is set for this rate, and is as loud at others.
+const NOISE_RATE: f32 = 48_000.0;
+
 /// Up to four waves, a filter, two envelopes and slow movement. Plays up to 16 notes.
 pub struct Synth {
     descriptor: Arc<DeviceDescriptor>,
@@ -54,6 +73,8 @@ pub struct Synth {
     voices: Voices,
     /// Made by `prepare`.
     sound: Option<Box<Sound>>,
+    /// How many notes have started while the song stood still, so that they all differ.
+    played: u32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -97,6 +118,7 @@ impl Synth {
             wheels: Wheels::default(),
             voices: Voices::new(),
             sound: None,
+            played: 0,
         };
         for (id, value) in values {
             synth.set(*id, *value);
@@ -137,7 +159,29 @@ impl Synth {
         }
     }
 
-    fn handle(&mut self, event: DeviceEvent) {
+    /// What makes a new note differ from others: its pitch and its place in the song, or,
+    /// while the song stands still, how many notes have come before it.
+    fn seed(&mut self, pitch: u8, place: Option<f64>) -> u32 {
+        let (which, still) = if let Some(quarters) = place {
+            ((quarters * PLACES_PER_QUARTER).round() as i64 as u32, 0)
+        } else {
+            self.played = self.played.wrapping_add(1);
+            (self.played, 1_u32 << 31)
+        };
+        which.wrapping_mul(0x9E37_79B9) ^ (u32::from(pitch) << 16) ^ still
+    }
+
+    /// `place` is where the song is, in quarter notes, or `None` while it stands still.
+    fn handle(&mut self, event: DeviceEvent, place: Option<f64>) {
+        // Noise does not count the notes, so that one note never changes the next.
+        let (seed, hiss) = match event {
+            DeviceEvent::NoteOn { pitch, .. } => {
+                let there = place.map_or(0, |q| (q * PLACES_PER_QUARTER).round() as i64 as u32);
+                let hiss = there.wrapping_mul(0x9E37_79B9) ^ (u32::from(pitch) << 16);
+                (self.seed(pitch, place), hiss)
+            }
+            _ => (0, 0),
+        };
         let (sound, values, wheels) = (&mut self.sound, &self.values, &self.wheels);
         match event {
             DeviceEvent::SetParameter { id, value } => self.set(id, value),
@@ -157,6 +201,8 @@ impl Synth {
             } => {
                 if let Some(sound) = sound {
                     sound.free_silent(&mut self.voices);
+                    sound.seed = seed;
+                    sound.hiss = hiss;
                     let loudness = sound.loudness();
                     let apply = |change| sound.apply(change, values, wheels);
                     self.voices.note_on(key, pitch, velocity, &loudness, apply);
@@ -218,13 +264,19 @@ impl Device for Synth {
         right.fill(0.0);
         let frames = left.len().min(right.len());
         let mut done = 0;
+        let transport = context.transport;
+        let quarters_per_frame =
+            (self.sound.as_ref()).map_or(0.0, |sound| transport.bpm / 60.0 / f64::from(sound.rate));
         for TimedEvent { frame, event } in context.events {
             let frame = (*frame).clamp(done, frames);
             if let Some(sound) = &mut self.sound {
                 sound.render(&mut left[done..frame], &mut right[done..frame]);
             }
             done = frame;
-            self.handle(*event);
+            let place = transport
+                .playing
+                .then(|| transport.position + frame as f64 * quarters_per_frame);
+            self.handle(*event, place);
         }
         if let Some(sound) = &mut self.sound {
             sound.render(&mut left[done..frames], &mut right[done..frames]);
@@ -234,6 +286,7 @@ impl Device for Synth {
 
     fn reset(&mut self) {
         self.voices.reset();
+        self.played = 0;
         if let Some(sound) = &mut self.sound {
             sound.reset();
         }
@@ -299,6 +352,8 @@ impl Dial {
 type Waves = [f32; MOST_WAVES];
 
 const SHAPES: [ParameterId; MOST_WAVES] = [WAVE_1, WAVE_2, WAVE_3, WAVE_4];
+const PULSE_WIDTHS: [ParameterId; MOST_WAVES] =
+    [PULSE_WIDTH_1, PULSE_WIDTH_2, PULSE_WIDTH_3, PULSE_WIDTH_4];
 /// The choices of waves, of the filter and of Movement.
 const CHOICES: [ParameterId; 2] = [FILTER_WAVES, MOVEMENT_WAVES];
 
@@ -387,6 +442,24 @@ struct Settings {
     /// In octaves.
     touch_brightness: f32,
     output: f32,
+    /// The width of each wave if it is a square, as part of a cycle.
+    widths: Waves,
+    /// How far the width of each moves, as part of a cycle.
+    width_sweep: Waves,
+    /// The choice of copies, which is between two while it changes.
+    copies: f32,
+    /// How far the copies are apart in tuning and from left to right, from 0 to 1.
+    apart: f32,
+    copies_spread: f32,
+    /// How unlike the noise is on the two sides, from 0 to 1. The Width dial narrows it.
+    hiss_wide: f32,
+    /// Where the pitch of each wave starts, in semitones from the note.
+    swoop: Waves,
+    swoop_seconds: f32,
+    /// How long until vibrato has faded in.
+    vibrato_after: f32,
+    /// From 0 to 1.
+    variation: f32,
 }
 
 impl Settings {
@@ -424,9 +497,12 @@ impl Settings {
             }
         });
         let spread = (v.get(SPREAD) * spreads / 100.0 * width.down + width.up).min(1.0);
-        let angles = spread_angles(pair, spread);
+        let copies = v.get(COPIES) * spreads;
+        // With copies, the waves stay in the middle, and their copies go to the sides instead.
+        let waves_spread = spread * (1.0 - copies.min(1.0));
+        let angles = spread_angles(pair, waves_spread);
         // The other way round, so that the sound does not lean.
-        let swapped = spread_angles(added, spread);
+        let swapped = spread_angles(added, waves_spread);
         let angles = [angles[0], angles[1], -swapped[0], -swapped[1]];
         let amplitudes = [pair[0], pair[1], added[0], added[1]];
         // The filter raises the peak, so turn its input down by half as much.
@@ -442,6 +518,9 @@ impl Settings {
             [amplitudes[i] * drive * left, amplitudes[i] * drive * right]
         });
         let vibrato = v.vibrato_cents() / 100.0 * v.get(MOVEMENT_PANEL);
+        let moves = v.get(MOVEMENT_PANEL);
+        let width_sweep = v.get(PULSE_SWEEP) / 100.0 * WIDTH_SWEEP * moves;
+        let swoop = v.get(SWOOP) * moves;
 
         let stretch = 8_f32.powf(length.x);
         let shape = |attack, decay, sustain, release| EnvelopeSettings {
@@ -476,6 +555,16 @@ impl Settings {
             touch_volume: v.get(TOUCH_VOLUME),
             touch_brightness: v.get(TOUCH_BRIGHTNESS),
             output: amplitude(v.get(OUTPUT_LEVEL)),
+            widths: PULSE_WIDTHS.map(|id| v.get(id) / 100.0),
+            width_sweep: bent.map(|share| width_sweep * share),
+            copies,
+            apart: v.get(APART) / 100.0,
+            copies_spread: spread,
+            hiss_wide: width.down,
+            swoop: bent.map(|share| swoop * share),
+            swoop_seconds: v.get(SWOOP_TIME) / 1_000.0,
+            vibrato_after: v.get(VIBRATO_AFTER) / 1_000.0,
+            variation: v.get(VARIATION) / 100.0,
         }
     }
 }
@@ -573,6 +662,14 @@ impl Wave {
         }
     }
 
+    fn is_noise(&self) -> bool {
+        self.now == NOISE
+    }
+
+    fn is_square(&self) -> bool {
+        self.now == SQUARE
+    }
+
     fn waveform(&self) -> Waveform {
         match self.now as u8 {
             0 => Waveform::Sine,
@@ -584,6 +681,9 @@ impl Wave {
 
     /// Makes every wave sound equally loud.
     fn gain(&self) -> f32 {
+        if self.is_noise() {
+            return 1.0;
+        }
         match self.waveform() {
             Waveform::Sine => 0.816,
             Waveform::Triangle | Waveform::Saw => 1.0,
@@ -623,6 +723,22 @@ struct Pull {
     vibrato: f32,
 }
 
+/// How a wave is worked out.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Kind {
+    /// One of the stored waveforms.
+    #[default]
+    Table,
+    /// A square of another width.
+    Pulse,
+    Noise,
+}
+
+/// Makes a pulse as loud as the square.
+fn evened(width: f32) -> f32 {
+    0.5 / (width * (1.0 - width)).sqrt()
+}
+
 /// Everything that `prepare` makes.
 struct Sound {
     rate: f32,
@@ -641,6 +757,13 @@ struct Sound {
     tones: [[Ramp; 2]; MOST_WAVES],
     /// Which of them can be heard in this step. The others cost next to nothing.
     heard: [bool; MOST_WAVES],
+    /// How each wave is worked out.
+    kinds: [Kind; MOST_WAVES],
+    copies: Copies,
+    /// What makes the next note differ.
+    seed: u32,
+    /// What the noise of the next note starts from.
+    hiss: u32,
     output: Ramp,
     /// How much of the sound goes through the filter.
     filtered: Ramp,
@@ -678,6 +801,8 @@ impl Sound {
                     // These would click.
                     WAVE_2_ON | WAVE_3_STATE | WAVE_4_STATE | FILTER_PANEL | MOVEMENT_PANEL
                     | SPREAD_PANEL => FADE_SECONDS,
+                    // Copies fade in and out.
+                    COPIES => COPY_SECONDS,
                     _ => CONTROLS[i].smoothing_seconds(),
                 };
                 Smoother::new(step_rate, seconds, 0.0)
@@ -694,6 +819,10 @@ impl Sound {
             fade_steps: ((FADE_SECONDS * step_rate).ceil() as u32).max(1),
             tones: Default::default(),
             heard: [false; MOST_WAVES],
+            kinds: [Kind::Table; MOST_WAVES],
+            copies: Copies::default(),
+            seed: 0,
+            hiss: 0,
             output: Ramp::default(),
             filtered: Ramp::default(),
             through: Default::default(),
@@ -707,7 +836,7 @@ impl Sound {
             sample: 0,
             clock: 0,
             keys: KeyLines::new(),
-            voices: vec![Voice::new(rate); PLACES],
+            voices: (0..PLACES).map(|_| Voice::new(rate)).collect(),
         };
         sound.jump(values, wheels);
         sound
@@ -754,6 +883,10 @@ impl Sound {
             }
         }
         self.heard = self.tones.map(can_be_heard);
+        self.kinds = self.kinds_now();
+        let settings = &self.settings;
+        self.copies
+            .jump(settings.copies, settings.apart, settings.copies_spread);
         self.output.jump(self.settings.output);
         self.filtered.jump(self.settings.filtered);
         for (ramp, to) in self.through.iter_mut().zip(self.settings.through) {
@@ -765,6 +898,22 @@ impl Sound {
         };
         self.bend.jump(self.pull.bend);
         self.vibrato.jump(self.pull.vibrato);
+    }
+
+    /// How each wave is worked out with the settings as they are.
+    fn kinds_now(&self) -> [Kind; MOST_WAVES] {
+        array::from_fn(|i| {
+            let wave = &self.waves[i];
+            if wave.is_noise() {
+                Kind::Noise
+            } else if wave.is_square()
+                && (self.settings.widths[i] != 0.5 || self.settings.width_sweep[i] != 0.0)
+            {
+                Kind::Pulse
+            } else {
+                Kind::Table
+            }
+        })
     }
 
     /// Starts gliding to where the wheels are now.
@@ -858,7 +1007,17 @@ impl Sound {
                 glide_from,
                 ..
             } => {
-                voice.start(pitch, velocity, &self.settings, &self.waves);
+                let waveforms = waveforms(&self.waves, self.kinds);
+                voice.start(
+                    pitch,
+                    velocity,
+                    &self.settings,
+                    waveforms,
+                    [self.seed, self.hiss],
+                );
+                voice.born = self.clock;
+                // A note that slides from another does not swoop as well.
+                voice.swoops = glide_from.is_none();
                 if let Some(from) = glide_from {
                     voice.pitch = f32::from(from);
                     voice.glide(pitch, glide_steps);
@@ -866,6 +1025,8 @@ impl Sound {
                 voice.changed_key = self.clock;
                 voice.move_on(&self.settings, self.pull, self.heard, self.clock);
                 voice.gain.jump(voice.gain.to);
+                voice.widths.iter_mut().for_each(|w| w.jump(w.to));
+                voice.tune_copies(&self.copies, self.heard, self.kinds);
             }
             Change::Move { key, pitch, .. } => {
                 voice.glide(pitch, glide_steps);
@@ -920,7 +1081,13 @@ impl Sound {
     fn tone_gain(&self, tone: usize, side: usize) -> f32 {
         let wave = &self.waves[tone];
         let fade = wave.level as f32 / self.fade_steps as f32;
-        self.settings.tones[tone][side] * wave.gain() * fade
+        let gain = self.settings.tones[tone][side] * wave.gain() * fade;
+        if wave.is_noise() {
+            // The same noise has less of its power below 20 kHz at a higher rate.
+            gain * (self.rate / NOISE_RATE).sqrt()
+        } else {
+            gain
+        }
     }
 
     /// Works out everything for the next 16 samples.
@@ -956,19 +1123,25 @@ impl Sound {
         }
         let before = std::mem::replace(&mut self.heard, self.tones.map(can_be_heard));
         if was_moving {
-            for (i, wave) in self.waves.iter().enumerate() {
+            self.kinds = self.kinds_now();
+            let waveforms = waveforms(&self.waves, self.kinds);
+            for (i, waveform) in waveforms.into_iter().enumerate() {
                 if !is_tuned(i, self.heard) {
                     continue;
                 }
                 for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
-                    voice.tones[i].set_waveform(wave.waveform());
+                    voice.tones[i].set_waveform(waveform);
                     if !is_tuned(i, before) {
                         // It stood still, so it starts as in a new note.
                         voice.tones[i].reset(0.0);
+                        voice.ready[i] = 1;
                     }
                 }
             }
         }
+        let settings = &self.settings;
+        self.copies
+            .advance(settings.copies, settings.apart, settings.copies_spread);
         self.output.advance(self.settings.output);
         self.filtered.advance(self.settings.filtered);
         for (ramp, to) in self.through.iter_mut().zip(self.settings.through) {
@@ -980,6 +1153,7 @@ impl Sound {
         };
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
             voice.move_on(&self.settings, self.pull, self.heard, self.clock);
+            voice.tune_copies(&self.copies, self.heard, self.kinds);
         }
     }
 
@@ -1035,11 +1209,18 @@ impl Sound {
             }
             past
         });
+        let is_plain = self.copies.is_one()
+            && (0..MOST_WAVES).all(|i| !self.heard[i] || self.kinds[i] == Kind::Table);
+        let rich = (!is_plain).then_some(Rich {
+            kinds: self.kinds,
+            copies: self.copies,
+        });
         let mix = Mix {
             heard: self.heard,
             gains,
             past,
             filtered,
+            rich,
         };
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
             let (sample, now) = (self.sample, self.clock);
@@ -1080,6 +1261,15 @@ fn ceiling(sample: f32) -> f32 {
     }
 }
 
+/// The waveform of each wave's oscillators.
+fn waveforms(waves: &[Wave; MOST_WAVES], kinds: [Kind; MOST_WAVES]) -> [Waveform; MOST_WAVES] {
+    array::from_fn(|i| match kinds[i] {
+        // A pulse is made of two saws.
+        Kind::Pulse => Waveform::Saw,
+        Kind::Table | Kind::Noise => waves[i].waveform(),
+    })
+}
+
 /// The same as `Envelope` uses for the length of a stage.
 fn samples(seconds: f32, rate: f32) -> u64 {
     let seconds = seconds.min(LONGEST_SECONDS);
@@ -1116,6 +1306,14 @@ struct Mix {
     past: Option<Gains>,
     /// How much of what the filter gives is heard, or `None` for all of it.
     filtered: Option<[f32; STEP]>,
+    /// What there is to do besides playing each wave once, if anything.
+    rich: Option<Rich>,
+}
+
+/// Copies, pulses and noise, which take longer to work out.
+struct Rich {
+    kinds: [Kind; MOST_WAVES],
+    copies: Copies,
 }
 
 /// One side of one sample, with the waves in `HEARD` added together.
@@ -1159,6 +1357,23 @@ struct Voice {
     /// From 0 for the softest note to 1 for the loudest.
     velocity: f32,
     tones: [Oscillator; MOST_WAVES],
+    /// The other copies of each of these.
+    others: [[Oscillator; MOST - 1]; MOST_WAVES],
+    /// How many copies of each wave are at their places in the cycle.
+    ready: [usize; MOST_WAVES],
+    /// Left and right, for each wave. Each is different, so that noise is wide.
+    noise: [[Noise; 2]; MOST_WAVES],
+    /// The width of each wave that is a pulse.
+    widths: [Slope; MOST_WAVES],
+    /// How far apart the copies of this note may be from left to right.
+    spread_out: f32,
+    /// As in the settings.
+    hiss_wide: f32,
+    /// When the note started.
+    born: u64,
+    swoops: bool,
+    /// How this note differs from others in pitch, cutoff and level, each from -0.5 to 0.5.
+    differs: [f32; 3],
     /// Which of these follow the pitch of the note.
     tuned: [bool; MOST_WAVES],
     /// The pitch that each tone was last set to.
@@ -1214,6 +1429,7 @@ struct Voice {
 }
 
 impl Voice {
+    /// `place` is its place among the voices.
     fn new(rate: f32) -> Self {
         let step_rate = rate / STEP as f32;
         let volume = Envelope::new(rate);
@@ -1226,6 +1442,15 @@ impl Voice {
             glide_left: 0,
             velocity: 0.0,
             tones: array::from_fn(|_| Oscillator::new(rate)),
+            others: array::from_fn(|_| array::from_fn(|_| Oscillator::new(rate))),
+            ready: [1; MOST_WAVES],
+            noise: array::from_fn(|_| array::from_fn(|_| Noise::new(0))),
+            widths: [Slope::default(); MOST_WAVES],
+            spread_out: 1.0,
+            hiss_wide: 1.0,
+            born: 0,
+            swoops: false,
+            differs: [0.0; 3],
             tuned: [true; MOST_WAVES],
             tone_pitches: [f32::NAN; MOST_WAVES],
             hertz: [0.0; MOST_WAVES],
@@ -1265,7 +1490,14 @@ impl Voice {
     }
 
     /// Everything starts at the beginning, so the same note always sounds the same.
-    fn start(&mut self, pitch: u8, velocity: u8, settings: &Settings, waves: &[Wave; MOST_WAVES]) {
+    fn start(
+        &mut self,
+        pitch: u8,
+        velocity: u8,
+        settings: &Settings,
+        waveforms: [Waveform; MOST_WAVES],
+        [seed, hiss]: [u32; 2],
+    ) {
         self.silence();
         self.playing = true;
         self.starting = true;
@@ -1273,10 +1505,16 @@ impl Voice {
         self.glide_to = self.pitch;
         self.glide_left = 0;
         self.velocity = f32::from(velocity.min(127)) / 127.0;
-        for (tone, wave) in self.tones.iter_mut().zip(waves) {
+        for (tone, waveform) in self.tones.iter_mut().zip(waveforms) {
             tone.reset(0.0);
-            tone.set_waveform(wave.waveform());
+            tone.set_waveform(waveform);
         }
+        self.ready = [1; MOST_WAVES];
+        for (i, noise) in (0..).zip(self.noise.iter_mut().flatten()) {
+            *noise = Noise::new(hiss.wrapping_mul(2 * MOST_WAVES as u32).wrapping_add(i + 1));
+        }
+        let mut dice = Noise::new(seed);
+        self.differs = array::from_fn(|_| dice.next_sample() / 2.0);
         for filter in &mut self.filters {
             filter.reset();
         }
@@ -1442,15 +1680,41 @@ impl Voice {
         let lfo = self.lfo_level.next_sample();
         let sweep = self.sweep_level.next_sample();
 
+        let age = now.saturating_sub(self.born) as f32 / self.rate;
+        let come_in = if age < settings.vibrato_after {
+            age / settings.vibrato_after
+        } else {
+            1.0
+        };
+        // Fast at first, and then settling.
+        let swooping = if self.swoops && age < settings.swoop_seconds {
+            (1.0 - age / settings.swoop_seconds).powi(2)
+        } else {
+            0.0
+        };
+        let [pitch_of_note, cutoff_of_note, level_of_note] =
+            array::from_fn(|i| self.differs[i] * settings.variation * VARIATIONS[i]);
         // The wheel is for every wave, whichever Movement has.
-        let vibrato = settings.vibrato.map(|own| (own + pull.vibrato) * lfo);
+        let vibrato = settings
+            .vibrato
+            .map(|own| (own * come_in + pull.vibrato) * lfo);
+        // Everything that moves each wave from the note, besides its tuning.
+        let extra: Waves =
+            array::from_fn(|i| vibrato[i] + settings.swoop[i] * swooping + pitch_of_note);
         let bent = self.pitch + pull.bend;
-        self.still.tuning = array::from_fn(|i| pull.bend + settings.tuning[i] + vibrato[i]);
+        self.still.tuning = array::from_fn(|i| pull.bend + settings.tuning[i] + extra[i]);
+        let [low, high] = LOW_PITCHES;
+        self.spread_out = ((self.pitch - low) / (high - low)).clamp(0.25, 1.0);
+        self.hiss_wide = settings.hiss_wide;
+        for i in 0..MOST_WAVES {
+            let moved = settings.widths[i] + settings.width_sweep[i] * lfo;
+            self.widths[i].advance(moved.clamp(WIDTHS[0], WIDTHS[1]));
+        }
         if self.has_moved {
             self.tune(now);
         } else {
             for i in (0..MOST_WAVES).filter(|i| self.tuned[*i]) {
-                let pitch = bent + settings.tuning[i] + vibrato[i];
+                let pitch = bent + settings.tuning[i] + extra[i];
                 if self.tone_pitches[i] != pitch {
                     self.tone_pitches[i] = pitch;
                     self.tones[i].set_frequency(hertz(pitch));
@@ -1463,11 +1727,12 @@ impl Voice {
             + self.filter_shape.next_sample() * settings.shape_amount
             + sweep * settings.wobble
             - softer * settings.touch_brightness
+            + cutoff_of_note
             + (bent - 60.0) * settings.follow_pitch;
         let gain = if self.velocity == 0.0 {
             0.0
         } else {
-            VOICE_GAIN * from_db(-softer * settings.touch_volume)
+            VOICE_GAIN * from_db(-softer * settings.touch_volume + level_of_note)
         };
         self.still.cutoff = cutoff;
         self.still.q = settings.q;
@@ -1484,6 +1749,32 @@ impl Voice {
         } else {
             self.open_filter(cutoff, settings.q);
             self.gain.advance(gain);
+        }
+    }
+
+    /// Puts the other copies of each wave where they belong for the next step. Call this after
+    /// `move_on`.
+    fn tune_copies(
+        &mut self,
+        copies: &Copies,
+        heard: [bool; MOST_WAVES],
+        kinds: [Kind; MOST_WAVES],
+    ) {
+        for i in 0..MOST_WAVES {
+            if !heard[i] || kinds[i] == Kind::Noise {
+                self.ready[i] = 1;
+                continue;
+            }
+            let count = copies.count.clamp(1, MOST);
+            for copy in 1..count {
+                // `copy` is from 1 to 6, so all three places are there.
+                let other = &mut self.others[i][copy - 1];
+                if copy >= self.ready[i] {
+                    other.follow(&self.tones[i], STARTS[copy]);
+                }
+                other.play_like(&self.tones[i], copies.ratio[copy]);
+            }
+            self.ready[i] = count;
         }
     }
 
@@ -1524,6 +1815,10 @@ impl Voice {
         ratio: Option<f32>,
     ) {
         let place = (earlier, sample);
+        if let Some(rich) = &mix.rich {
+            self.render_rich(left, right, mix, rich, place, ratio);
+            return;
+        }
         // Each set of waves has its own copy of the loop, so that the others cost nothing.
         match mix.heard {
             [_, false, false, false] => {
@@ -1539,6 +1834,136 @@ impl Voice {
         }
         if !mix.heard[1] {
             self.tones[1].skip(left.len() as u32);
+        }
+    }
+
+    /// Makes one sample of the note from what its waves give on the left and right, through the
+    /// envelope and the filter. `i` counts from where `mix` starts, and `at` from the start of
+    /// the step.
+    #[inline(always)]
+    fn finish<const HEARD: u8>(
+        &mut self,
+        waves: [&[f32; MOST_WAVES]; 2],
+        mix: &Mix,
+        i: usize,
+        at: usize,
+        [left, right]: [&mut f32; 2],
+    ) {
+        self.volume_level = self.volume.next_sample();
+        if let Some(cut) = &mut self.cut_left {
+            *cut = cut.saturating_sub(1);
+        }
+        let gain = self.volume_level * self.gain.at(at) * self.cut_gain();
+        let [l, r] = [0, 1].map(|side| add_waves::<HEARD>(&mix.gains, waves[side], side, i));
+        // They always run, so that the sound is there when it goes through them again.
+        let (mut low_l, mut low_r) = (self.filters[0].process(l), self.filters[1].process(r));
+        if let Some(past) = &mix.past {
+            let part = mix.filtered.as_ref().map_or(1.0, |filtered| filtered[i]);
+            low_l = low_l * part + add_waves::<HEARD>(past, waves[0], 0, i);
+            low_r = low_r * part + add_waves::<HEARD>(past, waves[1], 1, i);
+        } else if let Some(filtered) = &mix.filtered {
+            let part = filtered[i];
+            low_l = low_l * part + l * (1.0 - part);
+            low_r = low_r * part + r * (1.0 - part);
+        }
+        *left += low_l * gain;
+        *right += low_r * gain;
+    }
+
+    /// As `render_waves`, for copies, pulses and noise. Each wave is worked out on its own
+    /// first, with a left and a right.
+    fn render_rich(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mix: &Mix,
+        rich: &Rich,
+        (earlier, sample): (usize, usize),
+        ratio: Option<f32>,
+    ) {
+        // A part is never longer than a step, and `earlier` is within it.
+        let frames = left.len().min(STEP);
+        let from = sample + earlier;
+        let mut sides = [[[0.0; STEP]; MOST_WAVES]; 2];
+        let [lefts, rights] = &mut sides;
+        for (wave, (lefts, rights)) in lefts.iter_mut().zip(rights).enumerate() {
+            if !mix.heard[wave] {
+                continue;
+            }
+            let (lefts, rights) = (&mut lefts[..frames], &mut rights[..frames]);
+            let kind = rich.kinds[wave];
+            if kind == Kind::Noise {
+                let [to_left, to_right] = &mut self.noise[wave];
+                // The two sides are as loud as each other however unlike they are.
+                let wide = self.hiss_wide;
+                let alike = (1.0 - wide * wide).sqrt();
+                for (left, right) in lefts.iter_mut().zip(rights.iter_mut()) {
+                    *left = to_left.next_sample();
+                    *right = alike * *left + wide * to_right.next_sample();
+                }
+                continue;
+            }
+            // The same for every copy.
+            let (mut widths, mut louder) = ([0.0; STEP], [1.0; STEP]);
+            if kind == Kind::Pulse {
+                let width = self.widths[wave];
+                let evened = Slope {
+                    from: evened(width.from),
+                    to: evened(width.to),
+                };
+                for (i, (width_now, louder)) in widths.iter_mut().zip(&mut louder).enumerate() {
+                    (*width_now, *louder) = (width.at(from + i), evened.at(from + i));
+                }
+            }
+            let start = self.hertz[wave];
+            for copy in 0..rich.copies.count.clamp(1, MOST) {
+                let [to_left, to_right] = rich.copies.gains(copy, self.spread_out);
+                let away = rich.copies.ratio[copy];
+                let tone = if copy == 0 {
+                    &mut self.tones[wave]
+                } else {
+                    &mut self.others[wave][copy - 1]
+                };
+                let mut sound = [0.0; STEP];
+                let sound = &mut sound[..frames];
+                if let Some(ratio) = ratio {
+                    // Worked out for every copy from the same line, so that the size of a
+                    // block cannot change its rounding.
+                    let mut hertz = start;
+                    for (sound, width) in sound.iter_mut().zip(&widths) {
+                        tone.slide_to(hertz * away);
+                        hertz *= ratio;
+                        *sound = if kind == Kind::Pulse {
+                            tone.next_pulse(*width)
+                        } else {
+                            tone.next_sample()
+                        };
+                    }
+                } else if kind == Kind::Pulse {
+                    tone.fill_pulse(sound, &widths);
+                } else {
+                    tone.fill(sound);
+                }
+                let out = lefts.iter_mut().zip(rights.iter_mut());
+                for (i, ((sound, louder), (left, right))) in
+                    sound.iter().zip(&louder).zip(out).enumerate()
+                {
+                    let next = sound * louder;
+                    *left += next * to_left.at(from + i);
+                    *right += next * to_right.at(from + i);
+                }
+            }
+            if let Some(ratio) = ratio {
+                self.hertz[wave] = (0..frames).fold(start, |hertz, _| hertz * ratio);
+            }
+        }
+        for (i, (left, right)) in (0..frames).zip(left.iter_mut().zip(right)) {
+            let waves = sides
+                .each_ref()
+                .map(|side| array::from_fn(|wave| side[wave][i]));
+            let waves = [&waves[0], &waves[1]];
+            // Every wave that is not heard is 0, so this adds nothing for it.
+            self.finish::<15>(waves, mix, earlier + i, from + i, [left, right]);
         }
     }
 
@@ -1564,25 +1989,7 @@ impl Voice {
                 }
                 waves[wave] = tone.next_sample();
             }
-            self.volume_level = self.volume.next_sample();
-            if let Some(cut) = &mut self.cut_left {
-                *cut = cut.saturating_sub(1);
-            }
-            let gain = self.volume_level * self.gain.at(sample + i) * self.cut_gain();
-            let [l, r] = [0, 1].map(|side| add_waves::<HEARD>(&mix.gains, &waves, side, i));
-            // They always run, so that the sound is there when it goes through them again.
-            let (mut low_l, mut low_r) = (self.filters[0].process(l), self.filters[1].process(r));
-            if let Some(past) = &mix.past {
-                let part = mix.filtered.as_ref().map_or(1.0, |filtered| filtered[i]);
-                low_l = low_l * part + add_waves::<HEARD>(past, &waves, 0, i);
-                low_r = low_r * part + add_waves::<HEARD>(past, &waves, 1, i);
-            } else if let Some(filtered) = &mix.filtered {
-                let part = filtered[i];
-                low_l = low_l * part + l * (1.0 - part);
-                low_r = low_r * part + r * (1.0 - part);
-            }
-            *left += low_l * gain;
-            *right += low_r * gain;
+            self.finish::<HEARD>([&waves, &waves], mix, i, sample + i, [left, right]);
         }
     }
 }
@@ -1781,6 +2188,7 @@ mod tests {
                         gains: [[[1.0; STEP]; 2]; MOST_WAVES],
                         past: None,
                         filtered: None,
+                        rich: None,
                     };
                     let now = sound.clock;
                     sound.voices[place].render(&mut left, &mut right, &mix, 0, now);

@@ -18,12 +18,15 @@ pub const WAVE_1: ParameterId = ParameterId(10);
 pub const TUNING_1: ParameterId = ParameterId(11);
 pub const FINE_1: ParameterId = ParameterId(12);
 pub const LEVEL_1: ParameterId = ParameterId(13);
+/// How much of each cycle the square of Wave 1 is high. 50% is the plain square.
+pub const PULSE_WIDTH_1: ParameterId = ParameterId(14);
 pub const WAVE_2: ParameterId = ParameterId(20);
 pub const TUNING_2: ParameterId = ParameterId(21);
 pub const FINE_2: ParameterId = ParameterId(22);
 pub const LEVEL_2: ParameterId = ParameterId(23);
 /// Whether Wave 2 sounds. A switch, on by default.
 pub const WAVE_2_ON: ParameterId = ParameterId(24);
+pub const PULSE_WIDTH_2: ParameterId = ParameterId(25);
 pub const CUTOFF: ParameterId = ParameterId(30);
 pub const RESONANCE: ParameterId = ParameterId(31);
 pub const FOLLOW_PITCH: ParameterId = ParameterId(32);
@@ -53,6 +56,13 @@ pub const WOBBLE: ParameterId = ParameterId(63);
 pub const MOVEMENT_PANEL: ParameterId = ParameterId(64);
 /// Which waves Movement bends. One of [`WAVE_CHOICES`], as for the filter.
 pub const MOVEMENT_WAVES: ParameterId = ParameterId(65);
+/// How far Movement changes the width of the squares.
+pub const PULSE_SWEEP: ParameterId = ParameterId(66);
+/// Where the pitch of a note starts, from the pitch that it then arrives at.
+pub const SWOOP: ParameterId = ParameterId(67);
+pub const SWOOP_TIME: ParameterId = ParameterId(68);
+/// How long a note is held before its vibrato has faded in.
+pub const VIBRATO_AFTER: ParameterId = ParameterId(69);
 pub const ONE_NOTE: ParameterId = ParameterId(70);
 pub const GLIDE: ParameterId = ParameterId(71);
 pub const ALWAYS_GLIDE: ParameterId = ParameterId(72);
@@ -60,20 +70,28 @@ pub const BEND_RANGE: ParameterId = ParameterId(73);
 pub const SLIDE_PANEL: ParameterId = ParameterId(74);
 pub const TOUCH_VOLUME: ParameterId = ParameterId(80);
 pub const TOUCH_BRIGHTNESS: ParameterId = ParameterId(81);
+/// How much each note differs from the others.
+pub const VARIATION: ParameterId = ParameterId(84);
 pub const SPREAD: ParameterId = ParameterId(90);
 pub const OUTPUT_LEVEL: ParameterId = ParameterId(91);
 pub const SPREAD_PANEL: ParameterId = ParameterId(92);
+/// How many of each wave play together. One of 1, 3, 5 and 7.
+pub const COPIES: ParameterId = ParameterId(93);
+/// How far the copies are from each other in tuning.
+pub const APART: ParameterId = ParameterId(94);
 pub const WAVE_3: ParameterId = ParameterId(100);
 pub const TUNING_3: ParameterId = ParameterId(101);
 pub const FINE_3: ParameterId = ParameterId(102);
 pub const LEVEL_3: ParameterId = ParameterId(103);
 /// Whether Wave 3 is there, and sounds. One of [`WAVE_STATES`].
 pub const WAVE_3_STATE: ParameterId = ParameterId(104);
+pub const PULSE_WIDTH_3: ParameterId = ParameterId(105);
 pub const WAVE_4: ParameterId = ParameterId(110);
 pub const TUNING_4: ParameterId = ParameterId(111);
 pub const FINE_4: ParameterId = ParameterId(112);
 pub const LEVEL_4: ParameterId = ParameterId(113);
 pub const WAVE_4_STATE: ParameterId = ParameterId(114);
+pub const PULSE_WIDTH_4: ParameterId = ParameterId(115);
 
 /// Values of the choice of each panel. With the first two, the panel's controls play. With the
 /// others, the synth sounds as if the panel were not there.
@@ -96,7 +114,14 @@ pub const WAVE_NOT_ADDED: f32 = 0.0;
 pub const WAVE_ON: f32 = 1.0;
 pub const WAVE_OFF: f32 = 2.0;
 
-const WAVES: [&str; 4] = ["Sine", "Triangle", "Saw", "Square"];
+/// Permanent. Add names only at the end.
+const WAVES: [&str; 5] = ["Sine", "Triangle", "Saw", "Square", "Noise"];
+/// The value of each wave's shape that is noise, which has no pitch.
+pub const NOISE: f32 = 4.0;
+/// The value of each wave's shape that is the square, which has a width.
+pub const SQUARE: f32 = 3.0;
+/// Permanent.
+const COPY_CHOICES: [&str; 4] = ["1", "3", "5", "7"];
 const LFO_WAVES: [&str; 4] = ["Sine", "Triangle", "Falling", "Square"];
 /// Permanent. Add names only at the end.
 const SWEEP_WAVES: [&str; 5] = ["As Movement", "Sine", "Triangle", "Falling", "Square"];
@@ -132,7 +157,7 @@ const PANEL_HELP: &str = "Whether this part of the synth shapes the sound.";
 pub(crate) const BEND_RANGE_HELP: &str = "How far the pitch wheel bends notes, up and down.";
 
 /// How many controls there are.
-pub(crate) const COUNT: usize = 57;
+pub(crate) const COUNT: usize = 68;
 
 pub(crate) struct Control {
     pub(crate) id: ParameterId,
@@ -213,6 +238,8 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
     control(LEVEL_1, "Wave 1", "Level", number("dB", -60.0, 0.0, 0.0, Linear, 20.0),
         "How loud this wave is. The lowest setting is silent."),
+    control(PULSE_WIDTH_1, "Wave 1", "Width", number("%", 5.0, 50.0, 50.0, Linear, 20.0),
+        "How much of each cycle the square is high. 50% is hollow, and 5% thin and nasal."),
     control(WAVE_2, "Wave 2", "Wave", Kind::Choice(&WAVES, 2),
         "The basic character of this wave. Sine is the plainest, and saw the brightest."),
     control(TUNING_2, "Wave 2", "Tuning", number("semitones", -24.0, 24.0, 0.0, Linear, 20.0),
@@ -221,6 +248,8 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
     control(LEVEL_2, "Wave 2", "Level", number("dB", -60.0, 0.0, -6.0, Linear, 20.0),
         "How loud this wave is. The lowest setting is silent."),
+    control(PULSE_WIDTH_2, "Wave 2", "Width", number("%", 5.0, 50.0, 50.0, Linear, 20.0),
+        "How much of each cycle the square is high. 50% is hollow, and 5% thin and nasal."),
     control(WAVE_2_ON, "Wave 2", "On", Kind::Switch(true),
         "Whether this wave sounds."),
     control(WAVE_3, "Wave 3", "Wave", Kind::Choice(&WAVES, 0),
@@ -231,6 +260,8 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
     control(LEVEL_3, "Wave 3", "Level", number("dB", -60.0, 0.0, -6.0, Linear, 20.0),
         "How loud this wave is. The lowest setting is silent."),
+    control(PULSE_WIDTH_3, "Wave 3", "Width", number("%", 5.0, 50.0, 50.0, Linear, 20.0),
+        "How much of each cycle the square is high. 50% is hollow, and 5% thin and nasal."),
     control(WAVE_3_STATE, "Wave 3", "State", Kind::Choice(&WAVE_STATES, 0),
         "Whether this wave is part of the sound, and whether it sounds."),
     control(WAVE_4, "Wave 4", "Wave", Kind::Choice(&WAVES, 2),
@@ -241,6 +272,8 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
     control(LEVEL_4, "Wave 4", "Level", number("dB", -60.0, 0.0, -12.0, Linear, 20.0),
         "How loud this wave is. The lowest setting is silent."),
+    control(PULSE_WIDTH_4, "Wave 4", "Width", number("%", 5.0, 50.0, 50.0, Linear, 20.0),
+        "How much of each cycle the square is high. 50% is hollow, and 5% thin and nasal."),
     control(WAVE_4_STATE, "Wave 4", "State", Kind::Choice(&WAVE_STATES, 0),
         "Whether this wave is part of the sound, and whether it sounds."),
     control(CUTOFF, "Filter", "Cutoff", number("Hz", 20.0, 20000.0, 2500.0, Exponential, 20.0),
@@ -282,6 +315,14 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "How far the pitch moves up and down."),
     control(WOBBLE, "Movement", "Filter wobble", number("octaves", 0.0, 4.0, 0.0, Linear, 20.0),
         "How far the brightness moves up and down."),
+    control(PULSE_SWEEP, "Movement", "Width amount", number("%", 0.0, 100.0, 0.0, Linear, 20.0),
+        "How far the width of a square wave moves, so that it sounds alive."),
+    control(SWOOP, "Movement", "Swoop", number("semitones", -24.0, 24.0, 0.0, Linear, 20.0),
+        "Where the pitch of each note starts. It then arrives at the note."),
+    control(SWOOP_TIME, "Movement", "Swoop time", number("ms", 5.0, 2000.0, 100.0, Exponential, 0.0),
+        "How long a swoop takes to arrive."),
+    control(VIBRATO_AFTER, "Movement", "Comes in after", number("ms", 0.0, 3000.0, 0.0, Linear, 0.0),
+        "How long a note is held before its vibrato has faded in."),
     control(MOVEMENT_PANEL, "Movement", "Movement panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
     control(MOVEMENT_WAVES, "Movement", "Waves", Kind::Choice(&WAVE_CHOICES, 0),
         "Which waves the vibrato of Movement bends."),
@@ -298,16 +339,22 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "How much quieter the softest notes are."),
     control(TOUCH_BRIGHTNESS, "Touch", "Brightness", number("octaves", 0.0, 4.0, 1.0, Linear, 20.0),
         "How much darker the softest notes are."),
+    control(VARIATION, "Touch", "Variation", number("%", 0.0, 100.0, 0.0, Linear, 20.0),
+        "How much each note differs from the others in pitch, brightness and loudness."),
     control(SPREAD, "Output", "Stereo spread", number("%", 0.0, 100.0, 0.0, Linear, 20.0),
-        "Moves the waves of each pair apart, towards the left and right speakers."),
+        "Moves the waves of each pair apart, and the copies of each wave, towards the left and right speakers."),
     control(OUTPUT_LEVEL, "Output", "Level", number("dB", -60.0, 6.0, 0.0, Linear, 20.0),
         "How loud the whole synth is. The lowest setting is silent."),
     control(SPREAD_PANEL, "Output", "Spread panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
+    control(COPIES, "Output", "Copies", Kind::Choice(&COPY_CHOICES, 0),
+        "How many of each wave play together, for a wider and bigger sound."),
+    control(APART, "Output", "Apart", number("%", 0.0, 100.0, 25.0, Linear, 20.0),
+        "How far the copies are from each other in tuning."),
 ];
 
 /// For each id, its place in [`CONTROLS`]. Others have a place past the end.
-static PLACES: [u8; 115] = {
-    let mut places = [u8::MAX; 115];
+static PLACES: [u8; 116] = {
+    let mut places = [u8::MAX; 116];
     let mut i = 0;
     while i < COUNT {
         places[CONTROLS[i].id.0 as usize] = i as u8;
@@ -431,7 +478,7 @@ mod tests {
                 "-100.0 to 100.0 %, 0.0, Linear, 20.0",
             ),
             (6, "Simple: Width", "-100.0 to 100.0 %, 0.0, Linear, 20.0"),
-            (10, "Wave 1: Wave", "Sine Triangle Saw Square, 2"),
+            (10, "Wave 1: Wave", "Sine Triangle Saw Square Noise, 2"),
             (
                 11,
                 "Wave 1: Tuning",
@@ -443,7 +490,8 @@ mod tests {
                 "-100.0 to 100.0 cents, 0.0, Linear, 20.0",
             ),
             (13, "Wave 1: Level", "-60.0 to 0.0 dB, 0.0, Linear, 20.0"),
-            (20, "Wave 2: Wave", "Sine Triangle Saw Square, 2"),
+            (14, "Wave 1: Width", "5.0 to 50.0 %, 50.0, Linear, 20.0"),
+            (20, "Wave 2: Wave", "Sine Triangle Saw Square Noise, 2"),
             (
                 21,
                 "Wave 2: Tuning",
@@ -455,8 +503,9 @@ mod tests {
                 "-100.0 to 100.0 cents, 2.0, Linear, 20.0",
             ),
             (23, "Wave 2: Level", "-60.0 to 0.0 dB, -6.0, Linear, 20.0"),
+            (25, "Wave 2: Width", "5.0 to 50.0 %, 50.0, Linear, 20.0"),
             (24, "Wave 2: On", "switch, on"),
-            (100, "Wave 3: Wave", "Sine Triangle Saw Square, 0"),
+            (100, "Wave 3: Wave", "Sine Triangle Saw Square Noise, 0"),
             (
                 101,
                 "Wave 3: Tuning",
@@ -468,8 +517,9 @@ mod tests {
                 "-100.0 to 100.0 cents, 0.0, Linear, 20.0",
             ),
             (103, "Wave 3: Level", "-60.0 to 0.0 dB, -6.0, Linear, 20.0"),
+            (105, "Wave 3: Width", "5.0 to 50.0 %, 50.0, Linear, 20.0"),
             (104, "Wave 3: State", "Not added On Off, 0"),
-            (110, "Wave 4: Wave", "Sine Triangle Saw Square, 2"),
+            (110, "Wave 4: Wave", "Sine Triangle Saw Square Noise, 2"),
             (
                 111,
                 "Wave 4: Tuning",
@@ -481,6 +531,7 @@ mod tests {
                 "-100.0 to 100.0 cents, 0.0, Linear, 20.0",
             ),
             (113, "Wave 4: Level", "-60.0 to 0.0 dB, -12.0, Linear, 20.0"),
+            (115, "Wave 4: Width", "5.0 to 50.0 %, 50.0, Linear, 20.0"),
             (114, "Wave 4: State", "Not added On Off, 0"),
             (
                 30,
@@ -571,6 +622,26 @@ mod tests {
                 "0.0 to 4.0 octaves, 0.0, Linear, 20.0",
             ),
             (
+                66,
+                "Movement: Width amount",
+                "0.0 to 100.0 %, 0.0, Linear, 20.0",
+            ),
+            (
+                67,
+                "Movement: Swoop",
+                "-24.0 to 24.0 semitones, 0.0, Linear, 20.0",
+            ),
+            (
+                68,
+                "Movement: Swoop time",
+                "5.0 to 2000.0 ms, 100.0, Exponential, 0.0",
+            ),
+            (
+                69,
+                "Movement: Comes in after",
+                "0.0 to 3000.0 ms, 0.0, Linear, 0.0",
+            ),
+            (
                 64,
                 "Movement: Movement panel",
                 "As the controls say On Off Removed, 0",
@@ -595,6 +666,7 @@ mod tests {
                 "Touch: Brightness",
                 "0.0 to 4.0 octaves, 1.0, Linear, 20.0",
             ),
+            (84, "Touch: Variation", "0.0 to 100.0 %, 0.0, Linear, 20.0"),
             (
                 90,
                 "Output: Stereo spread",
@@ -606,6 +678,8 @@ mod tests {
                 "Output: Spread panel",
                 "As the controls say On Off Removed, 0",
             ),
+            (93, "Output: Copies", "1 3 5 7, 0"),
+            (94, "Output: Apart", "0.0 to 100.0 %, 25.0, Linear, 20.0"),
         ];
         let found = descriptor().parameters;
         assert_eq!(found.len(), expected.len());
@@ -650,7 +724,7 @@ mod tests {
                 assert_eq!(CONTROLS[i].limit(value), parameter.limit(value));
             }
         }
-        for id in [0, 7, 93, 99, 105, 115, u32::MAX] {
+        for id in [0, 7, 95, 99, 106, 116, u32::MAX] {
             assert_eq!(place(ParameterId(id)), None);
         }
     }

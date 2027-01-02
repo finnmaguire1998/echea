@@ -173,3 +173,70 @@ fn skipping_ends_where_playing_does() {
         assert_eq!(played.next_sample(), skipped.next_sample(), "{samples}");
     }
 }
+
+#[test]
+fn a_pulse_of_half_the_cycle_is_the_square() {
+    for hertz in [30.0, 440.0, 5_000.0] {
+        let mut square = Oscillator::new(48_000.0);
+        square.set_waveform(Waveform::Square);
+        square.set_frequency(hertz);
+        let mut pulse = square.clone();
+        pulse.set_waveform(Waveform::Saw);
+        for _ in 0..4_000 {
+            let (square, pulse) = (square.next_sample(), pulse.next_pulse(0.5));
+            assert!((square - pulse).abs() < 1e-3, "{hertz}: {square} {pulse}");
+        }
+    }
+}
+
+#[test]
+fn a_thin_pulse_is_high_for_its_share_of_each_cycle_and_has_no_offset() {
+    let mut pulse = Oscillator::new(48_000.0);
+    pulse.set_waveform(Waveform::Saw);
+    pulse.set_frequency(48.0);
+    let sound: Vec<f32> = (0..1_000).map(|_| pulse.next_pulse(0.1)).collect();
+    let high = sound.iter().filter(|s| **s > 0.8).count();
+    assert!((90..=110).contains(&high), "{high}");
+    let mean: f32 = sound.iter().sum::<f32>() / 1_000.0;
+    assert!(mean.abs() < 0.01, "{mean}");
+}
+
+#[test]
+fn one_follows_another_a_part_of_a_cycle_ahead() {
+    let mut first = Oscillator::new(48_000.0);
+    first.set_frequency(480.0);
+    for _ in 0..37 {
+        first.next_sample();
+    }
+    let mut second = first.clone();
+    second.follow(&first, 0.25);
+    // A quarter of a cycle of 100 samples.
+    let mut later = first.clone();
+    later.skip(25);
+    for _ in 0..50 {
+        assert!((second.next_sample() - later.next_sample()).abs() < 1e-4);
+    }
+}
+
+/// The limit of the plain square, from C0 to C7. C8 is for information, as for the square.
+#[test]
+fn a_narrow_pulse_has_no_more_false_tones_than_the_square_may() {
+    for rate in [48_000.0, 96_000.0] {
+        for width in [0.05, 0.1, 0.3] {
+            for octave in 0..=8 {
+                let k = odd_cycles(c(octave), rate);
+                let hertz = (k as f64 * f64::from(rate) / N as f64) as f32;
+                let mut oscillator = Oscillator::new(rate);
+                oscillator.set_waveform(Waveform::Saw);
+                oscillator.set_frequency(hertz);
+                let samples: Vec<f32> = (0..N).map(|_| oscillator.next_pulse(width)).collect();
+                let measured = aliasing(&spectrum(&samples), k, rate);
+                println!("{rate} Hz, width {width}, C{octave}: {measured:.1} dB");
+                assert!(
+                    octave == 8 || measured <= -60.0,
+                    "{rate} Hz, width {width}, C{octave}: {measured} dB"
+                );
+            }
+        }
+    }
+}

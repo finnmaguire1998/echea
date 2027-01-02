@@ -123,6 +123,11 @@ pub enum Request {
     /// Turns it off or on.
     SwitchWave(usize),
     RemoveWave(usize),
+    /// Keeps the settings of a wave, to give to another.
+    CopyWave(usize),
+    PasteWave(usize),
+    /// The two waves change places.
+    SwapWaves(usize, usize),
 }
 
 /// What changes the notes before the instrument plays them. Its card is the first one.

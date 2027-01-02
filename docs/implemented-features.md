@@ -159,7 +159,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Synth
 
-- Two waves (sine, triangle, saw or square) and how each note starts and ends. Turn the second wave off for a single one.
+- Two waves (sine, triangle, saw, square or noise, which is a hiss) and how each note starts and ends. Turn the second wave off for a single one.
+- Make a square wave thinner with its Width dial, and make the width move with Width amount in Movement.
+- Copy, paste or swap the settings of a wave from its menu, also to another synth track.
 - Add a third and a fourth wave, such as a deep one and a bright one. Turn either off to compare, or remove it.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
 - Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where. With three or four waves, choose any of them.
@@ -167,7 +169,10 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from two waves alone.
 - Play many notes at once, or one note at a time with glide (add Slide).
-- 124 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
+- Play each wave as a stack of 3, 5 or 7 copies, slightly out of tune with each other and spread from left to right, with Copies and Apart in Spread.
+- Swoop into each note from above or below, and let vibrato come in late, in Movement.
+- Give each note a small difference in pitch, brightness and loudness with Variation, as old synths do. An exported song sounds the same every time.
+- 130 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
 - Pictures of each wave and of a note's shape, with points you can drag.
 
 ## Recorded instruments

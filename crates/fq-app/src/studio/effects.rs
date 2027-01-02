@@ -7,6 +7,7 @@ use super::*;
 use crate::effect_row::{
     Choice, FULL, ON_NOTES, Request as Asked, SONG_FULL, names, on_notes, place_of, standing,
 };
+use crate::synth_panels::WAVE_NAMES;
 use crate::track_list::short_name;
 
 pub(super) const ONLY_ON_A_SYNTH: &str = "Only a synth can have an Arpeggiator.";
@@ -270,7 +271,20 @@ impl<O: Output> Studio<O> {
                 self.sound_panel.go_to_wave(wave);
                 self.show_sound();
             }
-            Asked::AddWave | Asked::SwitchWave(_) | Asked::RemoveWave(_) => {
+            Asked::CopyWave(wave) => {
+                let place = (self.song(), self.tracks.chosen);
+                // The panel is borrowed by itself, beside the song.
+                let place = (place.0.clone(), place.1);
+                if self.sound_panel.copy_wave(wave, (&place.0, place.1)) {
+                    self.note_message = Some(format!("{} copied.", WAVE_NAMES[wave]));
+                    self.show_sound();
+                }
+            }
+            Asked::AddWave
+            | Asked::SwitchWave(_)
+            | Asked::RemoveWave(_)
+            | Asked::PasteWave(_)
+            | Asked::SwapWaves(..) => {
                 let place = (self.song(), self.tracks.chosen);
                 let edits = self.sound_panel.panel_edits(asked, place);
                 let added = self.sound_panel.next_wave();

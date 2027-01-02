@@ -80,7 +80,7 @@ fn shift(track: &Track) -> i16 {
     let (_, sound) = track.instrument();
     let on = (0..MOST_WAVES).filter(|wave| wave_state(*wave, sound) == State::On);
     let waves = on.map(|wave| {
-        let [_, tuning, _, level] = WAVE_CONTROLS[wave];
+        let [_, tuning, _, level, _] = WAVE_CONTROLS[wave];
         (value(sound, tuning), value(sound, level))
     });
     let waves: Vec<_> = waves.collect();

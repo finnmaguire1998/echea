@@ -36,6 +36,31 @@ impl Phase {
         position
     }
 
+    /// Moves this many times as fast as another does, up to half a cycle for each sample.
+    pub(crate) fn set_step_like(&mut self, other: &Self, times: f32) {
+        // A number that is not one gives 0, and the phase stands still.
+        self.step = ((other.step as f64 * f64::from(times)) as u64).min(1 << 63);
+    }
+
+    /// Goes to a part of a cycle ahead of where another is.
+    pub(crate) fn follow(&mut self, other: &Self, ahead: f32) {
+        if let Some(ahead) = crate::limited(ahead, 0.0, 1.0) {
+            let ahead = (f64::from(ahead.fract()) * CYCLE) as u64;
+            self.position = other.position.wrapping_add(ahead);
+        }
+    }
+
+    /// Calls `each` with what `advance` would give, this many times. Each place is worked out
+    /// from the first, so that a processor can work on several at once.
+    pub(crate) fn run<T>(&mut self, out: &mut [T], mut each: impl FnMut(u32, usize, &mut T)) {
+        let (start, step) = (self.position, self.step);
+        for (i, out) in out.iter_mut().enumerate() {
+            let place = start.wrapping_add(step.wrapping_mul(i as u64));
+            each((place >> 32) as u32, i, out);
+        }
+        self.position = start.wrapping_add(step.wrapping_mul(out.len() as u64));
+    }
+
     /// Moves on by this many samples at once.
     pub(crate) fn skip(&mut self, samples: u32) {
         let far = self.step.wrapping_mul(u64::from(samples));

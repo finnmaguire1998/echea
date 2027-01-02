@@ -9,9 +9,9 @@ use std::f32::consts::TAU;
 use fq_devices::{
     arpeggiator::{self, Order},
     controls::{
-        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, RESONANCE,
-        SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
-        VOLUME_SUSTAIN, WAVE_1, WOBBLE,
+        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, LFO_SPEED, LFO_WAVE,
+        RESONANCE, SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, SWOOP, SWOOP_TIME, VIBRATO_AFTER,
+        VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN, WAVE_1, WOBBLE,
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
@@ -19,6 +19,7 @@ use fq_devices::{
     synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
+use fq_dsp::noise::Noise;
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterId, ParameterKind};
 use fq_ui::graph::{Drawing, Graph, Point};
 
@@ -40,6 +41,8 @@ pub enum Picture {
     Sweep,
     /// How a note of the synth starts, holds and fades.
     Note,
+    /// The pitch of a note of the synth in its first second.
+    Pitch,
     /// The order in which the arpeggiator plays a chord.
     Steps,
     Echo,
@@ -82,6 +85,11 @@ const SPEEDS: [f32; 2] = [0.05, 20.0];
 const SWEEP_STEPS: usize = 400;
 /// How many times a wave repeats in its picture, if its tuning is 0.
 const WAVE_COUNT: f32 = 2.0;
+/// The points of a line of noise, and of the pitch of a note.
+const HISS_STEPS: usize = 96;
+const PITCH_STEPS: usize = 200;
+/// How much of the height the furthest pitch takes.
+const PITCH_HEIGHT: f32 = 0.9;
 const WAVE_STEPS: usize = 240;
 /// A wave fills this much of its picture's height.
 const WAVE_HEIGHT: f32 = 0.84;
@@ -159,6 +167,7 @@ impl Picture {
             Self::NoteFilter => ("The filter during each note", ["", ""]),
             Self::Sweep => ("The sweep of the filter", ["", ""]),
             Self::Note => ("Each note", ["", ""]),
+            Self::Pitch => ("The pitch of a note", ["Start", "1 second later"]),
             Self::Steps => ("A chord, note by note", ["Now", "4 beats later"]),
             Self::Echo => ("Repeats", ["Now", "4 beats later"]),
             Self::Filter => ("What the filter keeps", ["Low", "High"]),
@@ -192,7 +201,7 @@ impl Picture {
     /// The most points that it has.
     pub fn most_points(self) -> usize {
         match self {
-            Self::Wave(_) | Self::Steps => 0,
+            Self::Wave(_) | Self::Steps | Self::Pitch => 0,
             Self::Kept | Self::Sweep | Self::Filter => 1,
             Self::Echo | Self::Room | Self::Drum(_) => 2,
             Self::Note | Self::NoteFilter | Self::Bands => 3,
@@ -203,7 +212,7 @@ impl Picture {
     /// has it both ways.
     pub fn arrows(self, point: usize) -> [ParameterId; 2] {
         let [across, up] = match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => unreachable!("it has no points"),
+            (Self::Wave(_) | Self::Steps | Self::Pitch, _) => unreachable!("it has no points"),
             (Self::Kept, _) => [Some(CUTOFF), Some(RESONANCE)],
             (Self::NoteFilter, 0) => [Some(FILTER_ATTACK), Some(SHAPE_AMOUNT)],
             (Self::NoteFilter, 1) => [Some(FILTER_DECAY), Some(FILTER_SUSTAIN)],
@@ -241,6 +250,7 @@ impl Picture {
             Self::NoteFilter => note_filter(value, |id| named(find(id), value(id))),
             Self::Sweep => sweep(value, |id| named(find(id), value(id))),
             Self::Note => note(value, find, words),
+            Self::Pitch => (pitch(value), Vec::new()),
             Self::Steps => (steps(value), Vec::new()),
             Self::Echo => repeats(value, words),
             Self::Filter => filtered(value, |id| named(find(id), value(id))),
@@ -292,7 +302,7 @@ impl Picture {
             })
         };
         match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => {}
+            (Self::Wave(_) | Self::Steps | Self::Pitch, _) => {}
             (Self::Kept, _) => {
                 set(CUTOFF, Some(hertz_at(x)));
                 let level = FLOOR_DB + y * (TOP_DB - FLOOR_DB);
@@ -412,7 +422,7 @@ impl Picture {
     /// The controls that a point changes.
     pub fn controls(self, point: usize) -> &'static [u32] {
         match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => &[],
+            (Self::Wave(_) | Self::Steps | Self::Pitch, _) => &[],
             (Self::Kept, _) => &[CUTOFF.0, RESONANCE.0],
             (Self::NoteFilter, 0) => &[FILTER_ATTACK.0, SHAPE_AMOUNT.0],
             (Self::NoteFilter, 1) => &[FILTER_DECAY.0, FILTER_SUSTAIN.0],
@@ -611,7 +621,7 @@ fn solve(parameter: &ParameterDescriptor, target: f32, heard: impl Fn(f32) -> f3
 
 /// Two or so turns of a wave, as high as it is loud.
 fn wave(place: usize, value: Values) -> Drawing {
-    let [shape, tuning, _, level] = WAVE_CONTROLS[place];
+    let [shape, tuning, _, level, width] = WAVE_CONTROLS[place];
     let count = WAVE_COUNT * (value(tuning) / 12.0).exp2();
     let level = value(level);
     let height = if level <= SILENT_DB {
@@ -620,13 +630,79 @@ fn wave(place: usize, value: Values) -> Drawing {
         WAVE_HEIGHT / 2.0 * 10_f32.powf(level / 20.0)
     };
     let shape = value(shape) as usize;
-    let line = turns(count, WAVE_STEPS, |part| match shape {
-        0 => (TAU * part).sin(),
-        1 => triangle(part),
-        2 => 1.0 - 2.0 * part,
-        _ => square(part),
-    });
+    let width = value(width) / 100.0;
+    let line = match shape {
+        4 => hiss(),
+        3 => pulse(count, width),
+        _ => turns(count, WAVE_STEPS, |part| match shape {
+            0 => (TAU * part).sin(),
+            1 => triangle(part),
+            _ => 1.0 - 2.0 * part,
+        }),
+    };
     let line = line.into_iter().map(|[x, y]| [x, 0.5 + height * y]);
+    Drawing::Around(line.collect(), 0.5)
+}
+
+/// A line of noise, which is the same each time.
+fn hiss() -> Vec<[f32; 2]> {
+    let mut noise = Noise::new(1);
+    let steps = HISS_STEPS as f32;
+    (0..=HISS_STEPS)
+        .map(|i| [i as f32 / steps, noise.next_sample()])
+        .collect()
+}
+
+/// A square that is high for `width` of each turn, with upright jumps.
+fn pulse(count: f32, width: f32) -> Vec<[f32; 2]> {
+    let mut line = vec![[0.0, 1.0]];
+    let mut turn = 0.0;
+    while turn < count {
+        for (at, from, to) in [(turn + width, 1.0, -1.0), (turn + 1.0, -1.0, 1.0)] {
+            if at < count {
+                let x = at / count;
+                line.extend([[x, from], [x, to]]);
+            }
+        }
+        turn += 1.0;
+    }
+    let end = if count.fract() > 0.0 && count.fract() < width || count.fract() == 0.0 {
+        if count.fract() == 0.0 { -1.0 } else { 1.0 }
+    } else {
+        -1.0
+    };
+    line.push([1.0, end]);
+    line
+}
+
+/// The pitch of a note in its first second: its swoop, and its vibrato as it comes in.
+fn pitch(value: Values) -> Drawing {
+    let swoop = value(SWOOP);
+    let seconds = value(SWOOP_TIME) / 1_000.0;
+    let after = value(VIBRATO_AFTER) / 1_000.0;
+    let vibrato = heard(|id| Some(value(id))).vibrato / 100.0;
+    let speed = value(LFO_SPEED);
+    let shape = value(LFO_WAVE) as usize;
+    // The whole height, each way, in semitones.
+    let range = swoop.abs().max(vibrato).max(0.5);
+    let line = (0..=PITCH_STEPS).map(|i| {
+        let time = i as f32 / PITCH_STEPS as f32;
+        let swooping = if time < seconds {
+            swoop * (1.0 - time / seconds).powi(2)
+        } else {
+            0.0
+        };
+        let come_in = if time < after { time / after } else { 1.0 };
+        let part = (speed * time).fract();
+        let wave = match shape {
+            0 => (TAU * part).sin(),
+            1 => triangle(part),
+            2 => 1.0 - 2.0 * part,
+            _ => square(part),
+        };
+        let semitones = swooping + vibrato * come_in * wave;
+        [time, 0.5 + PITCH_HEIGHT / 2.0 * semitones / range]
+    });
     Drawing::Around(line.collect(), 0.5)
 }
 
@@ -1067,7 +1143,8 @@ mod tests {
                 | Picture::Kept
                 | Picture::NoteFilter
                 | Picture::Sweep
-                | Picture::Note => Track::SYNTH,
+                | Picture::Note
+                | Picture::Pitch => Track::SYNTH,
                 Picture::Steps => arpeggiator::ID,
                 Picture::Echo => echo::ID,
                 Picture::Filter => filter::ID,

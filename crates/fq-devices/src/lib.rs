@@ -25,6 +25,7 @@ pub mod sampler;
 pub mod silent;
 pub mod sound_track;
 pub mod synth;
+mod synth_copies;
 pub mod tone;
 pub mod utility;
 pub mod voices;
