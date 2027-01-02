@@ -173,6 +173,8 @@ pub struct Files {
     /// menus do not read the disk each time.
     recent: Vec<PathBuf>,
     /// The recent song to open.
+    /// Set by each save that worked.
+    saved_now: bool,
     chosen_recent: Option<PathBuf>,
     /// Whether a starting song is kept. Kept here so that the menus do not look on the disk
     /// each time.
@@ -224,6 +226,7 @@ impl Files {
             last_song: folder.map(|folder| folder.join(LAST_SONG)),
             own_folder: folder.map(Path::to_owned),
             recent: recent_file::load(folder),
+            saved_now: false,
             chosen_recent: None,
             has_start: folder.is_some_and(|folder| is_there(&folder.join(START_SONG))),
             reopen: None,
@@ -949,7 +952,18 @@ impl Files {
         self.notice = unkept.then_some(NOT_KEPT);
         self.earlier_of = None;
         self.look_for_earlier();
+        self.saved_now = true;
         true
+    }
+
+    /// Whether the song has been saved since this was last asked.
+    pub fn take_saved_now(&mut self) -> bool {
+        std::mem::take(&mut self.saved_now)
+    }
+
+    /// The folder of the open song, once it has one.
+    pub fn place(&self) -> Option<&Path> {
+        self.place.as_deref()
     }
 
     fn open_project(&mut self, path: &Path) -> Option<Song> {

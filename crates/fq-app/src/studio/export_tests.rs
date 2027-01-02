@@ -14,7 +14,7 @@ use super::{
 
 const HINT: &str = "Arrows move the chosen notes.";
 /// The place of Export in "More", while its button does not fit.
-const EXPORT: usize = 8;
+const EXPORT: usize = 7;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {

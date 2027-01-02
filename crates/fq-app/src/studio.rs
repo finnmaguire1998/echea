@@ -94,6 +94,9 @@ mod feedback;
 mod file_preview_tests;
 #[cfg(test)]
 mod fill_tests;
+mod finishing;
+#[cfg(test)]
+mod finishing_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
@@ -483,6 +486,7 @@ pub struct Studio<O> {
     hovering: Option<dropping::Hovering>,
     /// A song to export once its sounds are ready, and where to.
     export_wait: Option<(Wait, PathBuf)>,
+    finishing: finishing::Finishing,
     /// What cannot be heard in the export that runs or ended last.
     export_silent: Vec<dropping::Silent>,
     /// Present while an export runs.
@@ -762,6 +766,7 @@ impl<O: Output> Studio<O> {
             loader: Loader::new(),
             hovering: None,
             export_wait: None,
+            finishing: Default::default(),
             export_silent: Vec::new(),
             export: None,
             export_ended: None,
@@ -1477,6 +1482,7 @@ impl<O: Output> Studio<O> {
             self.use_files(&crate::drop::Files::new(paths), over);
         }
         self.follow_export();
+        self.follow_finishing();
         self.refresh() || changed
     }
 
@@ -1495,6 +1501,7 @@ impl<O: Output> Studio<O> {
         // This cancels it. The song comes first, because it matters more.
         self.export_wait = None;
         self.export = None;
+        self.finishing.stop();
         // Last, so that a slow device cannot delay the files.
         self.sound.shutdown();
     }
@@ -1585,6 +1592,7 @@ impl<O: Output> Studio<O> {
         let listed = self.follow_library();
         let listed = self.follow_preview() || listed;
         self.follow_export();
+        self.follow_finishing();
         let mut packs_changed = false;
         self.follow_packs(&mut packs_changed);
         let loaded = loaded || packs_changed;
@@ -1635,6 +1643,7 @@ impl<O: Output> Studio<O> {
         let sound = follows_sound.then_some(often);
         let opening = self.sound.opening_shows_in();
         let export = self.export.as_ref().map(|_| CHECK_EXPORT);
+        let export = export.or(self.finishing.is_working().then_some(CHECK_EXPORT));
         let notice = self.exported.as_ref();
         let notice = notice.map(|(_, until)| until.saturating_duration_since(now));
         let help = self.tree.help_due(now);
@@ -2097,6 +2106,7 @@ impl<O: Output> Studio<O> {
     fn replace_song(&mut self, song: Option<Song>, text: &mut TextSystem) -> bool {
         let Some(song) = song else { return false };
         self.cancel_drag(text);
+        self.finishing.forget_pending();
         self.trying = None;
         self.coming = None;
         self.sound.set_playing(None, self.history.song());

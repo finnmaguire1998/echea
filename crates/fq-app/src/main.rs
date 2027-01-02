@@ -101,15 +101,17 @@ mod windows;
 mod words;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
+use fq_format::handover;
 use fq_gfx::{Frame, Rect, Scene, TextSystem, WindowRenderer};
 use fq_platform::{
+    apps,
     audio::SystemOutput,
     clock,
     control::OutputControl,
@@ -185,6 +187,10 @@ enum Message {
 }
 
 struct App {
+    /// The folder that Echea and the mastering app share.
+    shared: Option<PathBuf>,
+    /// Held while Echea runs, so that the mastering app can tell that it does.
+    _running: Option<handover::Running>,
     started: Instant,
     smoke_test: bool,
     /// The same, which stays so.
@@ -1047,6 +1053,7 @@ impl ApplicationHandler<Message> for App {
                 if *active {
                     self.studio.set_front(place, &mut self.text);
                     self.come_forward();
+                    self.changed |= self.studio.open_request(&mut self.text);
                 } else {
                     // The button or the key may be released over another window.
                     self.studio.release_keys();
@@ -1162,6 +1169,16 @@ impl ApplicationHandler<Message> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.studio.take_wants_mastering() {
+            let shared = self.shared.as_deref();
+            let running =
+                shared.and_then(|shared| handover::who_runs(shared, handover::App::Mastering));
+            if let Err(error) = apps::open_app("mastering", running) {
+                self.studio.mastering_failed(&error);
+                self.changed = true;
+                self.show_change();
+            }
+        }
         self.drop_files();
         self.follow_own_windows(event_loop);
         if let Some(place) = self.studio.take_to_front()
@@ -1266,7 +1283,16 @@ fn run() -> Result<(), String> {
     studio.set_packs_waker(std::sync::Arc::new(move || {
         drop(messages.send_event(Message::Files));
     }));
+    // Beside the app's own folder, so that a trial run keeps to itself.
+    let shared = options.folder.as_deref().and_then(Path::parent);
+    let shared = shared.map(handover::folder);
+    let running = shared
+        .as_deref()
+        .and_then(|shared| handover::running_now(shared, handover::App::Echea));
+    studio.set_handover(shared.clone());
     let mut app = App {
+        shared,
+        _running: running,
         started,
         smoke_test: options.smoke_test,
         sound_stats: options.sound_stats,
@@ -1300,6 +1326,8 @@ fn run() -> Result<(), String> {
         #[cfg(debug_assertions)]
         lose_graphics: options.lose_graphics.then(|| started + LOSE_GRAPHICS_EVERY),
     };
+    // The mastering app may have started this one with a song to open.
+    app.studio.open_request(&mut app.text);
     // Sleep until something happens, rather than redrawing continuously.
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop

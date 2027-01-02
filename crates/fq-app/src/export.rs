@@ -11,9 +11,9 @@ use std::{
     time::Duration,
 };
 
-use fq_compiler::{Sounds, render_to_end};
+use fq_compiler::{Sounds, render_mix_to_end, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_format::wav;
+use fq_format::{handover, wav};
 // Shared with the mastering app.
 use fq_format::whole::{Part, flushed};
 pub use fq_format::whole::{exists, write_whole};
@@ -97,6 +97,38 @@ impl Export {
         })?;
         export.place = chosen;
         Ok(export)
+    }
+
+    /// Works out the song's mix, without the safety net, and hands it to the mastering app
+    /// through the shared `folder`. Dropping it stops it, and the last mix stays.
+    pub fn mix(
+        song: Song,
+        sounds: Sounds,
+        folder: PathBuf,
+        id: String,
+        place: PathBuf,
+        name: String,
+    ) -> io::Result<Self> {
+        Self::run(move |shared| {
+            let mut carry_on = |share| shared.carry_on(share);
+            let rendered =
+                render_mix_to_end(&song, &sounds, instrument, SAMPLE_RATE, &mut carry_on);
+            let (left, right) = match rendered {
+                Ok(Some(sound)) => sound,
+                Ok(None) => return Ended::Cancelled,
+                Err(error) => return Ended::Failed(format!("It could not be played: {error}.")),
+            };
+            let mut carry_on = || shared.carry_on(1.0);
+            let mix = [&left[..], &right];
+            match handover::send(&folder, &id, &place, &name, mix, &mut carry_on) {
+                Ok(true) => Ended::Done {
+                    length: Duration::from_secs_f64(left.len() as f64 / f64::from(SAMPLE_RATE)),
+                    level: None,
+                },
+                Ok(false) => Ended::Cancelled,
+                Err(error) => Ended::Failed(format!("The mix could not be written: {error}.")),
+            }
+        })
     }
 
     /// Where the file goes.
