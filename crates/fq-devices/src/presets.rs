@@ -3282,7 +3282,8 @@ pub const PRESETS: &[Preset] = &[
         category: Category::Keys,
         about: "Wide, clear",
         also: "starting piano",
-        values: &[(FINE_2, 9.0), (SPREAD, 70.0)],
+        // A triangle for Wave 2, so that Thickness still has something to change.
+        values: &[(WAVE_2, 1.0), (FINE_2, 9.0), (SPREAD, 70.0)],
     },
 ];
 
