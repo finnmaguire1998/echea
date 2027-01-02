@@ -473,6 +473,7 @@ impl<O: Output> Studio<O> {
         self.new_run();
         self.live.added.clear();
         self.live.showing = self.tracks.clip;
+        self.end_replacing(true);
         if self.record_replaces {
             self.start_replacing();
         } else {
@@ -600,7 +601,7 @@ impl<O: Output> Studio<O> {
         // Before new notes are added, so that an old one cannot cut a new one short.
         let replaced = self.replace_passed(None, false);
         let rubbed = self.rub_out();
-        let changed = self.add_finished();
+        let changed = self.add_finished() | self.end_replacing(false);
         // Once its notes are in, a take that has ended is done with.
         if self.live.finished.is_empty() {
             self.live.ending = None;

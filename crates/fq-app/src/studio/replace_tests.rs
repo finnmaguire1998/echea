@@ -245,3 +245,27 @@ fn old_notes_go_when_a_click_stops_recording_with_a_key_held() {
         );
     }
 }
+
+#[test]
+fn stopping_with_a_key_held_over_the_loop_end_leaves_one_undo_for_each_time_round() {
+    let mut t = replacing(&[2, 8, 29]);
+    let before: Vec<_> = t.studio.song().notes().collect();
+    t.shortcut('r');
+    t.wait(6 * STEP);
+    t.tap('a');
+    t.wait(22 * STEP);
+    t.play('s');
+    t.wait(12 * STEP);
+    t.shortcut('r');
+    t.wait(STEP);
+    t.lift('s');
+    t.wait(STEP);
+    assert!(
+        !t.notes().iter().any(|note| note.0 == OLD),
+        "{:?}",
+        t.notes()
+    );
+    assert!(t.undo());
+    assert!(t.undo());
+    assert_eq!(t.studio.song().notes().collect::<Vec<_>>(), before);
+}

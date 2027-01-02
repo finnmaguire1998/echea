@@ -38,11 +38,13 @@ pub(super) struct Replacing {
     /// The notes that were in the song when Record was pressed, while it is replacing them.
     old: Option<HashSet<NoteId>>,
     tracks: Vec<Passing>,
+    /// Recording has stopped, and some notes wait for a key to come up before they go.
+    ending: bool,
 }
 
 impl Replacing {
     pub(super) fn is_on(&self) -> bool {
-        self.old.is_some()
+        self.old.is_some() && !self.ending
     }
 
     pub(super) fn forget(&mut self) {
@@ -100,6 +102,7 @@ impl<O: Output> Studio<O> {
         self.live.replacing = Replacing {
             old: Some(old),
             tracks: Vec::new(),
+            ending: false,
         };
     }
 
@@ -171,7 +174,7 @@ impl<O: Output> Studio<O> {
                 commands.extend(self.old_removals(passing.track, std::slice::from_ref(&just)));
                 changed |= self.replace_with(passing.pass, &commands);
             }
-            if let Some(place) = place {
+            if let Some(place) = place.filter(|_| !self.live.replacing.ending) {
                 let ahead = forward(passing.seen.0, place, repeat);
                 // Far ahead means that the playhead is in fact a little behind.
                 if ahead > 0 && !(repeat.on && ahead > repeat.length / 2) {
@@ -229,7 +232,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn replace_same(&mut self, pass: Pass, note: &RecordedNote) {
         let near = note.start - SAME_TIME + 1..note.start + SAME_TIME;
         let old = &self.live.replacing;
-        if !old.is_on() {
+        if old.old.is_none() {
             return;
         }
         let commands = removals(
@@ -241,10 +244,32 @@ impl<O: Output> Studio<O> {
         self.replace_with(pass, &commands);
     }
 
-    /// Recording is over.
+    /// Recording is over. What is left of the time round of a key that is still down goes at
+    /// once. Later times round go when its note is in, so that each stays one undo step.
     pub(super) fn stop_replacing(&mut self) {
-        self.replace_passed(None, true);
-        self.live.replacing.forget();
+        self.replace_passed(None, false);
         self.sound.set_replacing(false);
+        let tracks = &self.live.replacing.tracks;
+        if tracks.iter().any(|t| self.waits_for_notes(t.pass)) {
+            self.live.replacing.ending = true;
+        } else {
+            self.replace_passed(None, true);
+            self.live.replacing.forget();
+        }
+    }
+
+    /// Finishes a recording that has stopped, once nothing is waited for. `at_once` does not
+    /// wait. Returns whether the song changed.
+    pub(super) fn end_replacing(&mut self, at_once: bool) -> bool {
+        if !self.live.replacing.ending {
+            return false;
+        }
+        let tracks = &self.live.replacing.tracks;
+        if !at_once && tracks.iter().any(|t| self.waits_for_notes(t.pass)) {
+            return false;
+        }
+        let changed = self.replace_passed(None, true);
+        self.live.replacing.forget();
+        changed
     }
 }
