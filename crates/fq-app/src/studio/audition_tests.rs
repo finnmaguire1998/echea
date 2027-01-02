@@ -6,7 +6,10 @@ use fq_model::Track;
 use fq_ui::{menu::MenuButton, tree::Key};
 
 use super::{tests::Test, *};
-use crate::effect_row::{Choice, Request};
+use crate::{
+    effect_row::{Choice, Request},
+    pads::Choice::Swap,
+};
 
 impl Test {
     fn open_menu(&mut self, id: WidgetId) {
@@ -34,6 +37,13 @@ impl Test {
         let track: &Track = self.current();
         let effect = track.effects().next().expect("an effect");
         effect.1.kind().to_owned()
+    }
+
+    fn pad_info(&self, note: u8) -> (fq_model::PadId, fq_model::PadInfo) {
+        let pads = self.current().pads();
+        let mut found = pads.filter(|(_, pad)| pad.info().note == note);
+        let (id, pad) = found.next().expect("a pad");
+        (id, pad.info().clone())
     }
 
     fn preset_list(&self) -> WidgetId {
@@ -170,4 +180,35 @@ fn an_exact_value_typed_into_a_dial_is_one_step() {
     assert!(t.undo());
     assert_eq!(*t.studio.song(), before);
     assert!(!t.undo(), "one step");
+}
+
+#[test]
+fn the_sound_of_a_pad_is_swapped_where_it_sits_and_keeps_its_effects() {
+    let mut t = super::pad_tests::rack();
+    let snare = 38;
+    let before = t.studio.song().clone();
+    let (_, info) = t.pad_info(snare);
+    let tracks = before.tracks().count();
+
+    t.pad_menu(snare, Swap);
+    t.press_down(2);
+    assert_ne!(*t.studio.song(), before, "the highlighted one is on");
+    t.key(Key::Escape);
+    assert_eq!(*t.studio.song(), before);
+    assert!(t.undo());
+    let left = t.studio.song().tracks().count();
+    assert_eq!(left, tracks - 1, "the try left no step of its own");
+    t.studio.run(ActionId::Redo, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(*t.studio.song(), before);
+
+    t.pad_menu(snare, Swap);
+    t.press_down(2);
+    t.key(Key::Enter);
+    let (_, new) = t.pad_info(snare);
+    assert_ne!(new.name, info.name);
+    assert_eq!(new.volume_db, info.volume_db);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
 }

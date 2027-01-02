@@ -530,8 +530,8 @@ pub struct Studio<O> {
     context: context::Context,
     /// What is being tried from a list.
     audition: Option<audition::Audition>,
-    /// The effect that the list of effects is swapping.
-    swapping: Option<fq_model::DeviceId>,
+    /// What the list of things to swap to is swapping.
+    swapping: Option<audition::Swapped>,
     finding: Finding,
     /// Whatever the box asks about someone's shortcuts.
     asking: Asking,

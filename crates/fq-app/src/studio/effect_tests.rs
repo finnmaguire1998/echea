@@ -1406,6 +1406,7 @@ fn the_menu_of_an_effects_card() {
                 faint("Move later", faint_later),
                 "-".to_owned(),
                 "Remove".to_owned(),
+                "Swap for another…".to_owned(),
             ]
         );
         t.key(Key::Escape);

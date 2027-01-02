@@ -2,14 +2,22 @@
 //! ready-made settings or effects is put on at once, Escape or a click outside puts back
 //! what was there, and choosing one keeps it as a single step to undo.
 
-use fq_model::Effect;
+use fq_devices::one_drum::DRUMS;
+use fq_model::{DeviceId, Effect, Pad, PadId};
 use fq_ui::{
     menu::{MenuButton, MenuItem},
     tree::Action,
 };
 
 use super::*;
-use crate::effect_row::EFFECTS;
+use crate::{effect_row::EFFECTS, rack};
+
+/// What the picker swaps.
+#[derive(Clone, Copy)]
+pub(super) enum Swapped {
+    Effect(DeviceId),
+    Pad(PadId),
+}
 
 /// What is being tried, from one list.
 pub(super) struct Audition {
@@ -50,7 +58,7 @@ impl<O: Output> Studio<O> {
                 }
                 let swapped = id == self.ids.picker;
                 if swapped && !tried {
-                    self.swap_effect(item);
+                    self.swap(item);
                 }
                 // A setting is then chosen as usual, which changes nothing twice.
                 swapped
@@ -94,7 +102,7 @@ impl<O: Output> Studio<O> {
     /// Puts on what this item of a list stands for. Returns whether it stands for a sound.
     fn try_item(&mut self, menu: WidgetId, item: usize, text: &mut TextSystem) -> bool {
         if menu == self.ids.picker {
-            self.swap_effect(item);
+            self.swap(item);
             return true;
         }
         let chosen = Action::Chosen(item);
@@ -141,24 +149,99 @@ impl<O: Output> Studio<O> {
                 other == kind || Effect::kind_is_echo_or_reverb(&kind) || self.room_for(other);
             if takes { item } else { item.disabled() }
         });
-        let at = self.tree.rect(self.sound_panel.menu(place));
+        let below = self.sound_panel.menu(place);
+        self.open_picker(Swapped::Effect(id), below, items.into(), current);
+    }
+
+    /// Opens the list of drum sounds that this pad's can be swapped for.
+    pub(super) fn open_pad_swap(&mut self, id: PadId) {
+        let Some((note, current)) = self.song().pad(id).map(|pad| {
+            let current = rack::drum_of(pad.kind());
+            (pad.info().note, current)
+        }) else {
+            return;
+        };
+        let Some(below) = self.sound_panel.pad_widget(note) else {
+            return;
+        };
+        let items = DRUMS.iter().enumerate();
+        let items = items
+            .map(|(i, drum)| MenuItem::new(drum.name).ticked(current == Some(i)))
+            .collect();
+        self.open_picker(Swapped::Pad(id), below, items, current);
+    }
+
+    /// Opens the picker under this widget, with the current one highlighted.
+    fn open_picker(
+        &mut self,
+        swapping: Swapped,
+        below: WidgetId,
+        items: Vec<MenuItem>,
+        current: Option<usize>,
+    ) {
+        let at = self.tree.rect(below);
         if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
             shell.picker_at = [at.x, at.y + at.h];
         }
         let picker = self.tree.get_mut::<MenuButton>(self.ids.picker);
         let picker = picker.expect("this widget is the picker");
-        picker.open_at(items.into());
-        picker.start_at(current);
-        self.swapping = Some(id);
+        picker.open_at(items);
+        picker.start_at(Some(current.unwrap_or(0)));
+        self.swapping = Some(swapping);
         self.context.focus_picker = true;
     }
 
-    /// Puts the effect at this item of the list where the chosen one is.
-    fn swap_effect(&mut self, item: usize) {
-        let Some((_, kind)) = EFFECTS.get(item) else {
+    /// Puts what is at this item of the picker where the old one is.
+    fn swap(&mut self, item: usize) {
+        match self.swapping {
+            Some(Swapped::Effect(old)) => self.swap_effect(old, item),
+            Some(Swapped::Pad(pad)) => self.swap_pad(pad, item),
+            None => {}
+        }
+    }
+
+    /// Gives the pad the drum sound at this place, keeping its place, level and effects.
+    fn swap_pad(&mut self, id: PadId, item: usize) {
+        let song = self.song();
+        let track = self.tracks.chosen;
+        let Some((old, drum)) = song.pad(id).zip(DRUMS.get(item)) else {
             return;
         };
-        let Some(old) = self.swapping else {
+        let kind = rack::drum_id(drum.kind);
+        if old.kind() == kind {
+            return;
+        }
+        let mut info = old.info().clone();
+        // A name that was typed in stays. One that came with the sound follows it.
+        let was = rack::drum_of(old.kind()).map(|place| DRUMS[place].name);
+        if was == Some(info.name.as_str()) {
+            info.name = drum.name.into();
+        }
+        let cuts = song.track(track).into_iter().flat_map(Track::pads);
+        let cuts = cuts.filter(|(_, pad)| pad.info().cut_by.contains(&id));
+        let new = Pad::new(info, song.new_device_id()).with_kind(kind);
+        let new = old
+            .effects()
+            .fold(new, |new, (id, effect)| {
+                new.with_effect(id, effect.clone())
+            })
+            .with_cuts(cuts.map(|(id, _)| id));
+        let edits = [
+            Command::RemovePad(id),
+            Command::AddPad(track, id, Box::new(new)),
+        ];
+        self.history.end_step();
+        if self.history.apply_to(None, &edits).is_err() {
+            return;
+        }
+        self.history.end_step();
+        self.sound_panel.choose_pad(Some(id));
+        self.show_song();
+    }
+
+    /// Puts the effect at this item of the list where the chosen one is.
+    fn swap_effect(&mut self, old: DeviceId, item: usize) {
+        let Some((_, kind)) = EFFECTS.get(item) else {
             return;
         };
         let row = self.effect_ids();

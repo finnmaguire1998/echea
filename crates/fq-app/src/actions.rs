@@ -693,7 +693,7 @@ impl ActionId {
                 PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
                 // It is the same as `ReplaceSound`.
-                PadChoice::Rename | PadChoice::Replace => return None,
+                PadChoice::Rename | PadChoice::Replace | PadChoice::Swap => return None,
             },
             Self::MovePad(way) => match way {
                 Way::Left => "pads.move_left",

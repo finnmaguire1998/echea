@@ -80,6 +80,8 @@ pub enum Choice {
     Rename,
     /// Choose a sound file for it.
     Replace,
+    /// Try the other drum sounds on it.
+    Swap,
     Color,
     Mute,
     Solo,
@@ -91,9 +93,10 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Rename,
         Self::Replace,
+        Self::Swap,
         Self::Color,
         Self::Mute,
         Self::Solo,
@@ -189,6 +192,7 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
             let item = MenuItem::new(match choice {
                 Choice::Rename => "Rename",
                 Choice::Replace => "Replace",
+                Choice::Swap => "Swap the sound…",
                 Choice::Color => "Change colour",
                 Choice::Mute if face.muted => "Unmute",
                 Choice::Mute => "Mute",

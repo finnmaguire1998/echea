@@ -1051,6 +1051,12 @@ impl SoundPanel {
         self.board.pads.iter().position(|pad| *pad == id)
     }
 
+    /// The square of the pad with this note, if it is among those that show.
+    pub fn pad_widget(&self, note: u8) -> Option<WidgetId> {
+        let place = note.checked_sub(self.bank)?;
+        self.board.pads.get(usize::from(place)).copied()
+    }
+
     /// The note of a pad that shows.
     pub fn pad_note(&self, place: usize) -> u8 {
         self.bank + place.min(usize::from(BANK) - 1) as u8

@@ -247,6 +247,7 @@ impl<O: Output> Studio<O> {
                 self.show_pad_name(text);
                 return;
             }
+            Choice::Swap => return self.open_pad_swap(pad),
             Choice::Replace => {
                 let over = Over::Pad(self.tracks.chosen, info.note);
                 return self.files.ask_for_sounds(Some(over), false);
