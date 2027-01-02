@@ -4,6 +4,7 @@ use fq_model::{Song, TrackId};
 use fq_ui::{menu::MenuItem, tree::Modifiers};
 
 use super::*;
+use crate::studio::effects::{HAS_NOTES, ONLY_ON_A_SYNTH};
 
 const COPY: usize = 2;
 const COPY_ALL: usize = 3;
@@ -68,6 +69,16 @@ impl Test {
                 self.key(Key::Enter);
             }
         }
+    }
+
+    /// The same from "+ Add panel", which a synth has, with the keyboard.
+    fn paste_from_add_panel(&mut self) {
+        let [on_map, in_row] = self.studio.sound_panel.add_panel();
+        let panel = self.studio.tree.rect(self.studio.ids.sound.id);
+        let low = panel.h < crate::route_map::LEAST_ROOM;
+        self.press_it(if low { in_row } else { on_map }, Keyboard);
+        self.key(Key::End);
+        self.key(Key::Enter);
     }
 
     fn command_key(&mut self, letter: char) {
@@ -358,4 +369,46 @@ fn the_longest_menus_stay_in_the_smallest_window() {
         assert!(popup.y >= 0.0 && popup.y + popup.h <= 420.0, "{popup:?}");
         t.key(Key::Escape);
     }
+}
+
+/// Gives the chosen track an Arpeggiator, which is the first card.
+fn add_arpeggiator(t: &mut Test) {
+    let asked = effect_row::Request::Add(effect_row::ON_NOTES.1);
+    t.studio.change_effects(asked, None, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+}
+
+#[test]
+fn a_pasted_arpeggiator_goes_before_the_instrument_and_a_track_has_one() {
+    let mut t = two_tracks(0);
+    add_arpeggiator(&mut t);
+    t.add_echo(Mouse);
+    let was = t.effects_of(0);
+    t.do_to(0, COPY_ALL, Mouse);
+    t.show_track(1);
+    t.show_sound_tab();
+    t.add_echo(Mouse);
+    let there = t.effects_of(1);
+    let before = t.studio.song().clone();
+    t.paste_from_add_panel();
+    let pasted = [was[0].clone(), there[0].clone(), was[1].clone()];
+    assert_eq!(t.effects_of(1), pasted);
+    is_one_step(&mut t, &before);
+
+    let before = t.studio.song().clone();
+    assert_eq!(t.studio.paste_refusal(), Some(HAS_NOTES));
+    t.studio
+        .change_effects(effect_row::Request::Paste, None, &mut t.text);
+    assert!(*t.studio.song() == before);
+}
+
+#[test]
+fn only_a_synth_takes_a_pasted_arpeggiator() {
+    let mut t = two_tracks(0);
+    add_arpeggiator(&mut t);
+    t.do_to(0, COPY, Mouse);
+    // A drum track.
+    t.add_with(1);
+    t.show_sound_tab();
+    assert_eq!(t.studio.paste_refusal(), Some(ONLY_ON_A_SYNTH));
 }

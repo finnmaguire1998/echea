@@ -286,6 +286,7 @@ fn check_every_button(t: &mut Test) {
     let movements = &panel.movements;
     left_out.extend([movements.what, movements.shape]);
     left_out.extend([movements.speed, movements.triplet]);
+    left_out.push(panel.rhythms.length);
     // Each row's menu, the strip's and that of "Add track", with how many items they have.
     // They wrap a `MenuButton`, so the tree cannot find one.
     let track_menus = t.studio.tracks.list.menus(&t.studio.tree);
@@ -302,8 +303,13 @@ fn check_every_button(t: &mut Test) {
     if row.is_synth() {
         let synth = row.synth();
         left_out.extend(synth.panels.iter().map(|panel| panel.menu));
-        // The two titles in this list do nothing.
-        titles.extend(row.add_panel().iter().flat_map(|id| [(*id, 0), (*id, 5)]));
+        // The three titles in this list do nothing.
+        let buttons = row.add_panel();
+        titles.extend(
+            buttons
+                .iter()
+                .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
+        );
     }
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();

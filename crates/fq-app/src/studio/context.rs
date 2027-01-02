@@ -337,6 +337,7 @@ impl<O: Output> Studio<O> {
                 let on = self.song().effect(id).is_some_and(Effect::is_on);
                 let room = (self.room_for_another(id), self.on_pad());
                 let paste = self.paste_refusal().is_none();
+                let (place, count) = self.standing(place);
                 for choice in effect_row::Choice::ALL {
                     if matches!(
                         choice,
@@ -346,7 +347,7 @@ impl<O: Output> Studio<O> {
                     ) {
                         menu.line();
                     }
-                    let (name, can) = choice.item((place, ids.len()), on, room);
+                    let (name, can) = choice.item((place, count), on, room);
                     let action = Some(ActionId::Effect(choice));
                     menu.add(name, Does::Effect(choice), action, can);
                     if choice == effect_row::Choice::CopyAll {
