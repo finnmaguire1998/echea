@@ -140,6 +140,8 @@ pub enum ActionId {
     SaveClipMidi,
     SaveSongMidi,
     Export,
+    /// Opens the menu of ways to share the last export.
+    ShareLast,
     StartEmpty,
     Find,
     SendFeedback,
@@ -294,6 +296,7 @@ pub fn all() -> Vec<ActionId> {
         DeleteClip,
         SplitClips,
         Export,
+        ShareLast,
         StartEmpty,
         Find,
         SendFeedback,
@@ -452,6 +455,7 @@ impl ActionId {
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
+            Self::ShareLast => "song.share_last",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -631,6 +635,7 @@ impl ActionId {
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
+            | Self::ShareLast
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -741,6 +746,7 @@ impl ActionId {
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
+            Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -1416,6 +1422,7 @@ mod tests {
             "clip.delete",
             "clip.split",
             "song.export",
+            "song.share_last",
             "song.start_empty",
             "view.find",
             "help.feedback",

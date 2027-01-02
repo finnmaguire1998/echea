@@ -58,7 +58,7 @@ use crate::{
     rail::Rail,
     reshape_panel, scroll_file,
     shell::{
-        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
+        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
     sound::{Listen, Output, Sound, known_instrument},
@@ -80,6 +80,8 @@ mod context;
 #[cfg(test)]
 mod dial_tests;
 mod dials;
+mod share;
+pub use share::Share;
 mod dropping;
 mod effect_drag;
 mod effects;
@@ -225,6 +227,9 @@ struct Ids {
     note_menu: WidgetId,
     /// The menu of what was right-clicked.
     context: WidgetId,
+    /// Beside the news of an export.
+    share: WidgetId,
+    share_menu: WidgetId,
     expand: WidgetId,
     /// Gives the Mixer a window of its own.
     mixer_window: WidgetId,
@@ -306,6 +311,8 @@ impl Ids {
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
+            share: self.share,
+            share_menu: self.share_menu,
             start_empty: self.start_empty,
             output: self.output,
             finder: self.finder,
@@ -457,6 +464,7 @@ pub struct Studio<O> {
     has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    sharing: share::Sharing,
 }
 
 impl<O: Output> Studio<O> {
@@ -574,6 +582,8 @@ impl<O: Output> Studio<O> {
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
             status: tree.add(root, Label::new("")),
+            share: tree.add(root, Button::new("Share").width(SHARE_WIDTH)),
+            share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
             // Last, so that it is on top of everything.
@@ -674,6 +684,7 @@ impl<O: Output> Studio<O> {
             feedback_back: None,
             has_address: crate::feedback::has_address(),
             mail: None,
+            sharing: share::Sharing::default(),
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -810,6 +821,7 @@ impl<O: Output> Studio<O> {
         }
         self.focus_browser(text);
         self.focus_context(text);
+        self.focus_share(text);
         self.show_drop(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
@@ -1133,6 +1145,7 @@ impl<O: Output> Studio<O> {
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
+                _ if id == self.ids.share_menu => self.use_share(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
                     let edits = self.sound_panel.respond(id, &action, place);
@@ -1847,7 +1860,10 @@ impl<O: Output> Studio<O> {
 
     /// Tells the user how an export ended, once nothing else is being asked.
     fn follow_export(&mut self) {
-        if let Some(ended) = self.export.as_mut().and_then(Export::take_result) {
+        if let Some(export) = &mut self.export
+            && let Some(ended) = export.take_result()
+        {
+            self.sharing.ended = export.place().to_owned();
             self.export = None;
             self.export_ended = Some(ended);
         }
@@ -1861,6 +1877,7 @@ impl<O: Output> Studio<O> {
             Some(Ended::Done { length, level }) => {
                 let silent = dropping::exported_text(&self.export_silent);
                 let text = silent.unwrap_or_else(|| exported_text(length, level));
+                self.offer_share(&text);
                 self.exported = Some((text, Instant::now() + EXPORTED_TIME));
             }
             Some(Ended::Silent) => {
@@ -2422,8 +2439,10 @@ impl<O: Output> Studio<O> {
                 "Drag a note or its edge. Right-click for more, or Option-right-click to cut it."
             }
         };
+        let offered = self.offers_share(status);
         let label = self.tree.get_mut::<Label>(self.ids.status);
         changed |= label.expect("this widget is a label").set(status);
+        self.shell().set_share(offered);
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();
         changed |= self.song_menu().show(name, !saved);
@@ -2975,6 +2994,8 @@ mod recorded_tests;
 mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod share_tests;
 #[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]

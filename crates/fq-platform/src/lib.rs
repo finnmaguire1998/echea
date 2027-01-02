@@ -1,6 +1,7 @@
 //! Operating system integration: audio output, MIDI input, real-time threads,
 //! the clipboard, dialogs, downloads, dates,
-//! which Mac this is, text input, scrolling, the title bar and the setting for less movement.
+//! which Mac this is, sharing a file, text input, scrolling, the title bar and the setting for
+//! less movement.
 
 pub mod about_mac;
 pub mod about_window;
@@ -21,6 +22,7 @@ mod motion;
 pub mod outputs;
 #[cfg(target_os = "macos")]
 pub mod scroll;
+pub mod share;
 pub mod text_input;
 pub mod title_bar;
 
