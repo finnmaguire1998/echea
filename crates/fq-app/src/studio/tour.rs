@@ -6,6 +6,7 @@ use std::path::Path;
 use fq_ui::tree::Services;
 
 use super::*;
+use crate::windows::Place;
 use crate::{
     guide::{self, Asked, Card},
     instruments::{FILES_TAB, INSTRUMENTS_TAB},
@@ -697,7 +698,7 @@ impl<O: Output> Studio<O> {
         if covered || self.tree.popup().is_some() || self.tree.is_dragging() {
             return None;
         }
-        // The Mixer's own window is not dimmed, so it works as usual.
+        // A section's own window is not dimmed, so it works as usual.
         let point = match *event {
             Event::PointerDown { point, .. }
             | Event::SecondaryDown { point, .. }
@@ -707,7 +708,8 @@ impl<O: Output> Studio<O> {
             _ => None,
         };
         let there = point.and_then(|point| self.tree.hit_test(point));
-        if there.is_some_and(|id| self.tree.is_in_second(id)) {
+        let main = Place::Main.corner()[0];
+        if there.is_some_and(|id| self.tree.window_of_widget(id) != main) {
             return None;
         }
         match *event {

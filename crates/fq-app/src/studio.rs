@@ -122,6 +122,9 @@ mod tracks;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;
+mod whats_new;
+#[cfg(test)]
+mod whats_new_tests;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
 use go_to::{Going, Position};
@@ -250,6 +253,8 @@ struct Ids {
     start_empty: WidgetId,
     /// Chooses the sound output.
     output: WidgetId,
+    /// The card of what is new.
+    news: WidgetId,
     /// Opens the box that finds actions.
     find: WidgetId,
     finder: WidgetId,
@@ -323,6 +328,7 @@ impl Ids {
             share_menu: self.share_menu,
             start_empty: self.start_empty,
             output: self.output,
+            news: self.news,
             finder: self.finder,
             feedback: self.feedback,
             guide: self.guide.card,
@@ -481,6 +487,7 @@ pub struct Studio<O> {
     mail: Option<String>,
     tour: tour::State,
     sharing: share::Sharing,
+    news: whats_new::WhatsNew,
 }
 
 impl<O: Output> Studio<O> {
@@ -513,6 +520,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut news = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -608,6 +616,7 @@ impl<O: Output> Studio<O> {
             output: tree.add(root, output_button()),
             // Above everything but the boxes that cover it.
             guide: Guide::add(&mut tree, root, "End the tour"),
+            news: news.insert(crate::whats_new::Card::add(&mut tree, root)).id,
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
@@ -707,6 +716,7 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            news: whats_new::WhatsNew::new(news.expect("the card was just added")),
             has_address: crate::feedback::has_address(),
             mail: None,
             tour,
@@ -970,6 +980,9 @@ impl<O: Output> Studio<O> {
             self.silence();
             return true;
         }
+        if self.leaves_news(event) {
+            return true;
+        }
         let option_changed = self.follow_option(event, text);
         // A held key carries on with the same undo step. So does a drag,
         // whatever else arrives before it ends, such as scrolling.
@@ -1069,6 +1082,10 @@ impl<O: Output> Studio<O> {
         for (id, action) in outcome.actions {
             if let Some(asked) = self.ids.guide.asked(id, &action) {
                 self.follow_guide(asked, text);
+                redraw = true;
+                continue;
+            }
+            if self.answer_news(id, &action, text) {
                 redraw = true;
                 continue;
             }
@@ -2473,6 +2490,7 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
         changed |= self.show_knob_marks();
+        changed |= self.follow_news();
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();

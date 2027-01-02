@@ -1,5 +1,6 @@
 //! The welcome and the tour of the window.
 
+use crate::windows::Place;
 use std::fs;
 
 use fq_gfx::Primitive;
@@ -491,7 +492,7 @@ fn a_mixer_in_its_own_window_stays_there_and_has_no_stop() {
     t.studio.run(ActionId::MixerWindow, false, &mut t.text);
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
-    assert!(t.studio.has_mixer_window());
+    assert!(t.studio.has_window(Place::Mixer));
     t.start_tour();
     let titles = t.titles();
     assert!(
@@ -499,14 +500,44 @@ fn a_mixer_in_its_own_window_stays_there_and_has_no_stop() {
         "{titles:?}"
     );
     assert!(titles.contains(&"Shape the sound".to_owned()), "{titles:?}");
-    assert!(t.studio.has_mixer_window());
+    assert!(t.studio.has_window(Place::Mixer));
     // Nothing of that window is dimmed, so it works as usual.
     t.start_tour();
-    t.studio.set_mixer_size(Size::new(600.0, 400.0));
+    t.studio
+        .set_window_size(Place::Mixer, Size::new(600.0, 400.0));
     t.studio.layout(t.size, &mut t.text);
     let mute = t.middle(t.studio.mixer.strip(0).mute);
     t.click_at_point(mute);
     assert!(t.studio.song().tracks().next().unwrap().1.info().muted);
+}
+
+#[test]
+fn notes_and_sound_in_their_own_windows_stay_there_and_have_no_stops() {
+    let mut t = Test::new();
+    t.studio.run(ActionId::NotesWindow, false, &mut t.text);
+    t.studio.run(ActionId::SoundWindow, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    let shown = t.studio.shell().shown_panel();
+    t.start_tour();
+    let titles = t.titles();
+    for gone in [
+        "Play it yourself",
+        "Write the notes",
+        "Set the grid",
+        "Shape the sound",
+        "Add effects",
+    ] {
+        assert!(!titles.contains(&gone.to_owned()), "{gone}: {titles:?}");
+    }
+    assert!(
+        titles.contains(&"Balance the tracks".to_owned()),
+        "{titles:?}"
+    );
+    assert!(t.studio.has_window(Place::Notes));
+    assert!(t.studio.has_window(Place::Sound));
+    // The main window never turned to a section that is elsewhere.
+    assert_eq!(t.studio.shell().shown_panel(), shown);
 }
 
 #[test]

@@ -22,6 +22,7 @@ impl<O: Output> Studio<O> {
             exporting: self.is_exporting(),
             full_screen,
             feedback: self.has_address,
+            news: self.has_news(),
         };
         menu_bar::menus(&now, |action| can.contains(&(action, true)))
     }
@@ -70,12 +71,14 @@ impl<O: Output> Studio<O> {
         if !(self.is_in_text() && edits_text(action)) && !self.tour_allows(action) {
             return false;
         }
+        // Choosing anything else starts the work.
+        let left = action != ActionId::WhatsNew && self.dismiss_news();
         let closed = self.tree.popup().is_some() && self.event(&close, text);
         if let Some(press) = menu_bar::key_press(action, self.is_in_text(), &self.shortcuts) {
-            return self.event(&press, text) || closed;
+            return self.event(&press, text) || closed || left;
         }
         if action.is_for_grid() && !self.grid_has_keys(action) {
-            return closed;
+            return closed || left;
         }
         // As a key press does, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
@@ -83,7 +86,7 @@ impl<O: Output> Studio<O> {
         self.note_step = None;
         let redraw = self.run(action, false, text);
         self.record();
-        self.refresh() || redraw || added || closed
+        self.refresh() || redraw || added || closed || left
     }
 }
 

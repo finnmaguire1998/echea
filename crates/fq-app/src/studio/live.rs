@@ -532,6 +532,8 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        // Playing is starting to work.
+                        self.dismiss_news();
                     }
                     let rubs = match played {
                         Played::Note { note, place } => self.live.rub.played(track, note, place),

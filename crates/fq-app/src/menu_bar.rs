@@ -58,7 +58,12 @@ const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomOut,
     ActionId::WindowZoomReset,
 ]];
-const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::ShowTour, ActionId::SendFeedback]];
+const HELP: [&[ActionId]; 1] = [&[
+    ActionId::Find,
+    ActionId::ShowTour,
+    ActionId::WhatsNew,
+    ActionId::SendFeedback,
+]];
 
 /// Every choice in the menus. The id of each is its place here.
 pub fn choices() -> impl Iterator<Item = ActionId> {
@@ -95,6 +100,8 @@ pub struct Now<'a> {
     pub start: bool,
     /// Whether there is an address to send feedback to.
     pub feedback: bool,
+    /// Whether this version has anything to say is new.
+    pub news: bool,
 }
 
 /// The whole menu bar. `can` says whether an action would do anything now.
@@ -124,6 +131,7 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             let shown = |action: &&ActionId| match **action {
                 ActionId::StartBlank => now.start,
                 ActionId::SendFeedback => now.feedback,
+                ActionId::WhatsNew => now.news,
                 _ => true,
             };
             items.extend(group.iter().filter(shown).map(|action| choice(*action)));
@@ -219,6 +227,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::Find => "Find anything…",
         ActionId::ShowTour => "Show me around",
         ActionId::SendFeedback => "Send feedback…",
+        ActionId::WhatsNew => "What's new",
         _ => unreachable!("no menu has this"),
     };
     name.into()
@@ -287,6 +296,7 @@ mod tests {
             recent: &[],
             start: true,
             feedback: false,
+            news: false,
         }
     }
 

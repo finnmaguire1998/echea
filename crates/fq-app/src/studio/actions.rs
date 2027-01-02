@@ -361,6 +361,9 @@ impl<O: Output> Studio<O> {
         if !self.files.has_start() {
             actions.retain(|action| *action != ActionId::StartBlank);
         }
+        if !self.has_news() {
+            actions.retain(|action| *action != ActionId::WhatsNew);
+        }
         if !self.has_address {
             actions.retain(|action| *action != ActionId::SendFeedback);
         }
@@ -451,6 +454,7 @@ impl<O: Output> Studio<O> {
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
             ActionId::ShowTour => "Show me around",
+            ActionId::WhatsNew => "What's new",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -1370,6 +1374,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::SendFeedback => return self.open_feedback(text),
             ActionId::ShowTour => return self.start_tour(text),
+            ActionId::WhatsNew => return self.open_news(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
