@@ -7,7 +7,7 @@ interface Props {
 }
 const { title, description, page } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const pages = [['features/', 'Features'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['roadmap/', 'Roadmap'], ['changelog/', 'Changelog'], ['help/', 'Help']];
+const pages = [['features/', 'Features'], ['compare/', 'Compare'], ['performance/', 'Performance'], ['technical/', 'Technical'], ['roadmap/', 'Roadmap'], ['changelog/', 'Changelog'], ['help/', 'Help']];
 const current = (path: string) => (path === page || (path === 'help/' && page.startsWith(path)) ? 'page' : undefined);
 ---
 

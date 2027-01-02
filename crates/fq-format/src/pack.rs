@@ -16,6 +16,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::safe_file;
+
 /// How the id of a pack starts if someone made it with the instrument maker.
 pub const OWN: &str = "my-";
 /// The largest pack, in bytes.
@@ -735,12 +737,33 @@ pub fn installed(folder: &Path) -> Vec<Pack> {
         let index = File::open(path.join(INDEX)).ok()?;
         index.take(MOST_TEXT).read_to_end(&mut bytes).ok()?;
         let pack: Pack = serde_json::from_slice(&bytes).ok()?;
+        // Anyone can change what is in this folder, so its names are checked again: none
+        // may lead out of the pack.
+        let zones_are_good = |one: &Instrument| one.zones.iter().all(|z| is_good_name(&z.file));
+        let stays_inside = |one: &Instrument| is_good_name(&one.id) && zones_are_good(one);
         // Folders that were being added or removed are not packs.
-        (is_good_name(&id) && pack.id == id).then_some(pack)
+        (is_good_name(&id) && pack.id == id && pack.instruments.iter().all(stays_inside))
+            .then_some(pack)
     };
     let mut packs: Vec<_> = all.filter_map(|one| read(one.ok()?.path())).collect();
     packs.sort_by(|a, b| a.id.cmp(&b.id));
     packs
+}
+
+/// Reads a recording of an added pack, at `<packs>/<pack>/<instrument>/<file>`, unless it is
+/// larger than `most` bytes. The folder of packs is one that people can see and change, so
+/// only an ordinary file in two real folders is read, never a link to somewhere else.
+pub fn read_recording(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let not_in_a_pack = || io::Error::from(io::ErrorKind::InvalidInput);
+    let instrument = path.parent().ok_or_else(not_in_a_pack)?;
+    let pack = instrument.parent().ok_or_else(not_in_a_pack)?;
+    for folder in [pack, instrument] {
+        if !fs::symlink_metadata(folder)?.is_dir() {
+            return Err(not_in_a_pack());
+        }
+    }
+    let mut file = safe_file::open(File::options().read(true), path)?;
+    safe_file::read(&mut file, most, path)
 }
 
 /// Takes a pack away. Songs have copies of what they use. Waits while another app changes
@@ -848,6 +871,61 @@ mod tests {
 
     fn add(folder: &Folder, zip: &[u8]) -> Result<Pack, PackError> {
         install(&mut io::Cursor::new(zip), "orchestra", &folder.0, check)
+    }
+
+    /// The index of the added pack, with one piece of text put for another.
+    fn rewrite_index(folder: &Folder, from: &str, to: &str) {
+        let index = folder.0.join("orchestra").join(INDEX);
+        let text = fs::read_to_string(&index).unwrap();
+        assert!(text.contains(from), "{text}");
+        fs::write(&index, text.replace(from, to)).unwrap();
+    }
+
+    #[test]
+    fn an_added_pack_whose_names_lead_elsewhere_is_left_out() {
+        for (from, to) in [
+            (r#""id":"flute""#, r#""id":"../flute""#),
+            (r#""id":"flute""#, r#""id":"/tmp""#),
+            (r#""file":"060.ogg""#, r#""file":"../060.ogg""#),
+            (r#""file":"060.ogg""#, r#""file":".hidden""#),
+        ] {
+            let folder = Folder::new();
+            add(&folder, &zip(&good())).unwrap();
+            assert_eq!(installed(&folder.0).len(), 1);
+            rewrite_index(&folder, from, to);
+            assert!(installed(&folder.0).is_empty(), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_recording_is_read_only_from_an_ordinary_file_in_real_folders() {
+        let folder = Folder::new();
+        add(&folder, &zip(&good())).unwrap();
+        let flute = folder.0.join("orchestra").join("flute");
+        let sound = flute.join("060.ogg");
+        assert_eq!(read_recording(&sound, 100).unwrap(), b"sound");
+        // Larger than the caller allows.
+        let too_big = read_recording(&sound, 4).unwrap_err();
+        assert_eq!(too_big.kind(), io::ErrorKind::InvalidData);
+        let missing = read_recording(&flute.join("061.ogg"), 100).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = Folder::new();
+            fs::write(outside.0.join("private"), b"secret").unwrap();
+            // A link in the place of a recording.
+            symlink(outside.0.join("private"), flute.join("linked.ogg")).unwrap();
+            assert!(read_recording(&flute.join("linked.ogg"), 100).is_err());
+            // A link in the place of an instrument's folder.
+            symlink(&outside.0, folder.0.join("orchestra").join("oboe")).unwrap();
+            let through = folder.0.join("orchestra").join("oboe").join("private");
+            assert!(read_recording(&through, 100).is_err());
+            // A link in the place of the pack's folder.
+            symlink(folder.0.join("orchestra"), folder.0.join("other")).unwrap();
+            let through = folder.0.join("other").join("flute").join("060.ogg");
+            assert!(read_recording(&through, 100).is_err());
+        }
     }
 
     #[test]

@@ -327,8 +327,9 @@ fn below_the_last_track_adds_one_of_any_kind() {
     let point = below(&t);
     t.secondary(point);
     let names = names(&t);
-    assert_eq!(names.last().unwrap(), "Sound file…");
-    assert_eq!(names.len(), INSTRUMENTS.len() + 1);
+    let files = ["Sound file…", "Sound file played by notes…"];
+    assert_eq!(names[INSTRUMENTS.len()..], files);
+    assert_eq!(names.len(), INSTRUMENTS.len() + 2);
     t.key(Key::Escape);
     for (name, (_, kind)) in names.iter().zip(INSTRUMENTS) {
         same_as(
