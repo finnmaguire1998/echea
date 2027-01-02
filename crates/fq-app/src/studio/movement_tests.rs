@@ -734,3 +734,23 @@ fn a_paste_on_another_track_comes_from_its_row_only_if_that_is_on_screen() {
         assert_eq!(m.t.studio.tracks.list.shows_row(&m.t.studio.tree, 0), shown);
     }
 }
+
+#[test]
+fn notes_glide_in_a_window_of_their_own() {
+    let mut m = Moving::new(Test::new());
+    m.t.studio
+        .toggle_window(crate::windows::Place::Notes, &mut m.t.text);
+    m.frame(0);
+    m.t.studio
+        .set_front(crate::windows::Place::Notes, &mut m.t.text);
+    add_note(&mut m, TICKS_PER_SIXTEENTH * 2 / 5, 101);
+    m.settle();
+    let scene = m.frame(0);
+    let off = notes(&m, &scene, 101)[0].0.x;
+    let scene = run(&mut m, ActionId::Note(NoteAction::Quantise));
+    assert_eq!(notes(&m, &scene, 101)[0].0.x, off, "not in one frame");
+    assert!(m.is_moving());
+    let scene = m.settle();
+    assert!(notes(&m, &scene, 101)[0].0.x < off);
+    assert!(!m.is_moving());
+}

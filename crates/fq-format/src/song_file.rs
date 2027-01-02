@@ -9,7 +9,7 @@ use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
     Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track, TrackId,
-    TrackInfo, Zone,
+    TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -32,8 +32,9 @@ const FORMAT: &str = "freequency";
 /// had no movements of the pedal and the wheels. In version 11 no pad had a sound file. In
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
-/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-const VERSION: u32 = 18;
+/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks, and
+/// version 18 no words.
+const VERSION: u32 = 19;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -71,6 +72,10 @@ struct SongData {
     /// It is there from version 14 on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<String>,
+    /// The words of the song. Left out while it has none. They are there from version 18 on,
+    /// and come before the tracks, so that a file cut short is more likely to have them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    words: Vec<WordData>,
     /// The rows of the live grid. Always empty for now.
     scenes: [(); 0],
     tracks: Vec<TrackData>,
@@ -78,6 +83,29 @@ struct SongData {
 
 fn is_zero(number: &u64) -> bool {
     *number == 0
+}
+
+/// A line of the words. No name in it is that of something else in the file, so that a
+/// damaged file can still be read.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WordData {
+    line: String,
+    /// Where it starts. Left out until it has been given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sung_at: Option<i64>,
+}
+
+impl WordData {
+    pub fn new(line: &WordLine) -> Self {
+        Self {
+            line: line.text.clone(),
+            sung_at: line.at,
+        }
+    }
+
+    pub fn line(self) -> WordLine {
+        WordLine::new(self.line, self.sung_at)
+    }
 }
 
 /// The part of the song that repeats.
@@ -972,6 +1000,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .map(|key| key_text(Some(key)))
             .into_iter()
             .collect(),
+        words: song.words().iter().map(WordData::new).collect(),
         scenes: [],
         tracks: song
             .tracks()
@@ -1011,6 +1040,11 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
     reader.check_version(version)?;
     reader.loop_range = value.get("loop").map(LoopData::deserialize);
     reader.keys = value.get("keys").cloned();
+    match value.get("words").map(|words| words.as_array()) {
+        Some(Some(words)) => words.iter().for_each(|word| reader.add_word(word)),
+        Some(None) => reader.unread_word = true,
+        None => {}
+    }
     let list = |name| value.get(name).and_then(Value::as_array);
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
@@ -1096,6 +1130,12 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
         if is_timing && !object.contains("\"pitch\":") {
             reader.add_timing(&serde_json::from_str(object).unwrap_or(json!(false)));
             waits_for_notes = !object.contains("\"notes\":");
+            continue;
+        }
+        if object.contains("\"line\":") {
+            if let Ok(word) = serde_json::from_str(object) {
+                reader.add_word(&word);
+            }
             continue;
         }
         if let Some((kind, mut fields)) = device.take() {
@@ -1405,6 +1445,11 @@ pub fn with_low_ids(song: &Song) -> Song {
         Command::SetMainVolume(song.main_volume_db()),
         Command::SetLoop(song.loop_range()),
         Command::SetKey(song.key()),
+        Command::SpliceWords(Splice {
+            at: 0,
+            remove: 0,
+            insert: song.words().to_vec(),
+        }),
     ];
     let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
     for command in whole.into_iter().chain(rest) {
@@ -1726,6 +1771,9 @@ struct ReadPad {
 /// Builds a song from a file, and remembers what was wrong with it.
 #[derive(Default)]
 struct Reader {
+    words: Vec<WordLine>,
+    /// A line of the words could not be read.
+    unread_word: bool,
     /// `None` until there is a track.
     song: Option<Song>,
     problems: Vec<String>,
@@ -1796,6 +1844,14 @@ struct Reader {
 }
 
 impl Reader {
+    fn add_word(&mut self, value: &Value) {
+        let line = WordData::deserialize(value).ok().map(WordData::line);
+        match line.filter(|line| line.is_allowed() && self.words.len() < WordLine::MOST) {
+            Some(line) => self.words.push(line),
+            None => self.unread_word = true,
+        }
+    }
+
     fn check_version(&mut self, version: Option<f64>) -> Result<(), Unreadable> {
         match version {
             Some(version) if version > f64::from(VERSION) => return Err(Unreadable::Newer),
@@ -2887,6 +2943,17 @@ impl Reader {
                     loaded.problems.push(problem.into());
                 }
             }
+        }
+        let words = Splice {
+            at: 0,
+            remove: 0,
+            insert: self.words,
+        };
+        // Each line was checked as it was read.
+        let _ = song.apply(Command::SpliceWords(words));
+        if self.unread_word {
+            let problem = "Some of the words could not be read, so they were left out.";
+            loaded.problems.push(problem.into());
         }
         let range = match self.loop_range {
             Some(Ok(range)) => song.apply(Command::SetLoop(range.range())).is_ok(),

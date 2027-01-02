@@ -152,6 +152,14 @@ pub enum ActionId {
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// Show the words of the song, with the keyboard in them.
+    ShowWords,
+    /// Show the words over the whole window.
+    WordsFull,
+    /// Start the caret's line of the words at the bar that is playing.
+    MarkLine,
+    /// Type the bar of the caret's line of the words.
+    LineBar,
     /// Give the Mixer a window of its own, or put it back in its tab.
     MixerWindow,
     /// The same for the notes.
@@ -315,6 +323,10 @@ pub fn all() -> Vec<ActionId> {
         ShowNotes,
         ShowSound,
         ShowMixer,
+        ShowWords,
+        WordsFull,
+        MarkLine,
+        LineBar,
         MixerWindow,
         NotesWindow,
         SoundWindow,
@@ -478,6 +490,10 @@ impl ActionId {
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::ShowWords => "view.words",
+            Self::WordsFull => "view.words_full",
+            Self::MarkLine => "words.mark_line",
+            Self::LineBar => "words.line_bar",
             Self::MixerWindow => "view.mixer_window",
             Self::NotesWindow => "view.notes_window",
             Self::SoundWindow => "view.sound_window",
@@ -661,6 +677,10 @@ impl ActionId {
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::ShowWords
+            | Self::WordsFull
+            | Self::MarkLine
+            | Self::LineBar
             | Self::MixerWindow
             | Self::NotesWindow
             | Self::SoundWindow
@@ -775,6 +795,10 @@ impl ActionId {
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::ShowWords => "lyrics sing text type",
+            Self::WordsFull => "lyrics sing large big screen karaoke",
+            Self::MarkLine => "lyrics tap time bar",
+            Self::LineBar => "lyrics move time number",
             Self::MixerWindow | Self::NotesWindow | Self::SoundWindow => {
                 "separate second screen pop out detach float dock"
             }
@@ -956,6 +980,7 @@ impl ActionId {
             Self::ShowNotes => letter('1'),
             Self::ShowSound => letter('2'),
             Self::ShowMixer => letter('3'),
+            Self::MarkLine => command(Key::Enter),
             Self::ShowKeys => shifted('k'),
             Self::ZoomIn => letter(']'),
             Self::ZoomOut => letter('['),
@@ -1458,6 +1483,10 @@ mod tests {
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.words",
+            "view.words_full",
+            "words.mark_line",
+            "words.line_bar",
             "view.mixer_window",
             "view.notes_window",
             "view.sound_window",
