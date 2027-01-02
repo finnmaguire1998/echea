@@ -865,6 +865,16 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Slides the tracks and cards that the last change moved.
+    fn follow_moves(&mut self) {
+        let song = self.files.song_id();
+        self.tracks.list.follow(&mut self.tree, song);
+        let shown = self.shell_ref().panel().map(|panel| panel.id);
+        let is_shown = shown == Some(self.ids.sound.id);
+        self.sound_panel
+            .follow(&mut self.tree, is_shown.then_some(song));
+    }
+
     /// What may move by itself. Nothing does until this is called.
     pub fn set_motion(&mut self, motion: Motion) {
         self.tree.set_motion(motion);
@@ -878,6 +888,7 @@ impl<O: Output> Studio<O> {
     /// The time that the next frame shows.
     pub fn set_time(&mut self, now: Instant) {
         self.tree.set_time(now);
+        self.shell().set_time(now);
     }
 
     /// Leaves room for buttons that the system draws over the top left corner.
@@ -914,6 +925,7 @@ impl<O: Output> Studio<O> {
         if self.settle_files(text) {
             self.tree.layout(size, text);
         }
+        self.follow_moves();
         self.focus_browser(text);
         self.focus_context(text);
         self.focus_share(text);
@@ -1240,7 +1252,10 @@ impl<O: Output> Studio<O> {
                 }
                 Action::ValueChanged(by) if id == self.instruments.edge() => {
                     if self.shell().move_instruments_edge(by as f32) {
+                        // At once, under the pointer that drags it.
                         self.toggle_instruments();
+                        let open = self.shell().instruments_open();
+                        self.shell().set_instruments_open(open);
                     }
                 }
                 Action::Dropped(_) if id == self.instruments.edge() => {
@@ -1563,6 +1578,7 @@ impl<O: Output> Studio<O> {
     pub fn wake_at(&self, now: Instant) -> Wake {
         if self.is_playing()
             || self.tree.is_moving(now)
+            || self.shell_ref().is_sliding(now)
             || self.sound_panel.is_drifting(&self.tree)
             || self.sound_panel.levels_move(&self.tree)
             || self.live_sound.is_moving()
@@ -2064,6 +2080,8 @@ impl<O: Output> Studio<O> {
         self.sound.start_another_song();
         // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
+        self.sound_panel.forget_shown();
+        self.tracks.list.forget_shown();
         self.copied_effects.clear();
         self.sound_panel.can_paste = false;
         self.sound_panel.rest_levels(&mut self.tree);
@@ -3233,6 +3251,8 @@ mod pointer_tests;
 mod recent_tests;
 #[cfg(test)]
 mod recorded_tests;
+#[cfg(test)]
+mod reflow_tests;
 #[cfg(test)]
 mod reshape_tests;
 #[cfg(test)]

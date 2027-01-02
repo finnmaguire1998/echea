@@ -377,7 +377,7 @@ impl EffectCard {
         effect: &Effect,
         name: &str,
         (place, count): (usize, usize),
-        (color, lit): (u8, bool),
+        (color, lit, travel): (u8, bool, bool),
         room: (bool, bool),
     ) -> bool {
         let on = effect.is_on();
@@ -414,7 +414,7 @@ impl EffectCard {
         let card = tree.get_mut::<Card>(self.card);
         let card = card.expect("this widget is a card");
         changed |= std::mem::replace(&mut card.lit, lit) != lit;
-        changed |= self.shown.show(tree, effect.sound(), color);
+        changed |= self.shown.show(tree, effect.sound(), color, travel);
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());

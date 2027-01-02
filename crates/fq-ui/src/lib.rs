@@ -34,3 +34,5 @@ pub mod wheel;
 
 /// Describes widgets to screen readers.
 pub use accesskit;
+
+pub use motion::{BEND, REFLOW, TRAVEL, progress};

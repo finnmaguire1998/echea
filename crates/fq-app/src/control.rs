@@ -52,12 +52,17 @@ impl Control {
         value.unwrap_or(self.parameter.default_value())
     }
 
-    /// Makes it agree with the device. Returns its value, and whether that is a change.
-    pub fn show(&self, tree: &mut Tree, sound: &Sound) -> (f32, bool) {
+    /// Makes it agree with the device. A dial turns to it bit by bit with `travel`. Returns
+    /// its value, and whether that is a change.
+    pub fn show(&self, tree: &mut Tree, sound: &Sound, travel: bool) -> (f32, bool) {
         let value = self.value(sound);
         // The types of a filter's panel show themselves.
         let changed = if let Some(dial) = tree.get_mut::<Dial>(self.id) {
-            dial.set_value(value.into())
+            if travel {
+                dial.travel_to(value.into())
+            } else {
+                dial.set_value(value.into())
+            }
         } else if let Some(menu) = tree.get_mut::<MenuButton>(self.id) {
             let item = Some(value as usize);
             let changed = menu.chosen() != item;

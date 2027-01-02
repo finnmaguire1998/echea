@@ -1,10 +1,13 @@
 //! A picture of a sound, with points to drag.
 
+use std::{cell::RefCell, time::Duration};
+
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 
 use crate::{
     help::Help,
     look::{self, Theme},
+    motion,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Tree, Widget, WidgetId,
@@ -38,6 +41,8 @@ const EDGE: f32 = 0.55;
 const MARK: f32 = 7.0;
 /// Lower than this, a sound is not drawn.
 const LOWEST: f32 = 0.002;
+/// Tells the travel apart from other things that move.
+const PART_TRAVEL: u8 = 0;
 
 /// What a picture shows. Places go from 0 to 1, from the bottom left.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +62,33 @@ pub enum Drawing {
     /// Flat marks, as notes are drawn. Each has where it starts, its middle from bottom to top,
     /// and its length.
     Notes(Vec<[f32; 3]>),
+}
+
+/// The picture part of the way from one to another, or the new one if they do not match.
+fn between(from: &Drawing, to: &Drawing, part: f32) -> Drawing {
+    fn mix<const N: usize>(from: &[[f32; N]], to: &[[f32; N]], part: f32) -> Vec<[f32; N]> {
+        if from.len() != to.len() {
+            return to.to_vec();
+        }
+        let pairs = from.iter().zip(to);
+        pairs
+            .map(|(a, b)| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part))
+            .collect()
+    }
+    let level = |a: f32, b: f32| a + (b - a) * part;
+    match (from, to) {
+        (Drawing::Line(a), Drawing::Line(b)) => Drawing::Line(mix(a, b, part)),
+        (Drawing::Two(a, c), Drawing::Two(b, d)) => Drawing::Two(mix(a, b, part), mix(c, d, part)),
+        (Drawing::Around(a, c), Drawing::Around(b, d)) => {
+            Drawing::Around(mix(a, b, part), level(*c, *d))
+        }
+        (Drawing::Wave(a), Drawing::Wave(b)) if a.len() == b.len() => {
+            Drawing::Wave(a.iter().zip(b).map(|(a, b)| level(*a, *b)).collect())
+        }
+        (Drawing::Bars(a), Drawing::Bars(b)) => Drawing::Bars(mix(a, b, part)),
+        (Drawing::Notes(a), Drawing::Notes(b)) => Drawing::Notes(mix(a, b, part)),
+        _ => to.clone(),
+    }
 }
 
 /// A point to drag.
@@ -170,6 +202,12 @@ pub struct Graph {
     wave: usize,
     shaped_marks: Vec<TextLayout>,
     keys: Vec<WidgetId>,
+    /// Counts the pictures that it has travelled to, so that each travel starts afresh.
+    travel: u16,
+    /// What it travels from, and how long it takes.
+    from: Option<(Drawing, Vec<[f32; 2]>, Duration)>,
+    /// What was drawn last.
+    drawn: RefCell<(Drawing, Vec<[f32; 2]>)>,
 }
 
 impl Graph {
@@ -192,6 +230,9 @@ impl Graph {
             wave: 0,
             shaped_marks: Vec::new(),
             keys: Vec::new(),
+            travel: 0,
+            from: None,
+            drawn: RefCell::default(),
         }
     }
 
@@ -247,6 +288,7 @@ impl Graph {
             (self.track, self.drawing, self.points) = (track, drawing, points);
             self.shaped_points = vec![None; self.points.len()];
             self.over = self.over.filter(|over| *over < self.points.len());
+            self.from = None;
         }
         !same
     }
@@ -262,12 +304,56 @@ impl Graph {
         &self.live
     }
 
+    /// The same, but the picture bends to the new one from what is drawn, if things may
+    /// move. It takes `time`, and a part with no match is there at once.
+    pub fn travel_to(
+        &mut self,
+        track: u8,
+        drawing: Drawing,
+        points: Vec<Point>,
+        time: Duration,
+    ) -> bool {
+        let drawn = self.drawn.borrow().clone();
+        let changed = self.show(track, drawing, points);
+        if changed {
+            self.travel = self.travel.wrapping_add(1);
+            self.from = Some((drawn.0, drawn.1, time));
+        }
+        changed
+    }
+
     pub fn drawing(&self) -> &Drawing {
         &self.drawing
     }
 
     pub fn points(&self) -> &[Point] {
         &self.points
+    }
+
+    /// What to draw now, and where its points are.
+    fn on_the_way(&self, ctx: &PaintCtx) -> (Drawing, Vec<[f32; 2]>) {
+        // Asked for in every frame, so that a travel has somewhere to start.
+        let travel = f32::from(self.travel);
+        let time = self.from.as_ref().map_or(motion::AT_ONCE, |from| from.2);
+        let part = (ctx.slide(PART_TRAVEL, travel, time) - (travel - 1.0)).clamp(0.0, 1.0);
+        let places: Vec<_> = self.points.iter().map(|point| point.at).collect();
+        let shown = match &self.from {
+            Some((from, was, _)) if part < 1.0 => {
+                let pairs = was.iter().zip(&places);
+                let mixed: Vec<_> = pairs
+                    .map(|(a, b)| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part))
+                    .collect();
+                let places = if was.len() == places.len() {
+                    mixed
+                } else {
+                    places
+                };
+                (between(from, &self.drawing, part), places)
+            }
+            _ => (self.drawing.clone(), places),
+        };
+        self.drawn.borrow_mut().clone_from(&shown);
+        shown
     }
 
     /// The part of its area that has no words.
@@ -526,8 +612,9 @@ impl Widget for Graph {
             scene.fill(picture, look::RADIUS, back);
             self.draw_scale(scene, theme, picture);
         }
+        let (drawing, places) = self.on_the_way(ctx);
         if let (true, Drawing::Line(line) | Drawing::Two(line, _)) =
-            (self.live.shown > 0.0, &self.drawing)
+            (self.live.shown > 0.0, &drawing)
         {
             let line: Vec<_> = line.iter().map(|place| on(room, *place)).collect();
             for ends in line.windows(2) {
@@ -540,13 +627,13 @@ impl Widget for Graph {
             // The sound must not hide them.
             self.draw_words_of_scale(scene, theme, picture);
             join(scene, &line, color);
-            if let Drawing::Two(_, dashed) = &self.drawing {
+            if let Drawing::Two(_, dashed) = &drawing {
                 let dashed: Vec<_> = dashed.iter().map(|place| on(room, *place)).collect();
                 dash(scene, &dashed, color);
             }
         } else {
             self.draw_words_of_scale(scene, theme, picture);
-            draw(scene, &self.drawing, room, color, fill);
+            draw(scene, &drawing, room, color, fill);
         }
         if self.live.strength > 0.0 {
             let color = color.with_opacity(NOW * self.live.strength);
@@ -578,7 +665,8 @@ impl Widget for Graph {
             scene.fill(mark, MARK / 2.0, color);
         }
         for (i, point) in self.points.iter().enumerate() {
-            let [x, y] = self.on_screen(area, point.at);
+            let at = places.get(i).copied().unwrap_or(point.at);
+            let [x, y] = self.on_screen(area, at);
             let across = if active == Some(i) {
                 POINT + 3.0
             } else {
@@ -818,7 +906,10 @@ fn join(scene: &mut Scene, points: &[[f32; 2]], color: Color) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+    use crate::tree::Motion;
     use crate::{
         testing::{Fixture, NONE, SHIFT, actions, assert_finite},
         tree::WidgetId,
@@ -902,6 +993,51 @@ mod tests {
 
     fn near([a, b]: [f32; 2], [c, d]: [f32; 2]) -> bool {
         (a - c).abs() < 0.001 && (b - d).abs() < 0.001
+    }
+
+    /// What is drawn at this time.
+    fn drawn_at(f: &mut Fixture, id: WidgetId, at: Instant) -> (Drawing, Vec<[f32; 2]>) {
+        f.tree.set_time(at);
+        f.painted();
+        f.tree.get::<Graph>(id).unwrap().drawn.borrow().clone()
+    }
+
+    #[test]
+    fn a_picture_bends_to_the_new_one() {
+        let (mut f, id) = graph();
+        let start = Instant::now();
+        f.tree.set_motion(Motion::Full);
+        let line = |height| Drawing::Line(vec![[0.0, height], [1.0, height]]);
+        f.tree
+            .get_mut::<Graph>(id)
+            .unwrap()
+            .show(0, line(0.0), vec![point([0.0, 0.0])]);
+        drawn_at(&mut f, id, start);
+        f.tree.get_mut::<Graph>(id).unwrap().travel_to(
+            0,
+            line(1.0),
+            vec![point([0.0, 1.0])],
+            motion::TRAVEL,
+        );
+        assert_eq!(drawn_at(&mut f, id, start), (line(0.0), vec![[0.0, 0.0]]));
+        let halfway = drawn_at(&mut f, id, start + motion::TRAVEL / 2);
+        assert_eq!(halfway, (line(0.875), vec![[0.0, 0.875]]));
+        let end = drawn_at(&mut f, id, start + motion::TRAVEL);
+        assert_eq!(end, (line(1.0), vec![[0.0, 1.0]]));
+        // Without a match it is there at once, and so is a picture that is only shown.
+        f.tree.get_mut::<Graph>(id).unwrap().travel_to(
+            0,
+            Drawing::Bars(vec![[0.5, 0.5]]),
+            Vec::new(),
+            motion::TRAVEL,
+        );
+        let bars = drawn_at(&mut f, id, start + motion::TRAVEL);
+        assert_eq!(bars.0, Drawing::Bars(vec![[0.5, 0.5]]));
+        f.tree
+            .get_mut::<Graph>(id)
+            .unwrap()
+            .show(0, line(0.5), Vec::new());
+        assert_eq!(drawn_at(&mut f, id, start + motion::TRAVEL).0, line(0.5));
     }
 
     #[test]

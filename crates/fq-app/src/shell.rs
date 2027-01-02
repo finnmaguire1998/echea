@@ -4,13 +4,16 @@
 use fq_gfx::{Rect, Scene};
 use fq_ui::look::ICON_BUTTON_WIDTH;
 use fq_ui::{
-    accesskit, look,
+    REFLOW, accesskit, look,
     menu::MenuButton,
+    progress,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget, WidgetId,
     },
 };
+
+use std::time::Instant;
 
 use crate::{instruments, rail, reshape_panel, track_list::shorten};
 
@@ -143,6 +146,14 @@ pub struct Parts {
     pub packs: WidgetId,
 }
 
+/// The Instruments panel on its way.
+struct Slide {
+    /// How much of it showed when it set out.
+    from: f32,
+    /// `None` until the first layout after it was asked for.
+    start: Option<Instant>,
+}
+
 /// Arranges the whole window.
 pub struct Shell {
     parts: Option<Parts>,
@@ -170,6 +181,10 @@ pub struct Shell {
     feedback_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
+    /// The panel is on its way out or in.
+    slide: Option<Slide>,
+    /// The time that the next frame shows.
+    now: Instant,
     /// The width the user chose for it. What is shown can be less.
     instruments_width: f32,
     /// Its width in the last layout, and the most it could have had.
@@ -202,6 +217,8 @@ impl Shell {
             packs_open: false,
             feedback_open: false,
             instruments_open: true,
+            slide: None,
+            now: Instant::now(),
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
             wide: false,
@@ -313,6 +330,37 @@ impl Shell {
 
     pub fn set_instruments_open(&mut self, open: bool) {
         self.instruments_open = open;
+        self.slide = None;
+    }
+
+    /// Opens or closes the panel, which slides from the side from the next layout on.
+    pub fn slide_instruments(&mut self, open: bool) {
+        let from = self.instruments_part();
+        self.instruments_open = open;
+        self.slide = Some(Slide { from, start: None });
+    }
+
+    pub fn set_time(&mut self, now: Instant) {
+        self.now = now;
+    }
+
+    /// Whether the panel is still on its way at this time.
+    pub fn is_sliding(&self, now: Instant) -> bool {
+        let is_over = |start| now.saturating_duration_since(start) >= REFLOW;
+        self.slide
+            .as_ref()
+            .is_some_and(|slide| !slide.start.is_some_and(is_over))
+    }
+
+    /// How much of the panel shows, from none of it to all.
+    fn instruments_part(&self) -> f32 {
+        let to = if self.instruments_open { 1.0 } else { 0.0 };
+        self.slide.as_ref().map_or(to, |slide| {
+            let done = slide
+                .start
+                .map_or(0.0, |start| progress(start, REFLOW, self.now));
+            slide.from + (to - slide.from) * done
+        })
     }
 
     pub fn instruments_width(&self) -> f32 {
@@ -464,14 +512,27 @@ impl Shell {
         } else {
             0.0
         };
-        let panel_width = if self.wide && self.instruments_open {
+        if let Some(slide) = &mut self.slide {
+            slide.start.get_or_insert(self.now);
+        }
+        if !self.is_sliding(self.now) {
+            self.slide = None;
+        }
+        let shows = self.instruments_open || self.slide.is_some();
+        let panel_width = if self.wide && shows {
             let most = (width - rail - instruments::LEAST_BESIDE)
                 .clamp(instruments::LEAST_WIDTH, instruments::MOST_WIDTH);
             let shown = self.instruments_width.min(most);
             self.edge = [shown, most];
             ctx.layout_child(parts.instruments, Size::new(shown, height));
-            ctx.place_child(parts.instruments, rail, BAR_HEIGHT);
-            rail + shown
+            let visible = shown * self.instruments_part();
+            ctx.place_child(parts.instruments, rail + visible - shown, BAR_HEIGHT);
+            if visible < shown {
+                // It comes out from under the rail.
+                let area = Rect::new(rail, BAR_HEIGHT, visible, height);
+                ctx.cut_child(parts.instruments, area);
+            }
+            rail + visible
         } else {
             rail
         };

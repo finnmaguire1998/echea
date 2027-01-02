@@ -38,6 +38,7 @@ use fq_ui::{
     tree::{Action, LayoutCtx, Size, Tree, Widget, WidgetId},
 };
 
+use crate::reflow::Reflow;
 use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
@@ -64,6 +65,7 @@ use crate::{
     synth_panels::{self, State, Waves},
     tool::{Face, Tool},
 };
+use fq_format::SongId;
 
 /// What the list calls a sound that this version does not have.
 const UNKNOWN_SOUND: &str = "Unknown sound";
@@ -111,6 +113,85 @@ const DRIFT: f32 = 900.0;
 /// After a longer wait, they carry on as if it had been this long.
 const LONGEST_FRAME: Duration = Duration::from_millis(50);
 
+/// Whose sound a card shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Instrument(TrackId, Option<PadId>),
+    Effect(DeviceId),
+}
+
+/// How somebody changed a sound in this panel.
+#[derive(Clone, Copy)]
+enum How {
+    /// A dial or a point was turned or dragged.
+    Turned,
+    /// It was chosen, such as from a list or with Put back.
+    Chosen,
+}
+
+/// How the sound that a card is about to show differs from its last one.
+#[derive(Clone, Copy, Default)]
+struct Difference {
+    any: bool,
+    /// Another sound or setting, several controls at once, or one that is chosen from a
+    /// list, such as a wave's shape.
+    big: bool,
+}
+
+impl Difference {
+    /// Whether the dials and pictures should travel there. What a dial or a point was
+    /// turned to is there at once.
+    fn travels(self, how: Option<How>) -> bool {
+        match how {
+            Some(How::Turned) => false,
+            Some(How::Chosen) => self.any,
+            None => self.big,
+        }
+    }
+}
+
+/// The sound that each card showed last.
+#[derive(Default)]
+struct OnCards(std::collections::HashMap<WidgetId, (Owner, Sound)>);
+
+impl OnCards {
+    /// Notes what a card is about to show. Nothing differs from what another owner showed.
+    fn show(
+        &mut self,
+        card: WidgetId,
+        (owner, sound): (Owner, &Sound),
+        controls: &[Control],
+    ) -> Difference {
+        let old = self.0.insert(card, (owner, sound.clone()));
+        let Some((_, old)) = old.filter(|(other, _)| *other == owner) else {
+            return Difference::default();
+        };
+        let changed = |control: &&Control| control.value(&old) != control.value(sound);
+        let mut changes = controls.iter().filter(changed);
+        let is_choice = |control: &Control| {
+            matches!(
+                control.parameter.kind,
+                fq_engine::device::ParameterKind::Choice { .. }
+            )
+        };
+        let first = changes.next();
+        let another = old.preset() != sound.preset();
+        Difference {
+            any: another || first.is_some(),
+            big: another || first.is_some_and(is_choice) || changes.next().is_some(),
+        }
+    }
+}
+
+/// What a card is for, however the widgets are dealt.
+#[derive(PartialEq)]
+enum CardKey {
+    Effect(DeviceId),
+    Instrument,
+    Other(WidgetId),
+    Add,
+}
+
 /// The Sound tab's widgets. The song decides what they show.
 pub struct SoundPanel {
     /// Holds the pads of a drum rack, and the cards.
@@ -154,6 +235,11 @@ pub struct SoundPanel {
     item: Option<usize>,
     /// Enough for every track that has been shown.
     effects: Vec<EffectCard>,
+    /// What each card showed last, so that only a change of that travels.
+    on_cards: OnCards,
+    /// How somebody here made the change that is about to show, if they did.
+    how: std::cell::Cell<Option<How>>,
+    reflow: Reflow<CardKey, (SongId, TrackId, Option<PadId>, bool)>,
     /// Which of them each effect of the track has, in order.
     row: Vec<usize>,
     /// Where the effect is that changes the notes, whose card is before the instrument.
@@ -302,10 +388,10 @@ impl Shown {
 
     /// Makes every control and picture agree with the device. `color` is the place of the
     /// track's colour. Returns whether anything changed.
-    pub fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8) -> bool {
+    pub fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8, travel: bool) -> bool {
         let mut changed = false;
         for control in &self.controls {
-            changed |= control.show(tree, sound).1;
+            changed |= control.show(tree, sound, travel).1;
         }
         self.hear_drums(sound);
         for (id, picture) in &self.pictures {
@@ -316,7 +402,11 @@ impl Shown {
             );
             let graph = tree.get_mut::<Graph>(*id);
             let graph = graph.expect("this widget is a picture");
-            changed |= graph.show(color, drawing, points);
+            changed |= if travel {
+                graph.travel_to(color, drawing, points, picture.travel_time())
+            } else {
+                graph.show(color, drawing, points)
+            };
         }
         changed
     }
@@ -480,6 +570,9 @@ impl SoundPanel {
         area_widget.expect("this widget is the area").parts = [board_holder, map, chain];
         let pad_card = PadCard::new(tree, chain);
         let mut panel = Self {
+            on_cards: OnCards::default(),
+            how: std::cell::Cell::new(None),
+            reflow: Reflow::default(),
             area,
             chain,
             board,
@@ -613,8 +706,17 @@ impl SoundPanel {
         };
         let sound = pad.map_or(shown.instrument().1, |pad| pad.instrument().1);
         let color = pad.map_or(color, |pad| pad.info().color);
+        let how = self.how.get();
+        let mut differs = false;
         let (item, shown_changed) = if self.has_instrument() {
-            self.instruments[self.shown].show(tree, sound, color)
+            let instrument = &mut self.instruments[self.shown];
+            let was = self.on_cards.show(
+                instrument.card,
+                (Owner::Instrument(track, self.pad), sound),
+                &instrument.shown.controls,
+            );
+            differs |= was.any;
+            instrument.show(tree, sound, color, was.travels(how))
         } else {
             (None, false)
         };
@@ -651,7 +753,18 @@ impl SoundPanel {
             let is_notes = self.notes == Some(place);
             let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
             let room = (can_copy, self.pad.is_some());
-            changed |= card.show(tree, effect, name, at, (color, lit), room);
+            let travel = self.on_cards.show(
+                card.card,
+                (Owner::Effect(*id), effect.sound()),
+                card.controls(),
+            );
+            let lit_and_travel = (color, lit, travel.travels(how));
+            differs |= travel.any;
+            changed |= card.show(tree, effect, name, at, lit_and_travel, room);
+        }
+        // The change may come a look or two after the press that asked for it.
+        if differs {
+            self.how.set(None);
         }
         self.put_in_order(tree);
         let cards = self.cards_shown();
@@ -987,6 +1100,38 @@ impl SoundPanel {
         let (notes, effects) = self.effect_cards();
         let first = notes.into_iter().chain(pad).chain(instrument);
         first.chain(panels).chain(effects).collect()
+    }
+
+    /// Nothing travels from what was shown before, as for another song.
+    pub fn forget_shown(&mut self) {
+        self.on_cards = OnCards::default();
+        self.reflow.forget();
+    }
+
+    /// Slides the cards that have changed places. Call it after each layout. `song` is
+    /// `None` while the tab does not show.
+    pub fn follow(&mut self, tree: &mut Tree, song: Option<SongId>) {
+        let instrument = self
+            .has_instrument()
+            .then(|| self.instruments[self.shown].card);
+        let cards = self.cards_shown().into_iter().map(|card| {
+            let effect = self.effects.iter().find(|effect| effect.card == card);
+            let key = match effect.and_then(|effect| effect.effect) {
+                Some(device) => CardKey::Effect(device),
+                // Another instrument takes the same place.
+                None if Some(card) == instrument => CardKey::Instrument,
+                None => CardKey::Other(card),
+            };
+            (key, vec![card])
+        });
+        let add = tree.get::<Chain>(self.chain).and_then(Chain::add_shown);
+        let cards = cards
+            .chain(add.map(|add| (CardKey::Add, vec![add])))
+            .collect();
+        // A taller or shorter window moves "+ Add panel" into the row and out of it, which
+        // is no reason to slide.
+        let context = song.map(|song| (song, self.track, self.pad, add.is_some()));
+        self.reflow.follow(tree, context, cards);
     }
 
     /// Whether the track is a drum rack.
@@ -1466,6 +1611,7 @@ impl SoundPanel {
             (Pick::After, _) => 0,
             (Pick::Same, item) => item?,
         };
+        self.how.set(Some(How::Chosen));
         Some(self.now().presets[*order.get(item)?].id)
     }
 
@@ -1616,6 +1762,12 @@ impl SoundPanel {
         {
             return vec![edit];
         }
+        // Only read by the next look at the sound, which these edits bring about.
+        let how = match action {
+            Action::Pressed | Action::Chosen(_) => How::Chosen,
+            _ => How::Turned,
+        };
+        self.how.set(Some(how));
         let (device, sound) =
             pad.map_or_else(|| instrument(song, track), |(_, pad)| pad.instrument());
         let presets = self.now().presets;
@@ -1845,7 +1997,13 @@ impl Instrument {
 
     /// Makes the card agree with the sound. Returns where that is in the list, and whether
     /// anything changed.
-    fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8) -> (Option<usize>, bool) {
+    fn show(
+        &mut self,
+        tree: &mut Tree,
+        sound: &Sound,
+        color: u8,
+        travel: bool,
+    ) -> (Option<usize>, bool) {
         let mut changed = false;
         if let Body::Drums(drums) = &mut card(tree, self.card).body {
             changed |= std::mem::replace(&mut drums.chosen, self.drum) != self.drum;
@@ -1855,10 +2013,10 @@ impl Instrument {
         }
         if let Some(synth) = &mut self.synth {
             let view = synth_panels::view(sound);
-            changed |= self.shown.show(tree, &view, color);
+            changed |= self.shown.show(tree, &view, color, travel);
             changed |= synth.show(tree, (sound, &view), color, &self.shown);
         } else {
-            changed |= self.shown.show(tree, sound, color);
+            changed |= self.shown.show(tree, sound, color, travel);
         }
         for (place, pad) in self.pads.iter().enumerate() {
             let shape = Drawing::Wave(self.shown.hits[place].1.levels.clone());
