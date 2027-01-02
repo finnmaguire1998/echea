@@ -1,7 +1,7 @@
 //! What the arpeggiator sends. Whole songs with it are tested in `fq-compiler`.
 
 use fq_devices::arpeggiator::{
-    Arpeggiator, ID, KEEP_GOING, LENGTH, OCTAVES, ORDER, Order, SPEED, STEPS,
+    Arpeggiator, FADE, ID, KEEP_GOING, LENGTH, OCTAVES, ORDER, Order, REPEATS, SPEED, START, STEPS,
 };
 use fq_engine::device::{
     Device, DeviceEvent, DeviceKind, EventBuffer, NoteKey, ParameterId, ParameterKind,
@@ -166,7 +166,16 @@ fn it_describes_itself() {
     let names: Vec<_> = descriptor.parameters.iter().map(|p| &*p.name).collect();
     assert_eq!(
         names,
-        ["Order", "Speed", "Range", "Note length", "Keep going"]
+        [
+            "Order",
+            "Speed",
+            "Range",
+            "Note length",
+            "Keep going",
+            "Start at step",
+            "Each note plays",
+            "Fade"
+        ]
     );
     let speed = &descriptor.parameters[1].kind;
     assert!(matches!(speed, ParameterKind::Choice { names, .. } if names.len() == STEPS.len()));
@@ -410,4 +419,146 @@ fn no_number_of_keys_or_events_leaves_a_note() {
         assert_eq!(test.sounding(), 0);
     }
     assert!(!test.started.is_empty());
+}
+
+const C: u8 = 60;
+const E: u8 = 64;
+const G: u8 = 67;
+
+/// A held chord of C, E and G that keeps going, with its steps joined up.
+fn going() -> Test {
+    let mut test = Test::new(None);
+    test.set(KEEP_GOING, 1.0);
+    test.set(LENGTH, 100.0);
+    for pitch in [C, E, G] {
+        test.press(pitch);
+    }
+    test
+}
+
+/// A key that joins the chord, or leaves it.
+fn join(test: &mut Test, pitch: u8) {
+    test.event(DeviceEvent::Join {
+        key: NoteKey(pitch.into()),
+    });
+    test.press(pitch);
+    test.let_go(pitch);
+}
+
+#[test]
+fn a_note_that_joins_is_added_and_one_that_is_there_leaves() {
+    let mut test = going();
+    for pitch in [C, E, G] {
+        test.let_go(pitch);
+    }
+    test.run(3 * STEP, 512);
+    join(&mut test, 72);
+    test.run(4 * STEP, 512);
+    // The steps go on where they were, so the fourth is the new note.
+    assert_eq!(test.pitches()[3..], [72, C, E, G]);
+    join(&mut test, E);
+    test.run(3 * STEP, 512);
+    assert_eq!(test.pitches()[7..], [G, 72, C]);
+    // A key that does not join starts a new chord.
+    test.press(62);
+    test.run(2 * STEP, 512);
+    assert_eq!(test.pitches()[10..], [62, 62]);
+}
+
+#[test]
+fn the_arpeggio_stops_when_its_last_note_leaves() {
+    let mut test = going();
+    for pitch in [C, E, G] {
+        test.let_go(pitch);
+    }
+    test.run(STEP, 512);
+    for pitch in [C, E, G] {
+        join(&mut test, pitch);
+    }
+    test.run(4 * STEP, 512);
+    assert_eq!(test.sounding(), 0);
+    let so_far = test.pitches().len();
+    test.run(4 * STEP, 512);
+    assert_eq!(test.pitches().len(), so_far);
+}
+
+#[test]
+fn without_keep_going_a_joining_key_is_an_ordinary_one() {
+    let mut test = Test::new(None);
+    test.press(C);
+    join(&mut test, E);
+    test.run(2 * STEP, 512);
+    assert_eq!(test.pitches(), [C, C]);
+}
+
+#[test]
+fn every_note_stays_on_its_step_while_the_chord_changes() {
+    for playing in [None, Some(0)] {
+        let mut test = Test::new(playing);
+        test.set(KEEP_GOING, 1.0);
+        test.press(C);
+        test.let_go(C);
+        // The same numbers each time.
+        let mut seed = 7_u32;
+        let mut below = |limit: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % limit
+        };
+        for _ in 0..100 {
+            let pitch = 61 + below(12) as u8;
+            test.run(1 + below(9_000) as usize, 512);
+            join(&mut test, pitch);
+        }
+        test.run(4 * STEP, 512);
+        assert!(test.started.len() > 20);
+        for (at, ..) in &test.started {
+            assert_eq!(at % STEP, 0, "playing: {playing:?}");
+        }
+    }
+}
+
+#[test]
+fn it_starts_from_the_chosen_note_of_the_chord() {
+    let mut test = going();
+    // The second, as its choices count from 0.
+    test.set(START, 1.0);
+    test.run(4 * STEP, 512);
+    assert_eq!(test.pitches(), [E, G, C, E]);
+}
+
+#[test]
+fn each_note_can_play_more_than_once() {
+    let mut test = going();
+    test.set(REPEATS, 2.0);
+    test.run(7 * STEP, 512);
+    assert_eq!(test.pitches(), [C, C, C, E, E, E, G]);
+}
+
+#[test]
+fn each_round_fades_until_silent_and_a_new_key_starts_it_again() {
+    let mut test = going();
+    test.set(FADE, 50.0);
+    test.run(12 * STEP, 512);
+    let velocities: Vec<_> = test.started.iter().map(|(_, _, v, _)| *v).collect();
+    // Each key's velocity is 20 more than its pitch.
+    assert_eq!(velocities, [80, 84, 87, 40, 42, 44]);
+    join(&mut test, 72);
+    test.run(4 * STEP, 512);
+    let velocities: Vec<_> = test.started[6..].iter().map(|(_, _, v, _)| *v).collect();
+    assert_eq!(velocities, [80, 84, 87, 92]);
+}
+
+#[test]
+fn letting_go_of_the_kept_notes_ends_them() {
+    let mut test = going();
+    test.run(STEP, 512);
+    for pitch in [C, E, G] {
+        test.let_go(pitch);
+    }
+    test.event(DeviceEvent::LetGoKept);
+    test.run(STEP, 512);
+    assert_eq!(test.sounding(), 0);
+    let so_far = test.pitches().len();
+    test.run(4 * STEP, 512);
+    assert_eq!(test.pitches().len(), so_far);
 }

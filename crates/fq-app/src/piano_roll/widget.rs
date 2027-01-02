@@ -180,6 +180,20 @@ impl Widget for PianoRoll {
             }
             // Edits wait until the drag has ended. Other keys still work, such as Space.
             Event::KeyDown { key, .. } if self.is_dragging() && is_edit(key) => {}
+            // While keys give pitches, these go along the notes to give them to.
+            Event::KeyDown {
+                key: key @ (Key::Left | Key::Right),
+                modifiers:
+                    Modifiers {
+                        word: true,
+                        shift: true,
+                        ..
+                    },
+                ..
+            } if self.from_keys => {
+                self.anchor = None;
+                self.choose_near(key);
+            }
             // Where one key is both Option and Command, arrows go by the first.
             Event::KeyDown {
                 key:

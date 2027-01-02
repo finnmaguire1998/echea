@@ -464,6 +464,13 @@ impl Pattern {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LiveKey(pub u64);
 
+impl LiveKey {
+    /// Set in the key of a note that was played with Shift, which joins or leaves the chord
+    /// that a note device keeps going, instead of starting a new one. The pedal does the
+    /// same for every note.
+    pub const JOINS: u64 = 1 << 62;
+}
+
 /// Something done on a keyboard. The time is when it happened, in nanoseconds on the
 /// clock that [`BlockClock::set`] uses.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1044,6 +1051,8 @@ pub struct Player {
     live: [Option<LiveSlot>; LIVE_NOTES],
     /// Who holds the pedal down.
     pedal: Option<LiveKey>,
+    /// The last live key that the note device was told of.
+    noted: Option<LiveKey>,
     /// Who moved each wheel away from rest. While someone has, the device follows them.
     /// Otherwise it follows the pattern.
     bend: Option<LiveKey>,
@@ -1253,6 +1262,7 @@ impl Player {
             preview_samples: ((PREVIEW_SECONDS * sample_rate) as usize).max(1),
             live: [None; LIVE_NOTES],
             pedal: None,
+            noted: None,
             bend: None,
             wheel: None,
             wheels: Wheels::default(),
@@ -1332,7 +1342,7 @@ impl Player {
                         self.waiting = Some((commit, message));
                         return;
                     }
-                    self.end_live(first..=last, time_nanos, rest);
+                    self.end_live(first..=last, time_nanos, !stop_listening, rest);
                     if stop_listening && !self.send_back_queue() {
                         self.waiting = Some((commit, message));
                         return;
@@ -1491,7 +1501,15 @@ impl Player {
                 let Some(free) = free else {
                     return;
                 };
-                let key = self.start_key(pitch, velocity, rest);
+                let joins = note.key.0 & LiveKey::JOINS != 0 || self.pedal.is_some();
+                let (key, event) = self.new_note(pitch, velocity);
+                if self.notes.as_ref().is_some_and(NoteStage::is_on) {
+                    self.noted = Some(note.key);
+                    if joins {
+                        self.tell_notes(DeviceEvent::Join { key }, rest);
+                    }
+                }
+                self.add_key(event, rest);
                 if let Some(slot) = self.live.get_mut(free) {
                     *slot = Some(LiveSlot {
                         key: note.key,
@@ -1641,7 +1659,13 @@ impl Player {
 
     /// Ends the live notes with these keys, held by the pedal or not, and puts back the
     /// controls that one of these keys moved. Call this only at the start of a block.
-    fn end_live(&mut self, keys: RangeInclusive<u64>, time_nanos: u64, rest: &mut Rest<'_>) {
+    fn end_live(
+        &mut self,
+        keys: RangeInclusive<u64>,
+        time_nanos: u64,
+        gone: bool,
+        rest: &mut Rest<'_>,
+    ) {
         for mut live in self.live {
             // The news is about keys that come up, and these are up already.
             if let Some(live) = live.take_if(|live| keys.contains(&live.key.0) && !live.sustained) {
@@ -1658,6 +1682,11 @@ impl Player {
         let lifts = moved(&self.pedal);
         let ends = |live: &LiveSlot| keys.contains(&live.key.0) || lifts && live.sustained;
         while self.end_oldest(ends, rest).is_some() {}
+        // Nothing may play on that only an unplugged keyboard could take away. A keyboard that
+        // only moves to another track is still there to take it away.
+        if gone && moved(&self.noted) && self.notes.as_ref().is_some_and(NoteStage::is_on) {
+            self.tell_notes(DeviceEvent::LetGoKept, rest);
+        }
         for (from, rests) in [
             (self.pedal, Movement::Pedal(false)),
             (self.bend, Movement::Bend(0)),
@@ -3069,6 +3098,8 @@ mod tests {
                     }
                     DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::MoveNote { .. } => {}
                 }
             }
@@ -3497,6 +3528,8 @@ mod tests {
     /// A note device that plays every note an octave higher.
     #[derive(Default)]
     struct Higher {
+        /// How often it was told to let go of the notes it keeps.
+        gone: Arc<std::sync::atomic::AtomicUsize>,
         /// Each key that is down, and the number of its note.
         down: Vec<(NoteKey, u32)>,
         next: u32,
@@ -3547,6 +3580,10 @@ mod tests {
                             let key = own_key(number);
                             send(DeviceEvent::NoteOff { key });
                         }
+                    }
+                    DeviceEvent::Join { .. } => {}
+                    DeviceEvent::LetGoKept => {
+                        self.gone.fetch_add(1, Ordering::Relaxed);
                     }
                     other => panic!("{other:?} is not for notes"),
                 }
@@ -3694,6 +3731,30 @@ mod tests {
         controls.play_from(0, Sounding::default()).unwrap();
         // This checks the heap.
         assert!(peak(&run(&mut player, 1_000, 64)) > 0.0);
+    }
+
+    #[test]
+    fn only_a_keyboard_that_is_gone_takes_the_kept_notes_of_the_note_device() {
+        let gone = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let higher = Higher {
+            gone: gone.clone(),
+            ..Higher::default()
+        };
+        let synth = Box::new(Synth::new(RATE).0);
+        let (mut player, mut controls) =
+            Player::create(RATE, MAX_FRAMES, synth, Some(Box::new(higher)), None);
+        controls.switch_notes(true).unwrap();
+        controls.play_live(live(1, 0, pedal(true))).unwrap();
+        controls.play_live(live(1, 0, start(60))).unwrap();
+        // These check the heap.
+        run(&mut player, 128, 64);
+        // A key that the note device never had takes nothing.
+        controls.end_live(5..=9, 0).unwrap();
+        run(&mut player, 128, 64);
+        assert_eq!(gone.load(Ordering::Relaxed), 0);
+        controls.end_live(0..=4, 0).unwrap();
+        run(&mut player, 128, 64);
+        assert_eq!(gone.load(Ordering::Relaxed), 1);
     }
 
     #[test]

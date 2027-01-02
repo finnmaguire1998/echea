@@ -55,6 +55,7 @@ fn place(letter: char) -> KeyCode {
         'h' => KeyCode::KeyH,
         'j' => KeyCode::KeyJ,
         'k' => KeyCode::KeyK,
+        'u' => KeyCode::KeyU,
         'w' => KeyCode::KeyW,
         'x' => KeyCode::KeyX,
         'z' => KeyCode::KeyZ,

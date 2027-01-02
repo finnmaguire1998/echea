@@ -48,6 +48,7 @@ use crate::{
 
 mod actions;
 mod crowding;
+mod from_keys;
 mod in_key;
 mod keyboard;
 mod lane_keys;
@@ -204,6 +205,8 @@ pub enum NoteAction {
     StretchShorter,
     /// Chosen notes, or all of them, move on to the key.
     ToKey,
+    /// Switches "Pitch from keys" on or off.
+    PitchFromKeys,
     Fit,
     /// Only in the menu while its button does not fit.
     Quantise,
@@ -217,7 +220,7 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::ChooseAll,
         Self::Cut,
         Self::Copy,
@@ -233,6 +236,7 @@ impl NoteAction {
         Self::StretchShorter,
         Self::EditLane,
         Self::ToKey,
+        Self::PitchFromKeys,
         Self::OpenUp,
         Self::MarkCrowded,
         Self::Fit,
@@ -391,6 +395,9 @@ pub struct PianoRoll {
     crowding: Crowding,
     /// Whether to mark them.
     marks_crowded: bool,
+    /// Each key that is played gives its pitch to the chosen notes.
+    from_keys: bool,
+    pitching: Option<from_keys::Pitching>,
     /// Loudness that is being changed with the pointer, and what to go back to.
     loudness: Option<(velocity::Drag, Before)>,
     /// What the pedal and each wheel do, in the order of [`MoveKind::ALL`].
@@ -608,6 +615,8 @@ impl PianoRoll {
             ghosts: Vec::new(),
             crowding: Crowding::default(),
             marks_crowded: true,
+            from_keys: false,
+            pitching: None,
         };
         roll.show(song);
         roll.first_middle = Some(roll.middle_of_notes());

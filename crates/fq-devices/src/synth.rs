@@ -149,7 +149,10 @@ impl Synth {
                 self.wheels.modulation = amount.clamp(0.0, 1.0);
                 self.move_wheels();
             }
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept => {}
             DeviceEvent::NoteOn {
                 key,
                 pitch,

@@ -344,7 +344,12 @@ impl<O: Output> Studio<O> {
     fn start_live(&mut self, source: Source, pitch: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
-        let key = LiveKey(self.live.next_key);
+        // With Shift, the note joins or leaves an arpeggio that keeps going. While keys give
+        // pitches to notes, Shift is for that.
+        let pitches = self.roll().takes_pitches() && self.roll().has_chosen();
+        let joins = self.shift && !pitches;
+        let mark = if joins { LiveKey::JOINS } else { 0 };
+        let key = LiveKey(self.live.next_key | mark);
         self.live.next_key = self.live.next_key.wrapping_add(1);
         let velocity = self.keys().velocity();
         let action = LiveAction::Start { pitch, velocity };
@@ -357,6 +362,7 @@ impl<O: Output> Studio<O> {
             self.live.held.push(Held { source, key, pitch });
             self.show_played(pitch);
         }
+        self.pitch_from_key(pitch);
     }
 
     /// Whether something is being dragged. Playing the on-screen keys does not count.
@@ -446,6 +452,7 @@ impl<O: Output> Studio<O> {
             // The app is closing, or it is already known that there is no sound.
             self.stop_recording();
         }
+        self.stop_pitching_to_record();
     }
 
     pub(super) fn stop_recording(&mut self) {
@@ -483,6 +490,9 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        if let LiveAction::Start { pitch, .. } = note.action {
+                            self.pitch_from_key(pitch);
+                        }
                     }
                     self.remember(track, played, repeat.clone());
                     let recorder = &mut self.live.recorder;

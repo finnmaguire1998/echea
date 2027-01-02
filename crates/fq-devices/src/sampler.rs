@@ -215,7 +215,10 @@ impl Sampler {
                 self.follow_wheel();
             }
             // There is no vibrato for the modulation wheel to add to.
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept => {}
             DeviceEvent::MoveNote {
                 key,
                 control,

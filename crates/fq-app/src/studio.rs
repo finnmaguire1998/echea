@@ -106,6 +106,8 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod pitch_keys;
+mod played_name;
 mod reshaping;
 mod shortcuts;
 #[cfg(test)]
@@ -324,6 +326,12 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// Shift is down.
+    shift: bool,
+    /// The undo step of the pitches that keys have given to the chosen notes.
+    pitch_step: Option<StepId>,
+    /// What the status line calls the notes that are played.
+    played_name: played_name::PlayedName,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
@@ -539,7 +547,7 @@ impl<O: Output> Studio<O> {
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                let mut items = note_items([false; 2], [true, false], |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
@@ -591,6 +599,9 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            shift: false,
+            pitch_step: None,
+            played_name: played_name::PlayedName::load(folder),
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
@@ -860,6 +871,12 @@ impl<O: Output> Studio<O> {
         if self.follow_try(event) {
             self.live.note_use(event, true);
             self.record();
+            self.refresh();
+            return true;
+        }
+        // Escape switches "Pitch from keys" off, and does no more.
+        if escaped && self.stop_pitching() {
+            self.live.note_use(event, true);
             self.refresh();
             return true;
         }
@@ -1435,8 +1452,9 @@ impl<O: Output> Studio<O> {
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
+        let named = self.played_name.wake(now);
         let soonest = [
-            live, midi, sound, opening, export, notice, help, loading, output, reading,
+            live, midi, sound, opening, export, notice, help, loading, output, reading, named,
         ];
         let soonest = soonest.into_iter().flatten().min();
         soonest.map_or(Wake::Never, Wake::After)
@@ -2200,8 +2218,10 @@ impl<O: Output> Studio<O> {
         let folded = self.folded_tools();
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
-        let marks = roll.marks_crowded();
-        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        let ticks = [roll.marks_crowded(), roll.pitches_from_keys()];
+        let recording = self.live.is_recording();
+        let can = |action| roll.can(action) && !(recording && action == NoteAction::PitchFromKeys);
+        let mut items = note_items(folded, ticks, can, &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
@@ -2282,6 +2302,7 @@ impl<O: Output> Studio<O> {
         changed |= self.roll().light(lit);
         changed |= self.light_pads();
         self.live.check_room(self.history.song());
+        self.follow_played_name(Instant::now());
         let exporting = self.is_exporting();
         if self.shows_exporting != exporting {
             changed = true;
@@ -2324,6 +2345,7 @@ impl<O: Output> Studio<O> {
         let range = self.keys().range();
         let (draws, steps) = (self.roll().draws(), self.roll().shows_steps());
         let chosen = self.shows_notes() && self.roll().has_chosen();
+        let pitching = self.roll().takes_pitches().then_some(pitch_keys::ON);
         let cannot_use = self.sound.is_lost().then(|| self.outputs.cannot_use());
         let cannot_use = cannot_use.flatten();
         let sound = self
@@ -2353,8 +2375,11 @@ impl<O: Output> Studio<O> {
             .then_some("Not kept yet. Press Enter to keep it, or Escape to put it back.");
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
+        // What keys do now comes before what they are called.
+        let news = news.or(unkept).or(pitching);
+        let news = news.or(self.played_name.text());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -2928,6 +2953,10 @@ mod pad_track_tests;
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
+#[cfg(test)]
+mod pitch_key_tests;
+#[cfg(test)]
+mod played_name_tests;
 #[cfg(test)]
 mod playing_tests;
 #[cfg(test)]

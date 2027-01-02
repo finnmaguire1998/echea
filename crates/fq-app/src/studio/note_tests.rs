@@ -109,7 +109,7 @@ impl Test {
         let folded = tools.map(|tool| !self.is_visible(tool));
         let expected = note_items(
             folded,
-            self.roll().marks_crowded(),
+            [self.roll().marks_crowded(), self.roll().pitches_from_keys()],
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
@@ -1964,7 +1964,7 @@ fn more_shows_what_can_be_used() {
     let mut t = Test::new();
     // Wide enough for Reshape to have its own button, so More does not list it.
     t.resize((1280.0, 700.0));
-    assert_eq!(t.usable(), [MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [PitchFromKeys, MarkCrowded, Fit]);
     t.click(127, 0);
     let mut expected = NoteAction::ALL.to_vec();
     // Join needs two notes of one pitch, and this one does not move.
@@ -1985,7 +1985,10 @@ fn more_shows_what_can_be_used() {
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
-    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Fit]);
+    assert_eq!(
+        t.usable(),
+        [ChooseAll, Paste, PitchFromKeys, MarkCrowded, Fit]
+    );
     t.click(0, 4);
     assert!(t.usable().contains(&OctaveUp) && !t.usable().contains(&OctaveDown));
     t.shortcut('a');
@@ -2011,6 +2014,7 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::StretchShorter
             | NoteAction::EditLane
             | NoteAction::OpenUp
+            | NoteAction::PitchFromKeys
             | NoteAction::MarkCrowded => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
@@ -2031,6 +2035,7 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp
+                | NoteAction::PitchFromKeys
                 | NoteAction::MarkCrowded
         ) {
             continue;

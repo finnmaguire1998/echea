@@ -1203,10 +1203,12 @@ impl<O: Output> Sound<O> {
         {
             // While no track has the queue, notes may wait in it for the next one, so this
             // waits as well. It must not hold up the rest, which may bring that track.
-            let Some(track) = link.midi_track else { break };
+            if link.midi_track.is_none() {
+                break;
+            }
             if link
                 .band
-                .end_live(track, keys.clone(), *time_nanos)
+                .end_live_everywhere(keys.clone(), *time_nanos)
                 .is_err()
             {
                 return false;
