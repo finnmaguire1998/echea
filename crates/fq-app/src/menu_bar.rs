@@ -496,7 +496,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 25);
+        assert_eq!(ids.len(), 26);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }
