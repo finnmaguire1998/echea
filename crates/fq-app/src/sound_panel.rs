@@ -1484,6 +1484,25 @@ impl SoundPanel {
         Some(PLACES[now.drum].pitch)
     }
 
+    /// The pads that the pointer went down on or let go of since the last call: the note of
+    /// each, and whether it went down.
+    pub fn take_pad_holds(&mut self, tree: &mut Tree) -> Vec<(u8, bool)> {
+        let mut holds = Vec::new();
+        for (place, id) in self.board.pads.into_iter().enumerate() {
+            if let Some(pad) = tree.get_mut::<crate::pads::DrumPad>(id) {
+                let note = self.bank + place as u8;
+                holds.extend(pad.take_holds().into_iter().map(|down| (note, down)));
+            }
+        }
+        for (place, id) in self.instruments[self.shown].pads.iter().enumerate() {
+            if let Some(pad) = tree.get_mut::<Pad>(*id) {
+                let pitch = PLACES[place].pitch;
+                holds.extend(pad.take_holds().into_iter().map(|down| (pitch, down)));
+            }
+        }
+        holds
+    }
+
     /// Whether this is the small button that tries the drum that shows.
     pub fn is_hear_button(&self, id: WidgetId) -> bool {
         self.now().hear == Some(id)
