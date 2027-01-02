@@ -240,9 +240,9 @@ fn the_menu_has_it_after_the_rows_and_fits_the_smallest_window() {
         menu.x + menu.w <= 640.0 && menu.y + menu.h <= 420.0,
         "{menu:?}"
     );
-    // Third from the last that can be chosen, by the keys.
+    // Fourth from the last that can be chosen, by the keys.
     t.key(Key::End);
-    for _ in 0..3 {
+    for _ in 0..4 {
         t.key(Key::Up);
     }
     t.key(Key::Enter);

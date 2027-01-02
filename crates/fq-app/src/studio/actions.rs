@@ -16,6 +16,7 @@ use fq_ui::finder::{Finder, Row};
 use super::in_key::{KeyPlaying, PlayMode};
 use crate::effect_row::ON_NOTES;
 
+use super::tuning;
 use super::*;
 use crate::touch::Touch;
 use crate::{
@@ -186,7 +187,7 @@ pub fn key_items(
     own: bool,
     has_clip: bool,
     view: (bool, bool),
-    moves: bool,
+    (moves, tuning): (bool, f32),
     playing: &KeyPlaying,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
@@ -222,6 +223,7 @@ pub fn key_items(
             ),
             KeyChoice::Smooth => ("Move smoothly between chords".into(), playing.chords.smooth),
             KeyChoice::Next => ("Show what fits next".into(), playing.next),
+            KeyChoice::Tuning => (format!("Tuning: {}…", tuning::text(tuning)), false),
         };
         let item = with_keys(MenuItem::new(name), ActionId::Key(choice), shortcuts).ticked(ticked);
         let starts = matches!(
@@ -231,6 +233,7 @@ pub fn key_items(
                 | KeyChoice::Find
                 | KeyChoice::Keep
                 | KeyChoice::InKey
+                | KeyChoice::Tuning
         );
         let item = if starts { item.line_above() } else { item };
         let only_for_chords = matches!(
@@ -1306,6 +1309,7 @@ impl<O: Output> Studio<O> {
         let fields = [
             self.tracks.list.field(),
             self.ids.length_field,
+            self.ids.tuning_field,
             self.ids.position_field,
             self.instruments.field(),
             self.words.typing,
@@ -1570,6 +1574,7 @@ impl<O: Output> Studio<O> {
                 self.roll().set_auto_grid(auto);
                 self.show_grid();
             }
+            ActionId::Key(KeyChoice::Tuning) => self.start_typing_tuning(text),
             ActionId::Key(choice) => self.choose_key(choice),
             ActionId::FinerGrid | ActionId::CoarserGrid => {
                 let size = self.roll().grid_size();
@@ -1911,6 +1916,7 @@ impl<O: Output> Studio<O> {
             KeyChoice::Spread => "Spread chords out".into(),
             KeyChoice::Smooth => "Move smoothly between chords".into(),
             KeyChoice::Next => "Show what fits next".into(),
+            KeyChoice::Tuning => "Tune the song…".into(),
         }
     }
 
@@ -1973,6 +1979,8 @@ impl<O: Output> Studio<O> {
                 return self.change_playing(|p| p.chords.smooth = !p.chords.smooth);
             }
             KeyChoice::Next => return self.change_playing(|p| p.next = !p.next),
+            // It needs the field, so the action opens it.
+            KeyChoice::Tuning => return,
         };
         let only = self.tracks.clip.filter(|_| own);
         if self.moves_with_key {

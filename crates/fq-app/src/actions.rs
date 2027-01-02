@@ -67,6 +67,8 @@ pub enum KeyChoice {
     Smooth,
     /// Whether the keys of the chords that often come next are marked.
     Next,
+    /// Opens the field for the frequency of A.
+    Tuning,
 }
 
 impl KeyChoice {
@@ -87,6 +89,7 @@ impl KeyChoice {
             Self::Spread,
             Self::Smooth,
             Self::Next,
+            Self::Tuning,
         ];
         [Self::None]
             .into_iter()
@@ -111,6 +114,7 @@ impl KeyChoice {
             Self::Spread => "key.chords.spread".into(),
             Self::Smooth => "key.chords.smooth".into(),
             Self::Next => "key.chords.next".into(),
+            Self::Tuning => "key.tuning".into(),
         }
     }
 }
@@ -950,6 +954,9 @@ impl ActionId {
             Self::Key(KeyChoice::InKey) => "play in key scale no wrong notes letters",
             Self::Key(KeyChoice::Chords) => "chords one finger key play harmony",
             Self::Key(KeyChoice::Move) => "key scale transpose shift capo",
+            Self::Key(KeyChoice::Tuning) => {
+                "tuning tune a 440 432 415 hertz hz cents flat sharp pitch"
+            }
             Self::Key(_) => "key scale tune notes fit",
             Self::PartLength(_) | Self::PartLengthOther => {
                 "bars part clip loop longer shorter repeat"
@@ -1742,6 +1749,7 @@ mod tests {
             "key.chords.spread",
             "key.chords.smooth",
             "key.chords.next",
+            "key.tuning",
             "clip.bars_1",
             "clip.bars_2",
             "clip.bars_3",

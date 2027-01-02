@@ -27,6 +27,13 @@ pub struct Typing {
     focused: bool,
 }
 
+impl LengthSlot {
+    /// Whether the field shows, instead of the button.
+    pub(super) fn set(&mut self, typing: bool) {
+        self.typing = typing;
+    }
+}
+
 impl Widget for LengthSlot {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         if let [button, field] = ctx.children()[..] {
@@ -97,14 +104,16 @@ impl<O: Output> Studio<O> {
 
     fn set_typing_length(&mut self, typing: bool) {
         let slot = self.tree.get_mut::<LengthSlot>(self.ids.length_slot);
-        slot.expect("this widget is the length's place").typing = typing;
+        slot.expect("this widget is the length's place").set(typing);
     }
 
     /// Puts the button back, and uses what was typed if `keep`. Returns whether a length
     /// was being typed.
     pub(super) fn finish_typing_length(&mut self, keep: bool) -> bool {
+        // Whatever ends the typing of a length ends that of a tuning too.
+        let tuned = self.finish_typing_tuning(keep);
         let Some(typing) = self.typing_length.take() else {
-            return false;
+            return tuned;
         };
         self.set_typing_length(false);
         if keep {

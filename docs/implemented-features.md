@@ -128,6 +128,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
 - Tick "Move notes with the key" in the Key menu, and choosing another note or scale moves the notes of every synth and sampled part with it, as one step to undo. Drums stay where they are.
 - "Keep notes in key" makes new and dragged notes land on the key, and "Show only the key's notes" hides the other rows. "Move to the key" mends notes that are outside it. Reshape then counts in steps of the key too.
+- Tune the whole song up or down from the Key menu ("Tuning", or "Tune the song" in Find): type A from 415 to 466 Hz, or cents such as -20c. Synths, sampled sounds, recorded instruments and the deep bass follow, also while they sound. Drums, drum pads and recorded sound on the timeline stay as they are.
 - "Find the key from my notes", in the Key menu and in Find, offers up to three major and minor keys, each saying how many notes fall outside it. Drum tracks are left out, and longer notes count for more.
 - "Place whole chords", in "More" beside the notes: one click adds a chord that fits the key, with three to five notes, turned upside down or spread if you like. A row along the top lets you hear the key's chords before placing one.
 - Chords whose notes start together are named above them. Click a name to change the chord's type, inversion or spread.
@@ -186,6 +187,11 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Play many notes at once, or one note at a time with glide (add Slide).
 - 124 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
 - Pictures of each wave and of a note's shape, with points you can drag.
+
+## Deep bass
+
+- A long, tuned bass drum that slides: choose one of its eight sounds under Bass. Notes that overlap slide from one to the next, and separate notes hit again.
+- Six dials: Hit, Length, Slide, Drive, Tone and Level.
 
 ## Recorded instruments
 

@@ -44,6 +44,8 @@ pub const OUTPUT_WIDTH: f32 = 216.0;
 const WIDE_STATUS: f32 = 1120.0;
 /// The same in a narrower one, where only its icon shows.
 const OUTPUT_NARROW: f32 = 28.0;
+/// The room for the field of a tuning, where the key is only an icon.
+const TUNING_WIDTH: f32 = 72.0;
 /// Between the grid and the on-screen keys.
 const KEYS_GAP: f32 = 8.0;
 /// The lines that divide the window. Each is the last point of what is above it, apart
@@ -168,6 +170,8 @@ pub struct Shell {
     /// The last layout left `Parts::bar_gives_way` out of the top bar.
     bar_folded: bool,
     finder_open: bool,
+    /// The key's place holds the field for a tuning, which needs room.
+    typing_tuning: bool,
     packs_open: bool,
     check_open: bool,
     feedback_open: bool,
@@ -203,6 +207,7 @@ impl Shell {
             folded: Vec::new(),
             bar_folded: false,
             finder_open: false,
+            typing_tuning: false,
             packs_open: false,
             check_open: false,
             feedback_open: false,
@@ -252,6 +257,10 @@ impl Shell {
 
     pub fn set_check_open(&mut self, open: bool) {
         self.check_open = open;
+    }
+
+    pub fn set_typing_tuning(&mut self, typing: bool) {
+        self.typing_tuning = typing;
     }
 
     /// Whether `Parts::finder` covers everything.
@@ -388,6 +397,11 @@ impl Shell {
         };
         let left = MARGIN.max(self.window_buttons);
         let right = (end - length(&parts.right)).max(left);
+        // Even where only the icon of the key fits, a field for a tuning needs more.
+        let key_icon = match self.typing_tuning {
+            true => TUNING_WIDTH,
+            false => ICON_BUTTON_WIDTH,
+        };
         let mut items = parts.middle.clone();
         // With the gaps closed up and only the key's icon, would the name still have room?
         let closed = |items: &[BarItem]| {
@@ -399,7 +413,7 @@ impl Shell {
             let items = items.iter().enumerate();
             items.map(|item| item.1.width + gap(item)).sum::<f32>()
         };
-        let icon = ICON_BUTTON_WIDTH + parts.key.gap;
+        let icon = key_icon + parts.key.gap;
         let whole = closed(&items);
         let most = right - icon - whole;
         let name = most - LEAST_GAP - left;
@@ -437,7 +451,7 @@ impl Shell {
         let after_middle = middle + whole + items.last().map_or(0.0, |item| item.gap);
         if after_middle + parts.key.width > right - LEAST_GAP {
             // The icon has room around it, so the tempo can come right up to it.
-            let icon = ICON_BUTTON_WIDTH + parts.key.gap;
+            let icon = key_icon + parts.key.gap;
             middle = middle.min(right - icon - whole).max(left);
         }
         place(parts.song_menu, left, middle - LEAST_GAP - left);
@@ -455,8 +469,8 @@ impl Shell {
         if after + key.width <= right - LEAST_GAP {
             place(key.id, after, key.width);
         } else {
-            let icon = right - ICON_BUTTON_WIDTH - key.gap;
-            place(key.id, icon, ICON_BUTTON_WIDTH);
+            let icon = right - key_icon - key.gap;
+            place(key.id, icon, key_icon);
         }
     }
 

@@ -143,6 +143,9 @@ use reshaping::Reshaping;
 use shortcuts::Asking;
 use tracks::Tracks;
 use typed_length::LengthSlot;
+mod tuning;
+#[cfg(test)]
+mod tuning_tests;
 
 // Each width is what the widest words need, so that nothing moves when they change.
 const POSITION_WIDTH: f32 = 58.0;
@@ -220,6 +223,9 @@ struct Ids {
     tempo: WidgetId,
     /// The menu of the key.
     key: WidgetId,
+    /// Where the field takes its place, to type a tuning.
+    key_slot: WidgetId,
+    tuning_field: WidgetId,
     /// Turns the metronome on and off.
     click: WidgetId,
     /// The count-in, and how the metronome clicks.
@@ -303,7 +309,7 @@ impl Ids {
             ],
             position: self.position,
             time: item(self.time, TIME_WIDTH, KEEP_GAP),
-            key: item(self.key, KEY_WIDTH, ICON_GAP),
+            key: item(self.key_slot, KEY_WIDTH, ICON_GAP),
             right: vec![
                 item(self.click, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.click_menu, CLICK_MENU_WIDTH, ICON_GAP),
@@ -403,6 +409,7 @@ pub struct Studio<O> {
     /// showed them.
     shown_length: Option<(Option<ClipTimes>, bool, Option<&'static str>)>,
     typing_length: Option<typed_length::Typing>,
+    typing_tuning: Option<tuning::Typing>,
     going: Option<Going>,
     history: History,
     /// The undo step for the notes that a held key is changing.
@@ -580,6 +587,7 @@ impl<O: Output> Studio<O> {
         let reshape_widgets;
         // This is the order for the Tab key.
         let length_slot;
+        let key_slot;
         let wave;
         let position_slot;
         let ids = Ids {
@@ -597,7 +605,12 @@ impl<O: Output> Studio<O> {
             position_field: tree.add(position_slot, TextField::new("Go to", "17").bare().snug()),
             time: tree.add(root, Label::new("0:00")),
             tempo: tree.add(root, tempo_field(song)),
-            key: tree.add(root, key_button()),
+            key_slot: {
+                key_slot = tree.add(root, LengthSlot::default());
+                key_slot
+            },
+            key: tree.add(key_slot, key_button()),
+            tuning_field: tree.add(key_slot, TextField::new("Tuning", "440")),
             click: tree.add(root, click_button(false, &shortcuts)),
             click_menu: tree.add(root, click_menu(clicks, song.swing())),
             undo: tree.add(root, undo_button(&shortcuts)),
@@ -714,6 +727,7 @@ impl<O: Output> Studio<O> {
             pointer_shape: PointerShape::Usual,
             shown_length: None,
             typing_length: None,
+            typing_tuning: None,
             going: None,
             history,
             note_step: None,
@@ -1133,6 +1147,7 @@ impl<O: Output> Studio<O> {
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
         self.follow_typing_length(event);
+        self.follow_typing_tuning(event);
         self.follow_going();
         self.follow_naming_search(event);
         let mut tempo_changed = false;
@@ -1192,6 +1207,10 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if self.answer_going(id, &action, text) {
+                redraw = true;
+                continue;
+            }
+            if self.answer_typed_tuning(id, &action) {
                 redraw = true;
                 continue;
             }
@@ -2325,6 +2344,7 @@ impl<O: Output> Studio<O> {
         let view = (roll.keeps_in_key(), roll.shows_only_key());
         let moves = self.moves_with_key;
         let playing = &self.playing;
+        let moves = (moves, self.song().tuning());
         let items = key_items(key, own, has_clip, view, moves, playing, &self.shortcuts);
         let changed = self.set_items(self.ids.key, items);
         let menu = self.tree.get_mut::<MenuButton>(self.ids.key);
@@ -2928,7 +2948,7 @@ fn key_button() -> MenuButton {
     MenuButton::new("No key", Vec::new())
         .width(KEY_WIDTH)
         .icon_when_narrow(Icon::Sharp)
-        .about("The key of the song. The notes that fit it are lighter.")
+        .about("The key of the song. The notes that fit it are lighter. Its menu also tunes it.")
 }
 
 fn tempo_field(song: &Song) -> NumberField {
