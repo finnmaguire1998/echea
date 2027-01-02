@@ -66,6 +66,7 @@ use crate::{
     },
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
+    surprise_window::SurpriseWindow,
     theme_file,
     touch::Touch,
     track_list::{self, TrackList},
@@ -131,6 +132,9 @@ mod shortcuts;
 mod sound_clips;
 #[cfg(test)]
 mod start_tests;
+mod surprise;
+#[cfg(test)]
+mod surprise_tests;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
@@ -285,6 +289,7 @@ struct Ids {
     /// The window of sound packs.
     packs: WidgetId,
     check: WidgetId,
+    surprise: WidgetId,
 }
 
 impl Ids {
@@ -363,6 +368,7 @@ impl Ids {
             feedback: self.feedback,
             packs: self.packs,
             check: self.check,
+            surprise: self.surprise,
             words_full: self.words_full,
         }
     }
@@ -425,6 +431,10 @@ pub struct Studio<O> {
     /// An effect that is dragged by its name in the Mixer.
     mixer_drag: Option<mixer_effects::Held>,
     check_window: CheckWindow,
+    surprise_window: SurpriseWindow,
+    /// What "Surprise me" is doing, while it is open.
+    surprise: Option<surprise::Surprise>,
+    wishes: surprise::Wishes,
     checking: Option<checking::Checking>,
     /// Where the song first went over full level when it was last played.
     over_at: Option<i64>,
@@ -571,6 +581,7 @@ impl<O: Output> Studio<O> {
         let mut rail = None;
         let mut pack_window = None;
         let mut check_window = None;
+        let mut surprise_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -681,6 +692,9 @@ impl<O: Output> Studio<O> {
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
             check: check_window.insert(CheckWindow::new(&mut tree, root)).id(),
+            surprise: surprise_window
+                .insert(SurpriseWindow::new(&mut tree, root))
+                .id(),
             feedback: tree.add(root, feedback::feedback_box()),
             words_full: {
                 let panel = words_panel.expect("the panel was just added");
@@ -730,6 +744,9 @@ impl<O: Output> Studio<O> {
             effect_drag: None,
             mixer_drag: None,
             check_window: check_window.expect("the window was just added"),
+            surprise_window: surprise_window.expect("the window was just added"),
+            surprise: None,
+            wishes: surprise::Wishes::default(),
             checking: None,
             over_at: None,
             unmentioned: muted_file::load(folder),
@@ -1158,6 +1175,11 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
                 self.follow_pack_window(asked);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.surprise_window.asked(id, &action) {
+                self.follow_surprise(asked);
                 redraw = true;
                 continue;
             }

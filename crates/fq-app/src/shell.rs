@@ -143,6 +143,8 @@ pub struct Parts {
     pub check: WidgetId,
     /// The words in the full window, which cover everything too.
     pub words_full: WidgetId,
+    /// "Surprise me", which covers everything too.
+    pub surprise: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -171,6 +173,7 @@ pub struct Shell {
     packs_open: bool,
     check_open: bool,
     feedback_open: bool,
+    surprise_open: bool,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
@@ -206,6 +209,7 @@ impl Shell {
             packs_open: false,
             check_open: false,
             feedback_open: false,
+            surprise_open: false,
             words_full: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
@@ -243,6 +247,15 @@ impl Shell {
 
     pub fn set_packs_open(&mut self, open: bool) {
         self.packs_open = open;
+    }
+
+    /// Whether `Parts::surprise` covers everything.
+    pub fn is_surprise_open(&self) -> bool {
+        self.surprise_open
+    }
+
+    pub fn set_surprise_open(&mut self, open: bool) {
+        self.surprise_open = open;
     }
 
     /// Whether `Parts::check` covers everything.
@@ -708,6 +721,10 @@ impl Widget for Shell {
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
+            }
+            if self.surprise_open {
+                ctx.layout_child(parts.surprise, max);
+                ctx.place_child(parts.surprise, 0.0, 0.0);
             }
             if self.check_open {
                 ctx.layout_child(parts.check, max);

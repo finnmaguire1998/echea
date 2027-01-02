@@ -1482,6 +1482,7 @@ fn the_instruments_card_has_a_menu_about_its_sound() {
         [
             "Save as a new sound",
             "Save the sound with its effects",
+            "Surprise me…",
             crate::effect_row::LIKE_THIS,
             crate::effect_row::USUAL_START,
         ]

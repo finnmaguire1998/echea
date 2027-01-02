@@ -270,6 +270,8 @@ pub enum ActionId {
     /// New instruments like this one start with its settings.
     StartLikeThis,
     UsualStart,
+    /// Open "Surprise me".
+    SurpriseMe,
     /// The same two for the kind of the chosen effect.
     StartEffectLikeThis,
     UsualEffectStart,
@@ -467,6 +469,7 @@ pub fn all() -> Vec<ActionId> {
         SaveTrackAsNew,
         StartLikeThis,
         UsualStart,
+        SurpriseMe,
         StartEffectLikeThis,
         UsualEffectStart,
         Track(Choice::Rename),
@@ -653,6 +656,7 @@ impl ActionId {
             Self::SaveTrackAsNew => "sound.save_track",
             Self::StartLikeThis => "sound.start_like_this",
             Self::UsualStart => "sound.usual_start",
+            Self::SurpriseMe => "sound.surprise",
             Self::StartEffectLikeThis => "effect.start_like_this",
             Self::UsualEffectStart => "effect.usual_start",
             Self::MuteTrack => "track.mute",
@@ -833,6 +837,7 @@ impl ActionId {
             | Self::SaveTrackAsNew
             | Self::StartLikeThis
             | Self::UsualStart
+            | Self::SurpriseMe
             | Self::StartEffectLikeThis
             | Self::UsualEffectStart
             | Self::MuteTrack
@@ -997,6 +1002,7 @@ impl ActionId {
             Self::SaveTrackAsNew => "keep preset own name effects",
             Self::StartLikeThis => "default settings instrument",
             Self::UsualStart => "default settings factory reset",
+            Self::SurpriseMe => "vary random versions blend lock sound",
             Self::StartEffectLikeThis => "default settings effect",
             Self::UsualEffectStart => "default settings factory reset effect",
             Self::MuteTrack => "silence quiet",
@@ -1804,6 +1810,7 @@ mod tests {
             "sound.save_track",
             "sound.start_like_this",
             "sound.usual_start",
+            "sound.surprise",
             "effect.start_like_this",
             "effect.usual_start",
             "track.rename",

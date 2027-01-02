@@ -101,6 +101,7 @@ enum Does {
     SaveTrackAsNew,
     LikeThis,
     UsualStart,
+    SurpriseMe,
     RenameSound,
     AskToDelete,
     DeleteSound,
@@ -369,6 +370,9 @@ impl<O: Output> Studio<O> {
             action,
             true,
         );
+        menu.line();
+        let action = Some(ActionId::SurpriseMe);
+        menu.add("Surprise me…", Does::SurpriseMe, action, true);
         menu.line();
         let action = Some(ActionId::StartLikeThis);
         menu.add(effect_row::LIKE_THIS, Does::LikeThis, action, true);
@@ -649,6 +653,7 @@ impl<O: Output> Studio<O> {
             Does::SaveTrackAsNew => self.save_own(true, true, text),
             Does::LikeThis => self.start_instrument_like_this(),
             Does::UsualStart => self.usual_instrument_start(),
+            Does::SurpriseMe => self.open_surprise(text),
             _ => {}
         }
     }

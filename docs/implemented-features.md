@@ -195,6 +195,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Each is a folder you can see, in "Echea Library", then "Sounds", with copies of any sound files. A song keeps its own copy of what it uses, so changing or deleting a sound changes no song. A damaged one is named and skipped.
 - "Start new ones like this", in the menu of an instrument or an effect, makes the next one of that kind you add begin with these settings, in every song. "Use the usual start again" puts it back.
 
+## Surprise me
+
+- "Surprise me…", in the menu of an instrument or a track and in Find, makes eight versions of the sound that shows, a little or a lot away from it. Hear them in turn, blend one with the sound you started from, then Keep or Cancel. Keeping one is one step to undo.
+- Lock any group of controls, such as the filter, and it stays as it is. Levels never change. Each version is played through out of your hearing first, and only offered if it is not silent or clipped and is about as loud as the start.
+- The same set of the same sound gives the same eight again. "Eight more" and "Back" move between sets.
+
 ## Recorded instruments
 
 - "More instruments…", at the end of the Instruments list and in Find, opens a window with packs: an orchestra, pianos and organs, guitars and basses, and sounds in the character of classic synthesisers.

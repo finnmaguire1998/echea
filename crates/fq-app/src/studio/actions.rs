@@ -595,8 +595,9 @@ impl<O: Output> Studio<O> {
             ActionId::SaveTrackAsNew => "Save the sound with its effects",
             ActionId::StartLikeThis => "Start new ones like this",
             ActionId::UsualStart => "Use the usual start again",
+            ActionId::SurpriseMe => "Surprise me…",
             ActionId::StartEffectLikeThis => "Start new effects like this one",
-            ActionId::UsualEffectStart => "Use the usual start for this effect again",
+            ActionId::UsualEffectStart => "Use the usual effect start again",
             ActionId::MuteTrack => {
                 let track = self.song().track(self.tracks.chosen);
                 let muted = track.is_some_and(|track| track.info().muted);
@@ -813,6 +814,7 @@ impl<O: Output> Studio<O> {
                 self.chosen_kind_has_start(),
                 "New ones already start the usual way.",
             ),
+            ActionId::SurpriseMe => (!self.holds_sound(), "A track of sound has no instrument."),
             ActionId::StartEffectLikeThis => {
                 (self.sound_panel.chosen().is_some(), "Show an effect first.")
             }
@@ -1288,7 +1290,10 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        if self.shell().is_feedback_open() || self.shell().is_check_open() {
+        if self.shell().is_feedback_open()
+            || self.shell().is_check_open()
+            || self.shell().is_surprise_open()
+        {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1632,6 +1637,7 @@ impl<O: Output> Studio<O> {
             ActionId::SaveTrackAsNew => self.save_own(true, true, text),
             ActionId::StartLikeThis => self.start_instrument_like_this(),
             ActionId::UsualStart => self.usual_instrument_start(),
+            ActionId::SurpriseMe => self.open_surprise(text),
             ActionId::StartEffectLikeThis => {
                 if let Some(id) = self.sound_panel.chosen() {
                     self.start_effect_like_this(id);
