@@ -37,6 +37,8 @@ const SOON: Duration = Duration::from_millis(10);
 const BLOCK: usize = 256;
 /// More than are ever waiting: each change of the window sends a few.
 const QUEUE: usize = 256;
+/// The most commands carried out for one block.
+const MOST_COMMANDS: usize = 32;
 
 const DEVICE_LOST: &str = "The sound device was disconnected. Sound returns when you connect one.";
 
@@ -128,6 +130,13 @@ pub struct Node {
     switch_step: f32,
     gains: [f32; 2],
     block: [[f32; BLOCK]; 2],
+    /// The effects are to be got ready before the song is next heard.
+    cold: bool,
+    /// How many commands have been carried out for the block that is being filled.
+    carried_out: usize,
+    /// How often the effects have been got ready.
+    #[cfg(test)]
+    warm_ups: usize,
 }
 
 /// The other end of a [`Node`]'s queues.
@@ -160,6 +169,10 @@ pub fn node(rate: u32) -> (Node, Link) {
         switch_step: 1.0 / (SWITCH_SECONDS * rate as f32),
         gains: [1.0; 2],
         block: [[0.0; BLOCK]; 2],
+        cold: false,
+        carried_out: 0,
+        #[cfg(test)]
+        warm_ups: 0,
     };
     let link = Link {
         commands,
@@ -176,6 +189,7 @@ impl Node {
         let frames = left.len().min(right.len());
         let (left, right) = (&mut left[..frames], &mut right[..frames]);
         let mut at = 0;
+        self.carried_out = 0;
         loop {
             self.follow_commands();
             if at == frames {
@@ -195,7 +209,8 @@ impl Node {
     }
 
     fn follow_commands(&mut self) {
-        loop {
+        // The rest wait for the next block.
+        while self.carried_out < MOST_COMMANDS {
             if let Some(deck) = self.retired.take()
                 && let Err(deck) = self.old.push(deck)
             {
@@ -221,6 +236,7 @@ impl Node {
             let (number, command) = next;
             self.carry_out(command);
             self.done = number;
+            self.carried_out += 1;
         }
     }
 
@@ -258,7 +274,7 @@ impl Node {
         }
     }
 
-    /// Gets the effects ready to carry on from `position`.
+    /// Gets ready to carry on from `position`. Cheap, as many of these can be waiting.
     fn start_again(&mut self) {
         let Some(deck) = &mut self.deck else { return };
         // There is nothing to play at the very end, so it stops, at the start.
@@ -266,13 +282,21 @@ impl Node {
             self.playing = false;
             self.position = 0;
         }
-        deck.chain.reset();
         self.mix = f32::from(self.listen.finished);
         self.gains = [self.listen.original_gain, self.listen.finished_gain];
         // From its start the song is heard exactly. Elsewhere it fades in.
         self.fade = if self.position == 0 { 1.0 } else { 0.0 };
-        if !self.playing {
-            return;
+        self.cold = true;
+    }
+
+    /// Gets the effects ready at `position`, once however many jumps led there.
+    fn warm_up(&mut self) {
+        let Some(deck) = &mut self.deck else { return };
+        self.cold = false;
+        deck.chain.reset();
+        #[cfg(test)]
+        {
+            self.warm_ups += 1;
         }
         // The effects hold back this much, so they are given it first.
         let mut late = deck.chain.latency_samples();
@@ -293,6 +317,9 @@ impl Node {
             left.fill(0.0);
             right.fill(0.0);
             return left.len();
+        }
+        if self.cold {
+            self.warm_up();
         }
         let leaving = self.waiting.is_some();
         let Some(deck) = &mut self.deck else {

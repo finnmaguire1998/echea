@@ -241,6 +241,11 @@ pub struct List {
 }
 
 impl List {
+    #[cfg(test)]
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
     pub fn show(&mut self, lines: Vec<Line>, chosen: Option<u64>) {
         if lines != self.lines {
             self.lines = lines;

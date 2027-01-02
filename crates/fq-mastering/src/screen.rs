@@ -307,8 +307,15 @@ impl Screen {
                 }
                 changed
             }
-            Choice::Undo => self.doc.undo(),
-            Choice::Redo => self.doc.redo(),
+            // What was said about the last change no longer holds.
+            Choice::Undo => {
+                self.news = None;
+                self.doc.undo()
+            }
+            Choice::Redo => {
+                self.news = None;
+                self.doc.redo()
+            }
             Choice::MoveUp | Choice::MoveDown => {
                 let down = choice == Choice::MoveDown;
                 match (self.chosen, self.place()) {
@@ -334,10 +341,6 @@ impl Screen {
         };
         if changed && matches!(choice, Choice::ZoomIn | Choice::ZoomOut | Choice::ZoomReset) {
             self.zoom.save(self.folder.as_deref());
-        }
-        let problem = self.doc.take_problem();
-        if problem.is_some() {
-            self.news = problem;
         }
         self.follow_release();
         changed
@@ -406,6 +409,10 @@ impl Screen {
                 None if self.chosen.is_some() => self.put_away(),
                 None => {}
             }
+        }
+        // A change that could not be kept.
+        if let Some(problem) = self.doc.take_problem() {
+            self.news = Some(problem);
         }
         self.give_player();
         self.schedule();
@@ -532,6 +539,7 @@ impl Screen {
         if any {
             self.give_player();
             self.schedule();
+            self.refresh();
         }
         any
     }

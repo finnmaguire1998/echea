@@ -25,6 +25,8 @@ pub struct Document {
     file: Option<String>,
     /// The file names of the releases that were open, the last one first.
     recent: Vec<String>,
+    /// What [`recent`](Self::recent) gives. Kept, as the menus ask for it very often.
+    others: Vec<(String, String)>,
     /// Something about a file that the user should know, until it is taken.
     problem: Option<String>,
 }
@@ -40,6 +42,7 @@ impl Document {
             folder: folder.map(|folder| folder.join("releases")),
             file: None,
             recent: Vec::new(),
+            others: Vec::new(),
             problem: None,
         };
         let list = doc.folder.as_ref().map(|folder| folder.join(LIST));
@@ -55,6 +58,7 @@ impl Document {
         if let Some(last) = doc.recent.first().cloned() {
             doc.open_file(&last);
         }
+        doc.read_others();
         doc
     }
 
@@ -153,13 +157,13 @@ impl Document {
         if self.release.songs.is_empty() {
             return false;
         }
-        let names: Vec<_> = self.recent().into_iter().map(|(_, name)| name).collect();
+        let names: Vec<_> = self.recent().iter().map(|(_, name)| name).collect();
         let name = (1..)
             .map(|n| match n {
                 1 => NAME.to_owned(),
                 n => format!("{NAME} {n}"),
             })
-            .find(|name| !names.contains(name) && *name != self.release.name)
+            .find(|name| !names.contains(&name) && *name != self.release.name)
             .unwrap_or_default();
         self.start(Release::new(name), None);
         true
@@ -171,6 +175,7 @@ impl Document {
         self.file = file;
         self.undo.clear();
         self.redo.clear();
+        self.read_others();
     }
 
     /// Opens one of [`recent`](Self::recent). Returns whether it did.
@@ -195,21 +200,25 @@ impl Document {
 
     /// The releases that can be opened, the last one first, as their file and name. The one
     /// that is open is left out.
-    pub fn recent(&self) -> Vec<(String, String)> {
+    pub fn recent(&self) -> &[(String, String)] {
+        &self.others
+    }
+
+    fn read_others(&mut self) {
         let Some(folder) = &self.folder else {
-            return Vec::new();
+            return;
         };
         let others = self
             .recent
             .iter()
             .filter(|file| self.file.as_ref() != Some(file));
         let others = others.take(RECENT);
-        others
+        self.others = others
             .filter_map(|file| {
                 let bytes = fs::read(folder.join(file)).ok()?;
                 Some((file.clone(), Release::read(&bytes).ok()?.name))
             })
-            .collect()
+            .collect();
     }
 
     /// Keeps the release. A release that has never had a song has no file.
@@ -255,6 +264,7 @@ impl Document {
         let list = self.recent.join("\n");
         // Losing the list loses no release.
         let _ = fs::write(folder.join(LIST), list);
+        self.read_others();
     }
 }
 

@@ -208,3 +208,21 @@ fn gains_for_the_ears_turn_each_sound_down() {
     rig.play(2_000, 256);
     assert!((0..2_000).all(|i| rig.left[i] == made.rendered[0][i] * 0.5));
 }
+
+#[test]
+fn a_backlog_of_jumps_gets_the_effects_ready_at_most_once_a_block() {
+    let made = made(220.0, 0.3, Aim::Loud);
+    let mut rig = Rig::new();
+    rig.send(Command::Load(made.spec.deck(), 0));
+    rig.send(Command::Play);
+    rig.play(1_000, 256);
+    for jump in 1..=200 {
+        rig.send(Command::Seek(jump * 100));
+    }
+    for _ in 0..32 {
+        let before = rig.node.warm_ups;
+        rig.play(256, 256);
+        assert!(rig.node.warm_ups - before <= 1);
+    }
+    assert_eq!(rig.link.shared.done.load(Ordering::Relaxed), rig.number);
+}

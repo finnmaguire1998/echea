@@ -480,3 +480,64 @@ fn the_menus_have_every_choice_and_tick_the_theme() {
         [crate::menus::APP, "File", "Edit", "View", "Window"]
     );
 }
+
+#[test]
+fn the_list_shows_each_loudness_as_soon_as_it_is_worked_out() {
+    let folder = Folder::new("list");
+    let mut app = App::new(None);
+    app.add(&three(&folder));
+    let list = app.screen.tree.get::<List>(app.screen.ids.list).unwrap();
+    let shown: Vec<_> = list.lines().iter().map(|line| &line.loudness).collect();
+    assert!(shown.iter().all(|loudness| *loudness != "–"), "{shown:?}");
+}
+
+#[test]
+fn undo_takes_away_the_words_about_what_was_removed() {
+    let folder = Folder::new("words");
+    let mut app = App::new(None);
+    app.add(&three(&folder));
+    app.key(Key::Delete, Modifiers::default());
+    assert!(app.status().starts_with("Removed"));
+    app.key(Key::Character('z'), COMMAND);
+    app.settle();
+    assert_eq!(app.names().len(), 3);
+    assert!(!app.status().starts_with("Removed"), "{}", app.status());
+}
+
+#[test]
+fn a_change_that_cannot_be_kept_is_said() {
+    let folder = Folder::new("unkept");
+    let data = folder.path().join("data");
+    let mut app = App::new(Some(&data));
+    app.add(&three(&folder));
+    // A file where the folder was, so that nothing can be written.
+    fs::remove_dir_all(data.join("releases")).unwrap();
+    folder.write("data/releases", b"");
+    let (from, to) = (app.row(0), app.row(2));
+    app.send(Event::PointerDown {
+        point: from,
+        clicks: 1,
+        modifiers: Modifiers::default(),
+    });
+    app.send(Event::PointerMove { point: to });
+    app.send(Event::PointerUp { point: to });
+    assert_eq!(app.names()[2], "Paper lanterns");
+    assert!(
+        app.status().starts_with("Couldn't save"),
+        "{}",
+        app.status()
+    );
+}
+
+#[test]
+fn the_menus_do_not_read_the_release_files_each_time() {
+    let folder = Folder::new("menus");
+    let files = three(&folder);
+    let data = folder.path().join("data");
+    let mut app = App::new(Some(&data));
+    app.add(&files[..1]);
+    assert!(app.screen.choose(Choice::NewRelease));
+    app.add(&files[1..]);
+    fs::remove_file(data.join("releases/release-1.json")).unwrap();
+    assert_eq!(app.screen.label(Choice::Open(0)), "New release");
+}
