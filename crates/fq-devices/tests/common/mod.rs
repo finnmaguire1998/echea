@@ -92,6 +92,7 @@ fn process(
     output: StereoMut<'_>,
     events: &[TimedEvent],
     sent: &mut EventBuffer,
+    (bpm, position): (f64, f64),
 ) {
     // Old sound, which must be replaced.
     output.left.fill(9.0);
@@ -103,8 +104,8 @@ fn process(
         sent,
         transport: Transport {
             playing: true,
-            bpm: 120.0,
-            position: 0.0,
+            bpm,
+            position,
         },
     });
 }
@@ -113,6 +114,17 @@ fn process(
 /// the start of the sound.
 pub fn run(
     device: &mut dyn Device,
+    sound: &Sound,
+    events: &[TimedEvent],
+    blocks: &[usize],
+) -> Sound {
+    play_from(device, (120.0, 0.0), sound, events, blocks)
+}
+
+/// As [`run`], with the song at this tempo, and this many beats in as the sound starts.
+pub fn play_from(
+    device: &mut dyn Device,
+    (bpm, start_beats): (f64, f64),
     (left, right): &Sound,
     events: &[TimedEvent],
     blocks: &[usize],
@@ -141,7 +153,9 @@ pub fn run(
             left: &mut out.0[start..end],
             right: &mut out.1[start..end],
         };
-        process(device, &[input], output, &now, &mut sent);
+        // Where the song is, at the usual tempo and rate.
+        let position = start_beats + start as f64 * bpm / 60.0 / RATE;
+        process(device, &[input], output, &now, &mut sent, (bpm, position));
         start = end;
     }
     out
@@ -258,7 +272,14 @@ pub fn check_safety(make: impl Fn() -> Box<dyn Device>, silent_after: f64) {
             left: &mut left,
             right: &mut right,
         };
-        process(&mut *device, &[], output, &[], &mut EventBuffer::new(1));
+        process(
+            &mut *device,
+            &[],
+            output,
+            &[],
+            &mut EventBuffer::new(1),
+            (120.0, 0.0),
+        );
     }
     assert!(left.iter().chain(&right).all(|sample| sample.abs() < 1e-9));
 
@@ -300,7 +321,7 @@ fn never_uses_the_heap(device: &mut dyn Device, ids: &[ParameterId]) {
                 left: &mut left,
                 right: &mut right,
             };
-            process(device, &[input], output, &events, &mut sent);
+            process(device, &[input], output, &events, &mut sent, (120.0, 0.0));
             assert!(left.iter().chain(&right).all(|s| s.is_finite()));
             black_box(device.tail());
             if block % 500 == 499 {
