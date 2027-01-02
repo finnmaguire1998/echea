@@ -5,7 +5,7 @@
 
 use fq_devices::{filter, synth};
 use fq_engine::device::{DeviceDescriptor, ParameterDescriptor, ParameterId, ParameterKind};
-use fq_gfx::{Primitive, Rect, Scene, TextLayout};
+use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
 use fq_model::{Command, DeviceId, Sound};
 use fq_ui::{
     accesskit,
@@ -473,6 +473,19 @@ impl Widget for Sentence {
     }
 }
 
+/// Draws a curve with its field at this place.
+pub fn draw_curve(scene: &mut Scene, curve: Curve, [left, top]: [f32; 2], color: Color) {
+    for ends in curve.windows(2) {
+        let place = |[x, y]: [f32; 2]| [left + x, top + y];
+        scene.push(Primitive::Line {
+            from: place(ends[0]),
+            to: place(ends[1]),
+            width: 1.5,
+            color,
+        });
+    }
+}
+
 /// Lays the icons of the types side by side.
 struct TypeRow;
 
@@ -574,15 +587,7 @@ impl Widget for TypeButton {
                 color,
             });
         }
-        for ends in self.curve.windows(2) {
-            let place = |[x, y]: [f32; 2]| [left + x, top + y];
-            scene.push(Primitive::Line {
-                from: place(ends[0]),
-                to: place(ends[1]),
-                width: 1.5,
-                color,
-            });
-        }
+        draw_curve(scene, self.curve, [left, top], color);
         if ctx.shows_ring() {
             look::ring(scene, theme, area, look::RADIUS);
         }

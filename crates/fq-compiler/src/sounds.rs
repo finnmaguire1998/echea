@@ -1,8 +1,8 @@
-//! The sounds that the instruments of a song play.
+//! The sounds that the instruments and the timeline of a song play.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fq_engine::sample::{Recording, Sample, SmallSound, SoundData};
+use fq_engine::sample::{LongSound, Recording, Sample, SmallSound, SoundData};
 use fq_model::{Recorded, Song, Zone};
 
 /// The sounds that are ready to play, by their name in `media/`. Copies share them.
@@ -13,6 +13,8 @@ pub struct Sounds {
     small: BTreeMap<String, BTreeMap<Repeat, SmallSound>>,
     /// Recordings that cannot be played. An instrument does not wait for these.
     given_up: BTreeSet<(String, Repeat)>,
+    /// Those of the timeline.
+    long: BTreeMap<String, LongSound>,
 }
 
 /// The loop of a recording: its first sample, and the first one after it.
@@ -35,6 +37,19 @@ impl Sounds {
 
     pub fn recording(&self, file: &str, repeat: Repeat) -> Option<&SmallSound> {
         self.small.get(file)?.get(&repeat)
+    }
+
+    /// Adds a sound of the timeline.
+    pub fn insert_long(&mut self, file: String, sound: LongSound) {
+        self.long.insert(file, sound);
+    }
+
+    pub fn long(&self, file: &str) -> Option<&LongSound> {
+        self.long.get(file)
+    }
+
+    pub fn remove_long(&mut self, file: &str) {
+        self.long.remove(file);
     }
 
     /// Whether a recording that is ready has two sides. `None` if it is not ready.
@@ -72,6 +87,8 @@ impl Sounds {
             loops.retain(|repeat, _| used.contains(&(file, *repeat)));
             !loops.is_empty()
         });
+        let used: BTreeSet<_> = song.timeline_files().map(|sound| &sound.file).collect();
+        self.long.retain(|file, _| used.contains(file));
     }
 }
 

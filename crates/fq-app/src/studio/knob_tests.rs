@@ -514,6 +514,24 @@ fn a_knob_turns_a_dial_of_the_arpeggiator() {
 }
 
 #[test]
+fn a_knob_does_nothing_for_a_wave_that_the_sound_no_longer_has() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ShowSound);
+    midi.run(ActionId::AddWave);
+    let level = Target::Instrument {
+        kind: fq_devices::synth::ID.into(),
+        control: fq_devices::controls::LEVEL_3.0,
+    };
+    midi.link(level.clone(), 0);
+    midi.t.command_z(false);
+    let without = midi.t.studio.song().clone();
+    midi.turn(127);
+    midi.turn(0);
+    assert_eq!(*midi.t.studio.song(), without);
+    assert!(midi.t.studio.knob_control(&level).is_none());
+}
+
+#[test]
 fn a_knob_turns_the_preview_volume_without_a_step_to_undo() {
     let mut midi = Midi::new();
     midi.link(Target::PreviewVolume, 127);

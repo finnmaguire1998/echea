@@ -1380,6 +1380,9 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         for (clip, _) in track.clips() {
             edit(&mut song, Command::RemoveClip(clip));
         }
+        for (clip, _) in track.sound_clips() {
+            edit(&mut song, Command::RemoveClip(clip));
+        }
         let new = to.track(id);
         let row = new.into_iter().flat_map(Track::effects);
         remove_effects(&mut edit, &mut song, track.effects(), row);
@@ -1422,6 +1425,10 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         for (clip_id, clip) in track.clips() {
             let clip = Box::new(clip.clone());
             edit(&mut song, Command::AddClip(id, clip_id, clip));
+        }
+        for (clip_id, clip) in track.sound_clips() {
+            let clip = Box::new(clip.clone());
+            edit(&mut song, Command::AddSoundClip(id, clip_id, clip));
         }
         add_effects(&mut edit, &mut song, Chain::Track(id), track.effects());
         // New pads come without what stops them, which may not be there yet.
@@ -1835,8 +1842,8 @@ mod tests {
     use super::*;
     use fq_model::{
         Clip, ClipId, ClipTimes, ControlId, Key, LoopRange, MoveKind, Note, NoteId, NoteMoveKind,
-        NoteMoves, PadId, PadInfo, PresetId, Scale, Sound, SoundFile, Timing, TrackId, TrackInfo,
-        Zone,
+        NoteMoves, PadId, PadInfo, PresetId, Scale, Sound, SoundClip, SoundFile, SoundTimes,
+        Timing, TrackId, TrackInfo, Zone,
     };
     use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -1905,6 +1912,19 @@ mod tests {
         }
     }
 
+    /// Some clips of sound, often at the same places and with the same files as in another song.
+    fn random_sounds(song: &mut Song, track: TrackId, below: &mut impl FnMut(u64) -> u64) {
+        for _ in 0..below(4) {
+            let sound = zone(&format!("{:016x}.wav", below(5)), 20_000_000).sound;
+            let mut times = SoundTimes::whole(below(4) as i64 * bar_start(1), &sound);
+            times.from = below(2);
+            times.length = 1_000 + below(2);
+            let add = Box::new(SoundClip { sound, times });
+            // The place may be taken, or the song full.
+            let _ = song.apply(Command::AddSoundClip(track, song.new_clip_id(), add));
+        }
+    }
+
     /// A song with up to this many tracks. Ids start at a random place, so two
     /// songs can have some, all or none in common.
     fn random_song(below: &mut impl FnMut(u64) -> u64, tracks: u64, first_id: u64) -> Song {
@@ -1937,16 +1957,27 @@ mod tests {
                 "freequency.drum-kit",
                 "freequency.unknown",
                 Track::RACK,
+                Track::SOUND,
             ];
-            let kind = kinds[below(4) as usize];
+            let kind = kinds[below(5) as usize];
             let track = Track::new(info, synth).with_kind(kind);
             // Some have no clip, and some have several.
             let track = match below(4) {
+                _ if kind == Track::SOUND => track,
                 0 => track,
                 _ => track.with_clip(clip, two_bars()),
             };
             song.apply(Command::AddTrack(id, place, Box::new(track)))
                 .unwrap();
+            for _ in 0..below(3) {
+                let effect = Box::new(Effect::new("freequency.echo"));
+                let add = Command::AddEffect(Chain::Track(id), song.new_device_id(), 0, effect);
+                song.apply(add).unwrap();
+            }
+            if kind == Track::SOUND {
+                random_sounds(&mut song, id, below);
+                continue;
+            }
             for _ in 0..below(4) {
                 let (id, value) = (ControlId(below(4) as u32), below(2) as f32);
                 song.apply(Command::SetControl(synth, id, Some(value)))
@@ -1959,11 +1990,6 @@ mod tests {
                 zone.start = below(2);
                 // Three files are too much for one song.
                 let _ = song.apply(Command::SetZone(synth, Some(Box::new(zone))));
-            }
-            for _ in 0..below(3) {
-                let effect = Box::new(Effect::new("freequency.echo"));
-                let add = Command::AddEffect(Chain::Track(id), song.new_device_id(), 0, effect);
-                song.apply(add).unwrap();
             }
             if kind == Track::RACK {
                 random_pads(&mut song, id, below);
@@ -2036,7 +2062,7 @@ mod tests {
             random ^= random << 17;
             random % limit
         };
-        let (mut shared, mut apart) = (0, 0);
+        let (mut shared, mut apart, mut sounds) = (0, 0, 0);
         for _ in 0..1000 {
             let mut song = || {
                 let (tracks, first_id) = (below(20), below(4) * 6);
@@ -2045,9 +2071,15 @@ mod tests {
             let (from, to) = (song(), song());
             let common = from.tracks().any(|(id, _)| to.track(id).is_some());
             *(if common { &mut shared } else { &mut apart }) += 1;
+            sounds += from
+                .tracks()
+                .filter_map(|(id, track)| Some((track, to.track(id)?)))
+                .filter(|(from, to)| from.is_sound() && to.is_sound() && from != to)
+                .count();
             check(&from, &to);
         }
         assert!(shared > 100 && apart > 100, "{shared} and {apart}");
+        assert!(sounds > 100, "{sounds}");
     }
 
     #[test]

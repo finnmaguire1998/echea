@@ -1,5 +1,7 @@
 //! The Echea desktop app.
 
+#[cfg(any(target_os = "macos", test))]
+mod about;
 mod actions;
 mod auto_grid;
 mod card;
@@ -8,6 +10,7 @@ mod chain;
 mod click_file;
 mod click_loudness;
 mod clip_drag;
+mod compressor_panel;
 mod control;
 mod crowded;
 mod drop;
@@ -68,6 +71,7 @@ mod row_height;
 mod shell;
 mod song_area;
 mod sound;
+mod sound_history;
 mod sound_panel;
 mod starter;
 mod steps;
@@ -233,7 +237,12 @@ impl App {
             // This only fails when the app is closing.
             let chosen = move |id| drop(messages.send_event(Message::Menu(id)));
             // SAFETY: The view was just taken from a live `winit` window.
-            self.menu_bar = unsafe { fq_platform::menu::MenuBar::new(view, "Echea", chosen) };
+            let bar = unsafe { fq_platform::menu::MenuBar::new(view, "Echea", chosen) };
+            self.menu_bar = bar.map(|mut bar| {
+                let version = env!("CARGO_PKG_VERSION");
+                bar.set_about(about::about(version, env!("ECHEA_COMMIT")));
+                bar
+            });
         }
         window.set_visible(true);
         self.studio.set_motion(motion());

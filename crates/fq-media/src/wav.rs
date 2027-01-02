@@ -2,7 +2,7 @@
 
 use crate::parts::Parts;
 use crate::samples::{Format, Numbers};
-use crate::{Audio, Refused};
+use crate::{LongAudio, Refused};
 
 const WHOLE: u16 = 1;
 const DECIMAL: u16 = 3;
@@ -11,7 +11,7 @@ const EXTENSIBLE: u16 = 0xFFFE;
 /// What follows the real kind when it is one of the numbers above.
 const ORDINARY: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
 
-pub fn read(file: &[u8]) -> Result<Audio, Refused> {
+pub fn read(file: &[u8], most: usize) -> Result<LongAudio, Refused> {
     let mut format = None;
     let mut sound = None;
     for part in Parts::new(file, u32::from_le_bytes).ok_or(Refused::Damaged)? {
@@ -21,11 +21,11 @@ pub fn read(file: &[u8]) -> Result<Audio, Refused> {
             _ => {}
         }
         if let (Some(format), Some(sound)) = (&format, sound) {
-            return format.read(sound);
+            return format.read(sound, most);
         }
     }
     // Nothing says that it has sound.
-    format.ok_or(Refused::Damaged)?.read(&[])
+    format.ok_or(Refused::Damaged)?.read(&[], most)
 }
 
 fn read_format(part: &[u8]) -> Result<Format, Refused> {
