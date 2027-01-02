@@ -120,6 +120,7 @@ mod macos {
         view: NonNull<c_void>,
         name: &str,
         extension: &str,
+        message: Option<&str>,
         done: impl FnOnce(Option<PathBuf>) + 'static,
     ) {
         // SAFETY: The caller promises that this is a live view.
@@ -134,6 +135,9 @@ mod macos {
             let panel = NSSavePanel::savePanel(main);
             panel.setAllowedFileTypes(Some(&extensions));
             panel.setNameFieldStringValue(&NSString::from_str(name));
+            if let Some(message) = message {
+                panel.setMessage(Some(&NSString::from_str(message)));
+            }
             panel
         };
         show(panel, &window, done);

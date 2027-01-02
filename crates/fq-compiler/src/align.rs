@@ -694,7 +694,14 @@ mod tests {
                 BLOCK,
                 30_000,
             );
-            let whole = export(&song, &Sounds::default(), playback(), RATE, &mut |_| true);
+            let whole = export(
+                &song,
+                &Sounds::default(),
+                playback(),
+                RATE,
+                None,
+                &mut |_| true,
+            );
             (start, whole.unwrap().unwrap())
         };
         let expected = sound(None);

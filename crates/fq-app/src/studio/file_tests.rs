@@ -138,7 +138,10 @@ impl Test {
 
     pub fn choose_place(&mut self, path: Option<PathBuf>) -> String {
         let request = self.studio.next_request();
-        let Some(Request::ChoosePlace { name, extension }) = request else {
+        let Some(Request::ChoosePlace {
+            name, extension, ..
+        }) = request
+        else {
             panic!("expected to choose a place, not {request:?}");
         };
         assert!(name.ends_with(&format!(".{extension}")), "{name}");

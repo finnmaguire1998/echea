@@ -13,8 +13,9 @@ use super::{
 };
 
 const HINT: &str = "Arrows move the chosen notes.";
-/// The place of Export in "More", while its button does not fit.
-const EXPORT: usize = 8;
+/// How many times to press Down for Export in the song's menu, which passes over the faint
+/// "Earlier saves".
+const EXPORT: usize = 7;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {
@@ -57,7 +58,10 @@ impl Test {
     /// What the song's menu has.
     fn export_names(&mut self) -> Vec<MenuItem> {
         self.studio.layout(self.size, &mut self.text);
-        self.studio.song_menu().menu.items().to_vec()
+        let mut items = self.studio.song_menu().menu.items().to_vec();
+        // Without what the menu beside Export has, which is here while that does not fit.
+        items.truncate(super::actions::song_actions(false).len());
+        items
     }
 }
 

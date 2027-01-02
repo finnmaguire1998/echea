@@ -13,6 +13,7 @@ mod drop;
 mod edge_scroll;
 mod effect_row;
 mod export;
+mod export_choice;
 mod feedback;
 mod file_browser;
 mod file_index;
@@ -603,8 +604,12 @@ impl App {
                     Request::ChooseProject => dialogs::choose_folder(view, "Open", move |path| {
                         reply(Reply::Path(path));
                     }),
-                    Request::ChoosePlace { name, extension } => {
-                        dialogs::choose_new_file(view, &name, extension, move |path| {
+                    Request::ChoosePlace {
+                        name,
+                        extension,
+                        message,
+                    } => {
+                        dialogs::choose_new_file(view, &name, extension, message, move |path| {
                             reply(Reply::Path(path));
                         });
                     }
