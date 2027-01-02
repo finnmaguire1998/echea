@@ -650,7 +650,8 @@ struct Note {
     usual_speed: f64,
     speed: f64,
     /// What it was when the note was last bent, which says how to read the sound. A slide
-    /// changes the speed with every sample, but this only with every step.
+    /// changes the speed with every sample, but this only with every step. It leaves out the
+    /// vibrato, because reading in another way changes the level a little each time.
     reading_speed: f64,
     /// How far it is bent, in semitones.
     bend: f32,
@@ -680,6 +681,8 @@ struct Note {
     has_moved: bool,
     /// How far the wheel bends it, in semitones, with the vibrato of its pressure.
     wheel: f32,
+    /// How many times as fast the vibrato makes it now.
+    vibrato: f64,
     /// The vibrato that pressing its key harder gives it now, in semitones.
     pressed: Pressed<1>,
     /// Where the vibrato is in its cycle, from 0 to 1, and how far it goes in each step.
@@ -739,6 +742,7 @@ impl Note {
             lines: Lines::default(),
             has_moved: false,
             wheel: 0.0,
+            vibrato: 1.0,
             pressed: Pressed::new(rate as f32 / STEP as f32),
             cycle: 0.0,
             cycle_step: VIBRATO_HERTZ * STEP as f64 / rate,
@@ -772,8 +776,8 @@ impl Note {
         // Along a line, the speed changes with every sample.
         if self.bend != semitones || self.has_moved {
             self.bend = semitones;
-            self.speed = self.usual_speed * (f64::from(semitones) / 12.0).exp2();
-            self.reading_speed = self.speed;
+            self.reading_speed = self.usual_speed * (f64::from(semitones) / 12.0).exp2();
+            self.speed = self.reading_speed * self.vibrato;
         }
     }
 
@@ -790,7 +794,7 @@ impl Note {
     /// to move in another way.
     fn follow_bend(&mut self, now: u64) {
         self.bend_to(self.semitones(now));
-        let level = level(self.speed, self.sound.levels().len());
+        let level = level(self.reading_speed, self.sound.levels().len());
         if self.is_new {
             self.level = level;
         } else if self.before.is_none() && self.level != level {
@@ -801,7 +805,7 @@ impl Note {
 
     /// The vibrato for the next step, in semitones. `keyboard` is how hard all of it is pressed.
     /// Once the key is up, the note keeps what it had.
-    fn vibrato(&mut self, keyboard: f32, now: u64) -> f32 {
+    fn next_vibrato(&mut self, keyboard: f32, now: u64) -> f32 {
         // What was struck or plucked rings by itself, so its player could not do this either.
         if self.repeat.is_none() {
             return 0.0;
@@ -826,12 +830,20 @@ impl Note {
 
     /// Bends it as far as the wheel and the pressure say for the next step.
     fn follow(&mut self, wheel: f32, keyboard: f32, now: u64) {
-        let (level, speed) = (self.level, self.reading_speed);
+        let (level, speed) = (self.level, self.speed);
         let was_moving = self.before.is_some();
-        let vibrato = self.vibrato(keyboard, now);
-        self.wheel = wheel + vibrato;
+        let semitones = self.next_vibrato(keyboard, now);
+        self.wheel = wheel;
         self.follow_bend(now);
-        if vibrato == 0.0 || self.speed == speed || self.is_new || was_moving {
+        let vibrato = match semitones {
+            0.0 => 1.0,
+            _ => (f64::from(semitones) / 12.0).exp2(),
+        };
+        if self.vibrato != vibrato {
+            self.vibrato = vibrato;
+            self.speed = self.reading_speed * vibrato;
+        }
+        if vibrato == 1.0 || self.speed == speed || self.is_new || was_moving {
             return;
         }
         let copied = Copied::new(&self.sound, level);

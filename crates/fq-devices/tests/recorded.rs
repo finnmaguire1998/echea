@@ -687,6 +687,36 @@ fn pressure_does_not_click_and_stays_while_a_note_fades() {
     }
 }
 
+/// What is removed above a recording's highest pitch goes up with the key, in steps of 1.5
+/// semitones. A vibrato must not cross one, or each time the level would jump by about 1%.
+#[test]
+fn pressure_is_smooth_at_every_key() {
+    let sound = recorded::prepare(
+        48_000,
+        sine(1.0 / 24.0, 0.5, 48_000),
+        None,
+        Some((24_000, 48_000)),
+    );
+    let sound = all([recording(sound.unwrap(), 60)]);
+    // That of a tone this low is small, so that it shows even a small jump.
+    let sharpest = |heard: &[f32]| {
+        let bends = heard[1_000..].windows(5).map(|w| {
+            let [a, b, c, d, e] = [w[0], w[1], w[2], w[3], w[4]].map(f64::from);
+            (a - 4.0 * b + 6.0 * c - 4.0 * d + e).abs()
+        });
+        bends.fold(0.0, f64::max)
+    };
+    for key in 55..=76 {
+        let note = [(0, sound.clone()), (0, On(1, key, 127))];
+        let usual = sharpest(&hear(&note, 15_000));
+        for press in PRESSES {
+            let heard = hear(&[&note[..], &[(2_000, press(1.0))]].concat(), 15_000);
+            let most = sharpest(&heard);
+            assert!(most < usual * 1.25, "{key}: {most} {usual}");
+        }
+    }
+}
+
 #[test]
 fn sixteen_notes_sound_at_once_and_an_old_one_fades_in_5_ms() {
     let list = all([recording(flat(0.01), 60)]);

@@ -218,22 +218,20 @@ fn playing_many_recordings_never_uses_the_heap() {
         recorded::prepare(rate, side(1.0), stereo.then(|| side(-1.0)), repeat).unwrap()
     };
     // Kept until the end, so that only the device's own copies come and go.
-    let sounds: [SmallSound; 6] = [
+    let sounds: [SmallSound; 5] = [
         sound(44_100, 20_000, true, Some((3_000, 17_001))),
         sound(48_000, 3_000, false, None),
         sound(192_000, 5_000, true, Some((0, 64))),
         sound(1, 1, false, None),
         sound(u32::MAX, 70, true, Some((3, 68))),
-        // Its samples are copied at its own key, until that is pressed.
-        sound(48_000, 3_000, true, Some((1_000, 2_999))),
     ];
-    let lists: [Recordings; 7] = std::array::from_fn(|first| {
-        let list = (first..6).map(|i| Recording {
+    let lists: [Recordings; 6] = std::array::from_fn(|first| {
+        let list = (first..5).map(|i| Recording {
             sound: sounds[i].clone(),
-            key: if i == 5 { 60 } else { 20 + 25 * i as u8 },
+            key: 20 + 25 * i as u8,
             keys: if i == 3 { (90, 10) } else { (0, 120) },
             soft: i % 2 == 1,
-            cents: [12.0, 12.0, 12.0, 12.0, f32::MAX, 0.0][i],
+            cents: if i == 4 { f32::MAX } else { 12.0 },
             gain: 1.0,
             plays_on: i == 1,
         });
@@ -241,7 +239,7 @@ fn playing_many_recordings_never_uses_the_heap() {
     });
     let change = |device: &mut dyn Device, random: &mut dyn FnMut() -> u32| {
         if random().is_multiple_of(3) {
-            let list = lists[random() as usize % 7].clone();
+            let list = lists[random() as usize % 6].clone();
             device.set_recordings((!random().is_multiple_of(10)).then_some(list));
         }
     };
@@ -252,6 +250,57 @@ fn playing_many_recordings_never_uses_the_heap() {
         |random| random as u8,
         change,
     );
+}
+
+/// At its own key and an octave above, a recording is copied until the key is pressed. The
+/// notes played at random seldom do that.
+#[test]
+fn pressing_a_copied_recording_never_uses_the_heap() {
+    let side = (0..3_000).map(|i| (i as f32 * 0.1).sin()).collect();
+    let sound = recorded::prepare(48_000, side, None, Some((1_000, 2_998)));
+    let list = Recordings::new(vec![Recording {
+        sound: sound.unwrap(),
+        key: 60,
+        keys: (0, 120),
+        soft: false,
+        cents: 0.0,
+        gain: 1.0,
+        plays_on: false,
+    }]);
+    let mut device = Recorded::new();
+    device.prepare(&ProcessConfig {
+        sample_rate: 48_000.0,
+        max_frames: 256,
+    });
+    device.set_recordings(Some(list));
+    let mut sent = EventBuffer::new(1);
+    let now = |event| TimedEvent { frame: 0, event };
+    let press = now(DeviceEvent::Pressure { amount: 1.0 });
+    for pitch in [60, 72] {
+        let note = now(DeviceEvent::NoteOn {
+            key: NoteKey(pitch.into()),
+            pitch,
+            velocity: 100,
+        });
+        let still = now(DeviceEvent::Pressure { amount: 0.0 });
+        let calls = heap_calls(|| {
+            process(
+                &mut device,
+                &mut sent,
+                &[now(DeviceEvent::Cut), still],
+                f32::MAX,
+            );
+            for _ in 0..8 {
+                process(&mut device, &mut sent, &[], f32::MAX);
+            }
+            process(&mut device, &mut sent, &[note], f32::MAX);
+            process(&mut device, &mut sent, &[press], f32::MAX);
+            for _ in 0..8 {
+                process(&mut device, &mut sent, &[], f32::MAX);
+            }
+        });
+        assert_eq!(calls, 0);
+    }
 }
 
 #[test]
