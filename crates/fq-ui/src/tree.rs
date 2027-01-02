@@ -668,6 +668,12 @@ impl Tree {
         }
     }
 
+    /// How solid a widget is drawn at the time of the next frame, from 0 to 1, not
+    /// counting what holds it.
+    pub fn drawn_opacity(&self, id: WidgetId) -> f32 {
+        self.arrivals.opacity(id, self.now)
+    }
+
     /// Draws a widget solid at once, as when it now shows something else.
     pub fn end_fade(&mut self, id: WidgetId) {
         self.arrivals.end_fade(id);

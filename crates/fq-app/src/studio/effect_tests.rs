@@ -1500,6 +1500,49 @@ fn cards_slide_into_the_place_of_a_removed_one() {
 }
 
 #[test]
+fn an_added_card_fades_in_and_a_moved_one_slides() {
+    let (mut t, start) = moving_cards();
+    let [first, second, _] = t.ids_in_row()[..] else {
+        panic!("three echoes");
+    };
+    t.studio.apply(Command::MoveEffect(first, 1));
+    draw_in(&mut t, start);
+    let moved = t.studio.sound_panel.card(1);
+    assert!(t.studio.tree.drawn_offset(moved)[0] < 0.0);
+    draw_in(&mut t, start + std::time::Duration::from_millis(220));
+    let drawn = |t: &Test, place| {
+        let card = t.studio.sound_panel.card(place);
+        t.studio.tree.rect(card).x + t.studio.tree.drawn_offset(card)[0]
+    };
+    let before: Vec<_> = (0..3).map(|place| drawn(&t, place)).collect();
+    let (track, id) = (t.studio.tracks.chosen, t.studio.song().new_device_id());
+    let echo = Box::new(Effect::new(echo::ID));
+    t.studio
+        .apply(Command::AddEffect(Chain::Track(track), id, 0, echo));
+    draw_in(&mut t, start + std::time::Duration::from_millis(220));
+    assert_ne!(second, id);
+    let new = t.studio.sound_panel.card(0);
+    assert_eq!(t.studio.tree.drawn_opacity(new), 0.0);
+    // Each of the others sets out from where it was on the screen.
+    let after: Vec<_> = (1..4).map(|place| drawn(&t, place)).collect();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn resizing_the_window_slides_no_cards() {
+    let (mut t, start) = moving_cards();
+    for height in [512.0, 420.0, 800.0] {
+        t.size = Size::new(1280.0, height);
+        draw_in(&mut t, start);
+        for place in 0..3 {
+            let card = t.studio.sound_panel.card(place);
+            assert_eq!(t.studio.tree.drawn_offset(card), [0.0; 2], "{height}");
+            assert_eq!(t.studio.tree.drawn_opacity(card), 1.0, "{height}");
+        }
+    }
+}
+
+#[test]
 fn choosing_another_track_slides_no_cards() {
     let (mut t, start) = moving_cards();
     t.add_track();

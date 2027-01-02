@@ -154,7 +154,7 @@ pub struct SoundPanel {
     item: Option<usize>,
     /// Enough for every track that has been shown.
     effects: Vec<EffectCard>,
-    reflow: Reflow<CardKey, (SongId, TrackId, Option<PadId>)>,
+    reflow: Reflow<CardKey, (SongId, TrackId, Option<PadId>, bool)>,
     /// Which of them each effect of the track has, in order.
     row: Vec<usize>,
     /// Where the effect is that changes the notes, whose card is before the instrument.
@@ -923,7 +923,9 @@ impl SoundPanel {
         let cards = cards
             .chain(add.map(|add| (CardKey::Add, vec![add])))
             .collect();
-        let context = song.map(|song| (song, self.track, self.pad));
+        // A taller or shorter window moves "+ Add panel" into the row and out of it, which
+        // is no reason to slide.
+        let context = song.map(|song| (song, self.track, self.pad, add.is_some()));
         self.reflow.follow(tree, context, cards);
     }
 

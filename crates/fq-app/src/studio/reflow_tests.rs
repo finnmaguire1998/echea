@@ -105,13 +105,39 @@ fn folding_a_row_moves_nothing() {
 fn another_song_moves_nothing() {
     let folder = Folder::new();
     let mut t = folder.start();
-    t.save_as(folder.join("One.echea"));
     t.add_track();
+    t.save_as(folder.join("One.echea"));
+    // The same two tracks the other way round.
+    t.use_menu(1, Choice::Up);
     t.save_as(folder.join("Two.echea"));
     let (mut t, start) = moving(t);
     t.open(folder.join("One.echea"));
     draw_at(&mut t, start);
-    assert_eq!(rows(&t), [0.0]);
+    assert_eq!(rows(&t), [0.0; 2]);
+}
+
+#[test]
+fn a_new_or_duplicated_track_fades_in_and_the_rest_make_room() {
+    let (mut t, start) = moving(Test::with_three());
+    t.add_track();
+    draw_at(&mut t, start);
+    assert_eq!(t.studio.tree.drawn_opacity(t.row(3)[4]), 0.0);
+    assert_eq!(t.studio.tree.drawn_opacity(t.row(2)[4]), 1.0);
+    draw_at(&mut t, start + TIME);
+    assert_eq!(t.studio.tree.drawn_opacity(t.row(3)[4]), 1.0);
+    t.use_menu(3, Choice::Duplicate);
+    draw_at(&mut t, start + TIME);
+    assert_eq!(t.studio.tree.drawn_opacity(t.row(4)[4]), 0.0);
+}
+
+#[test]
+fn it_stops_drawing_once_everything_has_arrived() {
+    let (mut t, start) = moving(Test::with_three());
+    t.use_menu(0, Choice::Down);
+    draw_at(&mut t, start);
+    // Well after the click and the menu have faded too.
+    draw_at(&mut t, start + TIME * 10);
+    assert_ne!(t.studio.wake_at(start + TIME * 10), Wake::NextFrame);
 }
 
 #[test]
