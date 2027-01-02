@@ -21,6 +21,7 @@ pub mod recorded;
 pub mod reverb;
 pub mod sampler;
 pub mod silent;
+pub mod soften_s;
 pub mod synth;
 pub mod tone;
 pub mod utility;
@@ -42,6 +43,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         equaliser::ID => Box::new(equaliser::Equaliser::new()),
         drive::ID => Box::new(drive::Drive::new()),
         compressor::ID => Box::new(compressor::Compressor::new()),
+        soften_s::ID => Box::new(soften_s::SoftenS::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
@@ -66,6 +68,7 @@ mod tests {
             equaliser::ID,
             drive::ID,
             compressor::ID,
+            soften_s::ID,
             reverb::ID,
             crush::ID,
         ] {
