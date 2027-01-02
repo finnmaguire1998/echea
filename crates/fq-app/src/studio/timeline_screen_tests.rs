@@ -1210,7 +1210,8 @@ fn the_wave_tab_draws_the_waveform() {
 fn a_long_name_leaves_room_for_the_rest_of_the_wave_tab() {
     let folder = Folder::new();
     let mut t = folder.start();
-    let name = "A very long name for a loop that was taken in the spring of that year.wav";
+    let name =
+        "A very long name for a loop that was taken in the spring of that year, then cut.wav";
     let file = write(&folder.join(name), &long(1));
     let point = t.under_all(0);
     t.drop_sound(&file, point);
@@ -1219,15 +1220,20 @@ fn a_long_name_leaves_room_for_the_rest_of_the_wave_tab() {
     let area = t.studio.tree.rect(t.studio.ids.wave);
     let mut scene = Scene::default();
     t.studio.paint(&mut scene);
-    let mut texts = 0;
-    for (item, clip) in scene.items() {
-        if let Primitive::Text { layout, origin, .. } = item
-            && area.contains([origin[0], origin[1]])
-        {
-            let right = (origin[0] + layout.width()).min(clip.x + clip.w);
-            assert!(right <= area.x + area.w, "{origin:?} {}", layout.width());
-            texts += 1;
+    // The name, then the length, the rate and the bar, on one line.
+    let row = scene.items().filter_map(|(item, clip)| match item {
+        Primitive::Text { layout, origin, .. } if clip.h > 0.0 => {
+            let [x, y] = *origin;
+            let inside = y >= area.y && y < area.y + 24.0 && x >= area.x;
+            inside.then(|| (x, layout.width().min(clip.x + clip.w - x), layout.width()))
         }
+        _ => None,
+    });
+    let row: Vec<_> = row.collect();
+    assert!(row.len() >= 3, "{row:?}");
+    let (name, after) = row.split_first().unwrap();
+    assert!(name.1 < name.2, "the name is cut off: {name:?}");
+    for (x, _, width) in after {
+        assert!(x + width <= area.x + area.w, "{row:?}");
     }
-    assert!(texts >= 3, "{texts}");
 }
