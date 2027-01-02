@@ -62,6 +62,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan, early or late setting and clips.
 - Mute a track.
+- Give a track the next colour, from its right-click menu or by finding it.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
 - A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.
@@ -86,6 +87,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
 - Move a whole track up to 100 ms earlier or later with the number at the bottom of its strip, to make a part feel pushed or laid back. Drag it, type it or use the arrow keys, and double-click for 0. Below 0 is earlier. What you play live is never held back by it.
 - Each strip lists its track's effects. Press a dot to turn one off or on, or a name to open its card. Drag a name to change the order or to move it to another track (Option copies it), and add one with "+". With the keyboard, ⌘ and an arrow moves the chosen name. In a low window the list is one line with a menu.
+- Open a drum track's strip with its arrow to balance the kit: each pad gets a narrow strip with its volume, pan, mute, solo and meter, the same as on the pad's card. Which kits are open is not saved.
+- Move any effect up, down or to another track, or copy it there, by choosing it in a strip's folded line or "+ more" menu.
+- Choose several tracks with ⌘ or ⇧, here or in the track list (⇧ and the arrows from the keyboard). A change to one reaches them all: volume and pan keep their differences, mute and solo become the same, and they can be coloured, moved or deleted together. Hold Option to change only one.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
