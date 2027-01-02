@@ -37,7 +37,7 @@ use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
     crowded::{self, Crowding},
-    export::{Ended, Export},
+    export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
     instruments::Instruments,
     keys::Keys,
@@ -80,10 +80,14 @@ mod effects;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
+#[cfg(test)]
+mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
 mod instrument;
+#[cfg(test)]
+mod interval_tests;
 mod kept;
 mod live;
 mod loop_edit;
@@ -584,7 +588,7 @@ impl<O: Output> Studio<O> {
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
-            zoom: Zoom::load(folder),
+            zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,
@@ -1748,9 +1752,9 @@ impl<O: Output> Studio<O> {
             return;
         }
         match self.export_ended.take() {
-            Some(Ended::Done(length)) => {
+            Some(Ended::Done { length, level }) => {
                 let silent = dropping::exported_text(&self.export_silent);
-                let text = silent.unwrap_or_else(|| exported_text(length));
+                let text = silent.unwrap_or_else(|| exported_text(length, level));
                 self.offer_share(&text);
                 self.exported = Some((text, Instant::now() + EXPORTED_TIME));
             }
@@ -2676,7 +2680,8 @@ fn export_button(exporting: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Export, shortcuts).about(if exporting {
         ""
     } else {
-        "Saves the song as a sound file that you can share."
+        "Saves the song as a sound file that you can share, and says how loud it is. LUFS is \
+         the usual unit of loudness. It is close to a dB, and 0 is as loud as a file can be."
     })
 }
 
@@ -2714,10 +2719,23 @@ fn hidden_text(count: usize) -> Option<String> {
     })
 }
 
-fn exported_text(length: Duration) -> String {
+fn exported_text(length: Duration, level: Option<Level>) -> String {
     let seconds = length.as_secs_f64().round();
     let plural = if seconds == 1.0 { "" } else { "s" };
-    format!("Exported. The sound lasts {seconds} second{plural}.")
+    let mut text = format!("Exported. The sound lasts {seconds} second{plural}.");
+    if let Some(Level { loudness, peak }) = level {
+        let (loudness, peak) = (tenths(loudness), tenths(peak));
+        let above = if peak > 0.0 { "+" } else { "" };
+        let said = |number: f32| format!("{number:.1}").replace('-', "−");
+        let (loudness, peak) = (said(loudness), said(peak));
+        text += &format!(" Loudness {loudness} LUFS, highest peak {above}{peak} dB.");
+    }
+    text
+}
+
+/// To one decimal place, without a zero that has a minus sign.
+fn tenths(number: f32) -> f32 {
+    (number * 10.0).round() / 10.0 + 0.0
 }
 
 /// The tempo as the top bar shows it, which is always a whole number.
@@ -2791,6 +2809,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod lane_key_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod layout_tests;
@@ -2850,6 +2870,8 @@ mod sound_tests;
 mod starter_tests;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stretch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -206,6 +206,14 @@ mod macos {
     }
 }
 
+/// The library that Echea and the apps beside it share, where people can see it: sound packs
+/// are in its `Packs` folder. Nothing is made here.
+pub fn library_folder() -> Option<std::path::PathBuf> {
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(home).filter(|value| !value.is_empty())?;
+    Some(std::path::PathBuf::from(home).join("Music/Echea Library"))
+}
+
 /// Where this user's programs keep their own files.
 pub fn data_folder() -> Option<std::path::PathBuf> {
     let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());

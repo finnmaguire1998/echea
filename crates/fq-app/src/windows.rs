@@ -3,15 +3,10 @@
 //! There is one studio with one tree of widgets, and each window shows its own area of it.
 //! So whatever changes in one window shows in the other, and undo works from both.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use fq_gfx::{Rect, WindowRenderer};
-use fq_ui::tree::{Event, Key, PointerShape, Size, WidgetId};
-use fq_window::Input;
-use winit::window::Window;
+use fq_gfx::Rect;
+use fq_ui::tree::{Event, Key, Size, WidgetId};
 
 /// Where the Mixer's window is in the tree, in the studio's points. It is so far along that
 /// nothing in the main window reaches it. Any further, and places would be less exact.
@@ -66,56 +61,8 @@ impl Place {
     }
 }
 
-/// What belongs to one window alone. The studio, the scene and the graphics device are shared.
-pub struct Pane {
-    pub place: Place,
-    pub input: Input,
-    /// How much everything was enlarged when last laid out.
-    pub zoom: f32,
-    // Declared before `window` so the surface is dropped first.
-    pub gpu: Option<WindowRenderer>,
-    pub window: Arc<Window>,
-    /// It has the keyboard.
-    pub focused: bool,
-    /// The shape that the pointer was last given over it.
-    pub pointer: PointerShape,
-    /// When to draw the next frame, while the song plays or something moves.
-    pub next_draw: Option<Instant>,
-    /// How long the window's screen shows each frame, if it says. The outer `None`
-    /// means that it must be asked again.
-    pub screen_frame: Option<Option<Duration>>,
-}
-
-impl Pane {
-    pub fn new(place: Place, window: Arc<Window>, gpu: WindowRenderer) -> Self {
-        Self {
-            place,
-            input: Input::default(),
-            zoom: 1.0,
-            gpu: Some(gpu),
-            window,
-            focused: false,
-            pointer: PointerShape::Usual,
-            next_draw: None,
-            screen_frame: None,
-        }
-    }
-
-    /// The window's size in the system's points.
-    pub fn size(&self) -> Size {
-        let scale = self.window.scale_factor();
-        let size = self.window.inner_size().to_logical(scale);
-        Size::new(size.width, size.height)
-    }
-
-    /// Brings the window in front of the others, even out of the Dock.
-    pub fn bring_forward(&self) {
-        if self.window.is_minimized() == Some(true) {
-            self.window.set_minimized(false);
-        }
-        self.window.focus_window();
-    }
-}
+/// One of the app's open windows. The studio, the scene and the graphics device are shared.
+pub type Pane = fq_shell::window::Pane<Place>;
 
 /// What the studio knows about the windows.
 #[derive(Default)]

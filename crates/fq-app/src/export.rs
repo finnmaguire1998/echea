@@ -14,6 +14,7 @@ use std::{
 };
 
 use fq_compiler::{Sounds, render_to_end};
+use fq_dsp::loudness::{Loudness, PeakFinder};
 use fq_format::wav;
 use fq_model::Song;
 
@@ -21,6 +22,15 @@ use crate::sound::instrument;
 
 /// Whatever the sound device uses, so that a file never depends on it.
 const SAMPLE_RATE: u32 = 48_000;
+
+/// How loud a written file is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Level {
+    /// In LUFS, of the whole sound.
+    pub loudness: f32,
+    /// The highest point, between the samples too, in dB, where 0 is full level.
+    pub peak: f32,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -30,10 +40,14 @@ thread_local! {
 }
 
 /// How an export ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Ended {
-    /// How long the sound lasts.
-    Done(Duration),
+    Done {
+        /// How long the sound lasts.
+        length: Duration,
+        /// `None` if the sound is too short or too quiet to measure.
+        level: Option<Level>,
+    },
     Cancelled,
     /// The song makes no sound, so there is no file.
     Silent,
@@ -192,6 +206,7 @@ fn write(
     wav::write_stereo(&mut file, SAMPLE_RATE, left, right)?;
     // Closed before it is renamed, which Windows requires.
     flushed(file.into_inner()?.sync_all())?;
+    let level = measure(left, right);
     if !carry_on(1.0) {
         return Ok(Ended::Cancelled);
     }
@@ -200,7 +215,39 @@ fn write(
     }
     part.rename(place)?;
     let seconds = left.len() as f64 / f64::from(SAMPLE_RATE);
-    Ok(Ended::Done(Duration::from_secs_f64(seconds)))
+    let length = Duration::from_secs_f64(seconds);
+    Ok(Ended::Done { length, level })
+}
+
+/// How loud the sound is as the file holds it, with what is beyond full level limited to it.
+fn measure(left: &[f32], right: &[f32]) -> Option<Level> {
+    /// How many samples are looked at in one go.
+    const BLOCK: usize = 4_096;
+    let mut loudness = Loudness::new(SAMPLE_RATE as f32);
+    let mut peaks = PeakFinder::new();
+    let mut highest = 0.0f32;
+    let mut held = [[0.0f32; BLOCK]; 2];
+    for (left, right) in left.chunks(BLOCK).zip(right.chunks(BLOCK)) {
+        let [held_left, held_right] = &mut held;
+        for (held, sound) in [(&mut *held_left, left), (&mut *held_right, right)] {
+            for (held, sample) in held.iter_mut().zip(sound) {
+                *held = sample.clamp(-1.0, 1.0);
+            }
+        }
+        let (left, right) = (&held_left[..left.len()], &held_right[..right.len()]);
+        loudness.add(left, right);
+        for (&left, &right) in left.iter().zip(right) {
+            highest = highest.max(peaks.next(left, right));
+        }
+    }
+    // A peak is reported late, so silence brings out the last ones.
+    for _ in 0..2 * PeakFinder::DELAY {
+        highest = highest.max(peaks.next(0.0, 0.0));
+    }
+    loudness.whole().map(|loudness| Level {
+        loudness,
+        peak: 20.0 * highest.log10(),
+    })
 }
 
 /// Some drives, such as shared folders, cannot promise that a file has reached the disk. The
@@ -314,7 +361,7 @@ mod tests {
         let folder = Folder::new("whole");
         let place = folder.0.join("Tune.wav");
         let mut export = Export::start(song(), Sounds::default(), place.clone()).unwrap();
-        let Ended::Done(length) = wait(&mut export) else {
+        let Ended::Done { length, level } = wait(&mut export) else {
             panic!("it did not work");
         };
         assert_eq!((export.percent(), export.take_result()), (100, None));
@@ -344,8 +391,70 @@ mod tests {
         // The window asked about this one, so it is replaced.
         fs::write(&place, "old").unwrap();
         let mut export = Export::start(song(), Sounds::default(), place.clone()).unwrap();
-        assert_eq!(wait(&mut export), Ended::Done(length));
+        assert_eq!(wait(&mut export), Ended::Done { length, level });
         assert!(fs::read(&place).unwrap() == file, "two exports differ");
+    }
+
+    /// The samples of a 24-bit stereo file, as someone else would read them.
+    fn sides(file: &[u8]) -> [Vec<f32>; 2] {
+        let sample = |bytes: &[u8]| {
+            let number = i32::from_le_bytes([0, bytes[0], bytes[1], bytes[2]]) >> 8;
+            number as f32 / 8_388_607.0
+        };
+        [0, 3].map(|at| {
+            let (frames, _) = file[44..].as_chunks::<6>();
+            frames.iter().map(|frame| sample(&frame[at..])).collect()
+        })
+    }
+
+    #[test]
+    fn the_level_is_that_of_the_written_file() {
+        let folder = Folder::new("level");
+        let place = folder.0.join("Tune.wav");
+        // The right side is beyond what a file can hold, which is what counts.
+        let frames = 2 * SAMPLE_RATE as usize;
+        let tone = |height: f32| -> Vec<f32> {
+            let turn = std::f32::consts::TAU / 48.0;
+            (0..frames)
+                .map(|i| height * (turn * i as f32).sin())
+                .collect()
+        };
+        let (left, right) = (tone(0.25), tone(3.0));
+        let ended = write(&left, &right, &place, false, &mut |_| true).unwrap();
+        let Ended::Done {
+            level: Some(level), ..
+        } = ended
+        else {
+            panic!("{ended:?}");
+        };
+        let [left, right] = sides(&fs::read(&place).unwrap());
+        let mut loudness = Loudness::new(SAMPLE_RATE as f32);
+        loudness.add(&left, &right);
+        let expected = loudness.whole().unwrap();
+        assert!(
+            (level.loudness - expected).abs() <= 0.1,
+            "{level:?}, {expected}"
+        );
+        // The limited side has its highest point at full level, or just above it.
+        assert!((0.0..2.5).contains(&level.peak), "{level:?}");
+    }
+
+    #[test]
+    fn a_peak_at_the_very_end_is_found() {
+        let mut left = vec![0.0; SAMPLE_RATE as usize];
+        let tone = |i: usize| 0.1 * (i as f32 * 0.13).sin();
+        left.iter_mut().enumerate().for_each(|(i, s)| *s = tone(i));
+        *left.last_mut().unwrap() = 0.5;
+        let level = measure(&left, &left).unwrap();
+        assert!((-6.1..-5.5).contains(&level.peak), "{level:?}");
+    }
+
+    #[test]
+    fn a_short_or_faint_sound_has_no_level() {
+        let short = vec![0.5; SAMPLE_RATE as usize / 5];
+        assert_eq!(measure(&short, &short), None);
+        let faint = vec![1e-6; SAMPLE_RATE as usize];
+        assert_eq!(measure(&faint, &faint), None);
     }
 
     #[test]
@@ -359,7 +468,7 @@ mod tests {
         };
         assert!(matches!(
             export(&song(), &Sounds::default(), &place, false, count),
-            Ended::Done(_)
+            Ended::Done { .. }
         ));
         for old in [None, Some("old")] {
             fs::remove_file(&place).unwrap();
@@ -502,13 +611,28 @@ mod tests {
                     let place = folder.0.join(format!("{notes}-{i}.wav"));
                     let started = Instant::now();
                     let ended = export(&song, &Sounds::default(), &place, false, &mut |_| true);
-                    assert!(matches!(ended, Ended::Done(_)), "{ended:?}");
+                    assert!(matches!(ended, Ended::Done { .. }), "{ended:?}");
                     started.elapsed()
                 })
                 .collect();
             times.sort();
             let (best, middle, worst) = (times[0], (times[4] + times[5]) / 2, times[9]);
             println!("{notes} notes: best {best:?}, middle {middle:?}, worst {worst:?}");
+        }
+    }
+
+    /// What measuring adds to an export of a 5-minute song. Run it with
+    /// `cargo test --release -p fq-app -- --ignored --nocapture measuring_takes`.
+    #[test]
+    #[ignore = "a measurement, which needs a release build"]
+    fn how_long_measuring_takes() {
+        let frames = 5 * 60 * SAMPLE_RATE as usize;
+        let sound: Vec<f32> = (0..frames).map(|i| 0.5 * (i as f32 * 0.13).sin()).collect();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let level = std::hint::black_box(measure(&sound, &sound));
+            println!("{:?}", started.elapsed());
+            assert!(level.is_some());
         }
     }
 

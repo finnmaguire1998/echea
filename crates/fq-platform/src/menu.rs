@@ -150,6 +150,8 @@ mod macos {
     /// The menu bar, for as long as this is kept.
     pub struct MenuBar {
         window: Retained<NSWindow>,
+        /// The app's name, for the items that say it.
+        app: &'static str,
         /// Items do not keep this alive.
         chooser: Retained<Chooser>,
         /// What the bar has now, and the system's menu for each.
@@ -165,7 +167,11 @@ mod macos {
         /// # Safety
         ///
         /// `view` must be the live `NSView` of a window.
-        pub unsafe fn new(view: NonNull<c_void>, chosen: impl Fn(usize) + 'static) -> Option<Self> {
+        pub unsafe fn new(
+            view: NonNull<c_void>,
+            app: &'static str,
+            chosen: impl Fn(usize) + 'static,
+        ) -> Option<Self> {
             let main = MainThreadMarker::new().expect("menus are only used on the main thread");
             // SAFETY: The caller promises that this is a live view.
             let view: &NSView = unsafe { view.cast().as_ref() };
@@ -176,6 +182,7 @@ mod macos {
             leave_out_extras(main);
             Some(Self {
                 window,
+                app,
                 chooser,
                 shown: Vec::new(),
                 main,
@@ -295,11 +302,15 @@ mod macos {
             let key = |key| Some(MenuKeys { key, shift: false });
             match item {
                 SystemItem::About => {
-                    self.named("About Echea", sel!(orderFrontStandardAboutPanel:), None)
+                    let name = format!("About {}", self.app);
+                    self.named(&name, sel!(orderFrontStandardAboutPanel:), None)
                 }
-                SystemItem::Hide => self.named("Hide Echea", sel!(hide:), key('h')),
+                SystemItem::Hide => {
+                    self.named(&format!("Hide {}", self.app), sel!(hide:), key('h'))
+                }
                 SystemItem::Quit => {
-                    let made = self.named("Quit Echea", sel!(performClose:), key('q'));
+                    let name = format!("Quit {}", self.app);
+                    let made = self.named(&name, sel!(performClose:), key('q'));
                     // SAFETY: Every window has this action, and an item forgets its target
                     // when the target goes away.
                     unsafe { made.setTarget(Some(&self.window)) };
