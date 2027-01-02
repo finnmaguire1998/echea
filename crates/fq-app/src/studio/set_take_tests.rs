@@ -486,3 +486,19 @@ fn stopping_early_keeps_the_pedal_when_no_note_was_played() {
         .any(|(_, clip)| clip.moves(MoveKind::Pedal).next().is_some());
     assert!(moves, "the pedal was kept");
 }
+
+#[test]
+fn a_note_played_just_before_the_end_is_kept_however_late_the_studio_looks() {
+    let mut t = Test::set_to(1).with_no_part();
+    t.shortcut('r');
+    t.wait(BAR - STEP);
+    t.play('a');
+    // The song passes the end of the take before the studio looks again.
+    t.listen(2 * STEP);
+    t.studio.update();
+    assert!(!t.is_recording());
+    t.lift('a');
+    t.wait(STEP);
+    assert_eq!(t.all_notes().len(), 1);
+    assert!(!t.studio.live.can_keep());
+}

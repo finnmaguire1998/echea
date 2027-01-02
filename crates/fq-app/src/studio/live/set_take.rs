@@ -171,7 +171,7 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Follows how far the song has got. Ends the take once it has had its bars.
+    /// Follows how far the song has got.
     pub(super) fn follow_set_take(&mut self) {
         if self.sound.count_left().is_some() {
             return;
@@ -217,6 +217,11 @@ impl<O: Output> Studio<O> {
                 take.done = Some(done + passed.max(0));
             }
         }
+    }
+
+    /// Ends a take that has had its bars. Take in what was played first, so that a note from
+    /// just before the end is not lost.
+    pub(super) fn end_full_set_take(&mut self) {
         let take = self.live.set.as_ref();
         if take.is_some_and(|take| take.done >= Some(take.length)) {
             self.end_set_take(true);

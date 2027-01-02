@@ -487,6 +487,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn stop_recording(&mut self) {
         // One of set length that is stopped here.
         self.follow_set_take();
+        self.end_full_set_take();
         self.end_set_take(false);
         self.live.recorder.stop(self.live.input_time);
         // Past the end, it stops at the next bar line.
@@ -496,6 +497,7 @@ impl<O: Output> Studio<O> {
     /// The song reached its end, so this does what Stop does.
     pub(super) fn song_ended(&mut self) {
         self.follow_set_take();
+        self.end_full_set_take();
         self.end_set_take(false);
         // The last input may have been long ago, and what was played since then counts.
         self.live.recorder.stop(now_nanos());
@@ -565,6 +567,7 @@ impl<O: Output> Studio<O> {
             }
         }
         self.follow_set_take();
+        self.end_full_set_take();
         self.live.recorder.catch_up(now_nanos());
         self.take_finished();
         let rubbed = self.rub_out();
