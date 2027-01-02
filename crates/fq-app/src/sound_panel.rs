@@ -1127,6 +1127,12 @@ impl SoundPanel {
         self.add
     }
 
+    /// "+ Effect on Main".
+    #[cfg(test)]
+    pub fn add_main_button(&self) -> WidgetId {
+        self.add_main
+    }
+
     /// The button of the drum kit's card that makes it into pads, if that card shows.
     pub fn turns_into_pads(&self, id: WidgetId) -> bool {
         self.has_instrument() && !self.is_rack && self.now().turn == Some(id)

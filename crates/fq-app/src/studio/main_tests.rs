@@ -57,6 +57,27 @@ fn pressing_main_shows_its_effects_and_add_puts_them_there() {
 }
 
 #[test]
+fn its_own_add_menu_adds_to_main_by_mouse_and_by_keyboard() {
+    let mut t = Test::with_main_in_view();
+    t.press_main();
+    let add = t.studio.sound_panel.add_main_button();
+    t.click_on(add);
+    let (_, popup) = t.studio.tree.popup().expect("the menu is open");
+    // The first item.
+    let point = [popup.x + 20.0, popup.y + 17.0];
+    t.drag(point, point);
+    assert_eq!(t.main_kinds().len(), 1);
+    t.studio.layout(t.size, &mut t.text);
+    let add = t.studio.sound_panel.add_main_button();
+    t.focus(add);
+    t.key(Key::Enter);
+    t.key(Key::Home);
+    t.key(Key::Enter);
+    assert_eq!(t.main_kinds().len(), 2);
+    assert_eq!(t.track_kinds(), 0);
+}
+
+#[test]
 fn main_takes_eight_effects_and_no_more() {
     let mut t = Test::with_main_in_view();
     t.press_main();

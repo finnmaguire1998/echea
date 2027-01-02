@@ -175,6 +175,16 @@ fn an_export_is_the_same_whatever_is_listened_to() {
         fs::read(folder.join(name)).unwrap()
     };
     let usual = exported(&mut t, "Usual.wav");
+    // A solo on a second, empty track, so that the other solo has a track to turn down.
+    // None of the solo is part of an export.
+    t.studio.run(
+        ActionId::AddTrack(fq_model::Track::SYNTH),
+        false,
+        &mut t.text,
+    );
+    let usual_of_two = exported(&mut t, "Two.wav");
+    assert!(usual_of_two == usual);
+    t.studio.run(ActionId::Solo, false, &mut t.text);
     for item in 1..ITEMS {
         t.studio
             .run(ActionId::Listen(item as u8), false, &mut t.text);

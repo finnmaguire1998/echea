@@ -9,6 +9,8 @@ The first version. It runs on macOS.
 ### Songs
 
 - Make, open and save songs, with a starter loop to play the first time.
+- Put effects over the whole song from "Main", and turn them all off and on to compare.
+- Hear a song as on a phone, a laptop or a small speaker, in mono or quietly, with Dim, and let a solo turn the other tracks down.
 - Open a recent song from the File menu or Find.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
