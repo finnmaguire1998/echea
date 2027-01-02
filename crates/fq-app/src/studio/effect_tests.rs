@@ -1109,6 +1109,42 @@ fn each_effects_card_fits_in_the_smallest_window() {
 }
 
 #[test]
+fn leave_room_for_the_bass_can_be_chosen_in_the_smallest_window() {
+    let kind = fq_devices::tone::ID;
+    let place = effect_presets(kind)
+        .iter()
+        .position(|setting| setting.name == "Leave room for the bass")
+        .unwrap();
+    for by in BOTH {
+        let mut t = Test::with_effects(0);
+        t.resize((640.0, 420.0));
+        t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        let list = t.studio.sound_panel.settings(0);
+        let [title, menu] =
+            [t.studio.sound_panel.name(Some(0)), list].map(|id| t.studio.tree.rect(id));
+        assert!(
+            title.x >= 0.0 && menu.x >= 0.0 && menu.x + menu.w <= 640.0,
+            "{title:?} {menu:?}"
+        );
+        assert!(title.x + title.w <= menu.x, "{title:?} {menu:?}");
+        t.press_it(list, by);
+        let (_, popup) = t.studio.tree.popup().expect("the list is open");
+        assert!(
+            popup.x >= 0.0
+                && popup.y >= 0.0
+                && popup.x + popup.w <= 640.0
+                && popup.y + popup.h <= 420.0,
+            "{popup:?}"
+        );
+        t.key(Key::Escape);
+        t.pick(list, place, by);
+        assert_eq!(t.value_of(list), place as f32);
+    }
+}
+
+#[test]
 fn a_ready_made_setting_sets_the_dials_in_one_step() {
     for (item, kind) in EFFECTS.into_iter().map(|e| e.1).enumerate() {
         // These have their settings in the menu. See `filter_tests` and `equaliser_tests`.

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use fq_devices::{
     drum_kit,
     effect_presets::effect_presets,
-    presets::{KITS, PRESETS, STARTING},
+    presets::{Category, KITS, PRESETS, STARTING},
     tone,
 };
 use fq_model::{
@@ -181,7 +181,9 @@ fn leave_room(song: &mut Song, track: TrackId) {
     }
 }
 
-fn test_song(bpm: f64, sounds: [&str; 5], now: bool) -> Song {
+/// With `now`, with the sounds of new tracks. With `tone` too, with the new Tone setting on
+/// the chords and the pad, which the app leaves to the user to add.
+fn test_song(bpm: f64, sounds: [&str; 5], now: bool, tone: bool) -> Song {
     let mut song = Song::default();
     song.apply(Command::SetTempo(Tempo::new(bpm).unwrap()))
         .unwrap();
@@ -192,7 +194,7 @@ fn test_song(bpm: f64, sounds: [&str; 5], now: bool) -> Song {
     let pad = add(&mut song, pad, chords(false), now);
     add(&mut song, tune, lead(), now);
     song.apply(Command::RemoveTrack(TrackId::new(0))).unwrap();
-    if now {
+    if tone {
         leave_room(&mut song, stabs);
         leave_room(&mut song, pad);
     }
@@ -326,8 +328,14 @@ fn the_kick_stays_in_the_middle_below_120_hertz() {
 #[test]
 fn the_four_test_songs_have_less_between_120_and_500_hertz() {
     for (number, (bpm, sounds)) in SONGS.into_iter().enumerate() {
-        let [before, after] = [false, true].map(|now| render(&test_song(bpm, sounds, now)));
-        let [was, is] = [&before, &after].map(between_120_and_500);
+        let [before, bare, after] = [(false, false), (true, false), (true, true)]
+            .map(|(now, tone)| render(&test_song(bpm, sounds, now, tone)));
+        let [was, alone, is] = [&before, &bare, &after].map(between_120_and_500);
+        println!(
+            "song {}, without the Tone setting: {:+.2} dB",
+            number + 1,
+            db(alone / was)
+        );
         let share = |sound: &[Vec<f32>; 2], band: f64| {
             100.0 * band / (energy(&sound[0]) + energy(&sound[1]))
         };
@@ -340,5 +348,46 @@ fn the_four_test_songs_have_less_between_120_and_500_hertz() {
             lost_in_mono(&after),
         );
         assert!(is < was, "song {}", number + 1);
+    }
+}
+
+/// At the same notes, as loud as each sound is. As a share of all that a sound is, the
+/// starting sound's low end is near that of the middle bass sound on low notes, which is
+/// printed too.
+#[test]
+fn the_starting_sound_has_less_low_end_than_the_bass_sounds() {
+    // The energy below 120 Hz, and its share of all.
+    let low_end = |name: &str, up: u8| {
+        let mut song = Song::default();
+        let (first, _) = song.tracks().next().unwrap();
+        let notes = bass().into_iter();
+        let notes = notes.map(|(pitch, at, length, hard)| (pitch + up, at, length, hard));
+        add(&mut song, name, notes.collect(), false);
+        song.apply(Command::RemoveTrack(first)).unwrap();
+        let [left, right] = render(&song);
+        let low = |side: &[f32]| energy(&filtered(&filtered(side, 120.0, true), 120.0, true));
+        let low = low(&left) + low(&right);
+        (low, low / (energy(&left) + energy(&right)))
+    };
+    let starting = PRESETS.iter().find(|preset| preset.id == STARTING).unwrap();
+    // The bass's own notes, and one and two octaves up, where chords are.
+    for up in [0, 12, 24] {
+        let (low, share) = low_end(starting.name, up);
+        let basses = PRESETS
+            .iter()
+            .filter(|preset| preset.category == Category::Bass)
+            .map(|preset| low_end(preset.name, up));
+        let (mut lows, mut shares): (Vec<_>, Vec<_>) = basses.unzip();
+        lows.sort_by(f64::total_cmp);
+        shares.sort_by(f64::total_cmp);
+        let middle = lows.len() / 2;
+        println!(
+            "{up} semitones up: {:+.1} dB below 120 Hz against the middle bass sound; \
+             share {:.0}%, bass {:.0}%",
+            db(low / lows[middle]),
+            100.0 * share,
+            100.0 * shares[middle],
+        );
+        assert!(low < lows[middle], "{up} semitones up");
     }
 }
