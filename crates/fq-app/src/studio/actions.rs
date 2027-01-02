@@ -16,6 +16,7 @@ use fq_ui::finder::{Finder, Row};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
     drop::Over,
@@ -266,6 +267,17 @@ pub fn timing_items(
     items.into()
 }
 
+/// What "More" beside the notes has after the timings, one for each touch of a MIDI
+/// keyboard. The chosen one has a tick.
+pub fn touch_items(chosen: Touch, shortcuts: &Shortcuts) -> Vec<MenuItem> {
+    let mut items = Touch::ALL.map(|touch| {
+        let item = MenuItem::new(touch.name()).ticked(touch == chosen);
+        with_keys(item, ActionId::Touch(touch), shortcuts)
+    });
+    items[0] = items[0].clone().line_above();
+    items.into()
+}
+
 fn timing_name(strength: Option<u8>) -> String {
     match strength {
         None => "Timing: as played".into(),
@@ -486,6 +498,9 @@ impl<O: Output> Studio<O> {
             ActionId::Note(NoteAction::Fit) if self.zooms_song(action) => "Show the whole song",
             ActionId::Note(action) => note_name(action),
             ActionId::Timing(strength) => return timing_name(strength),
+            ActionId::Touch(touch) => touch.name(),
+            ActionId::ConnectKnob => "Connect a knob",
+            ActionId::DisconnectKnob => "Disconnect knob",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -678,6 +693,8 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 (!self.sound_panel.has_panel(panel), "It is already added.")
             }
+            ActionId::ConnectKnob => return self.knob_refusal(false),
+            ActionId::DisconnectKnob => return self.knob_refusal(true),
             ActionId::AddWave if !self.sound_panel.is_synth() => {
                 (false, "Only the synth has waves.")
             }
@@ -1002,7 +1019,10 @@ impl<O: Output> Studio<O> {
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
-                actions.chain(TIMINGS.map(ActionId::Timing)).nth(item)
+                let mut actions = actions
+                    .chain(TIMINGS.map(ActionId::Timing))
+                    .chain(Touch::ALL.map(ActionId::Touch));
+                actions.nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
                 ToolKind::ALL.get(item).copied().map(ActionId::Reshape)
@@ -1363,6 +1383,9 @@ impl<O: Output> Studio<O> {
                     self.double_part(clip);
                 }
             }
+            ActionId::Touch(touch) => self.choose_touch(touch),
+            ActionId::ConnectKnob => self.knob_action(false),
+            ActionId::DisconnectKnob => self.knob_action(true),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);

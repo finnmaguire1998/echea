@@ -717,7 +717,7 @@ impl<O: Output> Studio<O> {
         self.apply(Command::ChangeTrack(id, info));
     }
 
-    fn set_volume(&mut self, place: usize, volume_db: f32) {
+    pub(super) fn set_volume(&mut self, place: usize, volume_db: f32) {
         self.change_info(place, |info| info.volume_db = volume_db);
         self.tracks.volume_changed = true;
         let track = self.song().tracks().nth(place);
