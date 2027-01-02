@@ -29,6 +29,7 @@ use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
 use fq_time::{Tempo, bar_start};
 
+use crate::mixer::Hearing;
 use crate::{click_file::Clicks, crew::Crew, midi::MIDI_KEYS};
 
 const CONFIG: StreamConfig = StreamConfig {
@@ -256,6 +257,8 @@ pub struct Sound<O> {
     live_news: VecDeque<LiveNews>,
     /// The pads that are soloed, which is not part of the song.
     solo_pads: BTreeSet<PadId>,
+    /// How the song is listened to.
+    hearing: Hearing,
     /// The last short note that was asked for while the device was opening: its track,
     /// pitch and velocity.
     unsent_preview: Option<(TrackId, u8, u8)>,
@@ -367,6 +370,12 @@ impl Link {
     }
 }
 
+fn apply_hearing(band: &mut Band, hearing: Hearing) {
+    band.set_listening(hearing.listening);
+    band.set_dim(hearing.dim);
+    band.set_solo_quiet(hearing.solo_quiet);
+}
+
 impl<O: Output> Sound<O> {
     pub fn new(output: O) -> Self {
         let (midi_sender, midi) = live_queue();
@@ -401,6 +410,7 @@ impl<O: Output> Sound<O> {
             live_news: VecDeque::new(),
             unsent_preview: None,
             solo_pads: BTreeSet::new(),
+            hearing: Hearing::default(),
             unsent_audition: None,
             phrase: None,
             file: None,
@@ -768,6 +778,19 @@ impl<O: Output> Sound<O> {
     }
 
     /// Measures the sound after each effect on the whole song, or not.
+    /// Listens to the song in this way from now on. It changes nothing in the song.
+    pub fn hear_as(&mut self, hearing: Hearing, song: &Song) {
+        if self.hearing == hearing {
+            return;
+        }
+        self.hearing = hearing;
+        if let Some(link) = &mut self.link {
+            apply_hearing(&mut link.band, hearing);
+            link.unsent = true;
+        }
+        self.send(song);
+    }
+
     pub fn watch_main(&mut self, on: bool) {
         self.watches_main = on;
         if let Some(link) = &mut self.link {
@@ -1636,6 +1659,7 @@ impl<O: Output> Sound<O> {
         band.set_metronome(self.clicks_with_song());
         band.set_click_gain(self.clicks.level);
         band.set_solo_pads(self.solo_pads.clone());
+        apply_hearing(&mut band, self.hearing);
         band.watch_levels(self.watched);
         band.watch_main(self.watches_main);
         band.set_file_volume(self.file_volume);

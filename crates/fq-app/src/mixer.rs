@@ -12,6 +12,7 @@ use fq_ui::{
     button::Button,
     fader::{self, Fader},
     look,
+    menu::{MenuButton, MenuItem},
     meter::{self, Levels, Meter},
     slider::Slider,
     tree::{
@@ -29,6 +30,7 @@ use crate::{
     song_area::draw_text,
     track_list::{mute_button, shorten},
 };
+use fq_engine::listen::Listening;
 
 const STRIP: f32 = 84.0;
 const BETWEEN: f32 = 4.0;
@@ -55,6 +57,78 @@ const LINE: f32 = 1.0;
 const PAN_STEP: f64 = 1.0;
 /// How many widgets each strip has.
 const EACH: usize = 6 + fx::WIDGETS;
+/// The Listen menu's choices, in its order, with what the button says.
+const CHOICES: [(Listening, &str, &str); 6] = [
+    (Listening::Normal, "Normal", "Listen"),
+    (Listening::Phone, "Phone", "Phone"),
+    (Listening::Laptop, "Laptop", "Laptop"),
+    (Listening::SmallSpeaker, "Small speaker", "Speaker"),
+    (Listening::Mono, "Mono", "Mono"),
+    (Listening::Quiet, "Quiet", "Quiet"),
+];
+
+/// Where Dim stands in that menu, after the choices. The other solo is after it.
+pub const DIM_ITEM: usize = CHOICES.len();
+pub const SOLO_ITEM: usize = DIM_ITEM + 1;
+
+/// How the song is listened to, which is no part of it. The app opens with all of it off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hearing {
+    pub listening: Listening,
+    /// Everything is turned down while someone talks.
+    pub dim: bool,
+    /// A solo turns the other tracks down instead of off.
+    pub solo_quiet: bool,
+}
+
+impl Hearing {
+    /// The choice at this place of the menu.
+    pub fn choice(item: usize) -> Option<Listening> {
+        CHOICES.get(item).map(|(choice, ..)| *choice)
+    }
+
+    /// What is on, to say below the window, if anything is.
+    pub fn says(&self) -> Option<&'static str> {
+        use Listening::{Laptop, Mono, Normal, Phone, Quiet, SmallSpeaker};
+        Some(match (self.listening, self.dim) {
+            (Normal, false) => return None,
+            (Normal, true) => "Dim is on, so everything is turned down. Exports are not changed.",
+            (Phone, false) => "Listening as on a phone. Exports are not changed.",
+            (Phone, true) => "Listening as on a phone, with Dim on. Exports are not changed.",
+            (Laptop, false) => "Listening as on a laptop. Exports are not changed.",
+            (Laptop, true) => "Listening as on a laptop, with Dim on. Exports are not changed.",
+            (SmallSpeaker, false) => "Listening as on a small speaker. Exports are not changed.",
+            (SmallSpeaker, true) => {
+                "Listening as on a small speaker, with Dim on. Exports are not changed."
+            }
+            (Mono, false) => "Listening in mono. Exports are not changed.",
+            (Mono, true) => "Listening in mono, with Dim on. Exports are not changed.",
+            (Quiet, false) => "Listening quietly. Exports are not changed.",
+            (Quiet, true) => "Listening quietly, with Dim on. Exports are not changed.",
+        })
+    }
+}
+
+fn listen_items(hearing: Hearing) -> Vec<MenuItem> {
+    let choices = CHOICES
+        .iter()
+        .map(|(choice, name, _)| MenuItem::new(*name).ticked(*choice == hearing.listening));
+    choices
+        .chain([
+            MenuItem::new("Dim").line_above().ticked(hearing.dim),
+            MenuItem::new("Solo turns the others down")
+                .line_above()
+                .ticked(hearing.solo_quiet),
+        ])
+        .collect()
+}
+
+fn listen_button() -> MenuButton {
+    MenuButton::new("Listen", listen_items(Hearing::default()))
+        .width(MAIN - 16.0)
+        .about("Hear the song as on a phone, in mono or quietly. It is never part of an export.")
+}
+
 /// The least height of a volume for the effects to have lines of their own.
 const LEAST_FADER: f32 = 140.0;
 
@@ -106,6 +180,8 @@ pub enum Request {
     ChooseMain,
     /// Let the sound pass those effects, or go through them again.
     CompareMain,
+    /// An item of the Listen menu.
+    Listen(usize),
     /// Forget the highest level of the song.
     ClearPeak,
     /// Remove the mark from the meter of a track.
@@ -163,6 +239,8 @@ impl StripIds {
 pub struct MainIds {
     pub name: WidgetId,
     pub compare: WidgetId,
+    /// How the song is listened to.
+    pub listen: WidgetId,
     pub fader: WidgetId,
     pub meter: WidgetId,
     pub peak: WidgetId,
@@ -206,6 +284,7 @@ impl Mixer {
             .collect();
         let main = MainIds {
             name: tree.add(area, main_button(false)),
+            listen: tree.add(area, listen_button()),
             compare: tree.add(area, compare_button(true)),
             fader: tree.add(area, Fader::new("Main volume", 0.0)),
             peak: tree.add(area, Peak::default()),
@@ -257,6 +336,20 @@ impl Mixer {
             ]
         });
         strips.chain([(self.main.fader, Target::MainVolume, None)])
+    }
+
+    /// Shows how the song is listened to, on the Listen button and in its menu.
+    pub fn show_hearing(&self, tree: &mut Tree, hearing: Hearing) {
+        let listen = get::<MenuButton>(tree, self.main.listen);
+        listen.set_items(listen_items(hearing));
+        let choice = CHOICES.iter().find(|(one, ..)| *one == hearing.listening);
+        let face = match (choice, hearing.dim) {
+            (Some((Listening::Normal, ..)), true) | (None, true) => "Dim".into(),
+            (Some((_, _, face)), true) => format!("{face}, dim"),
+            (Some((_, _, face)), false) => (*face).into(),
+            (None, false) => "Listen".into(),
+        };
+        listen.set_face(face);
     }
 
     /// Shows the song's tracks as they are now.
@@ -336,6 +429,12 @@ impl Mixer {
         }
         if id == self.main.name {
             return (*action == Action::Pressed).then_some(Request::ChooseMain);
+        }
+        if id == self.main.listen {
+            return match action {
+                Action::Chosen(item) => Some(Request::Listen(*item)),
+                _ => None,
+            };
         }
         if id == self.main.compare {
             return (*action == Action::Pressed).then_some(Request::CompareMain);
@@ -617,7 +716,7 @@ struct Area {
 
 impl Widget for Area {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [strips, name, compare, fader, peak, meter] = ctx.children()[..] else {
+        let [strips, name, listen, compare, fader, peak, meter] = ctx.children()[..] else {
             return max;
         };
         let main = max.w - MARGIN - MAIN;
@@ -629,6 +728,9 @@ impl Widget for Area {
         let height = rows.height(max.h);
         ctx.layout_child(name, Size::new(MAIN - 16.0, NAME));
         ctx.place_child(name, main + 8.0, 0.0);
+        // Where the other strips have their pan.
+        ctx.layout_child(listen, Size::new(MAIN - 16.0, PAN));
+        ctx.place_child(listen, main + 8.0, rows.pan);
         // Where the other strips have Mute and Solo.
         let buttons = rows.pan + PAN + (BUTTONS - look::CONTROL_HEIGHT) / 2.0;
         ctx.layout_child(compare, Size::new(MAIN - 16.0, look::CONTROL_HEIGHT));

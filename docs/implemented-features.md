@@ -86,6 +86,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
 - Each strip lists its track's effects. Press a dot to turn one off or on, or a name to open its card. Drag a name to change the order or to move it to another track (Option copies it), and add one with "+". With the keyboard, ⌘ and an arrow moves the chosen name. In a low window the list is one line with a menu.
 - Put up to 8 effects over the whole song: click "Main", and the Sound tab shows them. They act after the tracks and before the main volume, are saved with the song and are part of an export. The metronome and the sounds you try out do not go through them. "Before" on Main turns them all off, or on again, to compare.
+- Hear the song as on a phone, a laptop or a small speaker, in mono or quietly, from "Listen" on Main. "Dim" turns everything down while you talk, and solo can turn the other tracks down instead of off. None of this is saved in the song or part of an export, and it is all off when the app opens. The phone, laptop and small speaker are examples made from a few filters, not copies of any device.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 

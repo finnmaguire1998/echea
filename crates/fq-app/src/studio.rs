@@ -49,7 +49,7 @@ use crate::{
     label::Label,
     loader::{Loader, Wait},
     midi::Keyboards,
-    mixer::Mixer,
+    mixer::{Hearing, Mixer},
     move_lane::Lane,
     muted_file,
     new_sound_file::{self, NewSound},
@@ -476,6 +476,8 @@ pub struct Studio<O> {
     words: words::Words,
     /// The tracks to hear instead of all. It is no part of the song.
     solo: BTreeSet<TrackId>,
+    /// How the song is listened to, which the app forgets when it closes.
+    hearing: Hearing,
     live: Live,
     /// Reads sound files, and has every sound that is ready.
     loader: Loader,
@@ -758,6 +760,7 @@ impl<O: Output> Studio<O> {
             mixer,
             words: words.expect("the words were just added"),
             solo: BTreeSet::new(),
+            hearing: Hearing::default(),
             live: Live::default(),
             loader: Loader::new(),
             hovering: None,
@@ -2634,7 +2637,9 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        // The way of listening comes first, because a solo also shows on its track.
+        let news = news.or(unkept).or(self.hearing.says());
+        let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -3248,13 +3253,15 @@ mod length_tests;
 #[cfg(test)]
 mod limiter_tests;
 #[cfg(test)]
+mod listen_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
-mod loudness_tests;
-#[cfg(test)]
 mod loudness_match_tests;
+#[cfg(test)]
+mod loudness_tests;
 #[cfg(test)]
 mod main_tests;
 #[cfg(test)]

@@ -520,6 +520,23 @@ impl<O: Output> Studio<O> {
             }
             ActionId::ClearPeak => "Clear the peak",
             ActionId::ShowMain => "Show Main's effects",
+            ActionId::Listen(item) => match item {
+                0 => "Listen as usual",
+                1 => "Listen as on a phone",
+                2 => "Listen as on a laptop",
+                3 => "Listen as on a small speaker",
+                4 => "Listen with both sides together",
+                5 => "Listen quietly",
+                6 => return either(self.hearing.dim, "Turn Dim off", "Turn Dim on"),
+                _ => {
+                    let quiet = self.hearing.solo_quiet;
+                    return either(
+                        quiet,
+                        "Solo turns the others off",
+                        "Solo turns the others down",
+                    );
+                }
+            },
             ActionId::CompareMain => {
                 let on = self.song().main_effects_on();
                 return either(!on, "Turn Main's effects on", "Turn Main's effects off");
@@ -1072,6 +1089,9 @@ impl<O: Output> Studio<O> {
         match self.mixer.respond(id, action) {
             Some(Request::ChooseMain) => return Some(ActionId::ShowMain),
             Some(Request::CompareMain) => return Some(ActionId::CompareMain),
+            Some(Request::Listen(item)) => {
+                return u8::try_from(item).ok().map(ActionId::Listen);
+            }
             Some(Request::Mute(_)) => return Some(ActionId::MuteTrack),
             Some(Request::Solo(_)) => return Some(ActionId::Solo),
             Some(Request::Effect(place, asked)) => {
@@ -1498,6 +1518,7 @@ impl<O: Output> Studio<O> {
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::ShowMain => self.choose_main(),
             ActionId::CompareMain => self.compare_main(),
+            ActionId::Listen(item) => self.listen_choice(usize::from(item)),
             ActionId::Expand => {
                 let expanded = self.shell().is_expanded();
                 self.set_expanded(!expanded);

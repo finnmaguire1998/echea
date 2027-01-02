@@ -4,6 +4,7 @@ use fq_engine::meter::Peak;
 use fq_model::TrackInfo;
 
 use super::*;
+use crate::mixer::{DIM_ITEM, Hearing, SOLO_ITEM};
 use crate::{
     control,
     mixer::Request,
@@ -36,6 +37,7 @@ impl<O: Output> Studio<O> {
             Request::Pan(place, pan) => self.set_pan(place, pan),
             Request::MainVolume(volume_db) => self.set_main_volume(volume_db),
             Request::ChooseMain => self.choose_main(),
+            Request::Listen(item) => self.listen_choice(item),
             Request::CompareMain => {
                 self.compare_main();
                 self.free_space(event, text);
@@ -95,6 +97,32 @@ impl<O: Output> Studio<O> {
         self.note_message = Some(message.into());
     }
 
+    /// Does what the item at this place of the Listen menu says.
+    pub(super) fn listen_choice(&mut self, item: usize) {
+        match (Hearing::choice(item), item) {
+            (Some(listening), _) => self.hear_as(Hearing {
+                listening,
+                ..self.hearing
+            }),
+            (None, DIM_ITEM) => self.hear_as(Hearing {
+                dim: !self.hearing.dim,
+                ..self.hearing
+            }),
+            (None, SOLO_ITEM) => self.hear_as(Hearing {
+                solo_quiet: !self.hearing.solo_quiet,
+                ..self.hearing
+            }),
+            _ => {}
+        }
+    }
+
+    fn hear_as(&mut self, hearing: Hearing) {
+        self.hearing = hearing;
+        self.sound.hear_as(hearing, self.history.song());
+        let song = self.song().clone();
+        self.show_strips(&song);
+    }
+
     pub(super) fn set_main_volume(&mut self, volume_db: f32) {
         self.apply(Command::SetMainVolume(volume_db));
         // A double click joins the step of the click before it.
@@ -134,6 +162,7 @@ impl<O: Output> Studio<O> {
         let (can_paste, main) = (self.sound_panel.can_paste, self.sound_panel.shows_main());
         self.mixer
             .show(&mut self.tree, song, chosen, &self.solo, can_paste, main);
+        self.mixer.show_hearing(&mut self.tree, self.hearing);
         let panel = self.mixer.panel();
         if panel.focus != self.ids.mixer.focus {
             self.ids.mixer = panel;
@@ -207,6 +236,9 @@ impl<O: Output> Studio<O> {
 
     /// What to say while solo is on.
     pub(super) fn solo_text(&self) -> Option<String> {
+        if self.hearing.solo_quiet && !self.solo.is_empty() {
+            return Some("The tracks that are not soloed are turned down.".into());
+        }
         match self.solo.len() {
             0 => None,
             1 => {

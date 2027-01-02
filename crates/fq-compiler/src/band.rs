@@ -29,6 +29,7 @@ use fq_engine::conductor::{Conductor, ConductorControls};
 use fq_engine::dealer::Dealer;
 use fq_engine::device::{Device, DeviceKind};
 use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
+use fq_engine::listen::Listening;
 use fq_engine::live::LiveReceiver;
 use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
@@ -162,7 +163,10 @@ fn build(
         fixed: vec![(CONDUCTOR, Box::new(node)), (MAIN, Box::new(main_node))],
         main,
         main_gain: 1.0,
+        listening: Listening::Normal,
+        dim: false,
         solo: BTreeSet::new(),
+        solo_quiet: false,
         solo_pads: BTreeSet::new(),
         plan_unsent: true,
         sent_nodes: Vec::new(),
@@ -218,6 +222,11 @@ pub struct Band {
     /// The tracks to hear instead of all, if any of them is in the song.
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
+    /// How the final sound is listened to, which is no part of the song.
+    listening: Listening,
+    dim: bool,
+    /// Whether a solo turns the other tracks down instead of off.
+    solo_quiet: bool,
     solo_pads: BTreeSet<PadId>,
     /// The engine does not have the latest list of nodes yet.
     plan_unsent: bool,
@@ -740,7 +749,8 @@ impl Band {
                 let Some(track) = song.track(id) else {
                     continue;
                 };
-                member.channel.set_gain(gain(&self.solo, song, id, track));
+                let solo = (&self.solo, self.solo_quiet);
+                member.channel.set_gain(gain(solo, song, id, track));
                 member.channel.set_pan(track.info().pan);
                 let player = &mut member.player;
                 let send = |id, value| player.set_parameter(id, value).is_ok();
@@ -1043,6 +1053,24 @@ impl Band {
         self.click_gain = gain;
     }
 
+    /// Listens to the final sound in this way from now on. It changes nothing in the song.
+    pub fn set_listening(&mut self, listening: Listening) {
+        self.listening = listening;
+        self.main.set_listening(listening);
+    }
+
+    /// Turns what is heard down while this is on.
+    pub fn set_dim(&mut self, dim: bool) {
+        self.dim = dim;
+        self.main.set_dim(dim);
+    }
+
+    /// Whether a solo turns the other tracks down instead of off. The next
+    /// [`update`](Self::update) sends it.
+    pub fn set_solo_quiet(&mut self, quiet: bool) {
+        self.solo_quiet = quiet;
+    }
+
     /// Only these tracks are heard, even if they are muted. If none of them is in the song,
     /// all that are not muted are heard. The next [`update`](Self::update) sends it. It is
     /// only for listening, and no part of the song.
@@ -1158,6 +1186,8 @@ impl Band {
         if self.sent_plans == 0 {
             // Nothing was heard yet, so the song starts at its volume and does not glide there.
             let (node, controls) = MainOutput::new(self.sample_rate.into(), gain);
+            controls.set_listening(self.listening);
+            controls.set_dim(self.dim);
             if let Some((_, main)) = self.fixed.iter_mut().find(|(id, _)| *id == MAIN) {
                 (*main, self.main) = (Box::new(node), controls);
             }
@@ -1481,7 +1511,8 @@ impl Band {
         });
         for (id, track) in song.tracks() {
             if !self.has_failed(id) && self.member(id).is_none_or(|member| member.leaving) {
-                let mix = (gain(&self.solo, song, id, track), track.info().pan);
+                let solo = (&self.solo, self.solo_quiet);
+                let mix = (gain(solo, song, id, track), track.info().pan);
                 if track.kind() == Track::RACK {
                     let (dealer, controls) = Dealer::new();
                     let mut member = self.new_member(Some(id), track.kind(), Box::new(dealer), mix);
@@ -1885,10 +1916,16 @@ fn heard(solo: &BTreeSet<TrackId>, song: &Song, id: TrackId, track: &Track) -> b
     }
 }
 
-/// How loud a track is, where 1 leaves the sound as it is.
-fn gain(solo: &BTreeSet<TrackId>, song: &Song, id: TrackId, track: &Track) -> f32 {
+/// A solo that turns the others down leaves them 20 dB quieter.
+const NOT_SOLOED: f32 = 0.1;
+
+/// How loud a track is, where 1 leaves the sound as it is. `quiet` is whether a solo turns
+/// the other tracks down rather than off.
+fn gain((solo, quiet): (&BTreeSet<TrackId>, bool), song: &Song, id: TrackId, track: &Track) -> f32 {
     if heard(solo, song, id, track) {
         volume(track.info().volume_db)
+    } else if quiet && !track.info().muted {
+        volume(track.info().volume_db) * NOT_SOLOED
     } else {
         0.0
     }
@@ -2123,6 +2160,39 @@ mod tests {
         change(&mut song, bass, |info| info.muted = true);
         assert!(solo(&song, &[bass]) == alone);
         assert!(render(&song, 256) != alone);
+    }
+
+    #[test]
+    fn a_solo_can_turn_the_other_tracks_down_instead_of_off() {
+        let (mut song, bass, melody) = two_tracks();
+        let alone = |without| {
+            let mut song = song.clone();
+            song.apply(Command::RemoveTrack(without)).unwrap();
+            render(&song, 256)
+        };
+        let (low, high) = (alone(melody), alone(bass));
+        let quiet_solo = |song: &Song| {
+            let mut playback = playback(RATE, 256, synth);
+            playback.band.set_solo(BTreeSet::from([bass]));
+            playback.band.set_solo_quiet(true);
+            playback.band.play_from(0);
+            assert_eq!(playback.band.update(song, &Sounds::default()), Ok(true));
+            let (mut left, mut right) = (vec![0.0; 140_000], vec![0.0; 140_000]);
+            for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+                playback.engine.render(left, right);
+            }
+            (left, right)
+        };
+        // The other one is 20 dB down.
+        let (left, _) = quiet_solo(&song);
+        let far =
+            |(place, sample): (usize, &f32)| (sample - low.0[place] - high.0[place] * 0.1).abs();
+        let worst = left.iter().enumerate().map(far).fold(0.0, f32::max);
+        assert!(worst < 1e-6, "{worst}");
+        assert!(left != low.0);
+        // Mute still means off.
+        change(&mut song, melody, |info| info.muted = true);
+        assert!(quiet_solo(&song) == low);
     }
 
     #[test]

@@ -128,7 +128,10 @@ impl Path {
         let low_cut = |hertz| Biquad::new(sample_rate, hertz, true);
         let high_cut = |hertz| Biquad::new(sample_rate, hertz, false);
         let (filters, gain) = match choice {
-            Listening::Phone => ([low_cut(450.0), low_cut(450.0), high_cut(7_000.0)], PHONE_GAIN),
+            Listening::Phone => (
+                [low_cut(450.0), low_cut(450.0), high_cut(7_000.0)],
+                PHONE_GAIN,
+            ),
             Listening::Laptop => (
                 [low_cut(180.0), low_cut(180.0), high_cut(13_000.0)],
                 LAPTOP_GAIN,
@@ -164,9 +167,10 @@ impl Path {
             Listening::Phone | Listening::Laptop | Listening::SmallSpeaker => {
                 let mut out = [0.0; 2];
                 for (side, (out, input)) in out.iter_mut().zip(sides).enumerate() {
-                    let filtered = self.filters.iter_mut().fold(f64::from(input), |x, filter| {
-                        filter.next(side, x)
-                    });
+                    let filtered = self
+                        .filters
+                        .iter_mut()
+                        .fold(f64::from(input), |x, filter| filter.next(side, x));
                     // Filters and the gain can lift a peak past full level.
                     *out = within_full_level(filtered as f32 * self.gain);
                 }
@@ -353,7 +357,12 @@ mod tests {
     fn a_filter_falls_silent_after_the_sound() {
         let mut listener = Listener::new(RATE);
         let choice = Listening::Phone;
-        hear(&mut listener, choice, false, tone(1_000.0, 4_800, [0.5, 0.5]));
+        hear(
+            &mut listener,
+            choice,
+            false,
+            tone(1_000.0, 4_800, [0.5, 0.5]),
+        );
         let silence = (vec![0.0; 48_000], vec![0.0; 48_000]);
         let out = hear(&mut listener, choice, false, silence);
         assert!(out.0[24_000..].iter().all(|sample| *sample == 0.0));

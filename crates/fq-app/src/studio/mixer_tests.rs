@@ -319,7 +319,7 @@ fn tab_goes_through_the_chosen_strip_and_then_main() {
     let chosen = [add, pan, mute, strip.solo, strip.fader];
     for id in chosen
         .into_iter()
-        .chain([main.name, main.compare, main.fader])
+        .chain([main.name, main.listen, main.compare, main.fader])
     {
         t.key(Key::Tab);
         assert_eq!(t.focused(), Some(id));

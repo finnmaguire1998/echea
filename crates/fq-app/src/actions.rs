@@ -270,6 +270,9 @@ pub enum ActionId {
     ShowMain,
     /// Turn all of the effects on the whole song off or on, to compare.
     CompareMain,
+    /// Listen to the song in the way at this place of the Listen menu, or turn Dim or the
+    /// other solo on and off, which follow the ways.
+    Listen(u8),
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
     /// How tall the chosen track's row is.
@@ -383,6 +386,14 @@ pub fn all() -> Vec<ActionId> {
         ClearPeak,
         ShowMain,
         CompareMain,
+        Listen(0),
+        Listen(1),
+        Listen(2),
+        Listen(3),
+        Listen(4),
+        Listen(5),
+        Listen(6),
+        Listen(7),
         Expand,
         ShowKeys,
         Instruments,
@@ -570,6 +581,16 @@ impl ActionId {
             Self::ClearPeak => "view.clear_peak",
             Self::ShowMain => "view.main_effects",
             Self::CompareMain => "song.compare_main",
+            Self::Listen(item) => match item {
+                0 => "listen.normal",
+                1 => "listen.phone",
+                2 => "listen.laptop",
+                3 => "listen.small_speaker",
+                4 => "listen.mono",
+                5 => "listen.quiet",
+                6 => "listen.dim",
+                _ => "listen.solo_quiet",
+            },
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
             Self::Instruments => "view.instruments",
@@ -776,6 +797,7 @@ impl ActionId {
             | Self::ClearPeak
             | Self::ShowMain
             | Self::CompareMain
+            | Self::Listen(_)
             | Self::Expand
             | Self::ShowKeys
             | Self::Instruments
@@ -900,6 +922,7 @@ impl ActionId {
             Self::ClearPeak => "meter reset loud clip",
             Self::ShowMain => "bus whole song effects",
             Self::CompareMain => "bypass before after whole song",
+            Self::Listen(_) => "monitor check speakers headphones",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
             Self::Instruments => "panel browser sounds library presets",
@@ -1625,6 +1648,14 @@ mod tests {
             "view.clear_peak",
             "view.main_effects",
             "song.compare_main",
+            "listen.normal",
+            "listen.phone",
+            "listen.laptop",
+            "listen.small_speaker",
+            "listen.mono",
+            "listen.quiet",
+            "listen.dim",
+            "listen.solo_quiet",
             "view.expand",
             "view.keys",
             "view.instruments",
