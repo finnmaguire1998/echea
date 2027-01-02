@@ -22,7 +22,7 @@ This describes what exists. Anything not built yet is marked as planned, with it
                stretch, export     └─────────────────┘  └─────────────────┘
 ```
 
-**Not built yet:** level meters, disk streaming, recording sound, plugin processes, and every background job shown except export.
+**Not built yet:** level meters, disk streaming, the parts of recording sound that people see and that songs store, plugin processes, and every background job shown except export.
 
 **The main rule:** the document is the only source of truth. The UI never changes audio state directly, and the audio threads never read the document. The plan compiler is the only bridge between them.
 
@@ -36,15 +36,15 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 |---|---|---|
 | `time` | Ticks, tempo, the grid, and how long a tick lasts in samples. Planned: tempo changes | yes, checked |
 | `model` | Document, commands, undo | yes, checked |
-| `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files. Planned: DAWproject | yes, checked |
+| `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files, and recordings that survive a crash. Planned: DAWproject | yes, checked |
 | `dsp` | Filters, oscillators, envelopes, noise, resampling (live, and of whole files), oversampling, loudness, and how strong each frequency in a sound is. Planned: SIMD | yes, checked |
 | `devices` | Built-in instruments and effects | yes, checked |
-| `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
+| `engine` | Building and running render plans, scheduler, transport, note playback, sound from an input, recording, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
-| `media` | Reads whole sound files into memory, for the sampler, recorded instruments and the timeline, and finds where each is loud and quiet, for drawing it. Planned: streaming and time-stretch | yes, checked |
-| `maker` | For the instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` and `dsp` | yes, checked |
+| `media` | Reads whole sound files into memory, for the sampler, recorded instruments and the timeline, and finds where each is loud and quiet, for drawing it. Writes recordings, on a thread of its own, with `engine` and `format`. Planned: streaming and time-stretch | yes, checked |
+| `maker` | For the instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` and `dsp` itself | yes, checked |
 | `master` | For the mastering app: a release and its file, the effects that each song goes through, and bringing each to the same loudness. Uses only `dsp`, `devices` and `engine` | yes, checked |
-| `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
+| `platform` | Sound output and input, permission to use the microphone, a pretend sound device for tests, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
 | `window` | Passes a window's input, typed text and the clipboard to `ui` | no |
@@ -126,6 +126,23 @@ pub trait Device: Send {
 ```
 
 Parameters declare range, unit, curve and smoothing once. The app's controls read that declaration, and saved songs refer to parameters by its permanent IDs. Automation, modulation and MIDI learn are planned to read it too.
+
+## Recording sound
+
+Sound goes from an input to a file in four steps. None of them waits for the next.
+
+1. **`platform`** opens the input on a thread of its own. The device's audio thread hands over each block with the time at which it was captured. An input is known by the lasting id that macOS gives it. One that is not connected is waited for, and no other takes its place.
+2. **`engine`** brings the sound into step with what plays. If the input and output are one device, every sample passes unchanged. If each has a clock of its own, they drift apart, so the input is resampled by a tiny, changing amount. From there on, each sample has a place in the song.
+3. **The record node**, in the track's graph, decides on the exact sample what is recorded and what is heard. It sends the sound to a lock-free queue that holds ten seconds, with marks that say where playback started, jumped and stopped, where a pass of the loop began, and what was lost.
+4. **The recorder**, in `media`, keeps the last two minutes in memory and writes what was asked for. Nothing reaches the disk unless someone records, or keeps what they just played. Disarming the track forgets it.
+
+- **Landing in time:** a singer hears the song late, by the output's delay, and the microphone adds its own. The recorder moves the sound back by both. It notes where the sound was captured and how far it moved, so that a wrong delay can be put right later without recording again. What came just before and after is in the file too.
+- **One file for each recording:** it holds every pass of a loop, and each take is a stretch of it. Files have 24 bits.
+- **Crashes:** the length in the file is updated about once a second. After a crash, opening the file finds the rest by its size. From 4 GB on, it becomes an RF64 file, which allows more.
+- **A full disk:** the recorder warns when under 30 minutes are left, and stops while 256 MB are still free.
+- **Lost sound** is counted, and silence takes its place, so that everything after it stays in time.
+
+The pretend device in `platform` plays into its own microphone with a known delay. Tests use it to check that recordings land on the exact sample.
 
 ## Media
 
