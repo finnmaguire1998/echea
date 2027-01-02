@@ -79,6 +79,8 @@ struct Shared {
     /// Whether the channel has been silent for a while, and is not asked to be louder.
     silent: AtomicBool,
     bad_samples: AtomicU64,
+    /// Whether anyone wants the level. On unless it is turned off.
+    metered: AtomicBool,
     meter: Meter,
 }
 
@@ -122,6 +124,15 @@ impl ChannelControls {
     pub fn bad_samples(&self) -> u64 {
         // Relaxed: this value stands alone.
         self.shared.bad_samples.load(Ordering::Relaxed)
+    }
+
+    /// Whether to measure the level. A channel that nobody watches costs nothing for it.
+    /// What was measured before is forgotten. On to begin with.
+    pub fn set_metered(&self, on: bool) {
+        // Relaxed: this value stands alone.
+        if self.shared.metered.swap(on, Ordering::Relaxed) != on {
+            self.shared.meter.take();
+        }
     }
 
     /// The highest level since the last call, after the volume and pan. Never busy.
@@ -189,6 +200,7 @@ impl Channel {
             pan: AtomicU32::new(0.0_f32.to_bits()),
             silent: AtomicBool::new(false),
             bad_samples: AtomicU64::new(0),
+            metered: AtomicBool::new(true),
             meter: Meter::default(),
         });
         let controls = ChannelControls { shared };
@@ -249,7 +261,10 @@ impl Node for Channel {
                         *right = finite_or_silent(to_right, &mut bad);
                     }
                 }
-                self.shared.meter.note(Peak::of(left, right));
+                // Relaxed: this value stands alone.
+                if self.shared.metered.load(Ordering::Relaxed) {
+                    self.shared.meter.note(Peak::of(left, right));
+                }
                 if bad > 0 {
                     // Relaxed: this value stands alone.
                     self.shared.bad_samples.fetch_add(bad, Ordering::Relaxed);
@@ -426,6 +441,19 @@ mod tests {
             state as f32 / u32::MAX as f32 * 2.0 - 1.0
         };
         (0..frames).map(|_| next()).collect()
+    }
+
+    #[test]
+    fn a_channel_that_nobody_watches_measures_nothing() {
+        let (mut channel, controls) = Channel::new(RATE, 1.0, 0.0);
+        let sound = [0.5; 64];
+        controls.set_metered(false);
+        run(&mut channel, &[(&sound, &sound)], 64);
+        assert_eq!(controls.take_peak(), Peak::default());
+        controls.set_metered(true);
+        assert_eq!(controls.take_peak(), Peak::default(), "nothing from before");
+        run(&mut channel, &[(&sound, &sound)], 64);
+        assert_eq!(controls.take_peak().left, 0.5);
     }
 
     #[test]

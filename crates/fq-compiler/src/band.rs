@@ -184,6 +184,7 @@ fn build(
         old_news: VecDeque::new(),
         failed: Vec::new(),
         watched: None,
+            metered_pads: BTreeSet::new(),
     };
     Playback {
         engine,
@@ -262,6 +263,8 @@ pub struct Band {
     failed: Vec<(Option<TrackId>, String)>,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// The drum racks whose pads are measured.
+    metered_pads: BTreeSet<TrackId>,
 }
 
 /// A sound that is being tried, and what still has to be played.
@@ -809,6 +812,7 @@ impl Band {
         }
         // New instruments and effects are watched too.
         self.watch_levels(self.watched);
+        self.send_metered_pads();
         if self.count > 0 && self.conductor_wish != self.wish {
             // The metronome may be new, and its first click comes at once.
             self.send_plan();
@@ -1001,6 +1005,33 @@ impl Band {
         // While it changes to another instrument, it has two members and both are heard.
         let members = members.filter(|member| member.track == Some(track) && !member.replaced);
         let peaks = members.map(|member| member.channel.take_peak());
+        peaks.fold(Peak::default(), Peak::max)
+    }
+
+    /// Measures the level of each pad of these drum racks, and of no other. It costs
+    /// nothing for the rest, and does not touch what [`watch_levels`](Self::watch_levels)
+    /// measures.
+    pub fn meter_pads(&mut self, tracks: BTreeSet<TrackId>) {
+        self.metered_pads = tracks;
+        self.send_metered_pads();
+    }
+
+    fn send_metered_pads(&mut self) {
+        for member in &mut self.members {
+            let on = member.track.is_some_and(|id| self.metered_pads.contains(&id));
+            if let Some(rack) = &mut member.rack {
+                rack.meter_pads(on);
+            }
+        }
+    }
+
+    /// The highest level of this pad of the track, after its volume and pan, since the last
+    /// call. 0 unless [`meter_pads`](Self::meter_pads) measures the track.
+    pub fn take_pad_peak(&mut self, track: TrackId, pad: PadId) -> Peak {
+        let members = self.members.iter();
+        let members = members.filter(|member| member.track == Some(track) && !member.replaced);
+        let peaks = members.filter_map(|member| member.rack.as_ref());
+        let peaks = peaks.map(|rack| rack.take_pad_peak(pad));
         peaks.fold(Peak::default(), Peak::max)
     }
 

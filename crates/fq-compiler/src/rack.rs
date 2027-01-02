@@ -48,6 +48,8 @@ pub(crate) struct Rack {
     failed: Vec<(PadId, String)>,
     /// What the dealer has.
     lines: Vec<Line>,
+    /// Whether the level of each pad is measured, after its channel.
+    metered: bool,
 }
 
 /// What one pad needs in the engine.
@@ -236,6 +238,7 @@ impl Rack {
             places: Vec::new(),
             failed: Vec::new(),
             lines: Vec::new(),
+            metered: false,
         }
     }
 
@@ -323,6 +326,25 @@ impl Rack {
             place.level.watch(on);
             place.row.watch(on);
         }
+    }
+
+    /// Whether to measure the level of each pad, after its volume and pan, for the strips
+    /// of the Mixer. Those that are added later are measured too.
+    pub fn meter_pads(&mut self, on: bool) {
+        self.metered = on;
+        for place in &self.places {
+            place.channel.set_metered(on);
+        }
+    }
+
+    /// The highest level of this pad, after its volume and pan, since the last call, while
+    /// measured.
+    pub fn take_pad_peak(&self, pad: PadId) -> Peak {
+        let places = self.places.iter();
+        let places = places.filter(|place| place.pad == pad && !place.leaving);
+        places
+            .map(|place| place.channel.take_peak())
+            .fold(Peak::default(), Peak::max)
     }
 
     /// The highest level after this instrument or effect of a pad since the last call, while
@@ -519,6 +541,7 @@ impl Rack {
         });
         let (node, instrument) = self.dealer.new_pad(rate, tools.max_frames, device, time);
         let (channel, channel_controls) = Channel::new(rate, gain, pan);
+        channel_controls.set_metered(self.metered);
         let (align, align_controls) = Align::new(rate, 0);
         // Never used again, because the engine keeps old nodes for a while.
         let [pad_id, channel_id, align_id] = [0, 1, 2].map(|i| NodeId(*tools.next_node + i));
@@ -1967,6 +1990,32 @@ mod tests {
             assert_eq!(take(snare), expected);
             assert_eq!(take(effect), expected / 2.0);
             assert_eq!((take(clap), take(snare)), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn the_strip_of_a_pad_is_measured_only_while_asked_and_takes_nothing_from_the_cards() {
+        let (mut song, track) = song(Track::RACK);
+        let snare = add_sound(&mut song, track, 38, Some(zone(SNARE, 9_000)));
+        let clap = add_sound(&mut song, track, 39, Some(zone(CLAP, 9_000)));
+        add_note(&mut song, track, 38, 0, 127);
+        let (mut playback, ..) = testing(Does::Drone, 256);
+        playback.band.set_pad_maker(Box::new(fq_devices::create));
+        let device = song.pad(snare).unwrap().instrument().0;
+        for metered in [false, true] {
+            let tracks = metered.then_some(track).into_iter().collect();
+            playback.band.meter_pads(tracks);
+            playback.band.watch_levels(Some(track));
+            playback.band.play_from(0);
+            for _ in 0..20 {
+                playback.band.update(&song, &sounds()).unwrap();
+                hear(&mut playback, 256);
+            }
+            let level = playback.band.take_pad_peak(track, snare).left;
+            assert_eq!(level > 0.1, metered, "{level}");
+            assert_eq!(playback.band.take_pad_peak(track, clap).left, 0.0);
+            // The card's own level is still there.
+            assert!(playback.band.take_device_peak(Some(device)).left > 0.1);
         }
     }
 

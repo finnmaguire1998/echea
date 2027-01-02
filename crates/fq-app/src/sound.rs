@@ -254,6 +254,8 @@ pub struct Sound<O> {
     live_news: VecDeque<LiveNews>,
     /// The pads that are soloed, which is not part of the song.
     solo_pads: BTreeSet<PadId>,
+    /// The drum tracks whose pads are measured.
+    metered_pads: BTreeSet<TrackId>,
     /// The last short note that was asked for while the device was opening: its track,
     /// pitch and velocity.
     unsent_preview: Option<(TrackId, u8, u8)>,
@@ -398,6 +400,7 @@ impl<O: Output> Sound<O> {
             live_news: VecDeque::new(),
             unsent_preview: None,
             solo_pads: BTreeSet::new(),
+            metered_pads: BTreeSet::new(),
             unsent_audition: None,
             phrase: None,
             file: None,
@@ -742,6 +745,23 @@ impl<O: Output> Sound<O> {
             link.unsent = true;
         }
         self.send(song);
+    }
+
+    /// Measures the level of each pad of these drum tracks, and of no other.
+    pub fn meter_pads(&mut self, tracks: &BTreeSet<TrackId>) {
+        if self.metered_pads == *tracks {
+            return;
+        }
+        self.metered_pads.clone_from(tracks);
+        if let Some(link) = &mut self.link {
+            link.band.meter_pads(tracks.clone());
+        }
+    }
+
+    /// The highest level of this pad since the last call, after its volume and pan.
+    pub fn take_pad_peak(&mut self, track: TrackId, pad: PadId) -> Peak {
+        let link = self.link.as_mut();
+        link.map_or_else(Peak::default, |link| link.band.take_pad_peak(track, pad))
     }
 
     /// The highest level of this track since the last call, after its volume and pan.
@@ -1626,6 +1646,7 @@ impl<O: Output> Sound<O> {
         band.set_click_gain(self.clicks.level);
         band.set_solo_pads(self.solo_pads.clone());
         band.watch_levels(self.watched);
+        band.meter_pads(self.metered_pads.clone());
         band.set_file_volume(self.file_volume);
         band.set_open_ended(self.open_ended);
         // A new engine has no players yet, so there is nothing to refuse it.
