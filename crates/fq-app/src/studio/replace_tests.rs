@@ -222,3 +222,26 @@ fn old_notes_go_when_recording_stops_with_a_key_held_over_the_loop_end() {
 fn old_notes_go_after_a_key_held_for_more_than_half_the_loop() {
     assert_eq!(held_over_the_loop_end(22, true), [48, 50]);
 }
+
+#[test]
+fn old_notes_go_when_a_click_stops_recording_with_a_key_held() {
+    for stop in [|t: &Test| t.studio.ids.record, |t: &Test| t.studio.ids.play] {
+        let mut t = replacing(&[2, 8, 29]);
+        t.shortcut('r');
+        t.wait(6 * STEP);
+        t.tap('a');
+        t.wait(22 * STEP);
+        t.play('s');
+        t.wait(12 * STEP);
+        let button = stop(&t);
+        t.click_on(button);
+        t.wait(STEP);
+        t.lift('s');
+        t.wait(STEP);
+        assert!(
+            !t.notes().iter().any(|note| note.0 == OLD),
+            "{:?}",
+            t.notes()
+        );
+    }
+}

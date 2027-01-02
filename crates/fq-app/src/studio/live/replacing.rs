@@ -145,8 +145,16 @@ impl<O: Output> Studio<O> {
     /// or else to where it is. `last` means that there is no later time, so nothing waits.
     /// Returns whether the song changed.
     pub(super) fn replace_passed(&mut self, total: Option<i64>, last: bool) -> bool {
-        // A note must not go from under a drag.
-        if self.live.replacing.tracks.is_empty() || self.is_dragging() {
+        if self.live.replacing.tracks.is_empty() {
+            return false;
+        }
+        // A note must not go from under a drag. A click on the button that stops recording
+        // still counts as pressed, so at the last time this asks what drags.
+        let dragging = match last {
+            true => self.roll().is_dragging() || self.tracks.list.timeline().is_dragging(),
+            false => self.is_dragging(),
+        };
+        if dragging {
             return false;
         }
         let place = self.sound.position();
