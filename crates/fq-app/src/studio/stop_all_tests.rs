@@ -143,6 +143,7 @@ fn an_open_box_or_menu_does_not_hold_it_up() {
     assert!(!t.studio.is_playing() && t.is_exactly_silent());
     t.key(Key::Escape);
 
+    t.studio.has_address = true;
     t.studio.run(ActionId::SendFeedback, false, &mut t.text);
     t.studio.layout(t.size, &mut t.text);
     t.studio.toggle_playing();
