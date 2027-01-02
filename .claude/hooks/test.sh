@@ -465,6 +465,22 @@ fi
 # --- Checks before a pull request ---
 if [ "$section" = checks ]; then
 
+# A pretend GitHub, which gives $FAKE_RULES as the rules for main, or does not answer.
+printf '#!/bin/sh\n[ -n "$FAKE_RULES" ] && printf "%%s" "$FAKE_RULES"\n' >"$tmp/bin/gh"
+chmod +x "$tmp/bin/gh"
+rules() { printf '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"%s"}]}}]' "$1"; }
+
+# Where GitHub requires App, it runs the checks itself before anything merges.
+export FAKE_RULES
+FAKE_RULES=$(rules App)
+allows "GitHub runs the checks" require-checks.sh "$repo" "gh pr create --fill"
+refuses "an unknown folder, though GitHub runs the checks" require-checks.sh "$repo" 'cd $X && gh pr create' "which folder"
+FAKE_RULES=$(rules "Pull request text")
+refuses "GitHub requires another check only" require-checks.sh "$repo" "gh pr create --fill" "has not passed"
+FAKE_RULES='{"message":"Not Found"}'
+refuses "GitHub gives no rules" require-checks.sh "$repo" "gh pr create --fill" "has not passed"
+FAKE_RULES=
+
 refuses "checks not run" require-checks.sh "$repo" "gh pr create --fill" "has not passed"
 git -C "$repo" rev-parse 'HEAD^{tree}' >"$repo/.git/fq-checked-tree"
 allows "checks passed" require-checks.sh "$repo" "gh pr create --fill"

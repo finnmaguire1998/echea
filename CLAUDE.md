@@ -14,7 +14,7 @@ Work on what gets someone making music in the app: instruments, tracks, timeline
 ## Commands
 
 - `cargo run --release` opens the app
-- `scripts/check.sh` runs every check. It must pass before you open a pull request
+- `scripts/check.sh` runs every check. While GitHub requires the `App` check (see "Merging"), you may open a pull request without running it, because `App` runs it before anything merges. Run the tests your change needs, and `cargo fmt` and `cargo clippy`. Otherwise it must pass before you open a pull request
 - If `cargo` is not found, add `~/.cargo/bin` to `PATH`
 
 ## Rules
