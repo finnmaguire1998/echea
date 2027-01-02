@@ -407,6 +407,21 @@ impl Loader {
         self.troubles.insert(key, trouble);
     }
 
+    /// Reads a file for the timeline that the song does not use yet.
+    pub fn fetch(&mut self, sound: &SoundFile, media: Media) {
+        let key: Key = (sound.file.clone(), Form::Timeline);
+        if !self.is_ready(&key) && !self.loading.contains_key(&key) {
+            self.loading.insert(key.clone(), sound.name.clone());
+            self.send(Job::Load(key, sound.frames, media));
+        }
+    }
+
+    /// Whether [`fetch`](Self::fetch) is done with it, well or not.
+    pub fn has_fetched(&self, sound: &SoundFile) -> bool {
+        let key = (sound.file.clone(), Form::Timeline);
+        !self.loading.contains_key(&key)
+    }
+
     /// Reads every sound of the song that is not ready yet. Call this after each edit.
     pub fn follow(&mut self, song: &Song, media: impl FnOnce() -> Option<Media>) {
         let needed: Vec<_> = sounds_of(song)

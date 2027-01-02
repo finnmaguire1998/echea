@@ -19,6 +19,7 @@ use crate::track_list::place_of;
 
 const BUSY: &str = "Wait for the sound to be made, or press Escape.";
 const NOTHING: &str = "There is nothing to render on this track.";
+const CHANGED: &str = "The clips have changed, so they were not joined.";
 const NOWHERE: &str = "Save the song first, so that the sound has somewhere to go.";
 
 /// What the rendered sound is for.
@@ -51,6 +52,8 @@ enum State {
     /// Waits for every sound of the song to be read.
     Waiting(Box<Wait>, Part),
     Running(Export),
+    /// The new file, which is being read, and where it starts.
+    Reading(SoundFile, i64),
 }
 
 /// A render that is being made.
@@ -69,6 +72,7 @@ impl<O: Output> Studio<O> {
         let render = self.render.as_ref()?;
         let percent = match &render.state {
             Some(State::Running(export)) => export.percent(),
+            Some(State::Reading(..)) => 100,
             _ => 0,
         };
         let name = crate::drop::short(&render.name);
@@ -76,6 +80,14 @@ impl<O: Output> Studio<O> {
         Some(format!(
             "{doing} “{name}”: {percent}%. Press Escape to cancel."
         ))
+    }
+
+    /// Lets a render that a test holds back run.
+    #[cfg(test)]
+    pub(super) fn release_render(&self) {
+        if let Some(State::Running(export)) = self.render.as_ref().and_then(|r| r.state.as_ref()) {
+            export.release();
+        }
     }
 
     pub(super) fn cancel_render(&mut self) {
@@ -153,11 +165,26 @@ impl<O: Output> Studio<O> {
                     return false;
                 };
                 match ended {
-                    Ended::Made { sound, start } => self.use_render(render, sound, start),
+                    Ended::Made { sound, start } => {
+                        // Read before the song plays it, so that there is no gap.
+                        if let Some(media) = self.files.media() {
+                            self.loader.fetch(&sound, media);
+                        }
+                        let mut render = render;
+                        render.state = Some(State::Reading(sound, start));
+                        self.render = Some(render);
+                    }
                     Ended::Silent => self.note_message = Some(NOTHING.into()),
                     Ended::Failed(why) => self.note_message = Some(why),
                     _ => {}
                 }
+                true
+            }
+            Some(State::Reading(sound, start)) if self.loader.has_fetched(&sound) => {
+                let Some(render) = self.render.take() else {
+                    return false;
+                };
+                self.use_render(render, sound, start);
                 true
             }
             state => {
@@ -177,6 +204,19 @@ impl<O: Output> Studio<O> {
         } = render;
         if self.song().track(track).is_none() {
             self.note_message = Some(format!("“{name}” was removed, so nothing was done."));
+            return;
+        }
+        let frozen_in = |song: &Song| song.track(track).and_then(Track::frozen).is_some();
+        if matches!(purpose, Purpose::Freeze) && frozen_in(&snapshot) && !frozen_in(self.song()) {
+            self.note_message = Some(format!("“{name}” was unfrozen, so it stays that way."));
+            return;
+        }
+        if let Purpose::Join(clips) = &purpose
+            && clips
+                .iter()
+                .any(|id| self.song().sound_clip(*id) != snapshot.sound_clip(*id))
+        {
+            self.note_message = Some(CHANGED.into());
             return;
         }
         // The frozen file of a track that is frozen again makes no more room.
@@ -308,10 +348,6 @@ impl<O: Output> Studio<O> {
         sound: SoundFile,
         start: i64,
     ) -> Result<(), EditError> {
-        if !clips.iter().all(|id| self.song().sound_clip(*id).is_some()) {
-            self.note_message = Some("The clips have changed, so they were not joined.".into());
-            return Ok(());
-        }
         let id = self.song().new_clip_id();
         let clip = SoundClip {
             times: SoundTimes::whole(start, &sound),
@@ -475,7 +511,7 @@ impl<O: Output> Studio<O> {
     /// The same, at this tick and on this track.
     pub(super) fn paste_as_sound_at(&mut self, at: i64, on: TrackId) {
         let Some(source) = self.copied_track() else {
-            self.note_message = Some("Copy clips of one track first.".into());
+            self.note_message = Some("Copy clips of one track in this song first.".into());
             return;
         };
         let Some((song, clips)) = self.with_copied_clips(source) else {
@@ -495,7 +531,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn copied_track(&self) -> Option<TrackId> {
         let mut tracks = self.copied.iter().map(Copied::track);
         let first = tracks.next()?;
-        tracks.all(|track| track == first).then_some(first)
+        first.filter(|_| tracks.all(|track| track == first))
     }
 
     /// The song with only the copied clips on their track, and the ids of those.
@@ -526,7 +562,7 @@ impl<O: Output> Studio<O> {
 pub(super) fn waiting(render: &mut Option<Render>) -> Option<&mut Wait> {
     match render.as_mut()?.state.as_mut()? {
         State::Waiting(wait, _) => Some(wait),
-        State::Running(_) => None,
+        State::Running(_) | State::Reading(..) => None,
     }
 }
 

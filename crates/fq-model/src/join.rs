@@ -33,7 +33,9 @@ impl Song {
         let mut moves: [Vec<(i64, i16)>; MoveKind::ALL.len()] = Default::default();
         let mut moving = Vec::new();
         for (_, clip) in &chosen {
-            let heard = clip.heard_notes();
+            let mut heard = clip.heard_notes();
+            // Those that are switched off are not heard, but they are not thrown away.
+            heard.extend(clip.notes().filter(|(id, _)| !clip.is_on(*id)));
             for pass in clip.times().passes() {
                 let content = pass.content.clone();
                 let place = |tick: i64| pass.at - start + (tick - content.start);
@@ -169,5 +171,16 @@ mod tests {
         let (song, _, ids) = song();
         assert_eq!(song.join(&[ids[0]].into()), None);
         assert_eq!(song.join(&[ids[0], ClipId::new(99)].into()), None);
+    }
+    #[test]
+    fn a_note_that_is_switched_off_stays_and_stays_off() {
+        let (mut song, _, ids) = song();
+        let (id, _) = song.clip(ids[1]).unwrap().notes().next().unwrap();
+        song.apply(Command::SwitchNote(id, false)).unwrap();
+        for command in song.join(&ids.into_iter().collect()).unwrap() {
+            song.apply(command).unwrap();
+        }
+        let off = song.notes().filter(|(id, _)| !song.is_on(*id));
+        assert_eq!(off.count(), 1);
     }
 }

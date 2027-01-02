@@ -6,8 +6,12 @@ use super::*;
 /// notice, this is well within two seconds.
 const TIMED_FOR: Duration = Duration::from_millis(500);
 
-/// How long it waits for a second gap before it forgets about the first.
-const WAIT_FOR_MORE: Duration = Duration::from_secs(5);
+/// How long it keeps timing while it waits for a second gap. Any longer, and the name would
+/// come more than two seconds after the first.
+const WAIT_FOR_MORE: Duration = Duration::from_millis(1500);
+
+/// A gap this soon after another one is not alone, even if that one's timing is over.
+const NOT_ALONE: Duration = Duration::from_secs(10);
 
 /// How long the offer stays.
 const OFFERED_FOR: Duration = Duration::from_secs(15);
@@ -16,8 +20,11 @@ const OFFERED_FOR: Duration = Duration::from_secs(15);
 pub(super) struct Overload {
     /// How much trouble the sound had had when last looked.
     seen: u64,
-    /// When the tracks started to be timed, and the trouble then.
-    timing: Option<(Instant, u64)>,
+    /// When the tracks started to be timed, the trouble then, and whether there had been
+    /// a gap not long before.
+    timing: Option<(Instant, u64, bool)>,
+    /// When the last gap was.
+    last: Option<Instant>,
     /// The track that can be frozen, and the news that says so.
     offer: Option<(TrackId, String)>,
     /// What the status line's button does, while it is not "Share".
@@ -38,14 +45,20 @@ impl<O: Output> Studio<O> {
         let trouble = stats.overloads + stats.late_callbacks + stats.skipped_samples;
         let more = trouble > self.overload.seen;
         self.overload.seen = trouble;
+        let before_this = self.overload.last;
+        if more {
+            self.overload.last = Some(now);
+        }
         match self.overload.timing {
-            None if more && self.is_playing() && self.sound.set_timing(true) => {
+            None if more && self.sound.set_timing(true) => {
                 // Forgets whatever was timed before.
                 self.sound.take_costs();
-                self.overload.timing = Some((now, trouble));
+                let not_alone =
+                    before_this.is_some_and(|last| now.duration_since(last) < NOT_ALONE);
+                self.overload.timing = Some((now, trouble, not_alone));
             }
-            Some((since, before)) if now.duration_since(since) >= TIMED_FOR => {
-                let again = trouble > before;
+            Some((since, before, not_alone)) if now.duration_since(since) >= TIMED_FOR => {
+                let again = not_alone || trouble > before;
                 if !again && now.duration_since(since) < WAIT_FOR_MORE {
                     return;
                 }

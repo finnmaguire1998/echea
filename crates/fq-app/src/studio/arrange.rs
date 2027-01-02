@@ -14,8 +14,8 @@ use crate::timeline::Origin;
 /// A clip that was cut or copied.
 #[derive(Clone)]
 pub struct Copied {
-    /// The track that it was on.
-    track: TrackId,
+    /// The track that it was on, if that was in the song that is open.
+    track: Option<TrackId>,
     /// How many tracks below the top one of those copied.
     down: usize,
     /// Where it was.
@@ -26,8 +26,13 @@ pub struct Copied {
 }
 
 impl Copied {
-    pub(super) fn track(&self) -> TrackId {
+    pub(super) fn track(&self) -> Option<TrackId> {
         self.track
+    }
+
+    /// Another song is open, which may have a track with the same id.
+    pub(super) fn forget_track(&mut self) {
+        self.track = None;
     }
 
     /// The commands that put this copy where it was, on this track.
@@ -319,7 +324,7 @@ impl<O: Output> Studio<O> {
                     Content::Notes(_) => None,
                 };
                 Copied {
-                    track: tracks[place],
+                    track: Some(tracks[place]),
                     down: place - top,
                     times,
                     content,

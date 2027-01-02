@@ -338,3 +338,62 @@ fn a_second_gap_that_comes_late_still_names_a_track() {
     t.studio.refresh();
     assert!(t.status().starts_with("Overloaded."), "{}", t.status());
 }
+
+#[test]
+fn gaps_that_are_far_apart_still_name_a_track() {
+    let folder = Folder::new();
+    let mut t = two_tracks(&folder);
+    t.bounce_act(ActionId::Play);
+    t.studio.update();
+    t.device.record(4_800);
+    t.studio.update();
+    let start = Instant::now();
+    overload(&mut t, 1, start);
+    t.device.record(48_000);
+    overload(&mut t, 1, start + Duration::from_millis(1600));
+    let second = start + Duration::from_secs(4);
+    overload(&mut t, 2, second);
+    t.device.record(48_000);
+    overload(&mut t, 2, second + Duration::from_millis(600));
+    t.studio.refresh();
+    assert!(t.status().starts_with("Overloaded."), "{}", t.status());
+}
+
+#[test]
+fn clips_copied_in_another_song_are_not_pasted_as_sound() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    let clip = t.studio.tracks.clip.unwrap();
+    t.studio.select_clips(Some(clip), vec![clip], &mut t.text);
+    t.studio.clip_action(NoteAction::Copy, &mut t.text);
+    assert!(t.studio.copied_track().is_some());
+    let other = t.studio.song().clone();
+    assert!(t.studio.replace_song(Some(other), &mut t.text));
+    assert_eq!(t.studio.copied_track(), None);
+}
+
+#[test]
+fn clips_that_change_while_they_are_joined_are_left_alone() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.do_and_settle(ActionId::Bounce);
+    let (track, first) = (t.track_ids()[1], clips_of(&t, 1)[0]);
+    let mut second = t.studio.song().sound_clip(first).unwrap().clone();
+    second.times.start += 64 * TICKS_PER_QUARTER;
+    let id = t.studio.song().new_clip_id();
+    t.studio
+        .apply(Command::AddSoundClip(track, id, Box::new(second.clone())));
+    t.studio
+        .select_clips(Some(first), vec![first, id], &mut t.text);
+    HELD.set(true);
+    t.bounce_act(ActionId::JoinClips);
+    HELD.set(false);
+    second.times.start += TICKS_PER_QUARTER;
+    t.studio.apply(Command::RemoveClip(id));
+    t.studio
+        .apply(Command::AddSoundClip(track, id, Box::new(second.clone())));
+    let changed = t.studio.song().clone();
+    t.studio.release_render();
+    t.wait_for_render();
+    assert_eq!(t.studio.song(), &changed);
+}

@@ -2129,6 +2129,9 @@ impl<O: Output> Studio<O> {
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
+        self.copied
+            .iter_mut()
+            .for_each(arrange::Copied::forget_track);
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
@@ -2585,7 +2588,8 @@ impl<O: Output> Studio<O> {
         changed |= self.roll().light(lit);
         changed |= self.light_pads();
         self.live.check_room(self.history.song());
-        let exporting = self.is_exporting();
+        // It cancels a render too.
+        let exporting = self.is_exporting() || self.render.is_some();
         if self.shows_exporting != exporting {
             changed = true;
             self.shows_exporting = exporting;
