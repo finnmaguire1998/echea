@@ -28,6 +28,7 @@ const FULL: Hit = Hit {
     semitones: 0.0,
     length: 1.0,
     shape: CLEAN,
+    force: 0.0,
 };
 
 /// Every drum as it is.
@@ -678,6 +679,7 @@ fn bad_values_are_limited_or_ignored() {
                 dirt: wild,
                 own: wild,
             },
+            force: 0.0,
         };
         for place in PLACES {
             let sound = drum(place.kind, 48_000.0, 24_000, hit);

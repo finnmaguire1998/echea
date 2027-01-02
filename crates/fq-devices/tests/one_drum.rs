@@ -107,8 +107,9 @@ fn each_drum_describes_its_own_controls() {
         let drum = OneDrum::new(place.kind).descriptor();
         assert_eq!(drum.name, place.name);
         assert_eq!(drum.kind, DeviceKind::Instrument);
-        assert_eq!(drum.parameters.len(), 6);
-        for (id, control) in (1..).zip(&drum.parameters) {
+        // Then Force, which the kit does not have. `force.rs` checks it.
+        assert_eq!(drum.parameters.len(), 7);
+        for (id, control) in (1..=6).zip(&drum.parameters) {
             assert_eq!(control.id, ParameterId(id));
             let same = ParameterId(10 * (i as u32 + 1) + id);
             let same = kit.parameters.iter().find(|p| p.id == same).unwrap();
@@ -167,7 +168,7 @@ fn values_are_limited_and_the_tail_is_long_enough() {
             set(0, 2, 1e9),
             set(0, 1, f32::NAN),
             set(0, 0, 1.0),
-            set(0, 7, 1.0),
+            set(0, 8, 1.0),
         ] {
             events.insert(events.len() - 1, event);
         }
@@ -196,4 +197,18 @@ fn values_are_limited_and_the_tail_is_long_enough() {
         assert_eq!(sound, [0.0; 100]);
     }
     assert!(OneDrum::with_id("freequency.drum").is_none());
+}
+
+#[test]
+fn the_force_dial_softens_the_next_soft_hit() {
+    for (kind, id) in IDS {
+        let hit = |force: Option<f32>, velocity| {
+            let mut events: Vec<_> = force.map(|force| set(0, 7, force)).into_iter().collect();
+            events.push(on(0, 60, velocity));
+            play(&mut OneDrum::new(kind), &events, 256)
+        };
+        assert!(hit(Some(0.0), 40) == hit(None, 40), "{id}");
+        assert!(hit(Some(100.0), 40) != hit(None, 40), "{id}");
+        assert!(hit(Some(100.0), 127) == hit(None, 127), "{id}");
+    }
 }

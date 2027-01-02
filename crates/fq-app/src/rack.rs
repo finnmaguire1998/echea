@@ -21,6 +21,10 @@ use crate::{drop::track_name, sound_panel::OWN_PITCH};
 pub const BANK: u8 = 16;
 /// The controls of one drum: Pitch, Length, Attack, Tone, Dirt and the drum's own.
 const CONTROLS: u32 = 6;
+/// How much harder hits change the tone. A kit says nothing about it.
+const FORCE: ControlId = ControlId(one_drum::FORCE.0);
+/// What it is set to on a new drum, in %.
+const NEW_FORCE: f32 = 50.0;
 
 /// Where each sixteen that can show starts. They are counted from note 36, and the ones at
 /// the ends start where there are notes.
@@ -107,7 +111,16 @@ pub fn drum_pad(song: &Song, place: usize, note: u8, color: u8, device: u64) -> 
         cut_by: BTreeSet::new(),
     };
     let id = fq_model::DeviceId::new(song.new_device_id().number() + device);
-    Pad::new(info, id).with_kind(drum_id(DRUMS[place].kind))
+    Pad::new(info, id)
+        .with_kind(drum_id(DRUMS[place].kind))
+        .with_sound(with_new_force(Sound::default()))
+}
+
+/// The same sound, with Force as a new drum has it.
+fn with_new_force(mut sound: Sound) -> Sound {
+    let set = sound.set_control(FORCE, Some(NEW_FORCE));
+    debug_assert!(set.is_ok(), "one more control always fits");
+    sound
 }
 
 /// A sampler that this note plays as the sound was recorded.
@@ -202,7 +215,7 @@ pub fn new_rack(song: &Song, mut track: Track, kit: Option<PresetId>) -> Track {
         let id = pad.instrument().0;
         let pad = Pad::new(info, id)
             .with_kind(drum_id(PLACES[*place].kind))
-            .with_sound(sound);
+            .with_sound(with_new_force(sound));
         track = track.with_pad(PadId::new(first + i as u64), pad);
     }
     track
@@ -458,6 +471,36 @@ mod tests {
             .filter(|(_, p)| !p.info().cut_by.is_empty())
             .count();
         assert_eq!(linked, 1);
+        for (_, pad) in track_.pads() {
+            assert_eq!(pad.instrument().1.control(FORCE), Some(50.0));
+        }
+    }
+
+    #[test]
+    fn a_drum_added_to_a_pad_starts_with_force_halfway() {
+        for place in 0..DRUMS.len() {
+            let pad = drum_pad(&Song::default(), place, 60, 0, 0);
+            assert_eq!(pad.instrument().1.control(FORCE), Some(50.0));
+            assert_eq!(pad.instrument().1.controls().count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_ready_made_kit_keeps_the_force_of_each_pad() {
+        let (mut history, track) = with_rack();
+        let (_, kick) = pad_at(&history, track, 36).unwrap();
+        let device = kick.instrument().0;
+        history
+            .apply(Command::SetControl(device, FORCE, Some(80.0)))
+            .unwrap();
+        for kit in KITS {
+            let commands = use_kit(history.song(), track, kit.id);
+            make(&mut history, commands);
+            let (_, kick) = pad_at(&history, track, 36).unwrap();
+            assert_eq!(kick.instrument().1.control(FORCE), Some(80.0));
+            let found = kit_of(history.song().track(track).unwrap());
+            assert_eq!(found, Some(kit.id));
+        }
     }
 
     #[test]
@@ -485,6 +528,7 @@ mod tests {
         assert_eq!(kick.info().volume_db, -6.0);
         assert_eq!(kick.instrument().1.control(ControlId(1)), Some(3.0));
         assert_eq!(kick.instrument().1.controls().count(), 1);
+        assert_eq!(kick.instrument().1.control(FORCE), None);
         let (_, tom) = pad_at(&history, id, 45).unwrap();
         assert_eq!(tom.instrument().1.control(ControlId(4)), Some(-20.0));
         assert_eq!(pitches(&history), [(36, 0)]);

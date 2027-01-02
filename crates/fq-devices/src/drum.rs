@@ -3,7 +3,7 @@
 //! Every drum has the same parts, and a [`Recipe`] says how to set them. Up to two
 //! falling tones are added to noise, which can include a metallic ring and goes
 //! through filters. The sum can then be squashed a little, for warmth. A [`Shape`]
-//! changes that recipe for one hit.
+//! changes that recipe for one hit. With Force, a softer hit is also darker and rounder.
 //!
 //! The recipes are original, and released under CC0 1.0.
 
@@ -32,9 +32,15 @@ pub(crate) const LENGTH: (f32, f32) = (0.25, 4.0);
 /// The lowest and highest attack, tone and own control.
 const BOTH_WAYS: (f32, f32) = (-1.0, 1.0);
 const DIRT: (f32, f32) = (0.0, 1.0);
+const FORCE: (f32, f32) = (0.0, 1.0);
 
 /// How much quieter the softest hit is, in dB.
 const TOUCH_DB: f32 = 24.0;
+
+/// Where Force starts to cut off the high notes, in hertz. This is above what most people hear.
+const OPEN_HERTZ: f32 = 20_000.0;
+/// With all the Force, how much quieter the softest hit starts, in dB.
+const SOFT_HIT_DB: f32 = 12.0;
 
 /// How many times harder the most dirt squashes.
 const MOST_DIRT: f32 = 8.0;
@@ -86,6 +92,9 @@ pub struct Hit {
     /// 1 is the drum's own length.
     pub length: f32,
     pub shape: Shape,
+    /// From 0 to 1. How much a softer hit also sounds darker and starts more softly. A hit
+    /// of 127 is always the drum's full sound.
+    pub force: f32,
 }
 
 /// How a hit differs from the drum's own sound. The default changes nothing.
@@ -171,6 +180,8 @@ struct Recipe {
     attack: f32,
     /// Where Tone splits the sound, in hertz. Without this, Tone moves the filters.
     split: Option<f32>,
+    /// Where Force cuts off the high notes of the softest hit, in hertz.
+    dull: f32,
     /// How loud the sound is before it is squashed, about.
     peak: f32,
     /// How much quieter the most dirt makes it, in dB, because it also gets denser.
@@ -205,6 +216,7 @@ static KICK: Recipe = Recipe {
     percussion: None,
     attack: 0.03,
     split: Some(250.0),
+    dull: 300.0,
     peak: 1.0,
     back: 4.0,
     tones: &[ToneRecipe {
@@ -230,6 +242,7 @@ static SNARE: Recipe = Recipe {
     percussion: None,
     attack: 0.025,
     split: Some(1_500.0),
+    dull: 1_500.0,
     peak: 1.0,
     back: 5.0,
     tones: &[
@@ -267,6 +280,7 @@ static CLAP: Recipe = Recipe {
     percussion: None,
     attack: 0.045,
     split: None,
+    dull: 1_200.0,
     peak: 0.5,
     back: 6.0,
     tones: &[],
@@ -307,6 +321,7 @@ static CLOSED_HAT: Recipe = Recipe {
     percussion: None,
     attack: 0.012,
     split: None,
+    dull: 5_000.0,
     peak: 0.35,
     back: 6.0,
     tones: &[],
@@ -327,6 +342,7 @@ static OPEN_HAT: Recipe = Recipe {
     percussion: None,
     attack: 0.012,
     split: None,
+    dull: 5_000.0,
     peak: 0.35,
     back: 6.0,
     tones: &[],
@@ -347,6 +363,7 @@ static TOM: Recipe = Recipe {
     percussion: None,
     attack: 0.035,
     split: Some(250.0),
+    dull: 400.0,
     peak: 1.0,
     back: 4.0,
     tones: &[ToneRecipe {
@@ -373,6 +390,7 @@ const PERCUSSION: Recipe = Recipe {
     percussion: None,
     attack: 0.03,
     split: None,
+    dull: OPEN_HERTZ,
     peak: 1.0,
     back: 5.0,
     tones: &[],
@@ -389,6 +407,7 @@ static RIM: Recipe = Recipe {
     percussion: Some(Kind::Rim),
     attack: 0.012,
     split: Some(1500.0),
+    dull: 1_200.0,
     peak: 2.0,
     gain: 0.073,
     ..PERCUSSION
@@ -399,6 +418,7 @@ static SHAKER: Recipe = Recipe {
     percussion: Some(Kind::Shaker),
     attack: 0.02,
     split: Some(6000.0),
+    dull: 5_000.0,
     peak: 0.35,
     gain: 0.24,
     ..PERCUSSION
@@ -409,6 +429,7 @@ static COWBELL: Recipe = Recipe {
     percussion: Some(Kind::Cowbell),
     attack: 0.02,
     split: Some(1500.0),
+    dull: 1_200.0,
     peak: 1.8,
     gain: 0.067,
     ..PERCUSSION
@@ -419,6 +440,7 @@ static CRASH: Recipe = Recipe {
     percussion: Some(Kind::Crash),
     attack: 0.05,
     split: Some(4000.0),
+    dull: 3_000.0,
     peak: 2.5,
     gain: 0.062,
     ..PERCUSSION
@@ -429,6 +451,7 @@ static RIDE: Recipe = Recipe {
     percussion: Some(Kind::Ride),
     attack: 0.03,
     split: Some(3500.0),
+    dull: 3_000.0,
     peak: 1.8,
     gain: 0.061,
     ..PERCUSSION
@@ -439,6 +462,7 @@ static HAND_DRUM: Recipe = Recipe {
     percussion: Some(Kind::HandDrum),
     attack: 0.03,
     split: Some(450.0),
+    dull: 500.0,
     peak: 1.8,
     gain: 0.1275,
     ..PERCUSSION
@@ -678,6 +702,40 @@ impl Changes {
     }
 }
 
+/// What Force does to a hit that is not at full force. It only ever takes away: the sound
+/// goes through two gentle low-pass filters, each of which gives a value between its last one
+/// and its input, so no hit can get louder.
+#[derive(Clone, Copy)]
+struct Soft {
+    /// How soft the hit is, from 0 to 1, times the Force.
+    amount: f32,
+    /// How fast each filter follows the sound.
+    follow: f32,
+    low: [f32; 2],
+}
+
+impl Soft {
+    /// `softer` is how far the hit is from full force, from 0 to 1. `None` changes nothing.
+    fn new(recipe: &Recipe, force: f32, softer: f32, pitch: f32, rate: f32) -> Option<Self> {
+        let amount = limited(force, FORCE, 0.0) * softer;
+        // The cutoff falls by the same number of octaves for each step of loudness.
+        let hertz = OPEN_HERTZ * (recipe.dull / OPEN_HERTZ).powf(amount) * pitch;
+        (amount > 0.0).then(|| Self {
+            amount,
+            follow: 1.0 - (-TAU * hertz / rate).exp(),
+            low: [0.0; 2],
+        })
+    }
+
+    fn next_sample(&mut self, mut sound: f32) -> f32 {
+        for low in &mut self.low {
+            *low = without_tiny(*low + self.follow * (sound - *low));
+            sound = *low;
+        }
+        sound
+    }
+}
+
 /// The most of each part that a recipe uses.
 const TONES: usize = 2;
 const FILTERS: usize = 3;
@@ -710,6 +768,7 @@ struct Sound {
     after_attack: f32,
     /// The part of the sound below the split.
     low: f32,
+    soft: Option<Soft>,
     percussion: Option<Box<Percussion>>,
 }
 
@@ -753,6 +812,7 @@ impl Sound {
             attack: Envelope::new(rate),
             after_attack: 1.0,
             low: 0.0,
+            soft: None,
             percussion: recipe
                 .percussion
                 .map(|kind| Box::new(Percussion::new(kind, seed, rate))),
@@ -786,6 +846,7 @@ impl Sound {
         fall(&mut self.attack, recipe.attack);
         self.after_attack = self.changes.attack_gain(0.0);
         self.low = 0.0;
+        self.soft = Soft::new(recipe, hit.force, softer, pitch, self.rate);
         if let Some(percussion) = &mut self.percussion {
             percussion.start(pitch, length, shape.own, self.remaining);
             return;
@@ -855,12 +916,15 @@ impl Sound {
         if let Some((squash, gain)) = self.changes.squash {
             sum = (squash * sum).tanh() * gain;
         }
-        if self.changes.attack != 0.0 {
-            sum *= if self.attack.is_active() {
-                self.changes.attack_gain(self.attack.next_sample())
-            } else {
-                self.after_attack
-            };
+        if self.changes.attack != 0.0 || self.soft.is_some() {
+            // `None` once the attack has passed.
+            let left = self.attack.is_active().then(|| self.attack.next_sample());
+            if self.changes.attack != 0.0 {
+                sum *= left.map_or(self.after_attack, |left| self.changes.attack_gain(left));
+            }
+            if let (Some(soft), Some(left)) = (&self.soft, left) {
+                sum *= from_db(-SOFT_HIT_DB * soft.amount * left);
+            }
         }
         if let Some((follow, [low, high])) = self.changes.split {
             self.low += follow * (sum - self.low);
@@ -869,6 +933,9 @@ impl Sound {
                 self.low = without_tiny(self.low);
             }
             sum = low * self.low + high * (sum - self.low);
+        }
+        if let Some(soft) = &mut self.soft {
+            sum = soft.next_sample(sum);
         }
         sum * self.gain
     }

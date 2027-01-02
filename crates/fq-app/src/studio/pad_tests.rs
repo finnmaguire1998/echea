@@ -710,3 +710,37 @@ fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
         assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
     }
 }
+
+#[test]
+fn the_force_dial_of_a_drum_works_in_the_smallest_window() {
+    let mut t = rack();
+    t.resize(crate::SMALLEST_WINDOW);
+    t.show_sound_tab();
+    t.tap_pad(KICK);
+    let dial = t.dial(ControlId(one_drum::FORCE.0));
+    // The cards scroll sideways, with the pointer over them.
+    let panel = t.studio.tree.rect(t.studio.ids.sound.id);
+    let point = [panel.x + panel.w * 0.75, panel.y + panel.h / 2.0];
+    let across = t.middle(dial)[0] - point[0];
+    t.send(Event::Scroll {
+        point,
+        delta: [across, 0.0],
+    });
+    t.studio.layout(t.size, &mut t.text);
+    let area = t.studio.tree.rect(dial);
+    assert!(area.x >= 0.0 && area.x + area.w <= t.size.w, "{area:?}");
+    assert!(area.y >= 0.0 && area.y + area.h <= t.size.h, "{area:?}");
+    assert!(t.is_visible(dial));
+    let force = |t: &Test| {
+        let track = t.studio.song().track(t.studio.tracks.chosen).unwrap();
+        let (_, kick) = track.pads().find(|(_, p)| p.info().note == KICK).unwrap();
+        kick.instrument().1.control(ControlId(one_drum::FORCE.0))
+    };
+    assert_eq!(force(&t), Some(50.0));
+    t.turn(dial, 30.0);
+    let turned = force(&t).unwrap();
+    assert!(turned > 50.0, "{turned}");
+    t.focus(dial);
+    t.key(Key::Down);
+    assert!(force(&t).unwrap() < turned);
+}

@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         own,
                         ..Shape::default()
                     },
+                    force: 0.0,
                 });
                 let mut sound = vec![0.0; drum.remaining() as usize];
                 let start = Instant::now();

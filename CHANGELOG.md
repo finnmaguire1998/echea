@@ -22,6 +22,7 @@ The first version. It runs on macOS.
 
 - 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
+- Softer hits on drum pads sound darker and rounder, as far as you like, with a Force dial on each drum.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
