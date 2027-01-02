@@ -10,7 +10,7 @@ import { version } from '../release.js';
   title="Compare | Echea"
   description="Echea beside GarageBand, Logic Pro, Ableton Live and FL Studio: price, computers, and what each can do today."
 >
-<div class="in banner"><h1>How Echea compares</h1><p class="lead">Echea beside four well-known music studios, including what it can’t do yet.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
+<div class="in banner"><h1>How Echea compares</h1><p class="lead">Echea beside four well-known music studios, including what it can’t do yet.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}<nav class="row jump" aria-label="Parts of this page">{tables.map((table) => <a class="btn" href={`#${table.id}`}>{table.heading}</a>)}</nav></div>
 
 {tables.map((table) => (
 <section id={table.id}><div class="in"><div class="head"><h2>{table.heading}</h2></div>
@@ -32,16 +32,18 @@ import { version } from '../release.js';
 <li>You make beats, melodies and songs with synths, drums and your own sound files</li>
 <li>You want every edit written to disk at once, even in a song you have never saved</li>
 <li>You have no need to record a microphone or use other plug-ins yet</li>
+<li>You like to keep what you just played, even when you weren’t recording</li>
 </ul></div>
 <div><h3>Choose another for now if</h3><ul class="points">
 <li>You need to record singing or an instrument</li>
 <li>You already have plug-ins you rely on</li>
 <li>You want controls that change by themselves as the song plays</li>
+<li>Your song changes tempo or time signature, or needs more than 16 tracks</li>
 <li>You work on Windows, or need a finished app you can download today</li>
 </ul></div>
 </div></div></section>
 
-<section id="sources"><div class="in"><div class="head"><h2>Where this comes from</h2><p class="small">Checked on {checked}, against each maker’s own pages. Prices are US list prices and leave out sales and discounts. Ableton says Live 13 is due in early 2027. Products change, so follow the links before you decide.</p></div>
+<section id="sources"><div class="in"><div class="head"><h2>Where this comes from</h2><p class="small">Checked on {checked}, against each maker’s own pages. Prices are US list prices and leave out sales and discounts. Ableton says Live 13 is due in early 2027. “Not yet” means Echea can’t do it. “Not listed” means we found nothing about it on the maker’s pages we read, so it may still be there. Products change, so follow the links before you decide.</p></div>
 <dl class="spec">{sources.map(([studio, links]) => (
 <div><dt>{studio}</dt><dd><span class="links">{links.map(([name, url]) => <a href={url}>{name}</a>)}</span></dd></div>
 ))}</dl>
@@ -58,6 +60,7 @@ thead th,thead td{border-top:0;font-size:17px;font-weight:600}
 th[scope=row],thead td{position:sticky;left:0;z-index:1;background:var(--tile);width:190px;font-weight:600}
 /* Echea's column is marked, so that it can be found while the others scroll past. */
 tr>:nth-child(2){background:color-mix(in srgb,var(--ac) 12%,transparent)}
+.jump{justify-content:flex-start}.jump a{font-size:15px;min-height:44px;padding:8px 16px}
 .points li{padding-block:11px;border-top:1px solid var(--line)}
 .links{display:flex;flex-wrap:wrap;gap:4px 22px}.links a{min-height:32px;display:inline-flex;align-items:center}
 .swipe{display:none;margin-top:18px}@media(max-width:900px){.swipe{display:block}.swipe+.scroll{margin-top:10px}}
