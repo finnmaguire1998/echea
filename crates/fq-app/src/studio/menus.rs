@@ -20,6 +20,7 @@ impl<O: Output> Studio<O> {
             theme: self.theme(),
             exporting: self.is_exporting(),
             full_screen,
+            feedback: self.has_address,
         };
         menu_bar::menus(&now, |action| can.contains(&(action, true)))
     }
