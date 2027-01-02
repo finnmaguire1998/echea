@@ -479,6 +479,8 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        // Playing is starting to work.
+                        self.dismiss_news();
                     }
                     self.remember(track, played, repeat.clone());
                     let recorder = &mut self.live.recorder;

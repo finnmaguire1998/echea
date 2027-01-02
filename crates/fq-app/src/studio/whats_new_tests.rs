@@ -234,6 +234,12 @@ fn only_looking_leaves_it() {
 fn a_lines_button_puts_it_away_and_shows_the_thing() {
     for (line, entry) in NEWS.lines.iter().enumerate() {
         let (_folder, mut t) = updated();
+        // From another tab, so that arriving at the right one shows.
+        let other = match entry.shows {
+            ActionId::ShowMixer => ActionId::ShowSound,
+            _ => ActionId::ShowMixer,
+        };
+        t.studio.run(other, false, &mut t.text);
         t.press_in_card(t.line_button(line));
         assert!(!t.has_card(), "{line}");
         let tab = match entry.shows {

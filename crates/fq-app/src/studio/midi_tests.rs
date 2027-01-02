@@ -20,6 +20,26 @@ const PIANO: MidiSourceId = MidiSourceId(7);
 const ORGAN: MidiSourceId = MidiSourceId(-1_000);
 const SPARE_TIME: Duration = Duration::from_secs(60);
 
+#[test]
+fn playing_a_keyboard_puts_the_card_of_what_is_new_away() {
+    let folder = Folder::new();
+    let _ = std::fs::create_dir(folder.join("Data"));
+    std::fs::write(folder.join("Data/last-song.txt"), "").unwrap();
+    let mut t = folder.launch();
+    t.studio.open_version("0.2.0");
+    let mut midi = Midi::start(t);
+    midi.connect(PIANO, "Stage piano");
+    assert!(
+        midi.t.studio.shell().is_news_open(),
+        "plugging in is not playing"
+    );
+    midi.down(60);
+    // The note comes back from the sound a moment later.
+    midi.t.listen(4_800);
+    midi.t.studio.update();
+    assert!(!midi.t.studio.shell().is_news_open());
+}
+
 /// The studio, with a pretend MIDI input that has started.
 struct Midi {
     t: Test,
