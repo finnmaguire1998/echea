@@ -16,10 +16,11 @@ The first version. It runs on macOS.
 - After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
+- Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 
 ### Instruments and sounds
 
-- 122 synth sounds, and a synth with two waves and panels you can add.
+- 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
@@ -40,6 +41,7 @@ The first version. It runs on macOS.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
