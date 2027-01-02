@@ -5,11 +5,12 @@ use std::{borrow::Cow, f32::consts::PI};
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
 
 use crate::{
+    entry,
     help::Help,
     look,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
-        Widget,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
+        Pointing, Size, Widget,
     },
     turn::{self, Turn},
 };
@@ -21,6 +22,12 @@ const FINE: f64 = 10.0;
 /// How much of the range an arrow key, or Page Up or Down, moves.
 const STEP: f64 = 0.01;
 const PAGE: f64 = 0.1;
+/// The pointer moves less than this and a press on the value is still a click.
+const DRAG_START: f32 = 3.0;
+/// The height at the bottom of a dial that a click on its value lands in.
+const VALUE_LINE: f32 = 18.0;
+/// The most that can be typed.
+const LONGEST: usize = 12;
 /// Closer to the default than this, as a part of the range, is the default.
 /// Songs store fewer digits than a dial works with, so steps away and back
 /// would otherwise end just beside it.
@@ -117,6 +124,15 @@ impl DialRange {
     }
 }
 
+/// The value that is being typed.
+struct Typing {
+    text: String,
+    /// The old value still shows, and typing takes its place.
+    highlighted: bool,
+    /// Why what was typed cannot be used.
+    error: Option<String>,
+}
+
 /// Where a drag began. Every move is measured from there, so that slow
 /// movements are not lost to rounding.
 struct Drag {
@@ -143,6 +159,9 @@ pub struct Dial {
     /// A knob is linked to it.
     linked: bool,
     drag: Option<Drag>,
+    typing: Option<Typing>,
+    /// The button went down on the value, and has not moved.
+    on_value: bool,
     shaped_label: Option<TextLayout>,
     shaped_value: Option<TextLayout>,
 }
@@ -185,6 +204,8 @@ impl Dial {
             faint: false,
             linked: false,
             drag: None,
+            typing: None,
+            on_value: false,
             shaped_label: None,
             shaped_value: None,
         };
@@ -235,6 +256,91 @@ impl Dial {
     /// is a change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// What has been typed, and why it cannot be used, if typing.
+    pub fn typing(&self) -> Option<(&str, Option<&str>)> {
+        let typing = self.typing.as_ref()?;
+        Some((&typing.text, typing.error.as_deref()))
+    }
+
+    fn start_typing(&mut self, ctx: &mut EventCtx) {
+        self.typing = Some(Typing {
+            text: (self.show)(self.value),
+            highlighted: true,
+            error: None,
+        });
+        self.relabel(ctx);
+    }
+
+    fn relabel(&mut self, ctx: &mut EventCtx) {
+        (self.shaped_label, self.shaped_value) = (None, None);
+        ctx.redraw();
+    }
+
+    fn stop_typing(&mut self, ctx: &mut EventCtx) {
+        if self.typing.take().is_some() {
+            self.relabel(ctx);
+        }
+    }
+
+    /// Uses what was typed. If it cannot be used, says why and carries on typing.
+    fn apply_typed(&mut self, ctx: &mut EventCtx) {
+        let Some(typing) = &mut self.typing else {
+            return;
+        };
+        if typing.highlighted {
+            return self.stop_typing(ctx);
+        }
+        match entry::parse(&typing.text, self.range, &*self.show) {
+            Ok(value) => {
+                self.stop_typing(ctx);
+                self.change(value, ctx);
+            }
+            Err(why) => {
+                typing.error = Some(why);
+                self.relabel(ctx);
+            }
+        }
+    }
+
+    fn insert(&mut self, text: &str, ctx: &mut EventCtx) {
+        let Some(typing) = &mut self.typing else {
+            return;
+        };
+        if std::mem::take(&mut typing.highlighted) {
+            typing.text.clear();
+        }
+        let room = LONGEST.saturating_sub(typing.text.chars().count());
+        let letters = text.chars().filter(|c| !c.is_control()).take(room);
+        typing.text.extend(letters);
+        typing.error = None;
+        self.relabel(ctx);
+    }
+
+    /// A key while typing.
+    fn typing_key(&mut self, key: Key, ctx: &mut EventCtx) {
+        match key {
+            Key::Enter => self.apply_typed(ctx),
+            Key::Escape => self.stop_typing(ctx),
+            Key::Backspace => {
+                if let Some(typing) = &mut self.typing {
+                    if std::mem::take(&mut typing.highlighted) {
+                        typing.text.clear();
+                    }
+                    typing.text.pop();
+                    typing.error = None;
+                    self.relabel(ctx);
+                }
+            }
+            // The other keys are letters, which arrive as text.
+            _ => {}
+        }
+    }
+
+    /// Whether a point is on the value, below the round part.
+    fn is_on_value(size: Size, point: [f32; 2]) -> bool {
+        size.area().contains(point) && point[1] >= size.h - VALUE_LINE
     }
 
     fn change(&mut self, value: f64, ctx: &mut EventCtx) {
@@ -313,14 +419,26 @@ impl Widget for Dial {
         Some(self)
     }
 
+    fn takes_text(&self) -> bool {
+        self.typing.is_some()
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let style = self.shape.text;
         if self.shaped_label.is_none() {
-            self.shaped_label = Some(ctx.text.layout(&self.label, style, None));
+            let error = self
+                .typing
+                .as_ref()
+                .and_then(|typing| typing.error.as_deref());
+            let words = error.unwrap_or(&self.label);
+            self.shaped_label = Some(ctx.text.layout(words, style, None));
         }
         if self.shaped_value.is_none() {
-            let value = (self.show)(self.value);
+            let value = match &self.typing {
+                Some(typing) if !typing.highlighted => format!("{}|", typing.text),
+                _ => (self.show)(self.value),
+            };
             self.shaped_value = Some(ctx.text.layout(&value, style, None));
         }
         let size = self.shape.size;
@@ -337,6 +455,12 @@ impl Widget for Dial {
                 modifiers,
             } => {
                 ctx.request_focus();
+                // A click on the value while typing carries on.
+                if self.typing.is_some() && Self::is_on_value(ctx.size(), point) {
+                    return Handled::Yes;
+                }
+                self.stop_typing(ctx);
+                self.on_value = clicks == 1 && Self::is_on_value(ctx.size(), point);
                 if clicks == 2 {
                     self.drag = None;
                     self.change(self.range.default, ctx);
@@ -348,12 +472,41 @@ impl Widget for Dial {
                     });
                 }
             }
-            Event::PointerMove { point } if self.drag.is_some() => self.drag_to(point, ctx),
-            Event::PointerUp { .. } | Event::PointerCancel if self.drag.is_some() => {
+            Event::PointerMove { point } if self.drag.is_some() => {
+                let from = self.drag.as_ref().map_or(point, |drag| drag.point);
+                let far = (point[0] - from[0]).hypot(point[1] - from[1]);
+                self.on_value &= far < DRAG_START;
+                // A press on the value waits to see whether it is a click.
+                if !self.on_value {
+                    self.drag_to(point, ctx);
+                }
+            }
+            Event::PointerUp { .. } if self.drag.is_some() => {
                 self.drag = None;
+                if std::mem::take(&mut self.on_value) {
+                    self.start_typing(ctx);
+                }
+            }
+            Event::PointerCancel if self.drag.is_some() => {
+                (self.drag, self.on_value) = (None, false);
             }
             // Otherwise the panel would move under the pointer.
             Event::Scroll { .. } if self.drag.is_some() => {}
+            Event::Text(ref text) if self.typing.is_some() => self.insert(text, ctx),
+            Event::FocusLost if self.typing.is_some() => {
+                self.apply_typed(ctx);
+                self.stop_typing(ctx);
+            }
+            Event::KeyDown { key, modifiers, .. }
+                if !modifiers.command && self.typing.is_some() =>
+            {
+                self.typing_key(key, ctx);
+            }
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } if modifiers == Modifiers::default() => self.start_typing(ctx),
             Event::KeyDown { key, modifiers, .. } if !modifiers.command => {
                 let value = match key {
                     Key::Up | Key::Right => self.steps_away(STEP),
@@ -485,6 +638,43 @@ mod tests {
 
     fn dial(range: DialRange) -> Dial {
         Dial::new("Dial", range, |value| value.to_string(), range.default)
+    }
+
+    #[test]
+    fn a_value_can_be_typed_after_enter_or_a_click_on_it() {
+        let (mut f, id) = Fixture::with(dial(PERCENT));
+        f.key(Key::Tab, NONE);
+        f.key(Key::Enter, NONE);
+        f.send(Event::Text("-20".into()));
+        let done = f.key(Key::Enter, NONE);
+        assert_eq!(actions(done), [Action::ValueChanged(-20.0)]);
+        assert_near(value(&f, id), -20.0);
+        // Nonsense keeps it open and says why, and the value stays.
+        let rect = f.tree.rect(id);
+        let on_value = [rect.x + rect.w / 2.0, rect.y + rect.h - 4.0];
+        f.down(on_value, 1, NONE);
+        f.up(on_value);
+        f.send(Event::Text("loud".into()));
+        assert_eq!(actions(f.key(Key::Enter, NONE)), []);
+        let dial = f.tree.get::<Dial>(id).unwrap();
+        let (text, error) = dial.typing().expect("still typing");
+        assert_eq!(text, "loud");
+        assert!(error.is_some_and(|why| why.starts_with("Type a value")));
+        f.key(Key::Escape, NONE);
+        assert!(f.tree.get::<Dial>(id).unwrap().typing().is_none());
+        assert_near(value(&f, id), -20.0);
+    }
+
+    #[test]
+    fn a_drag_from_the_value_turns_it_and_types_nothing() {
+        let (mut f, id) = Fixture::with(dial(LEVEL));
+        let rect = f.tree.rect(id);
+        let from = [rect.x + rect.w / 2.0, rect.y + rect.h - 4.0];
+        f.down(from, 1, NONE);
+        move_to(&mut f, [from[0], from[1] - 40.0]);
+        f.up([from[0], from[1] - 40.0]);
+        assert!(value(&f, id) > -6.0);
+        assert!(f.tree.get::<Dial>(id).unwrap().typing().is_none());
     }
 
     #[test]
@@ -637,7 +827,6 @@ mod tests {
         for key in [
             Key::Space,
             Key::Escape,
-            Key::Enter,
             Key::Character('a'),
             Key::Character('5'),
         ] {

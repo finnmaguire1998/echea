@@ -125,6 +125,7 @@ pub struct Parts {
     pub status: WidgetId,
     /// The menu of what was right-clicked.
     pub context: WidgetId,
+    pub picker: WidgetId,
     /// At the right of the status line beside the news of an export.
     pub share: WidgetId,
     /// The menu of ways to share, which opens there.
@@ -150,6 +151,8 @@ pub struct Shell {
     parts: Option<Parts>,
     /// Where the pointer was when the menu of what was right-clicked opened.
     pub context_at: [f32; 2],
+    /// Where the list of effects to swap for opens.
+    pub picker_at: [f32; 2],
     /// Width that the window's own buttons cover in the top left corner.
     window_buttons: f32,
     starter: bool,
@@ -192,6 +195,7 @@ impl Shell {
         Self {
             parts: None,
             context_at: [0.0; 2],
+            picker_at: [0.0; 2],
             window_buttons: 0.0,
             starter: false,
             share: false,
@@ -701,6 +705,9 @@ impl Widget for Shell {
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
             ctx.place_child(parts.context, x, y);
+            ctx.layout_child(parts.picker, Size::new(0.0, 0.0));
+            let [x, y] = self.picker_at;
+            ctx.place_child(parts.picker, x, y);
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);
                 ctx.place_child(parts.finder, 0.0, 0.0);

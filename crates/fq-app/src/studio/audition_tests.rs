@@ -1,0 +1,173 @@
+//! Trying presets and effects where they sit: what is highlighted in a list is heard,
+//! Escape puts the song back and Return keeps it as one step.
+
+use fq_devices::{echo, filter, reverb};
+use fq_model::Track;
+use fq_ui::{menu::MenuButton, tree::Key};
+
+use super::{tests::Test, *};
+use crate::effect_row::{Choice, Request};
+
+impl Test {
+    fn open_menu(&mut self, id: WidgetId) {
+        self.click_on(id);
+        let menu = self.studio.tree.get::<MenuButton>(id);
+        assert!(menu.is_some_and(MenuButton::is_open), "the list is open");
+    }
+
+    fn press_down(&mut self, times: usize) {
+        for _ in 0..times {
+            self.key(Key::Down);
+        }
+    }
+
+    fn with_echo() -> Self {
+        let mut t = Self::wide();
+        t.studio
+            .run(ActionId::AddEffect(echo::ID), false, &mut t.text);
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        t
+    }
+
+    fn first_effect_kind(&self) -> String {
+        let track: &Track = self.current();
+        let effect = track.effects().next().expect("an effect");
+        effect.1.kind().to_owned()
+    }
+
+    fn preset_list(&self) -> WidgetId {
+        self.studio.sound_panel.presets()
+    }
+}
+
+#[test]
+fn highlighted_presets_are_heard_and_escape_leaves_the_song_as_it_was() {
+    let mut t = Test::wide();
+    t.show_sound_tab();
+    let before = t.studio.song().clone();
+    let list = t.preset_list();
+    t.open_menu(list);
+    t.press_down(10);
+    assert_ne!(*t.studio.song(), before, "the highlighted one is on");
+    t.key(Key::Escape);
+    assert_eq!(*t.studio.song(), before);
+    assert!(!t.undo(), "nothing to undo");
+}
+
+#[test]
+fn keeping_a_preset_after_trying_ten_is_one_step() {
+    let mut t = Test::wide();
+    t.show_sound_tab();
+    let before = t.studio.song().clone();
+    let list = t.preset_list();
+    t.open_menu(list);
+    t.press_down(10);
+    t.key(Key::Enter);
+    let kept = t.studio.song().clone();
+    assert_ne!(kept, before);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+    assert!(!t.undo(), "one step in all");
+}
+
+#[test]
+fn a_click_outside_the_list_puts_the_song_back() {
+    let mut t = Test::wide();
+    t.show_sound_tab();
+    let before = t.studio.song().clone();
+    let list = t.preset_list();
+    t.open_menu(list);
+    t.press_down(3);
+    t.drag([5.0, 5.0], [5.0, 5.0]);
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn ready_made_settings_of_an_effect_are_tried_the_same_way() {
+    let mut t = Test::with_echo();
+    t.show_sound_tab();
+    let before = t.studio.song().clone();
+    let menu = t.studio.sound_panel.settings(0);
+    t.open_menu(menu);
+    t.press_down(2);
+    assert_ne!(*t.studio.song(), before);
+    t.key(Key::Escape);
+    assert_eq!(*t.studio.song(), before);
+    t.open_menu(menu);
+    t.press_down(2);
+    t.key(Key::Enter);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn an_effect_is_swapped_where_it_sits() {
+    let mut t = Test::with_echo();
+    t.studio
+        .run(ActionId::AddEffect(filter::ID), false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t.show_sound_tab();
+    let before = t.studio.song().clone();
+    // Open the picker, try the others, and give up.
+    let open = |t: &mut Test| {
+        t.studio
+            .change_effects(Request::Do(0, Choice::Swap), None, &mut t.text);
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        t.studio.focus_context(&mut t.text);
+        t.studio.layout(t.size, &mut t.text);
+    };
+    open(&mut t);
+    let picker = t.studio.ids.picker;
+    assert!(
+        t.studio
+            .tree
+            .get::<MenuButton>(picker)
+            .is_some_and(MenuButton::is_open)
+    );
+    // Down from Echo.
+    t.press_down(1);
+    assert_ne!(t.first_effect_kind(), echo::ID);
+    assert_eq!(t.current().effects().count(), 2, "swapped, not added");
+    t.key(Key::Escape);
+    assert_eq!(*t.studio.song(), before);
+    // Again, and keep one.
+    open(&mut t);
+    t.press_down(4);
+    t.key(Key::Enter);
+    assert_eq!(t.first_effect_kind(), reverb::ID);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn an_exact_value_typed_into_a_dial_is_one_step() {
+    let mut t = Test::wide();
+    t.show_sound_tab();
+    let controls: Vec<_> = t
+        .studio
+        .sound_panel
+        .controls()
+        .map(|(id, parameter)| (id, parameter.name.to_string()))
+        .collect();
+    let (cutoff, _) = controls
+        .iter()
+        .find(|(_, name)| name == "Cutoff")
+        .expect("the synth has a cutoff")
+        .clone();
+    let before = t.studio.song().clone();
+    t.reach(cutoff);
+    let rect = t.studio.tree.rect(cutoff);
+    let value = [rect.x + rect.w / 2.0, rect.y + rect.h - 4.0];
+    t.drag(value, value);
+    assert!(t.studio.tree.takes_text(), "ready to type");
+    t.send(Event::Text("2k".into()));
+    t.key(Key::Enter);
+    let typed = t.studio.song().clone();
+    assert_ne!(typed, before);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+    assert!(!t.undo(), "one step");
+}

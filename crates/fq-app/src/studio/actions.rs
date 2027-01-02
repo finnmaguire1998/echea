@@ -655,6 +655,7 @@ impl<O: Output> Studio<O> {
                 effect_row::Choice::Duplicate => "Duplicate effect",
                 effect_row::Choice::Copy => "Copy the effect",
                 effect_row::Choice::CopyAll => "Copy all effects",
+                effect_row::Choice::Swap => "Swap the effect for another",
                 effect_row::Choice::Earlier => "Move the effect earlier",
                 effect_row::Choice::Later => "Move the effect later",
                 effect_row::Choice::Remove => "Remove the effect",

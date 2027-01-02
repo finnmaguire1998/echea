@@ -7,6 +7,7 @@ pub mod button;
 pub mod column;
 pub mod dial;
 pub mod edit;
+pub mod entry;
 pub mod fader;
 pub mod finder;
 pub mod graph;

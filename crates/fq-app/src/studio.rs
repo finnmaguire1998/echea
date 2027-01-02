@@ -77,6 +77,9 @@ use crate::{
 
 mod actions;
 mod arrange;
+mod audition;
+#[cfg(test)]
+mod audition_tests;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
@@ -253,6 +256,8 @@ struct Ids {
     note_menu: WidgetId,
     /// The menu of what was right-clicked.
     context: WidgetId,
+    /// The list of effects to swap one for.
+    picker: WidgetId,
     /// Beside the news of an export.
     share: WidgetId,
     share_menu: WidgetId,
@@ -351,6 +356,7 @@ impl Ids {
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
+            picker: self.picker,
             share: self.share,
             share_menu: self.share_menu,
             start_empty: self.start_empty,
@@ -521,6 +527,10 @@ pub struct Studio<O> {
     unknown: Option<String>,
     shortcuts: Shortcuts,
     context: context::Context,
+    /// What is being tried from a list.
+    audition: Option<audition::Audition>,
+    /// The effect that the list of effects is swapping.
+    swapping: Option<fq_model::DeviceId>,
     finding: Finding,
     /// Whatever the box asks about someone's shortcuts.
     asking: Asking,
@@ -668,6 +678,10 @@ impl<O: Output> Studio<O> {
             },
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
+            picker: tree.add(
+                root,
+                MenuButton::at_pointer("Swap for another effect").auditions(),
+            ),
             status: tree.add(root, Label::new("")),
             share: tree.add(root, Button::new("Share").width(SHARE_WIDTH)),
             share_menu: tree.add(root, MenuButton::at_pointer("Share")),
@@ -785,6 +799,8 @@ impl<O: Output> Studio<O> {
             unknown: None,
             shortcuts,
             context: context::Context::default(),
+            audition: None,
+            swapping: None,
             finding: Finding::default(),
             asking: Asking::default(),
             settings,
@@ -1142,6 +1158,10 @@ impl<O: Output> Studio<O> {
         let mut sound_edits = Vec::new();
         let mut points_used = false;
         for (id, action) in outcome.actions {
+            if self.follow_audition(id, &action, text) {
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.
@@ -2101,6 +2121,7 @@ impl<O: Output> Studio<O> {
         let Some(song) = song else { return false };
         self.cancel_drag(text);
         self.trying = None;
+        self.audition = None;
         self.coming = None;
         self.coming_midi.clear();
         self.sound.set_playing(None, self.history.song());

@@ -230,6 +230,8 @@ impl Shaped {
 
 /// A button that opens a menu.
 pub struct MenuButton {
+    /// Each item is tried as it is highlighted.
+    auditions: bool,
     label: String,
     /// There is no button. See [`MenuButton::at_pointer`].
     at_pointer: bool,
@@ -290,6 +292,7 @@ impl MenuButton {
         Self {
             label: label.into(),
             at_pointer: false,
+            auditions: false,
             items,
             level: None,
             arrow_only: false,
@@ -331,11 +334,26 @@ impl MenuButton {
     }
 
     /// Opens a menu made by [`at_pointer`](Self::at_pointer), with nothing lit.
+    /// Each item that is highlighted is tried at once: it sends [`Action::Highlighted`], and
+    /// [`Action::Closed`] if the menu closes without a choice.
+    pub fn auditions(mut self) -> Self {
+        self.auditions = true;
+        self
+    }
+
     pub fn open_at(&mut self, items: Vec<MenuItem>) {
         debug_assert!(self.at_pointer);
         self.set_items(items);
         self.open = !self.items.is_empty();
         (self.scroll, self.pressed, self.replaced) = (0.0, false, false);
+    }
+
+    /// Lights this item of a menu that has just been opened, without trying it.
+    pub fn start_at(&mut self, item: Option<usize>) {
+        if self.open {
+            self.highlighted = item;
+            self.reveal = item;
+        }
     }
 
     /// A list of values, one of which can be chosen. The button shows the
@@ -476,6 +494,19 @@ impl MenuButton {
 
     /// Replaces every item, and chooses none.
     pub fn set_items(&mut self, items: Vec<MenuItem>) {
+        // A list that tries what is highlighted is ticked anew by each try, and carries on.
+        let same = self.auditions
+            && self.open
+            && items.len() == self.items.len()
+            && items
+                .iter()
+                .zip(&self.items)
+                .all(|(a, b)| a.label == b.label);
+        if same {
+            self.items = items;
+            self.shaped.clear();
+            return;
+        }
         self.items = items;
         self.shaped.clear();
         self.set_chosen(None);
@@ -625,7 +656,7 @@ impl MenuButton {
 
     /// Closes it without a choice.
     fn close(&mut self, ctx: &mut EventCtx) {
-        if self.open && self.at_pointer {
+        if self.open && (self.at_pointer || self.auditions) {
             ctx.emit(Action::Closed);
         }
         self.shut(ctx);
@@ -651,6 +682,10 @@ impl MenuButton {
     fn highlight(&mut self, index: Option<usize>, ctx: &mut EventCtx) {
         if self.highlighted != index {
             self.highlighted = index;
+            let item = index.filter(|index| *index < self.items.len());
+            if let Some(index) = item.filter(|_| self.auditions) {
+                ctx.emit(Action::Highlighted(index));
+            }
             ctx.redraw();
         }
     }

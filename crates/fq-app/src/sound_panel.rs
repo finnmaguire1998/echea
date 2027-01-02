@@ -1368,6 +1368,12 @@ impl SoundPanel {
         })
     }
 
+    /// Whether this item of this list is a ready-made setting of an effect.
+    pub fn is_setting(&self, id: WidgetId, item: usize) -> bool {
+        let cards = self.row.iter().map(|place| &self.effects[*place]);
+        cards.into_iter().any(|card| card.is_setting(id, item))
+    }
+
     /// The preset that an action chooses, if it does that.
     pub fn preset_of(&self, id: WidgetId, action: &Action) -> Option<presets::PresetId> {
         let order = &self.now().order;
@@ -1640,6 +1646,7 @@ impl Instrument {
             let mut tool = |face, label| tree.add(id, Tool::new(face, label));
             let before = tool(Face::Before, "The sound before");
             let list = MenuButton::choice(UNKNOWN_SOUND, preset_items(presets, &order), None);
+            let list = list.auditions();
             let list = tree.add(id, list);
             let mut tool = |face, label| tree.add(id, Tool::new(face, label));
             SoundTools {

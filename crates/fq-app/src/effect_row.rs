@@ -77,10 +77,12 @@ pub enum Choice {
     Earlier,
     Later,
     Remove,
+    /// Opens the list of effects to try in its place.
+    Swap,
 }
 
 impl Choice {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Switch,
         Self::Duplicate,
         Self::Copy,
@@ -88,6 +90,7 @@ impl Choice {
         Self::Earlier,
         Self::Later,
         Self::Remove,
+        Self::Swap,
     ];
 
     /// What a menu calls it, and whether it can be done to the effect at `place` out of
@@ -108,6 +111,7 @@ impl Choice {
             Self::Earlier => ("Move earlier", place > 0),
             Self::Later => ("Move later", place + 1 < count),
             Self::Remove => ("Remove", true),
+            Self::Swap => ("Swap for another…", true),
         }
     }
 }
@@ -284,14 +288,14 @@ impl EffectCard {
         let has_points = device.is_some_and(|device| &*device.id == equaliser::ID);
         let list = (!presets.is_empty() && description.is_none() && !has_points).then(|| {
             let items = presets.iter().map(|preset| MenuItem::new(preset.name));
-            let list = MenuButton::choice(UNKNOWN_SETTING, items.collect(), None);
+            let list = MenuButton::choice(UNKNOWN_SETTING, items.collect(), None).auditions();
             tree.add(card, list)
         });
         let menu = MenuButton::new(
             "Turn on or off, duplicate, copy, move or remove",
             Vec::new(),
         );
-        let menu = tree.add(card, menu.icon_only(Icon::More));
+        let menu = tree.add(card, menu.icon_only(Icon::More).auditions());
         let mut shown = Shown::default();
         let mut limiter = None;
         let (mut panel, mut points) = (None, None);
@@ -466,6 +470,13 @@ impl EffectCard {
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
         let mut items = menu_items((place, count), on, room);
+        // The one that changes the notes, and those from another version, stay as they are.
+        let swaps = EFFECTS
+            .iter()
+            .any(|(_, kind)| Some(*kind) == self.kind.as_deref());
+        if !swaps && let Some(swap) = items.pop() {
+            items.push(swap.disabled());
+        }
         if self.settings_in_menu() > 0 {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);
@@ -588,6 +599,12 @@ impl EffectCard {
             (None, None) => return 0,
         };
         self.presets.len() + others
+    }
+
+    /// Whether this item of this list is one of the ready-made settings.
+    pub fn is_setting(&self, id: WidgetId, item: usize) -> bool {
+        (Some(id) == self.list || id == self.menu && self.settings_in_menu() > 0)
+            && item < self.presets.len()
     }
 
     /// Where the keyboard starts in this card.

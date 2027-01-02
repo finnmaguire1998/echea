@@ -315,6 +315,7 @@ impl<O: Output> Studio<O> {
                 let chosen = self.sound_panel.chosen();
                 match choice {
                     Choice::CopyAll => {}
+                    Choice::Swap => self.open_swap(place),
                     Choice::Copy => {
                         self.copied_effects = self.song().effect(id).cloned().into_iter().collect();
                         self.show_copied();

@@ -111,6 +111,8 @@ pub(super) struct Context {
     knob: Option<Subject>,
     /// The menu gets the keyboard once it has been laid out.
     to_menu: bool,
+    /// So does the list of effects to swap for.
+    pub focus_picker: bool,
     /// The menu of a sound was opened by key, so the keyboard goes back to the list.
     by_key: bool,
 }
@@ -766,6 +768,9 @@ impl<O: Output> Studio<O> {
     pub(super) fn focus_context(&mut self, text: &mut TextSystem) {
         if std::mem::take(&mut self.context.to_menu) {
             self.focus(self.ids.context, text);
+        }
+        if std::mem::take(&mut self.context.focus_picker) {
+            self.focus(self.ids.picker, text);
         }
     }
 
