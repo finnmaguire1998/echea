@@ -15,6 +15,9 @@ use crate::testing::{Device, Folder, Pretend, sine, tone, wav};
 const FIRST: Size = Size::new(1280.0, 800.0);
 const SMALLEST: Size = Size::new(SMALLEST_WINDOW.0, SMALLEST_WINDOW.1);
 
+mod editing;
+mod keeping;
+
 struct NoClipboard;
 
 impl Clipboard for NoClipboard {

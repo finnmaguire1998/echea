@@ -93,18 +93,9 @@ pub fn item(id: u64, name: &str, key: u8, level: f32) -> Arc<Item> {
     let samples = tone(key, 0.5, level);
     let audio = fq_media::read(&wav(&samples)).unwrap();
     let heard = fq_maker::hear(&audio).unwrap();
-    let frames = audio.left.len() as u64;
-    let sound = fq_devices::recorded::prepare(RATE, audio.left, None, None).unwrap();
-    Arc::new(Item {
-        id,
-        name: name.into(),
-        named: fq_maker::Named::read(name),
-        heard,
-        sound,
-        sample_rate: RATE,
-        frames,
-        picture: vec![0.5; 64],
-    })
+    let named = fq_maker::Named::read(name);
+    let item = Item::read(id, name.into(), heard, named, audio, vec![0.5; 64]);
+    Arc::new(item.unwrap())
 }
 
 /// An empty folder that is removed again.

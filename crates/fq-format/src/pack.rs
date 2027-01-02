@@ -16,6 +16,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+/// How the id of a pack starts if someone made it with the instrument maker.
+pub const OWN: &str = "my-";
 /// The largest pack, in bytes.
 pub const MOST_BYTES: u64 = 500 << 20;
 /// The most files in a pack.

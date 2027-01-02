@@ -7,6 +7,7 @@ mod loader;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 mod player;
+mod project;
 mod screen;
 #[cfg(test)]
 mod testing;

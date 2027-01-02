@@ -50,13 +50,7 @@ fn no_more_fit_than_an_instrument_can_have() {
     let many = (0..MOST_RECORDINGS as u64 + 2).map(|id| {
         Arc::new(Item {
             id,
-            name: "a.wav".into(),
-            heard: one.heard.clone(),
-            named: one.named,
-            sound: one.sound.clone(),
-            sample_rate: one.sample_rate,
-            frames: one.frames,
-            picture: Vec::new(),
+            ..Item::clone(&one)
         })
     });
     assert_eq!(instrument.add(many.collect()).len(), 2);
@@ -144,4 +138,145 @@ fn a_note_says_which_recording_plays_it() {
     assert_eq!(played(&[(60, LOUD)], Some(3)), [3].into());
     assert_eq!(played(&[(62, SOFT)], None), [2].into());
     assert_eq!(played(&[], None), [].into());
+}
+
+/// What Echea would be given for each row.
+fn played(instrument: &Instrument) -> Vec<(u8, bool, f32, f32, u64)> {
+    let song = instrument.song(None);
+    song.recordings()
+        .map(|r| (r.key, r.soft, r.cents, r.gain_db, r.sound.frames))
+        .collect()
+}
+
+fn two() -> Instrument {
+    let mut instrument = Instrument::default();
+    instrument.add(vec![item(1, "C4.wav", 60, 0.5), item(2, "E4.wav", 64, 0.1)]);
+    instrument
+}
+
+#[test]
+fn a_recording_is_moved_by_key_strength_tuning_and_loudness() {
+    let mut instrument = two();
+    let found = played(&instrument);
+    assert!(instrument.change(1, Change::Key(61)));
+    assert!(instrument.change(1, Change::Soft(true)));
+    assert!(instrument.change(1, Change::Tuning(10.0)));
+    assert!(instrument.change(1, Change::Gain(-3.0)));
+    let (key, soft, cents, gain, _) = played(&instrument)[0];
+    assert_eq!((key, soft, gain), (61, true, -3.0));
+    // Higher tuning is less "too high" to take away.
+    assert!((cents - (found[0].2 - 10.0)).abs() < 1e-3, "{cents}");
+    // A value that is there already is no step.
+    assert!(!instrument.change(1, Change::Gain(-3.0)));
+    assert!(!instrument.change(9, Change::Gain(1.0)));
+    for _ in 0..4 {
+        assert!(instrument.undo());
+    }
+    assert_eq!(played(&instrument), found);
+    for _ in 0..4 {
+        assert!(instrument.redo());
+    }
+    assert_eq!(instrument.row(1).unwrap().placed.key, 61);
+}
+
+#[test]
+fn a_drag_is_one_step() {
+    let mut instrument = two();
+    for gain in [1.0, 2.0, 3.0] {
+        instrument.change_joined(1, Change::Gain(gain));
+    }
+    instrument.end_step();
+    instrument.change_joined(1, Change::Gain(4.0));
+    assert_eq!(instrument.row(1).unwrap().edit.gain_db, 4.0);
+    instrument.undo();
+    assert_eq!(instrument.row(1).unwrap().edit.gain_db, 3.0);
+    instrument.undo();
+    assert_eq!(instrument.row(1).unwrap().edit.gain_db, 0.0);
+}
+
+#[test]
+fn saying_yes_removes_the_mark_and_keeps_the_key() {
+    let mut instrument = Instrument::default();
+    instrument.add(vec![item(1, "G4.wav", 69, 0.5)]);
+    let row = instrument.row(1).unwrap();
+    assert!(!row.placed.sure);
+    let key = row.placed.key;
+    assert!(instrument.change(1, Change::Confirm));
+    let row = instrument.row(1).unwrap();
+    assert!(row.placed.sure);
+    assert_eq!(row.placed.key, key);
+    instrument.undo();
+    assert!(!instrument.row(1).unwrap().placed.sure);
+}
+
+#[test]
+fn cutting_the_ends_off_shortens_what_is_played_and_undo_puts_it_back() {
+    let mut instrument = two();
+    let found = played(&instrument);
+    let frames = instrument.row(1).unwrap().item.frames;
+    assert!(instrument.change(1, Change::Trim(1_000, 9_000)));
+    assert_eq!(played(&instrument)[0].4, 8_000);
+    let file = instrument
+        .song(None)
+        .recordings()
+        .next()
+        .unwrap()
+        .sound
+        .file
+        .clone();
+    assert!(instrument.sounds().recording(&file, None).is_some());
+    // The ends cannot cross, or leave the recording.
+    instrument.change(1, Change::Trim(9_000, 100));
+    let cut = &instrument.row(1).unwrap().cut;
+    assert!(
+        cut.start < cut.end && cut.end <= frames,
+        "{} {}",
+        cut.start,
+        cut.end
+    );
+    assert!(instrument.undo() && instrument.undo());
+    assert_eq!(played(&instrument), found);
+}
+
+/// How loud each row of one strength plays, in dB.
+fn levels(instrument: &Instrument, soft: bool) -> Vec<f32> {
+    let rows = instrument.rows().iter().filter(|r| r.placed.soft == soft);
+    rows.map(Row::loudness_db).collect()
+}
+
+fn spread(levels: &[f32]) -> f32 {
+    let highest = levels.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    highest - levels.iter().copied().fold(f32::INFINITY, f32::min)
+}
+
+#[test]
+fn evening_out_levels_each_row_by_itself_in_one_step() {
+    let mut instrument = Instrument::default();
+    instrument.add(vec![
+        item(1, "C4.wav", 60, 0.8),
+        item(2, "E4.wav", 64, 0.2),
+        item(3, "G4.wav", 67, 0.4),
+        item(4, "C4 soft.wav", 60, 0.05),
+        item(5, "E4 soft.wav", 64, 0.02),
+    ]);
+    assert_eq!(instrument.even_out(), Evened::All);
+    for soft in [false, true] {
+        assert!(spread(&levels(&instrument, soft)) <= 1.0);
+    }
+    assert!(levels(&instrument, false)[0] > levels(&instrument, true)[0] + 10.0);
+    assert_eq!(instrument.even_out(), Evened::Nothing);
+    instrument.undo();
+    assert!(instrument.rows().iter().all(|r| r.edit.gain_db == 0.0));
+}
+
+#[test]
+fn evening_out_says_when_the_limit_stops_it() {
+    let mut instrument = Instrument::default();
+    instrument.add(vec![
+        item(1, "C4 loud.wav", 60, 0.9),
+        item(2, "E4 loud.wav", 64, 0.01),
+    ]);
+    assert_eq!(instrument.even_out(), Evened::Limited);
+    let rows = instrument.rows();
+    assert!(rows.iter().all(|r| r.edit.gain_db.abs() <= MOST_GAIN));
 }

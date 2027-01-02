@@ -22,6 +22,7 @@ use fq_ui::{
     look::{self, Theme},
     menu::{MenuButton, MenuItem},
     piano::name,
+    slider::Slider,
     tree::{
         Action, Clipboard, Event, Key, LayoutCtx, Modifiers, Motion, PaintCtx, PointerShape,
         Services, Size, Tree, Widget, WidgetId,
@@ -29,12 +30,15 @@ use fq_ui::{
 };
 
 use crate::{
-    instrument::{Instrument, Item, LOUD, Row, SOFT},
+    instrument::{
+        Change, Entry, Evened, Instrument, Item, LOUD, MOST_GAIN, MOST_TUNING, Row, SOFT,
+    },
     loader::{Loader, News},
     player::{Output, Player},
+    project::{Kept, Project, Saved},
 };
 use choosing::Pick;
-use detail::{Detail, Facts};
+use detail::{Detail, Facts, Wave};
 use keys::{Keys, Press, Range};
 use list::{Line, List};
 use map::{Block, Map};
@@ -64,6 +68,9 @@ const KEYS_HEIGHT: f32 = 92.0;
 /// Between the piano and the chosen recording.
 const KEYS_GAP: f32 = 14.0;
 const DETAIL_HEIGHT: f32 = 186.0;
+/// The bar above the map.
+const TOOLS_HEIGHT: f32 = 40.0;
+const TOOLS_MARGIN: f32 = 12.0;
 
 const HEADING: &str = "Drop your recordings here";
 const HEADING_TEXT: TextStyle = TextStyle {
@@ -94,6 +101,11 @@ const CLICKED: LiveKey = LiveKey(1);
 const LETTERS: u64 = 2;
 /// A clicked recording is heard to its end, but no longer than this.
 const LONGEST_HEARD: Duration = Duration::from_secs(10);
+/// How soon a change is saved.
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+/// What an instrument is called, and the group that it joins, until someone says.
+const NEW_NAME: &str = "New instrument";
+const FIRST_GROUP: &str = "Keys";
 /// How often to look for what was read.
 const READING: Duration = Duration::from_millis(30);
 /// The longest name that the status line shows, in characters.
@@ -176,6 +188,11 @@ struct Batch {
     items: Vec<Arc<Item>>,
     /// The name of each file that was refused, and why.
     refused: Vec<(String, String)>,
+    /// What was kept from before.
+    restored: Vec<(Arc<Item>, Kept)>,
+    lost: Vec<Kept>,
+    /// The names of those that could not be copied.
+    not_kept: Vec<String>,
 }
 
 struct Ids {
@@ -185,6 +202,15 @@ struct Ids {
     map: WidgetId,
     keys: WidgetId,
     detail: WidgetId,
+    even: WidgetId,
+    wave: WidgetId,
+    down: WidgetId,
+    up: WidgetId,
+    yes: WidgetId,
+    soft: WidgetId,
+    loud: WidgetId,
+    tuning: WidgetId,
+    loudness: WidgetId,
 }
 
 /// The whole window's content, and the choices that are remembered.
@@ -210,6 +236,21 @@ pub struct Screen {
     wants_files: bool,
     /// What the status line says about the recordings.
     news: String,
+    /// The button is down, so what changes joins one step.
+    pressed: bool,
+    /// Something was dragged, and is to be heard when it is let go.
+    hear: bool,
+    /// Where this instrument is kept. `None` if the app keeps nothing.
+    project: Option<Project>,
+    name: String,
+    group: String,
+    /// What was kept and cannot be read now, so that saving does not forget it.
+    lost: Vec<Kept>,
+    /// What is on the disk is still being read, so nothing is saved over it.
+    restoring: bool,
+    /// The instrument as it was last saved, and when it is to be saved again.
+    saved: Option<Saved>,
+    save_at: Option<Instant>,
 }
 
 impl Screen {
@@ -233,6 +274,25 @@ impl Screen {
             map: tree.add(root, Map::default()),
             keys: tree.add(root, Keys::default()),
             detail: tree.add(root, Detail::default()),
+            even: tree.add(root, Button::new("Even out the loudness")),
+            wave: tree.add(root, Wave::default()),
+            down: tree.add(root, Button::new("−").named("Note down").width(30.0)),
+            up: tree.add(root, Button::new("+").named("Note up").width(30.0)),
+            yes: tree.add(root, Button::new("Yes, that's it")),
+            soft: tree.add(root, Button::new("Soft").width(56.0)),
+            loud: tree.add(root, Button::new("Loud").width(56.0)),
+            tuning: tree.add(
+                root,
+                Slider::new("Tuning", " cents", tuning_range(), 1.0, 0.0)
+                    .bare()
+                    .centered(),
+            ),
+            loudness: tree.add(
+                root,
+                Slider::new("Loudness", " dB", gain_range(), 0.5, 0.0)
+                    .bare()
+                    .centered(),
+            ),
         };
         let mut screen = Self {
             tree,
@@ -251,7 +311,19 @@ impl Screen {
             clicked_until: None,
             wants_files: false,
             news: String::new(),
+            pressed: false,
+            hear: false,
+            project: None,
+            name: NEW_NAME.into(),
+            group: FIRST_GROUP.into(),
+            lost: Vec::new(),
+            restoring: false,
+            saved: None,
+            save_at: None,
         };
+        if let Some(folder) = folder {
+            screen.open(Project::last(folder));
+        }
         screen.refresh();
         screen
     }
@@ -380,14 +452,32 @@ impl Screen {
             // Someone may play at any moment.
             self.player.stay_ready();
         }
+        if matches!(event, Event::PointerDown { .. }) {
+            self.pressed = true;
+            self.instrument.end_step();
+        }
         let mut services = Services { text, clipboard };
         let outcome = self.tree.event(event, &mut services);
         let mut redraw = outcome.redraw;
         for (id, action) in outcome.actions {
-            if let (true, Action::Chosen(item)) = (id == self.ids.name, action)
-                && let Some(choice) = Choice::ALL.get(item)
-            {
-                redraw |= self.choose(*choice);
+            redraw |= self.follow(id, action);
+        }
+        if let Event::PointerDown {
+            point, clicks: 2, ..
+        } = *event
+            && self.tree.hit_test(point) == Some(self.ids.tuning)
+        {
+            // A double click puts back what was found, and drags no further.
+            redraw |= self.change(Change::Tuning(0.0));
+            let mut services = Services { text, clipboard };
+            self.tree.event(&Event::PointerCancel, &mut services);
+        }
+        if matches!(event, Event::PointerUp { .. } | Event::PointerCancel) {
+            self.pressed = false;
+            self.instrument.end_step();
+            if std::mem::take(&mut self.hear) {
+                self.hear_chosen();
+                redraw = true;
             }
         }
         if !outcome.used
@@ -398,6 +488,90 @@ impl Screen {
         redraw |= self.take_picks();
         redraw |= self.take_presses();
         redraw
+    }
+
+    /// Does what a control asked for.
+    fn follow(&mut self, id: WidgetId, action: Action) -> bool {
+        let ids = &self.ids;
+        let chosen = self.chosen.and_then(|id| self.instrument.row(id));
+        let placed = chosen.map(|row| (row.placed.key, row.placed.soft));
+        let change = match action {
+            Action::Chosen(item) if id == ids.name => {
+                let choice = Choice::ALL.get(item);
+                return choice.is_some_and(|choice| self.choose(*choice));
+            }
+            Action::Pressed if id == ids.even => return self.even_out(),
+            Action::Pressed if id == ids.down => {
+                placed.map(|(key, _)| Change::Key(key.saturating_sub(1)))
+            }
+            Action::Pressed if id == ids.up => {
+                placed.map(|(key, _)| Change::Key(key.saturating_add(1)))
+            }
+            Action::Pressed if id == ids.yes => Some(Change::Confirm),
+            Action::Pressed if id == ids.soft => Some(Change::Soft(true)),
+            Action::Pressed if id == ids.loud => Some(Change::Soft(false)),
+            Action::ValueChanged(value) if id == ids.tuning => Some(Change::Tuning(value as f32)),
+            Action::ValueChanged(value) if id == ids.loudness => Some(Change::Gain(value as f32)),
+            Action::PointMoved(edge, [place, _]) if id == ids.wave => {
+                chosen.map(|row| trim(row, edge, f64::from(place) * row.item.frames as f64))
+            }
+            Action::PointStepped(edge, [step, _]) if id == ids.wave => chosen.map(|row| {
+                // A hundredth of a second.
+                let step = f64::from(row.item.sample_rate) / 100.0 * f64::from(step);
+                let from = [row.cut.start, row.cut.end][edge.min(1)];
+                trim(row, edge, from as f64 + step)
+            }),
+            _ => None,
+        };
+        change.is_some_and(|change| self.change(change))
+    }
+
+    /// Changes the chosen recording, and lets it be heard.
+    fn change(&mut self, change: Change) -> bool {
+        let Some(id) = self.chosen else { return false };
+        let drags = self.pressed && matches!(change, Change::Tuning(_) | Change::Gain(_));
+        let changed = if drags {
+            self.instrument.change_joined(id, change)
+        } else {
+            self.instrument.change(id, change)
+        };
+        if changed {
+            self.edited();
+            if drags {
+                self.hear = true;
+            } else {
+                self.hear_chosen();
+            }
+        }
+        changed
+    }
+
+    /// A recording is other than it was.
+    fn edited(&mut self) {
+        self.give_player();
+        self.news = self.summary();
+        self.refresh();
+    }
+
+    fn hear_chosen(&mut self) {
+        if let Some(id) = self.chosen {
+            self.pick(id);
+        }
+    }
+
+    fn even_out(&mut self) -> bool {
+        let evened = self.instrument.even_out();
+        self.edited();
+        self.news = match evened {
+            Evened::All => "The lines on the map are level now. Soft notes are still softer \
+                            than loud ones."
+                .into(),
+            Evened::Limited => {
+                format!("Evened out as far as {MOST_GAIN} dB allows. Some are still further apart.")
+            }
+            Evened::Nothing => "The recordings are level already.".into(),
+        };
+        true
     }
 
     /// A key that no widget used.
@@ -468,7 +642,7 @@ impl Screen {
         self.give_player();
         let velocity = if row.placed.soft { SOFT } else { LOUD };
         self.start(CLICKED, row.placed.key, velocity);
-        let seconds = row.item.frames as f64 / f64::from(row.item.sample_rate.max(1));
+        let seconds = row.cut.frames() as f64 / f64::from(row.item.sample_rate.max(1));
         let length = Duration::from_secs_f64(seconds).min(LONGEST_HEARD);
         self.clicked_until = Some(Instant::now() + length);
         self.refresh();
@@ -602,7 +776,10 @@ impl Screen {
     pub fn drop_files(&mut self, paths: &[PathBuf]) {
         self.hover_files(false);
         if !paths.is_empty() {
-            self.loader.read(paths.to_vec(), self.instrument.room());
+            let keep = self.project.as_ref().map(Project::sounds);
+            let room = self.instrument.room();
+            let first = self.saved.as_ref().map_or(1, |saved| saved.next_id);
+            self.loader.read(paths.to_vec(), room, keep, first);
             self.news = "Reading…".into();
             self.refresh();
         }
@@ -622,12 +799,19 @@ impl Screen {
                 News::Found(total) => self.batch.total = total,
                 News::Read(item) => self.batch.items.push(item),
                 News::Refused { name, why } => self.batch.refused.push((name, why)),
+                News::Restored(item, kept) => self.batch.restored.push((item, kept)),
+                News::Lost(kept, why) => {
+                    self.batch.refused.push((kept.name.clone(), why));
+                    self.batch.lost.push(kept);
+                }
+                News::NotKept(name) => self.batch.not_kept.push(name),
                 News::Done => {
                     self.take_in();
                     continue;
                 }
             }
             let done = self.batch.items.len() + self.batch.refused.len();
+            let done = done + self.batch.restored.len();
             let next = (done + 1).min(self.batch.total);
             self.news = format!("Reading {next} of {}…", self.batch.total);
         }
@@ -643,7 +827,19 @@ impl Screen {
             total,
             items,
             mut refused,
+            restored,
+            lost,
+            not_kept,
         } = std::mem::take(&mut self.batch);
+        if !restored.is_empty() || !lost.is_empty() {
+            self.put_back(restored, lost);
+            if !refused.is_empty() {
+                self.news = refusal(&refused);
+            }
+            return;
+        }
+        // Whatever was kept has been read by now.
+        self.restoring = false;
         // Another drop may have taken the room meanwhile.
         let new: Vec<_> = items.iter().map(|item| item.id).collect();
         let added = items.len();
@@ -666,6 +862,97 @@ impl Screen {
             self.news = "There are no sound files in that.".into();
         } else if !refused.is_empty() {
             self.news = refusal(&refused);
+        } else if let Some(name) = not_kept.first() {
+            self.news = format!(
+                "“{}” could not be copied, so it will be gone when the app closes.",
+                short(name)
+            );
+        }
+    }
+
+    /// Opens an instrument that is kept, in place of this one.
+    fn open(&mut self, project: Project) {
+        self.instrument = Instrument::default();
+        self.batch = Batch::default();
+        self.chosen = None;
+        (self.lost, self.saved, self.save_at) = (Vec::new(), None, None);
+        (self.name, self.group) = (NEW_NAME.into(), FIRST_GROUP.into());
+        let loaded = project.load();
+        match loaded {
+            Ok(Some(saved)) => {
+                self.name.clone_from(&saved.name);
+                self.group.clone_from(&saved.group);
+                self.restoring = !saved.recordings.is_empty();
+                if self.restoring {
+                    let kept = saved.recordings.clone();
+                    self.loader.restore(project.sounds(), kept);
+                    self.news = "Reading…".into();
+                }
+                self.saved = Some(saved);
+                self.project = Some(project);
+            }
+            Ok(None) => self.project = Some(project),
+            Err(error) => {
+                // Left as it is, to be looked at. What is made now goes beside it.
+                self.news = format!("Your last instrument could not be opened: {error}.");
+                self.project = self.folder.as_deref().map(Project::new);
+            }
+        }
+        if let Some(project) = &self.project {
+            // If this fails, saving will say so.
+            let _ = project.make_current();
+        }
+        self.give_player();
+    }
+
+    /// The recordings that were kept have been read.
+    fn put_back(&mut self, restored: Vec<(Arc<Item>, Kept)>, lost: Vec<Kept>) {
+        let whole = lost.is_empty();
+        let entries = restored
+            .into_iter()
+            .map(|(item, kept)| Entry::kept(item, kept.edit(), (kept.start, kept.end)));
+        self.instrument.restore(entries.collect());
+        (self.lost, self.restoring) = (lost, false);
+        if whole && let (Some(project), Some(saved)) = (&self.project, &self.saved) {
+            project.clear_unused(saved);
+        }
+        self.changed();
+    }
+
+    /// The instrument as it would be saved now.
+    fn to_save(&self) -> Saved {
+        let entries = self.instrument.entries().iter();
+        let mut recordings: Vec<_> = entries.filter_map(Kept::of).collect();
+        recordings.extend(self.lost.iter().cloned());
+        let next = self.saved.as_ref().map_or(1, |saved| saved.next_id);
+        Saved {
+            name: self.name.clone(),
+            group: self.group.clone(),
+            next_id: next.max(self.loader.next_id()),
+            recordings,
+        }
+    }
+
+    /// Whether the disk has something older than the window shows.
+    fn unsaved(&self) -> bool {
+        self.project.is_some()
+            && !self.restoring
+            && match &self.saved {
+                Some(saved) => *saved != self.to_save(),
+                None => !self.instrument.is_empty(),
+            }
+    }
+
+    fn save(&mut self) {
+        self.save_at = None;
+        if !self.unsaved() {
+            return;
+        }
+        let saved = self.to_save();
+        let Some(project) = &self.project else { return };
+        match project.save(&saved) {
+            Ok(()) => self.saved = Some(saved),
+            Err(error) => self.news = format!("Your changes could not be saved: {error}."),
         }
     }
 
@@ -686,6 +973,11 @@ impl Screen {
         }
         redraw |= shown.as_deref() != self.keyboards.message();
         self.player.update();
+        if self.save_at.is_some_and(|at| now >= at) {
+            self.save();
+        } else if self.save_at.is_none() && self.unsaved() {
+            self.save_at = Some(now + SAVE_AFTER);
+        }
         redraw |= self.show_lit();
         redraw |= self.show_status();
         redraw | self.tree.update_help(now)
@@ -698,7 +990,15 @@ impl Screen {
         let clicked = clicked.map(|until| until.saturating_duration_since(now));
         let keyboards = self.keyboards.wake(!self.instrument.is_empty());
         let player = self.player.wake(self.keyboards.any_connected());
-        let all = [reading, clicked, keyboards, player, self.tree.help_due(now)];
+        let save = self.save_at.map(|at| at.saturating_duration_since(now));
+        let all = [
+            reading,
+            clicked,
+            keyboards,
+            player,
+            self.tree.help_due(now),
+            save,
+        ];
         all.into_iter().flatten().min()
     }
 
@@ -714,6 +1014,7 @@ impl Screen {
 
     /// Stops listening and playing.
     pub fn shutdown(&mut self) {
+        self.save();
         self.keyboards.stop();
         self.player.shutdown();
     }
@@ -766,7 +1067,7 @@ impl Screen {
     fn refresh(&mut self) {
         let rows = self.instrument.rows();
         let range = Range::with(rows.iter().map(|row| row.placed.key));
-        let loudest = rows.iter().map(|row| row.item.heard.loudness_db);
+        let loudest = rows.iter().map(Row::loudness_db);
         let loudest = loudest.fold(f32::NEG_INFINITY, f32::max);
         let lines: Vec<_> = rows
             .iter()
@@ -788,7 +1089,7 @@ impl Screen {
                 share: span.share,
                 soft: span.soft,
                 ask: !row.placed.sure,
-                level: 1.0 + (row.item.heard.loudness_db - loudest) / 30.0,
+                level: (1.0 + (row.loudness_db() - loudest) / 30.0).clamp(0.0, 1.0),
                 lit: false,
             })
         });
@@ -797,7 +1098,7 @@ impl Screen {
             .iter()
             .fold(0, |all, row| all | 1 << (row.placed.key & 127));
         let chosen = self.chosen.and_then(|id| self.instrument.row(id));
-        let facts = chosen.map_or_else(Facts::default, |row| facts(row, loudest));
+        let facts = chosen.map_or_else(Facts::default, facts);
         if let Some(list) = self.tree.get_mut::<List>(self.ids.list) {
             list.show(lines, self.chosen);
         }
@@ -807,6 +1108,7 @@ impl Screen {
         if let Some(keys) = self.tree.get_mut::<Keys>(self.ids.keys) {
             keys.show(range, recorded);
         }
+        self.show_controls(&facts);
         if let Some(detail) = self.tree.get_mut::<Detail>(self.ids.detail) {
             detail.show(facts);
         }
@@ -817,6 +1119,30 @@ impl Screen {
         self.show_lit();
         self.show_status();
         self.show_choices();
+    }
+
+    /// Brings the controls of the chosen recording up to date.
+    fn show_controls(&mut self, facts: &Facts) {
+        if let Some(wave) = self.tree.get_mut::<Wave>(self.ids.wave) {
+            wave.show(facts);
+        }
+        for (id, on) in [(self.ids.soft, facts.soft), (self.ids.loud, !facts.soft)] {
+            if let Some(button) = self.tree.get_mut::<Button>(id) {
+                button.set_primary(on);
+            }
+        }
+        for (id, value) in [
+            (self.ids.tuning, facts.tuning),
+            (self.ids.loudness, facts.gain_db),
+        ] {
+            if let Some(slider) = self.tree.get_mut::<Slider>(id) {
+                slider.set_value(value.into());
+            }
+        }
+        let root = self.tree.root();
+        if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            layout.ask = facts.ask;
+        }
     }
 
     /// Whether a press here should move the window, as a press of a title bar does.
@@ -884,34 +1210,58 @@ fn refusal(refused: &[(String, String)]) -> String {
     format!("Couldn't read {}{more}.", named.join(", "))
 }
 
+fn tuning_range() -> std::ops::RangeInclusive<f64> {
+    f64::from(-MOST_TUNING)..=f64::from(MOST_TUNING)
+}
+
+fn gain_range() -> std::ops::RangeInclusive<f64> {
+    f64::from(-MOST_GAIN)..=f64::from(MOST_GAIN)
+}
+
+/// The change that puts one edge of a recording at this sample.
+fn trim(row: &Row, edge: usize, place: f64) -> Change {
+    let place = place.max(0.0).round() as u64;
+    match edge {
+        0 => Change::Trim(place, row.cut.end),
+        _ => Change::Trim(row.cut.start, place),
+    }
+}
+
 /// What is shown about the chosen recording.
-fn facts(row: &Row, loudest: f32) -> Facts {
-    let Row { item, placed } = row;
+fn facts(row: &Row) -> Facts {
+    let Row {
+        item,
+        edit,
+        cut,
+        placed,
+    } = row;
     let unsure = if placed.sure { "" } else { ", not certain" };
-    let cents = placed.cents.round();
-    let tuning = if cents == 0.0 {
+    let signed = |value: f32| if value < 0.0 { "−" } else { "+" };
+    let tuning = if edit.tuning == 0.0 {
         "In tune".into()
     } else {
-        let way = if cents > 0.0 { "high" } else { "low" };
-        format!("{} cents {way}", cents.abs())
+        format!("{}{} cents", signed(edit.tuning), edit.tuning.abs())
     };
-    let quieter = (loudest - item.heard.loudness_db).round();
-    let loudness = if quieter <= 0.0 {
-        "The loudest".into()
-    } else {
-        format!("{quieter} dB quieter than the loudest")
-    };
-    let seconds = item.frames as f64 / f64::from(item.sample_rate.max(1));
+    let loudness = format!("{}{:.1} dB", signed(edit.gain_db), edit.gain_db.abs());
+    let seconds = cut.frames() as f64 / f64::from(item.sample_rate.max(1));
+    let part = |place: u64| (place as f64 / item.frames.max(1) as f64) as f32;
+    let note = name(placed.key);
     Facts {
         file: item.name.clone(),
         values: [
-            format!("{}{unsure}", name(placed.key)),
+            format!("{note}{unsure}"),
             if placed.soft { "Soft" } else { "Loud" }.into(),
             tuning,
             loudness,
         ],
+        note,
+        ask: !placed.sure,
+        soft: placed.soft,
+        tuning: edit.tuning,
+        gain_db: edit.gain_db,
         length: format!("{seconds:.1} s"),
         picture: item.picture.clone(),
+        edges: [part(cut.start), part(cut.end)],
     }
 }
 
@@ -922,13 +1272,33 @@ struct Layout {
     window_buttons: f32,
     /// There is no recording yet.
     empty: bool,
+    /// The chosen note is not certain.
+    ask: bool,
     status: String,
     status_text: Option<(String, TextLayout)>,
 }
 
 impl Widget for Layout {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [name, add, drop_box, list, map, keys, detail] = ctx.children()[..] else {
+        let [
+            name,
+            add,
+            drop_box,
+            list,
+            map,
+            keys,
+            detail,
+            even,
+            wave,
+            down,
+            up,
+            yes,
+            soft,
+            loud,
+            tuning,
+            loudness,
+        ] = ctx.children()[..]
+        else {
             return max;
         };
         let left = BAR_MARGIN.max(self.window_buttons);
@@ -950,20 +1320,43 @@ impl Widget for Layout {
         } else {
             let width = (max.w - LIST_WIDTH).max(0.0);
             let below = KEYS_HEIGHT + KEYS_GAP + DETAIL_HEIGHT;
-            let tall = (room - below).max(0.0);
+            let tall = (room - below - TOOLS_HEIGHT).max(0.0);
             ctx.layout_child(list, Size::new(LIST_WIDTH, room));
             ctx.place_child(list, 0.0, BAR_HEIGHT);
+            let button = ctx.layout_child(even, Size::new(width, TOOLS_HEIGHT));
+            ctx.place_child(
+                even,
+                max.w - TOOLS_MARGIN - button.w,
+                BAR_HEIGHT + (TOOLS_HEIGHT - button.h) / 2.0,
+            );
+            let top = BAR_HEIGHT + TOOLS_HEIGHT;
             ctx.layout_child(map, Size::new(width, tall));
-            ctx.place_child(map, LIST_WIDTH, BAR_HEIGHT);
+            ctx.place_child(map, LIST_WIDTH, top);
             let keys_width = (width - KEYS_LEFT - KEYS_RIGHT).max(0.0);
             ctx.layout_child(keys, Size::new(keys_width, KEYS_HEIGHT));
-            ctx.place_child(keys, LIST_WIDTH + KEYS_LEFT, BAR_HEIGHT + tall);
-            ctx.layout_child(detail, Size::new(width, DETAIL_HEIGHT));
-            ctx.place_child(
-                detail,
-                LIST_WIDTH,
-                BAR_HEIGHT + tall + KEYS_HEIGHT + KEYS_GAP,
-            );
+            ctx.place_child(keys, LIST_WIDTH + KEYS_LEFT, top + tall);
+            let size = Size::new(width, DETAIL_HEIGHT);
+            let y = top + tall + KEYS_HEIGHT + KEYS_GAP;
+            ctx.layout_child(detail, size);
+            ctx.place_child(detail, LIST_WIDTH, y);
+            let at = detail::places(size);
+            let mut controls = vec![
+                (wave, at.wave),
+                (down, at.down),
+                (up, at.up),
+                (soft, at.soft),
+                (loud, at.loud),
+                (tuning, at.tuning),
+                (loudness, at.loudness),
+            ];
+            // It only asks while the note is not certain.
+            if self.ask {
+                controls.insert(3, (yes, at.yes));
+            }
+            for (id, rect) in controls {
+                ctx.layout_child(id, Size::new(rect.w, rect.h));
+                ctx.place_child(id, LIST_WIDTH + rect.x, y + rect.y);
+            }
         }
         if self.status_text.as_ref().map(|(words, _)| words) != Some(&self.status) {
             let shaped = ctx.text.layout(&self.status, look::SMALL_TEXT, None);
@@ -978,6 +1371,13 @@ impl Widget for Layout {
         let room = (window.h - BAR_HEIGHT - STATUS_HEIGHT).max(0.0);
         let middle = Rect::new(window.x, window.y + BAR_HEIGHT, window.w, room);
         scene.fill(middle, 0.0, theme.panel());
+        if !self.empty {
+            let width = (window.w - LIST_WIDTH).max(0.0);
+            let tools = Rect::new(window.x + LIST_WIDTH, middle.y, width, TOOLS_HEIGHT);
+            scene.fill(tools, 0.0, theme.window());
+            let line = Rect::new(tools.x, tools.y + tools.h - LINE, tools.w, LINE);
+            scene.fill(line, 0.0, theme.field_edge());
+        }
         for top in [BAR_HEIGHT - LINE, BAR_HEIGHT + room] {
             let line = Rect::new(window.x, window.y + top, window.w, LINE);
             scene.fill(line, 0.0, theme.field_edge());

@@ -25,6 +25,18 @@ pub struct Audio {
     pub right: Option<Vec<f32>>,
 }
 
+impl Audio {
+    /// The same samples, in as little memory as they fit in without any change.
+    pub fn compact(self) -> LongAudio {
+        LongAudio {
+            sample_rate: self.sample_rate,
+            left: Samples::Decimal(self.left),
+            right: self.right.map(Samples::Decimal),
+        }
+        .smaller()
+    }
+}
+
 /// The endings of files that this can read, in lower case. The app's file window uses it.
 pub const EXTENSIONS: &[&str] = &[
     "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "ogg", "flac",

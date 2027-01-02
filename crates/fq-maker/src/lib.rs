@@ -76,6 +76,19 @@ const EQUALLY_LOUD: f32 = 1.0;
 /// sound decides and the place is not sure. That includes names that count octaves from another
 /// number, because an organ can also sound an octave away from its key.
 pub fn place(recordings: &[(Heard, Named)]) -> Vec<Placed> {
+    place_fixed(recordings, &[])
+}
+
+/// What someone decided about one recording, which the guesses give way to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fixed {
+    pub key: Option<u8>,
+    pub soft: Option<bool>,
+}
+
+/// As [`place`], keeping to what is in `fixed`, which is in the same order and may be
+/// shorter. The others are placed beside them as usual.
+pub fn place_fixed(recordings: &[(Heard, Named)], fixed: &[Fixed]) -> Vec<Placed> {
     let mut placed: Vec<Placed> = recordings
         .iter()
         .map(|(heard, named)| {
@@ -102,6 +115,9 @@ pub fn place(recordings: &[(Heard, Named)]) -> Vec<Placed> {
             }
         })
         .collect();
+    for (placed, fixed) in placed.iter_mut().zip(fixed) {
+        placed.key = fixed.key.unwrap_or(placed.key);
+    }
 
     let mut keys: BTreeMap<u8, Vec<usize>> = BTreeMap::new();
     for (i, placed) in placed.iter().enumerate() {
@@ -115,13 +131,59 @@ pub fn place(recordings: &[(Heard, Named)]) -> Vec<Placed> {
         let middle = (loudest + quietest) / 2.0;
         for &i in same {
             let is_quiet = loudest - quietest >= EQUALLY_LOUD && loudness(i) < middle;
-            placed[i].soft = recordings[i].1.soft.unwrap_or(is_quiet);
+            let decided = fixed.get(i).and_then(|fixed| fixed.soft);
+            placed[i].soft = decided.or(recordings[i].1.soft).unwrap_or(is_quiet);
         }
     }
     placed
 }
 
+/// How loud a recording is, as [`Heard::loudness_db`], without listening for its pitch.
+/// `None` if it is silent. `right` is as long as `left`.
+pub fn loudness_db(left: &[f32], right: Option<&[f32]>, sample_rate: u32) -> Option<f32> {
+    let right = right.unwrap_or(left);
+    let frames = left.len().min(right.len());
+    let sides = [&left[..frames], &right[..frames]];
+    level::level(sides, sample_rate).map(|level| level.loudness_db)
+}
+
 /// From keys to hundredths of a semitone.
 fn cents(keys: f64) -> f32 {
     (keys * 100.0) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard(key: u8, loudness_db: f32) -> (Heard, Named) {
+        let heard = Heard {
+            key,
+            cents: 4.0,
+            clear: true,
+            loudness_db,
+            sound: 0..100,
+        };
+        (heard, Named::read("a.wav"))
+    }
+
+    #[test]
+    fn what_someone_decided_beats_the_guess_and_the_others_follow() {
+        let all = [heard(60, -6.0), heard(62, -20.0), heard(64, -6.0)];
+        let moved = Fixed {
+            key: Some(60),
+            soft: None,
+        };
+        let placed = place_fixed(&all, &[Fixed::default(), moved]);
+        // It is the quieter of two at its new key, so it is now the soft one.
+        assert_eq!((placed[1].key, placed[1].soft), (60, true));
+        assert_eq!(placed[1].cents, 4.0);
+        let loud = Fixed {
+            key: None,
+            soft: Some(true),
+        };
+        let placed = place_fixed(&all, &[loud]);
+        assert!(placed[0].soft && !placed[1].soft);
+        assert_eq!(place_fixed(&all, &[]), place(&all));
+    }
 }
