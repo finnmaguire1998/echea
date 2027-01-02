@@ -28,7 +28,8 @@ fn song() -> Song {
     let every = NoteMoves::default()
         .with(PITCH, vec![(0, 0), (90, -4_800), (100, 200)])
         .with(BRIGHTNESS, vec![(5, 100)])
-        .with(LOUDNESS, vec![(0, -100), (60, 100)]);
+        .with(LOUDNESS, vec![(0, -100), (60, 100)])
+        .with(NoteMoveKind::Pressure, vec![(0, 0), (9, 127)]);
     let one = NoteMoves::default().with(PITCH, vec![(7, 1), (8, 2)]);
     for (id, moves) in [every, NoteMoves::default(), one].into_iter().enumerate() {
         let (id, note) = (NoteId::new(id as u64), note(60 + id as u8));
@@ -85,7 +86,7 @@ fn movements_come_back_from_the_file_and_the_journal() {
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.problems, [""; 0]);
     assert_eq!(opened.song, song);
-    assert_eq!(points(&song).len(), 8);
+    assert_eq!(points(&song).len(), 10);
     for edit in edits {
         song.apply(edit).unwrap();
     }
@@ -99,7 +100,8 @@ fn movements_are_written_in_a_form_that_people_can_read() {
     let lines: Vec<_> = text.lines().map(str::trim_start).collect();
     let first = "\"velocity\": 100,\n\"pitch_moves\": [\n[0, 0],\n[90, -4800],\n[100, 200]\n],\n\
                  \"brightness_moves\": [\n[5, 100]\n],\n\
-                 \"loudness_moves\": [\n[0, -100],\n[60, 100]\n]\n},\n";
+                 \"loudness_moves\": [\n[0, -100],\n[60, 100]\n],\n\
+                 \"pressure_moves\": [\n[0, 0],\n[9, 127]\n]\n},\n";
     assert!(lines.join("\n").contains(first), "{text}");
 
     let folder = Folder::new();
@@ -186,7 +188,7 @@ fn a_damaged_note_goes_without_its_points() {
     let opened = open_text(&text).unwrap();
     assert_eq!(opened.problems.len(), 1, "{:?}", opened.problems);
     assert_eq!(notes(&opened.song), notes(&song)[1..]);
-    assert_eq!(points(&opened.song), points(&song)[6..]);
+    assert_eq!(points(&opened.song), points(&song)[8..]);
 }
 
 #[test]
@@ -206,11 +208,11 @@ fn a_song_cut_short_keeps_the_notes_and_points_before_the_cut() {
         assert_eq!(points[..whole], all_points[..whole], "{context}");
         assert!(notes.len() >= most.0 && points.len() >= most.1, "{context}");
         // The points of a note come before the next note.
-        assert!(points.len() >= [0, 0, 6, 6][notes.len()], "{context}");
+        assert!(points.len() >= [0, 0, 8, 8][notes.len()], "{context}");
         assert!(!opened.problems.is_empty(), "{context}");
         most = (notes.len(), points.len());
     }
-    assert_eq!(most, (3, 8));
+    assert_eq!(most, (3, 10));
 }
 
 #[test]

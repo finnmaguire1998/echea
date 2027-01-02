@@ -83,6 +83,7 @@ impl SetTake {
             velocity: key.velocity,
             start: self.start + start,
             length,
+            pressure: Vec::new(),
         }
     }
 
@@ -268,7 +269,7 @@ impl<O: Output> Studio<O> {
                     .finished
                     .push_back((pass, Recorded::Note(recorded)));
             }
-            LiveAction::Move(_) => {}
+            LiveAction::Press(_) | LiveAction::Move(_) => {}
         }
     }
 

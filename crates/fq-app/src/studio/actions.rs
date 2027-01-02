@@ -548,12 +548,16 @@ impl<O: Output> Studio<O> {
                 Lane::Pedal => "Hold the pedal",
                 Lane::Bend => "Bend up",
                 Lane::Wheel => "More wheel",
+                Lane::Pressure => "More pressure",
+                Lane::Swell => "Swell up",
             },
             ActionId::Quieter => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Quieter",
                 Lane::Pedal => "Lift the pedal",
                 Lane::Bend => "Bend down",
                 Lane::Wheel => "Less wheel",
+                Lane::Pressure => "Less pressure",
+                Lane::Swell => "Swell down",
             },
             ActionId::ShowLane(lane) => return format!("Show {}", lane.name().to_lowercase()),
             ActionId::Steps => {
@@ -819,10 +823,13 @@ impl<O: Output> Studio<O> {
                 (roll.has_target() || roll.lane_place().is_some(), CHOOSE)
             }
             ActionId::ShowLane(lane) => {
-                if lane != Lane::Loudness && self.roll().is_drums() {
-                    (false, "Drum tracks only have loudness.")
+                if !lane.is_for_drums() && self.roll().is_drums() {
+                    (false, "Drums have only loudness and swells.")
                 } else {
-                    (self.shell().can_expand(), "The window is too small.")
+                    // A window that is too low to expand the notes gives them all its room
+                    // already. That is enough, unless the piano keys take some of it.
+                    let has_room = self.shell().can_expand() || !self.has_keys_below();
+                    (has_room, "Hide the piano keys first.")
                 }
             }
             ActionId::Note(note) if self.effect_with_keys(action).is_some() => {
@@ -1111,7 +1118,8 @@ impl<O: Output> Studio<O> {
                 SPEEDS.get(item).copied().map(ActionId::Speed)
             }
             Action::Chosen(item) if id == ids.lane => {
-                Lane::ALL.get(item).copied().map(ActionId::ShowLane)
+                let lanes = self.roll().lanes();
+                lanes.get(item).copied().map(ActionId::ShowLane)
             }
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();

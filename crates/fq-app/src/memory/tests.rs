@@ -429,3 +429,34 @@ fn a_thousand_performances_come_out_as_if_record_had_been_on() {
         assert_eq!(got, expected, "performance {round}");
     }
 }
+
+#[test]
+fn pressure_and_swells_come_with_the_notes() {
+    let mut p = Player::looping(BAR);
+    p.send(0, LiveAction::Move(Movement::Swell(3_000)), STEP);
+    let start = LiveAction::Start {
+        pitch: 48,
+        velocity: 100,
+    };
+    p.send(7, start, 4 * STEP);
+    p.send(7, LiveAction::Press(80), 5 * STEP);
+    p.send(0, LiveAction::Move(Movement::Pressure(60)), 5 * STEP);
+    p.send(0, LiveAction::Move(Movement::Pressure(0)), 6 * STEP);
+    p.send(7, LiveAction::End, 7 * STEP);
+    let kept = p.memory.take(
+        nanos(12 * STEP),
+        0,
+        p.repeat.clone(),
+        tempo().samples_per_tick(1e9),
+    );
+    let (mut pressed, mut moves) = (Vec::new(), Vec::new());
+    for item in kept.unwrap().recorded {
+        match item {
+            Recorded::Note(note) => pressed.extend(note.pressure),
+            Recorded::Moves(moved) => moves.push((moved.kind, moved.points[0].1)),
+        }
+    }
+    assert_eq!(pressed.last().map(|last| last.1), Some(80), "{pressed:?}");
+    assert!(moves.contains(&(MoveKind::Pressure, 60)), "{moves:?}");
+    assert!(moves.contains(&(MoveKind::Swell, 3_000)), "{moves:?}");
+}

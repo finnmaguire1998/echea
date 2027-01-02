@@ -6,7 +6,10 @@ use std::{fs, ops::Range};
 
 use common::{Folder, create, first_clip, open_text, text_of};
 use fq_format::Project;
-use fq_model::{Clip, ClipId, ClipTimes, Command, DeviceId, MoveKind, Note, NoteId, Song, TrackId};
+use fq_model::{
+    Clip, ClipId, ClipTimes, Command, DeviceId, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves,
+    Song, TrackId,
+};
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, bar_start};
 
 fn set(clip: ClipId, kind: MoveKind, range: Range<i64>, moves: &[(i64, i16)]) -> Command {
@@ -43,6 +46,18 @@ fn song() -> Song {
             &[(5, -8192), (6, 8191), (7, 0)],
         ),
         set(first_clip(), MoveKind::Wheel, 0..3 * STEP, &[(9, 127)]),
+        set(
+            first_clip(),
+            MoveKind::Pressure,
+            0..3 * STEP,
+            &[(3, 127), (4, 0)],
+        ),
+        set(
+            first_clip(),
+            MoveKind::Swell,
+            all.clone(),
+            &[(2, 0), (6, 16_129)],
+        ),
         set(second, MoveKind::Bend, all, &[(1, 4), (2, 0)]),
     ] {
         song.apply(command).unwrap();
@@ -88,7 +103,7 @@ fn movements_come_back_from_the_file_and_the_journal() {
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.problems, [""; 0]);
     assert_eq!(opened.song, song);
-    assert_eq!(moves(&song).len(), 9);
+    assert_eq!(moves(&song).len(), 13);
     for edit in edits {
         song.apply(edit).unwrap();
     }
@@ -117,7 +132,8 @@ fn movements_are_written_in_a_form_that_people_can_read() {
     let text = text_of(&song());
     let short: String = text.split_whitespace().collect();
     let first = "\"loop_length\":645120,\"pedal\":[0,1,7,0],\"bend\":[5,-8192,6,8191,7,0],\
-                 \"wheel\":[9,127,60480,0],\"timing\":null,\"notes\":[";
+                 \"wheel\":[9,127,60480,0],\"pressure\":[3,127,4,0],\"swell\":[2,0,6,16129],\
+                 \"timing\":null,\"notes\":[";
     assert!(short.contains(first), "{text}");
     assert!(
         short.contains("\"loop_length\":322560,\"bend\":[1,4,2,0],\"timing\":null,\"notes\":[")
@@ -133,10 +149,51 @@ fn movements_are_written_in_a_form_that_people_can_read() {
     assert_eq!(journal.lines().nth(1), Some(line));
 }
 
+/// Only this makes an older version of the app say that it left something out. It does so for
+/// anything in the list of scenes, and reads the rest of the song as before.
+#[test]
+fn a_song_says_if_it_has_pressure_or_swells() {
+    let scenes = |song: &Song| {
+        let short: String = text_of(song).split_whitespace().collect();
+        let from = short.find("\"scenes\":").unwrap() + 9;
+        short[from..=from + short[from..].find(']').unwrap()].to_owned()
+    };
+    let with = |kinds: &[MoveKind]| {
+        let mut song = Song::default();
+        for kind in kinds {
+            let edit = set(first_clip(), *kind, 0..STEP, &[(5, 1)]);
+            song.apply(edit).unwrap();
+        }
+        song
+    };
+    use MoveKind::{Bend, Pedal, Pressure, Swell, Wheel};
+    for (song, expected) in [
+        (Song::default(), "[]"),
+        (with(&[Pedal, Bend, Wheel]), "[]"),
+        (with(&[Pressure]), "[\"pressure\"]"),
+        (with(&[Swell]), "[\"swells\"]"),
+        (with(&[Swell, Pressure]), "[\"pressure\",\"swells\"]"),
+    ] {
+        assert_eq!(scenes(&song), expected);
+        // This version knows both.
+        assert_eq!(open_text(&text_of(&song)).unwrap().problems, [""; 0]);
+    }
+    let mut song = Song::default();
+    let id = song.new_note_id();
+    let moves = NoteMoves::default().with(NoteMoveKind::Pressure, vec![(0, 9)]);
+    let add = Command::AddMovingNote(first_clip(), id, note(60, 0), Box::new(moves));
+    song.apply(add).unwrap();
+    assert_eq!(scenes(&song), "[\"pressure\"]");
+    // What an even newer version added is still missed.
+    let newer = text_of(&song).replace("\"pressure\"\n", "\"pressure\", \"more\"\n");
+    assert_ne!(newer, text_of(&song));
+    assert_eq!(open_text(&newer).unwrap().problems.len(), 1);
+}
+
 #[test]
 fn a_song_without_movements_does_not_mention_them() {
     let text = text_of(&Song::default());
-    for name in ["pedal", "bend", "wheel"] {
+    for name in ["pedal", "bend", "wheel", "pressure", "swell"] {
         assert!(!text.contains(name));
     }
 }
@@ -156,6 +213,8 @@ fn a_damaged_list_is_left_out_and_explained() {
         (MoveKind::Pedal, "pedal", "sustain pedal"),
         (MoveKind::Bend, "bend", "pitch wheel"),
         (MoveKind::Wheel, "wheel", "modulation wheel"),
+        (MoveKind::Pressure, "pressure", "pressure"),
+        (MoveKind::Swell, "swell", "swell"),
     ] {
         for (list, is_json) in [
             ("[0]", true),
@@ -211,13 +270,13 @@ fn a_song_cut_short_keeps_its_notes_with_their_movements() {
             "cut at {cut}"
         );
         // The movements of a clip come before its notes.
-        let enough = [0, 7, 7, 9, 9][notes.len()];
+        let enough = [0, 11, 11, 13, 13][notes.len()];
         assert!(moves.len() >= enough, "cut at {cut}: {moves:?}");
         assert!(moves.iter().all(|m| all_moves.contains(m)), "cut at {cut}");
         assert!(!opened.problems.is_empty(), "cut at {cut}");
         most = (notes.len(), moves.len());
     }
-    assert_eq!(most, (4, 9));
+    assert_eq!(most, (4, 13));
 }
 
 #[test]

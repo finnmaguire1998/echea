@@ -8,7 +8,9 @@ use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use fq_compiler::{Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback};
+use fq_compiler::{
+    Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, TrackPedals, playback,
+};
 use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
@@ -219,6 +221,9 @@ pub struct Sound<O> {
     rubbing_unsent: bool,
     /// The tracks to hear instead of all.
     solo: BTreeSet<TrackId>,
+    /// Where the volume and expression pedals of each track were left, when the device last
+    /// closed.
+    pedals: TrackPedals,
     /// Keep the device open, because someone may play at any moment.
     ready: bool,
     /// It closed all the same, because nobody has done anything for a long time.
@@ -368,6 +373,7 @@ impl<O: Output> Sound<O> {
             rubbing: false,
             rubbing_unsent: false,
             solo: BTreeSet::new(),
+            pedals: TrackPedals::new(),
             ready: false,
             dozing: false,
             chosen: None,
@@ -1247,8 +1253,8 @@ impl<O: Output> Sound<O> {
                 }
                 true
             }
-            // Only MIDI keyboards have a pedal and wheels, and those have their own queue.
-            LiveAction::Move(_) => sent,
+            // Only MIDI keyboards have pedals, wheels and pressure, and those have their own queue.
+            LiveAction::Press(_) | LiveAction::Move(_) => sent,
         }
     }
 
@@ -1299,6 +1305,7 @@ impl<O: Output> Sound<O> {
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
         self.listen = None;
+        self.pedals.clear();
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1664,6 +1671,7 @@ impl<O: Output> Sound<O> {
         // A new engine has no players yet, so there is nothing to refuse it.
         let _ = band.set_rubbing(self.rubbing);
         band.set_solo(self.solo.clone());
+        band.set_pedals(self.pedals.clone());
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);
         }
@@ -1716,6 +1724,7 @@ impl<O: Output> Sound<O> {
         // The last few blocks may still be playing. Nothing is being recorded then, unless
         // the sound has already ended or the app is closing, so this misses nothing.
         if let Some(mut link) = self.link.take() {
+            self.keep_pedals(&link);
             while let Some((track, played)) = next_played(&mut link.band, self.live_track) {
                 self.live_news.push_back(LiveNews::Played(track, played));
             }
@@ -1727,9 +1736,18 @@ impl<O: Output> Sound<O> {
         self.unplayable = None;
     }
 
+    /// The next engine starts where the pedals were left in this one, unless it has another song.
+    fn keep_pedals(&mut self, link: &Link) {
+        if !link.another_song {
+            self.pedals.clone_from(link.band.pedals());
+        }
+    }
+
     /// There is no engine now, so nothing is held or waiting any more.
     fn forget_engine(&mut self) {
-        self.link = None;
+        if let Some(link) = self.link.take() {
+            self.keep_pedals(&link);
+        }
         self.opening = None;
         self.live_news.push_back(LiveNews::Restarted);
         self.live.clear();
