@@ -144,15 +144,19 @@ impl Test {
         match by {
             Mouse => {
                 let mut point = self.item_at(menu, popup, item);
-                // A long menu scrolls in a small window.
+                // A long menu scrolls in a small window, and opens at the chosen item.
+                let over = [point[0], popup.y + popup.h / 2.0];
+                let delta = [0.0, -10_000.0];
+                self.send(Event::Scroll { point: over, delta });
                 let below = point[1] + 17.0 - (popup.y + popup.h);
                 if below > 0.0 {
                     let delta = [0.0, below];
-                    let over = [point[0], popup.y + popup.h / 2.0];
                     self.send(Event::Scroll { point: over, delta });
                     point[1] -= below;
                 }
                 self.drag(point, point);
+                // The cards may have scrolled, which the next frame shows.
+                self.studio.layout(self.size, &mut self.text);
             }
             Keyboard => {
                 // The arrows pass over whatever is faint, so go there and look.
@@ -227,7 +231,7 @@ impl Test {
         // The controls are those of the chosen device, with its values.
         let place = self.shown_place();
         let count = self.studio.sound_panel.controls().count();
-        assert_eq!(count == 9, place.is_some());
+        assert_eq!(count == 10, place.is_some());
         if let Some(place) = place {
             let controls = self.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();

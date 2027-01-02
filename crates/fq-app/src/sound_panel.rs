@@ -2208,6 +2208,7 @@ mod tests {
             let cell = |cell: &Cell| match *cell {
                 Cell::Main(id) | Cell::Dial(id) => vec![id],
                 Cell::Menu { name, id } => vec![name, id],
+                Cell::Pair(both) => both.into_iter().flatten().collect(),
             };
             match body {
                 Body::Empty => {}

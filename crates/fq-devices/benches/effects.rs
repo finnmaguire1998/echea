@@ -55,7 +55,7 @@ fn main() {
         (reverb::LENGTH, [0.2, 12.0]),
         (reverb::TONE, [500.0, 18_000.0]),
         (reverb::WAIT, [0.0, 200.0]),
-        (reverb::WAIT_AS, [0.0, 4.0]),
+        (reverb::WAIT_AS, [0.0, 7.0]),
         (reverb::WIDTH, [0.0, 100.0]),
         (reverb::BASS_IN_MIDDLE, [0.0, 1.0]),
         (reverb::AMOUNT, [10.0, 100.0]),

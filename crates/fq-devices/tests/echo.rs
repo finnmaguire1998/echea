@@ -6,7 +6,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use fq_devices::echo::{
-    AMOUNT, Echo, HOLD, ID, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
+    AMOUNT, Echo, HOLD, ID, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, SWING, TIME, TONE, WOW,
 };
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
@@ -19,7 +19,19 @@ type Sound = (Vec<f32>, Vec<f32>);
 
 const RATE: f64 = 48_000.0;
 /// How many beats each choice of Time lasts.
-const BEATS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
+const BEATS: [f64; 11] = [
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    1.5,
+    2.0,
+    1.0 / 3.0,
+    2.0 / 3.0,
+    0.375,
+    1.25,
+    1.75,
+];
 
 /// Counts how often each thread uses the heap.
 struct CountingAllocator;
@@ -204,15 +216,16 @@ fn the_controls_are_permanent() {
         })
         .collect();
     let expected = [
-        (1, "Time", [0.0, 5.0], 2.0),
+        (1, "Time", [0.0, 10.0], 2.0),
         (2, "Repeats", [0.0, 80.0], 40.0),
         (3, "Amount", [0.0, 100.0], 30.0),
-        (7, "Right time", [0.0, 6.0], 0.0),
+        (7, "Right time", [0.0, 11.0], 0.0),
         (4, "Tone", [500.0, 18_000.0], 5_000.0),
         (5, "Side to side", [0.0, 1.0], 0.0),
-        (8, "Wow", [0.0, 100.0], 0.0),
-        (9, "Nudge", [-30.0, 30.0], 0.0),
         (6, "Hold", [0.0, 1.0], 0.0),
+        (8, "Wow", [0.0, 100.0], 0.0),
+        (10, "Swing", [0.0, 100.0], 0.0),
+        (9, "Nudge", [-30.0, 30.0], 0.0),
     ];
     assert_eq!(found, expected);
 
@@ -220,7 +233,19 @@ fn the_controls_are_permanent() {
     let ParameterKind::Choice { names, .. } = &descriptor.parameters[0].kind else {
         panic!("Time is not a choice");
     };
-    let times = ["1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2"];
+    let times = [
+        "1/16",
+        "1/8",
+        "1/8 dotted",
+        "1/4",
+        "1/4 dotted",
+        "1/2",
+        "1/8 triplet",
+        "1/4 triplet",
+        "1/16 dotted",
+        "5/16",
+        "7/16",
+    ];
     assert_eq!(*names, times);
     let ParameterKind::Choice { names, .. } = &descriptor.parameters[3].kind else {
         panic!("Right time is not a choice");
@@ -237,6 +262,7 @@ fn the_controls_are_permanent() {
         ("%", Curve::Linear),
         ("%", Curve::Linear),
         ("Hz", Curve::Exponential),
+        ("%", Curve::Linear),
         ("%", Curve::Linear),
         ("ms", Curve::Linear),
     ];
@@ -360,15 +386,16 @@ fn random_changes(
     let mut events = Vec::new();
     let mut frame = 0;
     while frame < frames {
-        events.push(match random.below(9) {
-            0 => set(frame, TIME, random.below(6) as f32),
+        events.push(match random.below(10) {
+            0 => set(frame, TIME, random.below(11) as f32),
             1 => set(frame, REPEATS, random.part() * repeats),
             2 => set(frame, AMOUNT, random.part() * 100.0),
             3 => set(frame, TONE, 500.0 * 36_f32.powf(random.part())),
             4 => set(frame, HOLD, random.below(2) as f32),
-            5 => set(frame, RIGHT_TIME, random.below(7) as f32),
+            5 => set(frame, RIGHT_TIME, random.below(12) as f32),
             6 => set(frame, WOW, random.below(3) as f32 * 50.0),
             7 => set(frame, NUDGE, random.part() * 60.0 - 30.0),
+            8 => set(frame, SWING, random.below(3) as f32 * 50.0),
             _ => set(frame, SIDE_TO_SIDE, random.below(2) as f32),
         });
         frame += random.below(most);
@@ -410,6 +437,9 @@ fn it_sounds_the_same_at_any_block_size() {
 ///   filter also catches up with what it was behind, which `filter_gain` works out.
 /// - What the memory takes in, `memory`, is the sine, the glides, and `repeats` times what
 ///   the filter lets through. Solving for `memory` gives the division below.
+///
+/// Swing could add another fade on top. It has no allowance here, so the limit is as strict
+/// as it was without Swing.
 fn largest_step(size: f32, step: f32, repeats: f32) -> f32 {
     let most = size / (1.0 - repeats);
     let glide = 1.0 / 960.0;
@@ -584,7 +614,7 @@ fn playing_never_uses_the_heap() {
                     0 => f32::from_bits(random.next()),
                     _ => random.part() * 100.0,
                 };
-                set(i * 85, ParameterId(random.below(11) as u32), value)
+                set(i * 85, ParameterId(random.below(12) as u32), value)
             });
             let bpm = match random.below(4) {
                 0 => f64::from(f32::from_bits(random.next())),
@@ -809,9 +839,18 @@ fn a_held_echo_never_fades_or_grows() {
     }
 }
 
-/// Ten minutes again, while everything that moves the echoes keeps changing.
 #[test]
 fn a_held_echo_never_grows_while_its_controls_move() {
+    hold_while_controls_move(false);
+}
+
+#[test]
+fn a_held_echo_never_grows_while_its_swing_moves_too() {
+    hold_while_controls_move(true);
+}
+
+/// Ten minutes again, while everything that moves the echoes keeps changing.
+fn hold_while_controls_move(with_swing: bool) {
     let values = [
         (TIME, 1.0),
         (REPEATS, 80.0),
@@ -829,6 +868,14 @@ fn a_held_echo_never_grows_while_its_controls_move() {
     });
     // What goes in last is not heard yet: full level, and 80% of the echoes.
     let most = (1.0 + 0.8 * most[0].max(most[1])).max(most[0].max(most[1]));
+    let most = if with_swing {
+        // Swing can move an echo onto the one after it, so the loudest of both can meet. The
+        // noise reaches 1. Its late part is 1 + 0.8² + 0.8⁴ and so on, and the rest is 0.8
+        // times that.
+        1.8 / (1.0 - 0.64)
+    } else {
+        most
+    };
     silence(&mut echo, 1_000, 120.0, &[set(0, HOLD, 1.0)]);
     let mut minutes = Vec::new();
     for _ in 0..10 {
@@ -838,7 +885,7 @@ fn a_held_echo_never_grows_while_its_controls_move() {
             let mut events = random_changes(&mut random, 48_000, 9_000, 80.0);
             events.retain(|event| {
                 !matches!(event.event, DeviceEvent::SetParameter { id, .. }
-                    if id == HOLD || id == AMOUNT || id == WOW)
+                    if id == HOLD || id == AMOUNT || id == WOW || (id == SWING && !with_swing))
             });
             loudest = loudest.max(peak(&silence(&mut echo, 48_000, bpm, &events)));
         }
@@ -846,6 +893,7 @@ fn a_held_echo_never_grows_while_its_controls_move() {
     }
     println!("at most {most}, each minute {minutes:?}");
     assert!(minutes.iter().all(|minute| *minute <= most * 1.000_1));
+    assert!(minutes[9] <= minutes[0], "it grew");
     assert!(minutes[9] > 0.01, "it was lost");
 }
 
@@ -1041,6 +1089,8 @@ fn turning_a_new_control_never_clicks() {
             (RIGHT_TIME, 0.0, 2.0),
             (NUDGE, -30.0, 30.0),
             (WOW, 0.0, 100.0),
+            (SWING, 0.0, 100.0),
+            (SWING, 30.0, 70.0),
         ] {
             let frames = 48_000 * 20;
             let sine: Vec<f32> = (0..frames)
@@ -1092,4 +1142,169 @@ fn the_new_controls_end_and_start_again_cleanly() {
         echo.reset();
         assert!(run(&mut echo, (&sound, &sound), &[(0, 120.0)], &[], &[256]) == first);
     }
+}
+
+/// Where each of the first echoes of a click is, when a side waits this many samples.
+fn swung(wait: f64, swing: f64, echoes: usize) -> Vec<f64> {
+    let late = |echo: usize| if echo % 2 == 1 { 0.5 * swing } else { 0.0 };
+    (1..=echoes)
+        .map(|echo| (echo as f64 + late(echo)) * wait)
+        .collect()
+}
+
+fn assert_near(found: &[usize], expected: &[f64], what: &str) {
+    let near = found.len() == expected.len()
+        && (found.iter().zip(expected)).all(|(at, wanted)| (*at as f64 - wanted).abs() <= 1.0);
+    assert!(near, "{what}: {found:?}, not {expected:?}");
+}
+
+#[test]
+fn swing_plays_every_second_echo_late() {
+    for bpm in [20.0, 120.0, 300.0] {
+        for (choice, beats) in BEATS.iter().enumerate() {
+            for swing in [0.0, 67.0, 100.0] {
+                let values = [
+                    (TIME, choice as f32),
+                    (AMOUNT, 100.0),
+                    (SWING, swing),
+                    // Bright, so that each echo is over before the next.
+                    (TONE, 18_000.0),
+                ];
+                let wait = beats * 60.0 / bpm * RATE;
+                let found = places(&values, bpm, (wait * 4.0) as usize + 100);
+                let expected = swung(wait, f64::from(swing) / 100.0, 4);
+                let what = format!("{beats} beats, {bpm}, {swing}%");
+                assert_near(&found[0], &expected, &what);
+                assert_eq!(found[0], found[1], "{what}");
+            }
+        }
+    }
+}
+
+/// With Side to side off, each side is late by its own time. With it on, only the echoes on
+/// the left are late.
+#[test]
+fn each_side_swings_by_its_own_time() {
+    let mut values = [
+        (TIME, 1.0),
+        (RIGHT_TIME, 1.0),
+        (AMOUNT, 100.0),
+        (SWING, 50.0),
+        (TONE, 18_000.0),
+        (SIDE_TO_SIDE, 0.0),
+    ];
+    // An eighth is 12,000 samples, and a sixteenth 6,000.
+    let found = places(&values, 120.0, 25_000);
+    assert_eq!(
+        found,
+        [vec![15_000, 24_000], vec![7_500, 12_000, 19_500, 24_000]]
+    );
+    values[5].1 = 1.0;
+    let found = places(&values, 120.0, 40_000);
+    assert_eq!(found, [vec![15_000, 33_000], vec![18_000, 36_000]]);
+}
+
+/// Each echo is the same sound as without Swing, only later.
+#[test]
+fn swing_changes_only_when_an_echo_is_heard() {
+    let render = |swing: f32| {
+        let values = [
+            (TIME, 1.0),
+            (REPEATS, 60.0),
+            (AMOUNT, 100.0),
+            (SWING, swing),
+        ];
+        // Short, so that no two echoes meet.
+        let mut sound = noise(2_000, 51);
+        sound.resize(12_000 * 7, 0.0);
+        play(&mut Echo::with_values(&values), &sound, 120.0, 256).0
+    };
+    let (even, late) = (render(0.0), render(100.0));
+    for echo in 1..=6 {
+        let moved = if echo % 2 == 1 { 6_000 } else { 0 };
+        for i in 0..4_000 {
+            let [even, late] = [even[echo * 12_000 + i], late[echo * 12_000 + moved + i]];
+            assert!((even - late).abs() < 1e-5, "{echo} {i}: {even} {late}");
+        }
+    }
+}
+
+/// Swing set while old echoes still sound must move the notes that come after it.
+#[test]
+fn swing_can_start_and_stop_at_any_time() {
+    let values = [(TIME, 1.0), (AMOUNT, 100.0), (TONE, 18_000.0)];
+    let mut echo = Echo::with_values(&values);
+    play(&mut echo, &noise(48_000, 52), 120.0, 256);
+    silence(&mut echo, 48_000 * 20, 120.0, &[set(5, SWING, 100.0)]);
+    let heard = |echo: &mut Echo| -> Vec<usize> {
+        let click = click(25_000);
+        let out = run(echo, (&click, &click), &[(0, 120.0)], &[], &[256]).0;
+        (1..out.len()).filter(|i| out[*i].abs() > 0.1).collect()
+    };
+    assert_eq!(heard(&mut echo)[0], 18_000);
+    silence(&mut echo, 48_000 * 20, 120.0, &[set(5, SWING, 0.0)]);
+    assert_eq!(heard(&mut echo)[0], 12_000);
+}
+
+/// Ten minutes, in which the echoes keep their uneven places and their level.
+#[test]
+fn a_held_echo_keeps_its_swing() {
+    let values = [
+        (TIME, 1.0),
+        (REPEATS, 80.0),
+        (AMOUNT, 100.0),
+        (TONE, 18_000.0),
+        (SWING, 67.0),
+    ];
+    let (mut echo, _) = held(&values, 120.0, 1);
+    silence(&mut echo, 48_000, 120.0, &[set(0, HOLD, 1.0)]);
+    // Late and early echoes take turns, so the pattern lasts two echoes.
+    let round = 24_000;
+    let first = silence(&mut echo, round, 120.0, &[]);
+    assert!(peak(&first) > 0.5);
+    assert!(first.0[..12_000] != first.0[12_000..]);
+    for again in 0..48_000 * 600 / round {
+        let next = silence(&mut echo, round, 120.0, &[]);
+        let furthest = (next.0.iter().zip(&first.0))
+            .map(|(next, first)| (next - first).abs())
+            .fold(0.0, f32::max);
+        assert!(furthest < 1e-5, "round {again}: {furthest}");
+    }
+    // It is still a swing: a click that was held comes late, then on time.
+    let mut echo = Echo::with_values(&values);
+    play(&mut echo, &click(1_000), 120.0, 256);
+    let out = silence(&mut echo, 72_000, 120.0, &[set(0, HOLD, 1.0)]).0;
+    let heard: Vec<_> = (0..out.len()).filter(|i| out[*i].abs() > 0.4).collect();
+    assert_eq!(heard, [15_020, 23_000, 39_020, 47_000, 63_020, 71_000]);
+}
+
+#[test]
+fn a_swung_echo_recovers_and_ends_cleanly() {
+    for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+        let values = [(TIME, 0.0), (AMOUNT, 100.0), (REPEATS, 0.0), (SWING, 100.0)];
+        let mut sound = click(40_000);
+        sound[1] = bad;
+        let (left, _) = play(&mut Echo::with_values(&values), &sound, 120.0, 256);
+        assert_eq!(left[9_000], 0.5);
+        assert!(left[9_002..].iter().all(|sample| *sample == 0.0), "{bad}");
+    }
+    let values = [
+        (TIME, 1.0),
+        (REPEATS, 0.0),
+        (SWING, 100.0),
+        (WOW, 100.0),
+        (NUDGE, 30.0),
+    ];
+    let mut echo = Echo::with_values(&values);
+    let mut sound = noise(60_000, 53);
+    sound.extend(click(40_000));
+    let first = play(&mut echo, &sound, 120.0, 256);
+    let Tail::Samples(tail) = echo.tail() else {
+        panic!("it does not hold");
+    };
+    assert!(tail >= 12_000 + 6_000 + 1_440);
+    let after = 60_001 + tail as usize;
+    assert!(first.0[after..].iter().all(|sample| *sample == 0.0));
+    echo.reset();
+    assert!(run(&mut echo, (&sound, &sound), &[(0, 120.0)], &[], &[256]) == first);
 }

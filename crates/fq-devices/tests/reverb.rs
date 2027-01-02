@@ -125,7 +125,7 @@ fn the_controls_are_permanent() {
             unit("Hz", by_ratio),
         ),
         (WAIT, "Wait", [0.0, 200.0], 10.0, unit("ms", even)),
-        (WAIT_AS, "Wait as", [0.0, 4.0], 0.0, None),
+        (WAIT_AS, "Wait as", [0.0, 7.0], 0.0, None),
         (WIDTH, "Width", [0.0, 100.0], 100.0, percent()),
         (BASS_IN_MIDDLE, "Bass in middle", [0.0, 1.0], 1.0, None),
         (AMOUNT, "Amount", [0.0, 100.0], 20.0, percent()),
@@ -138,7 +138,17 @@ fn the_controls_are_permanent() {
     let ParameterKind::Choice { names, .. } = &descriptor.parameters[4].kind else {
         panic!("it is a choice")
     };
-    assert_eq!(names, &["Milliseconds", "1/64", "1/32", "1/16", "1/8"]);
+    let waits = [
+        "Milliseconds",
+        "1/64",
+        "1/32",
+        "1/16",
+        "1/8",
+        "1/16 triplet",
+        "1/16 dotted",
+        "1/8 triplet",
+    ];
+    assert_eq!(names, &waits);
 }
 
 #[test]
@@ -443,7 +453,16 @@ fn it_waits_as_long_as_it_says() {
         let found = after(&[(WAIT, ms)], &[120.0]);
         assert!(fits(found, f64::from(ms) * 48.0), "{ms} ms: {found}");
     }
-    for (choice, beats) in [(1.0, 0.0625), (2.0, 0.125), (3.0, 0.25), (4.0, 0.5)] {
+    let waits = [
+        (1.0, 0.0625),
+        (2.0, 0.125),
+        (3.0, 0.25),
+        (4.0, 0.5),
+        (5.0, 1.0 / 6.0),
+        (6.0, 0.375),
+        (7.0, 1.0 / 3.0),
+    ];
+    for (choice, beats) in waits {
         for tempos in [&[20.0][..], &[120.0], &[300.0], &[90.0, 150.0]] {
             // The dial counts for nothing now.
             let found = after(&[(WAIT, 123.0), (WAIT_AS, choice)], tempos);
