@@ -15,11 +15,13 @@ pub struct Zoom {
     chosen: f32,
     /// The largest size that leaves the window room for the smallest layout.
     most: f32,
+    /// The app's smallest layout, which is also its smallest window.
+    smallest: (f32, f32),
 }
 
 impl Zoom {
     /// The screen's own size if there is no file, or if it cannot be read or understood.
-    pub fn load(folder: Option<&Path>) -> Self {
+    pub fn load(folder: Option<&Path>, smallest: (f32, f32)) -> Self {
         let text = folder.and_then(|folder| fs::read_to_string(folder.join(FILE)).ok());
         let percent = text.and_then(|text| text.trim().parse::<u32>().ok());
         let chosen = STEPS
@@ -28,6 +30,7 @@ impl Zoom {
         Self {
             chosen: chosen.unwrap_or(1.0),
             most: STEPS[STEPS.len() - 1],
+            smallest,
         }
     }
 
@@ -45,7 +48,7 @@ impl Zoom {
     /// The size to draw at in a window of this many of the system's points. A choice that
     /// does not fit is kept for when the window is bigger.
     pub fn fit(&mut self, window: Size) -> f32 {
-        let (width, height) = crate::SMALLEST_WINDOW;
+        let (width, height) = self.smallest;
         // A window below the smallest is shown as it always was.
         self.most = (window.w / width).min(window.h / height).max(1.0);
         self.now()
@@ -157,6 +160,13 @@ mod tests {
 
     use super::*;
 
+    /// Echea's smallest window.
+    const SMALLEST: (f32, f32) = (640.0, 420.0);
+
+    fn load(folder: Option<&Path>) -> Zoom {
+        Zoom::load(folder, SMALLEST)
+    }
+
     const LARGE: Size = Size {
         w: 1600.0,
         h: 1000.0,
@@ -209,7 +219,7 @@ mod tests {
 
     #[test]
     fn it_steps_up_and_down_between_its_ends() {
-        let mut zoom = Zoom::load(None);
+        let mut zoom = load(None);
         assert_eq!(climb(&mut zoom, LARGE), [1.0, 1.1, 1.25, 1.5, 1.75, 2.0]);
         assert!(!zoom.can_go_closer());
         let mut sizes = Vec::new();
@@ -225,10 +235,10 @@ mod tests {
 
     #[test]
     fn the_smallest_layout_always_fits() {
-        let (w, h) = crate::SMALLEST_WINDOW;
+        let (w, h) = SMALLEST;
         for width in (0..60).map(|step| w + 40.0 * step as f32) {
             for height in [h, 600.0, 800.0, 1200.0] {
-                let mut zoom = Zoom::load(None);
+                let mut zoom = load(None);
                 for size in climb(&mut zoom, Size::new(width, height)) {
                     assert!(width / size >= w - 0.5, "{width} at {size}");
                     assert!(height / size >= h - 0.5, "{height} at {size}");
@@ -236,16 +246,16 @@ mod tests {
             }
         }
         // 800 points of height hold the smallest layout 1.9 times over.
-        let mut zoom = Zoom::load(None);
+        let mut zoom = load(None);
         let sizes = climb(&mut zoom, Size::new(1280.0, 800.0));
         assert!((sizes[sizes.len() - 1] - 1.904).abs() < 0.001, "{sizes:?}");
     }
 
     #[test]
     fn a_small_window_shows_less_and_keeps_the_choice() {
-        let mut zoom = Zoom::load(None);
+        let mut zoom = load(None);
         climb(&mut zoom, LARGE);
-        let small = Size::new(crate::SMALLEST_WINDOW.0, crate::SMALLEST_WINDOW.1);
+        let small = Size::new(SMALLEST.0, SMALLEST.1);
         assert_eq!(zoom.fit(small), 1.0);
         assert!(!zoom.can_go_closer() && !zoom.closer());
         assert_eq!(zoom.fit(LARGE), 2.0);
@@ -254,27 +264,39 @@ mod tests {
         assert!(zoom.further());
         assert_eq!(zoom.fit(LARGE), 0.9);
         // A window below the smallest, as tiling can make one, changes nothing.
-        let mut usual = Zoom::load(None);
+        let mut usual = load(None);
         assert_eq!(usual.fit(Size::new(500.0, 400.0)), 1.0);
     }
 
     #[test]
     fn the_choice_comes_back() {
         let folder = folder("saved");
-        let mut zoom = Zoom::load(Some(&folder));
+        let mut zoom = load(Some(&folder));
         zoom.fit(LARGE);
         for _ in 0..2 {
             zoom.closer();
         }
         zoom.save(Some(&folder));
-        assert_eq!(Zoom::load(Some(&folder)).fit(LARGE), 1.25);
+        assert_eq!(load(Some(&folder)).fit(LARGE), 1.25);
         let files = fs::read_dir(&folder).unwrap();
         let names: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
         assert_eq!(names, [FILE], "nothing else is left behind");
         for bytes in [&b""[..], b"\xFF\xFE", b"big", b"1000", b"-75", b"NaN"] {
             fs::write(folder.join(FILE), bytes).unwrap();
-            assert_eq!(Zoom::load(Some(&folder)).fit(LARGE), 1.0, "{bytes:?}");
+            assert_eq!(load(Some(&folder)).fit(LARGE), 1.0, "{bytes:?}");
         }
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn each_app_has_its_own_smallest_layout() {
+        let mut zoom = Zoom::load(None, (900.0, 620.0));
+        let sizes = climb(&mut zoom, Size::new(900.0, 620.0));
+        assert_eq!(sizes, [1.0]);
+        // 1.5 times the smallest layout.
+        assert_eq!(
+            climb(&mut zoom, Size::new(1350.0, 930.0)).last(),
+            Some(&1.5)
+        );
     }
 }
