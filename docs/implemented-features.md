@@ -188,7 +188,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - 124 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
 - Pictures of each wave and of a note's shape, with points you can drag.
 
-## Your own sounds
+## Saved sounds
 
 - After changing a sound, "Save as a new sound" keeps it under a name of your own, to use in any song. "Save the sound with its effects" keeps the whole track's sound. "Save the sound" writes over one of yours. They are in the menu of the instrument and of the track, and in Find.
 - Your sounds are listed first in the Instruments panel, in their own group, in the list of an instrument and in Find. Right-click one to rename or delete it.
