@@ -120,6 +120,19 @@ impl Button {
         self
     }
 
+    /// Shows it faintly while it cannot be pressed. Returns whether that is a change.
+    pub fn set_disabled(&mut self, disabled: bool) -> bool {
+        if disabled {
+            (self.held, self.armed) = (false, false);
+        }
+        std::mem::replace(&mut self.disabled, disabled) != disabled
+    }
+
+    /// As [`primary`](Self::primary), on or off. Returns whether that is a change.
+    pub fn set_primary(&mut self, primary: bool) -> bool {
+        std::mem::replace(&mut self.primary, primary) != primary
+    }
+
     /// The colours of the box, which can be see-through, and of what is on it.
     fn colors(&self, ctx: &PaintCtx) -> (Color, Color) {
         let theme = ctx.theme();
@@ -299,6 +312,14 @@ mod tests {
         tree::{Motion, WidgetId},
     };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn what_is_disabled_or_primary_can_change_later() {
+        let mut button = Button::new("Add");
+        assert!(button.set_disabled(true) && !button.set_disabled(true));
+        assert!(button.set_disabled(false));
+        assert!(button.set_primary(true) && !button.set_primary(true));
+    }
 
     #[test]
     fn a_click_presses_it_on_release() {

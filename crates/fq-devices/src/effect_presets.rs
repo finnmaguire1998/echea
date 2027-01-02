@@ -7,7 +7,10 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{compressor, crush, drive, echo, filter, reverb, tone, utility};
+use crate::{
+    cloud, compressor, crush, drive, echo, filter, halo, limiter, reverb, smear, soften_s, tone,
+    utility,
+};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -152,6 +155,18 @@ const DRIVE: &[EffectPreset] = &[
             (drive::DRIVE, 55.0),
             (drive::TONE, -30.0),
             (drive::LEVEL, -2.0),
+        ],
+    ),
+    preset(
+        6,
+        "Snarling bass",
+        &[
+            (drive::SHAPE, 1.0),
+            (drive::DRIVE, 50.0),
+            (drive::TONE, -40.0),
+            (drive::GROWL, 65.0),
+            (drive::CLEAN_BASS, 1.0),
+            (drive::MIX, 80.0),
         ],
     ),
 ];
@@ -313,6 +328,114 @@ const CRUSH: &[EffectPreset] = &[
     ),
 ];
 
+const CLOUD: &[EffectPreset] = &[
+    preset(1, "Soft haze", &[]),
+    preset(
+        2,
+        "Glass dust",
+        &[
+            (cloud::SIZE, 50.0),
+            (cloud::REACH, 0.6),
+            (cloud::AMOUNT, 55.0),
+            (cloud::OCTAVES, 75.0),
+            (cloud::WIDTH, 100.0),
+            (cloud::MIX, 50.0),
+        ],
+    ),
+    preset(
+        3,
+        "Deep fog",
+        &[
+            (cloud::SIZE, 400.0),
+            (cloud::REACH, 2.0),
+            (cloud::AMOUNT, 30.0),
+            (cloud::OCTAVES, 15.0),
+            (cloud::BACKWARDS, 40.0),
+            (cloud::MIX, 75.0),
+        ],
+    ),
+    preset(
+        4,
+        "Broken up",
+        &[
+            (cloud::SIZE, 90.0),
+            (cloud::REACH, 0.4),
+            (cloud::AMOUNT, 9.0),
+            (cloud::OCTAVES, 0.0),
+            (cloud::BACKWARDS, 25.0),
+            (cloud::MIX, 85.0),
+        ],
+    ),
+];
+
+/// Direction is Up, Down or Both.
+const HALO: &[EffectPreset] = &[
+    preset(1, "Gentle glow", &[]),
+    preset(
+        2,
+        "Long ascent",
+        &[
+            (halo::LENGTH, 11.0),
+            (halo::CLIMB, 80.0),
+            (halo::TONE, 9_000.0),
+            (halo::MIX, 38.0),
+        ],
+    ),
+    preset(
+        3,
+        "Deep shadow",
+        &[
+            (halo::LENGTH, 8.0),
+            (halo::CLIMB, 60.0),
+            (halo::DIRECTION, halo::DOWN),
+            (halo::TONE, 2_500.0),
+            (halo::LEAVE_BASS, 50.0),
+            (halo::MIX, 32.0),
+        ],
+    ),
+    preset(
+        4,
+        "Plain hall",
+        &[(halo::LENGTH, 3.0), (halo::CLIMB, 0.0), (halo::MIX, 30.0)],
+    ),
+];
+
+const SMEAR: &[EffectPreset] = &[
+    preset(1, "Soft edges", &[]),
+    preset(
+        2,
+        "Bowed",
+        &[
+            (smear::SPREAD, 650.0),
+            (smear::MOVEMENT, 45.0),
+            (smear::TONE, 5_000.0),
+            (smear::WIDTH, 50.0),
+            (smear::MIX, 100.0),
+        ],
+    ),
+    preset(
+        3,
+        "Under water",
+        &[
+            (smear::SPREAD, 250.0),
+            (smear::MOVEMENT, 100.0),
+            (smear::TONE, 700.0),
+            (smear::WIDTH, 80.0),
+            (smear::MIX, 100.0),
+        ],
+    ),
+    preset(
+        4,
+        "Far behind",
+        &[
+            (smear::SPREAD, 1_200.0),
+            (smear::TONE, 2_500.0),
+            (smear::WIDTH, 100.0),
+            (smear::MIX, 95.0),
+        ],
+    ),
+];
+
 /// Auto release is on unless a setting names it.
 const COMPRESSOR: &[EffectPreset] = &[
     preset(1, "Steady", &[]),
@@ -374,6 +497,26 @@ const COMPRESSOR: &[EffectPreset] = &[
     ),
 ];
 
+const SOFTEN_S: &[EffectPreset] = &[
+    preset(1, "High voice", &[]),
+    preset(2, "Low voice", &[(soften_s::WHERE, 4_500.0)]),
+    preset(
+        3,
+        "Cymbals",
+        &[
+            (soften_s::AMOUNT, 4.0),
+            (soften_s::WHERE, 8_000.0),
+            (soften_s::SENSITIVE, 60.0),
+        ],
+    ),
+];
+
+const LIMITER: &[EffectPreset] = &[
+    preset(1, "Catch peaks", &[]),
+    preset(2, "Gentle", &[(limiter::LOUDER, 4.0)]),
+    preset(3, "Loud", &[(limiter::LOUDER, 8.0)]),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -387,6 +530,11 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         crush::ID => CRUSH,
         drive::ID => DRIVE,
         compressor::ID => COMPRESSOR,
+        soften_s::ID => SOFTEN_S,
+        cloud::ID => CLOUD,
+        halo::ID => HALO,
+        smear::ID => SMEAR,
+        limiter::ID => LIMITER,
         _ => &[],
     }
 }

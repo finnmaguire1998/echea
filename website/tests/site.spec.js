@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { version } from '../src/release.js';
@@ -51,12 +51,13 @@ test.afterEach(async ({ page }) => {
 });
 
 const pages = [
-  ['', 'The free music studio for your Mac.'],
-  ['features/', 'Make a whole song.'],
-  ['performance/', 'Incredibly fast. Written in Rust.'],
+  ['', 'The free music studio for your Mac'],
+  ['features/', 'Make a whole song'],
+  ['compare/', 'How Echea compares'],
+  ['performance/', 'Incredibly fast. Written in Rust'],
   ['technical/', 'Under the bonnet'],
-  ['roadmap/', 'Where Echea is going.'],
-  ['changelog/', 'What changed.'],
+  ['roadmap/', 'Where Echea is going'],
+  ['changelog/', 'What changed'],
 ];
 
 for (const [path] of pages) {
@@ -245,7 +246,7 @@ test('turning a track off dims it in the picture', async ({ page }) => {
 });
 
 test('each inner page leads on to another', async ({ page }) => {
-  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/'], ['roadmap/', 'changelog/'], ['changelog/', 'roadmap/']]) {
+  for (const [path, next] of [['features/', 'performance/'], ['performance/', 'technical/'], ['technical/', 'features/'], ['roadmap/', 'changelog/'], ['changelog/', 'roadmap/'], ['compare/', 'features/']]) {
     await page.goto(`./${path}`);
     await expect(page.locator('main .next a')).toHaveAttribute('href', `/echea/${next}`);
   }
@@ -314,7 +315,7 @@ test('with less movement asked for, playing the song moves nothing', async ({ pa
   expect(before[0]).toBe('0');
 });
 
-for (const path of ['', 'features/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
+for (const path of ['', 'features/', 'compare/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html']) {
   test(`/${path} says there is no download yet`, async ({ page }) => {
     test.skip(!!version, 'a version is published');
     await page.goto(`./${path}`);
@@ -574,7 +575,7 @@ test('the changelog page shows every line of CHANGELOG.md, in its order', async 
   await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
 });
 
-for (const path of ['', 'features/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
+for (const path of ['', 'features/', 'compare/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
   test(`neighbouring strips of /${path} have different backgrounds, and smaller headings than the top`, async ({ page }) => {
     await page.goto(`./${path}`);
     const strips = await page.locator('main > :is(div.banner, div.hero, section)').evaluateAll((all) =>
@@ -667,3 +668,13 @@ test('the roadmap lists everything planned, by part of Echea', async ({ page }) 
     await expect(first).toBeVisible();
   }
 });
+
+for (const path of ['', 'features/', 'compare/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html', 'help/',
+  ...readdirSync('src/pages/help').filter((file) => file !== 'index.astro').map((file) => `help/${file.replace('.astro', '/')}`)]) {
+  test(`no heading on /${path} ends with a full stop`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const headings = await page.locator('h1, h2, h3, h4, h5, h6, summary').allTextContents();
+    expect(headings.length).toBeGreaterThan(0);
+    expect(headings.filter((words) => words.trim().endsWith('.'))).toEqual([]);
+  });
+}

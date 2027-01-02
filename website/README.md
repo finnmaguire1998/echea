@@ -20,4 +20,5 @@ npm test         # after a build
 - `src/layouts/Base.astro` holds what every page shares, and `src/layouts/Help.astro` what the help guides share.
 - `src/components/help.js` lists the help guides and their sections, in reading order.
 - `src/release.js` holds the published version. While it is empty, the site offers no download.
+- `src/compare.js` holds what the comparison page says, and the date the other studios’ pages were checked. Update Echea’s column when the app gains something the page lists.
 - `public/` holds pictures and sounds, which are copied as they are. [CREDITS.md](CREDITS.md) says where they came from.

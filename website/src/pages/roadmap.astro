@@ -29,7 +29,7 @@ const used = lanes.filter(([id]) => stages.some(([, items]) => items[id]));
   title="Roadmap | Echea"
   description="What is coming to Echea next, and what comes later."
 >
-<div class="in banner aside"><div class="say"><h1>Where Echea is going.</h1><p class="lead">What we plan to build, in the order we expect to build it.</p><p class="small">{!version && 'There is no download yet. '}There are no dates, and plans can change.</p></div>
+<div class="in banner aside"><div class="say"><h1>Where Echea is going</h1><p class="lead">What we plan to build, in the order we expect to build it.</p><p class="small">{!version && 'There is no download yet. '}There are no dates, and plans can change.</p></div>
 <!-- The whole road at a glance: a block for each thing, paler the further off it is. -->
 <div class="show figure glance" aria-hidden="true"><div class="cols">{stages.map(([name]) => <span>{name}</span>)}</div>
 {used.map(([id, , colour]) => (
@@ -44,7 +44,7 @@ const used = lanes.filter(([id]) => stages.some(([, items]) => items[id]));
 <div class="lane" data-lane={id} style={`--c:var(--${colour});--row:${row + 2}`}><h3>{lane}</h3><ul>{items[id].map((item) => <li class="clip">{item}</li>)}</ul></div>
 ))}</li>
 ))}</ol></div></section>
-<section id="all"><div class="in"><div class="head"><h2>Everything planned.</h2><p class="lead">All {planned.reduce((sum, [, , items]) => sum + items.length, 0)} things with a written plan so far, by part of Echea. They are in no order, and some may change.</p></div>
+<section id="all"><div class="in"><div class="head"><h2>Everything planned</h2><p class="lead">All {planned.reduce((sum, [, , items]) => sum + items.length, 0)} things with a written plan so far, by part of Echea. They are in no order, and some may change.</p></div>
 <div class="list">{planned.map(([name, colour, items]) => (
 <section style={`--c:var(--${colour})`}><details open><summary><h3>{name} <span>{items.length}</span></h3></summary><ul>{items.map((item) => <li>{item}</li>)}</ul></details></section>
 ))}</div></div></section>
