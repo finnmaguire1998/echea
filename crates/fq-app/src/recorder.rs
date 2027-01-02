@@ -2801,7 +2801,7 @@ mod tests {
         // It stays where it was until each change, in ticks from the start of the note.
         let at = |tick| {
             let after = pressed.iter().position(|point| point.0 > tick);
-            pressed[after.map_or(pressed.len(), |place| place) - 1].1
+            pressed[after.unwrap_or(pressed.len()) - 1].1
         };
         assert_eq!(pressed[0], (0, 0));
         assert_eq!(
