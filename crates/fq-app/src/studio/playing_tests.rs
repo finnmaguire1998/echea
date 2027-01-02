@@ -2,9 +2,12 @@
 
 use std::time::{Duration, Instant};
 
+use fq_devices::echo;
 use fq_gfx::{Color, Primitive, Rect, Scene};
-use fq_model::{Clip, ClipTimes, LoopRange, Note, NoteId};
-use fq_time::TICKS_PER_SIXTEENTH as STEP;
+use fq_model::{
+    Chain, Clip, ClipTimes, ControlId, DeviceId, Effect, LoopRange, Note, NoteId, Swing,
+};
+use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, grid::GridSize};
 use fq_ui::tree::Motion;
 
 use super::{tests::Test, *};
@@ -295,4 +298,317 @@ fn after_stop_all_is_as_before_and_then_no_frame_is_asked_for() {
     assert!(!p.t.studio.is_fading());
     let now = p.start + Duration::from_millis(p.ms);
     assert_ne!(p.t.studio.wake_at(now), Wake::NextFrame);
+}
+
+/// A note on the first step, through an echo of one beat, with the Sound tab open.
+fn echoing() -> (Playing, DeviceId) {
+    let mut p = Playing::new(Test::new());
+    p.add(60, 0, STEP, 101);
+    let track = p.t.studio.tracks.chosen;
+    let id = p.t.studio.song().new_device_id();
+    let echo = Box::new(Effect::new(echo::ID));
+    p.t.studio
+        .apply(Command::AddEffect(Chain::Track(track), id, 0, echo));
+    p.set(id, echo::TIME.0, 3.0);
+    p.t.studio.show_panel(SOUND, true);
+    p.frame(0);
+    (p, id)
+}
+
+impl Playing {
+    fn set(&mut self, effect: DeviceId, control: u32, value: f32) {
+        let command = Command::SetControl(effect, ControlId(control), Some(value));
+        self.t.studio.apply(command);
+        self.frame(0);
+    }
+
+    /// Which bars of the first echo's picture show as heard, while all the others have
+    /// stepped back.
+    fn bars_heard(&self) -> Vec<usize> {
+        let strengths = &self
+            .t
+            .studio
+            .sound_panel
+            .echo_strengths(&self.t.studio.tree)[0];
+        let mut heard = Vec::new();
+        for (bar, strength) in strengths.iter().enumerate() {
+            if *strength > 0.999 {
+                heard.push(bar);
+            } else {
+                assert!((strength - 0.7).abs() < 0.01, "{strengths:?}");
+            }
+        }
+        heard
+    }
+
+    fn all_bars_are_as_ever(&self) -> bool {
+        let strengths = self
+            .t
+            .studio
+            .sound_panel
+            .echo_strengths(&self.t.studio.tree);
+        strengths.iter().flatten().all(|strength| *strength == 1.0)
+    }
+}
+
+#[test]
+fn each_repeat_of_a_note_keeps_its_colour_when_it_is_heard() {
+    let (mut p, _) = echoing();
+    assert!(p.all_bars_are_as_ever());
+    p.press_space();
+    for (steps, bar) in [(0.5, 0), (4.5, 1), (8.5, 2)] {
+        p.play_to(steps);
+        p.settle();
+        assert_eq!(p.bars_heard(), [bar], "at {steps}");
+    }
+    p.play_to(10.0);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0]);
+    p.press_space();
+    p.frame(0);
+    p.frame(400);
+    assert!(p.all_bars_are_as_ever());
+    assert!(!p.t.studio.sound_panel.echoes_move());
+}
+
+#[test]
+fn nudge_moves_the_repeats_and_not_the_note() {
+    let (mut p, echo) = echoing();
+    // 30 ms at 120 beats a minute is about a quarter of a sixteenth.
+    p.set(echo, echo::NUDGE.0, 30.0);
+    p.press_space();
+    p.play_to(0.1);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0]);
+    p.play_to(4.1);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0]);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn a_picture_of_an_echo_that_is_not_heard_stays_still() {
+    for (control, value) in [(echo::AMOUNT.0, 0.0), (echo::HOLD.0, 1.0)] {
+        let (mut p, echo) = echoing();
+        p.set(echo, control, value);
+        p.press_space();
+        p.play_to(4.5);
+        p.settle();
+        assert!(p.all_bars_are_as_ever(), "control {control}");
+    }
+    let (mut p, _) = echoing();
+    let mute = p.t.studio.tracks.list.controls(0)[1];
+    p.t.click_on(mute);
+    p.press_space();
+    p.play_to(4.5);
+    p.settle();
+    assert!(p.all_bars_are_as_ever(), "muted");
+}
+
+#[test]
+fn an_echo_that_is_switched_off_stays_still() {
+    let (mut p, echo) = echoing();
+    p.t.studio.apply(Command::SwitchEffect(echo, false));
+    p.press_space();
+    p.play_to(4.5);
+    p.settle();
+    assert!(p.all_bars_are_as_ever());
+}
+
+#[test]
+fn an_echo_on_one_pad_follows_the_hits_of_that_pad_only() {
+    let mut rack = Test::new();
+    rack.add_with(DRUMS);
+    let mut p = Playing::new(rack);
+    // The second pad, on the first beat, and the first on the third.
+    p.add(38, 0, STEP, 101);
+    p.add(36, 8 * STEP, STEP, 102);
+    let track = p.t.studio.tracks.chosen;
+    let pad = {
+        let mut pads = p.t.studio.song().track(track).unwrap().pads();
+        pads.find(|(_, pad)| pad.info().note == 36).unwrap().0
+    };
+    let id = p.t.studio.song().new_device_id();
+    let echo = Box::new(Effect::new(echo::ID));
+    p.t.studio
+        .apply(Command::AddEffect(Chain::Pad(pad), id, 0, echo));
+    p.set(id, echo::TIME.0, 3.0);
+    p.t.studio.show_panel(SOUND, true);
+    p.t.studio.sound_panel.choose_pad(Some(pad));
+    p.frame(0);
+    p.press_space();
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "the other pad");
+    p.play_to(12.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn the_repeats_keep_time_after_the_tempo_changes() {
+    let (mut p, _) = echoing();
+    let slow = Tempo::new(60.0).unwrap();
+    p.t.studio.apply(Command::SetTempo(slow));
+    p.press_space();
+    p.play_to(4.1);
+    p.frame(0);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn a_tempo_change_while_playing_moves_the_repeat_that_is_on_its_way() {
+    let (mut p, _) = echoing();
+    p.press_space();
+    // 375 ms into the note. The echo waits 500 ms of sound, and from now 1 s.
+    p.play_to(3.0);
+    p.t.studio
+        .apply(Command::SetTempo(Tempo::new(60.0).unwrap()));
+    // At 125 ms of the slower song, which is 500 ms after the note.
+    p.play_to(3.6);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "not yet");
+    // 1 s after the note.
+    p.play_to(5.6);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn a_new_time_while_playing_moves_the_repeats() {
+    let (mut p, echo) = echoing();
+    p.press_space();
+    p.play_to(2.0);
+    p.set(echo, echo::TIME.0, 5.0);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "the old time");
+    p.play_to(8.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn an_echo_on_a_muted_pad_stays_still() {
+    let mut rack = Test::new();
+    rack.add_with(DRUMS);
+    let mut p = Playing::new(rack);
+    p.add(36, 0, STEP, 101);
+    let track = p.t.studio.tracks.chosen;
+    let (pad, mut info) = {
+        let mut pads = p.t.studio.song().track(track).unwrap().pads();
+        let found = pads.find(|(_, pad)| pad.info().note == 36);
+        found.map(|(id, pad)| (id, pad.info().clone())).unwrap()
+    };
+    let id = p.t.studio.song().new_device_id();
+    let echo = Box::new(Effect::new(echo::ID));
+    p.t.studio
+        .apply(Command::AddEffect(Chain::Pad(pad), id, 0, echo));
+    info.muted = true;
+    p.t.studio.apply(Command::ChangePad(pad, info));
+    p.t.studio.show_panel(SOUND, true);
+    p.t.studio.sound_panel.choose_pad(Some(pad));
+    p.frame(0);
+    p.press_space();
+    p.play_to(0.5);
+    p.settle();
+    assert!(p.all_bars_are_as_ever());
+}
+
+#[test]
+fn an_echo_removed_while_it_fades_leaves_nothing_moving() {
+    let (mut p, echo) = echoing();
+    p.press_space();
+    p.play_to(0.5);
+    // Half way through stepping back.
+    p.frame(50);
+    assert!(p.t.studio.sound_panel.echoes_move());
+    p.t.studio.apply(Command::RemoveEffect(echo));
+    p.frame(0);
+    assert!(!p.t.studio.sound_panel.echoes_move());
+}
+
+#[test]
+fn a_bar_that_has_stepped_back_is_drawn_so() {
+    let (mut p, _) = echoing();
+    // Wide enough to show the Echo's card beside the synth.
+    p.t.size = Size::new(3_000.0, 900.0);
+    p.frame(0);
+    let theme = p.t.studio.theme();
+    let line = theme.wave(p.track(), 0);
+    let stepped_back = theme.card().mix(line, 0.7);
+    assert!(p.filled(stepped_back).is_empty());
+    p.press_space();
+    p.play_to(2.0);
+    p.settle();
+    assert!(!p.filled(stepped_back).is_empty());
+}
+
+#[test]
+fn a_tempo_change_after_a_repeat_moves_the_ones_after_it() {
+    let (mut p, _) = echoing();
+    p.press_space();
+    // 750 ms after the note, so the first repeat has sounded, at 500 ms.
+    p.play_to(6.0);
+    p.t.studio
+        .apply(Command::SetTempo(Tempo::new(60.0).unwrap()));
+    // From now the echo reads 1 s back, which is the note itself again.
+    p.play_to(7.2);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+    // The second comes 1 s after the first.
+    p.play_to(9.2);
+    p.settle();
+    assert_eq!(p.bars_heard(), [2]);
+}
+
+#[test]
+fn what_is_played_while_an_echo_is_off_never_comes_back() {
+    let (mut p, echo) = echoing();
+    p.t.studio.apply(Command::SwitchEffect(echo, false));
+    p.press_space();
+    p.play_to(2.0);
+    p.t.studio.apply(Command::SwitchEffect(echo, true));
+    p.frame(0);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0]);
+}
+
+#[test]
+fn switching_an_echo_off_empties_it() {
+    let (mut p, echo) = echoing();
+    p.press_space();
+    p.play_to(2.0);
+    p.t.studio.apply(Command::SwitchEffect(echo, false));
+    p.frame(0);
+    p.t.studio.apply(Command::SwitchEffect(echo, true));
+    p.frame(0);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0]);
+}
+
+#[test]
+fn the_bars_of_a_swung_note_wait_for_it() {
+    let (mut p, _) = echoing();
+    // The second sixteenth of each pair is heard half a sixteenth late.
+    let late = Swing {
+        grid: GridSize::Sixteenth,
+        late: STEP / 2,
+    };
+    p.t.studio.apply(Command::SetSwing(late));
+    p.add(60, 3 * STEP, STEP / 4, 102);
+    p.press_space();
+    p.play_to(0.5);
+    p.frame(800);
+    p.play_to(7.2);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "not yet");
+    p.play_to(7.55);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
 }

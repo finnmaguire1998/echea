@@ -27,6 +27,7 @@ use fq_engine::{
 };
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
 use fq_model::{Effect, Pad as ModelPad, PadId, Recorded, Zone};
+use fq_time::TICKS_PER_QUARTER;
 use fq_ui::{
     accesskit,
     button::Button,
@@ -43,6 +44,7 @@ use crate::{
     compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
     dimming::Dimming,
+    echo_live::{self, EchoLive, Hops},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     equaliser_panel::Followed,
     knobs::Target,
@@ -52,7 +54,7 @@ use crate::{
     pad::Pad,
     pad_card::{PadCard, Start},
     pads::{Asked, PadBoard, PadFace},
-    pictures::{Picture, Shape},
+    pictures::{self, Picture, Shape},
     rack::{self, BANK},
     route_map::{self, Place, RouteMap, Stop},
     shell::Panel,
@@ -118,6 +120,8 @@ const LONGEST_FRAME: Duration = Duration::from_millis(50);
 
 /// The Sound tab's widgets. The song decides what they show.
 pub struct SoundPanel {
+    /// What the Echo pictures show of what is heard.
+    echo: EchoLive,
     /// Holds the pads of a drum rack, and the cards.
     area: WidgetId,
     /// Holds every card.
@@ -498,6 +502,7 @@ impl SoundPanel {
         area_widget.expect("this widget is the area").parts = [board_holder, map, chain];
         let pad_card = PadCard::new(tree, chain);
         let mut panel = Self {
+            echo: EchoLive::still(),
             area,
             chain,
             board,
@@ -1337,6 +1342,135 @@ impl SoundPanel {
         let meters = self.meters();
         let mut meters = meters.into_iter().filter_map(|id| tree.get::<Level>(id));
         meters.any(Level::is_up)
+    }
+
+    /// Fades the bars of each Echo's picture by which repeats are heard now. `position` is
+    /// `None` while the song is stopped, `audible` says whether the track is heard, and
+    /// `quiet` has a bit for each pitch whose pad is not. Returns whether anything changed.
+    pub fn follow_echoes(
+        &mut self,
+        tree: &mut Tree,
+        song: &Song,
+        position: Option<i64>,
+        (audible, quiet): (bool, u128),
+        now: Instant,
+    ) -> bool {
+        let Some(track) = song.track(self.track) else {
+            return false;
+        };
+        let pad = self.pad.and_then(|id| pad_of(track, id));
+        self.echo.follow_notes_of((self.track, pad.and(self.pad)));
+        // In nanoseconds.
+        let per_tick = song.tempo().samples_per_tick(1e9);
+        let per_beat = per_tick * TICKS_PER_QUARTER as f64;
+        // Each echo, with how a note goes round it.
+        let mut echoes = Vec::new();
+        for (place, (id, effect)) in self.row.iter().zip(row_of(track, pad)) {
+            let card = &self.effects[*place];
+            let mut pictures = card.shown.pictures.iter();
+            let Some((graph, _)) = pictures.find(|(_, picture)| *picture == Picture::Echo) else {
+                continue;
+            };
+            let value = |parameter| card.shown.value(effect.sound(), parameter);
+            let late = (f64::from(value(echo::NUDGE)) * 1e6).round() as i64;
+            let bars = pictures::echo_beats(&value).len();
+            let chains: Vec<Hops> = pictures::echo_chains(&value)
+                .into_iter()
+                .map(|chain| {
+                    let hops = chain.into_iter();
+                    hops.map(|(beat, bar)| ((f64::from(beat) * per_beat).round() as i64, bar))
+                        .collect()
+                })
+                .collect();
+            if !effect.is_on() {
+                self.echo.empty(id);
+            }
+            // Nothing new goes into an echo that is off or held.
+            let takes = effect.is_on() && value(echo::HOLD) < 0.5;
+            let sounds = takes && value(echo::AMOUNT) > 0.0;
+            echoes.push((id, *graph, bars, chains, late, (takes, audible && sounds)));
+        }
+        let loop_range = song.loop_range();
+        let repeat = loop_range.start..loop_range.start + loop_range.length;
+        let repeat = loop_range.on.then_some(repeat);
+        let sums = echoes.iter().flat_map(|(_, _, _, chains, ..)| chains);
+        let sums = sums.map(|chain| chain.iter().map(|(wait, _)| wait).sum::<i64>());
+        let longest = sums.max().unwrap_or(0).max((4.0 * per_beat) as i64);
+        let note = pad.map(|pad| pad.info().note);
+        let muted = note.is_some_and(|note| quiet & (1_u128 << (note & 127)) != 0);
+        let wanted = |pitch| match note {
+            Some(note) => pitch == note,
+            None => quiet & (1_u128 << (pitch & 127)) == 0,
+        };
+        // Nothing to follow without an echo.
+        let position = position.filter(|_| !echoes.is_empty());
+        let per_tick = per_tick.round() as i64;
+        let reach = self
+            .echo
+            .sent
+            .advance(position, per_tick, repeat, longest, |window| {
+                echo_live::starting_in(track, window, song.swing(), wanted)
+            });
+        self.echo
+            .keep_only(&echoes.iter().map(|(id, ..)| *id).collect());
+        let mut changed = false;
+        for (id, graph, bars, chains, late, (takes, sounds)) in echoes {
+            let heard = (takes, sounds && !muted);
+            let strengths = self
+                .echo
+                .strengths(id, bars, reach, (&chains, late), heard, now);
+            let graph = tree.get_mut::<Graph>(graph);
+            changed |= graph
+                .expect("this widget is a picture")
+                .set_strengths(strengths);
+        }
+        changed
+    }
+
+    /// For when the tab does not show: every bar is as when the song is stopped. Returns
+    /// whether that is a change.
+    pub fn rest_echoes(&mut self, tree: &mut Tree) -> bool {
+        self.echo.forget();
+        let mut changed = false;
+        for card in &self.effects {
+            for (id, picture) in &card.shown.pictures {
+                if *picture == Picture::Echo {
+                    let graph = tree.get_mut::<Graph>(*id);
+                    changed |= graph
+                        .expect("this widget is a picture")
+                        .set_strengths(Vec::new());
+                }
+            }
+        }
+        changed
+    }
+
+    /// The strength of each bar of each Echo's picture, as drawn now.
+    #[cfg(test)]
+    pub fn echo_strengths(&self, tree: &Tree) -> Vec<Vec<f32>> {
+        let cards = self.row.iter().map(|place| &self.effects[*place]);
+        let pictures = cards.flat_map(|card| &card.shown.pictures);
+        pictures
+            .filter(|(_, picture)| *picture == Picture::Echo)
+            .map(|(id, _)| {
+                let graph = tree.get::<Graph>(*id).expect("this widget is a picture");
+                let Drawing::Bars(bars) = graph.drawing() else {
+                    panic!("echoes are bars");
+                };
+                let strength = |bar| graph.strengths().get(bar).copied().unwrap_or(1.0);
+                (0..bars.len()).map(strength).collect()
+            })
+            .collect()
+    }
+
+    /// Whether the bars of an echo still fade.
+    pub fn echoes_move(&self) -> bool {
+        self.echo.is_moving()
+    }
+
+    /// Whether to change their colours at once, without fading.
+    pub fn set_echoes_at_once(&mut self, at_once: bool) {
+        self.echo.at_once = at_once;
     }
 
     /// Puts every meter down, for when the tab does not show. Returns whether that is a

@@ -18,6 +18,7 @@ mod crew;
 mod crowded;
 mod dimming;
 mod drop;
+mod echo_live;
 mod edge_scroll;
 mod effect_row;
 mod effects_list;

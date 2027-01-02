@@ -17,9 +17,9 @@ const FALL: Duration = Duration::from_millis(500);
 /// the last frame is drawn in time.
 const STOP: Duration = Duration::from_millis(350);
 /// A playhead that moves on further than this between two frames has jumped.
-const JUMP: i64 = TICKS_PER_QUARTER;
+pub const JUMP: i64 = TICKS_PER_QUARTER;
 /// After a jump, what began up to this long before the playhead was heard.
-const AFTER_JUMP: i64 = TICKS_PER_SIXTEENTH / 2;
+pub const AFTER_JUMP: i64 = TICKS_PER_SIXTEENTH / 2;
 
 /// The stretch of the song that the playhead has covered since the last frame.
 #[derive(Clone, Copy, Debug)]
@@ -30,6 +30,21 @@ pub struct Reach {
 }
 
 impl Reach {
+    /// For a count of ticks that has gone on from `since` to `at`.
+    pub fn new(since: i64, at: i64) -> Self {
+        Self { since, at }
+    }
+
+    /// Where it starts, which is not part of it.
+    pub fn since(self) -> i64 {
+        self.since
+    }
+
+    /// Where it ends.
+    pub fn at(self) -> i64 {
+        self.at
+    }
+
     /// Whether something from `start` up to `end` sounds now, or began since the last frame.
     pub fn hears(self, start: i64, end: i64) -> bool {
         start <= self.at && (end > self.at || start > self.since)
