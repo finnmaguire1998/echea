@@ -60,6 +60,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
+- See tracks and cards slide to their places when you add, move or remove one, and watch the Instruments panel slide in and out.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
 - A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.
 - Each sound says in two words what it is like, such as "Warm, mellow", and search understands those words and a few more, such as "piano" or "kick".
