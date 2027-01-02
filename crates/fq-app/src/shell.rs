@@ -116,7 +116,7 @@ pub struct Parts {
     /// a menu then.
     /// Goes next, so that the tools after it stay. Find still has what it offers.
     pub gives_way: WidgetId,
-    pub folding_tools: [WidgetId; 2],
+    pub folding_tools: [WidgetId; 4],
     /// Gives the panel a window of its own. Left of its tools, where there is room after
     /// them, so that it takes none of theirs.
     pub own_window: BarItem,
@@ -787,17 +787,19 @@ impl Widget for SongMenu {
     }
 }
 
-/// The note grid, with the on-screen keys below it and the Reshape panel beside it. Its
-/// three children are in that order.
+/// The note grid, with the on-screen keys below it and the Reshape or Choose notes panel
+/// beside it. Its four children are the grid, the keys and the two panels, in that order.
 #[derive(Default)]
 pub struct NotesPanel {
     pub show_keys: bool,
     pub show_reshape: bool,
+    /// The Choose notes panel takes the same place, and only one of the two shows.
+    pub show_choose: bool,
 }
 
 impl Widget for NotesPanel {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [grid, keys, reshape] = ctx.children()[..] else {
+        let [grid, keys, reshape, choose] = ctx.children()[..] else {
             return max;
         };
         let mut height = max.h;
@@ -808,11 +810,16 @@ impl Widget for NotesPanel {
             ctx.place_child(keys, MARGIN, max.h - size.h);
         }
         let mut width = max.w;
-        if self.show_reshape {
+        let beside_the_grid = if self.show_choose {
+            Some(choose)
+        } else {
+            self.show_reshape.then_some(reshape)
+        };
+        if let Some(panel) = beside_the_grid {
             let beside = reshape_panel::WIDTH.min(max.w);
             width = max.w - beside;
-            ctx.layout_child(reshape, Size::new(beside, height));
-            ctx.place_child(reshape, width, 0.0);
+            ctx.layout_child(panel, Size::new(beside, height));
+            ctx.place_child(panel, width, 0.0);
         }
         ctx.layout_child(grid, Size::new(width, height));
         ctx.place_child(grid, 0.0, 0.0);

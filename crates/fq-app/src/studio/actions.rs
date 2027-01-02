@@ -141,7 +141,7 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
 pub fn note_items(
     folded: [bool; 2],
-    marks: bool,
+    [marks, others]: [bool; 2],
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
@@ -158,9 +158,12 @@ pub fn note_items(
         if action == NoteAction::MarkCrowded {
             item = item.ticked(marks);
         }
+        if action == NoteAction::ShowOthers {
+            item = item.ticked(others);
+        }
         let starts_group = matches!(
             action,
-            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Fit
+            NoteAction::OctaveUp | NoteAction::PlayChosen | NoteAction::OpenUp | NoteAction::Fit
         );
         if starts_tools || starts_group {
             item = item.line_above();
@@ -330,6 +333,12 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
         NoteAction::Reshape => "Reshape",
+        NoteAction::Choose => "Choose notes…",
+        NoteAction::ChooseRow => "Choose this row",
+        NoteAction::AddRow => "Add this row to the choice",
+        NoteAction::PlayChosen => "Play the chosen notes",
+        NoteAction::ShowOthers => "Show other tracks",
+        NoteAction::SwitchPart => "Go to a track behind",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
     }
@@ -790,9 +799,16 @@ impl<O: Output> Studio<O> {
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => NO_NOTES,
+                    NoteAction::ChooseAll
+                    | NoteAction::Choose
+                    | NoteAction::Quantise
+                    | NoteAction::Reshape => NO_NOTES,
                     NoteAction::Paste => "Copy a note first.",
                     NoteAction::SwitchOff => CHOOSE,
+                    NoteAction::ChooseRow | NoteAction::AddRow => "No notes are on this row.",
+                    NoteAction::PlayChosen => CHOOSE,
+                    NoteAction::ShowOthers => "Drum tracks cannot show other tracks.",
+                    NoteAction::SwitchPart => "Show other tracks first.",
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
@@ -1008,6 +1024,8 @@ impl<O: Output> Studio<O> {
                     (ids.turn_loop, ActionId::Loop),
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
+                    (ids.choose_notes, ActionId::Note(NoteAction::Choose)),
+                    (ids.others, ActionId::Note(NoteAction::ShowOthers)),
                     (ids.expand, ActionId::Expand),
                     (
                         ids.own_window,
@@ -1097,6 +1115,8 @@ impl<O: Output> Studio<O> {
             quantise,
             reshape,
             note_menu,
+            choose_notes,
+            others,
             own_window,
             ..
         } = self.ids;
@@ -1118,6 +1138,8 @@ impl<O: Output> Studio<O> {
             draw,
             quantise,
             reshape,
+            choose_notes,
+            others,
             own_window,
         ];
         if !finds && from_button.contains(&id) {
@@ -1398,6 +1420,10 @@ impl<O: Output> Studio<O> {
                 }
                 self.roll().choose_lane(lane);
             }
+            ActionId::Note(NoteAction::Choose) => {
+                self.reveal_panel(NOTES, false);
+                self.toggle_choose();
+            }
             ActionId::Note(NoteAction::Reshape) => {
                 self.reveal_panel(NOTES, false);
                 self.toggle_reshape();
@@ -1411,6 +1437,14 @@ impl<O: Output> Studio<O> {
                 self.follow_crowding();
                 self.roll().act(action);
                 self.edit_notes();
+                match action {
+                    NoteAction::ShowOthers => self.show_song(),
+                    NoteAction::SwitchPart => {
+                        self.follow_asked_part(text);
+                    }
+                    NoteAction::PlayChosen => self.play_chosen(),
+                    _ => {}
+                }
                 if action == NoteAction::MarkCrowded {
                     let marks = self.roll().marks_crowded();
                     crowded::save(self.folder.as_deref(), marks);

@@ -36,6 +36,7 @@ use fq_ui::{
 
 use crate::{
     actions::{ActionId, Shortcuts},
+    choose_panel,
     click_file::{self, Clicks},
     compressor_panel::Press,
     crowded::{self, Crowding},
@@ -75,6 +76,7 @@ mod arrange;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
+mod choosing;
 mod context;
 mod share;
 pub use share::Share;
@@ -107,6 +109,8 @@ mod new_sound;
 mod pack_tests;
 mod packs;
 mod pads;
+mod parts;
+pub use parts::Only;
 mod panel;
 mod popping;
 mod reshaping;
@@ -149,6 +153,8 @@ const LANE_WIDTH: f32 = 120.0;
 const LENGTH_WIDTH: f32 = 92.0;
 const QUANTISE_WIDTH: f32 = 70.0;
 const RESHAPE_WIDTH: f32 = 72.0;
+const CHOOSE_WIDTH: f32 = 76.0;
+const OTHERS_WIDTH: f32 = 100.0;
 const STEPS_WIDTH: f32 = 56.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
 const TABS: [&str; 3] = ["Notes", "Sound", "Mixer"];
@@ -224,6 +230,10 @@ struct Ids {
     quantise: WidgetId,
     /// Opens the Reshape panel.
     reshape: WidgetId,
+    /// The button that opens the Choose notes panel.
+    choose_notes: WidgetId,
+    /// The button that shows other parts.
+    others: WidgetId,
     /// What can be done with the chosen notes.
     note_menu: WidgetId,
     /// The menu of what was right-clicked.
@@ -301,6 +311,8 @@ impl Ids {
                         item(self.lane, LANE_WIDTH, BUTTON_GAP),
                         item(self.quantise, QUANTISE_WIDTH, BUTTON_GAP),
                         item(self.reshape, RESHAPE_WIDTH, BUTTON_GAP),
+                        item(self.choose_notes, CHOOSE_WIDTH, BUTTON_GAP),
+                        item(self.others, OTHERS_WIDTH, BUTTON_GAP),
                         item(self.note_menu, ICON_BUTTON_WIDTH, GAP),
                     ],
                 },
@@ -308,7 +320,7 @@ impl Ids {
                 self.mixer.clone(),
             ],
             gives_way: self.lane,
-            folding_tools: [self.reshape, self.quantise],
+            folding_tools: [self.others, self.choose_notes, self.reshape, self.quantise],
             own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
@@ -345,6 +357,8 @@ pub struct Studio<O> {
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
+    /// Set while only the chosen notes play, with where that ends.
+    plays_chosen_until: Option<i64>,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
     /// Where the pointer is, while it is in the window.
@@ -411,6 +425,10 @@ pub struct Studio<O> {
     trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
+    choose: choose_panel::Widgets,
+    choosing: choosing::Choosing,
+    /// Whether the buttons that open it and show other parts are usable and lit.
+    shows_choose: [bool; 4],
     reshaping: Reshaping,
     tracks: Tracks,
     mixer: Mixer,
@@ -516,6 +534,7 @@ impl<O: Output> Studio<O> {
         let turn_loop;
         let show_keys = keys_button(&shortcuts);
         let reshape_widgets;
+        let choose_widgets;
         // This is the order for the Tab key.
         let length_slot;
         let position_slot;
@@ -564,8 +583,10 @@ impl<O: Output> Studio<O> {
             lane: tree.add(root, lane_button()),
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
+            choose_notes: tree.add(root, choose_button(false)),
+            others: tree.add(root, others_button(false, false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                let mut items = note_items([false; 2], [true, false], |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
@@ -582,6 +603,7 @@ impl<O: Output> Studio<O> {
             keys: {
                 let keys = tree.add(notes, Keys::new());
                 reshape_widgets = reshape_panel::Widgets::new(&mut tree, notes);
+                choose_widgets = Self::choose_widgets(&mut tree, notes);
                 keys
             },
             sound: {
@@ -622,6 +644,7 @@ impl<O: Output> Studio<O> {
             clipboard_error: None,
             note_message: None,
             moves_with_key: false,
+            plays_chosen_until: None,
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
@@ -662,6 +685,9 @@ impl<O: Output> Studio<O> {
             dragged: None,
             trying: None,
             reshape: reshape_widgets,
+            choose: choose_widgets,
+            choosing: choosing::Choosing::default(),
+            shows_choose: [false; 4],
             reshaping: Reshaping::default(),
             tracks,
             mixer,
@@ -842,6 +868,7 @@ impl<O: Output> Studio<O> {
         // Once for each frame, however far a control was turned.
         self.apply_reshape();
         self.show_reshape();
+        self.show_choose();
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
         self.tree.layout(size, text);
@@ -1030,6 +1057,11 @@ impl<O: Output> Studio<O> {
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
+            if self.follow_choose(id, &action) {
+                self.free_space_after_press(&action, event, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.
@@ -1202,6 +1234,7 @@ impl<O: Output> Studio<O> {
             self.history.end_step();
         }
         redraw |= self.follow_timeline(text);
+        redraw |= self.follow_asked_part(text);
         if let Event::SecondaryDown { point, .. } = *event {
             redraw |= self.open_context(point, outcome.used, text);
         }
@@ -1252,6 +1285,11 @@ impl<O: Output> Studio<O> {
             if self.notes_have_keys() && self.reshaping.open {
                 self.cancel_reshape();
                 self.record();
+                self.refresh();
+                return true;
+            }
+            if self.notes_have_keys() && self.choosing.open {
+                self.show_choose_panel(false);
                 self.refresh();
                 return true;
             }
@@ -1756,8 +1794,14 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        let holds = self.follow_held_note();
+        // A held note is heard already.
         for (pitch, velocity) in self.roll().take_heard() {
-            self.sound.preview(pitch, velocity, self.history.song());
+            if holds {
+                self.live.roll_heard = Some((pitch, velocity));
+            } else {
+                self.sound.preview(pitch, velocity, self.history.song());
+            }
         }
         if let Some(message) = self.roll().take_message().filter(|_| !refused) {
             self.note_message = Some(message);
@@ -1946,6 +1990,8 @@ impl<O: Output> Studio<O> {
         self.history = History::new(song);
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
+        self.choosing = choosing::Choosing::default();
+        self.show_choose_panel(false);
         self.loader
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
@@ -2292,8 +2338,8 @@ impl<O: Output> Studio<O> {
         let folded = self.folded_tools();
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
-        let marks = roll.marks_crowded();
-        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        let ticks = [roll.marks_crowded(), roll.shows_others()];
+        let mut items = note_items(folded, ticks, |action| roll.can(action), &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
@@ -2326,6 +2372,7 @@ impl<O: Output> Studio<O> {
 
     /// Makes the screen agree with the sound. Returns whether it changed.
     fn refresh(&mut self) -> bool {
+        self.follow_chosen();
         let recording = self.live.is_recording();
         self.sound.set_open_ended(recording, self.history.song());
         let playing = self.sound.is_playing();
@@ -2399,6 +2446,21 @@ impl<O: Output> Studio<O> {
         changed |= self.show_lanes();
         changed |= self.follow_crowding();
         self.show_note_actions();
+        changed |= self.show_choose();
+        let can_choose = self.roll().can(NoteAction::Choose);
+        let roll = self.roll();
+        let others = [roll.can(NoteAction::ShowOthers), roll.shows_others()];
+        let now = [can_choose, self.choosing.open, others[0], others[1]];
+        if self.shows_choose != now {
+            changed = true;
+            self.shows_choose = now;
+            let button = self.tree.get_mut(self.ids.choose_notes);
+            let new = lit_if(self.choosing.open, choose_button(can_choose));
+            *button.expect("this widget is a button") = new;
+            let button = self.tree.get_mut(self.ids.others);
+            let new = others_button(others[0], others[1]);
+            *button.expect("this widget is a button") = new;
+        }
         let can_quantise = self.song().notes().next().is_some();
         let can_reshape = self.roll().can(NoteAction::Reshape);
         if self.can_reshape != (can_reshape, self.reshaping.open) {
@@ -2881,6 +2943,23 @@ fn reshape_button(can: bool) -> Button {
     if can { button } else { button.disabled() }
 }
 
+/// Faint while the part has no notes.
+fn choose_button(can: bool) -> Button {
+    let button = Button::new("Choose…")
+        .width(CHOOSE_WIDTH)
+        .about("Chooses notes that are alike, such as every quiet hat or every second kick.");
+    if can { button } else { button.disabled() }
+}
+
+/// Lit while other parts show.
+fn others_button(can: bool, on: bool) -> Button {
+    let button = Button::new("Other tracks")
+        .width(OTHERS_WIDTH)
+        .about("Shows the notes of other tracks faintly. Click one to go to its clip.");
+    let button = lit_if(on, button);
+    if can { button } else { button.disabled() }
+}
+
 /// Faint while there is nothing to quantise.
 fn quantise_button(can: bool, shortcuts: &Shortcuts) -> Button {
     let action = ActionId::Note(NoteAction::Quantise);
@@ -2995,6 +3074,8 @@ mod auto_grid_tests;
 mod card_tests;
 #[cfg(test)]
 mod change_key_tests;
+#[cfg(test)]
+mod choose_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]

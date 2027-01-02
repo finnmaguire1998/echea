@@ -291,6 +291,7 @@ impl Widget for PianoRoll {
         let lane = self.lane_area(roll);
         let outline = self.outline(size);
         let outline = outline.filter(|_| ctx.hovered());
+        self.paint_behind(grid, theme, scene);
         self.paint_ghosts(grid, theme, scene);
         if self.shows_steps() {
             self.paint_steps(grid, outline, theme, scene);

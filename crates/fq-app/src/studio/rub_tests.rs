@@ -20,6 +20,8 @@ impl Test {
         for step in (0..32).step_by(4) {
             t.click(SNARE, step);
             t.click(OTHER, step + 2);
+            // The app's sound goes on between clicks, and takes what each one played.
+            t.listen(64);
         }
         t.rest();
         t
