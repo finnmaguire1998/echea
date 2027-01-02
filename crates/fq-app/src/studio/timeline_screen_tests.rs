@@ -919,6 +919,30 @@ fn a_low_rate_file_over_ten_minutes_is_refused_before_it_is_dropped() {
     );
 }
 
+#[test]
+fn low_rate_files_past_thirty_minutes_together_are_refused() {
+    let (folder, mut t) = start();
+    let rate = 8_000;
+    // Thirty-six minutes, which is far fewer samples than the song file's own limit.
+    let files: Vec<_> = (1..=4)
+        .map(|part| {
+            let file = folder.join(&format!("Part {part}.wav"));
+            let samples = vec![part as f32 / 10.0; 540 * rate as usize];
+            fs::write(&file, wav(rate, &samples)).unwrap();
+            file
+        })
+        .collect();
+    for file in &files[..3] {
+        let point = t.under_all(0);
+        t.drop_sound(file, point);
+    }
+    assert_eq!(t.sound_clip_count(), 3, "{}", t.status());
+    let point = t.under_all(0);
+    t.drop_sound(&files[3], point);
+    assert_eq!(t.sound_clip_count(), 3);
+    assert!(t.status().contains("30 minutes"), "{}", t.status());
+}
+
 /// The quads drawn inside this area, as far as they show.
 fn quads_in(t: &Test, area: Rect) -> Vec<Rect> {
     let mut scene = Scene::default();
