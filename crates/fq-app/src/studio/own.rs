@@ -34,6 +34,7 @@ pub(super) struct Own {
     naming: Option<(PathBuf, bool)>,
     /// The damaged ones that have been told of.
     told: Vec<String>,
+    told_of_starts: bool,
     /// How the next new one of a kind of instrument or effect starts.
     starts: BTreeMap<String, Held>,
 }
@@ -72,17 +73,28 @@ impl<O: Output> Studio<O> {
             return;
         };
         self.own.saved = own_sounds::list(folder);
-        let damaged = self.own.saved.iter().filter(|saved| saved.held.is_err());
-        let damaged: Vec<_> = damaged.map(|saved| saved.name.clone()).collect();
-        if let Some(name) = damaged.iter().find(|name| !self.own.told.contains(name)) {
-            let why = self.own.saved.iter().find(|saved| saved.name == *name);
-            let why = why.and_then(|saved| saved.held.as_ref().err().copied());
-            let why = why.unwrap_or(own_sounds::DAMAGED);
-            self.note_message = Some(format!(
+        let damaged: Vec<_> = self
+            .own
+            .saved
+            .iter()
+            .filter_map(|saved| Some((saved.name.clone(), saved.held.as_ref().err().copied()?)))
+            .collect();
+        let new: Vec<_> = damaged
+            .iter()
+            .filter(|(name, _)| !self.own.told.contains(name))
+            .collect();
+        self.note_message = match new[..] {
+            [] => self.note_message.take(),
+            [(name, why)] => Some(format!(
                 "“{name}” in your sounds was skipped, because it is {why}."
-            ));
-        }
-        self.own.told = damaged;
+            )),
+            _ => {
+                let each = new.iter().map(|(name, why)| format!("“{name}” ({why})"));
+                let each: Vec<_> = each.collect();
+                Some(format!("Skipped in your sounds: {}.", each.join(", ")))
+            }
+        };
+        self.own.told = damaged.into_iter().map(|(name, _)| name).collect();
         let listed = |saved: &Saved| {
             let held = saved.held.as_ref().ok()?;
             Some(OwnSound {
@@ -326,9 +338,21 @@ impl<O: Output> Studio<O> {
         let Some(folder) = self.starts_folder() else {
             return;
         };
-        let starts = own_sounds::list_starts(&folder).into_iter();
+        let (good, damaged): (Vec<_>, Vec<_>) = own_sounds::list_starts(&folder)
+            .into_iter()
+            .partition(|start| start.held.is_ok());
+        let starts = good.into_iter();
         let starts = starts.filter_map(|start| Some((start.name, start.held.ok()?)));
         self.own.starts = starts.collect();
+        if !damaged.is_empty() && !self.own.told_of_starts {
+            self.own.told_of_starts = true;
+            let said = "A saved start for new instruments or effects was skipped, because it \
+                        could not be read.";
+            self.note_message = Some(match self.note_message.take() {
+                Some(before) => format!("{before} {said}"),
+                None => said.into(),
+            });
+        }
         self.sound_panel.starts = self.own.starts.keys().cloned().collect();
     }
 
@@ -342,18 +366,22 @@ impl<O: Output> Studio<O> {
         self.own.starts.contains_key(kind)
     }
 
-    fn keep_start(&mut self, kind: &str, track: &Track, whole: bool) {
+    /// Returns whether it was kept.
+    fn keep_start(&mut self, kind: &str, track: &Track, whole: bool) -> bool {
         let Some(folder) = self.starts_folder() else {
             self.note_message = Some(NO_FOLDER.into());
-            return;
+            return false;
         };
         let media = self.files.media();
         // The preset stays the one that it had.
-        match own_sounds::save(&folder, kind, None, track, whole, media.as_ref()) {
-            Ok(_) => self.note_message = Some("New ones will start like this.".into()),
-            Err(error) => self.note_message = Some(error),
-        }
+        let saved = own_sounds::save(&folder, kind, None, track, whole, media.as_ref());
+        let kept = saved.is_ok();
+        self.note_message = Some(match saved {
+            Ok(_) => "New ones will start like this.".into(),
+            Err(error) => error,
+        });
         self.load_starts();
+        kept
     }
 
     /// New instruments like the chosen track's start with its settings.
@@ -363,7 +391,10 @@ impl<O: Output> Studio<O> {
         let Some(track) = track.filter(|track| !track.is_sound()).cloned() else {
             return;
         };
-        self.keep_start(track.kind(), &track, false);
+        // The latest choice wins over an earlier one of a sound for new synth tracks.
+        if self.keep_start(track.kind(), &track, false) && track.kind() == Track::SYNTH {
+            self.choose_new_sound(None);
+        }
     }
 
     /// New effects of this one's kind start with its settings.

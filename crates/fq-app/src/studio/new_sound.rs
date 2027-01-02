@@ -1,7 +1,5 @@
 //! The sound that new synth tracks start with.
 
-use fq_devices::drum_kit;
-
 use super::{
     instrument::{first_sound, usual_sound},
     *,
@@ -34,7 +32,7 @@ impl<O: Output> Studio<O> {
         };
         let found = items(&self.all_sounds())
             .into_iter()
-            .find(|item| item.id == chosen.id && item.kind != drum_kit::ID);
+            .find(|item| item.id == chosen.id && !super::instrument::is_drums(item.kind));
         let Some(item) = found else {
             self.add_usual();
             self.note_message = Some(format!(
@@ -43,7 +41,11 @@ impl<O: Output> Studio<O> {
             ));
             return true;
         };
-        if item.kind == Track::RECORDED {
+        if crate::own_sounds::is_own(item.id) {
+            if self.add_own_track(item.id, text) {
+                self.reveal_panel(NOTES, true);
+            }
+        } else if item.kind == Track::RECORDED {
             // It is copied into the song first, and the track comes with it.
             if self.bring_recorded(item, true) {
                 self.mark_coming_as_added();

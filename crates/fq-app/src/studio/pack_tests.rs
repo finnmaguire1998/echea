@@ -12,6 +12,7 @@ use std::{
 };
 
 use fq_format::pack::{self, Changes};
+use fq_model::{Command, ControlId};
 use fq_platform::download::DownloadError;
 use fq_ui::tree::Key;
 
@@ -546,6 +547,33 @@ fn a_new_track_takes_a_chosen_instrument_of_a_pack_and_the_usual_sound_once_it_h
         "{}",
         t.status()
     );
+}
+
+#[test]
+fn new_recorded_instruments_start_with_the_settings_the_user_said() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.resize((1280.0, 800.0));
+    t.sounds_folder(&folder, &Server::new(Does::Send));
+    let file = folder.join("orchestra.zip");
+    fs::write(&file, orchestra()).unwrap();
+    t.studio.drop_files(vec![file], None);
+    t.settle_packs();
+    let flute = t.recorded_item("Flute, plain").unwrap();
+    t.studio.add_sound(flute, &mut t.text);
+    t.settle_packs();
+    assert_eq!(t.current().kind(), Track::RECORDED);
+    let device = t.current().instrument().0;
+    let change = Command::SetControl(device, ControlId(3), Some(1234.0));
+    t.studio.history.apply(change).unwrap();
+    t.studio.start_instrument_like_this();
+
+    let violin = t.recorded_item("Solo violin, short").unwrap();
+    t.studio.add_sound(violin, &mut t.text);
+    t.settle_packs();
+    assert_eq!(t.current().recorded().unwrap().name, "Solo violin, short");
+    let (_, sound) = t.current().instrument();
+    assert_eq!(sound.control(ControlId(3)), Some(1234.0));
 }
 
 /// Every file below a folder.

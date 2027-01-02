@@ -553,7 +553,7 @@ impl<O: Output> Studio<O> {
                     menu.add("Delete…", Does::AskToDelete, None, true);
                 }
                 // New drum tracks have their own sounds.
-                if item.kind != drum_kit::ID {
+                if !super::instrument::is_drums(item.kind) {
                     menu.line();
                     menu.add("Use for new tracks", Does::ForNewTracks, None, true);
                     let chosen = self.new_sound.as_ref();

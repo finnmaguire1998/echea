@@ -12,7 +12,8 @@ use fq_ui::tree::{Key, Modifiers};
 
 use super::{drop_tests, tests::Test, *};
 use crate::{
-    instruments::search,
+    instruments::Request,
+    instruments::{items, search},
     own_sounds::{self, heard_as},
 };
 
@@ -322,4 +323,171 @@ fn a_drum_sound_brings_its_pads_and_what_cuts_what() {
     assert_ne!(pads(other.current()), saved);
     other.run_action(ActionId::Preset(id));
     assert_eq!(pads(other.current()), saved);
+}
+
+/// Opens the menu of the user's first sound in the list, by keyboard.
+fn open_sound_menu(t: &mut Test) {
+    t.studio.tracks.to_focus = Some(t.studio.instruments.sound_list());
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t.key(Key::Home);
+    t.send(Event::KeyDown {
+        key: Key::Enter,
+        modifiers: SHIFT,
+        repeat: false,
+    });
+}
+
+#[test]
+fn an_own_sound_can_be_the_one_that_new_tracks_take() {
+    let (data, sounds) = (folder("data"), folder("sounds"));
+    let mut t = studio(&data, &sounds);
+    t.change_sound_and_add_echo();
+    t.run_action(ActionId::SaveSoundAsNew);
+    t.key(Key::Enter);
+    open_sound_menu(&mut t);
+    t.choose_context("Use for new tracks");
+    let mut other = studio(&data, &sounds);
+    other.run_action(ActionId::AddTrack(Track::SYNTH));
+    assert_eq!(other.studio.song().tracks().count(), 2);
+    assert_eq!(other.current().instrument().1.control(CUTOFF), Some(700.0));
+}
+
+#[test]
+fn a_drum_sound_of_your_own_is_not_offered_for_new_synth_tracks() {
+    let (data, sounds) = (folder("data"), folder("sounds"));
+    let mut t = studio(&data, &sounds);
+    t.run_action(ActionId::AddTrack(fq_devices::drum_kit::ID));
+    t.run_action(ActionId::SaveSoundAsNew);
+    t.key(Key::Enter);
+    open_sound_menu(&mut t);
+    let items = t.context();
+    let labels: Vec<_> = items.iter().map(|item| item.label()).collect();
+    assert!(labels.contains(&"Use on this track"), "{labels:?}");
+    assert!(!labels.contains(&"Use for new tracks"), "{labels:?}");
+}
+
+#[test]
+fn the_latest_choice_of_how_new_synth_tracks_sound_wins() {
+    let (data, sounds) = (folder("data"), folder("sounds"));
+    let mut t = studio(&data, &sounds);
+    let lit = super::panel::lit_sound(t.current()).unwrap();
+    let chosen = items(&[]).into_iter().find(|item| item.id == lit);
+    assert!(chosen.is_some());
+    t.studio.choose_new_sound(chosen);
+    t.change_sound_and_add_echo();
+    t.run_action(ActionId::StartLikeThis);
+    t.run_action(ActionId::AddTrack(Track::SYNTH));
+    assert_eq!(t.current().instrument().1.control(CUTOFF), Some(700.0));
+}
+
+#[test]
+fn every_damaged_file_is_named_also_those_of_how_new_ones_start() {
+    let (data, sounds) = (folder("data"), folder("sounds"));
+    let mut t = studio(&data, &sounds);
+    t.run_action(ActionId::SaveSoundAsNew);
+    t.name_it("First");
+    t.run_action(ActionId::SaveSoundAsNew);
+    t.name_it("Second");
+    for name in ["First", "Second"] {
+        let file = sounds.join(format!("{name}.echea/project.json"));
+        fs::write(file, "{ not a song").unwrap();
+    }
+    let mut other = studio(&folder("data"), &sounds);
+    other.studio.refresh();
+    let status = other.status();
+    assert!(
+        status.contains("“First”") && status.contains("“Second”"),
+        "{status}"
+    );
+
+    t.run_action(ActionId::StartLikeThis);
+    let start = data.join("Starts/freequency.synth.echea/project.json");
+    assert!(start.is_file(), "{start:?}");
+    fs::write(start, "{ not a song").unwrap();
+    let mut again = studio(&data, &folder("sounds"));
+    again.studio.refresh();
+    let status = again.status();
+    assert!(status.contains("start"), "{status}");
+}
+
+#[test]
+fn trying_a_sound_that_plays_a_file_says_why_it_is_silent() {
+    let (data, sounds) = (folder("data"), folder("sounds"));
+    let file = drop_tests::write(&folder("files").join("knock.wav"), &[0.1; 4_800]);
+    let mut t = studio(&data, &sounds);
+    t.drop_and_wait(&[file]);
+    t.run_action(ActionId::SaveSoundAsNew);
+    t.key(Key::Enter);
+    let mut other = studio(&folder("data"), &sounds);
+    let item = other.studio.own_items()[0];
+    other
+        .studio
+        .use_instruments(Request::Again(item), &mut other.text);
+    other.studio.refresh();
+    let status = other.status();
+    assert!(status.contains("sound file"), "{status}");
+}
+
+/// What a track alone sounds like, playing a few notes.
+fn rendered(track: &Track, files: Option<&fq_format::Media>) -> [Vec<f32>; 2] {
+    use fq_model::{Clip, ClipId, ClipTimes, Note, NoteId, Song, TrackId};
+    let mut song = Song::default();
+    let note = Note {
+        pitch: 60,
+        start: 0,
+        length: 960,
+        velocity: 100,
+    };
+    // The first track goes before, as its devices may have the same numbers. A song cannot
+    // be empty, so another takes its place for a moment.
+    let spare = song.new_track_id();
+    let device = DeviceId::new(8_000);
+    let empty = Track::new(song.new_track_info(), device);
+    song.apply(Command::AddTrack(spare, 1, Box::new(empty)))
+        .unwrap();
+    song.apply(Command::RemoveTrack(TrackId::new(0))).unwrap();
+    let id = song.new_track_id();
+    song.apply(Command::AddTrack(id, 0, Box::new(track.clone())))
+        .unwrap();
+    song.apply(Command::RemoveTrack(spare)).unwrap();
+    let old: Vec<_> = track.clips().map(|(clip, _)| clip).collect();
+    for clip in old {
+        song.apply(Command::RemoveClip(clip)).unwrap();
+    }
+    let clip = ClipId::new(9_000);
+    let times = ClipTimes::new(0, fq_time::bar_start(1));
+    let add = Command::AddClip(id, clip, Box::new(Clip::new(times)));
+    song.apply(add).unwrap();
+    let add = Command::AddNote(clip, NoteId::new(9_000), note);
+    song.apply(add).unwrap();
+    assert!(files.is_none(), "this one plays no file");
+    let sound = fq_compiler::render_to_end(
+        &song,
+        &fq_compiler::Sounds::default(),
+        crate::sound::instrument,
+        48_000,
+        &mut |_| true,
+    );
+    let (left, right) = sound.unwrap().expect("nothing cancels it");
+    [left, right]
+}
+
+#[test]
+fn a_saved_sound_gives_the_same_samples_in_another_song() {
+    let (data, sounds) = (folder("data"), folder("sounds"));
+    let mut t = studio(&data, &sounds);
+    t.change_sound_and_add_echo();
+    let made = rendered(t.current(), None);
+    assert!(made[0].iter().any(|sample| sample.abs() > 0.01));
+    t.run_action(ActionId::SaveTrackAsNew);
+    t.key(Key::Enter);
+    let id = t.studio.own_items()[0].id;
+
+    // One with more tracks, so that every number in it is another.
+    let mut other = studio(&folder("data"), &sounds);
+    other.run_action(ActionId::AddTrack(fq_devices::drum_kit::ID));
+    other.run_action(ActionId::AddTrack(Track::SYNTH));
+    other.run_action(ActionId::Preset(id));
+    assert!(rendered(other.current(), None) == made);
 }

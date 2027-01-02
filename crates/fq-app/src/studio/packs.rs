@@ -214,6 +214,15 @@ impl<O: Output> Studio<O> {
             let set = controls.set_control(RELEASE, Some(release));
             debug_assert!(set.is_ok(), "one control always fits");
         }
+        // A new one starts with the settings that the user said new ones do.
+        if coming.on.is_none()
+            && let Some(held) = self.start_of(Track::RECORDED)
+        {
+            for (id, value) in held.track.instrument().1.controls() {
+                let set = controls.set_control(id, Some(value));
+                debug_assert!(set.is_ok(), "they fitted where they were saved");
+            }
+        }
         match coming.on {
             None => {
                 if self.song().tracks().count() >= Song::MOST_TRACKS {

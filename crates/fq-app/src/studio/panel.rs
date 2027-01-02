@@ -425,6 +425,11 @@ impl<O: Output> Studio<O> {
             PhraseOn::Track(chosen)
         } else {
             let Some(track) = self.tried_track(item) else {
+                self.note_message = Some(format!(
+                    "“{}” plays a sound file, so it can be heard once a track has it.",
+                    item.name
+                ));
+                self.show_song();
                 return;
             };
             PhraseOn::Sound(Box::new(track))
