@@ -228,13 +228,16 @@ fn a_song_starts_and_ends_on_the_same_samples() {
     let length = 20_000;
     let mut mix = [vec![0.0; length], vec![0.0; length]];
     for side in &mut mix {
-        side[0] = 0.5;
+        side[0] = 0.25;
         side[length - 1] = -0.5;
     }
     let sound = render(&flat(), &NOTHING, sides(&mix), RATE, &mut |_| true).unwrap();
     assert!(bits(&sound) == bits(&mix));
+    // A peak at the very end counts too.
+    let (finished, _) = self::finished(&off(&[0, 1, 2, 3]), Aim::Balanced, &mix);
+    assert!(finished.peak_db > -6.1, "{finished:?}");
     for mix in mixes() {
-        let (_, sound) = finished(&song(), Aim::Balanced, mix);
+        let (_, sound) = self::finished(&song(), Aim::Balanced, mix);
         assert_eq!(sound.each_ref().map(Vec::len), mix.each_ref().map(Vec::len));
     }
 }

@@ -209,8 +209,10 @@ fn nothing_clicks_when_a_control_moves() {
     for (what, change) in changes {
         let mut chain = Chain::new(&song(), 0.0, 0.0, RATE, 256);
         let sound = play(&mut chain, &mix, &[256], |chain, at| {
-            if at > 0 && at % 9_600 == 0 || at / 256 == 100 {
-                change(chain, (at / 256) % 2 == 0);
+            // Each comes at another place in the wave.
+            let (turn, rest) = (at / 256 / 37, at / 256 % 37);
+            if turn > 0 && rest == 0 {
+                change(chain, turn % 2 == 1);
             }
         });
         let steps = sound[0].windows(2).map(|pair| (pair[1] - pair[0]).abs());
