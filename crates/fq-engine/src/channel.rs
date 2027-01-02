@@ -318,6 +318,8 @@ impl MainControls {
 pub struct MainOutput {
     shared: Arc<MainShared>,
     gain: Glide<1>,
+    /// Whether peaks are kept within full level.
+    net: bool,
 }
 
 impl MainOutput {
@@ -339,8 +341,17 @@ impl MainOutput {
         let main = MainOutput {
             shared: Arc::clone(&shared),
             gain: Glide::new(sample_rate, [gain]),
+            net: true,
         };
         (main, MainControls { shared })
+    }
+
+    /// Leaves out the safety net, so that sound above full level comes out whole. Only for
+    /// sound that is not heard or stored as it is, such as a mix that is to be turned down
+    /// later.
+    pub fn without_safety_net(mut self) -> Self {
+        self.net = false;
+        self
     }
 }
 
@@ -368,6 +379,9 @@ impl Node for MainOutput {
             *right *= gain;
         }
         self.shared.meter.note(Peak::of(left, right));
+        if !self.net {
+            return;
+        }
         for sample in left.iter_mut().chain(right) {
             *sample = within_full_level(*sample);
         }
@@ -799,6 +813,17 @@ mod tests {
         let (mut channel, controls) = Channel::new(RATE, 0.0, -1.0);
         run(&mut channel, &[(&[f32::NAN; 3], &right)], 3);
         assert_eq!(controls.bad_samples(), 0);
+    }
+
+    #[test]
+    fn without_the_safety_net_loud_sound_comes_out_whole() {
+        let loud = [1.5_f32; 16];
+        let main = MainOutput::new(RATE, 1.0).0.without_safety_net();
+
+        let (mut main, inputs) = (main, [(&loud[..], &loud[..])]);
+        let (left, _) = run(&mut main, &inputs, 16);
+
+        assert_eq!(left, loud);
     }
 
     #[test]

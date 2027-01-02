@@ -10,6 +10,13 @@ pub fn text(time: SystemTime) -> String {
     system::text(seconds)
 }
 
+/// The time of day alone, such as "22:41". Other systems get it in UTC.
+pub fn clock(time: SystemTime) -> String {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH);
+    let seconds = since.map_or(0, |since| since.as_secs());
+    system::clock(seconds)
+}
+
 #[cfg(target_os = "macos")]
 mod system {
     use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
@@ -27,10 +34,28 @@ mod system {
         };
         text.to_string()
     }
+
+    pub fn clock(seconds: u64) -> String {
+        // SAFETY: As in `text`.
+        let date = unsafe { NSDate::dateWithTimeIntervalSince1970(seconds as f64) };
+        // SAFETY: As in `text`.
+        let text = unsafe {
+            NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+                &date,
+                NSDateFormatterStyle::NSDateFormatterNoStyle,
+                NSDateFormatterStyle::NSDateFormatterShortStyle,
+            )
+        };
+        text.to_string()
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod system {
+    pub fn clock(seconds: u64) -> String {
+        format!("{:02}:{:02}", seconds / 3_600 % 24, seconds / 60 % 60)
+    }
+
     pub fn text(seconds: u64) -> String {
         let (day, second) = (seconds / 86_400, seconds % 86_400);
         // Counted from 1 March of the year 0, so that a leap day ends each year. This is Howard
@@ -58,6 +83,16 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_clock_shows_hours_and_minutes() {
+        let shown = clock(SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_761_599));
+        if cfg!(target_os = "macos") {
+            assert!(shown.contains(':'), "{shown}");
+        } else {
+            assert_eq!(shown, "23:59");
+        }
+    }
 
     #[test]
     fn a_time_has_its_date_and_its_second() {

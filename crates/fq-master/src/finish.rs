@@ -32,6 +32,9 @@ pub struct Finished {
     pub held_db: f32,
     /// Whether it is within 0.2 LU of the aim.
     pub reached: bool,
+    /// How loud it was after the first three effects, before the trim and the limiter, in
+    /// LUFS. [`finish_from`] starts from it. `None` as for `loudness`.
+    pub shaped_loudness: Option<f32>,
 }
 
 /// Works out how far to turn a song up or down, so that it comes out as loud as the aim.
@@ -48,6 +51,23 @@ pub fn finish(
     aim: Aim,
     mix: [&[f32]; 2],
     rate: u32,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+) -> Option<Finished> {
+    finish_from(song, aim, mix, rate, None, carry_on)
+}
+
+/// The same as [`finish`], but first tries what the limiter took away `last` time, so that it
+/// is done sooner after a small change. The result is within the same 0.2 LU of the aim.
+///
+/// # Panics
+///
+/// If the sample rate is 0.
+pub fn finish_from(
+    song: &Song,
+    aim: Aim,
+    mix: [&[f32]; 2],
+    rate: u32,
+    last_time: Option<&Finished>,
     carry_on: &mut dyn FnMut(f32) -> bool,
 ) -> Option<Finished> {
     // The first three effects do not depend on how loud the song gets, so they run once.
@@ -72,14 +92,32 @@ pub fn finish(
     let mut go =
         |pass: usize, gain: f64| limited(song, gain, shaped, rate, &mut |done| share(pass, done));
 
-    let Some(own) = loudness.whole().filter(|_| chain.has_limiter()) else {
-        return Some(go(1, 0.0)?.finished(song.wanted(aim)));
+    let shaped_loudness = loudness.whole();
+    let Some(own) = shaped_loudness.filter(|_| chain.has_limiter()) else {
+        return Some(go(1, 0.0)?.finished(song.wanted(aim), shaped_loudness));
     };
     let wanted = song.wanted(aim);
     let mut best: Option<Go> = None;
     // The gain and the loudness of the last go. This is without the limiter.
     let mut last = (0.0, f64::from(own));
-    let mut gain = (f64::from(wanted) - last.1).min(MOST_LOUDER_DB);
+    let first = last_time.and_then(|then| {
+        let before = f64::from(then.shaped_loudness?);
+        let loud = f64::from(then.loudness?);
+        let reaching = before + f64::from(then.trim_db + then.louder_db);
+        // As below: the slope of the loudness, from how much the limiter took away.
+        let held = f64::from(then.held_db);
+        let slope = if held > 0.0 {
+            1.0 - 2.0 * (reaching - loud) / held
+        } else {
+            1.0
+        };
+        let into = reaching + (f64::from(wanted) - loud) / slope.clamp(0.1, 1.0);
+        let gain = into - last.1;
+        gain.is_finite().then_some(gain)
+    });
+    let mut gain = first
+        .unwrap_or_else(|| f64::from(wanted) - last.1)
+        .min(MOST_LOUDER_DB);
     for pass in 1..=GOES {
         let now = go(pass, gain)?;
         let (left, held) = (now.left(wanted), f64::from(now.held_db));
@@ -110,7 +148,7 @@ pub fn finish(
             break;
         }
     }
-    best.map(|best| best.finished(wanted))
+    best.map(|best| best.finished(wanted, shaped_loudness))
 }
 
 /// The finished sound, the left and the right. It is as long as the mix, and starts on the
@@ -156,7 +194,7 @@ impl Go {
         f64::from(wanted) - f64::from(loudness)
     }
 
-    fn finished(&self, wanted: f32) -> Finished {
+    fn finished(&self, wanted: f32, shaped_loudness: Option<f32>) -> Finished {
         let (trim_db, louder_db) = apart(self.gain);
         Finished {
             trim_db,
@@ -165,6 +203,7 @@ impl Go {
             peak_db: 20.0 * self.peak.log10(),
             held_db: self.held_db,
             reached: self.left(wanted).abs() <= REACHED,
+            shaped_loudness,
         }
     }
 }

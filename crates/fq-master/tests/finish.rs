@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use common::{RATE, Random, Sound, bits, mixes, sides, song, turned};
 use fq_devices::{compressor, equaliser, limiter, utility};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_master::{Aim, COMPRESSOR, EQUALISER, Finished, LIMITER, Song, UTILITY, finish, render};
+use fq_master::{
+    Aim, COMPRESSOR, EQUALISER, Finished, LIMITER, Song, UTILITY, finish, finish_from, render,
+};
 
 /// How far a finished song may be from its aim, in LU.
 const CLOSE: f32 = 0.2;
@@ -27,6 +29,7 @@ const NOTHING: Finished = Finished {
     peak_db: 0.0,
     held_db: 0.0,
     reached: false,
+    shaped_loudness: None,
 };
 
 fn finished(song: &Song, aim: Aim, mix: &Sound) -> (Finished, Sound) {
@@ -193,6 +196,7 @@ fn a_silent_song_stays_silent() {
             peak_db: f32::NEG_INFINITY,
             held_db: 0.0,
             reached: false,
+            shaped_loudness: None,
         };
         assert_eq!(finished, expected, "{length}");
     }
@@ -322,4 +326,28 @@ fn it_works_at_other_sample_rates_and_with_sides_of_different_lengths() {
         assert_eq!(sound.each_ref().map(Vec::len), [400_000; 2]);
         assert!(peak_db(&sound) <= -1.0, "{rate}");
     }
+}
+
+/// How many times it looks at whether to carry on, which is how much it works.
+fn work(song: &Song, mix: &Sound, last_time: Option<&Finished>) -> (Finished, usize) {
+    let mut asked = 0;
+    let finished = finish_from(song, Aim::Loud, sides(mix), RATE, last_time, &mut |_| {
+        asked += 1;
+        true
+    });
+    (finished.unwrap(), asked)
+}
+
+#[test]
+fn starting_from_the_last_result_is_less_work_and_as_close() {
+    let mix = &mixes()[0];
+    let mut song = song();
+    let (before, _) = work(&song, mix, None);
+    song.beside_db = -0.5;
+    let (anew, all) = work(&song, mix, None);
+    let (again, less) = work(&song, mix, Some(&before));
+    assert!(less < all, "{less} of {all}");
+    assert!(anew.reached && again.reached);
+    let off = again.loudness.unwrap() - (Aim::Loud.loudness() - 0.5);
+    assert!(off.abs() <= CLOSE, "{off}");
 }

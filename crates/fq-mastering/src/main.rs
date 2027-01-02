@@ -2,6 +2,7 @@
 //! ready to share.
 
 mod doc;
+mod export;
 // The menu bar is only on a Mac.
 #[cfg(any(target_os = "macos", test))]
 mod menus;
@@ -12,10 +13,18 @@ mod sound;
 mod testing;
 mod worker;
 
-use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+    time::Instant,
+};
 
+use fq_format::handover;
 use fq_gfx::{Frame, Scene, TextSystem, WindowRenderer};
-use fq_platform::{audio::SystemOutput, control::OutputControl, dialogs};
+#[cfg(target_os = "macos")]
+use fq_platform::share;
+use fq_platform::{apps, audio::SystemOutput, control::OutputControl, dialogs};
 use fq_shell::{
     drops::Drops,
     options::Options,
@@ -53,11 +62,18 @@ enum Message {
     /// Someone chose these files to add.
     #[cfg(target_os = "macos")]
     Files(Vec<PathBuf>),
+    /// Someone chose a folder to export into, or chose none.
+    #[cfg(target_os = "macos")]
+    Folder(Option<PathBuf>),
     /// There is news of the sound device, or of a song.
     News,
 }
 
 struct App {
+    /// The folder that Echea and this app share.
+    shared: Option<PathBuf>,
+    /// Held while this app runs, so that Echea can tell that it does.
+    _running: Option<handover::Running>,
     started: Instant,
     smoke_test: bool,
     screen: Screen,
@@ -130,6 +146,33 @@ impl App {
         let _ = wanted;
     }
 
+    /// Asks where to export to, and shows an exported folder, if someone wants either.
+    fn ask_the_mac(&mut self) {
+        let folder = self.screen.take_wants_folder();
+        let reveal = self.screen.take_wants_reveal();
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(folder) = reveal {
+                share::show_in_finder(&folder);
+            }
+            if folder
+                && let Some(view) = self.pane.as_ref().and_then(|p| fq_window::view(&p.window))
+            {
+                let messages = self.messages.clone();
+                // SAFETY: The view was just taken from a live `winit` window.
+                unsafe {
+                    dialogs::choose_folder(view, "Export here", move |folder| {
+                        // This only fails when the app is closing.
+                        drop(messages.send_event(Message::Folder(folder)));
+                    });
+                }
+            }
+        }
+        // Only a Mac has the dialog and the Finder.
+        #[cfg(not(target_os = "macos"))]
+        let _ = (folder, reveal);
+    }
+
     fn redraw(&self) {
         if let Some(pane) = self.pane.as_ref().filter(|pane| pane.next_draw.is_none()) {
             pane.window.request_redraw();
@@ -152,6 +195,7 @@ impl App {
             self.redraw();
         }
         self.choose_files();
+        self.ask_the_mac();
         self.show_pointer();
     }
 
@@ -259,6 +303,7 @@ impl ApplicationHandler<Message> for App {
                 pane.screen_frame = None;
                 self.screen.set_window_active(active);
                 if active {
+                    self.screen.look_now();
                     // This setting may have been changed in another app.
                     self.screen.set_motion(motion());
                 } else {
@@ -306,6 +351,11 @@ impl ApplicationHandler<Message> for App {
                 self.choose_files();
             }
             #[cfg(target_os = "macos")]
+            Message::Folder(folder) => {
+                self.screen.export_to(folder);
+                self.redraw();
+            }
+            #[cfg(target_os = "macos")]
             Message::Files(paths) => {
                 self.screen.drop_files(&paths);
                 self.redraw();
@@ -341,6 +391,15 @@ impl ApplicationHandler<Message> for App {
             }
             self.redraw();
         }
+        if self.screen.take_wants_echea() {
+            let shared = self.shared.as_deref();
+            let running =
+                shared.and_then(|shared| handover::who_runs(shared, handover::App::Echea));
+            if let Err(error) = apps::open_app("echea", running) {
+                self.screen.echea_failed(&error);
+                self.redraw();
+            }
+        }
         // Sound, reading and keyboards may all have news.
         if self.screen.update(Instant::now()) {
             self.redraw();
@@ -374,8 +433,17 @@ fn run() -> Result<(), String> {
     let news = messages.clone();
     let news = move || drop(news.send_event(Message::News));
     let output = OutputControl::with_wake(SystemOutput::new(), wake);
-    let screen = Screen::new(options.folder.as_deref(), Box::new(output), news);
+    let mut screen = Screen::new(options.folder.as_deref(), Box::new(output), news);
+    // Beside the app's own folder, so that a trial run keeps to itself.
+    let shared = options.folder.as_deref().and_then(Path::parent);
+    let shared = shared.map(handover::folder);
+    let running = shared
+        .as_deref()
+        .and_then(|shared| handover::running_now(shared, handover::App::Mastering));
+    screen.set_handover(shared.clone());
     let mut app = App {
+        shared,
+        _running: running,
         started,
         smoke_test: options.smoke_test,
         theme: screen.theme(),

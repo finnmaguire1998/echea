@@ -13,7 +13,7 @@ mod release;
 mod tone;
 
 pub use chain::Chain;
-pub use finish::{Finished, finish, render};
+pub use finish::{Finished, finish, finish_from, render};
 pub use release::{
     Aim, COMPRESSOR, EFFECTS, EQUALISER, EffectSettings, LIMITER, MOST_SONGS, Release, Song,
     Source, UTILITY, Unreadable,

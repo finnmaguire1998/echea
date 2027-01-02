@@ -14,7 +14,14 @@ use fq_ui::{
 use crate::sound::Column;
 
 /// Draws these words with their middle `height / 2` below `y`.
-fn words(scene: &mut Scene, layout: &TextLayout, x: f32, y: f32, height: f32, color: Color) {
+pub(super) fn words(
+    scene: &mut Scene,
+    layout: &TextLayout,
+    x: f32,
+    y: f32,
+    height: f32,
+    color: Color,
+) {
     scene.push(Primitive::Text {
         layout: layout.clone(),
         origin: [x, y + (height - layout.height()) / 2.0],
@@ -41,12 +48,34 @@ fn dashed(area: Rect, color: Color, width: f32, scene: &mut Scene) {
     }
 }
 
-fn pressed_by_key(event: &Event) -> bool {
+pub(super) fn pressed_by_key(event: &Event) -> bool {
     matches!(
         event,
         Event::KeyDown { key: Key::Enter | Key::Space, modifiers, repeat: false }
             if !modifiers.command
     )
+}
+
+/// A box that is ticked or not, in this square of 14 by 14.
+pub(super) fn tick_box(scene: &mut Scene, theme: Theme, square: Rect, on: bool) {
+    if on {
+        scene.fill(square, 3.0, theme.accent());
+        let ink = theme.on_accent();
+        let at = |x: f32, y: f32| [square.x + x, square.y + y];
+        for (from, to) in [
+            (at(3.0, 7.0), at(6.0, 10.0)),
+            (at(6.0, 10.0), at(11.0, 4.0)),
+        ] {
+            scene.push(Primitive::Line {
+                from,
+                to,
+                width: 1.6,
+                color: ink,
+            });
+        }
+    } else {
+        scene.fill(square, 3.0, theme.control());
+    }
 }
 
 const BOX: f32 = 14.0;
@@ -96,24 +125,7 @@ impl Widget for Check {
         let theme = ctx.theme();
         let area = ctx.rect();
         let square = Rect::new(area.x + 2.0, area.y + (area.h - BOX) / 2.0, BOX, BOX);
-        if self.on {
-            scene.fill(square, 3.0, theme.accent());
-            let ink = theme.on_accent();
-            let at = |x: f32, y: f32| [square.x + x, square.y + y];
-            for (from, to) in [
-                (at(3.0, 7.0), at(6.0, 10.0)),
-                (at(6.0, 10.0), at(11.0, 4.0)),
-            ] {
-                scene.push(Primitive::Line {
-                    from,
-                    to,
-                    width: 1.6,
-                    color: ink,
-                });
-            }
-        } else {
-            scene.fill(square, 3.0, theme.control());
-        }
+        tick_box(scene, theme, square, self.on);
         if ctx.shows_ring() {
             ring(scene, theme, square, 3.0);
         }
@@ -130,6 +142,68 @@ impl Widget for Check {
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::CheckBox);
         node.set_label(self.label);
+    }
+}
+
+const DOT: f32 = 10.0;
+
+/// The dot that turns a card off or on. Sends [`Action::Pressed`].
+pub struct Dot {
+    about: &'static str,
+    pub on: bool,
+}
+
+impl Dot {
+    pub fn new(about: &'static str) -> Self {
+        Self { about, on: true }
+    }
+}
+
+impl Widget for Dot {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        ctx.accept_focus();
+        Size::new(28.0_f32.min(max.w), look::CONTROL_HEIGHT.min(max.h))
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match event {
+            Event::PointerDown { .. } => {
+                ctx.request_focus();
+                ctx.emit(Action::Pressed);
+            }
+            _ if pressed_by_key(event) => ctx.emit(Action::Pressed),
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let dot = Rect::new(
+            area.x + (area.w - DOT) / 2.0,
+            area.y + (area.h - DOT) / 2.0,
+            DOT,
+            DOT,
+        );
+        let fill = if self.on {
+            theme.accent()
+        } else {
+            theme.control()
+        };
+        scene.fill(dot, DOT / 2.0, fill);
+        if ctx.shows_ring() {
+            ring(scene, theme, dot, DOT / 2.0);
+        }
+    }
+
+    fn pointer_shape(&self, _: Pointing) -> PointerShape {
+        PointerShape::Hand
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::CheckBox);
+        node.set_label(self.about);
     }
 }
 
@@ -214,6 +288,8 @@ pub enum Pick {
     Choose(u64),
     /// Put this song at this place, from 0.
     Move(u64, usize),
+    /// Open the menu of this song, at this place in the list.
+    Menu(u64, [f32; 2]),
 }
 
 struct Shaped {
@@ -338,6 +414,15 @@ impl Widget for List {
                 self.held = Some((id, point[1], None));
                 self.picks.push(Pick::Choose(id));
             }
+            Event::SecondaryDown { point, .. } => {
+                let Some(row) = self.row_at(point[1]) else {
+                    return Handled::No;
+                };
+                ctx.request_focus();
+                let id = self.lines[row].id;
+                self.picks.push(Pick::Choose(id));
+                self.picks.push(Pick::Menu(id, point));
+            }
             Event::PointerMove { point } => {
                 let Some((id, from, to)) = self.held else {
                     return Handled::No;
@@ -359,6 +444,19 @@ impl Widget for List {
                 if before == self.scrolled {
                     return Handled::No;
                 }
+            }
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } if !modifiers.command => {
+                let now = self.lines.iter().position(|l| Some(l.id) == self.chosen);
+                let Some(now) = now else {
+                    return Handled::No;
+                };
+                let below = HEADER + (now + 1) as f32 * ROW - self.scrolled;
+                self.picks
+                    .push(Pick::Menu(self.lines[now].id, [SIDE + 34.0, below]));
             }
             Event::KeyDown { key, modifiers, .. } if !modifiers.command && !modifiers.word => {
                 let now = self.lines.iter().position(|l| Some(l.id) == self.chosen);

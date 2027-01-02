@@ -186,6 +186,8 @@ pub struct Graph {
     shaped_marks: Vec<TextLayout>,
     keys: Vec<WidgetId>,
     many: Option<Many>,
+    /// The tone and the dashed line behind the drawing.
+    behind: [Vec<[f32; 2]>; 2],
 }
 
 impl Graph {
@@ -209,6 +211,7 @@ impl Graph {
             shaped_marks: Vec::new(),
             keys: Vec::new(),
             many: None,
+            behind: [Vec::new(), Vec::new()],
         }
     }
 
@@ -254,6 +257,20 @@ impl Graph {
             ..Many::default()
         });
         self
+    }
+
+    /// Puts the filled tone of a sound, and a dashed line to compare with, behind the drawing.
+    /// Either may be empty. Returns whether anything changed.
+    pub fn show_behind(&mut self, tone: Vec<[f32; 2]>, dashed: Vec<[f32; 2]>) -> bool {
+        let new = [tone, dashed];
+        let changed = self.behind != new;
+        self.behind = new;
+        changed
+    }
+
+    /// The tone and the dashed line behind the drawing.
+    pub fn behind(&self) -> (&[[f32; 2]], &[[f32; 2]]) {
+        (&self.behind[0], &self.behind[1])
     }
 
     /// Makes it look faint, because it does nothing at the moment. Returns whether that is a
@@ -615,13 +632,20 @@ impl Widget for Graph {
             }
         }
         let drawn = color.mix(back, DIMMEST * self.dim);
-        draw(
+        let area_behind = inner(picture);
+        behind(
             scene,
-            &self.drawing,
-            inner(picture),
-            drawn,
-            back.mix(drawn, FILL),
+            &self.behind,
+            area_behind,
+            [drawn, back.mix(drawn, FILL)],
         );
+        // With something behind it, the line is not filled, so that it shows through.
+        let fill = if self.behind[0].is_empty() {
+            back.mix(drawn, FILL)
+        } else {
+            back.with_opacity(0.0)
+        };
+        draw(scene, &self.drawing, inner(picture), drawn, fill);
         let bottom = picture.y + picture.h;
         if !matches!(self.drawing, Drawing::Wave(_)) {
             let base = Rect::new(picture.x, bottom - 1.0, picture.w, 1.0);
@@ -819,6 +843,19 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
             }
         }
     }
+}
+
+/// Draws what is behind a picture: the tone of a sound, and a dashed line to compare.
+fn behind(scene: &mut Scene, [tone, dashed]: &[Vec<[f32; 2]>; 2], area: Rect, colors: [Color; 2]) {
+    let bottom = area.y + area.h;
+    let at = |[x, y]: [f32; 2]| [area.x + x * area.w, bottom - y * area.h];
+    let [line, fill] = colors;
+    let tone: Vec<_> = tone.iter().map(|point| at(*point)).collect();
+    for ends in tone.windows(2) {
+        fill_below(scene, ends[0], ends[1], bottom, fill.mix(line, 0.12));
+    }
+    let dashed: Vec<_> = dashed.iter().map(|point| at(*point)).collect();
+    dash(scene, &dashed, fill.mix(line, 0.6));
 }
 
 /// Draws a thin dashed line along these places.

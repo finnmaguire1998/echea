@@ -184,6 +184,8 @@ pub enum ActionId {
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
+    /// Sends the song to the mastering app.
+    FinishSong,
     /// List what may be wrong with the song, without exporting it.
     CheckSong,
     StartEmpty,
@@ -373,6 +375,7 @@ pub fn all() -> Vec<ActionId> {
         FindSound,
         Export,
         ShareLast,
+        FinishSong,
         CheckSong,
         StartEmpty,
         Find,
@@ -568,6 +571,7 @@ impl ActionId {
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
+            Self::FinishSong => "song.finish",
             Self::CheckSong => "song.check",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
@@ -783,6 +787,7 @@ impl ActionId {
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
+            | Self::FinishSong
             | Self::CheckSong
             | Self::StartEmpty
             | Self::Key(_) => "Song",
@@ -910,6 +915,7 @@ impl ActionId {
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
+            Self::FinishSong => "master mastering release loudness",
             Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
@@ -1644,6 +1650,7 @@ mod tests {
             "clip.find_file",
             "song.export",
             "song.share_last",
+            "song.finish",
             "song.check",
             "song.start_empty",
             "view.find",

@@ -12,6 +12,7 @@
 //! over the old one. The journal says exactly which file its edits follow, so
 //! edits are never made twice, or to the wrong version.
 
+pub mod handover;
 mod identity;
 mod journal;
 mod layout;
@@ -24,6 +25,7 @@ mod settings;
 mod song_file;
 mod versions;
 pub mod wav;
+pub mod whole;
 
 use std::fmt;
 

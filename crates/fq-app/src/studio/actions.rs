@@ -80,7 +80,7 @@ pub fn song_actions(start: bool) -> Vec<ActionId> {
     if start {
         actions.push(ActionId::StartBlank);
     }
-    actions.push(ActionId::Export);
+    actions.extend([ActionId::Export, ActionId::FinishSong]);
     actions
 }
 
@@ -104,6 +104,7 @@ pub fn song_items(
             ActionId::SaveSongMidi => "Save song as MIDI file…",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
+            ActionId::FinishSong => "Finish this song",
             _ if exporting => "Cancel export",
             _ => "Export",
         });
@@ -500,6 +501,7 @@ impl<O: Output> Studio<O> {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
             ActionId::ShareLast => "Share last export",
+            ActionId::FinishSong => "Finish this song",
             ActionId::CheckSong => "Check the song",
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
@@ -757,6 +759,7 @@ impl<O: Output> Studio<O> {
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::ShareLast => (self.can_share(), "Export the song first."),
+            ActionId::FinishSong => (self.has_something_to_export(), "Add a note first."),
             ActionId::Export => {
                 let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
@@ -1484,6 +1487,7 @@ impl<O: Output> Studio<O> {
                 // must not add it again.
                 self.record();
                 self.files.save(self.history.song());
+                self.follow_finishing();
                 return renamed;
             }
             ActionId::SaveAs => {
@@ -1512,6 +1516,10 @@ impl<O: Output> Studio<O> {
                 return false;
             }
             ActionId::ShareLast => self.open_share_menu(),
+            ActionId::FinishSong => {
+                self.finish_song();
+                return true;
+            }
             ActionId::CheckSong => {
                 self.open_check(false, text);
                 return true;

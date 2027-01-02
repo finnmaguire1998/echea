@@ -103,7 +103,7 @@ impl App {
     fn settle(&mut self) {
         for _ in 0..6_000 {
             self.draw();
-            if self.screen.running.is_none() {
+            if self.screen.running.is_none() && self.screen.quiet.is_none() {
                 return;
             }
             thread::sleep(Duration::from_millis(5));
@@ -627,3 +627,7 @@ fn a_click_on_original_or_finished_switches_what_is_heard() {
     app.click([tabs.x + tabs.w - 8.0, y]);
     assert!((heard(&app) / finished - 1.0).abs() < 0.05);
 }
+
+mod cards_tests;
+mod echea_tests;
+mod export_tests;

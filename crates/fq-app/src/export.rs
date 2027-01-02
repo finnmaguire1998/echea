@@ -1,9 +1,7 @@
 //! Writes the song as a sound file while the app carries on.
 
 use std::{
-    ffi::OsString,
-    fs::{self, File},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -13,9 +11,12 @@ use std::{
     time::Duration,
 };
 
-use fq_compiler::{Sounds, render_to_end};
+use fq_compiler::{Sounds, render_mix_to_end, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_format::wav;
+use fq_format::{handover, wav};
+// Shared with the mastering app.
+use fq_format::whole::{Part, flushed};
+pub use fq_format::whole::{exists, write_whole};
 use fq_model::Song;
 
 use crate::sound::instrument;
@@ -98,6 +99,46 @@ impl Export {
         Ok(export)
     }
 
+    /// Works out the song's mix, without the safety net, and hands it to the mastering app
+    /// through the shared `folder`. Dropping it stops it, and the last mix stays.
+    pub fn mix(
+        song: Song,
+        sounds: Sounds,
+        folder: PathBuf,
+        id: String,
+        place: PathBuf,
+        name: String,
+    ) -> io::Result<Self> {
+        Self::run(move |shared| {
+            let mut carry_on = |share| shared.carry_on(share);
+            let rendered =
+                render_mix_to_end(&song, &sounds, instrument, SAMPLE_RATE, &mut carry_on);
+            let (left, right) = match rendered {
+                Ok(Some(sound)) => sound,
+                Ok(None) => return Ended::Cancelled,
+                Err(error) => return Ended::Failed(format!("It could not be played: {error}.")),
+            };
+            let mut carry_on = || shared.carry_on(1.0);
+            let mix = [&left[..], &right];
+            match handover::send(&folder, &id, &place, &name, mix, &mut carry_on) {
+                Ok(true) => Ended::Done {
+                    length: Duration::from_secs_f64(left.len() as f64 / f64::from(SAMPLE_RATE)),
+                    level: None,
+                },
+                Ok(false) => Ended::Cancelled,
+                Err(error) => Ended::Failed(format!("The mix could not be written: {error}.")),
+            }
+        })
+    }
+
+    /// Waits for it to end, without cancelling.
+    pub fn wait(mut self) {
+        if let Some(thread) = self.thread.take() {
+            // The app is closing, so nobody is left to tell.
+            let _ = thread.join();
+        }
+    }
+
     /// Where the file goes.
     pub fn place(&self) -> &Path {
         &self.place
@@ -158,11 +199,6 @@ impl Drop for Export {
     }
 }
 
-/// Whether anything has this name, even a link that leads nowhere.
-pub fn exists(place: &Path) -> bool {
-    place.symlink_metadata().is_ok()
-}
-
 fn export(
     song: &Song,
     sounds: &Sounds,
@@ -180,17 +216,6 @@ fn export(
     }
     let result = write(&left, &right, place, replace, carry_on);
     result.unwrap_or_else(|error| Ended::Failed(format!("The file could not be written: {error}.")))
-}
-
-/// Writes a small file, such that one with the chosen name is always whole. A file that is
-/// there is replaced, because the system's window has asked about it.
-pub fn write_whole(place: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (part, mut file) = Part::new(place)?;
-    file.write_all(bytes)?;
-    flushed(file.sync_all())?;
-    // Closed before it is renamed, which Windows requires.
-    drop(file);
-    part.rename(place)
 }
 
 /// Writes beside the chosen place first, so that a file with the chosen name is always whole.
@@ -250,49 +275,13 @@ fn measure(left: &[f32], right: &[f32]) -> Option<Level> {
     })
 }
 
-/// Some drives, such as shared folders, cannot promise that a file has reached the disk. The
-/// file is whole all the same, so only other errors count.
-fn flushed(result: io::Result<()>) -> io::Result<()> {
-    // What macOS says for some of them: this kind of drive does not know the request.
-    const NOT_KNOWN: i32 = 25;
-    result.or_else(|error| {
-        let not_known = cfg!(target_os = "macos") && error.raw_os_error() == Some(NOT_KNOWN);
-        if not_known || error.kind() == io::ErrorKind::Unsupported {
-            Ok(())
-        } else {
-            Err(error)
-        }
-    })
-}
-
-/// An unfinished file. Dropping this removes it.
-struct Part(PathBuf);
-
-impl Part {
-    fn new(place: &Path) -> io::Result<(Self, File)> {
-        let mut name = OsString::from(".");
-        name.push(place.file_name().unwrap_or_default());
-        name.push(format!(".{}.part", std::process::id()));
-        let path = place.with_file_name(name);
-        // Never someone else's file.
-        let file = File::create_new(&path)?;
-        Ok((Self(path), file))
-    }
-
-    fn rename(self, place: &Path) -> io::Result<()> {
-        // Afterwards there is nothing left for `drop` to remove.
-        fs::rename(&self.0, place)
-    }
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::{
+        ffi::OsString,
+        fs::{self, File},
+    };
+
     use fq_devices::synth::Synth;
     use std::time::Instant;
 

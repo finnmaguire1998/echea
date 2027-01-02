@@ -108,6 +108,52 @@ impl Document {
         ids
     }
 
+    /// Adds a song whose mix Echea makes. Returns its id, unless the release is full.
+    pub fn add_from_echea(&mut self, name: String, song: PathBuf, mix: String) -> Option<u64> {
+        if self.release.songs.len() >= MOST_SONGS {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let from = Source::Echea { song, id: mix };
+        self.change(|release| release.songs.push(Song::new(id, name, from)));
+        Some(id)
+    }
+
+    /// Whether this release, or any that is kept, has a song with this mix. A release that
+    /// cannot be read counts as one that does, so that nothing is lost.
+    pub fn uses_mix(&self, mix: &str) -> bool {
+        let uses = |release: &Release| {
+            release
+                .songs
+                .iter()
+                .any(|song| matches!(&song.from, Source::Echea { id, .. } if id == mix))
+        };
+        if uses(&self.release) {
+            return true;
+        }
+        let Some(folder) = &self.folder else {
+            return false;
+        };
+        let Ok(files) = fs::read_dir(folder) else {
+            return true;
+        };
+        files.flatten().any(|entry| {
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|name| is_release_file(name)) else {
+                return false;
+            };
+            // The open one was looked at as it is now.
+            if self.file.as_deref() == Some(name) {
+                return false;
+            }
+            fs::read(entry.path())
+                .ok()
+                .and_then(|bytes| Release::read(&bytes).ok())
+                .is_none_or(|release| uses(&release))
+        })
+    }
+
     pub fn remove(&mut self, id: u64) -> bool {
         self.change(|release| release.songs.retain(|song| song.id != id))
     }
@@ -124,6 +170,45 @@ impl Document {
 
     pub fn set_aim(&mut self, aim: Aim) -> bool {
         self.change(|release| release.aim = aim)
+    }
+
+    /// Gives a song new settings. One that `joins` the change before it is taken back with
+    /// it, as the steps of one drag are.
+    pub fn edit(&mut self, new: Song, joins: bool) -> bool {
+        let depth = self.undo.len().min(MOST_UNDO - 1);
+        let changed = self.change(|release| {
+            if let Some(song) = release.songs.iter_mut().find(|song| song.id == new.id) {
+                *song = new;
+            }
+        });
+        if changed && joins && depth > 0 && self.undo.len() > depth {
+            self.undo.pop();
+        }
+        changed
+    }
+
+    /// Copies the settings of the four cards from one song to another, or to all the others.
+    /// Returns how many songs changed.
+    pub fn copy_settings(&mut self, from: u64, to: Option<u64>) -> usize {
+        let Some(source) = self.song(from) else {
+            return 0;
+        };
+        let (effects, beside_db) = (source.effects.clone(), source.beside_db);
+        let mut count = 0;
+        self.change(|release| {
+            let others = release
+                .songs
+                .iter_mut()
+                .filter(|song| song.id != from && to.is_none_or(|to| to == song.id));
+            for song in others {
+                if (&song.effects, song.beside_db) != (&effects, beside_db) {
+                    song.effects.clone_from(&effects);
+                    song.beside_db = beside_db;
+                    count += 1;
+                }
+            }
+        });
+        count
     }
 
     pub fn can_undo(&self) -> bool {

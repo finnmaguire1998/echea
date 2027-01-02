@@ -1,5 +1,5 @@
 //! Measures how long it takes to finish a 4-minute song, at each aim. The limit is 6 seconds
-//! on an Apple M3.
+//! on an Apple M3, and 3 seconds to work it out again after a dial is turned.
 //!
 //! ```bash
 //! cargo bench -p fq-master --bench finish
@@ -14,7 +14,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use common::{RATE, Sound, mixes, sides, song};
-use fq_master::{Aim, average_tone, finish, render};
+use fq_master::{Aim, LIMITER, average_tone, finish, finish_from, render};
 
 const SECONDS: usize = 240;
 
@@ -35,6 +35,23 @@ fn main() {
                 "Song {number}, {aim:?}: {seconds:.2} s, {:?}",
                 finished.unwrap()
             );
+            // As after a dial is turned: a lower ceiling, starting from the last result.
+            // The limit for this is 3 seconds.
+            let mut changed = song();
+            changed.effects[LIMITER]
+                .values
+                .insert(fq_devices::limiter::CEILING.0, -3.0);
+            let start = Instant::now();
+            let again = finish_from(
+                &changed,
+                aim,
+                sides(black_box(&mix)),
+                RATE,
+                finished.as_ref(),
+                &mut |_| true,
+            );
+            let seconds = start.elapsed().as_secs_f64();
+            println!("Song {number}, {aim:?}, ceiling turned: {seconds:.2} s, {again:?}");
         }
         let finished = finish(&song(), Aim::Loud, sides(&mix), RATE, &mut |_| true).unwrap();
         let start = Instant::now();

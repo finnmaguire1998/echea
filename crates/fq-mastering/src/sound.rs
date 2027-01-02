@@ -3,7 +3,7 @@
 use std::{fs, io::Read, path::Path};
 
 use fq_dsp::{convert::Converter, loudness::Loudness};
-use fq_master::{Chain, Finished, LIMITER, Song};
+use fq_master::{COMPRESSOR, Chain, Finished, LIMITER, Song};
 use fq_media::Refused;
 
 /// The rate that every song is worked on at.
@@ -152,19 +152,25 @@ pub fn picture(sound: &Sound) -> Vec<Column> {
         .collect()
 }
 
-/// The picture of the finished song, and how far the limiter turned each part of it down, in
-/// dB. It plays the song through the effects without keeping what comes out.
+/// The picture of the finished song, how far the limiter turned each part of it down, in
+/// dB, and the furthest that the compressor turned it down. It plays the song through the
+/// effects without keeping what comes out.
 pub fn finished_picture(
     song: &Song,
     finished: &Finished,
     sound: &Sound,
     carry_on: &mut dyn FnMut(f32) -> bool,
-) -> Option<(Vec<Column>, Vec<f32>)> {
+) -> Option<(Vec<Column>, Vec<f32>, f32)> {
     let mut chain = Chain::new(song, finished.trim_db, finished.louder_db, RATE, BLOCK);
     let readings = chain.readings(LIMITER);
     if let Some(readings) = &readings {
         readings.watch(true);
     }
+    let compressor = chain.readings(COMPRESSOR);
+    if let Some(compressor) = &compressor {
+        compressor.watch(true);
+    }
+    let mut evens = 0.0_f32;
     let mut late = chain.latency_samples();
     let frames = sound.frames();
     let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
@@ -200,8 +206,10 @@ pub fn finished_picture(
         }
         columns.push(column);
         held.push(readings.as_ref().map_or(0.0, |r| r.take().down_db));
+        let down = compressor.as_ref().map_or(0.0, |r| r.take().down_db);
+        evens = evens.max(down);
     }
-    Some((columns, held))
+    Some((columns, held, evens))
 }
 
 #[cfg(test)]

@@ -1591,6 +1591,7 @@ fn the_songs_menu_does_what_the_buttons_did() {
             MenuItem::new("Save song as MIDI file…").disabled(),
             MenuItem::new("Use this song for new songs").line_above(),
             item("Export", "⌘E").line_above(),
+            MenuItem::new("Finish this song"),
         ];
         assert_eq!(t.studio.song_menu().menu.items(), items);
         let choose = |t: &mut Test, item: usize| {
