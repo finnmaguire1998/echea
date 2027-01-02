@@ -1613,3 +1613,68 @@ fn a_swell_is_added_before_a_sound_as_one_step_and_says_when_there_is_no_room() 
     t.wait_for_sounds();
     assert_eq!(t.sounds()[1].1, [(3 * BAR, 4 * BAR)]);
 }
+
+#[test]
+fn both_halves_of_a_split_sound_keep_its_level() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 4);
+    t.studio.set_level(-6.0);
+    t.studio.history.end_step();
+    t.studio.tracks.list.timeline().set_cursor(BAR);
+    t.do_it(ActionId::SplitClips);
+    let song = t.studio.song();
+    let levels: Vec<_> = (song.tracks())
+        .flat_map(|(_, track)| track.sound_clips())
+        .map(|(_, clip)| clip.times.level)
+        .collect();
+    assert_eq!(levels, [-60, -60]);
+}
+
+#[test]
+fn splitting_or_trimming_the_start_leaves_the_next_clip_alone() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let point = t.over(1, BAR);
+    t.drop_sound(&folder.join("Vocal.wav"), point);
+    assert_eq!(t.sounds()[0].1, [(0, BAR), (BAR, 2 * BAR)]);
+    // At a faster tempo the first clip goes on behind the second.
+    let faster = Tempo::new(180.0).unwrap();
+    t.studio.apply(Command::SetTempo(faster));
+    t.studio.history.end_step();
+    t.studio.layout(t.size, &mut t.text);
+    let before = t.sounds()[0].1.clone();
+    let next = (BAR, before[1].1);
+
+    t.drag_clip_edge(0, 1.0, BAR / 2);
+    assert_eq!(t.sounds()[0].1, [(BAR / 2, BAR), next]);
+    assert!(t.undo());
+
+    // The first clip is the one chosen again.
+    let on_first = t.over(1, BAR / 4);
+    t.drag(on_first, on_first);
+    t.studio.tracks.list.timeline().set_cursor(BAR / 2);
+    t.do_it(ActionId::SplitClips);
+    assert_eq!(t.sounds()[0].1, [(0, BAR / 2), (BAR / 2, BAR), next]);
+}
+
+#[test]
+fn another_file_takes_the_place_trim_and_level_of_a_clips_sound() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 4);
+    t.drag_clip_edge(2 * BAR, -2.0, BAR);
+    t.studio.set_level(-6.0);
+    t.studio.history.end_step();
+    let before = t.studio.song().clone();
+    let other = write(&folder.join("Take 2.wav"), &long(6));
+    assert!(t.choose_in_box(ActionId::ReplaceSound));
+    t.reply(Reply::Paths(vec![other]));
+    t.wait_for_sounds();
+    assert_eq!(t.only_clip(), (0, BAR, 0, TWO_BARS / 2));
+    assert_eq!(t.only_level(), -60);
+    let song = t.studio.song();
+    let clips = song.tracks().flat_map(|(_, track)| track.sound_clips());
+    let names: Vec<_> = clips.map(|(_, clip)| clip.sound.name.clone()).collect();
+    assert_eq!(names, ["Take 2.wav"]);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+}

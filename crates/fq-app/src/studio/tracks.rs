@@ -692,6 +692,8 @@ impl<O: Output> Studio<O> {
     pub(super) fn place_clip(&mut self, id: Option<ClipId>, track: TrackId, times: ClipTimes) {
         let song = self.history.song();
         let new = id.unwrap_or_else(|| song.new_clip_id());
+        // What a clip has behind the next one, when only its start moves.
+        let mut hidden = None;
         let moved = id.and_then(|id| {
             let clip = song.sound_clip(id)?;
             let old = place_of_clip(song, id)?;
@@ -704,11 +706,21 @@ impl<O: Output> Studio<O> {
             } else {
                 let per_tick = song.tempo().samples_per_tick(clip.sound.sample_rate.into());
                 let (old, new) = (old.start..old.end(), times.start..times.end());
-                clip.times.with_edges(old, new, per_tick, clip.sound.frames)
+                let frames = clip.sound.frames;
+                let full = clip
+                    .times
+                    .with_edges(old.clone(), new.clone(), per_tick, frames);
+                if new.end == old.end {
+                    // Only the part that shows may trim what is beneath.
+                    hidden = Some(full);
+                    super::arrange::shown(full, old.end, per_tick, frames)
+                } else {
+                    full
+                }
             };
             Some((id, new))
         });
-        let commands = match moved {
+        let mut commands = match moved {
             Some((id, new)) => song.place_all(
                 &[],
                 &[PlacedSound {
@@ -722,6 +734,9 @@ impl<O: Output> Studio<O> {
                 song.place(&[Placed { track, times, what }])
             }
         };
+        if let (Some(id), Some(full), Ok(commands)) = (id, hidden, &mut commands) {
+            commands.push(Command::ChangeSoundClip(id, track, full));
+        }
         let done = commands.and_then(|commands| {
             if commands.is_empty() {
                 return Ok(false);

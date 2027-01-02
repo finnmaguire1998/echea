@@ -421,6 +421,8 @@ impl<O: Output> Studio<O> {
     /// The same, at this tick.
     pub(super) fn split_clips_at(&mut self, ids: &[ClipId], cursor: i64) {
         let song = self.history.song();
+        // What each second half has, and how much of it shows.
+        let mut hidden = Vec::new();
         let sounds: Vec<_> = ids
             .iter()
             .filter_map(|id| {
@@ -433,12 +435,15 @@ impl<O: Output> Studio<O> {
                 if cursor >= place.end() || !inside.contains(&passed) {
                     return None;
                 }
-                let times = SoundTimes {
+                let full = SoundTimes {
                     start: cursor,
                     from: clip.times.after(passed, clip.sound.frames),
                     length: clip.times.length - passed as u64,
-                    level: 0,
+                    ..clip.times
                 };
+                // Only the part that shows may trim what comes after.
+                let times = shown(full, place.end(), per_tick, clip.sound.frames);
+                hidden.push((times, full));
                 // Putting the second half on top of the clip trims it to the first.
                 Some(PlacedSound {
                     track: song.track_of(*id)?,
@@ -468,10 +473,28 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(NOT_INSIDE.into());
             return;
         }
-        let commands = song.place_all(&items, &sounds);
+        let mut commands = song.place_all(&items, &sounds);
+        for command in commands.iter_mut().flatten() {
+            if let Command::AddSoundClip(_, _, clip) = command
+                && let Some(&(_, full)) = hidden.iter().find(|(shown, _)| *shown == clip.times)
+            {
+                clip.times = full;
+            }
+        }
         if self.arrange(commands) {
             self.show_song();
         }
+    }
+}
+
+/// These times, cut off at `until`, which is where the clip is hidden by the next one.
+pub(super) fn shown(times: SoundTimes, until: i64, per_tick: f64, frames: u64) -> SoundTimes {
+    let samples = ((until - times.start) as f64 * per_tick) as u64;
+    SoundTimes {
+        length: times
+            .length
+            .min(samples.max(SoundTimes::SHORTEST.min(frames))),
+        ..times
     }
 }
 
