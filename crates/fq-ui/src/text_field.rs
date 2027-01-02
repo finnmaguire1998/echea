@@ -18,6 +18,7 @@ use crate::{
 };
 
 const LABEL_HEIGHT: f32 = 22.0;
+const SNUG_PADDING: f32 = 5.0;
 
 pub struct TextField {
     label: String,
@@ -41,6 +42,8 @@ pub struct TextField {
     icon: Option<Icon>,
     /// The height of the part to type in.
     height: f32,
+    /// Between the ends of the field and its text.
+    padding: f32,
 }
 
 impl TextField {
@@ -60,6 +63,7 @@ impl TextField {
             shows_label: true,
             icon: None,
             height: look::CONTROL_HEIGHT,
+            padding: look::PADDING,
         }
     }
 
@@ -75,10 +79,16 @@ impl TextField {
         self
     }
 
+    /// Leaves less room at both ends, for a field with very little of it.
+    pub fn snug(mut self) -> Self {
+        self.padding = SNUG_PADDING;
+        self
+    }
+
     /// From the left of the field to where the text starts.
     fn inset(&self) -> f32 {
         let icon = self.icon.map_or(0.0, |_| icon::SIZE + look::BUTTON_PADDING);
-        look::PADDING + icon
+        self.padding + icon
     }
 
     /// Shows only the part to type in, without the label above it.
@@ -467,7 +477,7 @@ impl Widget for TextField {
             let layout = ctx.text.layout(&self.placeholder, look::TEXT, None);
             self.shaped_placeholder = Some(layout);
         }
-        self.width = (max.w - self.inset() - look::PADDING).max(0.0);
+        self.width = (max.w - self.inset() - self.padding).max(0.0);
         self.shape(ctx.text);
         Size::new(max.w, (self.label_height() + self.height).min(max.h))
     }
@@ -535,7 +545,7 @@ impl Widget for TextField {
 
         let left = field.x + self.inset();
         if let Some(icon) = self.icon {
-            let x = field.x + look::PADDING + icon::SIZE / 2.0;
+            let x = field.x + self.padding + icon::SIZE / 2.0;
             icon.paint(scene, [x, field.y + field.h / 2.0], theme.faint_text());
         }
         let place = |layout: &TextLayout| field.y + (field.h - layout.height()) / 2.0;
