@@ -71,7 +71,8 @@ A ticket is closed when a pull request that meets all its acceptance criteria me
 
 - Whoever merges a pull request then ticks each criterion that it meets, in the ticket.
 - A criterion left unmet stays unticked, and the gap gets a ticket of its own, linked as a sub-issue of the original. The pull request says `Part of #12` instead of `Closes #12`, so that the original stays open until the gap is closed.
-- A gap found after its ticket has closed is linked to it in the same way.
+- GitHub closes a ticket named after `Closes`, even when it has an open sub-issue. Never use that word for such a ticket, and close it only once its sub-issues are closed.
+- A gap found after its ticket has closed is linked to it in the same way, and the ticket stays closed.
 - A large ticket that is built in parts has one sub-issue for each part. A single criterion does not get a sub-issue of its own unless it is left unmet.
 - A sub-issue is an ordinary ticket, so it follows this page.
 
