@@ -11,6 +11,9 @@ use crate::{
 /// What could not be saved.
 const FORGOTTEN: &str = "This choice will be forgotten when you quit.";
 
+/// The keys and what they do, one line each.
+type Rows = Vec<(String, String)>;
+
 impl<O: Output> Studio<O> {
     /// Command has just gone down in one of the app's windows. A press that began in another
     /// app does not come here.
@@ -62,7 +65,7 @@ impl<O: Output> Studio<O> {
 
     /// The keys and names of what works now: what is for the panel with the keyboard, and
     /// what works everywhere.
-    fn held_entries(&mut self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    fn held_entries(&mut self) -> (Rows, Rows) {
         let focus = self.tree.focused();
         let timeline = focus.is_some_and(|id| self.tracks.list.is_timeline(id));
         let grid = !timeline && self.notes_have_keys();
