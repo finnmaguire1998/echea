@@ -11,17 +11,26 @@ pub enum RowChoice {
     /// Hits on every step this many apart, from the first, and no others.
     Fill(u8),
     Clear,
+    /// The row repeats after the step that the keyboard is on.
+    EndHere,
+    /// The row is as long as the part again.
+    Whole,
+    /// The repeats become ordinary hits, and the row is as long as the part.
+    WriteOut,
 }
 
 impl RowChoice {
     /// In the order of the menu.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Earlier,
         Self::Later,
         Self::Fill(2),
         Self::Fill(4),
         Self::Fill(8),
         Self::Clear,
+        Self::EndHere,
+        Self::Whole,
+        Self::WriteOut,
     ];
 
     /// In the row's own menu, where it is clear which row is meant.
@@ -33,6 +42,9 @@ impl RowChoice {
             Self::Fill(4) => "Fill every 4 steps",
             Self::Fill(_) => "Fill every 8 steps",
             Self::Clear => "Clear the row",
+            Self::EndHere => "Repeat after this step",
+            Self::Whole => "As long as the part",
+            Self::WriteOut => "Write out the repeats",
         }
     }
 
@@ -44,6 +56,9 @@ impl RowChoice {
             Self::Fill(4) => "Fill the row every 4 steps",
             Self::Fill(_) => "Fill the row every 8 steps",
             Self::Clear => "Clear the row",
+            Self::EndHere => "Repeat the row after this step",
+            Self::Whole => "Make the row as long as the part",
+            Self::WriteOut => "Write out the row's repeats",
         }
     }
 }
@@ -100,12 +115,29 @@ impl PianoRoll {
         if !self.shows_steps() || self.clip.is_none() || self.is_dragging() {
             return false;
         }
-        matches!(choice, RowChoice::Fill(_)) || !self.row_hits(pitch).is_empty()
+        let has_own = self.row_lengths.contains_key(&pitch);
+        match choice {
+            RowChoice::Fill(_) => true,
+            RowChoice::EndHere => self.is_drums() && self.end_here() < self.length,
+            RowChoice::Whole | RowChoice::WriteOut => has_own,
+            _ => !self.row_hits(pitch).is_empty(),
+        }
+    }
+
+    /// How long a row is that ends with the step that the keyboard is on.
+    fn end_here(&self) -> i64 {
+        self.grid.after(self.grid.before(self.tick))
     }
 
     pub fn change_row(&mut self, pitch: u8, choice: RowChoice) {
         if !self.can_change_row(pitch, choice) {
             return;
+        }
+        match choice {
+            RowChoice::EndHere => return self.set_row_length(pitch, Some(self.end_here())),
+            RowChoice::Whole => return self.set_row_length(pitch, None),
+            RowChoice::WriteOut => return self.write_out(pitch),
+            _ => {}
         }
         // The last step can be a short one, as can the last of a bar on a dotted grid.
         let size = self.grid;
@@ -114,6 +146,8 @@ impl PianoRoll {
         let mut switched_on = Vec::new();
         let new = match choice {
             RowChoice::Clear => Vec::new(),
+            // Done above.
+            RowChoice::EndHere | RowChoice::Whole | RowChoice::WriteOut => return,
             RowChoice::Earlier | RowChoice::Later => {
                 let by = if choice == RowChoice::Later { 1 } else { -1 };
                 let turn = |(id, note): (NoteId, Note)| {

@@ -60,6 +60,8 @@ impl Widget for PianoRoll {
                 self.pointer = point;
                 if self.drag.is_some() {
                     self.drag_to(ctx.size(), point);
+                } else if self.flag_drag.is_some() {
+                    self.drag_flag(ctx.size(), point);
                 } else if self.end_drag.is_some() {
                     self.drag_end(ctx.size(), point);
                 } else if self.step_drag.is_some() {
@@ -335,7 +337,10 @@ impl Widget for PianoRoll {
         self.paint_ghosts(grid, theme, scene);
         if self.shows_steps() {
             self.paint_steps(grid, outline, theme, scene);
+            self.paint_repeats(grid, theme, scene);
+            self.paint_flags(grid, theme, scene);
         } else {
+            self.paint_repeats(grid, theme, scene);
             self.paint_notes(grid, outline, theme, scene);
         }
         if self.shows_steps() {
@@ -419,6 +424,7 @@ impl Widget for PianoRoll {
         }
         let roll = size.area();
         if self.handle_at(roll, point).is_some()
+            || self.flag_at(size, point).is_some()
             || self.is_on_end(roll, point)
             || self.is_on_side(size, point)
         {

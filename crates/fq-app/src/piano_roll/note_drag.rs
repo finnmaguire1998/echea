@@ -53,6 +53,9 @@ impl PianoRoll {
 
     /// Asks for what the drag has shown.
     pub(super) fn finish_drag(&mut self) {
+        if self.flag_drag.is_some() {
+            return self.finish_flag();
+        }
         if let Some(drag) = self.end_drag.take() {
             self.fit_content();
             if drag.now != self.length {
@@ -249,6 +252,11 @@ impl PianoRoll {
                 None => self.press_loudness(size, point),
             }
             return;
+        }
+        if !held.shift
+            && let Some(pitch) = self.flag_at(size, point)
+        {
+            return self.press_flag(pitch, clicks);
         }
         let by_side = !held.shift && self.is_on_side(size, point);
         if by_side || self.is_on_end(size.area(), point) {

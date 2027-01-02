@@ -131,7 +131,7 @@ impl PianoRoll {
                 continue;
             };
             if self.is_on(id) {
-                let shows = drawn.opacity * self.audible(id);
+                let shows = drawn.opacity * self.audible(id) * self.in_row(&note);
                 paint_box_of_note(area, fill.with_opacity(shows), scene);
             } else {
                 let color = match look {

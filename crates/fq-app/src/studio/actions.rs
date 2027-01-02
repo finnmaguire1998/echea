@@ -1184,6 +1184,10 @@ impl<O: Output> Studio<O> {
             Action::Chosen(item) if id == ids.song_menu => {
                 song_actions(self.files.has_start()).get(item).copied()
             }
+            Action::Chosen(item) if id == ids.length && item == part_length::BARS.len() + 2 => {
+                self.toggle_keep_going();
+                None
+            }
             Action::Chosen(item) if id == ids.length => match part_length::BARS.get(item) {
                 Some(bars) => Some(ActionId::PartLength(*bars)),
                 None if item == part_length::BARS.len() => Some(ActionId::DoublePart),
@@ -2129,3 +2133,14 @@ impl<O: Output> Studio<O> {
         }
     }
 }
+
+impl<O: Output> Studio<O> {
+    /// Has the drum rows of the part carry on when it goes round, or start again.
+    fn toggle_keep_going(&mut self) {
+        let clip = self.tracks.clip.and_then(|id| Some((id, self.song().clip(id)?)));
+        let Some((id, clip)) = clip else { return };
+        let keep_going = clip.keep_going().is_none().then_some(0);
+        self.apply(Command::SetKeepGoing(id, keep_going));
+    }
+}
+

@@ -519,7 +519,10 @@ impl<O: Output> Studio<O> {
             Subject::Row { pitch, .. } => {
                 let roll = self.roll();
                 for choice in RowChoice::ALL {
-                    if matches!(choice, RowChoice::Fill(2) | RowChoice::Clear) {
+                    if matches!(
+                        choice,
+                        RowChoice::Fill(2) | RowChoice::Clear | RowChoice::EndHere
+                    ) {
                         menu.line();
                     }
                     let can = roll.can_change_row(pitch, choice);

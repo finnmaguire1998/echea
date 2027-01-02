@@ -434,7 +434,7 @@ pub struct Studio<O> {
     pointer_shape: PointerShape,
     /// The chosen clip's times and whether they can change, as the length button last
     /// showed them.
-    shown_length: Option<(Option<ClipTimes>, bool, Option<&'static str>)>,
+    shown_length: Option<(Option<ClipTimes>, bool, Option<&'static str>, Option<bool>)>,
     typing_length: Option<typed_length::Typing>,
     going: Option<Going>,
     history: History,
@@ -2461,10 +2461,14 @@ impl<O: Output> Studio<O> {
         let times = self.chosen_times();
         let usable = self.refusal(ActionId::PartLength(1)).is_none();
         let no_double = self.refusal(ActionId::DoublePart);
-        if self.shown_length == Some((times, usable, no_double)) {
+        let drums = self.roll().is_drums();
+        let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
+        // `None` where there is no such choice.
+        let keep = drums.then(|| clip.is_some_and(|clip| clip.keep_going().is_some()));
+        if self.shown_length == Some((times, usable, no_double, keep)) {
             return false;
         }
-        self.shown_length = Some((times, usable, no_double));
+        self.shown_length = Some((times, usable, no_double, keep));
         let bars = times.map(|times| times.loop_length);
         let chosen = part_length::BARS
             .iter()
@@ -2473,7 +2477,15 @@ impl<O: Output> Studio<O> {
         let menu = self.tree.get_mut::<MenuButton>(self.ids.length);
         let menu = menu.expect("this widget is a menu");
         menu.set_label(label);
-        menu.set_items(length_items(usable, no_double.is_none()));
+        let mut items = length_items(usable, no_double.is_none());
+        if let Some(keeps) = keep {
+            // Only drum rows have lengths of their own.
+            let keep = MenuItem::new(KEEP_GOING).ticked(keeps).line_above();
+            items.push(if usable { keep } else { keep.disabled() });
+        }
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.length);
+        let menu = menu.expect("this widget is a menu");
+        menu.set_items(items);
         let about = match no_double {
             Some(why) if usable => format!("{LENGTH_ABOUT} It cannot be doubled: {why}").into(),
             _ => Cow::Borrowed(LENGTH_ABOUT),
@@ -3116,6 +3128,9 @@ const LENGTH_ABOUT: &str =
     "How long this clip is before it repeats. Choose Other to type any length.";
 
 /// How many bars the chosen clip's part has. [`Studio::show_length`] fills it in.
+/// The item of the length menu for rows that carry on when the part goes round.
+const KEEP_GOING: &str = "Keep going";
+
 fn length_button() -> MenuButton {
     MenuButton::choice("Bars", length_items(false, false), None)
         .width(LENGTH_WIDTH)
@@ -3534,6 +3549,8 @@ mod recent_tests;
 mod recorded_tests;
 #[cfg(test)]
 mod reshape_tests;
+#[cfg(test)]
+mod row_length_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]

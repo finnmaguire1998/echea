@@ -368,6 +368,13 @@ impl PianoRoll {
             let off: Vec<_> = lit.off.iter().map(|tick| self.x(grid, *tick)).collect();
             let strength = strengths.get(&(*pitch, *start)).copied();
             let mut strength = strength.unwrap_or(1.0);
+            let row_note = Note {
+                pitch: *pitch,
+                start: *start,
+                length: 1,
+                velocity: 1,
+            };
+            strength *= self.in_row(&row_note);
             let at = (*pitch, *start);
             if silent.contains(&at) && !heard.contains(&at) {
                 strength *= 0.3;

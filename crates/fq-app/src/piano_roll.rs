@@ -64,6 +64,7 @@ mod others;
 mod paint;
 mod part_end;
 mod row_edit;
+mod row_length;
 mod rows;
 mod run;
 mod step_drag;
@@ -415,6 +416,9 @@ pub struct PianoRoll {
     moves: BTreeMap<NoteId, Arc<NoteMoves>>,
     /// The notes that are left out by chance on the pass that plays.
     silent: BTreeSet<NoteId>,
+    /// The drum rows with their own length, by pitch.
+    row_lengths: BTreeMap<u8, i64>,
+    flag_drag: Option<row_length::FlagDrag>,
     /// Where some of `notes` start and are heard, if the clip's timing moves them.
     heard_starts: BTreeMap<NoteId, (i64, i64)>,
     /// Where the keyboard is. The tick is always on the grid.
@@ -700,6 +704,8 @@ impl PianoRoll {
             copied_moves: Vec::new(),
             moves: BTreeMap::new(),
             silent: BTreeSet::new(),
+            row_lengths: BTreeMap::new(),
+            flag_drag: None,
             heard_starts: BTreeMap::new(),
             pitch: rows.first(),
             tick: 0,
@@ -919,7 +925,10 @@ impl PianoRoll {
             let moves = clip.into_iter().flat_map(|clip| clip.moves(kind));
             moves.collect::<Vec<_>>()
         });
-        if (&self.notes, self.length, &self.lane_moves) != (&notes, length, &moves) {
+        let row_lengths = clip.map_or_else(BTreeMap::new, |clip| clip.row_lengths().clone());
+        let rows_changed = self.row_lengths != row_lengths;
+        self.row_lengths = row_lengths;
+        if (&self.notes, self.length, &self.lane_moves) != (&notes, length, &moves) || rows_changed {
             // What it would do may no longer be right.
             self.cancel_drag();
         }
@@ -1536,6 +1545,7 @@ impl PianoRoll {
             || self.choice_box.is_some()
             || self.loudness.is_some()
             || self.lane_drag.is_some()
+            || self.flag_drag.is_some()
     }
 
     /// Chooses none. Returns whether any were chosen.
@@ -1557,6 +1567,9 @@ impl PianoRoll {
     /// Puts everything back as it was before the drag. Returns whether there was one.
     fn cancel_drag(&mut self) -> bool {
         self.behind_press = None;
+        if self.flag_drag.take().is_some() {
+            return true;
+        }
         if self.end_drag.take().is_some() {
             self.fit_content();
             return true;
