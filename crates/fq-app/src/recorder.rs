@@ -6,7 +6,10 @@ use std::ops::Range;
 
 use fq_devices::drum_kit;
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Movement, Place, Played};
-use fq_model::{Clip, ClipId, ClipTimes, Command, LoopRange, MoveKind, Note, Song, Track, TrackId};
+use fq_model::{
+    Clip, ClipId, ClipTimes, Command, LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Song,
+    Track, TrackId,
+};
 use fq_time::{TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::piano_roll::HIT;
@@ -24,7 +27,7 @@ const NEWS_IS_IN: u64 = 500_000_000;
 const MOST_SPEEDS: usize = 1_000;
 
 /// A finished note, in ticks from the start of the song.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedNote {
     /// Where it was played.
     pub track: TrackId,
@@ -35,6 +38,9 @@ pub struct RecordedNote {
     pub velocity: u8,
     pub start: i64,
     pub length: i64,
+    /// How hard its own key was pressed, as [`NoteMoveKind::Pressure`] has it. Empty if it was
+    /// not, or if the keyboard does not say.
+    pub pressure: Vec<(i64, i16)>,
 }
 
 /// What one control did, from leaving rest until it came back, within one pass.
@@ -49,6 +55,9 @@ pub struct RecordedMoves {
     pub range: Range<i64>,
     /// Where it went to each value. The first is at the start of `range`.
     pub points: Vec<(i64, i16)>,
+    /// Nobody moved it, and it only stayed where it was left. So it was not heard if the song
+    /// has movements of its own.
+    pub stayed: bool,
 }
 
 impl RecordedMoves {
@@ -99,6 +108,8 @@ struct Held {
     total: i64,
     /// How many ticks before the first beat of the song it was played. 0 for most.
     early: i64,
+    /// When its pressure last changed, in nanoseconds.
+    pressed: u64,
 }
 
 /// A note that ended before the first beat of the song.
@@ -117,6 +128,8 @@ struct Moving {
     nanos: u64,
     /// Which [`WINDOW`] the last point is in. The first point has the first to itself.
     window: u64,
+    /// A note was recorded on its track meanwhile.
+    played: bool,
 }
 
 impl Moving {
@@ -144,24 +157,42 @@ impl Moving {
     fn finish(mut self, tick: i64) -> RecordedMoves {
         let last = self.moves.points.last().map_or(tick, |last| last.0);
         self.moves.range.end = tick.max(last + 1);
+        for (_, value) in &mut self.moves.points {
+            *value += self.moves.kind.rest();
+        }
         self.moves
+    }
+
+    /// Whether the song needs it. What a pedal was left at only matters for notes.
+    fn counts(&self) -> bool {
+        self.played || !self.moves.stayed
     }
 }
 
 #[derive(Default)]
 struct Control {
-    /// Where it is now. 0 is at rest.
+    /// Where it is now, counted from where it rests.
     value: i16,
+    /// It moved since the song last started. Only for the swell, which does not go back to rest
+    /// by itself: until then, the song has its own.
+    moved: bool,
     moving: Option<Moving>,
 }
 
-/// Which control moved, and where to.
-fn kind_and_value(movement: Movement) -> (MoveKind, i16) {
-    match movement {
+/// Which control moved, and where to, counted from where it rests.
+pub fn kind_and_value(movement: Movement) -> Option<(MoveKind, i16)> {
+    Some(match movement {
         Movement::Pedal(down) => (MoveKind::Pedal, down.into()),
         Movement::Bend(place) => (MoveKind::Bend, place),
         Movement::Wheel(place) => (MoveKind::Wheel, place.into()),
-    }
+        Movement::Pressure(place) => (MoveKind::Pressure, place.into()),
+        Movement::Swell(place) => {
+            let place = i16::try_from(place).unwrap_or(MoveKind::FULL_SWELL);
+            (MoveKind::Swell, place - MoveKind::FULL_SWELL)
+        }
+        // News of these comes as the swell.
+        Movement::Volume(_) | Movement::Expression(_) => return None,
+    })
 }
 
 /// A time during which notes were recorded, in nanoseconds.
@@ -286,11 +317,15 @@ impl Recorder {
         self.take_in(track, played, repeat, nanos);
         if let Played::Note { note, place } = played
             && let LiveAction::Move(movement) = note.action
+            && let Some((kind, value)) = kind_and_value(movement)
         {
+            if kind == MoveKind::Swell && place.is_some() {
+                self.controls.entry((track, kind)).or_default().moved = true;
+            }
             // Nothing is recorded before the song has begun. What is still away from rest then
             // is recorded from there.
             let place = place.filter(|place| place.total >= 0);
-            self.moved(track, movement, place, nanos);
+            self.moved(track, kind, value, place, nanos);
         }
         self.sort();
     }
@@ -352,6 +387,10 @@ impl Recorder {
             self.last = None;
             return;
         };
+        if let LiveAction::Press(pressure) = note.action {
+            self.cut_earlier_passes(place, |_| false);
+            return self.pressed(note.key, pressure, place, nanos);
+        }
         // The key of a movement only says which keyboard it came from.
         let key = (!matches!(note.action, LiveAction::Move(_))).then_some(note.key);
         // A second start with the same key ends the first.
@@ -360,6 +399,7 @@ impl Recorder {
         if let LiveAction::Start { pitch, velocity } = note.action
             && self.takes(note.time_nanos, Some(place))
         {
+            self.note_on(track);
             self.held.push(Held {
                 key: note.key,
                 note: RecordedNote {
@@ -369,9 +409,11 @@ impl Recorder {
                     velocity,
                     start: place.tick,
                     length: 0,
+                    pressure: Vec::new(),
                 },
                 total: place.total,
                 early: 0,
+                pressed: nanos,
             });
         }
     }
@@ -383,10 +425,15 @@ impl Recorder {
             // It was stopped, so the song never began.
             self.held.clear();
             self.early.clear();
+            self.follow_song();
             return;
         };
-        if matches!(note.action, LiveAction::Move(_)) {
-            return;
+        match note.action {
+            LiveAction::Move(_) => return,
+            LiveAction::Press(pressure) => {
+                return self.pressed(note.key, pressure, place, nanos);
+            }
+            LiveAction::Start { .. } | LiveAction::End => {}
         }
         let begins = self.after(nanos, -place.total);
         // A second start with the same key ends the first.
@@ -411,9 +458,11 @@ impl Recorder {
                     velocity,
                     start: place.tick,
                     length: 0,
+                    pressure: Vec::new(),
                 },
                 total: 0,
                 early: -place.total,
+                pressed: nanos,
             });
         }
     }
@@ -451,7 +500,58 @@ impl Recorder {
         for control in self.controls.values_mut() {
             control.moving = None;
         }
+        self.follow_song();
         self.sort();
+    }
+
+    /// The swells of the song count again, until a pedal moves.
+    fn follow_song(&mut self) {
+        for control in self.controls.values_mut() {
+            control.moved = false;
+        }
+    }
+
+    /// A note is recorded on this track.
+    fn note_on(&mut self, track: TrackId) {
+        let controls = self.controls.range_mut((track, MoveKind::Pedal)..);
+        let of_track = controls.take_while(|((other, _), _)| *other == track);
+        for moving in of_track.filter_map(|(_, control)| control.moving.as_mut()) {
+            moving.played = true;
+        }
+    }
+
+    /// The key of a note that is down is pressed this hard from here on.
+    fn pressed(&mut self, key: LiveKey, pressure: u8, place: Place, nanos: u64) {
+        let window = self
+            .ticks_between(nanos.saturating_sub(WINDOW), nanos)
+            .max(1);
+        let Some(held) = self.held.iter_mut().find(|held| held.key == key) else {
+            return;
+        };
+        let tick = (place.total - held.total).max(0);
+        let points = &mut held.note.pressure;
+        let (last, before) = points.last().copied().unwrap_or((0, 0));
+        if before == i16::from(pressure) {
+            return;
+        }
+        if points.is_empty() {
+            points.push((0, 0));
+        }
+        // The song goes in a straight line from point to point, and this stayed where it was
+        // until just now.
+        if tick - last > window && points.len() < NoteMoves::MOST {
+            points.push((tick - window, before));
+        }
+        // At most one point in each window, apart from the first, and no more than fit.
+        let is_soon = nanos.saturating_sub(held.pressed) < WINDOW && points.len() > 1;
+        let is_soon = is_soon || points.len() >= NoteMoves::MOST;
+        match points.last_mut() {
+            Some(last) if is_soon || last.0 >= tick => last.1 = pressure.into(),
+            _ => {
+                points.push((tick, pressure.into()));
+                held.pressed = nanos;
+            }
+        }
     }
 
     /// Finishes the notes that ended before the song began, once it must have begun. Also ends
@@ -499,8 +599,15 @@ impl Recorder {
         };
     }
 
-    /// Every control is at rest now, though the engine may not say so.
+    /// Every control is at rest now, though the engine may not say so. Only the swell stays where
+    /// it was left.
     pub fn release_controls(&mut self) {
+        self.controls
+            .retain(|(_, kind), _| *kind == MoveKind::Swell);
+    }
+
+    /// There is another song, so the swell is at rest too.
+    pub fn forget_controls(&mut self) {
         self.controls.clear();
     }
 
@@ -621,10 +728,10 @@ impl Recorder {
         self.cut_moves(place, nanos);
     }
 
-    /// Records from here on every control that is away from rest.
+    /// Records from here on every control that is away from rest, and each swell that moved.
     fn start_moves(&mut self, place: Place, nanos: u64) {
         for ((track, kind), control) in &mut self.controls {
-            if control.value != 0 && control.moving.is_none() {
+            if (control.value != 0 || control.moved) && control.moving.is_none() {
                 control.moving = Some(Moving {
                     moves: RecordedMoves {
                         track: *track,
@@ -632,10 +739,13 @@ impl Recorder {
                         kind: *kind,
                         range: place.tick..place.tick,
                         points: vec![(place.tick, control.value)],
+                        stayed: *kind == MoveKind::Swell && !control.moved,
                     },
                     total: place.total,
                     nanos,
                     window: 0,
+                    // Those that are down started before this.
+                    played: false,
                 });
             }
         }
@@ -648,6 +758,7 @@ impl Recorder {
                 && let Some(moving) = control.moving.take()
                 // Times are not exact, and it must never end before it starts.
                 && moving.total <= place.total
+                && moving.counts()
             {
                 let moves = moving.finish(place.tick);
                 self.finished.push_back(Recorded::Moves(moves));
@@ -674,7 +785,10 @@ impl Recorder {
                 let then = self.before(nanos, place.total - total);
                 let next = moving.moves.pass + 1;
                 let (track, kind) = (moving.moves.track, moving.moves.kind);
-                finished.push(Recorded::Moves(moving.finish(start + left)));
+                let stayed = moving.moves.stayed;
+                if moving.counts() {
+                    finished.push(Recorded::Moves(moving.finish(start + left)));
+                }
                 if self.was_recording(then) {
                     let tick = self.repeat.start;
                     control.moving = Some(Moving {
@@ -684,10 +798,12 @@ impl Recorder {
                             kind,
                             range: tick..tick,
                             points: vec![(tick, control.value)],
+                            stayed,
                         },
                         total,
                         nanos: then,
                         window: 0,
+                        played: false,
                     });
                 }
             }
@@ -697,8 +813,14 @@ impl Recorder {
     }
 
     /// A control moved here, or while the song was stopped.
-    fn moved(&mut self, track: TrackId, movement: Movement, place: Option<Place>, nanos: u64) {
-        let (kind, value) = kind_and_value(movement);
+    fn moved(
+        &mut self,
+        track: TrackId,
+        kind: MoveKind,
+        value: i16,
+        place: Option<Place>,
+        nanos: u64,
+    ) {
         let recorded = self.was_recording(nanos);
         let control = self.controls.entry((track, kind)).or_default();
         if std::mem::replace(&mut control.value, value) == value {
@@ -708,7 +830,14 @@ impl Recorder {
             control.moving = None;
             return;
         };
-        if value == 0 {
+        // It only stayed until here.
+        if let Some(stayed) = control.moving.take_if(|moving| moving.moves.stayed)
+            && stayed.counts()
+        {
+            self.finished
+                .push_back(Recorded::Moves(stayed.finish(place.tick)));
+        }
+        if value == 0 && kind != MoveKind::Swell {
             if let Some(mut moving) = control.moving.take() {
                 // The last window is not over, so what it did there is left out.
                 let window = moving.window(nanos);
@@ -787,7 +916,7 @@ impl Recorder {
                 let length = (place.tick - held.note.start).max(whole).max(1);
                 finished.push_back(Recorded::Note(RecordedNote {
                     length,
-                    ..held.note
+                    ..held.note.clone()
                 }));
             }
             !ends
@@ -842,6 +971,12 @@ pub fn commands(
     let Some(on) = song.track(track) else {
         return Vec::new();
     };
+    // Drums take no notice of pressure.
+    let without = is_drums(on).then(|| RecordedNote {
+        pressure: Vec::new(),
+        ..note.clone()
+    });
+    let note = without.as_ref().unwrap_or(note);
     // A drum plays to its end, however long the key is held.
     let pad = on.pads().find(|(_, pad)| pad.info().note == note.pitch);
     let one_drum = pad.is_some_and(|(_, pad)| crate::rack::drum_of(pad.kind()).is_some());
@@ -895,17 +1030,53 @@ pub fn commands(
     commands
 }
 
-/// Whether movements on this track are recorded. The drums take no notice of them.
-fn has_moves(track: &Track) -> bool {
-    ![drum_kit::ID, Track::RACK].contains(&track.kind())
+/// Whether the drums make up this track.
+fn is_drums(track: &Track) -> bool {
+    [drum_kit::ID, Track::RACK].contains(&track.kind())
+}
+
+/// Whether movements of this kind are recorded on this track. The drums only take notice of the
+/// swell.
+fn has_moves(track: &Track, kind: MoveKind) -> bool {
+    kind == MoveKind::Swell || !is_drums(track)
+}
+
+/// The level that the song leaves a track at just before this, if it has any swells.
+fn level_before(song: &Song, track: TrackId, at: i64) -> Option<i16> {
+    let moves = fq_compiler::track_moves(song, track).into_iter();
+    let mut swells = moves
+        .filter_map(|new| match new.movement {
+            Movement::Swell(place) => Some((new.tick, i16::try_from(place).ok()?)),
+            _ => None,
+        })
+        .peekable();
+    swells.peek()?;
+    let before = swells.take_while(|(tick, _)| *tick < at).last();
+    Some(before.map_or(MoveKind::FULL_SWELL, |(_, level)| level))
 }
 
 /// The commands that put these movements into the clips where they were played. A clip that
 /// repeats gets those of the repeat that they began in.
-pub fn move_commands(song: &Song, moves: &RecordedMoves) -> Vec<Command> {
-    let track = song.track(moves.track).filter(|track| has_moves(track));
+///
+/// A pedal that only stayed where it was left gives way to swells that the song has already,
+/// because those were heard. `added` is the clip that this recording added on the track. It goes
+/// on at the level that was heard there.
+pub fn move_commands(song: &Song, moves: &RecordedMoves, added: Option<ClipId>) -> Vec<Command> {
+    let track = song.track(moves.track);
+    let track = track.filter(|track| has_moves(track, moves.kind));
+    let clip = added.and_then(|id| song.clip(id));
+    let clip = clip.filter(|clip| clip.moves(moves.kind).next().is_none());
+    let start = clip.map_or(0, |clip| clip.times().start);
+    let heard = (moves.stayed).then(|| level_before(song, moves.track, start));
+    let heard = heard.flatten();
+    if heard.is_some() && clip.is_none() {
+        return Vec::new();
+    }
     let clips = track.into_iter().flat_map(Track::clips);
     let in_clip = |(id, clip): (ClipId, &Clip)| {
+        if heard.is_some() && added != Some(id) {
+            return None;
+        }
         clip.times().passes().find_map(|pass| {
             let length = pass.content.end - pass.content.start;
             let part = moves.part(&(pass.at..pass.at + length))?;
@@ -913,7 +1084,7 @@ pub fn move_commands(song: &Song, moves: &RecordedMoves) -> Vec<Command> {
             let points = part
                 .points
                 .iter()
-                .map(|(tick, value)| (into(*tick), *value));
+                .map(|(tick, value)| (into(*tick), heard.unwrap_or(*value)));
             let range = into(part.range.start)..into(part.range.end);
             Some(Command::SetMoves(id, part.kind, range, points.collect()))
         })
@@ -923,7 +1094,8 @@ pub fn move_commands(song: &Song, moves: &RecordedMoves) -> Vec<Command> {
 
 /// The parts of these movements where their track has no clip.
 pub fn without_clip(song: &Song, moves: &RecordedMoves) -> Vec<RecordedMoves> {
-    let Some(track) = song.track(moves.track).filter(|track| has_moves(track)) else {
+    let track = song.track(moves.track);
+    let Some(track) = track.filter(|track| has_moves(track, moves.kind)) else {
         return Vec::new();
     };
     let mut clips: Vec<_> = track.clips().map(|(_, clip)| clip.times()).collect();
@@ -1044,7 +1216,13 @@ fn into_clip(
             Command::ChangeNote(id, Note { length, ..other })
         })
         .collect();
-    commands.push(Command::AddNote(clip_id, song.new_note_id(), new));
+    let id = song.new_note_id();
+    commands.push(if note.pressure.is_empty() {
+        Command::AddNote(clip_id, id, new)
+    } else {
+        let moves = NoteMoves::default().with(NoteMoveKind::Pressure, note.pressure.clone());
+        Command::AddMovingNote(clip_id, id, new, Box::new(moves))
+    });
     Some(commands)
 }
 
@@ -1502,6 +1680,7 @@ mod tests {
             velocity: 100,
             start,
             length,
+            pressure: Vec::new(),
         };
         let commands = commands(song, &note);
         for command in &commands {
@@ -1551,6 +1730,7 @@ mod tests {
             velocity: 90,
             start: at,
             length: 70,
+            pressure: Vec::new(),
         };
         let commands = commands(&other, &note);
         assert_eq!(commands.len(), 1);
@@ -1578,6 +1758,7 @@ mod tests {
             velocity: 90,
             start: 0,
             length: 300_000,
+            pressure: Vec::new(),
         };
         let [add_first] = &commands(&song, &note)[..] else {
             panic!("nothing is in its way there")
@@ -1801,6 +1982,7 @@ mod tests {
             velocity: 100,
             start,
             length: 10 * half,
+            pressure: Vec::new(),
         };
         for (at, expected) in [
             (0, Some((old, 0, 4 * half))),
@@ -1864,6 +2046,7 @@ mod tests {
                 velocity: 90,
                 start: *start,
                 length: *length,
+                pressure: Vec::new(),
             };
             for command in super::commands(song, first(), &note, own) {
                 if let Command::AddClip(_, id, _) = &command {
@@ -1999,6 +2182,7 @@ mod tests {
                         velocity: 90,
                         start: at,
                         length: 1 + below(bar_start(2)),
+                        pressure: Vec::new(),
                     };
                     let commands = super::commands(history.song(), first(), &note, own);
                     if !commands.is_empty() {
@@ -2027,6 +2211,7 @@ mod tests {
                     velocity: 90,
                     start,
                     length: 1,
+                    pressure: Vec::new(),
                 };
                 let (_, clip) = clip_at(song, &note).expect("it has a clip");
                 let inside = clip.times().content_at(start).unwrap();
@@ -2067,6 +2252,7 @@ mod tests {
             velocity: 100,
             start: end - 10,
             length: 100,
+            pressure: Vec::new(),
         };
         let added = commands(&song, &played);
         assert!(!added.is_empty());
@@ -2434,6 +2620,7 @@ mod tests {
             kind: PEDAL,
             points: vec![(range.start, 1)],
             range,
+            stayed: false,
         }
     }
 
@@ -2448,7 +2635,7 @@ mod tests {
             ..pressed(bar - 10..9 * bar)
         };
         assert_eq!(
-            move_commands(&song, &moves),
+            move_commands(&song, &moves, None),
             [
                 Command::SetMoves(ids[0], BEND, 0..bar, vec![(0, 5), (3, 6)]),
                 Command::SetMoves(ids[1], BEND, 0..2 * bar, vec![(0, 6), (1, 7)]),
@@ -2465,10 +2652,10 @@ mod tests {
                 (4 * bar..9 * bar, vec![(4 * bar, 7)]),
             ]
         );
-        for command in move_commands(&song, &moves) {
+        for command in move_commands(&song, &moves, None) {
             song.apply(command).unwrap();
         }
-        assert_eq!(move_commands(&song, &pressed(0..bar)), []);
+        assert_eq!(move_commands(&song, &pressed(0..bar), None), []);
         assert_eq!(without_clip(&song, &pressed(bar..4 * bar)), []);
     }
 
@@ -2486,7 +2673,7 @@ mod tests {
             (2 * bar..3 * bar + 7, 0..bar),
         ] {
             assert_eq!(
-                move_commands(&song, &pressed(range)),
+                move_commands(&song, &pressed(range), None),
                 [Command::SetMoves(
                     id,
                     PEDAL,
@@ -2498,7 +2685,7 @@ mod tests {
     }
 
     #[test]
-    fn drums_record_no_movements() {
+    fn drums_record_no_movements_but_swells() {
         for kind in [drum_kit::ID, Track::RACK] {
             let mut song = Song::default();
             let new = Track::new(song.new_track_info(), song.new_device_id()).with_kind(kind);
@@ -2510,8 +2697,19 @@ mod tests {
                 track,
                 ..pressed(0..100)
             };
-            assert_eq!(move_commands(&song, &moves), []);
+            assert_eq!(move_commands(&song, &moves, None), []);
             assert_eq!(without_clip(&song, &moves), []);
+            let pressure = RecordedMoves {
+                kind: MoveKind::Pressure,
+                ..moves.clone()
+            };
+            assert_eq!(move_commands(&song, &pressure, None), []);
+            // They do swell.
+            let swell = RecordedMoves {
+                kind: MoveKind::Swell,
+                ..moves
+            };
+            assert_eq!(move_commands(&song, &swell, None).len(), 1);
         }
     }
 
@@ -2533,7 +2731,7 @@ mod tests {
             recorder.start(0);
             let (mut step, mut before) = (None, Vec::new());
             let mut total = 0;
-            let mut now = [0_i16; 3];
+            let mut now = [0_i16; 5];
             for i in 0..60 {
                 total += below(length / 12);
                 let place = Place {
@@ -2541,12 +2739,13 @@ mod tests {
                     total,
                     pass: total / length,
                 };
-                let action = match below(5) {
+                let action = match below(8) {
                     0 => LiveAction::Start {
                         pitch: 60 + below(3) as u8,
                         velocity: 100,
                     },
                     1 => LiveAction::End,
+                    7 => LiveAction::Press(below(128) as u8),
                     which => {
                         let value = (below(4) * 30) as i16;
                         let value = if which == 2 { value.min(1) } else { value };
@@ -2554,6 +2753,8 @@ mod tests {
                         LiveAction::Move(match which {
                             2 => Movement::Pedal(value > 0),
                             3 => Movement::Bend(value),
+                            4 => Movement::Pressure(value as u8),
+                            5 => Movement::Swell(value as u16),
                             _ => Movement::Wheel(value as u8),
                         })
                     }
@@ -2577,7 +2778,7 @@ mod tests {
                             assert_eq!(moves.points[0].0, moves.range.start);
                             assert!(moves.points.is_sorted_by(|a, b| a.0 < b.0));
                             points += moves.points.len();
-                            move_commands(history.song(), moves)
+                            move_commands(history.song(), moves, None)
                         }
                     };
                     let known = step.filter(|(pass, _)| *pass == recorded.pass());
@@ -2606,5 +2807,194 @@ mod tests {
             passes_with_moves > 300 && points > 10_000,
             "{passes_with_moves} {points}"
         );
+    }
+
+    const PRESSURE: MoveKind = MoveKind::Pressure;
+    const SWELL: MoveKind = MoveKind::Swell;
+    const FULL: i16 = MoveKind::FULL_SWELL;
+
+    /// The pressure of each note that has finished.
+    fn pressures(playing: &mut Playing) -> Vec<(u8, Vec<(i64, i16)>)> {
+        next_notes(&mut playing.0)
+            .map(|note| (note.pitch, note.pressure))
+            .collect()
+    }
+
+    #[test]
+    fn a_pressed_key_gives_its_own_note_its_pressure() {
+        let mut playing = Playing::recording();
+        // A tick is a millisecond, so that each press has a window of its own.
+        playing.1 = 1_000_000;
+        playing.0.speeds.clear();
+        playing.0.set_speed(1_000_000.0, 0);
+        playing.down(1, 60, 90);
+        playing.down(2, 64, 100);
+        playing.act(2, LiveAction::Press(40), 300);
+        playing.act(2, LiveAction::Press(90), 400);
+        playing.act(2, LiveAction::Press(0), 600);
+        playing.act(3, LiveAction::Press(50), 650);
+        playing.up(1, 700);
+        playing.up(2, 700);
+        let [(60, other), (64, pressed)] = &pressures(&mut playing)[..] else {
+            panic!("two notes");
+        };
+        assert!(other.is_empty(), "only the key that was pressed: {other:?}");
+        // It stays where it was until each change, in ticks from the start of the note.
+        let at = |tick| {
+            let after = pressed.iter().position(|point| point.0 > tick);
+            pressed[after.unwrap_or(pressed.len()) - 1].1
+        };
+        assert_eq!(pressed[0], (0, 0));
+        assert_eq!(
+            [at(150), at(200), at(290), at(300), at(499), at(500)],
+            [0, 40, 40, 90, 90, 0]
+        );
+        assert!(pressed.is_sorted_by(|a, b| a.0 < b.0), "{pressed:?}");
+    }
+
+    #[test]
+    fn a_long_press_never_has_more_points_than_a_note_can_hold() {
+        let mut playing = Playing::recording();
+        playing.1 = 1_000_000;
+        playing.0.speeds.clear();
+        playing.0.set_speed(1_000_000.0, 0);
+        playing.down(1, 60, 0);
+        for i in 1..3 * NoteMoves::MOST as i64 {
+            playing.act(1, LiveAction::Press((i % 128) as u8), i * 20);
+        }
+        playing.up(1, 60 * NoteMoves::MOST as i64);
+        let pressures = pressures(&mut playing);
+        let most = pressures.iter().map(|(_, points)| points.len()).max();
+        assert_eq!(most, Some(NoteMoves::MOST));
+    }
+
+    #[test]
+    fn pressure_goes_into_the_song_with_its_note_but_not_on_drums() {
+        for kind in [Track::SYNTH, drum_kit::ID] {
+            let mut song = Song::default();
+            let new = Track::new(song.new_track_info(), song.new_device_id()).with_kind(kind);
+            let track = song.new_track_id();
+            let clip = song.new_clip_id();
+            let new = new.with_clip(clip, two_bars());
+            song.apply(Command::AddTrack(track, 1, Box::new(new)))
+                .unwrap();
+            let pressure = vec![(0, 0), (50, 90)];
+            let note = RecordedNote {
+                track,
+                pass: 0,
+                pitch: 36,
+                velocity: 100,
+                start: 0,
+                length: 500,
+                pressure: pressure.clone(),
+            };
+            for command in super::commands(&song, track, &note, None) {
+                song.apply(command).unwrap();
+            }
+            let clip = song.clip(clip).unwrap();
+            let (id, _) = clip.notes().next().expect("the note is there");
+            let moves = clip.note_moves(id);
+            let found = moves.map_or(Vec::new(), |m| m.points(NoteMoveKind::Pressure).to_vec());
+            let expected = if kind == Track::SYNTH {
+                pressure
+            } else {
+                vec![]
+            };
+            assert_eq!(found, expected, "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_pressure_of_the_whole_keyboard_is_a_movement() {
+        let mut playing = Playing::recording();
+        playing.moved(Movement::Pressure(70), 100);
+        playing.moved(Movement::Pressure(0), 300);
+        let expected = [(0, PRESSURE, 100..300, vec![(100, 70)])];
+        assert_eq!(playing.moves(), expected);
+    }
+
+    #[test]
+    fn a_pedal_that_moved_is_recorded_until_the_end_even_at_full() {
+        let mut playing = Playing::recording();
+        playing.moved(Movement::Swell(0), 100);
+        playing.moved(Movement::Swell(FULL as u16), 300);
+        assert_eq!(playing.moves(), [], "full is not the end of it");
+        playing.stopped(400);
+        // The last place where it stood is kept.
+        let [(0, SWELL, range, points)] = &playing.moves()[..] else {
+            panic!("one movement");
+        };
+        assert_eq!(*range, 100..400);
+        assert_eq!((points[0], points.last().unwrap().1), ((100, 0), FULL));
+    }
+
+    #[test]
+    fn a_pedal_that_was_left_low_is_recorded_only_with_notes() {
+        for plays in [false, true] {
+            let mut playing = Playing::recording();
+            playing.stand_still(Movement::Swell(5_000));
+            playing.act(99, LiveAction::Move(Movement::Wheel(1)), 10);
+            playing.act(99, LiveAction::Move(Movement::Wheel(0)), 20);
+            if plays {
+                playing.down(1, 60, 30);
+                playing.up(1, 60);
+            }
+            playing.stopped(200);
+            let moves: Vec<_> = playing.moves();
+            let swells = moves.into_iter().filter(|moved| moved.1 == SWELL);
+            let swells: Vec<_> = swells.map(|moved| moved.3[0].1).collect();
+            assert_eq!(swells, if plays { vec![5_000] } else { vec![] });
+        }
+    }
+
+    #[test]
+    fn releasing_the_controls_leaves_the_swell_and_another_song_does_not() {
+        for forget in [false, true] {
+            let mut playing = Playing::recording();
+            playing.stand_still(Movement::Swell(5_000));
+            playing.stand_still(Movement::Pressure(50));
+            if forget {
+                playing.0.forget_controls();
+            } else {
+                playing.0.release_controls();
+            }
+            playing.down(1, 60, 10);
+            playing.down(2, 62, 20);
+            playing.stopped(200);
+            let kinds: Vec<_> = playing.moves().into_iter().map(|moved| moved.1).collect();
+            assert_eq!(kinds, if forget { vec![] } else { vec![SWELL] });
+        }
+    }
+
+    #[test]
+    fn a_pedal_that_only_stayed_gives_way_to_the_swells_of_the_song() {
+        let bar = bar_start(1);
+        let mut song = clips(&[(0, 1), (2, 3)]);
+        let ids: Vec<_> = song.track(first()).unwrap().clips().map(|c| c.0).collect();
+        let swell = |stayed| RecordedMoves {
+            kind: SWELL,
+            points: vec![(0, 9_000)],
+            stayed,
+            ..pressed(0..3 * bar)
+        };
+        let set = |id, value| Command::SetMoves(id, SWELL, 0..bar, vec![(0, value)]);
+        let both = [set(ids[0], 9_000), set(ids[1], 9_000)];
+        // There are none yet, so it is what was heard.
+        assert_eq!(move_commands(&song, &swell(true), None), both);
+        song.apply(Command::SetMoves(ids[0], SWELL, 5..6, vec![(5, 400)]))
+            .unwrap();
+        assert_eq!(move_commands(&song, &swell(true), None), []);
+        // One that moved was heard.
+        assert_eq!(move_commands(&song, &swell(false), None), both);
+        // The clip that this recording added goes on at the level that was heard in it.
+        let heard = level_before(&song, first(), 2 * bar).unwrap();
+        assert_eq!(
+            move_commands(&song, &swell(true), Some(ids[1])),
+            [set(ids[1], heard)]
+        );
+        // Unless that has some of its own by now.
+        song.apply(Command::SetMoves(ids[1], SWELL, 5..6, vec![(5, 300)]))
+            .unwrap();
+        assert_eq!(move_commands(&song, &swell(true), Some(ids[1])), []);
     }
 }

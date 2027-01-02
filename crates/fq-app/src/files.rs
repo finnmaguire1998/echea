@@ -1988,7 +1988,7 @@ mod tests {
                 let moves = NoteMoves::default().with(NoteMoveKind::Pitch, points);
                 let new = Clip::new(times).with_notes([(note_id, note)]);
                 let new = new.with_note_moves(note_id, moves);
-                let kind = MoveKind::ALL[below(3) as usize];
+                let kind = MoveKind::ALL[below(5) as usize];
                 let new = new.with_moves(kind, [(below(3) as i64, below(2) as i16)]);
                 let timing = (below(2) == 0).then(|| Timing {
                     grid: GridSize::ALL[below(9) as usize],

@@ -278,7 +278,8 @@ impl PianoRoll {
         let value = if kind == MoveKind::Pedal {
             1
         } else {
-            move_lane::moved(kind, 0, true)
+            // The swell can only go down from where it rests.
+            move_lane::moved(kind, 0, kind != MoveKind::Swell)
         };
         let change = move_lane::Change {
             range: start..end,
@@ -362,6 +363,8 @@ fn kind_name(kind: MoveKind) -> &'static str {
         MoveKind::Pedal => "Pedal",
         MoveKind::Bend => "Bend",
         MoveKind::Wheel => "Wheel",
+        MoveKind::Pressure => "Pressure",
+        MoveKind::Swell => "Swell",
     }
 }
 

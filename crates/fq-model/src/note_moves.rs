@@ -20,16 +20,25 @@ pub enum NoteMoveKind {
     Brightness,
     /// In percent, from silent to 6 dB louder.
     Loudness,
+    /// How hard its key is pressed after it is down, from 0 to 127 as MIDI counts it. It is there
+    /// only if the keyboard tells its keys apart.
+    Pressure,
 }
 
 impl NoteMoveKind {
-    pub const ALL: [Self; 3] = [Self::Pitch, Self::Brightness, Self::Loudness];
+    pub const ALL: [Self; 4] = [
+        Self::Pitch,
+        Self::Brightness,
+        Self::Loudness,
+        Self::Pressure,
+    ];
 
     /// The values that it can have. 0 is always at rest.
     pub fn values(self) -> RangeInclusive<i16> {
         match self {
             Self::Pitch => -4_800..=4_800,
             Self::Brightness | Self::Loudness => -100..=100,
+            Self::Pressure => 0..=127,
         }
     }
 }
@@ -45,6 +54,7 @@ pub struct NoteMoves {
     pitch: Vec<(i64, i16)>,
     brightness: Vec<(i64, i16)>,
     loudness: Vec<(i64, i16)>,
+    pressure: Vec<(i64, i16)>,
     off: bool,
 }
 
@@ -58,6 +68,7 @@ impl NoteMoves {
             NoteMoveKind::Pitch => &self.pitch,
             NoteMoveKind::Brightness => &self.brightness,
             NoteMoveKind::Loudness => &self.loudness,
+            NoteMoveKind::Pressure => &self.pressure,
         }
     }
 
@@ -83,6 +94,7 @@ impl NoteMoves {
             NoteMoveKind::Pitch => &mut self.pitch,
             NoteMoveKind::Brightness => &mut self.brightness,
             NoteMoveKind::Loudness => &mut self.loudness,
+            NoteMoveKind::Pressure => &mut self.pressure,
         };
         std::mem::replace(old, points)
     }
@@ -409,7 +421,9 @@ mod tests {
                 let mut tick = 0;
                 for _ in 0..below(6) {
                     tick += below(40) as i64;
-                    let value = below(201) as i16 - 100;
+                    let (low, high) = kind.values().into_inner();
+                    let value =
+                        low.max(-100) + below(201) as i16 % (high.min(127) - low.max(-100) + 1);
                     if points.last().is_none_or(|(last, _)| *last < tick) {
                         points.push((tick, value));
                     }

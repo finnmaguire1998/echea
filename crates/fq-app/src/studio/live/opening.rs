@@ -63,7 +63,7 @@ impl Opening {
             }
             // Before the first note, the song has no places yet.
             (_, None) => return place,
-            (LiveAction::Move(_), Some(_)) => {}
+            (LiveAction::Move(_) | LiveAction::Press(_), Some(_)) => {}
         }
         // Nothing after the chord goes back before it.
         match place {

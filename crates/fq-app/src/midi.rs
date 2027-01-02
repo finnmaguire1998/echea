@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_the_pedal_and_both_wheels_are_played() {
+    fn notes_pedals_wheels_and_pressure_are_played() {
         for velocity in 1..=127 {
             let note = live_note(on(7, 5, velocity)).unwrap();
             let pitch = 60;
@@ -142,8 +142,23 @@ mod tests {
             assert_eq!(control(64, value), Some(pedal));
             let wheel = LiveAction::Move(Movement::Wheel(value));
             assert_eq!(control(1, value), Some(wheel));
+            let volume = LiveAction::Move(Movement::Volume(value));
+            assert_eq!(control(7, value), Some(volume));
+            let expression = LiveAction::Move(Movement::Expression(value));
+            assert_eq!(control(11, value), Some(expression));
+            let pressed = LiveAction::Move(Movement::Pressure(value));
+            let message = MidiMessage::ChannelPressure { channel, value };
+            assert_eq!(moved(message), Some(pressed));
+            let message = MidiMessage::KeyPressure {
+                channel,
+                note,
+                value,
+            };
+            let one = with(message).unwrap();
+            assert_eq!(one.action, LiveAction::Press(value));
+            assert_eq!(one.key, off.key, "it is for this note");
         }
-        for controller in (0..=127).filter(|c| ![1, 64].contains(c)) {
+        for controller in (0..=127).filter(|c| ![1, 7, 11, 64].contains(c)) {
             assert_eq!(control(controller, 127), None, "{controller}");
         }
         for value in [-8_192, -1, 0, 1, 8_191] {
@@ -229,6 +244,17 @@ mod tests {
                         channel,
                         controller: 74,
                         value: 1,
+                    },
+                    MidiMessage::ControlChange {
+                        channel,
+                        controller: 11,
+                        value: 3,
+                    },
+                    MidiMessage::ChannelPressure { channel, value: 9 },
+                    MidiMessage::KeyPressure {
+                        channel,
+                        note: 60,
+                        value: 9,
                     },
                 ] {
                     receive(MidiEvent {

@@ -22,7 +22,7 @@ use fq_engine::device::{
 
 use crate::controls::{self, *};
 use crate::level::{amplitude, from_db};
-use crate::lines::{self, KeyLines, Line, Lines, towards};
+use crate::lines::{self, KeyLines, Line, Lines, Pressed, towards};
 use crate::voices::{Change, PLACES, Voices};
 
 /// Permanent. Saved songs will use it.
@@ -37,6 +37,9 @@ const FADE_SECONDS: f32 = 0.003;
 pub(crate) const WHEEL_SECONDS: f32 = 0.01;
 /// How much vibrato the modulation wheel adds at its end, in semitones.
 const WHEEL_VIBRATO: f32 = 0.5;
+/// The same for pressing a key as hard as possible, if the amount is at its end. Where it
+/// starts, in the middle, that is as much as the wheel.
+const PRESSURE_VIBRATO: f32 = 2.0 * WHEEL_VIBRATO;
 /// How far a note can open or close the filter by itself, in octaves. As the Brightness dial.
 pub const BRIGHTNESS_OCTAVES: f32 = 4.0;
 /// Leaves room for several notes below the ceiling.
@@ -49,7 +52,7 @@ pub struct Synth {
     descriptor: Arc<DeviceDescriptor>,
     /// What each control is set to.
     values: Values,
-    /// Where both wheels are.
+    /// Where both wheels are, and how hard the keyboard is pressed.
     wheels: Wheels,
     voices: Voices,
     /// Made by `prepare`.
@@ -62,6 +65,8 @@ struct Wheels {
     bend: f32,
     /// From 0 to 1.
     modulation: f32,
+    /// From 0 to 1.
+    pressure: f32,
 }
 
 impl Wheels {
@@ -149,7 +154,14 @@ impl Synth {
                 self.wheels.modulation = amount.clamp(0.0, 1.0);
                 self.move_wheels();
             }
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            DeviceEvent::Pressure { amount } if amount.is_finite() => {
+                self.wheels.pressure = amount.clamp(0.0, 1.0);
+                if let Some(sound) = sound {
+                    sound.pressure = self.wheels.pressure;
+                }
+            }
+            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::Pressure { .. } => {
+            }
             DeviceEvent::NoteOn {
                 key,
                 pitch,
@@ -354,6 +366,26 @@ fn towards_part(from: f32, to: f32, part: f32) -> f32 {
     }
 }
 
+/// What pressing harder adds: vibrato in semitones, how far the filter opens in octaves, and
+/// loudness as in [`lines::gain`].
+type Pressure = [f32; 3];
+
+/// What pressing a key as hard as possible does. `amount` is from 0 to 1.
+fn pressure(changes: f32, amount: f32) -> Pressure {
+    let to = |choice, most: f32| {
+        if changes == choice {
+            most * amount
+        } else {
+            0.0
+        }
+    };
+    [
+        to(PRESSURE_WOBBLE, PRESSURE_VIBRATO),
+        to(PRESSURE_BRIGHTNESS, BRIGHTNESS_OCTAVES),
+        to(PRESSURE_LOUDNESS, 1.0),
+    ]
+}
+
 /// What every voice shares, worked out from the controls and the dials.
 #[derive(Clone)]
 struct Settings {
@@ -386,6 +418,8 @@ struct Settings {
     touch_volume: f32,
     /// In octaves.
     touch_brightness: f32,
+    /// What pressing a key as hard as possible adds.
+    pressure: Pressure,
     output: f32,
 }
 
@@ -475,6 +509,7 @@ impl Settings {
             wobble: v.get(WOBBLE) * movement.down + 1.5 * movement.up,
             touch_volume: v.get(TOUCH_VOLUME),
             touch_brightness: v.get(TOUCH_BRIGHTNESS),
+            pressure: pressure(v.get(PRESSURE_CHANGES), v.get(PRESSURE_AMOUNT) / 100.0),
             output: amplitude(v.get(OUTPUT_LEVEL)),
         }
     }
@@ -656,6 +691,8 @@ struct Sound {
     vibrato: Smoother,
     /// Where these two are now.
     pull: Pull,
+    /// How hard the keyboard is pressed, from 0 to 1. Each voice glides there by itself.
+    pressure: f32,
     /// The sample within the current step.
     sample: usize,
     /// How many samples there have been, for `Line`.
@@ -704,6 +741,7 @@ impl Sound {
             bend: Smoother::new(step_rate, WHEEL_SECONDS, 0.0),
             vibrato: Smoother::new(step_rate, WHEEL_SECONDS, 0.0),
             pull: Pull::default(),
+            pressure: wheels.pressure,
             sample: 0,
             clock: 0,
             keys: KeyLines::new(),
@@ -790,7 +828,7 @@ impl Sound {
             WAVE_4 => self.waves[3].wanted = value,
             // A note may start or end on this sample, so do not wait for the next step.
             FILTER_ATTACK | FILTER_DECAY | FILTER_SUSTAIN | FILTER_RELEASE | VOLUME_ATTACK
-            | VOLUME_DECAY | VOLUME_SUSTAIN | VOLUME_RELEASE | GLIDE => {
+            | VOLUME_DECAY | VOLUME_SUSTAIN | VOLUME_RELEASE | GLIDE | PRESSURE_CHANGES => {
                 self.smoothers[place].jump(value);
                 self.now.0[place] = value;
                 self.shapes_changed = true;
@@ -864,6 +902,7 @@ impl Sound {
                     voice.glide(pitch, glide_steps);
                 }
                 voice.changed_key = self.clock;
+                voice.press(self.pressure, &self.settings, self.clock);
                 voice.move_on(&self.settings, self.pull, self.heard, self.clock);
                 voice.gain.jump(voice.gain.to);
             }
@@ -890,6 +929,9 @@ impl Sound {
     fn move_voice(&mut self, place: usize, control: NoteControl, line: Line) {
         if let Some(voice) = self.voices.get_mut(place) {
             voice.move_note(control, line, self.clock);
+            if control == NoteControl::Pressure {
+                voice.press(self.pressure, &self.settings, self.clock);
+            }
         }
     }
 
@@ -979,6 +1021,7 @@ impl Sound {
             vibrato: self.vibrato.next_sample(),
         };
         for voice in self.voices.iter_mut().filter(|voice| voice.playing) {
+            voice.press(self.pressure, &self.settings, self.clock);
             voice.move_on(&self.settings, self.pull, self.heard, self.clock);
         }
     }
@@ -1199,6 +1242,8 @@ struct Voice {
     loudness: f32,
     /// How far these may go in one step.
     most_move: f32,
+    /// What pressing its key harder adds to it now.
+    pressed: Pressed<3>,
     /// Nothing of the note was heard yet, so everything can jump.
     is_new: bool,
     /// When it started or last went to another key.
@@ -1248,6 +1293,7 @@ impl Voice {
             brightness: 0.0,
             loudness: 0.0,
             most_move: 1.0 / (lines::LEAST_SECONDS * step_rate),
+            pressed: Pressed::new(step_rate),
             is_new: false,
             changed_key: 0,
             attack_left: 0,
@@ -1296,10 +1342,28 @@ impl Voice {
         self.is_new = true;
     }
 
+    /// Starts gliding to how hard the keyboard or the key of the note is pressed, whichever is
+    /// harder. Once the key is up, the note keeps what it had.
+    fn press(&mut self, keyboard: f32, settings: &Settings, now: u64) {
+        if self.release_left.is_some() {
+            return;
+        }
+        let pressure = keyboard.max(self.lines.pressure.at(now));
+        let to = settings.pressure.map(|most| most * pressure);
+        if self.is_new {
+            self.pressed.jump(to);
+        } else {
+            self.pressed.go_to(to);
+        }
+    }
+
     /// Moves one control of the note along a line from now on.
     fn move_note(&mut self, control: NoteControl, line: Line, now: u64) {
         let before = self.lines.pitch.at(now);
         self.lines.set(control, line);
+        if control == NoteControl::Pressure {
+            return;
+        }
         self.has_moved = true;
         if self.changed_key == now {
             self.keep_gliding(before, now);
@@ -1318,7 +1382,7 @@ impl Voice {
         let before = self.lines.pitch.at(now);
         self.changed_key = now;
         self.lines = lines;
-        self.has_moved |= lines != Lines::default();
+        self.has_moved |= !lines.are_still();
         if self.has_moved {
             self.keep_gliding(before, now);
             self.tune(now);
@@ -1442,8 +1506,9 @@ impl Voice {
         let lfo = self.lfo_level.next_sample();
         let sweep = self.sweep_level.next_sample();
 
-        // The wheel is for every wave, whichever Movement has.
-        let vibrato = settings.vibrato.map(|own| (own + pull.vibrato) * lfo);
+        // The wheel and pressure are for every wave, whichever Movement has.
+        let [wobbled, opened, louder] = self.pressed.next_step();
+        let vibrato = (settings.vibrato).map(|own| (own + pull.vibrato + wobbled) * lfo);
         let bent = self.pitch + pull.bend;
         self.still.tuning = array::from_fn(|i| pull.bend + settings.tuning[i] + vibrato[i]);
         if self.has_moved {
@@ -1463,11 +1528,12 @@ impl Voice {
             + self.filter_shape.next_sample() * settings.shape_amount
             + sweep * settings.wobble
             - softer * settings.touch_brightness
-            + (bent - 60.0) * settings.follow_pitch;
+            + (bent - 60.0) * settings.follow_pitch
+            + opened;
         let gain = if self.velocity == 0.0 {
             0.0
         } else {
-            VOICE_GAIN * from_db(-softer * settings.touch_volume)
+            VOICE_GAIN * from_db(-softer * settings.touch_volume) * lines::gain(louder)
         };
         self.still.cutoff = cutoff;
         self.still.q = settings.q;

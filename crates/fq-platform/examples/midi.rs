@@ -168,6 +168,12 @@ fn pack(source: MidiSourceId, message: MidiMessage) -> u64 {
             value,
         } => (2, channel, [controller, value]),
         MidiMessage::PitchBend { channel, value } => (3, channel, value.to_be_bytes()),
+        MidiMessage::ChannelPressure { channel, value } => (4, channel, [value, 0]),
+        MidiMessage::KeyPressure {
+            channel,
+            note,
+            value,
+        } => (5, channel, [note, value]),
     };
     let [a, b, c, d] = source.0.to_be_bytes();
     u64::from_be_bytes([a, b, c, d, kind, channel, first, second])
@@ -188,6 +194,15 @@ fn unpack(packed: u64) -> (MidiSourceId, MidiMessage) {
         2 => MidiMessage::ControlChange {
             channel,
             controller: first,
+            value: second,
+        },
+        4 => MidiMessage::ChannelPressure {
+            channel,
+            value: first,
+        },
+        5 => MidiMessage::KeyPressure {
+            channel,
+            note: first,
             value: second,
         },
         _ => MidiMessage::PitchBend {

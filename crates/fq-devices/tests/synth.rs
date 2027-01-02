@@ -1080,6 +1080,7 @@ fn other_notes_are_exactly_as_they_are_alone() {
             slide(0, 0, LOUDNESS, (-1.0, -1.0), 0.0),
             slide(0, 0, PITCH, (0.0, 2.0), 9_000.0),
             slide(700, 0, BRIGHTER, (0.0, 1.0), 300.0),
+            slide(800, 0, NoteControl::Pressure, (0.0, 1.0), 300.0),
         ];
         events.extend(others);
         events.sort_by_key(|event| event.frame);
@@ -1188,6 +1189,143 @@ fn notes_that_move_by_themselves_do_not_click() {
                 let click = click(&left);
                 println!("{control:?} in {samples} samples, {sound}: {click:.1} dB");
                 worst = worst.max(click);
+            }
+        }
+    }
+    assert!(worst <= -40.0, "{worst:.1} dB");
+}
+
+/// Presses the whole keyboard this hard.
+fn press(frame: usize, amount: f32) -> TimedEvent {
+    let event = DeviceEvent::Pressure { amount };
+    TimedEvent { frame, event }
+}
+
+/// Presses only the key of note 0.
+fn press_key(frame: usize, amount: f32) -> TimedEvent {
+    slide(frame, 0, NoteControl::Pressure, (amount, amount), 0.0)
+}
+
+const PRESSES: [fn(usize, f32) -> TimedEvent; 2] = [press, press_key];
+
+/// The LFO goes round once in 9,600 samples.
+#[test]
+fn pressing_harder_wobbles_as_the_modulation_wheel_does() {
+    let note = on(0, 0, 81, 127);
+    for press in PRESSES {
+        for (amount, pressure, most) in [
+            (None, 1.0, 50.0),
+            (None, 0.5, 25.0),
+            (Some(100.0), 1.0, 100.0),
+            (Some(0.0), 1.0, 0.0),
+        ] {
+            let mut values = with(&one_tone(SINE), &[(VIBRATO, 0.0), (LFO_SPEED, 0.5)]);
+            values.extend(amount.map(|amount| (PRESSURE_AMOUNT, amount)));
+            let (left, _) = play(&values, RATE, 128, 96_000, &[note, press(100, pressure)]);
+            // Around the top and the bottom of the wave.
+            for (from, sign) in [(23_000, 1.0), (71_000, -1.0)] {
+                let found = cents(pitch_of(&left[from..from + 2_000]), 880.0);
+                let context = format!("{amount:?} {pressure}: {found}");
+                assert!((found - sign * most).abs() < 1.0, "{context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn pressing_harder_opens_the_filter_as_the_dial_does() {
+    let choice = (PRESSURE_CHANGES, PRESSURE_BRIGHTNESS);
+    let values = with(&one_tone(SAW), &[(CUTOFF, 1_000.0), choice]);
+    let higher = with(&values, &[(CUTOFF, 4_000.0)]);
+    let note = on(0, 0, 45, 100);
+    let dial = play(&higher, RATE, 128, 9_600, &[note]);
+    for press in PRESSES {
+        // The key was pressed before anything was heard, so it is there at once.
+        let pressed = play(&values, RATE, 128, 9_600, &[note, press(0, 1.0)]);
+        assert!(difference(&pressed.0, &dial.0) < 0.01);
+    }
+}
+
+#[test]
+fn pressing_harder_makes_a_note_louder_over_20_ms() {
+    let choice = (PRESSURE_CHANGES, PRESSURE_LOUDNESS);
+    let values = with(&one_tone(SINE), &[choice, (PRESSURE_AMOUNT, 100.0)]);
+    let note = on(0, 0, 69, 60);
+    let soft = play(&values, RATE, 128, 9_600, &[note]).0;
+    for press in PRESSES {
+        let events = [note, press(4_800, 1.0), press(7_200, 0.0)];
+        let heard = play(&values, RATE, 128, 9_600, &events).0;
+        for (i, (heard, soft)) in heard.iter().zip(&soft).enumerate() {
+            if soft.abs() < 0.05 {
+                continue;
+            }
+            let part = |start: usize| (i.saturating_sub(start) as f32 / 960.0).min(1.0);
+            let expected = 1.0 + part(4_800) - part(7_200);
+            // It moves in steps of 16 samples.
+            let gain = heard / soft;
+            assert!((gain - expected).abs() < 0.04, "{i}: {gain} {expected}");
+        }
+    }
+}
+
+/// So a song without any sounds exactly as it did, and so does one that asks for none of it.
+#[test]
+fn without_pressure_every_sound_is_exactly_as_it_was() {
+    for preset in PRESETS {
+        let notes = [on(0, 0, 60, 100), on(900, 1, 64, 30), off(6_000, 0)];
+        let still = play(preset.values, RATE, 128, 9_600, &notes);
+        let mut events = notes.to_vec();
+        events.extend(PRESSES.map(|press| press(300, 0.0)));
+        events.sort_by_key(|event| event.frame);
+        for choice in [
+            PRESSURE_WOBBLE,
+            PRESSURE_BRIGHTNESS,
+            PRESSURE_LOUDNESS,
+            PRESSURE_NOTHING,
+        ] {
+            if choice == PRESSURE_NOTHING {
+                events.insert(1, press(200, 1.0));
+            }
+            let values = with(preset.values, &[(PRESSURE_CHANGES, choice)]);
+            let heard = play(&values, RATE, 128, 9_600, &events);
+            assert!(heard == still, "{} {choice}", preset.name);
+        }
+    }
+}
+
+#[test]
+fn a_note_that_fades_out_keeps_the_pressure_it_had() {
+    let more = [
+        (VOLUME_RELEASE, 2_000.0),
+        (PRESSURE_CHANGES, PRESSURE_LOUDNESS),
+    ];
+    let values = with(&one_tone(SINE), &more);
+    let note = [on(0, 0, 69, 127), press(100, 1.0), off(4_800, 0)];
+    let kept = play(&values, RATE, 128, 9_600, &note);
+    for press in PRESSES {
+        let events = [note[0], note[1], note[2], press(4_800, 0.0)];
+        assert!(play(&values, RATE, 128, 9_600, &events) == kept);
+    }
+}
+
+#[test]
+fn pressure_does_not_click() {
+    let mut worst = f64::MIN;
+    for choice in [PRESSURE_WOBBLE, PRESSURE_BRIGHTNESS, PRESSURE_LOUDNESS] {
+        let more = [(PRESSURE_CHANGES, choice), (PRESSURE_AMOUNT, 100.0)];
+        let filter = [(CUTOFF, 300.0), (FOLLOW_PITCH, 100.0)];
+        for values in [one_tone(SINE), with(&one_tone(SINE), &filter)] {
+            let values = with(&values, &more);
+            for press in PRESSES {
+                for gap in [50, 700, 1_507] {
+                    let mut events = vec![on(0, 0, 45, 127)];
+                    let places = (9_600..47_000).step_by(gap).enumerate();
+                    events.extend(places.map(|(i, at)| press(at, [1.0, 0.0, 0.5][i % 3])));
+                    let (left, _) = play(&values, RATE, 128, 48_000, &events);
+                    let click = click(&left);
+                    println!("pressure on {choice}, each {gap} samples: {click:.1} dB");
+                    worst = worst.max(click);
+                }
             }
         }
     }

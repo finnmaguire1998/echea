@@ -1,4 +1,4 @@
-//! Works out what the pedal and both wheels of a song do to its sound.
+//! Works out what the pedals, both wheels and pressure of a song do to its sound.
 
 use fq_devices::drum_kit;
 
@@ -44,11 +44,12 @@ pub(crate) fn held_notes(track: &Track, clip: &Clip, timed: &[(NoteId, Note)]) -
     notes
 }
 
-/// What both wheels do on a track, with every repeat written out. In order, and in ticks from
-/// the start of the song. A wheel has at most one movement on each tick.
+/// What both wheels, pressure and the swell do on a track, with every repeat written out. In
+/// order, and in ticks from the start of the song. Each has at most one movement on each tick.
 ///
-/// Where a clip or a repeat starts, each wheel goes straight to where it is there. At the end
-/// of the clip, it goes back to rest.
+/// Where a clip or a repeat starts, each goes straight to where it is there. At the end of the
+/// clip, it goes back to rest. Only the swell stays until the next clip starts, because what was
+/// swelled away may still ring, and must not come back.
 pub fn track_moves(song: &Song, track: TrackId) -> Vec<PatternMove> {
     let clips = song.track(track).into_iter().flat_map(Track::clips);
     let mut clips: Vec<_> = clips.map(|(_, clip)| clip).collect();
@@ -58,6 +59,15 @@ pub fn track_moves(song: &Song, track: TrackId) -> Vec<PatternMove> {
     all.extend(wheel_moves(&clips, MoveKind::Wheel, |value| {
         // The model allows nothing else.
         Movement::Wheel(u8::try_from(value).unwrap_or(0))
+    }));
+    // Drums have no pressure.
+    if song.track(track).is_some_and(has_pedal) {
+        all.extend(wheel_moves(&clips, MoveKind::Pressure, |value| {
+            Movement::Pressure(u8::try_from(value).unwrap_or(0))
+        }));
+    }
+    all.extend(wheel_moves(&clips, MoveKind::Swell, |value| {
+        Movement::Swell(u16::try_from(value).unwrap_or(0))
     }));
     all.sort_by_key(|new| new.tick);
     all
@@ -74,13 +84,16 @@ fn wheel_moves(
         if points.last().is_some_and(|last| last.0 == tick) {
             points.pop();
         }
-        if points.last().map_or(0, |last| last.1) != value {
+        if points.last().map_or(kind.rest(), |last| last.1) != value {
             points.push((tick, value));
         }
     };
     for clip in clips {
         let moves: Vec<_> = clip.moves(kind).collect();
         if moves.is_empty() {
+            if kind == MoveKind::Swell {
+                add(clip.times().start, kind.rest());
+            }
             continue;
         }
         for pass in clip.times().passes() {
@@ -92,7 +105,9 @@ fn wheel_moves(
                 add(pass.at + (tick - content.start), *value);
             }
         }
-        add(clip.times().end(), 0);
+        if kind != MoveKind::Swell {
+            add(clip.times().end(), kind.rest());
+        }
     }
     let moves = points.into_iter();
     let moves = moves.map(|(tick, value)| PatternMove {
@@ -113,6 +128,7 @@ mod tests {
     use super::*;
     use crate::track_notes;
     use MoveKind::{Bend, Pedal, Wheel};
+    use fq_engine::swell::FULL_SWELL;
 
     /// The first track of a new song, and its clip.
     fn first(song: &Song) -> (TrackId, ClipId) {
@@ -389,7 +405,7 @@ mod tests {
             match new.movement {
                 Movement::Bend(value) => (new.tick / STEP, true, value),
                 Movement::Wheel(value) => (new.tick / STEP, false, value.into()),
-                Movement::Pedal(_) => panic!("the pedal is no movement of a pattern"),
+                _ => panic!("this test has no other movements"),
             }
         });
         moves.collect()
@@ -452,6 +468,45 @@ mod tests {
         let bend = |at, value| (at, true, value);
         assert_eq!(bends, [bend(13, 7), bend(16, 0), bend(17, 7), bend(20, 0)]);
         assert!(track_moves(&song, TrackId::new(99)).is_empty());
+    }
+
+    #[test]
+    fn a_swell_stays_after_its_clip_until_the_next_one() {
+        let moves = |kind, moves: &[(i64, i16)], track: Option<&str>| {
+            let first = with(at_start(4), kind, moves);
+            // The second clip has nothing of it, and comes a while later.
+            let times = ClipTimes {
+                start: 10 * STEP,
+                ..at_start(4)
+            };
+            let mut song = song(vec![first, Clip::new(times)]);
+            if let Some(kind) = track {
+                let sound = fq_model::Instrument {
+                    kind: kind.into(),
+                    sound: fq_model::Sound::default(),
+                    zone: None,
+                    recorded: None,
+                };
+                let (track, _) = self::first(&song);
+                let device = song.new_device_id();
+                let change = Command::SetInstrument(track, device, Box::new(sound));
+                song.apply(change).unwrap();
+            }
+            let moves = track_moves(&song, self::first(&song).0).into_iter();
+            let moves = moves.map(|new| (new.tick / STEP, new.movement));
+            moves.collect::<Vec<_>>()
+        };
+        let swells = [(1, Movement::Swell(500)), (10, Movement::Swell(FULL_SWELL))];
+        let points = [(1, 500)];
+        assert_eq!(moves(MoveKind::Swell, &points, None), swells);
+        // Drums swell too, but have no pressure.
+        assert_eq!(moves(MoveKind::Swell, &points, Some(drum_kit::ID)), swells);
+        let points = [(1, 50)];
+        assert_eq!(
+            moves(MoveKind::Pressure, &points, None),
+            [(1, Movement::Pressure(50)), (4, Movement::Pressure(0))]
+        );
+        assert_eq!(moves(MoveKind::Pressure, &points, Some(drum_kit::ID)), []);
     }
 
     #[test]

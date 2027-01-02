@@ -18,6 +18,15 @@ const COMMAND: Modifiers = Modifiers {
     ..NONE
 };
 
+/// Every lane but loudness.
+const MOVING: [Lane; 5] = [
+    Lane::Pedal,
+    Lane::Bend,
+    Lane::Wheel,
+    Lane::Pressure,
+    Lane::Swell,
+];
+
 impl Test {
     /// A song with notes, and this lane showing.
     fn with_lane(lane: Lane) -> Self {
@@ -76,7 +85,8 @@ impl Test {
     fn choose_from_menu(&mut self, lane: Lane) {
         self.click_on(self.studio.ids.lane);
         self.key(Key::Home);
-        let place = Lane::ALL.iter().position(|other| *other == lane).unwrap();
+        let lanes = self.studio.roll().lanes();
+        let place = lanes.iter().position(|other| *other == lane).unwrap();
         (0..place).for_each(|_| self.key(Key::Down));
         self.key(Key::Enter);
     }
@@ -93,7 +103,7 @@ fn the_menu_chooses_the_lane_and_says_what_is_in_use() {
     t.click_on(t.studio.ids.expand);
     assert!(t.is_visible(t.studio.ids.lane));
     assert_eq!(t.lane_menu().chosen(), Some(0));
-    let names = ["Loudness", "Pedal", "Bend", "Wheel"].map(MenuItem::new);
+    let names = ["Loudness", "Pedal", "Bend", "Wheel", "Swell"].map(MenuItem::new);
     assert_eq!(t.lanes(), names);
     t.choose_from_menu(Lane::Pedal);
     assert_eq!(t.lane_menu().chosen(), Some(1));
@@ -135,6 +145,8 @@ fn find_shows_each_lane_and_expands_the_panel() {
         (Lane::Pedal, "Show pedal"),
         (Lane::Bend, "Show bend"),
         (Lane::Wheel, "Show wheel"),
+        (Lane::Pressure, "Show pressure"),
+        (Lane::Swell, "Show swell"),
     ] {
         let mut t = Test::with_notes(&[(60, 0, STEP)]);
         t.studio.run(ActionId::ShowSound, false, &mut t.text);
@@ -146,22 +158,43 @@ fn find_shows_each_lane_and_expands_the_panel() {
 }
 
 #[test]
-fn drums_only_have_loudness_and_no_menu() {
+fn drums_only_have_loudness_and_swells() {
     let mut t = Test::with_lane(Lane::Bend);
     t.studio.add_track(drum_kit::ID, &mut t.text);
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.studio.roll().lane(), Lane::Loudness);
-    assert!(!t.is_visible(t.studio.ids.lane));
+    assert_eq!(t.lanes(), ["Loudness", "Swell"].map(MenuItem::new));
     assert_eq!(t.studio.name_of(ActionId::Louder), "Louder");
-    let refused = t.reason(ActionId::ShowLane(Lane::Pedal));
-    assert_eq!(refused, Some("Drum tracks only have loudness."));
+    for lane in [Lane::Pedal, Lane::Bend, Lane::Wheel, Lane::Pressure] {
+        let refused = t.reason(ActionId::ShowLane(lane));
+        assert_eq!(refused, Some("Drums have only loudness and swells."));
+    }
     assert_eq!(t.reason(ActionId::ShowLane(Lane::Loudness)), None);
     // The other track still shows its own.
     t.choose_track(0);
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.studio.roll().lane(), Lane::Bend);
     assert!(t.is_visible(t.studio.ids.lane));
+
+    // Its list gives way to the other buttons in a narrow window, where Find still has it.
+    t.choose_track(1);
+    for size in [crate::SMALLEST_WINDOW, (1_280.0, 800.0)] {
+        t.resize(size);
+        for lane in [Lane::Loudness, Lane::Swell] {
+            if size == crate::SMALLEST_WINDOW {
+                assert!(t.choose_in_box(ActionId::ShowLane(lane)));
+            } else {
+                t.choose_from_menu(lane);
+            }
+            assert_eq!(t.studio.roll().lane(), lane, "{size:?}");
+        }
+        t.studio.layout(t.size, &mut t.text);
+        let Rect { x, y, h, .. } = t.areas()[1];
+        t.drag([x + 40.0, y + 1.0], [x + 200.0, y + h - 1.0]);
+        assert!(!t.control_moves(MoveKind::Swell).is_empty());
+        assert!(t.undo());
+    }
 }
 
 #[test]
@@ -232,7 +265,7 @@ fn a_line_is_drawn_under_the_pointer_and_removed_whole() {
 
 #[test]
 fn escape_or_another_track_puts_everything_back() {
-    for lane in [Lane::Pedal, Lane::Bend, Lane::Wheel] {
+    for lane in MOVING {
         for by_key in [true, false] {
             let mut t = Test::with_lane(lane);
             t.studio.add_track(Track::SYNTH, &mut t.text);
@@ -272,7 +305,7 @@ impl Test {
 
 #[test]
 fn a_drag_shows_what_the_song_then_gets() {
-    for lane in [Lane::Pedal, Lane::Bend, Lane::Wheel] {
+    for lane in MOVING {
         let mut t = Test::with_lane(lane);
         for (from, to) in [((1.0, 0.2), (9.0, 0.9)), ((4.0, 0.8), (12.5, 0.1))] {
             let (from, to) = (t.in_lane(from.0, from.1), t.in_lane(to.0, to.1));
@@ -422,4 +455,92 @@ fn another_song_keeps_the_lane_and_shows_its_own_movements() {
     t.studio.layout(t.size, &mut t.text);
     assert_eq!(t.studio.roll().lane(), Lane::Pedal);
     assert_eq!(t.shapes().len(), 0);
+}
+
+#[test]
+fn pressure_is_out_of_the_way_until_something_is_in_it() {
+    let mut t = Test::with_lane(Lane::Loudness);
+    let without = ["Loudness", "Pedal", "Bend", "Wheel", "Swell"].map(MenuItem::new);
+    assert_eq!(t.lanes(), without);
+    // Find brings it up, to draw in.
+    t.show_lane(Lane::Pressure);
+    assert_eq!(t.lanes()[4], MenuItem::new("Pressure"));
+    t.drag_in_lane((2.0, 0.5), (4.0, 0.0));
+    assert_eq!(t.status(), "Pressure: 100%");
+    assert!(t.control_moves(MoveKind::Pressure).len() > 10);
+    assert_eq!(
+        t.lane_menu().face_text(),
+        "Pressure",
+        "the rest is too wide"
+    );
+    t.choose_from_menu(Lane::Loudness);
+    assert_eq!(t.lanes()[4], MenuItem::new("Pressure, in use"));
+    // The one below it is still the one that the menu means.
+    t.choose_from_menu(Lane::Swell);
+    assert_eq!(t.studio.roll().lane(), Lane::Swell);
+    t.choose_from_menu(Lane::Pressure);
+    assert_eq!(t.studio.roll().lane(), Lane::Pressure);
+    assert!(t.undo());
+    t.choose_from_menu(Lane::Loudness);
+    assert_eq!(t.lanes(), without);
+}
+
+#[test]
+fn a_swell_is_drawn_down_from_full() {
+    let mut t = Test::with_lane(Lane::Swell);
+    let volume = t
+        .studio
+        .song()
+        .track(t.studio.tracks.chosen)
+        .unwrap()
+        .info()
+        .volume_db;
+    let before = t.studio.song().clone();
+    // Louder from silence to its full level.
+    t.drag_in_lane((2.0, 0.99), (6.0, 0.01));
+    assert_eq!(t.status(), "Swell: 100%");
+    let points = t.control_moves(MoveKind::Swell);
+    assert!(points[0].1 < 800, "{points:?}");
+    assert!(points.is_sorted_by(|a, b| a.0 < b.0 && a.1 <= b.1));
+    assert_eq!(points.last().unwrap().1, MoveKind::FULL_SWELL);
+    let now = t
+        .studio
+        .song()
+        .track(t.studio.tracks.chosen)
+        .unwrap()
+        .info()
+        .volume_db;
+    assert_eq!(now, volume, "the slider stays");
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+
+    // By keyboard, under the chosen notes.
+    let names = |t: &mut Test| [ActionId::Louder, ActionId::Quieter].map(|it| t.studio.name_of(it));
+    assert_eq!(names(&mut t), ["Swell up", "Swell down"]);
+    t.shortcut('a');
+    t.key_with(Key::Up, COMMAND);
+    assert_eq!(t.control_moves(MoveKind::Swell), [], "it is full already");
+    t.key_with(Key::Down, COMMAND);
+    let points = t.control_moves(MoveKind::Swell);
+    assert_eq!(points.len(), 4);
+    assert!(points[0].1 < MoveKind::FULL_SWELL);
+    assert_eq!(points[1], (2 * STEP, MoveKind::FULL_SWELL));
+    t.key_with(Key::Up, COMMAND);
+    assert_eq!(t.control_moves(MoveKind::Swell), []);
+}
+
+#[test]
+fn the_smallest_window_has_every_lane_from_the_start() {
+    for lane in MOVING {
+        let mut t = Test::with_notes(&[(60, 0, STEP)]);
+        t.resize(crate::SMALLEST_WINDOW);
+        t.show_keys(true);
+        let refused = t.reason(ActionId::ShowLane(lane));
+        assert_eq!(refused, Some("Hide the piano keys first."));
+        t.show_keys(false);
+        assert!(t.choose_in_box(ActionId::ShowLane(lane)));
+        t.studio.layout(t.size, &mut t.text);
+        assert_eq!(t.studio.roll().lane(), lane);
+        assert!(t.areas()[1].h > 0.0, "{lane:?}");
+    }
 }

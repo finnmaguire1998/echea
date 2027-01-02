@@ -61,12 +61,13 @@ pub struct LiveSender {
 impl LiveSender {
     /// Limits pitch and velocity as
     /// [`play_live`](crate::player::PlayerControls::play_live) does. If the queue is full,
-    /// the note is lost. If it was an `End`, or put the pedal or a wheel back to rest,
+    /// the note is lost. If it was an `End`, or put a key, the pedal or a wheel back to rest,
     /// [`LiveKeeper::lost_an_end`] says so. Real-time safe.
     pub fn send(&mut self, note: LiveNote) {
         let ends = match note.action {
             LiveAction::Start { .. } => false,
             LiveAction::End => true,
+            LiveAction::Press(pressure) => pressure == 0,
             LiveAction::Move(movement) => movement.is_rest(),
         };
         let starts = matches!(note.action, LiveAction::Start { .. });

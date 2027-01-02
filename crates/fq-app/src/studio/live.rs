@@ -157,8 +157,8 @@ impl Live {
 
     /// Follows which notes MIDI keyboards hold.
     fn follow_midi_note(&mut self, note: LiveNote) {
-        if let LiveAction::Move(_) = note.action {
-            // Its key only says which keyboard it came from.
+        if let LiveAction::Move(_) | LiveAction::Press(_) = note.action {
+            // No key goes up or down. That of a movement only says which keyboard it came from.
             return;
         }
         self.midi_held.retain(|(key, _)| *key != note.key);
@@ -446,6 +446,11 @@ impl<O: Output> Studio<O> {
         keys.expect("this widget is the on-screen keys")
     }
 
+    /// The piano keys are below the notes.
+    pub(super) fn has_keys_below(&self) -> bool {
+        self.live.shown
+    }
+
     pub(super) fn toggle_keys(&mut self) {
         self.live.shown = !self.live.shown;
         if !self.live.shown {
@@ -727,6 +732,14 @@ impl<O: Output> Studio<O> {
                 self.live.finished.clear();
                 false
             }
+            // The note matters more than how hard its key was pressed.
+            Err(EditError::TooManyMoves | EditError::TooManyMovesToPlay)
+                if !note.pressure.is_empty() =>
+            {
+                self.live.lost_moves = true;
+                let pressure = Vec::new();
+                self.add_note(pass, RecordedNote { pressure, ..note })
+            }
             // The other errors cannot happen, and only cost the one note.
             Err(_) => false,
         }
@@ -737,7 +750,9 @@ impl<O: Output> Studio<O> {
     fn add_moves(&mut self, pass: Pass, moves: &RecordedMoves) -> bool {
         let song = self.history.song();
         let rest = recorder::without_clip(song, moves);
-        let commands = recorder::move_commands(song, moves);
+        let mut added = self.live.added.iter();
+        let added = added.find(|(track, _)| *track == moves.track);
+        let commands = recorder::move_commands(song, moves, added.map(|(_, clip)| *clip));
         let rest = rest.into_iter().map(|moves| (pass, moves));
         self.live.waiting.extend(rest);
         if commands.is_empty() {
@@ -765,6 +780,7 @@ impl<O: Output> Studio<O> {
         self.live.step = Some((pass, id));
         for command in commands {
             if let Command::AddNote(clip, ..)
+            | Command::AddMovingNote(clip, ..)
             | Command::SetMoves(clip, ..)
             | Command::ChangeClip(clip, ..) = command
             {
@@ -811,7 +827,7 @@ impl<O: Output> Studio<O> {
         self.live.set = None;
         self.live.ending = None;
         self.live.recorder.clear();
-        self.live.recorder.release_controls();
+        self.live.recorder.forget_controls();
         self.live.memory.clear();
         self.live.finished.clear();
         self.live.waiting.clear();
@@ -929,7 +945,7 @@ fn into_song(song: &Song, kept: &Kept) -> Result<Added, EditError> {
         let Recorded::Moves(moves) = recorded else {
             continue;
         };
-        let commands = recorder::move_commands(copy.song(), moves);
+        let commands = recorder::move_commands(copy.song(), moves, own);
         if !commands.is_empty() {
             copy.apply_to(None, &commands)?;
             added.commands.extend(commands);

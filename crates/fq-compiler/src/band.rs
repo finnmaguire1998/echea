@@ -13,9 +13,10 @@
 //! The metronome is one more player and channel, while it is on or counts in. A file that is
 //! being heard before it is used has some nodes of its own. See [`file`](crate::file).
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click, Kind};
@@ -35,6 +36,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
+use fq_engine::swell::Pedals;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -224,6 +226,7 @@ pub(crate) fn playback_with(
         old_news: VecDeque::new(),
         failed: Vec::new(),
         watched: None,
+        pedals: TrackPedals::new(),
     };
     Playback {
         engine,
@@ -309,7 +312,13 @@ pub struct Band {
     failed: Vec<(Option<TrackId>, String)>,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// Where the volume and expression pedals of each track were left.
+    pedals: TrackPedals,
 }
+
+/// Where the volume and expression pedals of each track were left. A new band can carry on from
+/// those of the last one.
+pub type TrackPedals = BTreeMap<TrackId, Arc<Pedals>>;
 
 /// A sound that is being tried, and what still has to be played.
 struct Audition {
@@ -1027,8 +1036,20 @@ impl Band {
         // The metronome belongs to no song.
         let tracks = self.members.iter_mut().filter(|m| m.track.is_some());
         tracks.for_each(|member| member.replaced = true);
+        // Each song starts at full level.
+        self.pedals.clear();
         // The new tracks have nothing to do with a fault in the old ones.
         self.failed.retain(|(track, _)| track.is_none());
+    }
+
+    /// Where the pedals of each track were left.
+    pub fn pedals(&self) -> &TrackPedals {
+        &self.pedals
+    }
+
+    /// Carries on from there. Only for a new band, before its first update.
+    pub fn set_pedals(&mut self, pedals: TrackPedals) {
+        self.pedals = pedals;
     }
 
     /// Turns the metronome on or off. The next [`update`](Self::update) sends it. It is no
@@ -1560,7 +1581,7 @@ impl Band {
     ) -> Member {
         let rate = self.sample_rate.into();
         let (most, conductor) = (self.max_frames, &self.conductor);
-        let (player, mut player_controls) = if track.is_some() && kind != Track::RACK {
+        let (mut player, mut player_controls) = if track.is_some() && kind != Track::RACK {
             let notes = Box::new(Arpeggiator::new());
             Player::with_note_device(rate, most, device, notes, conductor)
         } else {
@@ -1569,6 +1590,9 @@ impl Band {
         if self.rubbing {
             // Its queue is new, so there is room.
             let _ = player_controls.set_rubbing(true);
+        }
+        if let Some(track) = track {
+            player.follow_pedals(Arc::clone(self.pedals.entry(track).or_default()));
         }
         let note_device = player_controls.note_descriptor();
         let note_controls = note_device.map(|device| new_controls(&device.parameters));
@@ -2305,6 +2329,7 @@ mod tests {
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. }
                     | DeviceEvent::Cut => {}
                 }
@@ -4484,6 +4509,48 @@ mod tests {
         // Switched off, it does nothing. Another track's effects are not watched.
         song.apply(Command::SwitchEffect(effect, false)).unwrap();
         assert_eq!(take(&song, Some(bass)).0, Some(Reading::default()));
+    }
+
+    #[test]
+    fn a_swell_acts_before_the_effects_of_its_track() {
+        let loudest_after_swell = |has_echo: bool| {
+            let mut song = Song::default();
+            let (track, _) = song.tracks().next().unwrap();
+            let (clip, _) = song.first_clip(track).unwrap();
+            let note = Note {
+                pitch: 60,
+                start: 0,
+                length: 32 * TICKS_PER_SIXTEENTH,
+                velocity: 100,
+            };
+            let add = Command::AddNote(clip, song.new_note_id(), note);
+            song.apply(add).unwrap();
+            // Silent from the second sixteenth, while the note goes on.
+            let down = 2 * TICKS_PER_SIXTEENTH;
+            let set = Command::SetMoves(
+                clip,
+                fq_model::MoveKind::Swell,
+                down..32 * TICKS_PER_SIXTEENTH,
+                vec![(down, 0)],
+            );
+            song.apply(set).unwrap();
+            if has_echo {
+                let echo = Box::new(Effect::new(fq_devices::echo::ID));
+                let id = song.new_device_id();
+                let add = Command::AddEffect(Chain::Track(track), id, 0, echo);
+                song.apply(add).unwrap();
+            }
+            let synth = |_, _: &_| Box::new(fq_devices::synth::Synth::new()) as _;
+            let rate = 48_000;
+            let (left, _) =
+                render_offline(&song, &Sounds::default(), 0, synth, rate, 256, 48_000).unwrap();
+            // A sixteenth is 6,000 samples, and it takes 20 ms to get there.
+            let part = &left[13_000..];
+            part.iter().fold(0.0_f32, |most, x| most.max(x.abs()))
+        };
+        assert_eq!(loudest_after_swell(false), 0.0);
+        // What was heard before still echoes.
+        assert!(loudest_after_swell(true) > 0.01);
     }
 
     #[test]
