@@ -385,9 +385,8 @@ impl Shell {
         let key_follows = |whole: f32, last: f32| {
             ((width - whole) / 2.0).round() + whole + last + parts.key.width <= right - ROOM_TO_GRAB
         };
-        let gives_way = |item: &&BarItem| {
-            item.id == parts.bar_gives_way || item.id == parts.speed_menu
-        };
+        let gives_way =
+            |item: &&BarItem| item.id == parts.bar_gives_way || item.id == parts.speed_menu;
         let spare = items.iter().filter(gives_way);
         let spare: f32 = spare.map(|item| item.width + parts.key.gap).sum();
         let last = items.last().map_or(0.0, |item| item.gap);

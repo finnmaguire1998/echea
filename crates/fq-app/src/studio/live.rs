@@ -466,12 +466,12 @@ impl<O: Output> Studio<O> {
             // Nothing has begun yet, so this is Stop.
             return self.toggle_playing();
         }
+        if self.sound.is_waiting() {
+            // Nor here. Before the next check, as this one counts as recording.
+            return self.toggle_playing();
+        }
         if self.live.is_recording() {
             return self.stop_recording();
-        }
-        if self.sound.is_waiting() {
-            // Nor here.
-            return self.toggle_playing();
         }
         self.stop_rubbing();
         // Before anything is recorded, so that it is heard where it was asked for.

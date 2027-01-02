@@ -731,7 +731,9 @@ impl MenuButton {
         let mut scroll = self.scroll;
         let top = |index| {
             let item = self.rows().nth(index).map(|(_, top, _)| top);
-            let boxes = self.boxes_top().filter(|_| self.boxes_index() == Some(index));
+            let boxes = self
+                .boxes_top()
+                .filter(|_| self.boxes_index() == Some(index));
             item.or(boxes).or(self.level_top())
         };
         if let Some(top) = self.reveal.and_then(top) {
@@ -2846,5 +2848,4 @@ mod tests {
         assert_eq!(actions(click(&mut f, point)), [Action::BoxClicked(2)]);
         assert!(f.tree.get::<MenuButton>(id).unwrap().is_open());
     }
-
 }

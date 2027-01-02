@@ -1659,7 +1659,10 @@ mod tests {
             let (one, two) = (one.log.lock().unwrap(), two.log.lock().unwrap());
             // Until others joined, the second had the clicks.
             let notes = |log: &Log| -> Vec<_> {
-                let notes = log.starts.iter().filter(|(_, pitch)| *pitch < CLICKS.pitches[1]);
+                let notes = log
+                    .starts
+                    .iter()
+                    .filter(|(_, pitch)| *pitch < CLICKS.pitches[1]);
                 notes.copied().collect()
             };
             assert_eq!(notes(&one), notes(&two), "round {round}");

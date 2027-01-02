@@ -215,11 +215,7 @@ fn playback_is_in_the_middle_of_the_window() {
             let rect = |id| t.studio.tree.rect(id);
             // The menu of speeds ends the middle, where the bar has room for it.
             let speed = t.studio.ids.speed_menu;
-            let last = if t.is_visible(speed) {
-                speed
-            } else {
-                tempo
-            };
+            let last = if t.is_visible(speed) { speed } else { tempo };
             let (left, right) = (rect(play).x, rect(last).x + rect(last).w);
             let off = (left + right - size.0) / 2.0;
             // In the smallest window, the buttons beside Record and the key's icon leave too
@@ -1017,13 +1013,23 @@ fn hints_and_messages_fit_the_smallest_window() {
     .map(&mut width);
     let empty = width(t.studio.status());
     t.studio.toggle_recording();
-    let recording = width(&t.studio.live.hint(false, false, (48, 71), false, false).unwrap());
+    let recording = width(
+        &t.studio
+            .live
+            .hint(false, false, (48, 71), false, false)
+            .unwrap(),
+    );
     t.studio.toggle_playing();
     t.show_keys(true);
     // In every octave.
     let hints = (0..=108).step_by(12).map(|first: u8| {
         let range = (first, (first + 23).min(127));
-        width(&t.studio.live.hint(false, false, range, false, false).unwrap())
+        width(
+            &t.studio
+                .live
+                .hint(false, false, range, false, false)
+                .unwrap(),
+        )
     });
     let keys = hints.fold(0.0, f32::max);
     t.show_keys(false);

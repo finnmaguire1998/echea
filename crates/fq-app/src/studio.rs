@@ -1692,7 +1692,9 @@ impl<O: Output> Studio<O> {
 
     fn folded_record_items(&mut self, rub: (bool, bool)) -> Option<Folded> {
         let speed = (self.sound.speed(), self.can_slow_down());
-        self.shell().is_bar_folded().then_some(Folded { rub, speed })
+        self.shell()
+            .is_bar_folded()
+            .then_some(Folded { rub, speed })
     }
 
     /// Plays the song slower, or at its tempo again. It is no part of the song.
@@ -2633,7 +2635,9 @@ fn record_items(chosen: u8, folded: Option<Folded>) -> Vec<MenuItem> {
         let (on, can) = rub;
         let rub = MenuItem::new("Rub out").ticked(on).line_above();
         let rub = if can { rub } else { rub.disabled() };
-        let speeds = speed_items(speed.0, speed.1).into_iter().zip(actions::SPEEDS);
+        let speeds = speed_items(speed.0, speed.1)
+            .into_iter()
+            .zip(actions::SPEEDS);
         let speeds = speeds.map(|(item, percent)| {
             let name = format!("Speed: {}", actions::speed_name(percent));
             let named = MenuItem::new(name).ticked(item.is_ticked());
@@ -2758,7 +2762,10 @@ fn speed_about(usable: bool) -> &'static str {
 /// Shows that the song plays slower, and puts it back.
 fn slow_button(percent: u8) -> Button {
     let name = actions::speed_name(percent);
-    lit_if(true, Button::new(name).about("Press to play at full speed again."))
+    lit_if(
+        true,
+        Button::new(name).about("Press to play at full speed again."),
+    )
 }
 
 fn undo_button(shortcuts: &Shortcuts) -> Button {
@@ -3145,6 +3152,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod practise_tests;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]

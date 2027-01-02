@@ -72,7 +72,10 @@ fn parse(text: &str) -> Option<Clicks> {
     let mut pattern = ClickPattern::default();
     let mut start_on_note = false;
     if let Some(parts) = words.next() {
-        pattern.parts = parts.parse().ok().filter(|n| (1..=MOST_PARTS).contains(n))?;
+        pattern.parts = parts
+            .parse()
+            .ok()
+            .filter(|n| (1..=MOST_PARTS).contains(n))?;
         let mut letters = words.next()?.chars();
         for beat in &mut pattern.beats {
             let letter = letters.next()?;

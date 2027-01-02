@@ -163,3 +163,21 @@ fn a_midi_file_dropped_on_a_sound_track_gets_its_own_and_leaves_the_tempo() {
     // Another tempo would move the sounds that are there.
     assert_eq!(song.tempo(), before.tempo());
 }
+
+#[test]
+fn a_song_with_sound_files_cannot_be_slowed_down() {
+    let folder = Folder::new();
+    let (project, _) = saved(&folder, &recording());
+    let mut t = open(&folder, project);
+    t.studio.update();
+    t.do_it(ActionId::Speed(50));
+    assert_eq!(t.studio.sound.speed(), 100);
+    let menu = t.studio.ids.speed_menu;
+    let menu = t.studio.tree.get::<fq_ui::menu::MenuButton>(menu).unwrap();
+    let usable: Vec<_> = menu
+        .items()
+        .iter()
+        .filter(|item| !item.is_disabled())
+        .collect();
+    assert_eq!(usable.len(), 1, "only Full: {usable:?}");
+}

@@ -19,7 +19,6 @@ use std::ops::{Range, RangeInclusive};
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click, Kind};
-use fq_engine::live::Starts;
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
 use fq_engine::conductor::{Conductor, ConductorControls};
@@ -27,6 +26,7 @@ use fq_engine::dealer::Dealer;
 use fq_engine::device::{Device, DeviceKind};
 use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
 use fq_engine::live::LiveReceiver;
+use fq_engine::live::Starts;
 use fq_engine::meter::{Peak, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
 use fq_engine::plan::{GraphSpec, Node, NodeId, compile};
@@ -3209,7 +3209,10 @@ mod tests {
             let step = step / f64::from(parts);
             for pair in ears.clicks.windows(2).skip(1) {
                 let apart = (pair[1] - pair[0]) as f64;
-                assert!((apart - step).abs() <= 1.0, "{parts}: {apart} is not {step}");
+                assert!(
+                    (apart - step).abs() <= 1.0,
+                    "{parts}: {apart} is not {step}"
+                );
             }
         }
     }
