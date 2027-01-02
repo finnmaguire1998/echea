@@ -621,8 +621,8 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
     let word = trouble_of(silent)?;
     Some(match silent {
         [one] => format!(
-            "Exported, but “{}” is silent because its sound is {word}.",
-            drop::short(&one.name)
+            "Exported, but “{}” is silent: its sound is {word}.",
+            drop::shorter(&one.name)
         ),
         _ => {
             let pads = silent.iter().filter(|one| one.is_pad).count();
@@ -632,11 +632,26 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
                 _ => "tracks and pads",
             };
             format!(
-                "Exported, but {} {what} are silent because their sounds are {word}.",
+                "Exported, but {} {what} are silent: sounds are {word}.",
                 silent.len()
             )
         }
     })
+}
+
+/// The longest of each thing that can be said about an export that left something out.
+#[cfg(test)]
+pub fn silent_examples(name: &str) -> [String; 2] {
+    let silent = |is_pad, trouble| Silent {
+        name: name.into(),
+        is_pad,
+        sound: name.into(),
+        trouble,
+    };
+    let one = [silent(false, Trouble::Damaged)];
+    let mut many = vec![silent(false, Trouble::Missing); 10];
+    many.extend(vec![silent(true, Trouble::Damaged); 10]);
+    [&one[..], &many].map(|silent| exported_text(silent).expect("something is silent"))
 }
 
 /// Why there is nothing to export, if that is because of sounds that cannot be played.

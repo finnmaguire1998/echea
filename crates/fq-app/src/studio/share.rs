@@ -98,7 +98,7 @@ impl<O: Output> Studio<O> {
         let Some((choice, place)) = chosen.zip(self.sharing.last.clone()) else {
             return;
         };
-        let name = crate::drop::short(&file_name(&place));
+        let name = crate::drop::shorter(&file_name(&place));
         if place.is_file() {
             self.sharing.uploading = name;
             self.sharing.asked = Some(choice(place));
@@ -125,6 +125,11 @@ impl<O: Output> Studio<O> {
             "The browser didn't open. You can upload the file at soundcloud.com.".into()
         };
         self.say_of_sharing(news);
+    }
+
+    #[cfg(test)]
+    pub(super) fn sharing_uploads_for_test(&mut self, name: &str) {
+        self.sharing.uploading = crate::drop::shorter(name);
     }
 
     /// Where the Mac's sharing menu opens from, in the studio's points.

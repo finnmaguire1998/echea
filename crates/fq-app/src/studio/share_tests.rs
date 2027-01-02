@@ -270,3 +270,48 @@ fn the_song_keeps_playing_while_the_menu_is_open() {
     t.choose_share(SEND);
     assert!(t.studio.is_playing());
 }
+
+#[test]
+fn what_share_says_fits_the_smallest_window() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.resize(crate::SMALLEST_WINDOW);
+    // As long as a name can be shown, and then some.
+    let name = "A very long name of a song, second take.wav";
+    export(&mut t, &folder, name);
+    assert!(t.shows_share());
+    let beside = t.studio.tree.rect(t.studio.ids.status).w;
+    let level = Level {
+        loudness: -23.5,
+        peak: 12.5,
+    };
+    let loudness = exported_text(Duration::from_secs(1_200), Some(level));
+    let silent = dropping::silent_examples(name);
+    let mut said = vec![loudness];
+    said.extend(silent);
+    // Without a button.
+    t.studio.upload_opened(false);
+    t.studio.update();
+    t.studio.layout(t.size, &mut t.text);
+    let alone = t.studio.tree.rect(t.studio.ids.status).w;
+    let mut after = vec![t.studio.status().to_owned()];
+    fs::remove_file(folder.join(name)).unwrap();
+    t.studio.run(ActionId::ShareLast, false, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    t.choose_share(REVEAL);
+    t.studio.update();
+    after.push(t.studio.status().to_owned());
+    t.studio.sharing_uploads_for_test(name);
+    t.studio.upload_opened(true);
+    t.studio.update();
+    after.push(t.studio.status().to_owned());
+    for (messages, room) in [(said, beside), (after, alone)] {
+        for message in messages {
+            let width = t
+                .text
+                .layout(&message, fq_ui::look::SMALL_TEXT, None)
+                .width();
+            assert!(width <= room, "{width} > {room}: {message}");
+        }
+    }
+}

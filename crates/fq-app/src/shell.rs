@@ -32,7 +32,7 @@ const STATUS_HEIGHT: f32 = 28.0;
 /// Low enough for a whole focus ring above the bottom of the window.
 const STATUS_CONTROL: f32 = STATUS_HEIGHT - 2.0 * look::RING_REACH;
 pub const START_EMPTY_WIDTH: f32 = 88.0;
-pub const SHARE_WIDTH: f32 = 56.0;
+pub const SHARE_WIDTH: f32 = 52.0;
 /// The button at the left of the status line.
 pub const KEYS_WIDTH: f32 = 46.0;
 /// The button that shows the sound output, in a window this wide or wider.
@@ -535,7 +535,12 @@ impl Shell {
             // Close, so that the news of an export fits in the smallest window.
             room = (room - LEAST_GAP - button).max(0.0);
         }
-        place(ctx, parts.status, left, room);
+        // A narrow window has no room to spare between "Keys" and that news.
+        let closer = match self.share && window.w < WIDE_STATUS {
+            true => GAP - LEAST_GAP,
+            false => 0.0,
+        };
+        place(ctx, parts.status, left - closer, room + closer);
     }
 }
 
