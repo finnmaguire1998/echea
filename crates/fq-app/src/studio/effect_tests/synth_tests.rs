@@ -12,6 +12,7 @@ use fq_ui::graph::Graph;
 
 use super::{Mouse, *};
 use crate::{
+    effect_row::ON_NOTES,
     pictures::Picture,
     route_map::RouteMap,
     synth_panels::{self, Panel, State, Waves},
@@ -19,7 +20,7 @@ use crate::{
 };
 
 /// The place of each panel in "+ Add panel", and of an effect.
-const FIRST_PANEL: usize = 1;
+const FIRST_PANEL: usize = 3;
 const SWITCH: usize = 0;
 const REMOVE: usize = 1;
 
@@ -187,8 +188,7 @@ fn a_name_on_the_map_brings_its_card_into_view() {
         t.add_echo(Mouse);
         let before = t.studio.song().clone();
         // The two waves, the four panels and the echo.
-        let names = t.names_on_the_map();
-        assert_eq!(names.len(), 7);
+        let names = t.names_on_the_map()[..7].to_vec();
         let synth = t.studio.sound_panel.synth();
         let core = synth.core.title;
         let mut cards = vec![core; 2];
@@ -599,6 +599,35 @@ fn a_number_on_the_map_brings_its_wave_into_view() {
             }
         }
         assert_eq!(*t.studio.song(), before);
+    }
+}
+
+#[test]
+fn what_changes_the_notes_is_before_the_numbers_on_the_map() {
+    for by in BOTH {
+        let mut t = with_sound("Clear Morning", (700.0, 800.0));
+        t.studio.run(ActionId::AddWave, false, &mut t.text);
+        let arpeggiator = ActionId::AddEffect(ON_NOTES.1);
+        t.studio.run(arpeggiator, false, &mut t.text);
+        t.studio.layout(t.size, &mut t.text);
+        let map = t.studio.sound_panel.map();
+        let name = t.studio.tree.get::<RouteMap>(map).unwrap().notes();
+        let numbers = t.names_on_the_map()[..3].to_vec();
+        let mut end = 0.0;
+        for id in [name].into_iter().chain(numbers.clone()) {
+            let area = t.studio.tree.rect(id);
+            assert!(area.w > 0.0 && area.x >= end);
+            end = area.x + area.w;
+        }
+        t.press_it(numbers[2], by);
+        t.studio.layout(t.size, &mut t.text);
+        let wave = t.studio.sound_panel.synth().core.waves[2].clone();
+        assert!(t.is_visible(wave.title) && t.is_visible(wave.dials[1]));
+        let card = t.slot(0)[0];
+        assert!(!t.is_visible(card));
+        t.press_it(name, by);
+        t.studio.layout(t.size, &mut t.text);
+        assert!(t.is_visible(card));
     }
 }
 

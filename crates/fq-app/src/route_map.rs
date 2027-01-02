@@ -1,5 +1,5 @@
-//! The way that a synth's sound takes, above its cards: the waves, each panel and effect, and
-//! the speakers. A press on a name brings its card into view.
+//! The way that a synth's sound takes, above its cards: what changes the notes, the waves, each
+//! panel and effect, and the speakers. A press on a name brings its card into view.
 //!
 //! With two waves, a panel for only one is on the line of that wave, and the two lines meet
 //! after the last of those. With more there is one line, which starts with a number for each
@@ -17,6 +17,7 @@ use fq_ui::{
 use crate::{
     card::Name,
     control::drop_in,
+    effect_row::ON_NOTES,
     shell::MARGIN,
     song_area::draw_text,
     synth_panels::{State, WAVE_NAMES, Waves},
@@ -39,7 +40,7 @@ const SPEAKERS: &str = "Speakers";
 const MORE: &str = "…";
 /// Before the numbers of more than two waves, how far apart those are, and what follows them.
 const WAVES: &str = "Waves";
-const NUMBERS_AT: f32 = MARGIN + 8.0;
+const BEFORE_TITLE: f32 = 8.0;
 const BEFORE_NUMBERS: f32 = 6.0;
 const BETWEEN_NUMBERS: f32 = 2.0;
 const AFTER_NUMBERS: f32 = 4.0;
@@ -66,6 +67,10 @@ pub enum Place {
 }
 
 pub struct RouteMap {
+    /// What changes the notes, before the waves.
+    notes: WidgetId,
+    /// Whether that is on, or `None` if the track has none.
+    notes_on: Option<bool>,
     /// The names of the two waves, and then as many as have been needed.
     names: Vec<WidgetId>,
     /// How many of them are for the panels and effects of this track.
@@ -81,12 +86,15 @@ pub struct RouteMap {
     only: Vec<Option<usize>>,
     /// The last layout placed these, from the map's own left.
     boxes: Vec<Rect>,
+    /// The same for what changes the notes.
+    notes_box: Option<Rect>,
     /// Where the lines of the waves begin, where they turn to each other, and where they meet.
     meets: [f32; 3],
     /// Where each line after that is.
     lines: Vec<[f32; 2]>,
     /// Before the numbers.
     title: Option<TextLayout>,
+    title_at: f32,
     speakers: Option<TextLayout>,
     speakers_at: f32,
     more: Option<TextLayout>,
@@ -103,6 +111,9 @@ impl RouteMap {
         button: impl FnOnce(&mut Tree, WidgetId) -> WidgetId,
     ) -> (WidgetId, WidgetId) {
         let map = Self {
+            notes: parent,
+            notes_on: None,
+            notes_box: None,
             names: Vec::new(),
             count: 0,
             add: parent,
@@ -114,39 +125,45 @@ impl RouteMap {
             meets: [0.0; 3],
             lines: Vec::new(),
             title: None,
+            title_at: 0.0,
             speakers: None,
             speakers_at: 0.0,
             more: None,
             more_at: None,
         };
         let id = tree.add(parent, map);
+        let notes = tree.add(id, Name::new(ON_NOTES.0));
         let numbers = array::from_fn(|wave| tree.add(id, WaveButton::number(wave)));
         let waves = [0, 1].map(|wave| tree.add(id, Name::new(WAVE_NAMES[wave])));
         let add = button(tree, id);
         let map = tree.get_mut::<Self>(id).expect("the map was just added");
-        (map.names, map.numbers, map.add) = (waves.into(), numbers, add);
+        (map.notes, map.names) = (notes, waves.into());
+        (map.numbers, map.add) = (numbers, add);
         (id, add)
     }
 
-    /// Shows these stops after the waves. Returns whether anything changed.
+    /// Shows these stops after the waves. `notes` is whether what changes the notes is on, if
+    /// there is any. Returns whether anything changed.
     pub fn show(
         tree: &mut Tree,
         id: WidgetId,
-        color: u8,
+        (color, notes): (u8, Option<bool>),
         waves: [State; MOST_WAVES],
         stops: &[Stop],
     ) -> bool {
-        let map = |tree: &mut Tree| -> Option<(Vec<WidgetId>, WidgetId, [WidgetId; MOST_WAVES])> {
-            let map = tree.get_mut::<Self>(id)?;
-            Some((map.names.clone(), map.add, map.numbers))
-        };
-        let Some((mut names, add, numbers)) = map(tree) else {
+        let Some(map) = tree.get_mut::<Self>(id) else {
             return false;
         };
+        let (mut names, add, notes_name) = (map.names.clone(), map.add, map.notes);
+        let numbers = map.numbers;
+        let mut changed = std::mem::replace(&mut map.notes_on, notes) != notes;
         while names.len() < stops.len() + 2 {
             names.push(tree.add(id, Name::new("")));
             // The button stays last for Tab.
-            tree.move_child(add, numbers.len() + names.len());
+            tree.move_child(add, 1 + numbers.len() + names.len());
+        }
+        if let Some((name, on)) = tree.get_mut::<Name>(notes_name).zip(notes) {
+            changed |= name.show(ON_NOTES.0, on);
         }
         let has_lines = has_two_lines(&waves);
         let only = |stop: &Stop| {
@@ -154,7 +171,6 @@ impl RouteMap {
             waves.iter().position(|has| *has)
         };
         let only: Vec<_> = stops.iter().map(only).collect();
-        let mut changed = false;
         for (wave, (id, state)) in numbers.into_iter().zip(waves).enumerate() {
             let number = tree.get_mut::<WaveButton>(id);
             let number = number.expect("this widget is a number");
@@ -193,9 +209,18 @@ impl RouteMap {
         Some(place.checked_sub(2).map_or(Place::Waves, Place::Stop))
     }
 
-    /// Puts the names of two waves below each other, or the numbers of more in a line. Returns
-    /// where they end.
-    fn lay_waves(&mut self, ctx: &mut LayoutCtx, middle: f32) -> f32 {
+    /// How long the lines are from what changes the notes to the waves.
+    fn after_notes(&self) -> f32 {
+        if has_two_lines(&self.waves) {
+            MEET
+        } else {
+            LINE
+        }
+    }
+
+    /// Puts the names of two waves below each other, or the numbers of more in a line. They
+    /// start at `from`. Returns where they end.
+    fn lay_waves(&mut self, ctx: &mut LayoutCtx, from: f32, middle: f32) -> f32 {
         let any = Size::new(f32::INFINITY, WAVE);
         if has_two_lines(&self.waves) {
             let waves = [self.names[0], self.names[1]];
@@ -203,13 +228,14 @@ impl RouteMap {
             let wave = widths[0].max(widths[1]);
             for (id, way) in waves.iter().zip([-1.0, 1.0]) {
                 let y = middle + way * APART - WAVE / 2.0;
-                drop_in(ctx, *id, Size::new(wave, WAVE), MARGIN, y);
+                drop_in(ctx, *id, Size::new(wave, WAVE), from, y);
             }
-            return MARGIN + wave;
+            return from + wave;
         }
         let shape = || ctx.text.layout(WAVES, look::STRONG_TEXT, None);
         let title = self.title.get_or_insert_with(shape).width();
-        let mut x = NUMBERS_AT + title + BEFORE_NUMBERS;
+        self.title_at = from + BEFORE_TITLE;
+        let mut x = self.title_at + title + BEFORE_NUMBERS;
         for (id, state) in self.numbers.iter().zip(self.waves) {
             if state != State::Hidden {
                 let width = ctx.layout_child(*id, any).w;
@@ -218,6 +244,11 @@ impl RouteMap {
             }
         }
         x - BETWEEN_NUMBERS + AFTER_NUMBERS
+    }
+
+    /// The name of what changes the notes.
+    pub fn notes(&self) -> WidgetId {
+        self.notes
     }
 
     #[cfg(test)]
@@ -267,7 +298,18 @@ impl Widget for RouteMap {
         let speakers = self.speakers.get_or_insert_with(|| shape(SPEAKERS)).width();
         let more = self.more.get_or_insert_with(|| shape(MORE)).width();
 
-        let mut x = self.lay_waves(ctx, middle);
+        let notes_end = self.notes_on.map(|_| {
+            let any = Size::new(f32::INFINITY, STOP);
+            let size = Size::new(ctx.layout_child(self.notes, any).w, STOP);
+            let y = middle - STOP / 2.0;
+            drop_in(ctx, self.notes, size, MARGIN, y);
+            self.notes_box = Some(Rect::new(MARGIN, y, size.w, STOP));
+            MARGIN + size.w + self.after_notes()
+        });
+        if notes_end.is_none() {
+            self.notes_box = None;
+        }
+        let mut x = self.lay_waves(ctx, notes_end.unwrap_or(MARGIN), middle);
         let start = x;
         // How much room the lines of two waves need to meet.
         let room_to_meet = if has_two_lines(&self.waves) {
@@ -349,6 +391,17 @@ impl Widget for RouteMap {
             });
         };
         let strong = theme.track(self.color);
+        if let Some(place) = self.notes_box {
+            let from = place.x + place.w;
+            if has_two_lines(&self.waves) {
+                for way in [-APART, APART] {
+                    let to = from + MEET - GAP / 4.0;
+                    line([from, 0.0], [to, way], theme.faint_text());
+                }
+            } else {
+                line([from, 0.0], [from + LINE, 0.0], theme.faint_text());
+            }
+        }
         let [start, turn, end] = self.meets;
         let bend = turn + MEET / 3.0;
         let lines = [-APART, APART].into_iter().zip(self.waves).enumerate();
@@ -364,7 +417,7 @@ impl Widget for RouteMap {
         for [from, to] in &self.lines {
             line([*from, 0.0], [*to, 0.0], strong);
         }
-        for place in &self.boxes {
+        for place in self.notes_box.iter().chain(&self.boxes) {
             scene.push(Primitive::Quad {
                 rect: Rect::new(area.x + place.x, area.y + place.y, place.w, place.h),
                 radius: look::RADIUS,
@@ -375,7 +428,7 @@ impl Widget for RouteMap {
         }
         let words = |x: f32| Rect::new(area.x + x, area.y, area.w, area.h);
         if let Some(text) = self.title.as_ref().filter(|_| !has_two_lines(&self.waves)) {
-            draw_text(scene, text, words(NUMBERS_AT), theme.text());
+            draw_text(scene, text, words(self.title_at), theme.text());
         }
         if let Some(text) = &self.speakers {
             draw_text(scene, text, words(self.speakers_at), theme.faint_text());

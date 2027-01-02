@@ -304,8 +304,13 @@ fn check_every_button(t: &mut Test) {
         let synth = row.synth();
         left_out.extend(synth.panels.iter().map(|panel| panel.menu));
         left_out.extend(synth.core.waves.iter().filter_map(|wave| wave.menu));
-        // The two titles in this list do nothing.
-        titles.extend(row.add_panel().iter().flat_map(|id| [(*id, 0), (*id, 5)]));
+        // The three titles in this list do nothing.
+        let buttons = row.add_panel();
+        titles.extend(
+            buttons
+                .iter()
+                .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
+        );
     }
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
