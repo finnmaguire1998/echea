@@ -376,7 +376,8 @@ struct Notes {
 /// pedal makes them. Each that ends while it is down is held until it comes up, or until the
 /// next note of the same pitch.
 ///
-/// Last of all, the [`Swing`](fq_model::Swing) of the song moves both ends of each.
+/// Last of all, the [`Swing`](fq_model::Swing) of the track, or else of the song, moves both
+/// ends of each.
 pub fn track_notes(song: &Song, track: TrackId) -> Vec<PatternNote> {
     heard_notes(song, track).0
 }
@@ -384,7 +385,7 @@ pub fn track_notes(song: &Song, track: TrackId) -> Vec<PatternNote> {
 /// As [`track_notes`], and how these notes move by themselves.
 pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec<PatternSlide>) {
     let (mut heard, mut slides) = (Vec::new(), Vec::new());
-    let swing = song.swing();
+    let swing = song.swing_of(track);
     let Some(track) = song.track(track) else {
         return (heard, slides);
     };
@@ -2622,6 +2623,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_track_with_a_swing_of_its_own_is_heard_with_that_one_only() {
+        let (straight, _) = by_hand(|tick| tick);
+        let track = first(&straight);
+        let own = |song: &Song, swing| {
+            let mut song = song.clone();
+            song.apply(Command::SetTrackSwing(track, swing)).unwrap();
+            song
+        };
+        let grid = GridSize::Sixteenth;
+        let medium = Swing { grid, late: 3_226 };
+        let swung_song = swung(&straight, grid, 3_226);
+        let (song_swung, own_swung) = (render(&swung_song, 256), {
+            render(&own(&straight, Some(medium)), 256)
+        });
+        // The track's own swing sounds as the song's does.
+        assert!(own_swung == song_swung);
+        // Straight on the track, the song's swing is not heard.
+        let before = render(&straight, 256);
+        assert!(before != song_swung);
+        assert!(render(&own(&swung_song, Some(Swing::STRAIGHT)), 256) == before);
+        // Following the song again, it is as it was before.
+        let there = own(&own(&swung_song, Some(Swing::STRAIGHT)), None);
+        assert!(render(&there, 256) == song_swung);
     }
 
     #[test]

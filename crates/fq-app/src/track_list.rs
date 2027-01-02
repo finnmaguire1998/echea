@@ -8,10 +8,11 @@ use std::{cell::RefMut, collections::BTreeSet, ops::Range};
 
 use fq_devices::drum_kit;
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextStyle, TextSystem};
-use fq_model::{PresetId, Song, Track, TrackId, TrackInfo};
+use fq_model::{PresetId, Song, Swing, Track, TrackId, TrackInfo};
 use fq_ui::{
     accesskit,
     button::Button,
+    help::Help,
     icon::Icon,
     look,
     menu::{MenuButton, MenuItem},
@@ -33,6 +34,7 @@ use crate::{
     shell::{MARGIN, STRIP},
     song_area::{Parts, STRIP_INSET, SongArea, TrackMenu, draw_text},
     sound_panel::sound_name,
+    swing,
     timeline::{RULER, RowView, Ruler, Shared, Timeline},
 };
 
@@ -80,12 +82,13 @@ const NAME_IN_STATUS: usize = 24;
 pub const FULL: &str = "A song can have 16 tracks for now.";
 
 /// What a row's menu has, in its order.
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 6] = [
     Choice::Rename,
     Choice::Duplicate,
     Choice::Up,
     Choice::Down,
     Choice::Delete,
+    Choice::Swing,
 ];
 
 /// What "Add track" has, in its order: the name and type of each instrument.
@@ -101,6 +104,8 @@ pub enum Choice {
     Duplicate,
     Up,
     Down,
+    /// Opens the list of swings.
+    Swing,
     Delete,
 }
 
@@ -351,6 +356,7 @@ impl TrackList {
             let name = tree.get_mut::<Name>(row.name);
             let name = name.expect("this widget is a name");
             name.show(track, !is_heard(&self.solo, id, info));
+            name.show_swing(track.swing());
             name.key = (id.number() % 256) as u8;
             if old.get(place).is_none_or(|old| old.muted != info.muted) {
                 let button = tree.get_mut(row.mute);
@@ -359,7 +365,12 @@ impl TrackList {
             let volume = tree.get_mut::<Volume>(row.volume);
             let volume = volume.expect("this widget is a volume");
             volume.0.set_value(info.volume_db.into());
-            let items = menu_items(place, count, song.room_to_copy(id).is_ok());
+            let mut items = menu_items(place, count, song.room_to_copy(id).is_ok());
+            if track.is_sound() {
+                // It has no notes to swing.
+                let swing = &mut items[SWING_ITEM];
+                *swing = swing.clone().disabled();
+            }
             let menu = tree.get_mut::<MenuButton>(row.menu);
             let menu = menu.expect("this widget is a menu");
             if menu.items() != items {
@@ -711,7 +722,7 @@ fn row_menu() -> MenuButton {
 /// Whether this can be done with the track at this place, of so many.
 pub fn can_choose(choice: Choice, place: usize, count: usize, can_copy: bool) -> bool {
     match choice {
-        Choice::Rename => true,
+        Choice::Rename | Choice::Swing => true,
         Choice::Duplicate => can_copy,
         Choice::Up => place > 0,
         Choice::Down => place + 1 < count,
@@ -729,6 +740,9 @@ pub enum TrackPointed {
 }
 
 /// One for each of [`CHOICES`]. Those that cannot be used now are faint.
+/// Where [`Choice::Swing`] is in a row's menu.
+const SWING_ITEM: usize = 5;
+
 fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
     let items = CHOICES.map(|choice| {
         let name = match choice {
@@ -736,6 +750,7 @@ fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
             Choice::Duplicate => "Duplicate track",
             Choice::Up => "Move up",
             Choice::Down => "Move down",
+            Choice::Swing => "Swing…",
             Choice::Delete => "Delete",
         };
         let item = MenuItem::new(name);
@@ -924,6 +939,10 @@ struct Name {
     sound: Option<(String, Option<PresetId>)>,
     #[cfg(test)]
     times_named: usize,
+    /// The track's own swing, and what the help says about it.
+    swing: Option<(Swing, String)>,
+    /// What marks a track with a swing of its own.
+    mark: Option<TextLayout>,
     /// What fits of both lines, and the width that they were made for.
     shaped: Option<([TextLayout; 2], f32)>,
 }
@@ -951,16 +970,47 @@ impl Name {
     }
 }
 
+impl Name {
+    fn show_swing(&mut self, swing: Option<Swing>) {
+        if self.swing.as_ref().map(|(swing, _)| *swing) == swing {
+            return;
+        }
+        self.swing = swing.map(|swing| {
+            let choice = swing::Choice::all().find(|choice| choice.is(swing));
+            let name = choice.map_or_else(|| "its own".to_owned(), swing::Choice::name);
+            (swing, format!("Swing of this track: {name}"))
+        });
+        self.shaped = None;
+    }
+}
+
+/// Beside the name of a track that has a swing of its own.
+const SWING_MARK: &str = "~";
+/// Between a name and its mark.
+const MARK_GAP: f32 = 4.0;
+
 impl Widget for Name {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let width = max.w - NAME_START - NAME_GAP;
+        self.mark = self
+            .swing
+            .as_ref()
+            .map(|_| ctx.text.layout(SWING_MARK, look::STRONG_TEXT, None));
+        let room = self
+            .mark
+            .as_ref()
+            .map_or(0.0, |mark| mark.width() + MARK_GAP);
         if self.shaped.as_ref().is_none_or(|(_, old)| *old != width) {
             let lines = [
                 (&self.name, look::STRONG_TEXT),
                 (&self.plays, look::SMALL_TEXT),
             ];
-            let lines = lines.map(|(line, style)| shorten(line, style, width, ctx.text).1);
+            let [name, plays] = lines;
+            let lines = [
+                shorten(name.0, name.1, width - room, ctx.text).1,
+                shorten(plays.0, plays.1, width, ctx.text).1,
+            ];
             self.shaped = Some((lines, width));
         }
         max
@@ -1003,6 +1053,11 @@ impl Widget for Name {
             let lines = if folded { first } else { first + second };
             let y = area.y + (area.h.min(ROW) - lines) / 2.0;
             draw_text(scene, name, Rect::new(x, y, area.w, first), color);
+            if let Some(mark) = &self.mark {
+                let after = x + name.width() + MARK_GAP;
+                let place = Rect::new(after, y, mark.width(), first);
+                draw_text(scene, mark, place, theme.accent());
+            }
             if !folded {
                 let below = Rect::new(x, y + first, area.w, second);
                 draw_text(scene, plays, below, theme.faint_text());
@@ -1023,6 +1078,15 @@ impl Widget for Name {
 
     fn pointer_shape(&self, _: Pointing) -> PointerShape {
         PointerShape::Hand
+    }
+
+    fn help(&self) -> Option<Help> {
+        let (_, about) = self.swing.as_ref()?;
+        Some(Help {
+            name: self.name.clone(),
+            about: about.clone().into(),
+            ..Help::default()
+        })
     }
 
     fn access(&self, node: &mut accesskit::Node) {

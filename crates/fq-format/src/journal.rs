@@ -29,10 +29,11 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, version 19 no swing, and version 20 no words. Edits that follow recovered
+/// no clips of sound, version 19 no swing, version 20 no words, and version 21 no swing of a
+/// single track. Edits that follow recovered
 /// ones go into the same file, so lines of this version can come after a first line that says an
 /// older one.
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -83,6 +84,11 @@ enum Line {
     },
     Tempo(f64),
     Swing(SwingData),
+    /// A track's own swing, or `null` to follow the song's again.
+    TrackSwing {
+        track: u64,
+        swing: Option<SwingData>,
+    },
     MainVolume(f32),
     AddTrack {
         at: usize,
@@ -204,6 +210,13 @@ impl Line {
             }
             Self::Tempo(bpm) => Command::SetTempo(Tempo::new(bpm)?),
             Self::Swing(swing) => Command::SetSwing(swing.swing()?),
+            Self::TrackSwing { track, swing } => {
+                let swing = match swing {
+                    Some(swing) => Some(swing.swing()?),
+                    None => None,
+                };
+                Command::SetTrackSwing(TrackId::new(track), swing)
+            }
             Self::MainVolume(volume_db) => Command::SetMainVolume(volume_db),
             Self::AddTrack { at, track } => {
                 let (id, track) = track.parts(new)?;
@@ -384,6 +397,10 @@ fn line(edit: &Command) -> Line {
         Command::ChangeNote(id, note) => Line::Change(NoteData::new(*id, *note)),
         Command::SetTempo(tempo) => Line::Tempo(tempo.bpm()),
         Command::SetSwing(swing) => Line::Swing(SwingData::new(*swing)),
+        Command::SetTrackSwing(track, swing) => Line::TrackSwing {
+            track: track.number(),
+            swing: swing.map(SwingData::new),
+        },
         Command::SetMainVolume(volume_db) => Line::MainVolume(*volume_db),
         Command::AddTrack(id, at, track) => Line::AddTrack {
             at: *at,

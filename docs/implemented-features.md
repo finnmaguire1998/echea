@@ -51,6 +51,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
 - Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Give the whole song a swing from the menu beside the metronome: straight, or light, medium, strong and triplet for 1/16 or 1/8 notes. It changes when notes are heard and not where they are written, and what you record is heard back as you played it.
+- Give one track a swing of its own, or none, from its menu, while the rest follow the song. A small mark beside its name says that it has one.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
 - Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.

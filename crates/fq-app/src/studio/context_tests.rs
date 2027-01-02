@@ -369,6 +369,8 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
             "Move up",
             "(Move down)",
             "-",
+            "Swing…",
+            "-",
             "Delete"
         ]
     );

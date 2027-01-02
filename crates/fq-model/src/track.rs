@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{
-    Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Zone,
+    Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Swing, Zone,
 };
 
 /// Identifies a track for as long as the song exists. Ids are never reused.
@@ -99,6 +99,8 @@ pub struct Instrument {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub(crate) info: TrackInfo,
+    /// `None` while it follows the song's.
+    pub(crate) swing: Option<Swing>,
     pub(crate) instrument_id: DeviceId,
     pub(crate) kind: String,
     pub(crate) sound: Sound,
@@ -132,6 +134,7 @@ impl Track {
     pub fn new(info: TrackInfo, instrument: DeviceId) -> Self {
         Self {
             info,
+            swing: None,
             instrument_id: instrument,
             kind: Self::SYNTH.into(),
             sound: Sound::default(),
@@ -155,6 +158,19 @@ impl Track {
         let start = clip.times.start;
         let place = self.clips.partition_point(|(_, c)| c.times.start < start);
         self.clips.insert(place, (id, clip));
+    }
+
+    /// Gives the track a swing of its own. For new tracks, and for reading a saved song.
+    /// Checked when the track joins a song.
+    pub fn with_swing(mut self, swing: Option<Swing>) -> Self {
+        self.swing = swing;
+        self
+    }
+
+    /// Its own swing. `None` while it follows the song's: see
+    /// [`Song::swing_of`](crate::Song::swing_of).
+    pub fn swing(&self) -> Option<Swing> {
+        self.swing
     }
 
     /// Gives the instrument this sound.

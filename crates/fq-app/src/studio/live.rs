@@ -656,9 +656,9 @@ impl<O: Output> Studio<O> {
             return false;
         }
         let mut changed = false;
-        let swing = self.song().swing();
         while let Some((pass, recorded)) = self.live.finished.pop_front() {
             self.live.waiting.retain(|(other, _)| *other == pass);
+            let swing = self.song().swing_of(recorded.track());
             changed |= match recorded.written(swing) {
                 Recorded::Note(note) => self.add_note(pass, note),
                 Recorded::Moves(moves) => self.add_moves(pass, &moves),
@@ -899,9 +899,12 @@ fn into_song(song: &Song, kept: &Kept) -> Result<Added, EditError> {
         notes: 0,
         last: None,
     };
-    let swing = song.swing();
     let recorded = kept.recorded.iter().cloned();
-    let recorded: Vec<_> = recorded.map(|new| new.written(swing)).collect();
+    let recorded = recorded.map(|new| {
+        let swing = song.swing_of(new.track());
+        new.written(swing)
+    });
+    let recorded: Vec<_> = recorded.collect();
     let mut own = None;
     for recorded in &recorded {
         let Recorded::Note(note) = recorded else {

@@ -514,3 +514,97 @@ fn a_set_number_of_bars_is_heard_back_where_it_was_played() {
         }
     }
 }
+
+impl Test {
+    /// Right-clicks the name of the track at this place, then opens its list of swings.
+    fn open_track_swings(&mut self, place: usize) {
+        let [name, ..] = self.studio.tracks.list.controls(place);
+        let area = self.studio.tree.rect(name);
+        self.secondary([area.x + 30.0, area.y + 8.0]);
+        self.choose_context("Swing…");
+    }
+
+    fn own_swing(&self, place: usize) -> Option<Swing> {
+        let id = self.studio.track_at(place).unwrap();
+        self.studio.song().track(id).unwrap().swing()
+    }
+
+    fn ticked_context(&self) -> Vec<String> {
+        let items = self.context().into_iter();
+        let ticked = items.filter(MenuItem::is_ticked);
+        ticked.map(|item| item.label().to_owned()).collect()
+    }
+}
+
+#[test]
+fn a_track_takes_a_swing_of_its_own_from_its_menu_in_one_step() {
+    let mut t = Test::new();
+    t.studio.add_track(Track::SYNTH, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t.open_track_swings(0);
+    let names: Vec<_> = t.context().iter().map(|i| i.label().to_owned()).collect();
+    assert_eq!(names[0], "Same as the song");
+    assert_eq!(names.len(), 1 + Choice::all().count());
+    assert_eq!(t.ticked_context(), ["Same as the song"]);
+    t.choose_context("1/16 triplet");
+    assert_eq!(t.own_swing(0), Some(TRIPLET.swing()));
+    assert_eq!(t.own_swing(1), None, "only that one");
+    assert_eq!(t.swing(), Swing::STRAIGHT);
+    t.open_track_swings(0);
+    assert_eq!(t.ticked_context(), ["1/16 triplet"]);
+    // Escape changes nothing.
+    t.key(Key::Escape);
+    assert_eq!(t.own_swing(0), Some(TRIPLET.swing()));
+    // The song's swing leaves it alone.
+    t.choose_swing(MEDIUM);
+    assert_eq!(t.own_swing(0), Some(TRIPLET.swing()));
+    t.undo();
+    t.undo();
+    assert_eq!(t.own_swing(0), None);
+    assert_eq!(t.swing(), Swing::STRAIGHT);
+}
+
+#[test]
+fn the_row_menu_and_find_reach_the_swings_and_a_duplicate_copies_it() {
+    let mut t = Test::new();
+    t.studio.run(
+        ActionId::Track(crate::track_list::Choice::Swing),
+        false,
+        &mut t.text,
+    );
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t.choose_context("Straight");
+    assert_eq!(t.own_swing(0), Some(Swing::STRAIGHT));
+    t.studio.run(
+        ActionId::Track(crate::track_list::Choice::Duplicate),
+        false,
+        &mut t.text,
+    );
+    t.studio.refresh();
+    assert_eq!(t.own_swing(1), Some(Swing::STRAIGHT));
+    t.open_track_swings(0);
+    t.choose_context("Same as the song");
+    assert_eq!(t.own_swing(0), None);
+}
+
+#[test]
+fn what_is_played_on_a_swung_track_is_heard_where_it_was_played() {
+    let mut t = Test::new();
+    t.open_track_swings(0);
+    t.choose_context("1/16 triplet");
+    let id = t.studio.track_at(0).unwrap();
+    let swing = t.studio.song().swing_of(id);
+    // The note on the sixth step is heard late, and playing starts before it.
+    assert_eq!(swing, TRIPLET.swing());
+    t.click(60, 5);
+    let heard = track_notes(t.studio.song(), id);
+    assert_eq!(
+        heard[0].start,
+        swing.heard(5 * fq_time::TICKS_PER_SIXTEENTH)
+    );
+    // It is the only track, so playing from there starts where its note is heard.
+    let written = 5 * fq_time::TICKS_PER_SIXTEENTH;
+    assert_eq!(t.studio.heard_from(written), swing.heard(written));
+}

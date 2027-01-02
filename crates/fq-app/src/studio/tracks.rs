@@ -293,6 +293,12 @@ impl<O: Output> Studio<O> {
         if choice == Choice::Rename {
             return self.start_renaming(place, text);
         }
+        if choice == Choice::Swing {
+            let [.., menu, _] = self.tracks.list.controls(place);
+            let button = self.tree.rect(menu);
+            self.open_track_swing(self.tracks.chosen, [button.x, button.y + button.h]);
+            return;
+        }
         if !self.change_order(self.tracks.chosen, place, choice, text) {
             return;
         }
@@ -314,7 +320,7 @@ impl<O: Output> Studio<O> {
         text: &mut TextSystem,
     ) -> bool {
         let command = match choice {
-            Choice::Rename => return false,
+            Choice::Rename | Choice::Swing => return false,
             Choice::Duplicate => {
                 let song = self.song();
                 let Some(track) = song.track(id) else {
@@ -635,7 +641,9 @@ impl<O: Output> Studio<O> {
     pub(super) fn heard_from(&self, at: i64) -> i64 {
         let LoopRange { start, length, on } = self.song().loop_range();
         let repeats = |at: i64| on && (start..start + length).contains(&at);
-        let heard = self.song().swing().heard(at);
+        // The earliest of the tracks, so that no note written here is passed by.
+        let swung = self.song().swings().map(|swing| swing.heard(at)).min();
+        let heard = swung.unwrap_or(at);
         let sounds = self.song().tracks().flat_map(|(_, t)| t.sound_clips());
         let starts = sounds.map(|(_, clip)| clip.times.start);
         let first = starts.filter(|start| (at..heard).contains(start)).min();

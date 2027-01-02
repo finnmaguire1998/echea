@@ -305,6 +305,9 @@ impl History {
             }
             Command::SetTempo(tempo) => self.song.tempo() == *tempo,
             Command::SetSwing(swing) => self.song.swing() == *swing,
+            Command::SetTrackSwing(id, swing) => {
+                self.song.track(*id).is_some_and(|track| track.swing() == *swing)
+            }
             Command::SetMainVolume(volume_db) => self.song.main_volume_db() == *volume_db,
             Command::SetLoop(range) => self.song.loop_range() == *range,
             Command::SetControl(device, id, value) => {
@@ -443,6 +446,9 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,
+        (Command::SetTrackSwing(a, _) | Command::RemoveTrack(a), Command::SetTrackSwing(b, _)) => {
+            a == b
+        }
         // The same line, typed in again.
         (Command::SpliceWords(a), Command::SpliceWords(b)) => {
             let one =

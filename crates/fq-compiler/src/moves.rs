@@ -48,23 +48,19 @@ pub(crate) fn held_notes(track: &Track, clip: &Clip, timed: &[(NoteId, Note)]) -
 /// the start of the song. A wheel has at most one movement on each tick.
 ///
 /// Where a clip or a repeat starts, each wheel goes straight to where it is there. At the end
-/// of the clip, it goes back to rest. The swing of the song moves all of them, as it does the
-/// notes.
+/// of the clip, it goes back to rest. The swing that moves the notes of the track moves all of
+/// them too.
 pub fn track_moves(song: &Song, track: TrackId) -> Vec<PatternMove> {
     let clips = song.track(track).into_iter().flat_map(Track::clips);
     let mut clips: Vec<_> = clips.map(|(_, clip)| clip).collect();
     // They never overlap.
     clips.sort_by_key(|clip| clip.times().start);
-    let mut all = wheel_moves(&clips, song.swing(), MoveKind::Bend, Movement::Bend);
-    all.extend(wheel_moves(
-        &clips,
-        song.swing(),
-        MoveKind::Wheel,
-        |value| {
-            // The model allows nothing else.
-            Movement::Wheel(u8::try_from(value).unwrap_or(0))
-        },
-    ));
+    let swing = song.swing_of(track);
+    let mut all = wheel_moves(&clips, swing, MoveKind::Bend, Movement::Bend);
+    all.extend(wheel_moves(&clips, swing, MoveKind::Wheel, |value| {
+        // The model allows nothing else.
+        Movement::Wheel(u8::try_from(value).unwrap_or(0))
+    }));
     all.sort_by_key(|new| new.tick);
     all
 }

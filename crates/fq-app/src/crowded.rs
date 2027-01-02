@@ -139,7 +139,7 @@ impl Crowding {
         // others ended before it, or swing leaves nothing of them.
         let mut timed = clip.heard_notes();
         timed.sort_by_key(|(_, note)| note.start);
-        let swing = song.swing();
+        let swing = song.swing_of(track);
         let mut starting = HashMap::new();
         for pass in clip.times().passes() {
             for (id, note) in &timed {
@@ -156,12 +156,16 @@ impl Crowding {
         // Swing makes every second step shorter, but that alone is no reason to lose a mark. So
         // this counts how long notes are together as they are written. Going back and forth can
         // take a tick off each end.
-        let spare = if swing == Swing::STRAIGHT { 0 } else { 2 };
-        let sounding = |track, shift, note: &PatternNote| Sounding {
-            track,
-            pitch: i16::from(note.pitch) + shift,
-            start: swing.written(note.start),
-            end: swing.written(note.start + note.length) + spare,
+        let sounding = |track, shift, note: &PatternNote| {
+            // Each track may be heard with a swing of its own.
+            let swing = song.swing_of(track);
+            let spare = if swing == Swing::STRAIGHT { 0 } else { 2 };
+            Sounding {
+                track,
+                pitch: i16::from(note.pitch) + shift,
+                start: swing.written(note.start),
+                end: swing.written(note.start + note.length) + spare,
+            }
         };
         // These have their length with the pedal.
         for note in track_notes(song, track) {

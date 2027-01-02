@@ -601,6 +601,7 @@ impl<O: Output> Studio<O> {
                 Choice::Duplicate => "Duplicate track",
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
+                Choice::Swing => "Choose a swing for the track",
                 Choice::Delete => "Delete the track",
             },
             ActionId::Height(height) => match height {
@@ -954,6 +955,13 @@ impl<O: Output> Studio<O> {
                     }
                     Choice::Up => (place > 0, "This is the first track."),
                     Choice::Down => (place + 1 < count, "This is the last track."),
+                    Choice::Swing => (
+                        !self
+                            .song()
+                            .track(self.tracks.chosen)
+                            .is_some_and(Track::is_sound),
+                        "A track of sound has no notes to swing.",
+                    ),
                     Choice::Delete => (count > 1, "A song needs at least one track."),
                 }
             }

@@ -82,7 +82,7 @@ impl<O: Output> Studio<O> {
             let (_, clip) = track.clips().find(|(clip, _)| *clip == chosen)?;
             let times = clip.times();
             // Swing can take its notes past where it ends, but never past the next clip's.
-            let swing = song.swing();
+            let swing = song.swing_of(id);
             let heard = swing.heard(times.start)..swing.heard(times.end());
             let part = part_of(song, id, heard);
             (!part.notes.is_empty()).then(|| (track.info().name.clone(), part))

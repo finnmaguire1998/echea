@@ -1402,6 +1402,9 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         if song.track(id).map(Track::info) != Some(track.info()) {
             edit(&mut song, Command::ChangeTrack(id, track.info().clone()));
         }
+        if song.track(id).map(Track::swing) != Some(track.swing()) {
+            edit(&mut song, Command::SetTrackSwing(id, track.swing()));
+        }
         for (clip_id, clip) in track.clips() {
             let clip = Box::new(clip.clone());
             edit(&mut song, Command::AddClip(id, clip_id, clip));

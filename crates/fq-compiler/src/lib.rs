@@ -181,7 +181,8 @@ fn export(
     // engine's, and the start is left out at the end.
     let late = band.latency_samples() as usize;
     // Swing can take the last notes a little past where they are written.
-    let ticks = (song.swing().heard(song.end()) - first) as f64;
+    let latest = song.swings().map(|swing| swing.heard(song.end())).max();
+    let ticks = (latest.unwrap_or(song.end()) - first) as f64;
     // The players round in the same way.
     let end = (ticks * song.tempo().samples_per_tick(sample_rate.into())).round() as usize;
     let rate = sample_rate as usize;

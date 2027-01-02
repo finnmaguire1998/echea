@@ -1868,6 +1868,13 @@ impl<O: Output> Studio<O> {
         self.note_message = Some(choice.message());
     }
 
+    /// Gives a track a swing of its own, or has it follow the song, in one undo step.
+    fn choose_track_swing(&mut self, track: TrackId, swing: Option<Swing>) {
+        self.history.end_step();
+        self.apply(Command::SetTrackSwing(track, swing));
+        self.history.end_step();
+    }
+
     fn apply(&mut self, command: Command) {
         // One that is refused changes nothing.
         if self.history.apply(command).is_ok() {

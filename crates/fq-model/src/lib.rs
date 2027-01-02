@@ -151,6 +151,8 @@ pub enum Command {
     SetTempo(Tempo),
     /// Changes how late every second step of the song sounds. The notes stay where they are.
     SetSwing(Swing),
+    /// Gives a track a swing of its own, or has it follow the song again.
+    SetTrackSwing(TrackId, Option<Swing>),
     /// The key of the song, or none.
     SetKey(Option<Key>),
     /// Gives a clip a key of its own, which can be none, or has it follow the song again.
@@ -788,6 +790,7 @@ impl Song {
                 Command::SetTempo(std::mem::replace(&mut self.tempo, tempo))
             }
             Command::SetSwing(swing) => self.set_swing(swing)?,
+            Command::SetTrackSwing(id, swing) => self.set_track_swing(id, swing)?,
             Command::SetMainVolume(volume_db) => {
                 let new = track::checked_volume(volume_db).ok_or(EditError::BadVolume)?;
                 Command::SetMainVolume(std::mem::replace(&mut self.main_volume_db, new))
@@ -922,6 +925,7 @@ impl Song {
             next_device = next_device.max(next(device.0)?);
         }
         track.info = track.info.checked()?;
+        track.swing.map_or(Ok(()), Swing::check)?;
         if !track::is_good_kind(&track.kind) {
             return Err(EditError::BadDevice);
         }
@@ -2168,7 +2172,7 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(59) {
+        match below(60) {
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
@@ -2260,6 +2264,11 @@ pub(crate) mod tests {
                 zone.start = below(3) * 7_499_999;
                 zone.loop_end -= below(3) * 7_499_999;
                 Command::SetZone(device, (below(3) > 0).then(|| Box::new(zone)))
+            }
+            59 => {
+                let grid = GridSize::ALL[2 + below(3) as usize];
+                let late = below(4) as i64 * 5_000;
+                Command::SetTrackSwing(id, (below(3) > 0).then_some(Swing { grid, late }))
             }
             58 => Command::SetSwing(Swing {
                 // Some are refused.

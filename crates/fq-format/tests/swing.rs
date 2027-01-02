@@ -146,3 +146,62 @@ fn it_survives_damage_elsewhere() {
         assert!(!opened.problems.iter().any(|p| p == LOST));
     }
 }
+
+/// A song whose one track has a swing of its own.
+fn own_swing(own: Option<Swing>) -> Song {
+    let mut song = song(MEDIUM);
+    let track = song.tracks().next().unwrap().0;
+    song.apply(Command::SetTrackSwing(track, own)).unwrap();
+    song
+}
+
+const EIGHTHS: Swing = Swing {
+    grid: GridSize::Eighth,
+    late: 13_440,
+};
+
+#[test]
+fn a_swing_of_a_track_comes_back_from_the_file() {
+    for own in [Swing::STRAIGHT, EIGHTHS] {
+        let song = own_swing(Some(own));
+        let text = text_of(&song);
+        let opened = open_text(&text).unwrap();
+        assert_eq!(opened.problems, [""; 0]);
+        assert_eq!(opened.song, song);
+        // Older versions of the app read this as something that they do not know, and say
+        // that some of the track was left out.
+        let short: String = text.split_whitespace().collect();
+        assert!(short.contains(r#""slots":["swing"]"#), "{text}");
+    }
+    let follows = text_of(&own_swing(None));
+    let short: String = follows.split_whitespace().collect();
+    assert!(short.contains(r#""slots":[]"#), "{follows}");
+    assert_eq!(follows.matches("\"swing\"").count(), 1, "{follows}");
+}
+
+#[test]
+fn a_swing_of_a_track_is_recovered() {
+    let folder = Folder::new();
+    let path = folder.join("Song.echea");
+    let mut project = create(&path, &own_swing(None)).unwrap();
+    let track = own_swing(None).tracks().next().unwrap().0;
+    project
+        .record(&[Command::SetTrackSwing(track, Some(EIGHTHS))])
+        .unwrap();
+    drop(project);
+    let opened = Project::open(&path).unwrap();
+    assert_eq!(opened.problems, [""; 0]);
+    assert_eq!(opened.unsaved.unwrap(), own_swing(Some(EIGHTHS)));
+}
+
+#[test]
+fn a_damaged_swing_of_a_track_follows_the_song() {
+    let text = text_of(&own_swing(Some(EIGHTHS)));
+    let damaged = text.replacen("13440", "99999", 1);
+    let opened = open_text(&damaged).unwrap();
+    assert_eq!(
+        opened.problems,
+        ["The swing of “Track 1” could not be read, so it now follows the song."]
+    );
+    assert_eq!(opened.song, own_swing(None));
+}

@@ -42,6 +42,10 @@ pub const LARGEST_ID: u64 = 1 << 53;
 const HIGH_ID: u64 = 1 << 52;
 /// The only place that a track's sound can go in this version.
 const MAIN_OUTPUT: &str = "main";
+/// In the slots of a track that has a swing of its own. Older versions of the app open such
+/// a file without it, and say that some of the track was left out, as they do whenever that
+/// list is not empty. So the version number stays as it was.
+const OWN_SWING: &str = "swing";
 
 /// Times are in ticks, with 80,640 to a quarter note. A song is always in 4/4 in this
 /// version, so the file does not say so.
@@ -162,6 +166,10 @@ pub struct InfoData {
 pub struct TrackData {
     #[serde(flatten)]
     info: InfoData,
+    /// The track's own swing. Left out while it follows the song's. Before the instrument,
+    /// so that a damaged file still gives it up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    swing: Option<SwingData>,
     /// Always there from version 3 on.
     instrument: Option<InstrumentData>,
     /// In the order that the sound travels. Always there from version 6 on. Together with
@@ -178,7 +186,8 @@ pub struct TrackData {
     active_lane: u64,
     /// Takes. There is always one for now.
     lanes: Vec<LaneData>,
-    /// Clips for live performance. Always empty for now.
+    /// Clips for live performance. There are none for now. It holds [`OWN_SWING`] when the
+    /// track has a swing of its own.
     slots: Vec<Value>,
 }
 
@@ -948,6 +957,7 @@ impl TrackData {
         let clips = track.clips();
         Self {
             info: InfoData::new(id, track.info()),
+            swing: track.swing().map(SwingData::new),
             instrument: Some(InstrumentData::new(
                 track.instrument().0,
                 track.kind(),
@@ -972,7 +982,11 @@ impl TrackData {
                     .map(|(id, clip)| SoundClipData::new(id, clip))
                     .collect(),
             }],
-            slots: Vec::new(),
+            slots: track
+                .swing()
+                .map(|_| json!(OWN_SWING))
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -985,11 +999,19 @@ impl TrackData {
             None => Instrument::default(),
         };
         let [lane] = <[LaneData; 1]>::try_from(self.lanes).ok()?;
+        let swing = match &self.swing {
+            Some(swing) => Some(swing.swing().filter(|swing| swing.is_allowed())?),
+            None => None,
+        };
         let known = self.parent.is_none()
             && self.output == MAIN_OUTPUT
-            && self.slots.is_empty()
+            && self.slots
+                == swing
+                    .map(|_| json!(OWN_SWING))
+                    .into_iter()
+                    .collect::<Vec<_>>()
             && self.active_lane == lane.id;
-        let mut track = instrument.track(info, new);
+        let mut track = instrument.track(info, new).with_swing(swing);
         for effect in self.effects {
             let (id, effect) = effect.parts()?;
             track = track.with_effect(id, effect);
@@ -1436,7 +1458,8 @@ pub fn with_low_ids(song: &Song) -> Song {
             .with_kind(track.kind())
             .with_sound(track.instrument().1.clone())
             .with_zone(track.zone().cloned())
-            .with_recorded(track.recorded().cloned());
+            .with_recorded(track.recorded().cloned())
+            .with_swing(track.swing());
         for (_, effect) in track.effects() {
             new = new.with_effect(device(), effect.clone());
         }
@@ -1881,6 +1904,8 @@ struct Reader {
     looked_at: usize,
     skipped_clips: usize,
     skipped_notes: usize,
+    /// The swing of the track being read, if it has one of its own.
+    track_swing: Option<Swing>,
 }
 
 impl Reader {
@@ -1988,7 +2013,9 @@ impl Reader {
             && sounds.is_none_or(Value::is_array)
             && value.get("parent") == Some(&Value::Null)
             && value.get("output") == Some(&json!(MAIN_OUTPUT))
-            && value.get("slots") == Some(&json!([]))
+            && value
+                .get("slots")
+                .is_some_and(|slots| *slots == json!([]) || *slots == json!([OWN_SWING]))
             && active.is_some_and(|id| lane.and_then(|lane| lane.get("id")) == Some(id));
         if !known && let Some(name) = self.name() {
             self.problems.push(format!(
@@ -2010,6 +2037,7 @@ impl Reader {
         (self.in_pad, self.pad_skipped, self.kind_lost) = (false, false, false);
         self.has_sound = false;
         (self.zone, self.zones) = (None, 0);
+        self.track_swing = None;
         self.recorded = None;
         self.recordings.clear();
         self.bad_recordings = 0;
@@ -2028,6 +2056,18 @@ impl Reader {
         };
         let has_pan = self.has_pan || value.get("pan").is_some();
         let (info, bad) = read_info(value, usual, has_pan);
+        if let Some(swing) = value.get("swing") {
+            let swing = SwingData::deserialize(swing)
+                .ok()
+                .and_then(|data| data.swing());
+            self.track_swing = swing.filter(|swing| swing.is_allowed());
+            if self.track_swing.is_none() {
+                self.problems.push(format!(
+                    "The swing of “{}” could not be read, so it now follows the song.",
+                    info.name
+                ));
+            }
+        }
         if !bad.is_empty() {
             self.problems.push(format!(
                 "“{}” is missing its {}, so it has the usual one.",
@@ -2544,7 +2584,9 @@ impl Reader {
             |id: Option<DeviceId>| id.or_else(|| new.next()).unwrap_or(DeviceId::new(next));
         instrument.id = Some(or_new(instrument.id));
         let name = info.name.clone();
-        let mut track = instrument.track(info, DeviceId::new(next));
+        let mut track = instrument
+            .track(info, DeviceId::new(next))
+            .with_swing(self.track_swing.take());
         for (id, effect) in effects {
             track = track.with_effect(or_new(id), effect);
         }

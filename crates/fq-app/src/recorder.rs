@@ -84,6 +84,14 @@ pub enum Recorded {
 }
 
 impl Recorded {
+    /// Where it was played.
+    pub fn track(&self) -> TrackId {
+        match self {
+            Self::Note(note) => note.track,
+            Self::Moves(moves) => moves.track,
+        }
+    }
+
     pub fn pass(&self) -> i64 {
         match self {
             Self::Note(note) => note.pass,
@@ -1094,7 +1102,8 @@ fn into_clip(
     });
     let (start, pass_end) = passes.find(|(start, end)| start < end)?;
     // Swing brings notes closer together or further apart. What counts is how they were played.
-    let played = |at: i64| song.swing().heard(note.start + at - start);
+    let swing = song.swing_of(note.track);
+    let played = |at: i64| swing.heard(note.start + at - start);
     let notes = || clip.into_iter().flat_map(Clip::notes);
     // A note past what the clip plays is not heard, so it is no reason to leave one out.
     let heard = times.passes().map(|pass| pass.content.end).max()?;

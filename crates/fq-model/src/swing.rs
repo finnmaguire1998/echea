@@ -5,7 +5,7 @@
 
 use fq_time::grid::GridSize;
 
-use crate::{Command, EditError, Song};
+use crate::{Command, EditError, Song, TrackId};
 
 /// Every second step of the grid sounds late. Counted from the start of the song.
 ///
@@ -57,6 +57,11 @@ impl Swing {
             }
     }
 
+    /// Whether a song or a track can have this.
+    pub fn is_allowed(self) -> bool {
+        self.check().is_ok()
+    }
+
     pub(crate) fn check(self) -> Result<(), EditError> {
         let is_grid = [GridSize::Eighth, GridSize::Sixteenth].contains(&self.grid);
         if is_grid && (0..=self.grid.ticks() / 2).contains(&self.late) {
@@ -75,6 +80,30 @@ fn nearest(number: i64, by: i64) -> i64 {
 impl Song {
     pub fn swing(&self) -> Swing {
         self.swing
+    }
+
+    /// How the notes of this track are heard: its own swing, or else the song's.
+    pub fn swing_of(&self, track: TrackId) -> Swing {
+        let own = self.track(track).and_then(|track| track.swing);
+        own.unwrap_or(self.swing)
+    }
+
+    /// Every swing that some track of the song is heard with.
+    pub fn swings(&self) -> impl Iterator<Item = Swing> + '_ {
+        let tracks = self.tracks.iter();
+        tracks.map(|(_, track)| track.swing.unwrap_or(self.swing))
+    }
+
+    /// See [`Command::SetTrackSwing`].
+    pub(crate) fn set_track_swing(
+        &mut self,
+        id: TrackId,
+        swing: Option<Swing>,
+    ) -> Result<Command, EditError> {
+        swing.map_or(Ok(()), Swing::check)?;
+        let place = self.index_of(id)?;
+        let old = std::mem::replace(&mut self.tracks[place].1.swing, swing);
+        Ok(Command::SetTrackSwing(id, old))
     }
 
     /// See [`Command::SetSwing`].
@@ -105,6 +134,50 @@ mod tests {
         (GridSize::Eighth, 9_677),
         (GridSize::Eighth, 13_440),
     ];
+
+    #[test]
+    fn a_track_can_have_a_swing_of_its_own() {
+        let mut song = Song::default();
+        let id = song.tracks().next().unwrap().0;
+        let medium = Swing {
+            grid: GridSize::Sixteenth,
+            late: 3_226,
+        };
+        let strong = Swing {
+            grid: GridSize::Sixteenth,
+            late: 4_838,
+        };
+        song.apply(Command::SetSwing(medium)).unwrap();
+        assert_eq!(song.track(id).unwrap().swing(), None);
+        assert_eq!(song.swing_of(id), medium);
+        for own in [Some(Swing::STRAIGHT), Some(strong)] {
+            song.apply(Command::SetTrackSwing(id, own)).unwrap();
+            assert_eq!(song.swing_of(id), own.unwrap());
+        }
+        // The song's swing changes the others only.
+        song.apply(Command::SetSwing(Swing::STRAIGHT)).unwrap();
+        assert_eq!(song.swing_of(id), strong);
+        let copy = song.copy_track(id, "Copy".into()).unwrap();
+        song.apply(copy).unwrap();
+        let swings: Vec<_> = song.tracks().map(|(_, track)| track.swing()).collect();
+        assert_eq!(swings, [Some(strong), Some(strong)]);
+
+        let mut history = History::new(song.clone());
+        history.apply(Command::SetTrackSwing(id, None)).unwrap();
+        history.end_step();
+        history.apply(Command::SetTrackSwing(id, None)).unwrap();
+        history.end_step();
+        assert!(history.undo());
+        assert_eq!(history.song().swing_of(id), strong);
+        assert!(!history.undo(), "one step, and none for no change");
+
+        let bad = Swing {
+            grid: GridSize::Quarter,
+            late: 0,
+        };
+        let refused = song.apply(Command::SetTrackSwing(id, Some(bad)));
+        assert_eq!(refused, Err(EditError::BadSwing));
+    }
 
     #[test]
     fn triplet_swing_is_exact() {

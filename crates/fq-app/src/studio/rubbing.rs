@@ -134,6 +134,7 @@ fn removals(song: &Song, track: TrackId, pitch: u8, places: &[Range<i64>]) -> Ve
         .track(track)
         .into_iter()
         .flat_map(|track| track.clips());
+    let swing = song.swing_of(track);
     let mut commands = Vec::new();
     for (_, clip) in clips {
         let times = clip.times();
@@ -144,9 +145,7 @@ fn removals(song: &Song, track: TrackId, pitch: u8, places: &[Range<i64>]) -> Ve
             // A clip that repeats plays a note more than once.
             let is_passed = times.passes().any(|pass| {
                 // The playhead's places are those of what is heard.
-                let at = song
-                    .swing()
-                    .heard(pass.at + (note.start - pass.content.start));
+                let at = swing.heard(pass.at + (note.start - pass.content.start));
                 pass.content.contains(&note.start) && places.iter().any(|range| range.contains(&at))
             });
             if is_passed {

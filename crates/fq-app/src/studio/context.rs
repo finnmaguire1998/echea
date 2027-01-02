@@ -22,6 +22,7 @@ use crate::{
     instruments::{Item as Sound, Request as AskedOfPanel},
     knobs::Target,
     piano_roll::{ChordChange, Pointed},
+    swing,
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
 };
 
@@ -41,6 +42,8 @@ pub(super) enum Subject {
     /// Below the last track.
     Below,
     Track(TrackId),
+    /// The swings that a track can have.
+    TrackSwing(TrackId),
     /// The card of an effect.
     Effect(DeviceId),
     /// A sound in the Instruments panel.
@@ -93,6 +96,8 @@ enum Does {
     UsualForNewTracks,
     /// Sets the song's key, and then perhaps plays in it.
     SetKey(SongKey, Option<PlayMode>),
+    /// Gives the track a swing of its own, or has it follow the song.
+    Swing(Option<swing::Choice>),
     /// Only says something.
     Nothing,
     Chord(ChordChange),
@@ -289,6 +294,11 @@ impl<O: Output> Studio<O> {
         true
     }
 
+    /// Opens the list of swings for a track.
+    pub(super) fn open_track_swing(&mut self, track: TrackId, point: [f32; 2]) {
+        self.show_context(Subject::TrackSwing(track), point);
+    }
+
     /// Opens the menu of the chord whose name was clicked, or that "More" asked about.
     pub(super) fn open_chord_menu(&mut self) {
         let Some((ids, [x, y])) = self.roll().take_asked_chord() else {
@@ -434,7 +444,21 @@ impl<O: Output> Studio<O> {
                 item(&mut menu, Choice::Up, "Move up");
                 item(&mut menu, Choice::Down, "Move down");
                 menu.line();
+                if !self.song().track(id).is_some_and(Track::is_sound) {
+                    item(&mut menu, Choice::Swing, "Swing…");
+                    menu.line();
+                }
                 item(&mut menu, Choice::Delete, "Delete");
+            }
+            Subject::TrackSwing(id) => {
+                let own = self.song().track(id).and_then(Track::swing);
+                menu.add("Same as the song", Does::Swing(None), None, true);
+                menu.tick(own.is_none());
+                menu.line();
+                for choice in swing::Choice::all() {
+                    menu.add(choice.name(), Does::Swing(Some(choice)), None, true);
+                    menu.tick(own.is_some_and(|own| choice.is(own)));
+                }
             }
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
@@ -605,7 +629,7 @@ impl<O: Output> Studio<O> {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
-        } else if !matches!(chosen, Some(Does::Rename)) {
+        } else if !matches!(chosen, Some(Does::Rename | Does::Change(Choice::Swing))) {
             // Rename gives the keyboard to the name instead.
             self.tracks.focus_timeline = true;
         }
@@ -671,6 +695,11 @@ impl<O: Output> Studio<O> {
                     Does::Mute => {
                         self.change_tracks(track_list::Request::Mute(place), None, text);
                     }
+                    Does::Change(Choice::Swing) => {
+                        let shell = self.tree.get::<Shell>(self.tree.root());
+                        let point = shell.map_or([0.0; 2], |shell| shell.context_at);
+                        self.open_track_swing(id, point);
+                    }
                     Does::Change(choice) => {
                         self.change_order(id, place, choice, text);
                     }
@@ -696,6 +725,14 @@ impl<O: Output> Studio<O> {
                     self.note_step = None;
                     self.roll().change_chord(&ids, change);
                     self.edit_notes();
+                }
+            }
+            Subject::TrackSwing(id) => {
+                if let Does::Swing(choice) = does
+                    && self.song().track(id).is_some()
+                {
+                    let swing = choice.map(swing::Choice::swing);
+                    self.choose_track_swing(id, swing);
                 }
             }
             Subject::Keys(_) => {
