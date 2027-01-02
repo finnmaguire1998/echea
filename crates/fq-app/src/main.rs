@@ -12,6 +12,7 @@ mod clip_drag;
 mod cloud_picture;
 mod compressor_panel;
 mod control;
+mod crew;
 mod crowded;
 mod dimming;
 mod drop;
