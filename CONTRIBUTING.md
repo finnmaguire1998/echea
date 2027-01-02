@@ -67,6 +67,14 @@ Every ticket that a maintainer or their tools create has one size label: `size: 
 
 A ticket is closed when a pull request that meets all its acceptance criteria merges, or when it is labelled `duplicate` or `won't do`.
 
+### Tracking acceptance criteria
+
+- Whoever merges a pull request then ticks each criterion that it meets, in the ticket.
+- A criterion left unmet stays unticked, and the gap gets a ticket of its own, linked as a sub-issue of the original. The pull request says `Part of #12` instead of `Closes #12`, so that the original stays open until the gap is closed.
+- A gap found after its ticket has closed is linked to it in the same way.
+- A large ticket that is built in parts has one sub-issue for each part. A single criterion does not get a sub-issue of its own unless it is left unmet.
+- A sub-issue is an ordinary ticket, so it follows this page.
+
 ## Pull requests
 
 **Before you open one**
