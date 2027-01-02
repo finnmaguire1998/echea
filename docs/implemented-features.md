@@ -107,6 +107,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Hold ⌥ while dragging to move copies.
 - Switch notes off (⇧⌘D) to leave them out of what you hear and export, without deleting them. They show faint and hollow, and the same again switches them back on. A click on the hollow box of a drum step does that too.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
+- Choose two or more notes that start at different times and a thin bar shows above them. Drag a handle at either end to make the phrase longer or shorter, with the spacing kept, by grid steps or freely with ⌘. The status line says the new size, such as 150%. "Stretch longer" and "Stretch shorter" in Find and the menu do it a grid step at a time.
 - Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
 - Double a clip from the same menu, which copies its notes into the new half.
 - A long clip stays wholly in view after its length changes.
@@ -121,6 +122,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
 - Change how loud notes are with the bars under the grid, or with ⌘↑ and ⌘↓.
 - See and draw what the pedal and the wheels do under the grid. While the notes have nearly all the window, a menu chooses loudness, pedal, bend or wheel.
+- With the pedal or a wheel showing, choose "Edit the lane with keys" from Find or the menu. ← and → move the chosen stretch, ⇧ with them changes where it ends and ⌥⇧ where it starts. ⌥ with ← or → goes to the empty place beside it and then to the next one, and on an empty place ← and → move along. Enter adds one there. ↑ and ↓ change a wheel's value a little and Page Up and Page Down a lot. On the pedal Enter removes one. On a wheel it goes inside the movement, where ← and → pick one step of it to change. Delete removes it, and Escape goes back.
 - Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
 - Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.
@@ -170,6 +172,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - "Get" downloads a pack inside the app and can be cancelled. It does not work yet, because the packs are not public.
 - The instruments join the groups of the list, and Find. A song keeps its own copy of what it uses, so it sounds the same without the pack.
 - Nothing is fetched until the window is opened.
+
+## Instrument maker
+
+A second app beside Echea. Its name is a working one.
+
+- Drop recordings or folders on its window, and each is placed on the key that it was played at, as loud or soft.
+- See them in a list and on a map above a piano, and play them with the mouse, the computer's letters or a MIDI keyboard.
+- Add and remove recordings, with undo and redo.
 
 ## Your own sounds
 

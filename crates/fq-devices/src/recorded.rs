@@ -338,6 +338,12 @@ impl Recorded {
     }
 }
 
+/// The place of the recording that a note plays, so that an app can show which keys each one
+/// covers. It is `None` if none may play that key. Real-time safe.
+pub fn chosen(all: &[Recording], pitch: u8, velocity: u8) -> Option<usize> {
+    choose(all, pitch, velocity).map(|(place, _)| place)
+}
+
 /// The recording that a note plays, and how loud, before its velocity counts. Real-time safe.
 fn choose(all: &[Recording], pitch: u8, velocity: u8) -> Option<(usize, f32)> {
     let gain = |place: usize| all[place].gain;
