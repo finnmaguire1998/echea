@@ -21,6 +21,9 @@ pub struct History {
     /// The last step that [`apply_to`](Self::apply_to) made, and how many steps there
     /// were with it. It is the latest one while there are still that many.
     joinable: Option<(StepId, usize)>,
+    /// The step that [`apply_beneath`](Self::apply_beneath) last put changes under, and
+    /// the step that holds them.
+    beneath: Option<(StepId, StepId)>,
     /// For the next [`StepId`].
     next_step: u64,
     /// What was done to the song since it was last asked about.
@@ -115,6 +118,33 @@ impl History {
                 add_inverse(step, inverse);
             }
         }
+        Ok(id)
+    }
+
+    /// Like [`apply_to`](Self::apply_to), but leaves `over` as the latest step, if it still
+    /// is, and puts these changes in a step beneath it. This is for changes that arrive
+    /// while something else is being done, and must not split it, such as notes that are
+    /// recorded while a knob turns. The two must not change the same things.
+    pub fn apply_beneath(
+        &mut self,
+        over: StepId,
+        step: Option<StepId>,
+        commands: &[Command],
+    ) -> Result<StepId, EditError> {
+        self.end_step();
+        if !self.is_latest(over) {
+            return self.apply_to(step, commands);
+        }
+        let Some(top) = self.undo.pop() else {
+            return self.apply_to(step, commands);
+        };
+        let under = self.beneath.filter(|(other, _)| *other == over);
+        self.joinable = under.map(|(_, id)| (id, self.undo.len()));
+        let made = self.apply_to(step, commands);
+        self.undo.push(top);
+        self.joinable = Some((over, self.undo.len()));
+        let id = made?;
+        self.beneath = Some((over, id));
         Ok(id)
     }
 
@@ -469,6 +499,37 @@ mod tests {
         assert!(history.apply(Command::RemoveNote(id)).is_err());
         assert!(history.redo());
         assert_eq!(history.song().note(id), Some(note(62, 0, 1)));
+    }
+
+    #[test]
+    fn changes_made_beneath_a_step_do_not_split_it() {
+        // The tempo stands for a knob, and new notes for recorded ones.
+        let add = |history: &History, pitch| {
+            let id = history.song().new_note_id();
+            [Command::AddNote(first_clip(), id, note(pitch, 0, 1))]
+        };
+        let mut history = History::default();
+        let before = history.song().notes().count();
+        history.apply(tempo(100.0)).unwrap();
+        let turn = history.latest_step().unwrap();
+        let commands = add(&history, 60);
+        let first = history.apply_beneath(turn, None, &commands).unwrap();
+        assert!(history.is_latest(turn));
+        history.reopen(turn);
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        let commands = add(&history, 62);
+        let second = history.apply_beneath(turn, Some(first), &commands);
+        assert_eq!(second, Ok(first), "they join one another");
+        assert!(history.undo());
+        assert_eq!(history.song().tempo(), Song::default().tempo());
+        assert_eq!(history.song().notes().count(), before + 2);
+        assert!(history.undo());
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.undo());
+        assert!(history.redo() && history.redo());
+        assert_eq!(history.song().notes().count(), before + 2);
+        assert_eq!(history.song().tempo(), Tempo::new(90.0).unwrap());
     }
 
     #[test]

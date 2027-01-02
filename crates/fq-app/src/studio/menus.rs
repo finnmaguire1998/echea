@@ -14,6 +14,7 @@ impl<O: Output> Studio<O> {
         let now = menu_bar::Now {
             recent: &recent,
             scroll_turns: self.scroll_turns,
+            start: self.files.has_start(),
             busy: self.shell().is_finder_open() || self.files.is_asking(),
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,

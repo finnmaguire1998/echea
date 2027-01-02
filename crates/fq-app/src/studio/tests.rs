@@ -1300,8 +1300,8 @@ fn the_grid_describes_itself() {
 }
 
 fn position(t: &Test) -> &str {
-    let label = t.studio.tree.get::<Label>(t.studio.ids.position);
-    label.map_or("", Label::text)
+    let label = t.studio.tree.get::<Position>(t.studio.ids.position);
+    label.map_or("", Position::text)
 }
 
 #[test]

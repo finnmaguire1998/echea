@@ -190,6 +190,8 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::Open,
         ActionId::Save,
         ActionId::SaveAs,
+        ActionId::UseAsStart,
+        ActionId::ImportMidi,
     ];
     let last = Theme::ALL.map(ActionId::Theme);
     // At the usual size, only there is nothing to reset.
@@ -206,12 +208,21 @@ fn faint_items_follow_what_can_be_done() {
 
     t.click(60, 0);
     let off = ActionId::Note(NoteAction::SwitchOff);
-    let notes = [ActionId::Export, ActionId::Undo, CUT, COPY, SELECT_ALL, off];
+    let notes = [
+        ActionId::SaveClipMidi,
+        ActionId::SaveSongMidi,
+        ActionId::Export,
+        ActionId::Undo,
+        CUT,
+        COPY,
+        SELECT_ALL,
+        off,
+    ];
     assert_eq!(t.choosable(), with(&notes));
     t.choose_menu(COPY);
     assert!(t.can(PASTE));
     t.show_sound_tab();
-    assert_eq!(t.choosable(), with(&notes[..2]), "the grid is hidden");
+    assert_eq!(t.choosable(), with(&notes[..4]), "the grid is hidden");
 
     t.click_on(t.studio.ids.tempo);
     assert!(!t.can(COPY) && !t.can(PASTE), "a tempo cannot be copied");

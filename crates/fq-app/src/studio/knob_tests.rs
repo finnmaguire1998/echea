@@ -357,8 +357,14 @@ fn links_outlast_the_keyboard_and_the_app() {
     midi.link(Target::MainVolume, 127);
     midi.disconnect(PIANO);
     midi.connect(PIANO, "Stage piano");
+    midi.turn(127);
     midi.turn(0);
     assert_eq!(midi.main_volume(), -60.0);
+    // It may have been turned while it was unplugged, so it must pass the value again.
+    midi.disconnect(PIANO);
+    midi.connect(PIANO, "Stage piano");
+    midi.turn(100);
+    assert_eq!(midi.main_volume(), -60.0, "nothing jumps");
     drop(midi);
     let mut midi = Midi::start(folder.launch());
     midi.connect(PIANO, "Stage piano");
@@ -378,6 +384,74 @@ fn a_knob_does_nothing_while_something_is_dragged() {
     midi.t.down([grid.x + 20.0, grid.y + 20.0]);
     midi.turn(0);
     assert_eq!(midi.main_volume(), 0.0);
+}
+
+#[test]
+fn a_knob_that_was_moved_during_a_drag_must_pass_the_value_again() {
+    let mut midi = Midi::new();
+    midi.link(Target::MainVolume, 127);
+    midi.turn(0);
+    midi.turn(100);
+    let held = midi.main_volume();
+    let grid = midi.t.grid();
+    let point = [grid.x + 20.0, grid.y + 20.0];
+    midi.t.down(point);
+    midi.turn(0);
+    midi.t.send(Event::PointerUp { point });
+    midi.turn(5);
+    assert_eq!(midi.main_volume(), held, "nothing jumps");
+}
+
+#[test]
+fn notes_recorded_while_a_knob_turns_do_not_split_the_turn() {
+    let mut midi = Midi::new();
+    let start = Instant::now();
+    midi.t.studio.pretend_time = Some(start);
+    midi.link(Target::MainVolume, 127);
+    let before = velocities(&midi.t).len();
+    midi.run(ActionId::Record);
+    for value in [0, 20, 40] {
+        midi.turn(value);
+        midi.down_on(PIANO, 0, 40, 30);
+        midi.t.wait(STEP);
+        midi.up_on(PIANO, 0, 40);
+        midi.t.wait(STEP);
+    }
+    midi.run(ActionId::Record);
+    midi.t.wait(STEP);
+    assert_eq!(velocities(&midi.t).len(), before + 3, "they do not wait");
+    let turned = midi.main_volume();
+    for _ in 0..4 {
+        midi.t.command_z(false);
+        if midi.main_volume() != turned {
+            break;
+        }
+    }
+    assert_eq!(
+        midi.main_volume(),
+        0.0,
+        "one step takes the whole turn back"
+    );
+}
+
+#[test]
+fn a_dial_of_an_effect_keeps_the_effects_menu_beside_the_knobs() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ShowSound);
+    midi.run(ActionId::AddEffect(fq_devices::echo::ID));
+    let repeats = Target::Effect {
+        kind: fq_devices::echo::ID.into(),
+        control: fq_devices::echo::REPEATS.0,
+    };
+    let point = midi.middle(&repeats);
+    midi.right_click(point);
+    let names = midi.menu_names();
+    assert!(names.contains(&"Remove".to_owned()), "{names:?}");
+    assert!(names.contains(&"Connect a knob".to_owned()), "{names:?}");
+    midi.t.key(Key::End);
+    midi.t.key(Key::Enter);
+    midi.turn(64);
+    assert!(midi.t.studio.is_knob_linked(&repeats));
 }
 
 #[test]

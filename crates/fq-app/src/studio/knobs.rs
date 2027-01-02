@@ -13,7 +13,7 @@ use std::{
 
 use fq_engine::{live::LiveSender, spsc};
 use fq_model::StepId;
-use fq_platform::midi::MidiFn;
+use fq_platform::midi::{MidiFn, MidiSourceId};
 use fq_ui::{slider::Slider, tree::WidgetId};
 
 use super::*;
@@ -101,6 +101,10 @@ impl FromKeyboard {
             true => "Connect a MIDI keyboard, then turn a knob. Esc stops.",
             false => "Turn a knob on your keyboard to connect it. Esc stops.",
         })
+    }
+
+    pub(super) fn unplugged(&mut self, source: MidiSourceId) {
+        self.links.unplugged(source);
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -268,6 +272,13 @@ impl<O: Output> Studio<O> {
         changed
     }
 
+    /// The step to undo of a knob that is partway through a turn.
+    pub(super) fn knob_step(&self) -> Option<StepId> {
+        let now = self.playing_time();
+        let turning = self.from_keyboard.turning?;
+        (now.duration_since(turning.at) < TURN_GAP).then_some(turning.step)
+    }
+
     fn follow_knob(&mut self, turned: Turned) -> bool {
         if let Some(target) = self.from_keyboard.waiting.take() {
             self.from_keyboard.links.connect(turned, target);
@@ -275,14 +286,14 @@ impl<O: Output> Studio<O> {
             self.note_message = Some("The knob is connected.".into());
             return true;
         }
-        // Nothing moves under a drag, or in a song that may be about to close.
-        if self.pressed || self.files.is_asking() {
-            return false;
-        }
         let Some(target) = self.from_keyboard.links.target(turned.knob).cloned() else {
             return false;
         };
-        let Some(widget) = self.knob_control(&target) else {
+        // Nothing moves under a drag, or in a song that may be about to close.
+        let busy = self.pressed || self.files.is_asking();
+        let widget = (!busy).then(|| self.knob_control(&target)).flatten();
+        let Some(widget) = widget else {
+            self.from_keyboard.links.ignored(turned);
             return false;
         };
         let Some(turn) = self.tree.turn(widget) else {

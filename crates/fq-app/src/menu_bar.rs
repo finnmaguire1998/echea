@@ -26,9 +26,15 @@ const RECENT: [&[ActionId]; 2] = [
     },
     &[ActionId::ClearRecent],
 ];
-const FILE: [&[ActionId]; 3] = [
+const FILE: [&[ActionId]; 5] = [
     &[ActionId::New, ActionId::Open],
     &[ActionId::Save, ActionId::SaveAs],
+    &[ActionId::UseAsStart, ActionId::StartBlank],
+    &[
+        ActionId::ImportMidi,
+        ActionId::SaveClipMidi,
+        ActionId::SaveSongMidi,
+    ],
     &[ActionId::Export],
 ];
 const EDIT: [&[ActionId]; 3] = [
@@ -86,6 +92,8 @@ pub struct Now<'a> {
     pub asks_for_keys: bool,
     /// The names of the recent songs, newest first.
     pub recent: &'a [String],
+    /// Whether there is a starting song to give up.
+    pub start: bool,
 }
 
 /// The whole menu bar. `can` says whether an action would do anything now.
@@ -109,7 +117,8 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             if !items.is_empty() {
                 items.push(Item::Line);
             }
-            items.extend(group.iter().map(|action| choice(*action)));
+            let shown = |action: &&ActionId| now.start || **action != ActionId::StartBlank;
+            items.extend(group.iter().filter(shown).map(|action| choice(*action)));
         }
         items
     };
@@ -181,6 +190,11 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::ClearRecent => "Clear this list",
         ActionId::Save => "Save",
         ActionId::SaveAs => "Save as…",
+        ActionId::UseAsStart => "Use this song for new songs",
+        ActionId::StartBlank => "Start new songs blank again",
+        ActionId::ImportMidi => "Import MIDI file…",
+        ActionId::SaveClipMidi => "Save clip as MIDI file…",
+        ActionId::SaveSongMidi => "Save song as MIDI file…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
         ActionId::Undo => "Undo",
@@ -263,6 +277,7 @@ mod tests {
             busy: false,
             asks_for_keys: false,
             recent: &[],
+            start: true,
         }
     }
 
@@ -315,6 +330,13 @@ mod tests {
                     "-",
                     "Save ⌘S",
                     "Save as… ⇧⌘S",
+                    "-",
+                    "Use this song for new songs",
+                    "Start new songs blank again",
+                    "-",
+                    "Import MIDI file…",
+                    "Save clip as MIDI file…",
+                    "Save song as MIDI file…",
                     "-",
                     "Export WAV… ⌘E",
                 ],
@@ -474,7 +496,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 21);
+        assert_eq!(ids.len(), 26);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

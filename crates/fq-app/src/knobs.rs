@@ -196,6 +196,23 @@ impl Links {
         Some(to)
     }
 
+    /// Takes in where a knob is now, when it is not to move anything. It has let go of the
+    /// control that it held.
+    pub fn ignored(&mut self, turned: Turned) {
+        if let Some(link) = self.links.iter_mut().find(|link| link.knob == turned.knob) {
+            link.last = Some(place(turned.value));
+            link.left = None;
+        }
+    }
+
+    /// A keyboard has been unplugged. Where its knobs are when it comes back is not known.
+    pub fn unplugged(&mut self, source: MidiSourceId) {
+        let links = self.links.iter_mut();
+        for link in links.filter(|link| link.knob.source == source) {
+            (link.left, link.last) = (None, None);
+        }
+    }
+
     /// Notes where a turn left the control, which may not be exactly where it asked.
     pub fn left(&mut self, knob: Knob, at: f64) {
         if let Some(link) = self.links.iter_mut().find(|link| link.knob == knob) {
