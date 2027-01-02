@@ -47,7 +47,11 @@ pub const DAMAGED: &str = "Damaged";
 pub fn clean(name: &str) -> Option<String> {
     let name = name.replace(|c: char| c.is_control() || c == '/' || c == ':', " ");
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name: String = name.trim_start_matches('.').chars().take(MOST_NAME).collect();
+    let name: String = name
+        .trim_start_matches('.')
+        .chars()
+        .take(MOST_NAME)
+        .collect();
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
@@ -69,9 +73,9 @@ fn name_of(folder: &Path) -> String {
 /// Every part in this folder, in the order of their names.
 pub fn list(parts: &Path) -> Vec<Saved> {
     let entries = fs::read_dir(parts).into_iter().flatten().flatten();
-    let folders = entries.map(|entry| entry.path()).filter(|path| {
-        path.extension().is_some_and(|ending| ending == EXTENSION) && path.is_dir()
-    });
+    let folders = entries
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == EXTENSION) && path.is_dir());
     let mut list: Vec<_> = folders
         .map(|folder| Saved {
             name: name_of(&folder),
@@ -151,8 +155,7 @@ pub fn render(folder: &Path, tempo: Tempo) -> Option<SoundData> {
     part.apply(fq_model::Command::SetTempo(tempo)).ok()?;
     let sounds = all_sounds(&part, &media);
     let mut carry_on = |_| true;
-    let sound =
-        fq_compiler::render_to_end(&part, &sounds, instrument, SAMPLE_RATE, &mut carry_on);
+    let sound = fq_compiler::render_to_end(&part, &sounds, instrument, SAMPLE_RATE, &mut carry_on);
     let (left, right) = sound.ok()??;
     sampler::prepare(SAMPLE_RATE, left, Some(right))
 }
@@ -238,7 +241,10 @@ mod tests {
         assert_eq!(all[0].look, Err(DAMAGED));
         assert_eq!(all[1].look, Err(NEWER));
         assert_eq!(fs::read(&file).unwrap(), b"{ not a song");
-        assert_eq!(fs::read_to_string(newer.join("project.json")).unwrap(), later);
+        assert_eq!(
+            fs::read_to_string(newer.join("project.json")).unwrap(),
+            later
+        );
         fs::remove_dir_all(&parts).unwrap();
     }
 

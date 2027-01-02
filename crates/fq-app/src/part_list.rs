@@ -326,11 +326,15 @@ impl Widget for PartList {
         let Some((_, rows, heading)) = &self.shaped else {
             return;
         };
-        let text = |x: f32, y: f32, layout: &TextLayout| {
-            Rect::new(x, y, layout.width(), layout.height())
-        };
+        let text =
+            |x: f32, y: f32, layout: &TextLayout| Rect::new(x, y, layout.width(), layout.height());
         let y = rect.y + (HEADING - heading.height()) / 2.0;
-        draw_text(scene, heading, text(left + INSET, y, heading), theme.faint_text());
+        draw_text(
+            scene,
+            heading,
+            text(left + INSET, y, heading),
+            theme.faint_text(),
+        );
         let hovered = self.pointer.filter(|_| ctx.hovered());
         let hovered = hovered.and_then(|[x, y]| self.at([x + look::RING_REACH, y], width));
         for (place, [name, about]) in rows.iter().enumerate() {
@@ -367,7 +371,12 @@ impl Widget for PartList {
             let middle = top + ROW / 2.0;
             if self.usable(place) {
                 let centre = [more - BUTTON / 2.0, middle];
-                mark(scene, centre, self.playing == Some(place), color(Part::Play));
+                mark(
+                    scene,
+                    centre,
+                    self.playing == Some(place),
+                    color(Part::Play),
+                );
             }
             dots(scene, [more + BUTTON / 2.0, middle], color(Part::More));
         }

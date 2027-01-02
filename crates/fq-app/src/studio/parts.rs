@@ -310,7 +310,10 @@ impl<O: Output> Studio<O> {
             _ => None,
         };
         let parts = self.part_list().parts().iter();
-        let found = parts.cloned().enumerate().find(|(_, part)| part.folder == folder);
+        let found = parts
+            .cloned()
+            .enumerate()
+            .find(|(_, part)| part.folder == folder);
         if kept {
             self.tracks.to_focus = Some(self.instruments.part_list());
         }
@@ -373,10 +376,12 @@ impl<O: Output> Studio<O> {
         let known = known.filter(|dragged| dragged.folder == saved.folder);
         let kind = match known {
             Some(dragged) => Some(dragged.kind),
-            None => parts_folder::read(&saved.folder).ok().and_then(|(part, _)| {
-                let (track, _, _) = part.part_of()?;
-                Some(track.kind().to_owned())
-            }),
+            None => parts_folder::read(&saved.folder)
+                .ok()
+                .and_then(|(part, _)| {
+                    let (track, _, _) = part.part_of()?;
+                    Some(track.kind().to_owned())
+                }),
         };
         let Some(kind) = kind else { return };
         let list = self.tree.rect(self.instruments.part_list());
@@ -486,8 +491,9 @@ impl<O: Output> Studio<O> {
         // Only a new track needs the part's sounds, which go in before it does.
         if onto.is_none() && after.sound_files().next().is_some() {
             if let Err(error) = self.files.take_sounds(&after, &from) {
-                self.note_message =
-                    Some(format!("The sounds of this part could not be copied. {error}."));
+                self.note_message = Some(format!(
+                    "The sounds of this part could not be copied. {error}."
+                ));
                 return;
             }
         }

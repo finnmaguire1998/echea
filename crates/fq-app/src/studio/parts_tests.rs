@@ -208,7 +208,10 @@ fn keeping_a_part_asks_for_a_name() {
     t.key(Key::Enter);
     t.redraw();
     assert_eq!(t.part_names(), ["Beat"]);
-    assert_eq!(t.studio.note_message.as_deref(), Some("Kept “Beat” in Your parts."));
+    assert_eq!(
+        t.studio.note_message.as_deref(),
+        Some("Kept “Beat” in Your parts.")
+    );
 
     t.keep_as("Bass line");
     assert_eq!(t.part_names(), ["Bass line", "Beat"]);
@@ -288,7 +291,9 @@ fn a_track_of_the_same_kind_takes_only_the_notes() {
     let track = t.studio.song().track(t.top_track()).unwrap();
     assert_eq!(track.instrument(), sound.instrument(), "its own sound");
     assert_eq!(track.effects().count(), 0);
-    let added = track.clips().find(|(_, clip)| clip.times().start == bar_start(4));
+    let added = track
+        .clips()
+        .find(|(_, clip)| clip.times().start == bar_start(4));
     assert_eq!(added.unwrap().1.notes().count(), 2);
     t.undo();
     t.redraw();

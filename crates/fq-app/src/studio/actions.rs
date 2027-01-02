@@ -1326,7 +1326,10 @@ impl<O: Output> Studio<O> {
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
             ActionId::KeepPart => {
-                return self.tracks.clip.is_some_and(|clip| self.keep_part(clip, text));
+                return self
+                    .tracks
+                    .clip
+                    .is_some_and(|clip| self.keep_part(clip, text));
             }
             ActionId::LoopEdit(edit) => {
                 self.cancel_drag(text);

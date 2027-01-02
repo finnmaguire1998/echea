@@ -82,7 +82,6 @@ mod dropping;
 mod effect_drag;
 mod effects;
 mod feedback;
-mod parts;
 #[cfg(test)]
 mod file_preview_tests;
 #[cfg(test)]
@@ -109,6 +108,7 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod parts;
 mod popping;
 mod reshaping;
 mod rubbing;
@@ -3083,11 +3083,11 @@ mod pad_key_tests;
 #[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
-mod parts_tests;
-#[cfg(test)]
 mod pad_track_tests;
 #[cfg(test)]
 mod panel_tests;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod phrase_tests;
 #[cfg(test)]

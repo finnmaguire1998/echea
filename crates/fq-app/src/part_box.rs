@@ -110,7 +110,12 @@ impl Widget for PartBox {
             border_color: theme.field_edge(),
         });
         if let Some(heading) = &self.heading {
-            let area = Rect::new(card.x + EDGE, card.y + EDGE, heading.width(), heading.height());
+            let area = Rect::new(
+                card.x + EDGE,
+                card.y + EDGE,
+                heading.width(),
+                heading.height(),
+            );
             draw_text(scene, heading, area, theme.text());
         }
     }
