@@ -104,7 +104,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Tries this sound on the chosen track, and lets it be heard.
-    fn use_sound(&mut self, item: Item, text: &mut TextSystem) {
+    pub(super) fn use_sound(&mut self, item: Item, text: &mut TextSystem) {
         self.stop_phrase();
         self.drop_stale_try();
         // A track of sound has no instrument, so this goes on a track of its own.
@@ -337,7 +337,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Puts this sound on a new track, below the others.
-    fn add_sound(&mut self, item: Item, text: &mut TextSystem) {
+    pub(super) fn add_sound(&mut self, item: Item, text: &mut TextSystem) {
         if self.song().tracks().count() >= Song::MOST_TRACKS {
             self.note_message = Some(track_list::FULL.into());
             return;
@@ -428,7 +428,12 @@ impl<O: Output> Studio<O> {
             Some(Landing::Track(place)) => {
                 let track = self.song().tracks().nth(place);
                 let track = track.map_or(String::new(), |(_, track)| short_name(track.info()));
-                format!("Let go to use {name} on {track}.")
+                let sound = self.song().tracks().nth(place);
+                if sound.is_some_and(|(_, track)| track.is_sound()) {
+                    format!("Let go for a new track with {name}.")
+                } else {
+                    format!("Let go to use {name} on {track}.")
+                }
             }
             Some(Landing::New) if self.song().tracks().count() >= Song::MOST_TRACKS => {
                 track_list::FULL.into()

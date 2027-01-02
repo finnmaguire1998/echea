@@ -27,7 +27,7 @@ const PADDING: f32 = 4.0;
 const GAP: f32 = 1.0;
 
 /// How wide each upright bar of a sound's shape is.
-const WAVE_BAR: f64 = 2.0;
+const WAVE_BAR: f64 = 3.0;
 /// A stretch of silence still shows as a line this thick.
 const LEAST_WAVE: f32 = 1.0;
 

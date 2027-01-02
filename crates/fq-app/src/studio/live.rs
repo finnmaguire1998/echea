@@ -495,9 +495,11 @@ impl<O: Output> Studio<O> {
                             self.note_message = Some(NO_NOTES_HERE.into());
                         }
                     }
-                    self.remember(track, played, repeat.clone());
-                    let recorder = &mut self.live.recorder;
-                    recorder.played(track, played, repeat.clone(), now_nanos());
+                    if !self.song().track(track).is_some_and(Track::is_sound) {
+                        self.remember(track, played, repeat.clone());
+                        let recorder = &mut self.live.recorder;
+                        recorder.played(track, played, repeat.clone(), now_nanos());
+                    }
                     matches!(played, Played::Stopped { .. })
                 }
                 LiveNews::Restarted => {

@@ -5,6 +5,8 @@ use fq_model::{
     WhatSound,
 };
 
+use std::{path::Path, sync::Arc};
+
 use super::{tracks::places, *};
 
 /// A clip that was cut or copied.
@@ -15,6 +17,8 @@ pub struct Copied {
     /// Where it was.
     times: ClipTimes,
     content: Content,
+    /// The file of a clip of sound, in case it is pasted into a song that does not have it.
+    file: Option<Arc<Vec<u8>>>,
 }
 
 /// What a copied clip holds.
@@ -31,7 +35,7 @@ const NO_ROOM_AFTER: &str = "There is no room after these to copy them to.";
 
 impl<O: Output> Studio<O> {
     /// Whether this is about the chosen clips and not notes, because the keyboard is on the
-    /// timeline. While the box that finds actions is open, what counts is where the keyboard
+    /// timeline or the chosen track holds sound. While the box that finds actions is open, what counts is where the keyboard
     /// was.
     pub(super) fn acts_on_clips(&mut self, action: ActionId) -> bool {
         let focused = if self.shell().is_finder_open() {
@@ -50,7 +54,9 @@ impl<O: Output> Studio<O> {
                     | NoteAction::Delete
             )
         );
-        is_for_clips && focused.is_some_and(|id| self.tracks.list.is_timeline(id))
+        // A track of sound has no notes, so there is nothing else that these could mean.
+        is_for_clips
+            && (self.holds_sound() || focused.is_some_and(|id| self.tracks.list.is_timeline(id)))
     }
 
     /// Whether it can be done now, and if not, why.
@@ -260,12 +266,23 @@ impl<O: Output> Studio<O> {
         let Some(top) = content.iter().map(|(place, ..)| *place).min() else {
             return;
         };
+        let media = self.files.media();
         let copied = content.into_iter();
         self.copied = copied
-            .map(|(place, times, content)| Copied {
-                down: place - top,
-                times,
-                content,
+            .map(|(place, times, content)| {
+                let file = match &content {
+                    Content::Sound(clip) => {
+                        let read = media.as_ref().map(|media| media.read(&clip.sound.file));
+                        read.and_then(Result::ok).map(Arc::new)
+                    }
+                    Content::Notes(_) => None,
+                };
+                Copied {
+                    down: place - top,
+                    times,
+                    content,
+                    file,
+                }
             })
             .collect();
     }
@@ -292,6 +309,7 @@ impl<O: Output> Studio<O> {
 
     /// The same, at this tick and on the track at this place.
     pub(super) fn paste_clips_at(&mut self, cursor: i64, top: usize) {
+        self.keep_copied_files();
         let starts = self.copied.iter().map(|copied| copied.times.start);
         let Some(first) = starts.min() else {
             return;
@@ -306,6 +324,26 @@ impl<O: Output> Studio<O> {
         });
         let copies = copies.collect();
         self.put(copies);
+    }
+
+    /// Gives the song each file that the copied clips need and it does not have, as when
+    /// they were copied from another song.
+    fn keep_copied_files(&mut self) {
+        let Some(media) = self.files.media() else {
+            return;
+        };
+        for copied in &self.copied {
+            if let (Content::Sound(clip), Some(bytes)) = (&copied.content, &copied.file)
+                && !media.has(&clip.sound.file)
+            {
+                let ending = Path::new(&clip.sound.file).extension();
+                let ending = ending.and_then(|ending| ending.to_str()).unwrap_or("wav");
+                if let Err(error) = media.add(bytes, ending) {
+                    let name = &clip.sound.name;
+                    self.note_message = Some(format!("“{name}” could not be kept: {error}."));
+                }
+            }
+        }
     }
 
     /// Copies the chosen clips to straight after themselves.

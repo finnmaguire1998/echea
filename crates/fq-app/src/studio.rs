@@ -339,6 +339,8 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// A clip for each file that is being read for the timeline.
+    reading_clips: Vec<crate::drop::Sign>,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
@@ -602,6 +604,7 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            reading_clips: Vec::new(),
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
@@ -797,6 +800,7 @@ impl<O: Output> Studio<O> {
         self.focus_browser(text);
         self.focus_context(text);
         self.show_drop(text);
+        self.show_reading(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();

@@ -119,7 +119,6 @@ impl<O: Output> Studio<O> {
         let ticks = share * clip.times.length as f64 / per_tick;
         let at = times.start.saturating_add(ticks.round() as i64);
         self.move_cursor(at.min(Song::LONGEST));
-        self.show_wave();
     }
 
     /// Moves the cursor to the grid line before or after it, for an arrow in the Wave tab.
@@ -127,7 +126,6 @@ impl<O: Output> Studio<O> {
         let cursor = self.tracks.list.timeline().cursor();
         let grid = self.tracks.list.timeline().grid();
         self.move_cursor(crate::clip_drag::next_line(cursor, later, grid));
-        self.show_wave();
     }
 
     /// Asks for the file that the chosen clip is to play from now on.

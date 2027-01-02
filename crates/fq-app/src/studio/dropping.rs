@@ -1,6 +1,6 @@
 //! Sound files that someone drops on the window or chooses, on their way into the song.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fq_model::{
     ClipId, Pad, PadId, PlacedSound, Recorded, SoundClip, SoundFile, SoundTimes, TrackId,
@@ -20,6 +20,8 @@ use crate::{
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
 pub const TOO_MUCH_ON_TIMELINE: &str = "A song can have 30 minutes of sound on its timeline.";
+/// The 30 minutes, whatever the rates of the files.
+const MOST_SECONDS: f64 = 1_800.0;
 const TOO_MANY: &str = "A song can have 128 sound files.";
 
 /// A sound of up to this many seconds plays to its end. A longer one stops with its key.
@@ -172,7 +174,12 @@ impl<O: Output> Studio<O> {
         let Some(mut hovering) = self.hovering.take() else {
             return;
         };
-        let (plan, label) = drop::plan(self.song(), &hovering.files, over, can_keep);
+        let (mut plan, mut label) = drop::plan(self.song(), &hovering.files, over, can_keep);
+        if matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..))
+            && let Some(why) = self.why_too_much(&hovering.files.paths)
+        {
+            (plan, label) = (Plan::Nothing, why);
+        }
         if let Plan::Clip(..) | Plan::SoundTracks(..) = plan {
             self.show_clip_outline(&plan, label, &mut hovering, text);
             self.hovering = Some(hovering);
@@ -253,6 +260,73 @@ impl<O: Output> Studio<O> {
         hovering.sign = Some(sign);
     }
 
+    /// Why these files would not go on the timeline, as far as is known before they are
+    /// read.
+    fn why_too_much(&mut self, paths: &[PathBuf]) -> Option<String> {
+        let mut seconds = 0.0;
+        for path in paths {
+            seconds += self.loader.length(path).unwrap_or(0.0);
+            if let Some(why) = self.loader.why_not(path) {
+                return Some(why.to_owned());
+            }
+        }
+        let over = self.timeline_seconds() + seconds > MOST_SECONDS;
+        over.then(|| TOO_MUCH_ON_TIMELINE.into())
+    }
+
+    /// How much sound the timeline holds, counting each file once.
+    fn timeline_seconds(&self) -> f64 {
+        let files: BTreeMap<_, _> = self
+            .song()
+            .timeline_files()
+            .map(|sound| {
+                let seconds = sound.frames as f64 / f64::from(sound.sample_rate.max(1));
+                (&sound.file, seconds)
+            })
+            .collect();
+        files.values().sum()
+    }
+
+    /// Shows a clip where each file that is still being read will go.
+    pub(super) fn show_reading(&mut self, text: &mut TextSystem) {
+        let mut signs = Vec::new();
+        let tempo = self.song().tempo();
+        let waiting: Vec<_> = self
+            .loader
+            .waiting()
+            .map(|batch| (batch.plan.clone(), batch.paths.clone()))
+            .collect();
+        for (plan, paths) in waiting {
+            let (first, at) = match plan {
+                Plan::Clip(track, at) => (place_of(self.song(), track), at),
+                Plan::SoundTracks(after, at) => {
+                    let after = after.and_then(|track| place_of(self.song(), track));
+                    (after.map(|place| place + 1), at)
+                }
+                _ => continue,
+            };
+            let first = first.unwrap_or(self.song().tracks().count());
+            for (down, path) in paths.iter().enumerate() {
+                let ticks = self
+                    .loader
+                    .length(path)
+                    .map_or(fq_time::bar_start(1), |seconds| {
+                        (seconds / tempo.samples_per_tick(1.0)).ceil() as i64
+                    });
+                let place = first + down;
+                let list = &self.tracks.list;
+                let ticks = at..at + ticks.max(1);
+                if let Some(area) = list.clip_area(&self.tree, place, ticks) {
+                    let label = format!("{} · Reading…", drop::file_name(path));
+                    let mut sign = Sign::new(label, area);
+                    sign.shape(text);
+                    signs.push(sign);
+                }
+            }
+        }
+        self.reading_clips = signs;
+    }
+
     /// Where the pads are that a drop of this many files would change, as far as they show.
     fn pads_for(&self, plan: &Plan, count: usize) -> Vec<Rect> {
         let notes: Vec<_> = match *plan {
@@ -279,6 +353,9 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn paint_drop(&self, scene: &mut Scene) {
+        for sign in &self.reading_clips {
+            sign.paint(self.tree.theme(), scene);
+        }
         let sign = self.hovering.as_ref().and_then(|h| h.sign.as_ref());
         if let Some(sign) = sign {
             sign.paint(self.tree.theme(), scene);
@@ -423,12 +500,33 @@ impl<O: Output> Studio<O> {
         Ok(())
     }
 
+    /// Fails if these would take the timeline past 30 minutes.
+    fn check_seconds(&self, added: &[Added]) -> Result<(), EditError> {
+        let has: BTreeSet<_> = self
+            .song()
+            .timeline_files()
+            .map(|sound| &sound.file)
+            .collect();
+        let new: BTreeMap<_, _> = added
+            .iter()
+            .filter(|added| !has.contains(&added.sound.file))
+            .map(|added| {
+                let sound = &added.sound;
+                let seconds = sound.frames as f64 / f64::from(sound.sample_rate.max(1));
+                (&sound.file, seconds)
+            })
+            .collect();
+        let over = self.timeline_seconds() + new.values().sum::<f64>() > MOST_SECONDS;
+        (!over).then_some(()).ok_or(EditError::TooMuchSound)
+    }
+
     /// Puts a clip of the only sound on a sound track, cutting what it covers. If the track
     /// has gone meanwhile, it gets a new one.
     fn add_clip(&mut self, track: TrackId, at: i64, added: Vec<Added>) -> Result<(), EditError> {
         if !self.song().track(track).is_some_and(Track::is_sound) {
             return self.add_sound_tracks(None, at, added);
         }
+        self.check_seconds(&added)?;
         let Some(Added { sound, data, .. }) = added.into_iter().next() else {
             return Ok(());
         };
@@ -454,6 +552,7 @@ impl<O: Output> Studio<O> {
         at: i64,
         added: Vec<Added>,
     ) -> Result<(), EditError> {
+        self.check_seconds(&added)?;
         self.keep_typed_names();
         let after = after.and_then(|track| place_of(self.song(), track));
         let mut song = self.song().clone();
@@ -832,10 +931,10 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
     };
     let is_loud = |muted: bool, volume_db: f32| !muted && volume_db > TrackInfo::SILENT_DB;
     let mut all = Vec::new();
+    let mut seen = BTreeSet::new();
     for (_, track) in song.tracks() {
         let info = track.info();
         if is_loud(info.muted, info.volume_db) {
-            let mut seen = BTreeSet::new();
             let files = track.sound_clips().map(|(_, clip)| &clip.sound);
             let files = files.filter(|sound| seen.insert(&sound.file));
             all.extend(files.filter_map(|sound| {

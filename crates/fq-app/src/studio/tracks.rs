@@ -600,6 +600,9 @@ impl<O: Output> Studio<O> {
     /// there, the song carries on where it is. A count-in starts again, wherever that is.
     pub(super) fn move_cursor(&mut self, at: i64) {
         self.tracks.list.timeline().set_cursor(at);
+        if self.holds_sound() {
+            self.show_wave();
+        }
         let counts = self.sound.count_left().is_some();
         if self.is_playing() && (counts || self.plays_from(at)) {
             self.live.song_stops();

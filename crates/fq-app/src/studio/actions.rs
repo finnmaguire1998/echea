@@ -709,6 +709,10 @@ impl<O: Output> Studio<O> {
                 None => (false, "Choose a pad first."),
             },
             // Any track can take one, unless its notes are for drums.
+            ActionId::Preset(_) if self.holds_sound() => (
+                self.song().tracks().count() < Song::MOST_TRACKS,
+                track_list::FULL,
+            ),
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
                 self.may_become(Track::RECORDED),
                 "This track has notes for drums.",
@@ -1411,6 +1415,16 @@ impl<O: Output> Studio<O> {
             ActionId::MovePad(way) => {
                 if let Some(pad) = self.sound_panel.pad() {
                     self.move_pad_by(pad, way);
+                }
+            }
+            ActionId::Preset(id) if self.holds_sound() => {
+                let recorded = self.packs.find(id).map(|found| found.item);
+                let built_in = || {
+                    let mut all = crate::instruments::items(&[]).into_iter();
+                    all.find(|item| item.id == id)
+                };
+                if let Some(item) = recorded.or_else(built_in) {
+                    self.add_sound(item, text);
                 }
             }
             ActionId::Preset(id) if self.packs.find(id).is_some() => {

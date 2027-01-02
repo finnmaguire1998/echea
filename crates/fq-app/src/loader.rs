@@ -61,6 +61,8 @@ pub struct Batch {
     /// What to do with them.
     pub plan: Plan,
     pub added: Vec<Added>,
+    /// All of the files, whether or not they have been read.
+    pub paths: Vec<PathBuf>,
     /// A sentence for each file that was refused.
     pub refused: Vec<String>,
     /// How many files there were.
@@ -154,7 +156,7 @@ enum Job {
 enum Done {
     Brought(u64, Result<Vec<String>, String>),
     Added(Result<Added, String>),
-    Measured(PathBuf, Option<f64>),
+    Measured(PathBuf, Result<f64, String>),
     Kept(Result<(), String>),
     Loaded(Key, Result<Ready, Trouble>),
 }
@@ -186,7 +188,7 @@ pub struct Loader {
     overviews: BTreeMap<String, Arc<Overview>>,
     /// How many seconds each file that was measured lasts, or `None` while it is read or if
     /// it cannot be.
-    lengths: BTreeMap<PathBuf, Option<f64>>,
+    lengths: BTreeMap<PathBuf, Option<Result<f64, String>>>,
     measuring: usize,
     /// Every sound in `sounds` and its length, from the oldest.
     known: Vec<(Key, u64)>,
@@ -239,13 +241,23 @@ impl Loader {
 
     /// How many seconds this file lasts. The first call asks the thread to find out.
     pub fn length(&mut self, path: &Path) -> Option<f64> {
-        if let Some(length) = self.lengths.get(path) {
-            return *length;
+        if let Some(found) = self.lengths.get(path) {
+            return found
+                .as_ref()
+                .and_then(|found| found.as_ref().ok())
+                .copied();
         }
         self.lengths.insert(path.to_owned(), None);
         self.measuring += 1;
         self.send(Job::Measure(path.to_owned()));
         None
+    }
+
+    /// Why this file would be refused on the timeline, once [`length`](Self::length) has
+    /// asked and the answer has come.
+    pub fn why_not(&self, path: &Path) -> Option<&str> {
+        let found = self.lengths.get(path)?.as_ref()?;
+        found.as_ref().err().map(String::as_str)
     }
 
     /// What the Sound tab says about this sound.
@@ -274,6 +286,11 @@ impl Loader {
         next.or_else(|| self.loading.values().next().cloned())
     }
 
+    /// What is being read or waits to go in the song, in order.
+    pub fn waiting(&self) -> impl Iterator<Item = &Batch> {
+        self.batches.iter()
+    }
+
     /// Reads these files and keeps copies here. `folders` more were refused already.
     pub fn add(&mut self, paths: Vec<PathBuf>, folders: usize, plan: Plan, media: &Media) {
         self.batches.push_back(Batch {
@@ -282,6 +299,7 @@ impl Loader {
             refused: vec![FOLDER.into(); folders],
             total: paths.len() + folders,
             left: paths.iter().cloned().collect(),
+            paths: paths.clone(),
             failed: Vec::new(),
             keeping: 0,
         });
@@ -517,7 +535,7 @@ impl Loader {
             }
             Done::Measured(path, length) => {
                 self.measuring = self.measuring.saturating_sub(1);
-                self.lengths.insert(path, length);
+                self.lengths.insert(path, Some(length));
             }
             Done::Added(result) => {
                 let mut batches = self.batches.iter_mut();
@@ -662,7 +680,7 @@ fn refusal(name: &str, why: &str) -> String {
 fn fault(job: Job) -> Done {
     match job {
         Job::Add(..) | Job::AddLong(..) => Done::Added(Err(Refused::Damaged.to_string())),
-        Job::Measure(path) => Done::Measured(path, None),
+        Job::Measure(path) => Done::Measured(path, Err(Refused::Damaged.to_string())),
         Job::Bring(token, ..) => Done::Brought(token, Err(Refused::Damaged.to_string())),
         Job::Keep(..) => Done::Kept(Err(not_kept(&io::ErrorKind::Other.into()))),
         Job::Load(key, ..) => Done::Loaded(key, Err(Trouble::Damaged)),
@@ -841,16 +859,33 @@ fn decode(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
 }
 
 /// As [`decode`], for the timeline.
-fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
+/// The longest a file on the timeline can be, at whatever rate it was recorded. One at a
+/// higher rate than 48,000 reaches the limit on its samples first.
+pub const LONGEST_SECONDS: u32 = 600;
+
+fn read_timeline(bytes: &[u8]) -> Result<LongAudio, Refused> {
     let audio = fq_media::read_long(bytes)?;
+    let seconds = audio.left.len() / (audio.sample_rate.max(1) as usize);
+    let over = audio.left.len() > LONGEST_SECONDS as usize * audio.sample_rate as usize;
+    if over {
+        return Err(Refused::TooLong {
+            seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
+            most: LONGEST_SECONDS,
+        });
+    }
+    Ok(audio)
+}
+
+fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
+    let audio = read_timeline(bytes)?;
     let sample_rate = audio.sample_rate;
     Ok((sample_rate, ready_long(audio).ok_or(Refused::Empty)?))
 }
 
 /// How many seconds a file lasts.
-fn measure(path: &Path) -> Option<f64> {
-    let audio = fq_media::read_long(&read_file(path).ok()?).ok()?;
-    (audio.sample_rate > 0).then(|| audio.left.len() as f64 / f64::from(audio.sample_rate))
+fn measure(path: &Path) -> Result<f64, String> {
+    let audio = read_timeline(&read_file(path)?).map_err(|why| why.to_string())?;
+    Ok(audio.left.len() as f64 / f64::from(audio.sample_rate.max(1)))
 }
 
 fn prepare(audio: Audio) -> Option<SoundData> {
