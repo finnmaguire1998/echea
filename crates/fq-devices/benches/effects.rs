@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive and Compressor take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor and Cloud take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{compressor, crush, drive, equaliser, filter, reverb, tone, utility};
+use fq_devices::{cloud, compressor, crush, drive, equaliser, filter, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -87,6 +87,16 @@ fn main() {
         (compressor::LEVEL, [-24.0, 24.0]),
         (compressor::LISTEN, [0.0, 1.0]),
     ];
+    let cloud_values = [
+        // As many pieces as can play at once, most of them at the speed that costs the most.
+        (cloud::SIZE, [399.0, 400.0]),
+        (cloud::REACH, [0.05, 2.0]),
+        (cloud::AMOUNT, [59.0, 60.0]),
+        (cloud::OCTAVES, [99.0, 100.0]),
+        (cloud::BACKWARDS, [0.0, 100.0]),
+        (cloud::WIDTH, [0.0, 100.0]),
+        (cloud::MIX, [10.0, 100.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -134,6 +144,12 @@ fn main() {
         measure(&format!("Crush, {name}"), &mut device, crush_values, moving);
         let mut device = drive::Drive::with_values(&[(drive::SHAPE, 2.0), (drive::DRIVE, 100.0)]);
         measure(&format!("Drive, {name}"), &mut device, drive_values, moving);
+        let mut device = cloud::Cloud::with_values(&[
+            (cloud::SIZE, 400.0),
+            (cloud::AMOUNT, 60.0),
+            (cloud::OCTAVES, 100.0),
+        ]);
+        measure(&format!("Cloud, {name}"), &mut device, cloud_values, moving);
         for watched in [false, true] {
             let mut device = compressor::Compressor::with_values(&[(compressor::STARTS_AT, -30.0)]);
             if let Some(readings) = device.readings() {

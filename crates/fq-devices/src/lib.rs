@@ -2,6 +2,7 @@
 
 pub mod arpeggiator;
 pub mod click;
+pub mod cloud;
 pub mod compressor;
 pub mod controls;
 pub mod crush;
@@ -48,6 +49,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         compressor::ID => Box::new(compressor::Compressor::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
+        cloud::ID => Box::new(cloud::Cloud::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -74,6 +76,7 @@ mod tests {
             compressor::ID,
             reverb::ID,
             crush::ID,
+            cloud::ID,
             arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));

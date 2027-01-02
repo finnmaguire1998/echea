@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{compressor, crush, drive, echo, filter, reverb, tone, utility};
+use crate::{cloud, compressor, crush, drive, echo, filter, reverb, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -313,6 +313,46 @@ const CRUSH: &[EffectPreset] = &[
     ),
 ];
 
+const CLOUD: &[EffectPreset] = &[
+    preset(1, "Soft haze", &[]),
+    preset(
+        2,
+        "Glass dust",
+        &[
+            (cloud::SIZE, 50.0),
+            (cloud::REACH, 0.6),
+            (cloud::AMOUNT, 55.0),
+            (cloud::OCTAVES, 75.0),
+            (cloud::WIDTH, 100.0),
+            (cloud::MIX, 50.0),
+        ],
+    ),
+    preset(
+        3,
+        "Deep fog",
+        &[
+            (cloud::SIZE, 400.0),
+            (cloud::REACH, 2.0),
+            (cloud::AMOUNT, 30.0),
+            (cloud::OCTAVES, 15.0),
+            (cloud::BACKWARDS, 40.0),
+            (cloud::MIX, 75.0),
+        ],
+    ),
+    preset(
+        4,
+        "Broken up",
+        &[
+            (cloud::SIZE, 90.0),
+            (cloud::REACH, 0.4),
+            (cloud::AMOUNT, 9.0),
+            (cloud::OCTAVES, 0.0),
+            (cloud::BACKWARDS, 25.0),
+            (cloud::MIX, 85.0),
+        ],
+    ),
+];
+
 /// Auto release is on unless a setting names it.
 const COMPRESSOR: &[EffectPreset] = &[
     preset(1, "Steady", &[]),
@@ -387,6 +427,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         crush::ID => CRUSH,
         drive::ID => DRIVE,
         compressor::ID => COMPRESSOR,
+        cloud::ID => CLOUD,
         _ => &[],
     }
 }
