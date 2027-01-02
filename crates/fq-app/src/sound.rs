@@ -2027,6 +2027,132 @@ mod tests {
         }
     }
 
+    /// The real sound device, which gets silence instead of the song.
+    struct Hushed(OutputControl, bool);
+
+    impl Output for Hushed {
+        fn start(&mut self, config: StreamConfig, mut render: MakeRender) {
+            let hushed = move |config| {
+                let mut render = render(config);
+                Box::new(move |left: &mut [f32], right: &mut [f32], time| {
+                    render(left, right, time);
+                    left.fill(0.0);
+                    right.fill(0.0);
+                }) as RenderFn
+            };
+            self.0.start(config, Box::new(hushed));
+        }
+
+        fn stop(&mut self) {
+            self.0.stop();
+        }
+
+        fn choose(&mut self, output: Option<OutputId>) {
+            self.0.choose(output);
+        }
+
+        fn next_event(&mut self) -> Option<ControlEvent> {
+            self.0.next_event()
+        }
+
+        fn stats(&self) -> StreamStats {
+            self.0.stats()
+        }
+
+        fn shutdown(&mut self) {
+            self.0.shutdown();
+        }
+
+        fn group(&self) -> Option<&AudioGroup> {
+            self.1.then(|| self.0.group())
+        }
+    }
+
+    /// Plays a song on the sound device for a minute, without a window or a sound. Run it on
+    /// its own, on a Mac that does nothing else, and compare what the process used:
+    ///
+    /// ```bash
+    /// cargo test --release -p fq-app --no-run
+    /// FQ_SONG=small FQ_WORKERS=yes /usr/bin/time -l <the test program> \
+    ///     a_minute_of_sound --ignored --nocapture
+    /// ```
+    ///
+    /// `FQ_SONG` is `small` (the starter song), `large` (as many tracks as a song can have,
+    /// each with a compressor and an equaliser) or `stopped` (the same, stopped at once).
+    /// `FQ_WORKERS=no` is how the app was before it had workers. `FQ_SECONDS` is 60 unless
+    /// given.
+    #[test]
+    #[ignore = "a measurement, which needs a sound device"]
+    fn a_minute_of_sound() {
+        let setting = |name| std::env::var(name).unwrap_or_default();
+        let kind = setting("FQ_SONG");
+        let song = match kind.as_str() {
+            "small" => crate::starter::song(),
+            "large" | "stopped" => full_song(),
+            _ => panic!("FQ_SONG must be small, large or stopped"),
+        };
+        let workers = setting("FQ_WORKERS") != "no";
+        let seconds = setting("FQ_SECONDS").parse().unwrap_or(60);
+        let control = OutputControl::new(fq_platform::audio::SystemOutput::new());
+        let mut sound = Sound::new(Hushed(control, workers));
+        sound.set_playing(Some(0), &song);
+        let start = Instant::now();
+        while !sound.is_open() {
+            assert!(start.elapsed() < Duration::from_secs(20), "no sound device");
+            thread::sleep(Duration::from_millis(10));
+            sound.update(&song);
+        }
+        if kind == "stopped" {
+            sound.set_playing(None, &song);
+            // So that it stays open.
+            sound.set_ready(true, &song);
+        }
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(seconds) {
+            thread::sleep(Duration::from_millis(100));
+            sound.update(&song);
+        }
+        assert!(sound.is_open());
+        assert_eq!(sound.is_playing(), kind != "stopped");
+        println!("{kind}, workers {workers}: {:?}", sound.output.stats());
+        sound.shutdown();
+    }
+
+    /// Each track holds a chord of four notes.
+    fn full_song() -> Song {
+        let mut song = Song::default();
+        while song.tracks().count() < Song::MOST_TRACKS {
+            let (id, clip) = (song.new_track_id(), song.new_clip_id());
+            let times = ClipTimes::new(0, song.loop_length());
+            let track = Track::new(song.new_track_info(), song.new_device_id())
+                .with_clip(clip, fq_model::Clip::new(times));
+            song.apply(Command::AddTrack(id, usize::MAX, Box::new(track)))
+                .unwrap();
+            for pitch in [0, 4, 7, 12] {
+                let note = Note {
+                    pitch: 40 + pitch,
+                    velocity: 100,
+                    start: 0,
+                    length: song.loop_length(),
+                };
+                let add = Command::AddNote(clip, song.new_note_id(), note);
+                song.apply(add).unwrap();
+            }
+            for kind in [fq_devices::compressor::ID, fq_devices::equaliser::ID] {
+                let effect = Box::new(Effect::new(kind));
+                let chain = fq_model::Chain::Track(id);
+                let add = Command::AddEffect(chain, song.new_device_id(), 0, effect);
+                song.apply(add).unwrap();
+            }
+        }
+        let loop_range = LoopRange {
+            on: true,
+            ..song.loop_range()
+        };
+        song.apply(Command::SetLoop(loop_range)).unwrap();
+        song
+    }
+
     #[test]
     fn a_new_device_gets_the_metronome() {
         let song = Song::default();
