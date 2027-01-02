@@ -96,6 +96,10 @@ impl<N: Node> Node for Timed<N> {
         };
         probe.longest.fetch_max(longest.pack(), Ordering::Relaxed);
     }
+
+    fn silence(&mut self) {
+        self.node.silence();
+    }
 }
 
 fn nanos(time: Duration) -> u64 {

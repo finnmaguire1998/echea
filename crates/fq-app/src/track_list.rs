@@ -185,6 +185,7 @@ pub struct TrackList {
     strip_menu: WidgetId,
     strip_clips: WidgetId,
     turn_loop: WidgetId,
+    ruler: WidgetId,
     clears: Clears,
     timeline: Shared,
     /// What is shown.
@@ -244,6 +245,7 @@ impl TrackList {
             strip_menu,
             strip_clips,
             turn_loop,
+            ruler,
             clears,
             timeline,
             infos: Vec::new(),
@@ -263,6 +265,23 @@ impl TrackList {
 
     pub fn turn_loop(&self) -> WidgetId {
         self.turn_loop
+    }
+
+    /// Where the last layout put the list with "+ Add track", the clips, and the loop in
+    /// the ruler with its button. A song that is a strip has only its clips.
+    pub fn areas(&self, tree: &Tree) -> [Option<Rect>; 3] {
+        let song = tree.rect(self.song);
+        if !self.is_shown(tree) {
+            return [None, Some(tree.rect(self.strip_clips)), None];
+        }
+        let (ruler, button) = (tree.rect(self.ruler), tree.rect(self.turn_loop));
+        let top = ruler.y + ruler.h;
+        let height = song.y + song.h - top;
+        let list = Rect::new(song.x, top, ruler.x - song.x, height);
+        let clips = Rect::new(ruler.x, top, ruler.w, height);
+        let across = ruler.x + ruler.w - button.x;
+        let turns = Rect::new(button.x, ruler.y, across, ruler.h);
+        [Some(list), Some(clips), Some(turns)]
     }
 
     /// Lights "Clear solo" and "Clear mutes" above the tracks.

@@ -44,6 +44,7 @@ use crate::{
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
+    guide::Guide,
     instruments::Instruments,
     keys::Keys,
     label::Label,
@@ -66,7 +67,7 @@ use crate::{
     },
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
-    theme_file,
+    steadiness, theme_file,
     touch::Touch,
     track_list::{self, TrackList},
     usual_names,
@@ -130,6 +131,9 @@ mod soloing;
 mod sound_clips;
 #[cfg(test)]
 mod start_tests;
+mod tour;
+#[cfg(test)]
+mod tour_tests;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
@@ -281,6 +285,8 @@ struct Ids {
     finder: WidgetId,
     /// The box of Send feedback.
     feedback: WidgetId,
+    /// The card of the welcome and the tour.
+    guide: Guide,
     /// The window of sound packs.
     packs: WidgetId,
     check: WidgetId,
@@ -360,6 +366,7 @@ impl Ids {
             output: self.output,
             finder: self.finder,
             feedback: self.feedback,
+            guide: self.guide.card,
             packs: self.packs,
             check: self.check,
             words_full: self.words_full,
@@ -542,12 +549,15 @@ pub struct Studio<O> {
     has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    tour: tour::State,
     sharing: share::Sharing,
 }
 
 impl<O: Output> Studio<O> {
     /// `folder` is where this program keeps its own files, if it may.
     pub fn new(output: O, clipboard: impl Clipboard + 'static, folder: Option<&Path>) -> Self {
+        // Before this run leaves anything in the folder.
+        let tour = tour::State::new(folder);
         let (files, song) = Files::new(folder);
         let history = History::new(song);
         let song = history.song();
@@ -681,6 +691,8 @@ impl<O: Output> Studio<O> {
             share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
+            // Above everything but the boxes that cover it.
+            guide: Guide::add(&mut tree, root, "End the tour"),
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
@@ -802,6 +814,7 @@ impl<O: Output> Studio<O> {
             feedback_back: None,
             has_address: crate::feedback::has_address(),
             mail: None,
+            tour,
             sharing: share::Sharing::default(),
         };
         if files_tab {
@@ -812,6 +825,8 @@ impl<O: Output> Studio<O> {
         studio.show_rail_keys();
         // Before anything can open the device, so that the first sound is right.
         studio.sound.choose(studio.outputs.chosen());
+        let frames = steadiness::load(folder);
+        studio.sound.set_frames(frames, studio.history.song());
         if let Some(db) = preview_volume {
             studio
                 .sound
@@ -973,16 +988,23 @@ impl<O: Output> Studio<O> {
         self.focus_context(text);
         self.focus_share(text);
         self.show_drop(text);
+        self.settle_tour(size, text);
         self.show_reading(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
-        if let (true, Some(panel)) = (to_panel, self.front_panel()) {
+        // While the tour shows, its card has the keyboard instead.
+        let keyboard = self.tour_keyboard(to_panel);
+        let keyboard = keyboard.or_else(|| {
+            let panel = self.front_panel().filter(|_| to_panel);
+            panel.map(|panel| panel.focus)
+        });
+        if let Some(keyboard) = keyboard {
             let mut services = Services {
                 text,
                 clipboard: &mut *self.clipboard,
             };
-            self.tree.focus(panel.focus, &mut services);
+            self.tree.focus(keyboard, &mut services);
         }
         // An action from one window can start typing in another.
         self.follow_text_window();
@@ -1022,6 +1044,9 @@ impl<O: Output> Studio<O> {
             // Whoever clicks or types here may not have seen the question.
             self.bring_main();
             return false;
+        }
+        if let Some(redraw) = self.tour_takes(event, text) {
+            return redraw;
         }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
@@ -1115,7 +1140,7 @@ impl<O: Output> Studio<O> {
         if self.leaves_search(event, text) {
             return true;
         }
-        let mut outcome = if self.is_space_for_play(event) {
+        let mut outcome = if self.is_space_for_play(event) || self.is_stop_all(event) {
             Outcome::default()
         } else {
             let mut services = Services {
@@ -1125,8 +1150,19 @@ impl<O: Output> Studio<O> {
             self.tree.event(event, &mut services)
         };
         self.skip_other_tracks(event, &mut outcome, text);
+        self.keep_tab_in_tour(event, text);
         // What the box said may be gone, even if nothing else changed.
         self.respond(event, outcome, text) || added || said || option_changed
+    }
+
+    /// Whether these are the keys that stop all sound. A sound that howls cannot wait until a
+    /// box or a menu is closed, so nothing else gets them.
+    fn is_stop_all(&self, event: &Event) -> bool {
+        let Event::KeyDown { key, modifiers, .. } = *event else {
+            return false;
+        };
+        let keys = crate::actions::Keys::pressed(key, modifiers);
+        keys.and_then(|keys| self.shortcuts.action(keys)) == Some(ActionId::StopAll)
     }
 
     /// Whether Space must play or stop, even if what has the keyboard would use it. After
@@ -1166,6 +1202,11 @@ impl<O: Output> Studio<O> {
         let mut sound_edits = Vec::new();
         let mut points_used = false;
         for (id, action) in outcome.actions {
+            if let Some(asked) = self.ids.guide.asked(id, &action) {
+                self.follow_guide(asked, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.
@@ -1242,6 +1283,10 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            if self.follow_wave(id) {
+                redraw = true;
+                continue;
+            }
             if self.follow_pads(id, &action, event, text) {
                 redraw = true;
                 continue;
@@ -1297,8 +1342,7 @@ impl<O: Output> Studio<O> {
                     }
                 }
                 Action::Chosen(item) if id == self.ids.output => {
-                    self.outputs.choose(item);
-                    self.sound.choose(self.outputs.chosen());
+                    self.choose_in_output_list(item);
                     self.free_space(event, text);
                     redraw = true;
                 }
@@ -1576,9 +1620,28 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// The list has the outputs, and then the settings for how steady the sound is.
+    fn choose_in_output_list(&mut self, item: usize) {
+        match item.checked_sub(self.outputs.items().len()) {
+            None => {
+                self.outputs.choose(item);
+                self.sound.choose(self.outputs.chosen());
+            }
+            Some(index) => {
+                if let Some(&(_, frames)) = steadiness::SIZES.get(index) {
+                    self.sound.set_frames(frames, self.history.song());
+                    steadiness::save(self.folder.as_deref(), frames);
+                }
+            }
+        }
+    }
+
     /// Shows the outputs on their button. Returns whether it changed.
     fn show_outputs(&mut self) -> bool {
-        let items = self.outputs.items();
+        let mut items = self.outputs.items();
+        let sound = &self.sound;
+        let (frames, used, rate) = (sound.frames(), sound.used_frames(), sound.sample_rate());
+        items.extend(steadiness::items(frames, used, rate));
         let (ticked, face) = (self.outputs.ticked(), self.outputs.in_use());
         let button = self.tree.get_mut::<MenuButton>(self.ids.output);
         let button = button.expect("this widget is a menu button");
@@ -1855,6 +1918,20 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Stops the song as Stop does, and everything else that can be heard as well: echoes and
+    /// reverbs, held notes, and sounds that are being tried. Nothing in the song changes.
+    fn stop_all_sound(&mut self) {
+        if self.sound.is_playing() {
+            self.toggle_playing();
+        }
+        self.end_held_now();
+        // The panels show that these have stopped.
+        self.stop_phrase();
+        self.silence();
+        self.sound.stop_all(self.history.song());
+        self.note_message = Some("All sound stopped.".into());
+    }
+
     /// Plays from where the song last stopped, or as Play does if there is no such place.
     fn play_on(&mut self) {
         let stopped = self.sound.stopped_at();
@@ -2011,6 +2088,7 @@ impl<O: Output> Studio<O> {
         let (song, track) = (self.history.song(), self.tracks.chosen);
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
+        self.sound_panel.change_of = self.sound.change_of(song);
         self.sound_panel.show(&mut self.tree, song, track, heard);
         self.listen_to_point();
         self.sound_panel.set_listening(
@@ -2669,7 +2747,13 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let change = self.change_text();
+        // Both change what is heard, so neither line may hide the other.
+        let listening = match (&change, &soloed) {
+            (Some(change), Some(soloed)) => Some(format!("{change} {soloed}")),
+            _ => change.or(soloed),
+        };
+        let news = news.or(unkept).or(listening.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -3359,7 +3443,11 @@ mod sound_tests;
 #[cfg(test)]
 mod starter_tests;
 #[cfg(test)]
+mod steadiness_tests;
+#[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stop_all_tests;
 #[cfg(test)]
 mod stretch_tests;
 #[cfg(test)]
@@ -3376,6 +3464,8 @@ mod timeline_sound_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod track_tests;
+#[cfg(test)]
+mod waveform_tests;
 #[cfg(test)]
 mod window_tests;
 #[cfg(test)]

@@ -6,8 +6,8 @@ use fq_ui::{menu::MenuItem, tree::Modifiers};
 use super::*;
 use crate::studio::effects::{HAS_NOTES, ONLY_ON_A_SYNTH};
 
-const COPY: usize = 2;
-const COPY_ALL: usize = 3;
+const COPY: usize = 3;
+const COPY_ALL: usize = 4;
 
 const OPTION: Modifiers = Modifiers {
     word: true,

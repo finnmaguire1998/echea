@@ -25,6 +25,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+- Choose how steady the sound is in the same list: Quickest (128 samples), Normal (256), Steady (512) or Steadiest (1024), each with the delay it adds. The choice is remembered on this Mac. A device that cannot use a size shows the one it uses.
+- If the sound breaks up several times, the app says so and suggests a steadier setting, once each time it is open.
 
 ## MIDI files
 
@@ -45,6 +47,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Play and stop with Space or the play button.
 - Carry on from where the song last stopped with ⇧Space.
+- Stop all sound with ⌘., or find "Stop all sound" by typing "stop" or "panic". Everything fades within 50 ms: the song, echoes, reverbs, the click, held notes and sounds you are trying. A key that is still down stays silent until you press it again. Nothing in the song changes. Stop leaves echoes to ring out, as before.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
@@ -228,6 +231,9 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 - Drag a sound file onto the track names, or choose "Sound file played by notes…" from "+ Add track", and play it from the keyboard.
 - The sound is saved with the song and included in an export. Its card has Replace and eight controls.
+- A picture of the sound shows which part plays. Drag its start and end, and the edges of its loop when Play is on Hold and Loop is on. Hold Shift for finer moves, or use the arrow keys.
+- Pinch to zoom in, as far as single samples. Let go of an edge to hear the sound.
+- A sound on a drum pad has the same picture.
 
 ## Drum kit
 
@@ -265,6 +271,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - A song can have 128 echoes and reverbs in all. A file with more opens and keeps them, but only the first 128 are heard.
 - Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
 - Right-click an effect's card to turn it off or on, duplicate it, copy it, move it or remove it.
+- Hear only what an effect changes, with "Hear the change" in its "⋯" menu. It is only for listening, so it is never saved or exported.
 - Drag an effect's card on to another track in the list to move it there, or hold Option to copy it. It keeps every setting.
 - "Copy" and "Copy all effects" are on an effect's menu. "Paste effect" adds them after the other effects of a track: it is in "+ Effect" and in the box that finds actions. Command C and Command V do the same while an effect's card has the keyboard.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
@@ -276,7 +283,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder. Turn up Growl to feed the sound back into itself, until it snarls and rings. Drive and Tone change the growl.
-- **Utility:** level, width and keeping the bass in the middle.
+- **Utility:** level, width and keeping the bass in the middle. Flip turns the waveform upside down, on both sides or on one, for two recordings that sound thin together.
 - **Limiter:** makes a sound louder while no peak passes a ceiling. Its picture shows the last four seconds, the ceiling and what is being held back. Drag up or down on it to move the ceiling.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
 - **Equaliser:** draw how loud each part of a sound is, from the lowest to the highest. Double-click the picture to add a point, up to eight, and drag it. Scroll over a point to make it wider or narrower. Each point has one of six types, and a sentence says what it does. Press Listen to hear only the part that the chosen point is about.
@@ -303,6 +310,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
 - Send feedback is built but hidden until there is an address to send it to. Then Help and Find offer it: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
+- The first time the app opens, it offers a tour of about three minutes that outlines the window one part at a time. Choose "Show me around" in Help or Find to see it again.
 
 ## Window and appearance
 

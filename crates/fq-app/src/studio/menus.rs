@@ -32,7 +32,8 @@ impl<O: Output> Studio<O> {
         if self.shell().is_feedback_open() || self.shell().is_check_open() {
             return edits_text(action);
         }
-        if !self.words_allow(action) {
+        let edits = self.is_in_text() && edits_text(action);
+        if !self.words_allow(action) || (!edits && !self.tour_allows(action)) {
             return false;
         }
         if self.is_in_text() && action.is_for_grid() {
@@ -66,7 +67,8 @@ impl<O: Output> Studio<O> {
             let press = usual.filter(|_| edits_text(action));
             return press.is_some_and(|press| self.event(&press, text));
         }
-        if !self.words_allow(action) {
+        let edits = self.is_in_text() && edits_text(action);
+        if !self.words_allow(action) || (!edits && !self.tour_allows(action)) {
             return false;
         }
         let closed = self.tree.popup().is_some() && self.event(&close, text);

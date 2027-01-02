@@ -34,6 +34,7 @@ mod filter_panel;
 mod folders_file;
 mod glides;
 mod go_to;
+mod guide;
 mod instruments;
 mod kept_file;
 mod kept_list;
@@ -85,6 +86,7 @@ mod sound;
 mod sound_history;
 mod sound_panel;
 mod starter;
+mod steadiness;
 mod steps;
 mod studio;
 mod swing;
@@ -93,11 +95,13 @@ mod synth_panels;
 mod timeline;
 mod tool;
 mod touch;
+mod tour_file;
 mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
 mod wave_view;
+mod waveform;
 mod window_file;
 mod windows;
 mod words;
@@ -1255,6 +1259,10 @@ fn run() -> Result<(), String> {
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
+    // A trial run closes after one frame, so nobody could answer.
+    if !options.smoke_test {
+        studio.offer_tour();
+    }
     // In the library, so that people and other apps of the suite find the packs. A trial run
     // keeps them in its own folder.
     let sounds = match users {

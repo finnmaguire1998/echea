@@ -1227,6 +1227,38 @@ mod tests {
     }
 
     #[test]
+    fn what_an_effect_of_a_pad_changes_is_heard_in_place_of_that_pad() {
+        use fq_devices::utility;
+
+        let (mut song, _, pads) = kit_song();
+        let effect = song.new_device_id();
+        let new = Box::new(Effect::new(utility::ID));
+        song.apply(Command::AddEffect(Chain::Pad(pads[0]), effect, 0, new))
+            .unwrap();
+        let play = |song: &Song, of| {
+            let mut playback = playback(RATE, 256, built_in);
+            playback.band.hear_change(of);
+            // The fade is over before the song starts.
+            settle(&mut playback, song);
+            hear(&mut playback, 1_024);
+            playback.band.play_from(0);
+            settle(&mut playback, song);
+            hear(&mut playback, 100_000)
+        };
+        // It changes nothing, so its pad is silent and the others play on.
+        let mut without = song.clone();
+        change(&mut without, pads[0], |info| info.muted = true);
+        assert_ne!(play(&song, None), play(&without, None));
+        assert!(apart(&play(&song, Some(effect)), &play(&without, None)) < 1e-6);
+        // Silence in place of the pad's own sound leaves that sound as the change.
+        let level = ControlId(utility::LEVEL.0);
+        let mut silenced = song.clone();
+        let silence = Command::SetControl(effect, level, Some(-60.0));
+        silenced.apply(silence).unwrap();
+        assert!(apart(&play(&silenced, Some(effect)), &play(&song, None)) < 1e-6);
+    }
+
+    #[test]
     fn pads_and_tracks_with_late_effects_stay_in_line() {
         let (mut song, rack) = song(Track::RACK);
         let mut plain = Vec::new();

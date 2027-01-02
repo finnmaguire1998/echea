@@ -149,6 +149,8 @@ pub enum ActionId {
     Play,
     /// Play from the place where the song last stopped.
     PlayOn,
+    /// Stop the song and everything that still rings.
+    StopAll,
     Record,
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     RecordFor(u8),
@@ -187,6 +189,8 @@ pub enum ActionId {
     StartEmpty,
     Find,
     SendFeedback,
+    /// The tour of the window.
+    ShowTour,
     ShowNotes,
     ShowSound,
     ShowMixer,
@@ -334,6 +338,7 @@ pub fn all() -> Vec<ActionId> {
     let mut all = vec![
         Play,
         PlayOn,
+        StopAll,
         Record,
         RecordFor(0),
         RecordFor(1),
@@ -372,6 +377,7 @@ pub fn all() -> Vec<ActionId> {
         StartEmpty,
         Find,
         SendFeedback,
+        ShowTour,
         ShowNotes,
         ShowSound,
         ShowMixer,
@@ -522,6 +528,7 @@ impl ActionId {
         let id = match self {
             Self::Play => "song.play",
             Self::PlayOn => "song.play_on",
+            Self::StopAll => "song.stop_all",
             Self::Record => "song.record",
             Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
             Self::RubOut => "song.rub_out",
@@ -565,6 +572,7 @@ impl ActionId {
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
+            Self::ShowTour => "help.tour",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -688,6 +696,7 @@ impl ActionId {
             Self::AddWave => "sound.add_wave",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
+                effect_row::Choice::HearChange => "effects.hear_change",
                 effect_row::Choice::Duplicate => "effects.duplicate",
                 effect_row::Choice::Copy => "effects.copy",
                 effect_row::Choice::CopyAll => "effects.copy_all",
@@ -741,6 +750,7 @@ impl ActionId {
         match self {
             Self::Play
             | Self::PlayOn
+            | Self::StopAll
             | Self::Record
             | Self::RecordFor(_)
             | Self::RubOut
@@ -803,7 +813,7 @@ impl ActionId {
             | Self::Theme(_)
             | Self::MatchMac
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback => "Help",
+            Self::SendFeedback | Self::ShowTour => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -860,6 +870,7 @@ impl ActionId {
         match self {
             Self::Play => "start pause",
             Self::PlayOn => "carry on resume continue",
+            Self::StopAll => "panic silence quiet hang stuck howl echo reverb ring",
             Self::Record => "capture",
             Self::RecordFor(_) => "record length loop",
             Self::RubOut => "erase delete remove notes hits",
@@ -902,6 +913,7 @@ impl ActionId {
             Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::ShowTour => "tour guide walk through getting started onboarding help new",
             Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
@@ -1046,6 +1058,7 @@ impl ActionId {
             Self::AddWave => "new oscillator layer thicker synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
+                effect_row::Choice::HearChange => "delta difference removed listen fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
                 effect_row::Choice::Copy | effect_row::Choice::CopyAll => "clipboard fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
@@ -1106,6 +1119,8 @@ impl ActionId {
                 Way::Down => "⌥ ↓",
             }),
             Self::PlayOn => Keys::Fixed("⇧ Space"),
+            // What a Mac uses to call something off.
+            Self::StopAll => letter('.'),
             Self::Record => letter('r'),
             Self::Keep => shifted('r'),
             Self::Undo => letter('z'),
@@ -1588,6 +1603,7 @@ mod tests {
         let mut ids: Vec<_> = [
             "song.play",
             "song.play_on",
+            "song.stop_all",
             "song.record",
             "song.record_for_0",
             "song.record_for_1",
@@ -1632,6 +1648,7 @@ mod tests {
             "song.start_empty",
             "view.find",
             "help.feedback",
+            "help.tour",
             "view.notes",
             "view.sound",
             "view.mixer",
@@ -1837,6 +1854,7 @@ mod tests {
             "sound.add_slide",
             "sound.add_wave",
             "effects.switch",
+            "effects.hear_change",
             "effects.duplicate",
             "effects.copy",
             "effects.copy_all",

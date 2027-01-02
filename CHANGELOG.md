@@ -27,8 +27,10 @@ The first version. It runs on macOS.
 - 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
+- Choose which part of a sound plays, and which part repeats, on a picture of it.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
+- Hear only what an effect changes, and turn a track's waveform upside down.
 - Crush and Drive effects, for crunch and grit.
 - A limiter makes a sound louder while no peak passes a ceiling, and shows what it holds back.
 - Cloud, Halo and Smear effects, for texture: tiny pieces, a climbing reverb and a soft wash.
@@ -54,6 +56,7 @@ The first version. It runs on macOS.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- Stop all sound with one key, from held notes to long echoes.
 - Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
@@ -75,6 +78,8 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
+- Choose how steady the sound is, and be told when it breaks up.
+- Take a short tour of the window the first time the app opens, or from Help.
 - Large songs share their work between several processor cores. Small ones stay on one, which saves energy.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 

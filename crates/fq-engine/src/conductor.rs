@@ -818,6 +818,15 @@ impl Node for Conductor {
         self.beat.position.store(position, Ordering::Relaxed);
         self.beat.place.set(place);
     }
+
+    /// Stops the song, but this is not its end.
+    fn silence(&mut self) {
+        self.course = None;
+        self.beat.course.set(None);
+        // Relaxed: this value stands alone.
+        self.beat.position.store(STOPPED, Ordering::Relaxed);
+        self.beat.place.set(None);
+    }
 }
 
 #[cfg(test)]

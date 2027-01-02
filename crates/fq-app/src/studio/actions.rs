@@ -429,6 +429,7 @@ impl<O: Output> Studio<O> {
         let name = match action {
             ActionId::Play => return either(self.is_playing(), "Stop", "Play"),
             ActionId::PlayOn => "Play from where it stopped",
+            ActionId::StopAll => "Stop all sound",
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
@@ -503,6 +504,7 @@ impl<O: Output> Studio<O> {
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
+            ActionId::ShowTour => "Show me around",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -668,6 +670,12 @@ impl<O: Output> Studio<O> {
                     let effect = effect.and_then(|id| self.song().effect(id));
                     let off = effect.is_some_and(|effect| !effect.is_on());
                     return either(off, "Turn the effect on", "Turn the effect off");
+                }
+                effect_row::Choice::HearChange => {
+                    let effect = self.sound.change_of(self.song());
+                    let hears = effect.is_some() && effect == self.sound_panel.chosen();
+                    let only = "Hear only what the effect changes";
+                    return either(hears, "Hear everything again", only);
                 }
                 effect_row::Choice::Duplicate => "Duplicate effect",
                 effect_row::Choice::Copy => "Copy the effect",
@@ -1033,6 +1041,17 @@ impl<O: Output> Studio<O> {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
                     (None, _) => (false, "Show an effect first."),
+                    (Some(place), effect_row::Choice::HearChange) => {
+                        let now = self.effect_now(self.effect_ids()[place]);
+                        let why = if !now.on {
+                            "Turn the effect on first."
+                        } else if self.effect_on_notes() == Some(place) {
+                            "It changes the notes, not the sound."
+                        } else {
+                            "The effect cannot be heard."
+                        };
+                        (now.plays, why)
+                    }
                     (Some(place), effect_row::Choice::Duplicate)
                         if self.effect_on_notes() == Some(place) =>
                     {
@@ -1310,6 +1329,10 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        // See `is_stop_all`.
+        if action == ActionId::StopAll {
+            return self.run(action, repeat, text);
+        }
         if self.shell().is_feedback_open() || self.shell().is_check_open() {
             return false;
         }
@@ -1426,7 +1449,10 @@ impl<O: Output> Studio<O> {
             return true;
         }
         // Anything but listening keeps a sound that is being tried.
-        if !matches!(action, ActionId::Play | ActionId::PlayOn) {
+        if !matches!(
+            action,
+            ActionId::Play | ActionId::PlayOn | ActionId::StopAll
+        ) {
             self.keep_tried();
         }
         match action {
@@ -1438,6 +1464,7 @@ impl<O: Output> Studio<O> {
                 self.play_on();
                 return false;
             }
+            ActionId::StopAll => self.stop_all_sound(),
             ActionId::Record => {
                 self.toggle_recording();
                 return false;
@@ -1532,6 +1559,7 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::SendFeedback => return self.open_feedback(text),
+            ActionId::ShowTour => return self.start_tour(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;

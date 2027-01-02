@@ -34,7 +34,7 @@ Matching every feature of mature products is not a realistic first goal. "Better
 | | Probability, ratchets, per-step sound changes, arpeggiator, MPE | M3 |
 | **Instruments** | Subtractive synth | M1 |
 | | A simple drum kit | M1 |
-| | Sampler, drum rack with per-pad effects, drum synth | M2 (0.1) |
+| | Sampler with trim and loop, drum rack with per-pad effects, drum synth | M2 (0.1) |
 | | Wavetable/FM synth, layers and keyboard splits, instruments built from many samples | M3 |
 | **Effects** | Device chains, EQ, compressor, reverb, delay, saturation, filter, limiter, utility, volume shaper | M2 (0.1) |
 | | Multiband, chorus/phaser/flanger, transient shaper, bitcrusher, gate, convolution, loudness/spectrum meters | M3 |
