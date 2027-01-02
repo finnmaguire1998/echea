@@ -497,6 +497,8 @@ pub struct Row {
 /// The packs that are added, the list of those that can be, and the one being worked on.
 pub struct Library {
     folder: Option<PathBuf>,
+    /// The packs as they were when they were last read.
+    stamp: pack::Stamp,
     fetch: Arc<dyn Fetch>,
     packs: Vec<Pack>,
     pub instruments: Vec<Playable>,
@@ -515,6 +517,7 @@ impl Library {
     pub fn new() -> Self {
         Self {
             folder: None,
+            stamp: pack::Stamp::default(),
             fetch: Arc::new(Github),
             packs: Vec::new(),
             instruments: Vec::new(),
@@ -546,8 +549,24 @@ impl Library {
 
     fn read(&mut self) {
         let Some(folder) = &self.folder else { return };
+        // Before reading, so that a change in the meantime is seen the next time.
+        self.stamp = pack::stamp(folder);
         self.packs = pack::installed(folder);
         self.instruments = instruments(folder, &self.packs);
+    }
+
+    /// Reads the packs again if another app has changed them. Returns whether it did.
+    pub fn look_again(&mut self) -> bool {
+        // Its own work reads them when it is done.
+        let (Some(folder), None) = (&self.folder, &self.running) else {
+            return false;
+        };
+        pack::clear_leftovers(folder);
+        let changed = pack::stamp(folder) != self.stamp;
+        if changed {
+            self.read();
+        }
+        changed
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -759,7 +778,11 @@ impl Library {
         let ids: BTreeSet<&str> = (self.listed().iter().map(|one| one.id.as_str()))
             .chain(self.packs.iter().map(|one| one.id.as_str()))
             .collect();
-        let mut ids: Vec<_> = ids.into_iter().collect();
+        // What someone made with the instrument maker is changed and removed there.
+        let mut ids: Vec<_> = ids
+            .into_iter()
+            .filter(|id| !id.starts_with(pack::OWN))
+            .collect();
         ids.sort_by_key(|id| {
             let known = KNOWN.iter().position(|(known, _, _)| known == id);
             (known.unwrap_or(KNOWN.len()), *id)

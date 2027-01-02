@@ -759,3 +759,68 @@ fn files_in(folder: &Path) -> Vec<PathBuf> {
         })
         .collect()
 }
+
+fn own_instrument(sounds: &Path, name: &str, key: u8) {
+    let samples: Vec<_> = (0..4_800).map(|i| 0.25 * (i as f32 / 20.0).sin()).collect();
+    let zone = pack::OwnZone {
+        sound: wav(48_000, &samples),
+        key,
+        soft: false,
+        cents: -2.5,
+        gain: 1.5,
+    };
+    let check = |_: &[u8]| Some((48_000, 4_800));
+    pack::install_own(sounds, "my-1", name, "Keys", vec![zone], check).unwrap();
+}
+
+#[test]
+fn an_instrument_made_meanwhile_shows_when_the_window_comes_forward() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let sounds = t.sounds_folder(&folder, &Server::new(Does::Send));
+    own_instrument(&sounds, "Neat upright", 60);
+    assert!(t.recorded_item("Neat upright").is_none());
+    t.studio.set_window_active(true);
+    let item = t.recorded_item("Neat upright").unwrap();
+    // It is what the instrument maker plays.
+    let found = t.studio.packs.find(item.id).unwrap();
+    assert_eq!(found.release_ms, 350.0);
+    let recorded = found.recorded(vec!["a.wav".into()]);
+    let one = &recorded.recordings[0];
+    assert_eq!((one.cents, one.gain_db, one.plays_on), (-2.5, 1.5, false));
+    assert_eq!((one.key, one.keys, one.repeat), (60, (0, 127), None));
+    // It is not among the packs that can be removed here.
+    t.open_window();
+    assert!(t.studio.packs.rows().iter().all(|row| row.id != "my-1"));
+
+    own_instrument(&sounds, "Neat upright", 62);
+    t.studio.set_window_active(true);
+    let found = t.studio.packs.find(item.id).unwrap();
+    assert_eq!(found.recorded(vec!["a.wav".into()]).recordings[0].key, 62);
+    pack::remove(&sounds, "my-1").unwrap();
+    t.studio.set_window_active(true);
+    assert!(t.recorded_item("Neat upright").is_none());
+}
+
+#[test]
+fn looking_again_takes_little_time_when_nothing_changed() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let sounds = t.sounds_folder(&folder, &Server::new(Does::Send));
+    for number in 0..40 {
+        let one = sounds.join(format!("my-{number}"));
+        fs::create_dir_all(&one).unwrap();
+        fs::write(one.join("index.json"), b"{}").unwrap();
+    }
+    assert!(t.studio.packs.look_again());
+    let fastest = (0..20)
+        .map(|_| {
+            let began = std::time::Instant::now();
+            assert!(!t.studio.packs.look_again());
+            began.elapsed()
+        })
+        .min()
+        .unwrap();
+    println!("looking again at 40 packs took {fastest:?}");
+    assert!(fastest < Duration::from_millis(5), "{fastest:?}");
+}

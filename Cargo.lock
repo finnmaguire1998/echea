@@ -871,6 +871,7 @@ dependencies = [
  "fq-compiler",
  "fq-devices",
  "fq-engine",
+ "fq-format",
  "fq-gfx",
  "fq-maker",
  "fq-media",
@@ -879,6 +880,8 @@ dependencies = [
  "fq-shell",
  "fq-ui",
  "fq-window",
+ "serde",
+ "serde_json",
  "winit",
 ]
 
@@ -886,8 +889,39 @@ dependencies = [
 name = "fq-maker"
 version = "0.1.0"
 dependencies = [
+ "fq-dsp",
  "fq-media",
  "serde_json",
+]
+
+[[package]]
+name = "fq-master"
+version = "0.1.0"
+dependencies = [
+ "fq-compiler",
+ "fq-devices",
+ "fq-dsp",
+ "fq-engine",
+ "fq-model",
+ "fq-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fq-mastering"
+version = "0.1.0"
+dependencies = [
+ "fq-dsp",
+ "fq-engine",
+ "fq-gfx",
+ "fq-master",
+ "fq-media",
+ "fq-platform",
+ "fq-shell",
+ "fq-ui",
+ "fq-window",
+ "winit",
 ]
 
 [[package]]
