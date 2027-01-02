@@ -208,7 +208,7 @@ pub enum Heard {
 }
 
 /// The most notes and controllers that can be kept from the instruments.
-const MOST_TAKEN: usize = 64;
+const MOST_TAKEN: usize = 256;
 
 /// Which notes and controllers do something here, so that the instruments do not get them.
 /// The window writes this and the MIDI thread reads it, without waiting or memory.
@@ -371,6 +371,8 @@ struct Link {
     chosen: bool,
     /// What it sent while its kind was not known.
     seen: Vec<u8>,
+    /// The first of those was the turn that linked it, which moves nothing.
+    linked_by_first: bool,
     /// Where the control is when the knob is at its lowest and at its highest.
     range: [f64; 2],
 }
@@ -385,6 +387,7 @@ impl Link {
             kind: Kind::Auto,
             chosen: false,
             seen: Vec::new(),
+            linked_by_first: false,
             range: [0.0, 1.0],
         }
     }
@@ -411,8 +414,8 @@ impl Link {
                 if matches!(self.kind, Kind::Auto | Kind::Ends) {
                     return None;
                 }
-                // The first was the turn that linked it.
-                let steps = self.seen.iter().skip(1).map(|v| self.kind.steps(*v)).sum();
+                let turns = self.seen.iter().skip(usize::from(self.linked_by_first));
+                let steps = turns.map(|v| self.kind.steps(*v)).sum();
                 Some(steps)
             }
             Kind::EndlessA | Kind::EndlessB if !self.chosen => {
@@ -459,6 +462,7 @@ impl Links {
         self.presses.retain(|press| press.button != button);
         let mut link = Link::new(turned.knob, target);
         link.last = Some(place(turned.value));
+        link.linked_by_first = true;
         link.learn(turned.value);
         self.links.push(link);
     }
@@ -508,8 +512,9 @@ impl Links {
 
     /// The codes of every note and controller that does something here.
     pub fn codes(&self) -> impl Iterator<Item = u64> + '_ {
-        let knobs = self.links.iter().map(|link| link.knob.button().code());
-        knobs.chain(self.presses.iter().map(|press| press.button.code()))
+        // Buttons first, so that they are kept even if the knobs were ever to fill the rest.
+        let presses = self.presses.iter().map(|press| press.button.code());
+        presses.chain(self.links.iter().map(|link| link.knob.button().code()))
     }
 
     pub fn kind(&self, target: &Target) -> Option<Kind> {
@@ -899,6 +904,18 @@ mod tests {
         links.connect(at(127), cutoff());
         assert_eq!(turns(&mut links, &[126], 0.5), [None]);
         assert_eq!(turns(&mut links, &[126], 0.5), [Some(Move::Step(-4))]);
+    }
+
+    #[test]
+    fn a_knob_whose_kind_was_not_seen_before_a_restart_loses_no_step() {
+        let folder = folder("unseen");
+        let mut links = Links::default();
+        links.connect(at(1), cutoff());
+        links.save(Some(&folder));
+        let mut back = Links::load(Some(&folder));
+        assert_eq!(turns(&mut back, &[1], 0.5), [None]);
+        assert_eq!(turns(&mut back, &[1], 0.5), [Some(Move::Step(2))]);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

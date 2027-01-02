@@ -427,10 +427,11 @@ impl<O: Output> Studio<O> {
 
     /// Asks before a link takes the sustain pedal or the modulation wheel.
     fn ask_first(&mut self, knob: Knob, pending: Pending) {
-        self.from_keyboard.stop_waiting();
+        // While something else is asked, it goes on waiting.
         if self.files.is_asking() {
             return;
         }
+        self.from_keyboard.stop_waiting();
         let (name, job) = match knob.controller {
             1 => ("modulation wheel", "add vibrato"),
             _ => ("sustain pedal", "hold notes"),
