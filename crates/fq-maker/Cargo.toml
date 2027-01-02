@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+fq-dsp = { workspace = true }
 fq-media = { workspace = true }
 
 [dev-dependencies]

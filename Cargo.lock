@@ -889,7 +889,22 @@ dependencies = [
 name = "fq-maker"
 version = "0.1.0"
 dependencies = [
+ "fq-dsp",
  "fq-media",
+ "serde_json",
+]
+
+[[package]]
+name = "fq-master"
+version = "0.1.0"
+dependencies = [
+ "fq-compiler",
+ "fq-devices",
+ "fq-dsp",
+ "fq-engine",
+ "fq-model",
+ "fq-time",
+ "serde",
  "serde_json",
 ]
 
