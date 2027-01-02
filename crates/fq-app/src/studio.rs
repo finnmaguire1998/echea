@@ -36,6 +36,7 @@ use fq_ui::{
 
 use crate::{
     actions::{ActionId, Shortcuts},
+    check_window::CheckWindow,
     click_file::{self, Clicks},
     compressor_panel::Press,
     crowded::{self, Crowding},
@@ -48,6 +49,7 @@ use crate::{
     midi::Keyboards,
     mixer::Mixer,
     move_lane::Lane,
+    muted_file,
     new_sound_file::{self, NewSound},
     outputs::Outputs,
     pack_window::PackWindow,
@@ -75,6 +77,7 @@ mod arrange;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
+mod checking;
 mod context;
 mod share;
 pub use share::Share;
@@ -101,6 +104,7 @@ mod menus;
 #[cfg(test)]
 mod midi_file_tests;
 mod midi_files;
+mod mixer_effects;
 mod mixing;
 mod new_sound;
 #[cfg(test)]
@@ -253,6 +257,7 @@ struct Ids {
     feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    check: WidgetId,
 }
 
 impl Ids {
@@ -320,6 +325,7 @@ impl Ids {
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
+            check: self.check,
         }
     }
 }
@@ -367,6 +373,14 @@ pub struct Studio<O> {
     copied_effects: Vec<Effect>,
     /// A card that is held over another track.
     effect_drag: Option<effect_drag::Held>,
+    /// An effect that is dragged by its name in the Mixer.
+    mixer_drag: Option<mixer_effects::Held>,
+    check_window: CheckWindow,
+    checking: Option<checking::Checking>,
+    /// Where the song first went over full level when it was last played.
+    over_at: Option<i64>,
+    /// The songs whose muted tracks are not mentioned before an export.
+    unmentioned: Vec<String>,
     /// Whether Option is held, which makes a dragged effect a copy.
     option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
@@ -503,6 +517,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut check_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -599,6 +614,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            check: check_window.insert(CheckWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
@@ -636,6 +652,11 @@ impl<O: Output> Studio<O> {
             clip_step: None,
             copied_effects: Vec::new(),
             effect_drag: None,
+            mixer_drag: None,
+            check_window: check_window.expect("the window was just added"),
+            checking: None,
+            over_at: None,
+            unmentioned: muted_file::load(folder),
             option_held: false,
             copied: Vec::new(),
             pressed: false,
@@ -880,6 +901,7 @@ impl<O: Output> Studio<O> {
         let caret = self.tree.paint(scene);
         self.paint_drop(scene);
         self.paint_effect_drag(scene);
+        self.paint_mixer_drag(scene);
         caret
     }
 
@@ -1040,6 +1062,11 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
                 self.follow_pack_window(asked);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.check_window.asked(id, &action) {
+                self.follow_check_window(asked, text);
                 redraw = true;
                 continue;
             }
@@ -1812,6 +1839,8 @@ impl<O: Output> Studio<O> {
             // It says which preset each track has.
             let list = &mut self.tracks.list;
             list.show(&mut self.tree, song, self.tracks.chosen);
+            let song = song.clone();
+            self.show_strips(&song);
             self.show_instruments();
         }
         changed
@@ -1873,7 +1902,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Asks where to put the sound, or cancels the export that is running.
-    fn export_or_cancel(&mut self) {
+    fn export_or_cancel(&mut self, text: &mut TextSystem) {
         if self.export_wait.take().is_some() {
             self.loader.end_wait(None);
         } else if let Some(export) = &self.export {
@@ -1883,7 +1912,7 @@ impl<O: Output> Studio<O> {
         } else if !self.has_something_to_export() {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
-        } else {
+        } else if !self.check_before_export(text) {
             self.files.ask_where_to_export();
         }
     }
@@ -1959,6 +1988,8 @@ impl<O: Output> Studio<O> {
         self.tracks.list.timeline().restart();
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);
+        self.over_at = None;
+        self.close_check();
         self.choose_first();
         self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
@@ -2019,6 +2050,7 @@ impl<O: Output> Studio<O> {
         self.dragged = None;
         self.cancel_file_drag();
         self.effect_drag = None;
+        self.mixer_drag = None;
         self.tracks.list.show_drop(&mut self.tree, None);
         let mut services = Services {
             text,
@@ -2345,6 +2377,7 @@ impl<O: Output> Studio<O> {
             if playing {
                 // The peak is the highest level since Play.
                 self.mixer.clear_peaks(&mut self.tree);
+                self.over_at = None;
                 self.tracks.list.timeline().follow();
                 self.roll().follow();
             }
@@ -2997,6 +3030,8 @@ mod card_tests;
 #[cfg(test)]
 mod change_key_tests;
 #[cfg(test)]
+mod check_tests;
+#[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
 mod compressor_tests;
@@ -3058,6 +3093,8 @@ mod loudness_tests;
 mod menu_tests;
 #[cfg(test)]
 mod midi_tests;
+#[cfg(test)]
+mod mixer_effect_tests;
 #[cfg(test)]
 mod mixer_tests;
 #[cfg(test)]

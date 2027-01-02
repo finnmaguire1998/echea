@@ -878,7 +878,7 @@ fn an_export_says_what_it_leaves_out() {
     t.open(project);
     t.wait_for_sounds();
     // Nothing else plays.
-    t.export();
+    t.export_anyway();
     t.export_to(folder.join("Tune.wav"));
     t.finish();
     let why = t.press("There is nothing to export", "OK");
@@ -889,7 +889,7 @@ fn an_export_says_what_it_leaves_out() {
     t.studio.show_panel(NOTES, true);
     t.click(60, 0);
     let check = |t: &mut Test, says: &str| {
-        t.export();
+        t.export_either_way();
         t.export_to(folder.join("Tune.wav"));
         t.finish();
         assert!(folder.join("Tune.wav").exists());
@@ -1871,7 +1871,7 @@ fn an_export_says_which_pad_it_leaves_out() {
     t.open(project);
     t.wait_for_sounds();
     let check = |t: &mut Test, says: &str| {
-        t.export();
+        t.export_either_way();
         t.export_to(folder.join("Beat.wav"));
         t.finish();
         assert!(t.status().starts_with(says), "{}", t.status());

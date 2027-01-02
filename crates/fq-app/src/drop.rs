@@ -234,6 +234,17 @@ impl Sign {
         }
     }
 
+    /// A line round `strip`, and a box over it that is as wide as its words need.
+    pub fn over(label: String, strip: Rect, window: f32, text: &mut TextSystem) -> Self {
+        let words = text.layout(&label, look::STRONG_TEXT, None).width();
+        let w = (words.ceil() + 2.0 * PADDING).min(window);
+        let x = (strip.x + (strip.w - w) / 2.0).clamp(0.0, window - w);
+        let y = strip.y + (strip.h - HEIGHT) / 2.0;
+        let mut sign = Self::new(label, Rect::new(x, y, w, HEIGHT));
+        sign.also.push(strip);
+        sign
+    }
+
     /// Call this before painting, and after the window changes.
     pub fn shape(&mut self, text: &mut TextSystem) {
         let width = (self.place.w - 2.0 * PADDING).max(0.0);

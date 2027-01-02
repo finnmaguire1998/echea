@@ -14,6 +14,7 @@ The first version. It runs on macOS.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.
+- Before an export, see a short list of what may be wrong, such as a forgotten solo or a muted track.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 - Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
@@ -50,6 +51,7 @@ The first version. It runs on macOS.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
+- See each track's effects in the Mixer, and switch, move and add them there.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.

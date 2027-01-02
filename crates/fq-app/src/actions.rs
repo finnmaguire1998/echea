@@ -146,6 +146,8 @@ pub enum ActionId {
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
+    /// List what may be wrong with the song, without exporting it.
+    CheckSong,
     StartEmpty,
     Find,
     SendFeedback,
@@ -309,6 +311,7 @@ pub fn all() -> Vec<ActionId> {
         SplitClips,
         Export,
         ShareLast,
+        CheckSong,
         StartEmpty,
         Find,
         SendFeedback,
@@ -473,6 +476,7 @@ impl ActionId {
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
+            Self::CheckSong => "song.check",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -657,6 +661,7 @@ impl ActionId {
             | Self::SplitClips
             | Self::Export
             | Self::ShareLast
+            | Self::CheckSong
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -771,6 +776,7 @@ impl ActionId {
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
+            Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -1457,6 +1463,7 @@ mod tests {
             "clip.split",
             "song.export",
             "song.share_last",
+            "song.check",
             "song.start_empty",
             "view.find",
             "help.feedback",

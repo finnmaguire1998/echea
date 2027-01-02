@@ -39,6 +39,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - You can keep working while it exports, see how far it has got, and cancel it.
 - Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
 - After an export, Share beside the message, or "Share last export…" in the File menu, opens SoundCloud's upload page with the file ready to drag on, offers the Mac's own ways to send it, or shows it in Finder.
+- Before an export, a short list names what may be wrong: a missing sound, a level over 0 dB when last played, a solo, muted tracks or drum pads, effects that are off or cannot be played, empty bars at the start and sound after the loop. Press a line to go there, or "Export anyway". It stays away when there is nothing to say, and a song can be told not to mention muted tracks. "Check the song" in Find opens it at any time.
 
 ## Playing the song
 
@@ -82,6 +83,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Balance every track in one place, with a strip for each and one for the whole song.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
+- Each strip lists its track's effects. Press a dot to turn one off or on, or a name to open its card. Drag a name to change the order or to move it to another track (Option copies it), and add one with "+". With the keyboard, ⌘ and an arrow moves the chosen name. In a low window the list is one line with a menu.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
