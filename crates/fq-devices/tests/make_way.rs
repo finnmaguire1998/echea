@@ -1,5 +1,7 @@
 //! Checks that the Echo and the Reverb make way for the sound that goes into them.
 
+// Only some of what the tests of the effects share is needed here.
+#[allow(dead_code)]
 mod common;
 
 use common::{RATE, Sound, check_safety, noise, prepare, run, set};

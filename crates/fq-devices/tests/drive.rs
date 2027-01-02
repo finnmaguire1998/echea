@@ -573,15 +573,12 @@ fn ringing(values: &[(ParameterId, f32)], rate: f64) -> Vec<f32> {
 
 #[test]
 fn growl_rings_at_the_same_pitch_at_every_rate() {
-    for shape in 0..3 {
+    for (shape, name) in SHAPES.iter().enumerate() {
         for (tone, hertz) in [(-100.0, 295.0), (0.0, 700.0), (100.0, 1_660.0)] {
             let values = [(SHAPE, shape as f32), (GROWL, 100.0), (TONE, tone)];
             let found =
                 RATES.map(|rate| loudest_from(&ringing(&values, rate), 150.0, 3_000.0, rate));
-            println!(
-                "{}, Tone {tone}: {found:.1?} Hz, {hertz} wanted",
-                SHAPES[shape]
-            );
+            println!("{}, Tone {tone}: {found:.1?} Hz, {hertz} wanted", name);
             let (least, most) = (
                 found.into_iter().fold(f64::INFINITY, f64::min),
                 found.into_iter().fold(0.0, f64::max),
