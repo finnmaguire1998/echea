@@ -235,14 +235,14 @@ fn three_tracks_show_at_once() {
 
 #[test]
 fn no_row_hides_the_scroll_bar() {
-    let mut t = Test::with_tracks(16, (1280.0, 800.0));
+    let mut t = Test::with_tracks(Song::MOST_TRACKS, (1280.0, 800.0));
     t.leave();
     t.settle();
     let theme = t.studio.theme();
     let song = t.area(t.studio.ids.song);
     let bars = drawn(&t, theme.scroll_bar());
     let bar = bars.into_iter().find(|bar| overlaps(*bar, song));
-    let bar = bar.expect("16 tracks do not fit");
+    let bar = bar.expect("they do not fit");
     let rows = [theme.chosen_row(), theme.beat_line()].map(|color| drawn(&t, color));
     let rows: Vec<_> = rows.concat();
     assert!(!rows.is_empty());
@@ -428,6 +428,66 @@ fn focus_rings_are_whole_in_the_first_and_last_rows() {
                 let fill = Rect::new(block.x, block.y + 2.0, block.w, ROW - 4.0);
                 assert!(!overlaps(whole, fill), "{} covers it", info.name);
             }
+        }
+    }
+}
+
+#[test]
+fn the_keys_reach_the_last_of_64_tracks() {
+    let mut t = Test::with_tracks(Song::MOST_TRACKS, (1000.0, 700.0));
+    t.focus(t.row(0)[0]);
+    for place in 1..Song::MOST_TRACKS {
+        t.key(Key::Down);
+        t.settle();
+        assert_eq!(t.studio.tree.focused(), Some(t.row(place)[0]));
+        let song = t.area(t.studio.ids.song);
+        let name = t.area(t.row(place)[0]);
+        assert!(contains(song, name), "{place}");
+        assert_eq!(name.x, song.x, "the names stay at the left");
+    }
+    // The smallest window shows one track at a time, and a list of them all.
+    t.resize(crate::SMALLEST_WINDOW);
+    let [menu, _] = t.studio.tracks.list.strip();
+    for (key, place) in [(Key::Home, 0), (Key::End, Song::MOST_TRACKS - 1)] {
+        t.focus(menu);
+        t.key(Key::Enter);
+        t.key(key);
+        let (_, list) = t.studio.tree.popup().expect("the list is open");
+        let window = Rect::new(0.0, 0.0, t.size.w, t.size.h);
+        assert!(contains(window, list), "{list:?}");
+        t.key(Key::Enter);
+        t.settle();
+        assert_eq!(t.chosen_track(), place);
+    }
+}
+
+/// How long the processor takes to work out each picture while the tracks and the Mixer scroll,
+/// with a few tracks and with the most. Sending it to the screen is not counted. Run with
+/// `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_a_picture_takes_while_many_tracks_scroll() {
+    for count in [3, Song::MOST_TRACKS] {
+        let mut t = Test::with_tracks(count, (1280.0, 800.0));
+        t.show_mixer();
+        let rows = t.middle(t.studio.ids.song);
+        let strips = t.middle(t.studio.mixer.area());
+        for (name, point) in [("tracks", rows), ("Mixer", strips)] {
+            let mut times = Vec::new();
+            for i in 0..600 {
+                let by = if i / 100 % 2 == 0 { 8.0 } else { -8.0 };
+                let delta = [0.0, by];
+                let start = std::time::Instant::now();
+                t.send(Event::Scroll { point, delta });
+                t.settle();
+                t.studio.paint(&mut Scene::default());
+                times.push(start.elapsed());
+            }
+            times.sort();
+            println!(
+                "{count} tracks, {name}: middle {:?}, longest {:?}",
+                times[300], times[599]
+            );
         }
     }
 }

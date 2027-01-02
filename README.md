@@ -47,7 +47,7 @@ The synth and its effects draw what they do. Drag the points, and hear the chang
 | **Drums** | Sixteen ready-made kits and sixteen pads, each with its own effects |
 | **Sounds** | 121 ready-made synth sounds, and your own sound files |
 | **Effects** | Echo, filter, tone, reverb and utility, up to eight on a track |
-| **Arrange and mix** | Up to 16 tracks on a timeline, a mixer, and 24-bit WAV export |
+| **Arrange and mix** | Up to 64 tracks on a timeline, a mixer, and 24-bit WAV export |
 | **Keep your work safe** | Every edit is written to disk at once, and earlier saves are kept |
 | **Make it yours** | Three themes, window zoom, your own shortcuts, and ⌘K to find anything |
 

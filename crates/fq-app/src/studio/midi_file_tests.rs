@@ -160,13 +160,13 @@ fn a_file_that_cannot_be_used_leaves_the_song_alone_and_says_why() {
         t.status(),
         "“Broken.mid” could not be used: this is not a MIDI file."
     );
-    let many: Vec<_> = (0..17)
-        .map(|n| part("p", false, &[note(60 + n, 0, QUARTER)]))
+    let many: Vec<_> = (0..65)
+        .map(|n| part("p", false, &[note(30 + n, 0, QUARTER)]))
         .collect();
     t.import(&file(&folder.join("Big.mid"), 100.0, &many));
     assert_eq!(
         t.status(),
-        "“Big.mid” could not be used: it would need more than 16 tracks."
+        "“Big.mid” could not be used: it would need more than 64 tracks."
     );
     let empty = file(&folder.join("Empty.mid"), 100.0, &[]);
     t.import(&empty);
@@ -178,14 +178,18 @@ fn a_file_that_cannot_be_used_leaves_the_song_alone_and_says_why() {
 }
 
 #[test]
-fn a_full_song_of_sixteen_parts_fits_an_untouched_song() {
+fn each_part_of_a_large_file_gets_a_track_of_its_own() {
     let folder = Folder::new();
-    let mut t = folder.start();
-    let many: Vec<_> = (0..16)
-        .map(|n| part("p", false, &[note(60 + n, 0, QUARTER)]))
-        .collect();
-    t.import(&file(&folder.join("Full.mid"), 100.0, &many));
-    assert_eq!(t.studio.song().tracks().count(), 16);
+    for parts in [30, 64] {
+        let mut t = folder.start();
+        let many: Vec<_> = (0..parts)
+            .map(|n| part("p", false, &[note(30 + n, 0, QUARTER)]))
+            .collect();
+        t.import(&file(&folder.join("Full.mid"), 100.0, &many));
+        let pitches = |(_, _, notes): &(_, _, Vec<_>)| notes.len();
+        let counts: Vec<_> = t.song_parts().iter().map(pitches).collect();
+        assert_eq!(counts, vec![1; parts as usize]);
+    }
 }
 
 #[test]

@@ -1257,7 +1257,7 @@ fn a_link_to_a_project_can_be_opened() {
 
 #[test]
 fn files_that_are_far_too_big_are_refused_and_left_alone() {
-    for (name, megabytes) in [("project.json", 17), ("journal.log", 33)] {
+    for (name, megabytes) in [("project.json", 65), ("journal.log", 33)] {
         let folder = Folder::new();
         let path = saved(&folder, &song());
         // This takes no space on most disks.
@@ -1431,7 +1431,7 @@ fn every_volume_comes_back_exactly() {
     let last = volumes.last().unwrap().to_bits();
     assert_eq!(read(&opened.unsaved.unwrap()), [last]);
 
-    // Through the file, sixteen at a time.
+    // Through the file, as many at a time as a song can have.
     let path = folder.join("Volumes.echea");
     for volumes in volumes.chunks(Song::MOST_TRACKS).take(40) {
         let tracks = volumes.iter().zip(0..).map(|(volume_db, number)| {
@@ -1986,7 +1986,8 @@ fn a_file_with_far_too_many_tracks_opens_with_some_of_them() {
         assert_eq!(opened.song.notes().count(), Song::MOST_TRACKS);
         assert!(opened.problems.len() <= 2, "{}", opened.problems.len());
         let problem = opened.problems.last().unwrap();
-        assert!(problem.contains("1984"), "{problem}");
+        let left_out = (2_000 - Song::MOST_TRACKS).to_string();
+        assert!(problem.contains(&left_out), "{problem}");
         assert!(opened.project.is_none(), "the original is not replaced");
     }
 }
@@ -2638,7 +2639,7 @@ fn the_largest_song_can_be_saved_and_opened() {
     assert_eq!(opened.problems, [""; 0]);
     assert!(opened.song == song);
     // The app refuses to read more.
-    assert!(bytes < 16 << 20, "{bytes} bytes");
+    assert!(bytes < 64 << 20, "{bytes} bytes");
 
     // It also comes back from a journal.
     let edits: Vec<_> = song

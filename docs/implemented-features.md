@@ -30,7 +30,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.
 - "Save clip as MIDI file…" and "Save song as MIDI file…" write the notes as they are heard. Pedal and wheel movements are left out.
-- A file that cannot be used, or would need more than 16 tracks, leaves the song as it was, and the app says why.
+- A file that cannot be used, or would need more than 64 tracks, leaves the song as it was, and the app says why.
 
 ## Export
 
@@ -55,7 +55,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Tracks
 
-- Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
+- Have up to 64 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Mute a track.

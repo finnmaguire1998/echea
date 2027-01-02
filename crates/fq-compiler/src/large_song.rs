@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use fq_engine::device::Device;
 use fq_model::{
-    Clip, ClipTimes, Command, LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Song,
-    Track,
+    Chain, Clip, ClipTimes, Command, Effect, LoopRange, MoveKind, Note, NoteId, NoteMoveKind,
+    NoteMoves, Song, Track,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo};
 
@@ -29,6 +29,8 @@ const AVAILABLE: f64 = FRAMES as f64 / RATE as f64 * 1e6;
 const BLOCKS: usize = 5_625;
 const PLAYS: usize = 5;
 const NOTES: i64 = 16;
+/// What one thread has to manage. A song can have more, and then several threads play it.
+const TRACKS: usize = 16;
 
 /// Processor time that this thread has used, in nanoseconds.
 #[cfg(target_os = "macos")]
@@ -55,11 +57,11 @@ struct Block {
     own: Option<f64>,
 }
 
-/// A song with the most tracks, where each has these clips. Each has this many beats of 16
+/// A song with 16 tracks, where each has these clips. Each has this many beats of 16
 /// notes, which it repeats until it has lasted `length`.
 fn song(clips: i64, beats: i64, length: i64, repeat: LoopRange) -> Song {
     let mut song = Song::default();
-    while song.tracks().count() < Song::MOST_TRACKS {
+    while song.tracks().count() < TRACKS {
         let track = Track::new(song.new_track_info(), song.new_device_id());
         let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
         song.apply(add).unwrap();
@@ -177,7 +179,7 @@ fn largest_song() -> Song {
         length: 32 * STEP,
         on: true,
     };
-    song(1_024 / Song::MOST_TRACKS as i64, 1, 8 * 4 * STEP, repeat)
+    song(1_024 / TRACKS as i64, 1, 8 * 4 * STEP, repeat)
 }
 
 #[test]
@@ -252,7 +254,7 @@ fn time_the_most_movements_in_one_moment() {
     // All of them then fall within one block.
     let fastest = Tempo::new(Tempo::MAX).unwrap();
     song.apply(Command::SetTempo(fastest)).unwrap();
-    let each = (Song::MOST_MOVES / Song::MOST_TRACKS / 2) as i64;
+    let each = (Song::MOST_MOVES / TRACKS / 2) as i64;
     let first = |(_, track): (_, &Track)| track.clips().next().unwrap().0;
     let clips: Vec<_> = song.tracks().map(first).collect();
     for clip in clips {
@@ -265,6 +267,55 @@ fn time_the_most_movements_in_one_moment() {
     }
     let longest = measure(&song);
     assert!(longest < AVAILABLE, "a dropout");
+}
+
+/// How long it takes to send one changed note, in a song with one track and in one with the
+/// most. Each track has four notes and two effects. The second may take 5 ms longer.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn time_one_changed_note_with_one_track_and_with_the_most() {
+    let times = [1, Song::MOST_TRACKS].map(|count| {
+        let mut song = Song::default();
+        while song.tracks().count() < count {
+            let track = Track::new(song.new_track_info(), song.new_device_id());
+            let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+            song.apply(add).unwrap();
+        }
+        let tracks: Vec<_> = song.tracks().map(|(id, _)| id).collect();
+        for id in tracks {
+            let old: Vec<_> = song.track(id).unwrap().clips().map(|(id, _)| id).collect();
+            for clip in old {
+                song.apply(Command::RemoveClip(clip)).unwrap();
+            }
+            let note = |pitch| Note {
+                pitch,
+                velocity: 60,
+                start: 0,
+                length: 32 * STEP,
+            };
+            let ids = (song.new_note_id().number()..).map(NoteId::new);
+            let notes = ids.zip([40, 44, 47, 52].map(note));
+            let clip = Clip::new(ClipTimes::new(0, 32 * STEP)).with_notes(notes);
+            let add = Command::AddClip(id, song.new_clip_id(), Box::new(clip));
+            song.apply(add).unwrap();
+            for kind in [fq_devices::compressor::ID, fq_devices::equaliser::ID] {
+                let effect = Box::new(Effect::new(kind));
+                let add = Command::AddEffect(Chain::Track(id), song.new_device_id(), 0, effect);
+                song.apply(add).unwrap();
+            }
+        }
+        let repeat = LoopRange {
+            start: 0,
+            length: 32 * STEP,
+            on: true,
+        };
+        song.apply(Command::SetLoop(repeat)).unwrap();
+        let (_, updates) = play(song);
+        let (middle, longest) = middle_and_longest(updates.into_iter());
+        println!("{count} tracks: middle {middle:.3} ms, longest {longest:.3} ms");
+        middle
+    });
+    assert!(times[1] - times[0] < 5.0);
 }
 
 /// The same notes at the same times, from one clip on each track that does not repeat. The

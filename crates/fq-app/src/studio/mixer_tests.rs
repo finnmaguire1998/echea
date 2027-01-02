@@ -435,7 +435,7 @@ fn a_song_that_is_too_loud_shows_a_red_peak_that_main_can_fix() {
 fn every_track_can_be_reached_and_main_is_always_whole() {
     let names = "A very long name for a track, far too long";
     for size in [(640.0, 420.0), (1280.0, 800.0), (900.0, 700.0)] {
-        for count in [1, 5, 16] {
+        for count in [1, 5, Song::MOST_TRACKS] {
             let mut t = Test::new();
             t.resize(size);
             for _ in 1..count {
@@ -491,10 +491,29 @@ fn every_track_can_be_reached_and_main_is_always_whole() {
 }
 
 #[test]
+fn the_keys_reach_the_last_of_64_strips_in_the_smallest_window() {
+    let mut t = Test::new();
+    t.resize(crate::SMALLEST_WINDOW);
+    for _ in 1..Song::MOST_TRACKS {
+        t.studio.add_track(Track::SYNTH, &mut t.text);
+    }
+    t.studio.choose_place(0, &mut t.text);
+    t.show_mixer();
+    let main = t.studio.tree.rect(t.studio.mixer.main().fader);
+    for place in 1..Song::MOST_TRACKS {
+        t.key(Key::Right);
+        assert_eq!(t.chosen_track(), place);
+        assert!(t.is_visible(t.strip(place).fader), "{place}");
+        let now = t.studio.tree.rect(t.studio.mixer.main().fader);
+        assert_eq!(now, main, "{place}");
+    }
+}
+
+#[test]
 fn the_wheel_scrolls_the_strips_and_not_main() {
     let mut t = Test::new();
     t.resize((640.0, 420.0));
-    for _ in 1..16 {
+    for _ in 1..Song::MOST_TRACKS {
         t.studio.add_track(Track::SYNTH, &mut t.text);
     }
     t.show_mixer();
@@ -512,6 +531,6 @@ fn the_wheel_scrolls_the_strips_and_not_main() {
         point,
         delta: [0.0, 100_000.0],
     });
-    assert!(t.is_visible(t.strip(15).fader));
+    assert!(t.is_visible(t.strip(Song::MOST_TRACKS - 1).fader));
     assert_eq!(t.studio.tree.rect(t.studio.mixer.main().fader), main);
 }

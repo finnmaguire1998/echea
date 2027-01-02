@@ -527,13 +527,27 @@ fn a_full_song_can_still_move_and_delete_tracks() {
     t.key(Key::Escape);
     let ids = t.ids();
     assert!(t.choose_in_box(ActionId::Track(Choice::Up)));
-    assert_eq!((t.ids()[14], t.chosen_track()), (ids[15], 14));
+    let last = Song::MOST_TRACKS - 1;
+    assert_eq!((t.ids()[last - 1], t.chosen_track()), (ids[last], last - 1));
     assert!(t.choose_in_box(ActionId::Track(Choice::Delete)));
     assert_eq!(t.names().len(), Song::MOST_TRACKS - 1);
     assert_eq!(t.reason(ActionId::AddTrack(SongTrack::SYNTH)), None);
 }
 
 // Reasons.
+
+#[test]
+fn each_message_about_the_most_tracks_names_the_real_number() {
+    let real = Song::MOST_TRACKS.to_string();
+    for text in [
+        crate::track_list::FULL,
+        crate::pads::NO_ROOM,
+        midi_files::TOO_MANY_TRACKS,
+    ] {
+        assert!(text.contains(&real), "{text}");
+        assert!(!text.contains("16"), "{text}");
+    }
+}
 
 #[test]
 fn every_reason_comes_and_goes() {
@@ -569,7 +583,7 @@ fn every_reason_comes_and_goes() {
         Some("The starter loop is not open.")
     );
     let mut full = full();
-    let reason = Some("A song can have 16 tracks for now.");
+    let reason = Some("A song can have 64 tracks.");
     assert_eq!((full.reason(synth), new.reason(synth)), (reason, None));
     // The window's height.
     let rename = Track(Choice::Rename);

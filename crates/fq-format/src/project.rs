@@ -23,9 +23,9 @@ const SONG: &str = "project.json";
 /// replaces it.
 const NEW_SONG: &str = "project.json.new";
 const JOURNAL: &str = "journal.log";
-/// The largest files to read, in bytes. The largest song takes about ten
-/// megabytes. That has every control of eight effects on every track.
-const MOST_SONG: u64 = 16 << 20;
+/// The largest files to read, in bytes. The largest song takes about 35
+/// megabytes. That has every control of eight effects on each of 64 tracks.
+const MOST_SONG: u64 = 64 << 20;
 /// Room for about 400,000 edits since the last save.
 const MOST_JOURNAL: u64 = 32 << 20;
 /// Room to say that those edits have been saved.

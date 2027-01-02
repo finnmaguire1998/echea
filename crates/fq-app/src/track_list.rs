@@ -75,7 +75,7 @@ const VOLUME_STEP: f64 = 0.5;
 
 /// The most characters of a name in the status line.
 const NAME_IN_STATUS: usize = 24;
-pub const FULL: &str = "A song can have 16 tracks for now.";
+pub const FULL: &str = "A song can have 64 tracks.";
 
 /// What a row's menu has, in its order.
 const CHOICES: [Choice; 5] = [

@@ -811,7 +811,7 @@ impl<O: Output> Studio<O> {
                         let id = self.tracks.chosen;
                         match self.song().room_to_copy(id) {
                             Ok(()) => (true, ""),
-                            Err(EditError::TooManyTracks) => (false, "A song can have 16 tracks."),
+                            Err(EditError::TooManyTracks) => (false, track_list::FULL),
                             Err(EditError::TooManyClips) => {
                                 (false, "The song has no room for more clips.")
                             }
