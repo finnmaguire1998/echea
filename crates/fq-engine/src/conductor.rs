@@ -718,6 +718,8 @@ pub struct Conductor {
     span: Span,
     /// Time stands still until this is known.
     samples_per_tick: Option<f64>,
+    /// In whole samples a second, for what is kept.
+    rate: u32,
 }
 
 impl Conductor {
@@ -747,6 +749,7 @@ impl Conductor {
             course: None,
             span: Span::default(),
             samples_per_tick: None,
+            rate: sample_rate as u32,
         };
         let controls = ConductorControls {
             messages: messages_in,
@@ -808,16 +811,18 @@ impl Conductor {
             .course
             .as_ref()
             .filter(|course| course.count_left() == 0);
-        recent.set_playing(course.is_some());
+        recent.set_playing(self.rate, course.is_some());
         let (Some(course), Some(samples_per_tick)) = (course, self.samples_per_tick) else {
             return;
         };
         // How far the end of the block is past the last bar line.
-        let past = course.tick().rem_euclid((*bar).max(1) as f64) * samples_per_tick;
+        let bar = (*bar).max(1) as f64;
+        let past = course.tick().rem_euclid(bar) * samples_per_tick;
         // The half lets rounding at the very start of a block through. A line that is
         // noted twice is only counted once.
         if past < frames as f64 + 0.5 {
-            recent.bar_line((frames as u64).saturating_sub(past.round() as u64));
+            let into = (frames as u64).saturating_sub(past.round() as u64);
+            recent.bar_line(self.rate, into, bar * samples_per_tick);
         }
     }
 }

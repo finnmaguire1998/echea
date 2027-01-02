@@ -9,6 +9,9 @@
 //!
 //! The ring stands still while nothing sounds, so that silence does not push out music.
 //! It also notes where the bar lines of the song fell.
+//!
+//! A sound device that opens again is first asked for one sample rate, and only then says
+//! what it runs at. So a ring is only started afresh once something sounds at another rate.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -27,6 +30,8 @@ const QUIET_SECONDS: u64 = 2;
 const SILENCE: f32 = 0.000_1;
 /// The most bar lines that are noted. Two minutes of the fastest tempo has fewer.
 const BARS: usize = 1024;
+/// Marks a bar line that is a whole bar after the one noted before it.
+const WHOLE: u64 = 1 << 63;
 /// How long the fade at each end of what is played again takes.
 const FADE_SECONDS: f64 = 0.003;
 
@@ -35,7 +40,8 @@ const FADE_SECONDS: f64 = 0.003;
 /// Places in it are counted in frames, which are one sample for each side, from the first
 /// that was ever written.
 pub struct Recent {
-    sample_rate: u32,
+    /// The rate of what is kept now.
+    sample_rate: AtomicU32,
     /// The left and right of each frame, as the bits of an `f32`.
     ring: Box<[AtomicU32]>,
     /// How many frames were written in all.
@@ -69,7 +75,7 @@ impl Recent {
     /// Panics if the sample rate is 0.
     pub fn new(sample_rate: u32) -> Arc<Recent> {
         check_sample_rate(sample_rate.into());
-        let frames = u64::from(sample_rate) * SECONDS + SPARE;
+        let frames = frames_for(sample_rate);
         let ring: Box<[AtomicU32]> = (0..frames * 2).map(|_| AtomicU32::new(0)).collect();
         // The system only finds the memory when it is first written to, which can be slow.
         // So write to it here, and not on the audio thread.
@@ -78,7 +84,7 @@ impl Recent {
             sample.store(0, Ordering::Relaxed);
         }
         Arc::new(Recent {
-            sample_rate,
+            sample_rate: AtomicU32::new(sample_rate),
             ring,
             written: AtomicU64::new(0),
             frozen: AtomicBool::new(false),
@@ -96,8 +102,28 @@ impl Recent {
         })
     }
 
+    /// The sample rate of what is kept.
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        // Relaxed: it does not change while the ring is frozen.
+        self.sample_rate.load(Ordering::Relaxed)
+    }
+
+    /// Whether there is room for two minutes at this rate.
+    pub fn holds(&self, sample_rate: u32) -> bool {
+        self.ring.len() as u64 / 2 >= frames_for(sample_rate)
+    }
+
+    /// Forgets what is kept, to keep sound of this rate, if there is room. Real-time safe.
+    fn restart(&self, sample_rate: u32) -> bool {
+        // Relaxed: only the audio thread writes these while the ring is not frozen.
+        if self.frozen.load(Ordering::Relaxed) || !self.holds(sample_rate) {
+            return false;
+        }
+        self.sample_rate.store(sample_rate, Ordering::Relaxed);
+        self.written.store(0, Ordering::Relaxed);
+        self.bar_count.store(0, Ordering::Relaxed);
+        self.quiet.store(u64::MAX, Ordering::Relaxed);
+        true
     }
 
     /// How many bytes of sound it holds.
@@ -105,8 +131,9 @@ impl Recent {
         std::mem::size_of_val(&*self.ring)
     }
 
+    /// How many frames are in use, which the ring has at least.
     fn capacity(&self) -> u64 {
-        self.ring.len() as u64 / 2
+        frames_for(self.sample_rate())
     }
 
     /// Stops the ring from changing, and says which places it holds.
@@ -142,16 +169,19 @@ impl Recent {
         [read(at), read(at + 1)]
     }
 
-    /// Where bar lines fell within these places, in order.
-    pub fn bars(&self, within: Range<u64>) -> Vec<u64> {
+    /// Where bar lines fell within these places, in order, and for each whether it is a
+    /// whole bar after the one before. It is not after the song stopped or jumped.
+    pub fn bars(&self, within: Range<u64>) -> Vec<(u64, bool)> {
         let count = self.bar_count.load(Ordering::Acquire);
         let kept = count.min(BARS);
-        let mut bars: Vec<u64> = (count - kept..count)
+        let mut bars: Vec<(u64, bool)> = (count - kept..count)
             .map(|at| self.bars[at % BARS].load(Ordering::Relaxed))
-            .filter(|place| within.contains(place))
+            .map(|mark| (mark & !WHOLE, mark & WHOLE != 0))
+            .filter(|(place, _)| within.contains(place))
             .collect();
-        bars.sort_unstable();
-        bars.dedup();
+        // Stable, so a line that was noted twice keeps what was said first.
+        bars.sort_by_key(|(place, _)| *place);
+        bars.dedup_by_key(|(place, _)| *place);
         bars
     }
 
@@ -183,29 +213,45 @@ impl Recent {
     }
 
     /// For the conductor: whether the song plays in this block. Real-time safe.
-    pub(crate) fn set_playing(&self, playing: bool) {
+    pub(crate) fn set_playing(&self, sample_rate: u32, playing: bool) {
+        if playing && sample_rate != self.sample_rate() {
+            self.restart(sample_rate);
+        }
         // Relaxed: the graph makes sure that the main output sees this.
         self.playing.store(playing, Ordering::Relaxed);
     }
 
     /// For the conductor: a bar line falls this many frames from the start of the block that
-    /// is being made. Real-time safe.
-    pub(crate) fn bar_line(&self, frames: u64) {
-        if self.frozen.load(Ordering::Relaxed) {
+    /// is being made, and a bar lasts `length` frames. Real-time safe.
+    pub(crate) fn bar_line(&self, sample_rate: u32, frames: u64, length: f64) {
+        if self.frozen.load(Ordering::Relaxed) || sample_rate != self.sample_rate() {
             return;
         }
         // Relaxed: only the audio thread writes these. The release publishes the place.
         let count = self.bar_count.load(Ordering::Relaxed);
-        let place = self.written.load(Ordering::Relaxed) + frames;
+        let mut place = self.written.load(Ordering::Relaxed) + frames;
+        if count > 0 {
+            let before = self.bars[(count - 1) % BARS].load(Ordering::Relaxed) & !WHOLE;
+            // Rounding puts a line a sample or two out.
+            let apart = place.saturating_sub(before) as f64;
+            if (apart - length).abs() <= (length / 1_000.0).max(2.0) {
+                place |= WHOLE;
+            }
+        }
         self.bars[count % BARS].store(place, Ordering::Relaxed);
         self.bar_count
             .store(count.wrapping_add(1), Ordering::Release);
     }
 
     /// Writes a block of the main output. Real-time safe.
-    pub(crate) fn write(&self, frames: impl Iterator<Item = [f32; 2]>) {
+    pub(crate) fn write(&self, sample_rate: u32, frames: impl Iterator<Item = [f32; 2]> + Clone) {
         // Relaxed: this value stands alone.
         if self.frozen.load(Ordering::Relaxed) {
+            return;
+        }
+        if sample_rate != self.sample_rate()
+            && !(frames.clone().any(sounds_at_all) && self.restart(sample_rate))
+        {
             return;
         }
         // Relaxed: only this thread changes these.
@@ -213,7 +259,7 @@ impl Recent {
         let mut place = written;
         let mut sounds = false;
         for [left, right] in frames {
-            sounds |= left.abs() > SILENCE || right.abs() > SILENCE;
+            sounds |= sounds_at_all([left, right]);
             let at = self.slot(place);
             if let Some([to_left, to_right]) = self.ring.get(at..at + 2) {
                 to_left.store(left.to_bits(), Ordering::Relaxed);
@@ -228,7 +274,7 @@ impl Recent {
             before.saturating_add(place - written)
         };
         self.quiet.store(quiet, Ordering::Relaxed);
-        let rests = quiet <= u64::from(self.sample_rate) * QUIET_SECONDS;
+        let rests = quiet <= u64::from(sample_rate) * QUIET_SECONDS;
         // While nothing sounds, what was just written is left in the spare room.
         if rests || self.playing.load(Ordering::Relaxed) {
             self.written.store(place, Ordering::Release);
@@ -240,6 +286,15 @@ impl Recent {
         // Relaxed: the graph makes sure that the main output runs after the metronome.
         self.guide.swap(0, Ordering::Relaxed)
     }
+}
+
+/// How many frames two minutes at this rate takes, with the spare room.
+fn frames_for(sample_rate: u32) -> u64 {
+    u64::from(sample_rate) * SECONDS + SPARE
+}
+
+fn sounds_at_all([left, right]: [f32; 2]) -> bool {
+    left.abs() > SILENCE || right.abs() > SILENCE
 }
 
 /// How far the main output has got with a part that is played again.
@@ -255,10 +310,21 @@ pub(crate) struct Again {
 impl Again {
     /// Adds the part that is asked for to a block, and keeps it within full level.
     /// Real-time safe.
-    pub(crate) fn add(&mut self, recent: &Recent, left: &mut [f32], right: &mut [f32]) {
+    pub(crate) fn add(
+        &mut self,
+        recent: &Recent,
+        sample_rate: u32,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
+        // At another rate it would sound wrong. The request waits for an output that fits.
+        if sample_rate != recent.sample_rate() {
+            recent.play_at.store(u64::MAX, Ordering::Relaxed);
+            return;
+        }
         // Acquire pairs with the release in `play`.
         let request = recent.play_request.load(Ordering::Acquire);
-        let fade = ((FADE_SECONDS * f64::from(recent.sample_rate)) as u64).max(1);
+        let fade = ((FADE_SECONDS * f64::from(sample_rate)) as u64).max(1);
         // Relaxed: only the audio thread uses `play_done`.
         let new = request != self.request;
         self.request = request;
@@ -585,6 +651,33 @@ mod tests {
         assert!(rig.sent[144..].iter().all(|frame| *frame == [0.0; 2]));
     }
 
+    #[test]
+    fn a_device_that_opens_again_at_another_rate_does_not_wipe_it() {
+        let recent = Recent::new(48_000);
+        let run = |rate: u32, seed: u32, level: f32| {
+            let mut rig = Rig::new(rate, vec![noise(seed, level).0], Arc::clone(&recent));
+            rig.run(1_280);
+            rig.sent
+        };
+        let mut heard = run(44_100, 1, 0.5);
+        assert_eq!(recent.sample_rate(), 44_100);
+        // A device is first asked for 48 kHz, and only then says what it runs at.
+        run(48_000, 2, 0.0);
+        heard.extend(run(44_100, 3, 0.5));
+        let kept = |recent: &Recent| {
+            let span = recent.freeze();
+            let kept: Vec<_> = span.map(|place| recent.frame(place)).collect();
+            recent.resume();
+            bits(&kept)
+        };
+        assert!(kept(&recent) == bits(&heard));
+        assert_eq!(recent.sample_rate(), 44_100);
+        // Sound at another rate starts afresh.
+        let other = run(48_000, 4, 0.5);
+        assert!(kept(&recent) == bits(&other));
+        assert_eq!(recent.sample_rate(), 48_000);
+    }
+
     /// A conductor is the only node before the main output, which notes bar lines.
     fn conducted(bar: i64) -> (Rig, ConductorControls) {
         let recent = Recent::new(RATE);
@@ -607,6 +700,18 @@ mod tests {
         controls.commit();
         rig.run(25_600);
         let bars = rig.recent.bars(0..u64::MAX);
-        assert_eq!(bars, [1_280, 11_280, 21_280]);
+        assert_eq!(bars, [(1_280, false), (11_280, true), (21_280, true)]);
+        // The line after a stop is not a whole bar after the one before.
+        controls.stop().unwrap();
+        controls.commit();
+        rig.run(2_560);
+        controls.play_from(0).unwrap();
+        controls.commit();
+        rig.run(12_800);
+        let after = rig.recent.bars(21_281..u64::MAX);
+        assert_eq!(
+            after.iter().map(|bar| bar.1).collect::<Vec<_>>(),
+            [false, true]
+        );
     }
 }

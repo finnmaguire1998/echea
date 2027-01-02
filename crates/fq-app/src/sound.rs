@@ -1819,11 +1819,12 @@ fn make_render(bands: Sender<Band>, crew: Option<Crew>, kept: KeptSlot) -> MakeR
 /// It stays when the device closes.
 type KeptSlot = Arc<Mutex<Option<Arc<Recent>>>>;
 
-/// What is kept, made anew if the device runs at another rate.
+/// What is kept. It is only made anew if the rate needs more room, because a device that
+/// opens again is first asked for a rate that it may not have.
 fn kept_for(slot: &KeptSlot, sample_rate: u32) -> Arc<Recent> {
     // A panic elsewhere cannot leave this half changed.
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    let recent = slot.take().filter(|old| old.sample_rate() == sample_rate);
+    let recent = slot.take().filter(|old| old.holds(sample_rate));
     let recent = recent.unwrap_or_else(|| Recent::new(sample_rate));
     *slot = Some(Arc::clone(&recent));
     recent
@@ -1961,6 +1962,18 @@ mod tests {
     use fq_time::bar_start;
 
     use super::{by_hand::ByHand, *};
+
+    #[test]
+    fn what_is_kept_outlives_a_device_that_is_asked_for_another_rate() {
+        let slot = KeptSlot::default();
+        let first = kept_for(&slot, 48_000);
+        assert!(Arc::ptr_eq(&first, &kept_for(&slot, 44_100)));
+        assert!(Arc::ptr_eq(&first, &kept_for(&slot, 48_000)));
+        // A higher rate needs more room, which a lower one can then use.
+        let more = kept_for(&slot, 96_000);
+        assert!(!Arc::ptr_eq(&first, &more));
+        assert!(Arc::ptr_eq(&more, &kept_for(&slot, 48_000)));
+    }
 
     /// An output that takes anything, and only plays when a test says so. It counts how
     /// often it was stopped.

@@ -329,6 +329,8 @@ pub struct MainOutput {
     shared: Arc<MainShared>,
     gain: Glide<1>,
     again: Again,
+    /// In whole samples a second, for what is kept.
+    rate: u32,
 }
 
 impl MainOutput {
@@ -352,6 +354,7 @@ impl MainOutput {
             shared: Arc::clone(&shared),
             gain: Glide::new(sample_rate, [gain]),
             again: Again::default(),
+            rate: sample_rate as u32,
         };
         (main, MainControls { shared })
     }
@@ -392,19 +395,25 @@ impl Node for MainOutput {
         let is_guide = |input: &Stereo<'_>| input.left.as_ptr() as usize == guide;
         if inputs.iter().any(is_guide) {
             // The same sums without the metronome.
-            recent.write((0..left.len().min(right.len())).map(|at| {
-                let [gain] = gain_before.next();
-                let mut sum = [0.0_f32; 2];
-                for input in inputs.iter().filter(|input| !is_guide(input)) {
-                    sum[0] += input.left.get(at).copied().unwrap_or(0.0);
-                    sum[1] += input.right.get(at).copied().unwrap_or(0.0);
-                }
-                sum.map(|sample| within_full_level(sample * gain))
-            }));
+            recent.write(
+                self.rate,
+                (0..left.len().min(right.len())).map(move |at| {
+                    let [gain] = gain_before.next();
+                    let mut sum = [0.0_f32; 2];
+                    for input in inputs.iter().filter(|input| !is_guide(input)) {
+                        sum[0] += input.left.get(at).copied().unwrap_or(0.0);
+                        sum[1] += input.right.get(at).copied().unwrap_or(0.0);
+                    }
+                    sum.map(|sample| within_full_level(sample * gain))
+                }),
+            );
         } else {
-            recent.write(left.iter().zip(right.iter()).map(|(l, r)| [*l, *r]));
+            recent.write(
+                self.rate,
+                left.iter().zip(right.iter()).map(|(l, r)| [*l, *r]),
+            );
         }
-        self.again.add(recent, left, right);
+        self.again.add(recent, self.rate, left, right);
     }
 }
 

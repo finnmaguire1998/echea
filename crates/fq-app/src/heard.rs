@@ -22,6 +22,8 @@ pub struct Heard {
     span: Range<u64>,
     /// Where bar lines are heard, in order.
     bars: Vec<u64>,
+    /// For each of them, whether it is a whole bar after the one before.
+    whole: Vec<bool>,
     part: Range<u64>,
     /// The lowest and highest sample of each part of all of it.
     picture: Arc<[[f32; 2]]>,
@@ -38,24 +40,21 @@ impl Heard {
         }
         let late = u64::from(latency);
         let marks = recent.bars(span.start.saturating_sub(late)..span.end);
-        let bars: Vec<u64> = marks
+        let (bars, whole): (Vec<u64>, Vec<bool>) = marks
             .iter()
-            .map(|mark| mark + late)
-            .filter(|place| (span.start..=span.end).contains(place))
-            .collect();
-        let part = if let [.., last] = bars[..]
-            && bars.len() > 1
-        {
-            bars[bars.len() - 1 - FIRST_BARS.min(bars.len() - 1)]..last
-        } else {
+            .map(|(mark, whole)| (mark + late, *whole))
+            .filter(|(place, _)| (span.start..=span.end).contains(place))
+            .unzip();
+        let part = last_bars(&bars, &whole).unwrap_or_else(|| {
             let most = FIRST_SECONDS * u64::from(recent.sample_rate());
             span.end.saturating_sub(most).max(span.start)..span.end
-        };
+        });
         let picture = picture(&recent, &span);
         Some(Heard {
             recent,
             span,
             bars,
+            whole,
             part,
             picture,
         })
@@ -172,10 +171,15 @@ impl Heard {
         let seconds = (self.seconds().round() as u64).max(1);
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
         let line = |place| self.bars.binary_search(&place).ok();
-        match (line(self.part.start), line(self.part.end)) {
-            (Some(from), Some(to)) if to - from == 1 => format!("1 bar · {time}"),
-            (Some(from), Some(to)) => format!("{} bars · {time}", to - from),
-            _ => time,
+        // Only where every bar in it is whole.
+        let bars = line(self.part.start)
+            .zip(line(self.part.end))
+            .filter(|(from, to)| self.whole[from + 1..=*to].iter().all(|whole| *whole))
+            .map(|(from, to)| to - from);
+        match bars {
+            Some(1) => format!("1 bar · {time}"),
+            Some(bars) => format!("{bars} bars · {time}"),
+            None => time,
         }
     }
 
@@ -188,6 +192,16 @@ impl Heard {
         })?;
         out.flush()
     }
+}
+
+/// The last whole bars that follow each other, up to [`FIRST_BARS`], if there is one.
+fn last_bars(bars: &[u64], whole: &[bool]) -> Option<Range<u64>> {
+    let end = whole.iter().rposition(|whole| *whole)?;
+    let mut start = end;
+    while start > 0 && whole[start] && end - start < FIRST_BARS {
+        start -= 1;
+    }
+    (start < end).then(|| bars[start]..bars[end])
 }
 
 /// The lowest and highest sample of each part of this span, and 0.
@@ -266,6 +280,7 @@ pub mod tests {
     fn the_part_snaps_to_bars() {
         let mut heard = Heard::new(kept(15_000), 0).unwrap();
         heard.bars = (0..7).map(|bar| 1_000 + bar * 2_000).collect();
+        heard.whole = (0..7).map(|bar| bar > 0).collect();
         heard.choose(0.21, 0.48);
         assert_eq!(heard.part(), 3_000..7_000);
         assert_eq!(heard.words(), "2 bars · 0:04");
@@ -277,6 +292,22 @@ pub mod tests {
         heard.move_edge(true, 1.0);
         assert_eq!(heard.part(), 5_000..15_000);
         assert_eq!(heard.words(), "0:10");
+    }
+
+    #[test]
+    fn a_stretch_where_the_song_stopped_is_not_counted_as_a_bar() {
+        let bars = [1_000, 3_000, 5_000, 9_000, 11_000];
+        let whole = [false, true, true, false, true];
+        assert_eq!(last_bars(&bars, &whole), Some(9_000..11_000));
+        assert_eq!(last_bars(&bars[..4], &whole[..4]), Some(1_000..5_000));
+        assert_eq!(last_bars(&bars[..1], &whole[..1]), None);
+        let mut heard = Heard::new(kept(15_000), 0).unwrap();
+        heard.bars = bars.to_vec();
+        heard.whole = whole.to_vec();
+        heard.part = 3_000..5_000;
+        assert_eq!(heard.words(), "1 bar · 0:02");
+        heard.part = 3_000..11_000;
+        assert_eq!(heard.words(), "0:08");
     }
 
     #[test]

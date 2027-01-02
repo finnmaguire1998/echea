@@ -14,6 +14,19 @@ impl Test {
     }
 
     /// Plays a few notes for four seconds, and stops.
+    fn shift_key(&mut self, key: Key) {
+        let modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        self.send(Event::KeyDown {
+            key,
+            modifiers,
+            repeat: false,
+        });
+        self.studio.layout(self.size, &mut self.text);
+    }
+
     fn play_something(&mut self) -> Vec<f32> {
         self.click(60, 0);
         self.click(64, 4);
@@ -78,8 +91,17 @@ fn the_strip_shows_the_bars_that_were_played_and_keys_move_the_part() {
     assert_eq!(view.bars.len(), 2);
     let part = t.part();
     assert_eq!(part.end - part.start, 96_000);
+    // With Shift, Left and Right move the end. Without, they move the start.
+    t.shift_key(Key::Right);
+    let longer = t.part();
+    assert!(longer.end > part.end);
+    assert_eq!(longer.start, part.start);
+    t.key(Key::Right);
+    assert_eq!(t.part(), part.end..longer.end);
     t.key(Key::Left);
-    assert_eq!(t.part().end - t.part().start, part.end - part.start);
+    assert_eq!(t.part(), longer);
+    t.shift_key(Key::Left);
+    assert_eq!(t.part(), part);
     t.key(Key::Escape);
     assert!(!t.is_looking());
 }
