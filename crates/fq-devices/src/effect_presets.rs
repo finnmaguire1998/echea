@@ -8,7 +8,8 @@ use fq_engine::device::ParameterId;
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
 use crate::{
-    cloud, compressor, crush, drive, echo, filter, halo, reverb, smear, soften_s, tone, utility,
+    cloud, compressor, crush, drive, echo, filter, halo, limiter, reverb, smear, soften_s, tone,
+    utility,
 };
 
 #[derive(Debug)]
@@ -510,6 +511,12 @@ const SOFTEN_S: &[EffectPreset] = &[
     ),
 ];
 
+const LIMITER: &[EffectPreset] = &[
+    preset(1, "Catch peaks", &[]),
+    preset(2, "Gentle", &[(limiter::LOUDER, 4.0)]),
+    preset(3, "Loud", &[(limiter::LOUDER, 8.0)]),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -527,6 +534,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         cloud::ID => CLOUD,
         halo::ID => HALO,
         smear::ID => SMEAR,
+        limiter::ID => LIMITER,
         _ => &[],
     }
 }

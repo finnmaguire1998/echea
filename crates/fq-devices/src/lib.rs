@@ -16,6 +16,7 @@ pub mod equaliser;
 pub mod filter;
 pub mod halo;
 mod level;
+pub mod limiter;
 mod lines;
 pub mod make_way;
 pub mod one_drum;
@@ -52,6 +53,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         drive::ID => Box::new(drive::Drive::new()),
         compressor::ID => Box::new(compressor::Compressor::new()),
         soften_s::ID => Box::new(soften_s::SoftenS::new()),
+        limiter::ID => Box::new(limiter::Limiter::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
         cloud::ID => Box::new(cloud::Cloud::new()),
@@ -82,6 +84,7 @@ mod tests {
             drive::ID,
             compressor::ID,
             soften_s::ID,
+            limiter::ID,
             reverb::ID,
             crush::ID,
             cloud::ID,

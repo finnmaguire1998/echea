@@ -19,6 +19,7 @@ fq-engine = { path = "crates/fq-engine" }
 fq-format = { path = "crates/fq-format" }
 fq-gfx = { path = "crates/fq-gfx" }
 fq-maker = { path = "crates/fq-maker" }
+fq-master = { path = "crates/fq-master" }
 fq-media = { path = "crates/fq-media" }
 fq-model = { path = "crates/fq-model" }
 fq-platform = { path = "crates/fq-platform" }
@@ -77,6 +78,8 @@ opt-level = 2
 [profile.dev.package.fq-engine]
 opt-level = 2
 [profile.dev.package.fq-maker]
+opt-level = 2
+[profile.dev.package.fq-master]
 opt-level = 2
 [profile.dev.package.fq-media]
 opt-level = 2

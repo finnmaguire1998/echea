@@ -1,10 +1,11 @@
 //! Sound building blocks. It has no dependencies and also builds for WebAssembly.
 //!
 //! Each part's `new` may allocate, and panics unless the sample rate is a
-//! positive number, so call it away from the audio thread. Everything else is
-//! safe to call there: it never allocates, waits or panics. Settings that are
+//! positive number, so call it away from the audio thread. Everything else, apart
+//! from [`spectrum`], is safe to call there: it never allocates, waits or panics. Settings that are
 //! not finite are ignored, and the rest are limited to the range they allow.
 
+pub mod convert;
 pub mod envelope;
 pub mod eq;
 pub mod filter;
@@ -15,6 +16,7 @@ pub mod oscillator;
 pub mod oversample;
 pub mod resample;
 pub mod smoother;
+pub mod spectrum;
 
 mod phase;
 

@@ -9,11 +9,11 @@ use std::thread;
 use common::{RATE, noise, prepare, run, sine};
 use fq_devices::effect_presets::{EffectPreset, effect_presets};
 use fq_devices::{
-    cloud, compressor, create, crush, drive, echo, equaliser, filter, halo, reverb, smear,
+    cloud, compressor, create, crush, drive, echo, equaliser, filter, halo, limiter, reverb, smear,
     soften_s, tone, utility,
 };
 
-const EFFECTS: [&str; 13] = [
+const EFFECTS: [&str; 14] = [
     echo::ID,
     filter::ID,
     utility::ID,
@@ -27,16 +27,18 @@ const EFFECTS: [&str; 13] = [
     cloud::ID,
     halo::ID,
     smear::ID,
+    limiter::ID,
 ];
 
 #[test]
 fn every_effect_has_five_or_six_and_the_first_is_how_it_starts() {
     for kind in EFFECTS {
         let presets = effect_presets(kind);
-        // The designs of Cloud, Halo and Smear name exactly four. Soften S does one thing, so
-        // it needs fewer.
+        // The designs of Cloud, Halo and Smear name exactly four. Soften S does one thing and a
+        // limiter has less to set, so they need fewer.
         let many = match kind {
             cloud::ID | halo::ID | smear::ID => 4..=4,
+            limiter::ID => 3..=3,
             soften_s::ID => 3..=6,
             _ => 5..=6,
         };

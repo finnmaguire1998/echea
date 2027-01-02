@@ -1,4 +1,5 @@
-//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Soften S, Cloud, Halo and Smear take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Limiter,
+//! Soften S, Cloud, Halo and Smear take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -11,8 +12,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use fq_devices::{
-    cloud, compressor, crush, drive, equaliser, filter, halo, reverb, smear, soften_s, tone,
-    utility,
+    cloud, compressor, crush, drive, equaliser, filter, halo, limiter, reverb, smear, soften_s,
+    tone, utility,
 };
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
@@ -121,6 +122,12 @@ fn main() {
         (smear::WIDTH, [0.0, 100.0]),
         (smear::MIX, [10.0, 100.0]),
     ];
+    let limiter_values = [
+        (limiter::LOUDER, [6.0, 24.0]),
+        (limiter::CEILING, [-12.0, 0.0]),
+        (limiter::RECOVER, [10.0, 1_000.0]),
+        (limiter::AUTO_RECOVER, [0.0, 1.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -211,9 +218,9 @@ fn main() {
             if let Some(readings) = device.readings() {
                 readings.watch(watched);
             }
-            let watched = if watched { "watched" } else { "not watched" };
+            let words = if watched { "watched" } else { "not watched" };
             measure(
-                &format!("Compressor, {name}, {watched}"),
+                &format!("Compressor, {name}, {words}"),
                 &mut device,
                 compressor_values,
                 moving,
@@ -221,12 +228,22 @@ fn main() {
             // The sound here is not sharp, but at its most sensitive it acts all the time.
             let mut device = soften_s::SoftenS::with_values(&[(soften_s::SENSITIVE, 100.0)]);
             if let Some(readings) = device.readings() {
-                readings.watch(watched == "watched");
+                readings.watch(watched);
             }
             measure(
-                &format!("Soften S, {name}, {watched}"),
+                &format!("Soften S, {name}, {words}"),
                 &mut device,
                 soften_s_values,
+                moving,
+            );
+            let mut device = limiter::Limiter::with_values(&[(limiter::LOUDER, 12.0)]);
+            if let Some(readings) = device.readings() {
+                readings.watch(watched);
+            }
+            measure(
+                &format!("Limiter, {name}, {words}"),
+                &mut device,
+                limiter_values,
                 moving,
             );
         }

@@ -812,6 +812,7 @@ impl<O: Output> Studio<O> {
         self.tree.set_window_active(active);
         self.window_changed(active);
         if active {
+            self.look_for_new_instruments();
             self.files.look_for_recent();
             self.show_recent_in_finder();
         }
