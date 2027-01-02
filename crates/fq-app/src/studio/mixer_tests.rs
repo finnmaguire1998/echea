@@ -62,7 +62,7 @@ impl Test {
     }
 
     /// Whether each strip's name is faint, which the track list and timeline share.
-    fn faint_strips(&self) -> Vec<bool> {
+    pub fn faint_strips(&self) -> Vec<bool> {
         let count = self.ids().len();
         (0..count)
             .map(|place| self.studio.mixer.is_faint(&self.studio.tree, place))

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     Clip, ClipId, ClipTimes, Command, DeviceId, EditError, Note, NoteId, PadId, PlacedSound, Song,
-    TrackId,
+    Track, TrackId,
 };
 
 /// Something to put in the song with [`Song::place`].
@@ -213,7 +213,16 @@ impl Song {
         let (Some(place), Some(track)) = (place, self.track(id)) else {
             return Err(EditError::MissingTrack);
         };
-        let mut new = track.clone();
+        let new = self.copy_of(track.clone(), name)?;
+        Ok(Command::AddTrack(
+            self.new_track_id(),
+            place + 1,
+            Box::new(new),
+        ))
+    }
+
+    /// A track like this one under this name, in which everything has an id of its own.
+    fn copy_of(&self, mut new: Track, name: String) -> Result<Track, EditError> {
         new.info.name = name;
         let mut device = self.new_device_id().0;
         let mut next_device = || {
@@ -225,7 +234,7 @@ impl Song {
             *effect = next_device()?;
         }
         // Pads name one another, so all their new ids come first.
-        let pad_ids: BTreeMap<PadId, PadId> = (track.pads.iter())
+        let pad_ids: BTreeMap<PadId, PadId> = (new.pads.iter())
             .zip(self.new_pad_id().0..)
             .map(|((old, _), new)| (*old, PadId(new)))
             .collect();
@@ -248,8 +257,7 @@ impl Song {
         for (clip_id, _) in &mut new.sound_clips {
             *clip_id = ids.next_clip()?;
         }
-        let id = self.new_track_id();
-        Ok(Command::AddTrack(id, place + 1, Box::new(new)))
+        Ok(new)
     }
 
     /// The commands that take a pad out of its drum rack into a new rack below, under this
@@ -326,6 +334,21 @@ impl Song {
         let new = Command::AddTrack(self.new_track_id(), place + 1, Box::new(new));
         commands.push(new);
         Ok(commands)
+    }
+
+    /// The command that adds, below all the tracks, one with the sound, effects and settings
+    /// of this one and none of its clips. Also says which track it will be.
+    pub fn copy_track_empty(
+        &self,
+        id: TrackId,
+        name: String,
+    ) -> Result<(TrackId, Command), EditError> {
+        let mut bare = self.track(id).ok_or(EditError::MissingTrack)?.clone();
+        bare.clips.clear();
+        bare.sound_clips.clear();
+        let track = self.copy_of(bare, name)?;
+        let id = self.new_track_id();
+        Ok((id, Command::AddTrack(id, usize::MAX, Box::new(track))))
     }
 
     /// Whether there is room for [`copy_track`](Self::copy_track).

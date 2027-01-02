@@ -9,8 +9,8 @@ use fq_ui::{
     look,
     text_field::TextField,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, Services, Size,
-        Widget, WidgetId,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
+        Pointing, Services, Size, Widget, WidgetId,
     },
 };
 
@@ -19,17 +19,25 @@ use crate::go_to;
 
 /// How far the box behind the words reaches past them.
 const AROUND: f32 = 4.0;
+/// Moving less than this is still a click.
+const DRAG_START: f32 = 3.0;
+/// How far to drag up for each bar, or each beat with Shift, in points.
+const POINTS_A_STEP: f32 = 8.0;
+/// The least time between two jumps of a song that plays.
+const BETWEEN_JUMPS: Duration = Duration::from_millis(100);
 
 /// Holds the position, or the field while a place is being typed. Sends
-/// [`Action::Pressed`] to open the field, or on Escape to close it.
+/// [`Action::Pressed`] to open the field, or on Escape to close it. A drag sends
+/// [`Action::Lifted`] with how far up it has gone, then [`Action::Dropped`], and Up and
+/// Down send [`Action::ValueChanged`].
 pub struct Position {
     text: String,
     shaped: Option<TextLayout>,
     /// What its help says.
     about: String,
     typing: bool,
-    /// The mouse button is down.
-    pressed: bool,
+    /// Where the button went down, and whether it has moved far enough to be a drag.
+    press: Option<(f32, bool)>,
 }
 
 impl Position {
@@ -39,7 +47,7 @@ impl Position {
             shaped: None,
             about: String::new(),
             typing: false,
-            pressed: false,
+            press: None,
         }
     }
 
@@ -61,8 +69,8 @@ impl Position {
     /// Says how long the song is, in its help. Returns whether that is a change.
     pub fn set_length(&mut self, length: &str) -> bool {
         let about = format!(
-            "Click, then type a bar such as 17 or 17.3.2, or a time such as 1:05. The song \
-             lasts {length}."
+            "Click, then type a bar such as 17 or 17.3.2, or a time such as 1:05, or drag up \
+             and down. Shift moves by beats. The song lasts {length}."
         );
         let changed = self.about != about;
         self.about = about;
@@ -101,20 +109,47 @@ impl Widget for Position {
             return Handled::No;
         }
         match *event {
-            Event::PointerDown { .. } => {
+            Event::PointerDown { point, .. } => {
                 ctx.request_focus();
-                self.pressed = true;
+                self.press = Some((point[1], false));
                 ctx.redraw();
             }
+            Event::PointerMove { point } => {
+                let Some((from, dragged)) = &mut self.press else {
+                    return Handled::No;
+                };
+                let up = *from - point[1];
+                *dragged |= up.abs() >= DRAG_START;
+                if *dragged {
+                    ctx.emit(Action::Lifted(up));
+                }
+            }
             Event::PointerUp { point } => {
-                if std::mem::take(&mut self.pressed) && ctx.contains(point) {
-                    ctx.emit(Action::Pressed);
+                match self.press.take() {
+                    Some((_, true)) => ctx.emit(Action::Dropped(true)),
+                    Some(_) if ctx.contains(point) => ctx.emit(Action::Pressed),
+                    _ => {}
                 }
                 ctx.redraw();
             }
             Event::PointerCancel => {
-                self.pressed = false;
+                self.press = None;
                 ctx.redraw();
+            }
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if self.press.is_some_and(|(_, dragged)| dragged) => {
+                self.press = None;
+                ctx.emit(Action::Dropped(false));
+                ctx.redraw();
+            }
+            Event::KeyDown {
+                key: key @ (Key::Up | Key::Down),
+                modifiers,
+                ..
+            } if !modifiers.command && !modifiers.word && !modifiers.control => {
+                let by = if key == Key::Up { 1.0 } else { -1.0 };
+                ctx.emit(Action::ValueChanged(by));
             }
             Event::KeyDown {
                 key: Key::Enter | Key::Space,
@@ -137,7 +172,7 @@ impl Widget for Position {
         let theme = ctx.theme();
         let rect = ctx.rect();
         let around = Rect::new(rect.x - AROUND, rect.y, rect.w + 2.0 * AROUND, rect.h);
-        if ctx.hovered() || self.pressed {
+        if ctx.hovered() || self.press.is_some() {
             scene.fill(around, look::RADIUS, theme.control_hovered());
         }
         if ctx.shows_ring() {
@@ -154,6 +189,14 @@ impl Widget for Position {
         }
     }
 
+    fn pointer_shape(&self, _: Pointing) -> PointerShape {
+        if self.typing {
+            PointerShape::Text
+        } else {
+            PointerShape::UpDown
+        }
+    }
+
     fn help(&self) -> Option<Help> {
         (!self.typing).then(|| Help {
             name: "Go to a bar".into(),
@@ -167,6 +210,57 @@ impl Widget for Position {
         node.set_label("Go to a bar");
         node.set_value(self.text.as_str());
     }
+}
+
+/// The position is being dragged, or stepped with the arrows.
+pub struct Scrub {
+    /// Where the song was, and where the cursor was, before it began.
+    from: i64,
+    cursor: i64,
+    /// Where it is to be now.
+    to: i64,
+    /// The drag counts from this height and place, which change when Shift does.
+    anchor: (f32, i64),
+    points: f32,
+    by_beats: bool,
+    /// Where the song was last sent, and when.
+    sent: i64,
+    sent_at: Option<Instant>,
+    /// The button is still down.
+    lifted: bool,
+}
+
+impl Scrub {
+    fn new(at: i64, cursor: i64, by_beats: bool) -> Self {
+        Self {
+            from: at,
+            cursor,
+            to: at,
+            anchor: (0.0, at),
+            points: 0.0,
+            by_beats,
+            sent: at,
+            sent_at: None,
+            lifted: false,
+        }
+    }
+}
+
+impl Scrub {
+    fn is_recent(&self) -> bool {
+        self.sent_at.is_some_and(|at| at.elapsed() < BETWEEN_JUMPS)
+    }
+}
+
+/// This many bars or beats after a place, and inside the song.
+fn stepped(from: i64, steps: i64, by_beats: bool) -> i64 {
+    let step = if by_beats {
+        TICKS_PER_QUARTER
+    } else {
+        bar_start(1)
+    };
+    let to = from.saturating_add(steps.saturating_mul(step));
+    to.clamp(0, Song::LONGEST - TICKS_PER_SIXTEENTH)
 }
 
 /// A place is being typed.
@@ -247,7 +341,87 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Acts on a click on the position, and on Return or Escape in its field. Returns
+    /// Moves through the song as the position is dragged this far up.
+    fn scrub_to(&mut self, points: f32) {
+        let by_beats = self.shift_held;
+        let (at, cursor) = (self.shown_place(), self.tracks.list.timeline().cursor());
+        let scrub = self
+            .scrub
+            .get_or_insert_with(|| Scrub::new(at, cursor, by_beats));
+        scrub.lifted = true;
+        if scrub.by_beats != by_beats {
+            scrub.by_beats = by_beats;
+            scrub.anchor = (scrub.points, scrub.to);
+        }
+        scrub.points = points;
+        let (from_points, from) = scrub.anchor;
+        let steps = ((points - from_points) / POINTS_A_STEP) as i64;
+        scrub.to = stepped(from, steps, by_beats);
+        self.send_scrub(false);
+    }
+
+    /// Moves a bar, or a beat with Shift, for an arrow.
+    fn nudge_position(&mut self, by: i64) {
+        let by_beats = self.shift_held;
+        let (at, cursor) = (self.shown_place(), self.tracks.list.timeline().cursor());
+        let scrub = self
+            .scrub
+            .get_or_insert_with(|| Scrub::new(at, cursor, by_beats));
+        scrub.to = stepped(scrub.to, by, by_beats);
+        self.send_scrub(false);
+    }
+
+    /// Sends the song where the position was moved, unless it was sent elsewhere too short
+    /// a while ago and `now` is false. A stopped song only has its cursor moved.
+    fn send_scrub(&mut self, now: bool) {
+        let playing = self.is_playing();
+        let Some(scrub) = &mut self.scrub else {
+            return;
+        };
+        if scrub.to != scrub.sent && (now || !playing || !scrub.is_recent()) {
+            scrub.sent = scrub.to;
+            scrub.sent_at = Some(Instant::now());
+            let to = scrub.to;
+            self.move_cursor(to);
+            self.tracks.list.timeline().reveal(to..to + bar_start(1));
+        }
+    }
+
+    /// Sends what had to wait, and forgets a move by the arrows once it has gone. Returns
+    /// whether the song moved.
+    pub(super) fn follow_scrub(&mut self) -> bool {
+        let before = self.scrub.as_ref().map(|scrub| scrub.sent);
+        self.send_scrub(false);
+        let after = self.scrub.as_ref().map(|scrub| scrub.sent);
+        self.scrub
+            .take_if(|scrub| !scrub.lifted && scrub.to == scrub.sent && !scrub.is_recent());
+        before != after
+    }
+
+    /// Whether a jump is waiting for its time.
+    pub(super) fn scrub_waits(&self) -> bool {
+        self.scrub
+            .as_ref()
+            .is_some_and(|scrub| scrub.to != scrub.sent)
+    }
+
+    /// Ends a drag of the position. Without `keep`, it goes back to where it was.
+    fn end_scrub(&mut self, keep: bool) {
+        if keep {
+            self.send_scrub(true);
+        }
+        let Some(scrub) = self.scrub.take() else {
+            return;
+        };
+        if !keep {
+            if self.is_playing() && scrub.sent != scrub.from {
+                self.move_cursor(scrub.from);
+            }
+            self.tracks.list.timeline().set_cursor(scrub.cursor);
+        }
+    }
+
+    /// Acts on what the position asks for, and on Return or Escape in its field. Returns
     /// whether this was one of them.
     pub(super) fn answer_going(
         &mut self,
@@ -256,6 +430,18 @@ impl<O: Output> Studio<O> {
         text: &mut TextSystem,
     ) -> bool {
         let go = match action {
+            Action::Lifted(points) if id == self.ids.position => {
+                self.scrub_to(*points);
+                return true;
+            }
+            Action::Dropped(keep) if id == self.ids.position => {
+                self.end_scrub(*keep);
+                return true;
+            }
+            Action::ValueChanged(by) if id == self.ids.position => {
+                self.nudge_position(*by as i64);
+                return true;
+            }
             Action::Pressed if id == self.ids.position && self.going.is_none() => {
                 self.start_going(text);
                 return true;

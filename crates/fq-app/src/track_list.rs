@@ -32,7 +32,7 @@ use crate::{
     shell::{MARGIN, STRIP},
     song_area::{Parts, STRIP_INSET, SongArea, TrackMenu, draw_text},
     sound_panel::sound_name,
-    timeline::{RULER, RowView, Ruler, Shared, Timeline},
+    timeline::{RULER, RowView, Ruler, SLACK, Shared, Timeline},
 };
 
 /// Everything to the left of the timeline.
@@ -112,6 +112,12 @@ pub enum Request {
     /// Choose the track above or below.
     Step(isize),
     Rename(usize),
+    /// The name is being dragged.
+    Lifted(usize),
+    /// The name was let go after that, or put back if false.
+    Dropped(bool),
+    /// Keep the name, and rename the track this far along.
+    RenameNext(isize),
     /// Renaming ended. `keep` is false after Escape.
     Renamed {
         keep: bool,
@@ -386,7 +392,9 @@ impl TrackList {
                 return Some(kind.unwrap_or(Request::AddSound));
             }
             Action::Submitted if id == self.field => return renamed(true),
-            Action::Submitted if id == self.rename => return renamed(true),
+            Action::ValueChanged(by) if id == self.rename => {
+                return Some(Request::RenameNext(*by as isize));
+            }
             Action::Pressed if id == self.rename => return renamed(false),
             Action::ValueChanged(by) if id == self.rows_area => {
                 return Some(Request::Step(*by as isize));
@@ -400,6 +408,8 @@ impl TrackList {
         match action {
             Action::Selected(_) if id == row.name => Some(Request::Open(place)),
             Action::Submitted if id == row.name => Some(Request::Rename(place)),
+            Action::Lifted(_) if id == row.name => Some(Request::Lifted(place)),
+            Action::Dropped(done) if id == row.name => Some(Request::Dropped(*done)),
             Action::Pressed if id == row.mute => Some(Request::Mute(place)),
             Action::Pressed if id == row.arrow => Some(Request::NextHeight(place)),
             Action::ValueChanged(value) if id == row.volume => {
@@ -563,6 +573,40 @@ impl TrackList {
         Rect::new(song.x, top.min(last).max(first), width, height)
     }
 
+    /// Where in the order a track that is dragged to this height would go: above the row
+    /// at this place, or below them all.
+    pub fn gap_at(&self, tree: &Tree, y: f32) -> usize {
+        let y = y - tree.rect(self.rows_area).y;
+        let timeline = self.timeline.borrow();
+        let place = timeline.place_at(y);
+        let (top, height) = timeline.span(place);
+        let after = usize::from(y > top + height / 2.0);
+        (place + after).min(self.infos.len())
+    }
+
+    /// The part of the window that the rows scroll in.
+    pub fn viewport(&self, tree: &Tree) -> Rect {
+        tree.rect(self.scroll)
+    }
+
+    /// Scrolls this far down. Returns whether it could. Lay out afterwards.
+    pub fn scroll_by(&self, tree: &mut Tree, points: f32) -> bool {
+        let view = tree.rect(self.scroll).h;
+        let furthest = (tree.rect(self.rows_area).h - view).max(0.0);
+        let scroll = tree.get_mut::<ScrollArea>(self.scroll);
+        let scroll = scroll.expect("this widget scrolls");
+        let to = (scroll.scroll() + points).clamp(0.0, furthest);
+        let moved = to != scroll.scroll();
+        scroll.set_scroll(to);
+        moved
+    }
+
+    /// Marks the gap that a dragged track would go into, or none.
+    pub fn show_gap(&self, tree: &mut Tree, gap: Option<usize>) {
+        let rows = tree.get_mut::<Rows>(self.rows_area);
+        rows.expect("this widget holds the rows").gap = gap;
+    }
+
     /// Marks where a drag would land, or nowhere.
     pub fn show_drop(&self, tree: &mut Tree, drop: Option<Landing>) {
         let rows = tree.get_mut::<Rows>(self.rows_area);
@@ -709,6 +753,8 @@ struct Rows {
     renaming: Option<usize>,
     /// See [`TrackList::show_drop`].
     drop: Option<Landing>,
+    /// Where a dragged track would go: above the row at this place, or below them all.
+    gap: Option<usize>,
 }
 
 impl Rows {
@@ -720,6 +766,7 @@ impl Rows {
             chosen: 0,
             renaming: None,
             drop: None,
+            gap: None,
         }
     }
 }
@@ -845,6 +892,24 @@ impl Widget for Rows {
             }
             None => {}
         }
+        if let Some(gap) = self.gap {
+            let (top, _) = span(gap);
+            // The first one would be half under the ruler.
+            let top = if gap == 0 { top } else { top - 1.0 };
+            scene.fill(mark(top), 0.0, theme.accent());
+        }
+        if timeline.is_below() {
+            let (top, _) = span(self.colors.len());
+            scene.push_clip(across);
+            let area = Rect::new(
+                across.x,
+                top + CLIP_INSET,
+                across.w,
+                LOW_ROW - 2.0 * CLIP_INSET,
+            );
+            timeline.paint_below(area, theme, scene);
+            scene.pop_clip();
+        }
         // The song draws this line too, but the chosen row covers it.
         let line = Rect::new(x + DIVIDE, y, LINE, h);
         scene.fill(line, 0.0, theme.field_edge());
@@ -858,6 +923,7 @@ impl Widget for Rows {
 /// A track's name, with what the track plays below it.
 ///
 /// A click sends [`Action::Selected`]. A double click or Enter sends [`Action::Submitted`].
+/// A drag sends [`Action::Lifted`] as it moves, then [`Action::Dropped`].
 #[derive(Default)]
 struct Name {
     name: String,
@@ -868,6 +934,8 @@ struct Name {
     sound: Option<(String, Option<PresetId>)>,
     #[cfg(test)]
     times_named: usize,
+    /// Where the button went down, and whether it has moved far enough to be a drag.
+    press: Option<([f32; 2], bool)>,
     /// What fits of both lines, and the width that they were made for.
     shaped: Option<([TextLayout; 2], f32)>,
 }
@@ -912,13 +980,35 @@ impl Widget for Name {
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
-            Event::PointerDown { clicks, .. } => {
+            Event::PointerDown { point, clicks, .. } => {
                 ctx.request_focus();
+                self.press = (clicks == 1).then_some((point, false));
                 ctx.emit(if clicks == 2 {
                     Action::Submitted
                 } else {
                     Action::Selected(0)
                 });
+            }
+            Event::PointerMove { point } => {
+                let Some((from, dragged)) = &mut self.press else {
+                    return Handled::No;
+                };
+                *dragged |= (point[0] - from[0]).abs().max((point[1] - from[1]).abs()) >= SLACK;
+                if *dragged {
+                    ctx.emit(Action::Lifted(0.0));
+                }
+            }
+            Event::PointerUp { .. } => {
+                if self.press.take().is_some_and(|(_, dragged)| dragged) {
+                    ctx.emit(Action::Dropped(true));
+                }
+            }
+            Event::PointerCancel => self.press = None,
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if self.press.is_some_and(|(_, dragged)| dragged) => {
+                self.press = None;
+                ctx.emit(Action::Dropped(false));
             }
             Event::KeyDown {
                 key: Key::Enter,
@@ -969,7 +1059,11 @@ impl Widget for Name {
     }
 
     fn pointer_shape(&self, _: Pointing) -> PointerShape {
-        PointerShape::Hand
+        if self.press.is_some_and(|(_, dragged)| dragged) {
+            PointerShape::Grabbing
+        } else {
+            PointerShape::Hand
+        }
     }
 
     fn access(&self, node: &mut accesskit::Node) {
@@ -1131,7 +1225,7 @@ impl Widget for AddTrack {
 
 /// Holds the field for a track's name, and hides the field's own label.
 ///
-/// Tab sends [`Action::Submitted`] like Enter in the field, and Escape sends
+/// Tab sends [`Action::ValueChanged`] with 1, or -1 with Shift, and Escape sends
 /// [`Action::Pressed`].
 struct Rename;
 
@@ -1156,7 +1250,10 @@ impl Widget for Rename {
                 key: Key::Tab,
                 modifiers,
                 ..
-            } if !modifiers.command => ctx.emit(Action::Submitted),
+            } if !modifiers.command => {
+                let by = if modifiers.shift { -1.0 } else { 1.0 };
+                ctx.emit(Action::ValueChanged(by));
+            }
             _ => return Handled::No,
         }
         Handled::Yes

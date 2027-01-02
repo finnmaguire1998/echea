@@ -5,8 +5,9 @@ use fq_format::SongId;
 use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Placed, Track, TrackId, TrackInfo, What};
 use fq_time::{bar_at, bar_start};
 
-use super::*;
+use super::{track_drag, *};
 use crate::{
+    drop::Sign,
     rack,
     row_height::{self, Height},
     timeline,
@@ -27,6 +28,10 @@ pub struct Tracks {
     pub to_focus: Option<WidgetId>,
     /// The chosen clips get the keyboard after the next layout, and nothing scrolls.
     pub(super) focus_timeline: bool,
+    /// A track whose name is being dragged.
+    pub(super) lifted: Option<track_drag::Lifted>,
+    /// What is said while parts are held below the last track.
+    pub(super) sign: Option<Sign>,
     /// The volume was the last thing to change, so a double click joins its undo step.
     volume_changed: bool,
     /// The song whose row heights show, which Save As can change.
@@ -47,6 +52,8 @@ impl Tracks {
             chosen: first,
             clip: clip_at(song, first, 0),
             renaming: None,
+            lifted: None,
+            sign: None,
             reveal: false,
             to_focus: None,
             focus_timeline: false,
@@ -76,7 +83,7 @@ impl Tracks {
 
 /// The name for a copy: with the first number from 2 that no track has, in place of any
 /// number that it ended with.
-fn copy_name(song: &Song, name: &str) -> String {
+pub(super) fn copy_name(song: &Song, name: &str) -> String {
     let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let stem = match stem.strip_suffix(' ') {
         Some(stem) if stem.len() + 1 < name.len() => stem,
@@ -199,7 +206,14 @@ impl<O: Output> Studio<O> {
                 self.set_height(place, next, all, text);
             }
             Asked::Open(place) => {
-                self.choose_place(place, text);
+                // The press that chooses may also be the start of dragging the name, so it
+                // is not let go of.
+                if let Some(id) = self.track_at(place)
+                    && id != self.tracks.chosen
+                {
+                    self.set_chosen(id);
+                    self.show_song();
+                }
                 self.tracks.reveal = false;
                 let track = self.song().track(self.tracks.chosen);
                 let has_notes = track.is_some_and(|track| {
@@ -220,6 +234,25 @@ impl<O: Output> Studio<O> {
                 self.tracks.to_focus = next;
             }
             Asked::Rename(place) => self.start_renaming(place, text),
+            Asked::Lifted(place) => self.hold_track(place, event),
+            Asked::Dropped(done) => self.drop_track(done),
+            Asked::RenameNext(by) => {
+                let renamed = self.tracks.renaming.as_ref();
+                let place = renamed.and_then(|renamed| place_of(self.song(), renamed.track));
+                let count = self.song().tracks().count();
+                let next = place.and_then(|place| place.checked_add_signed(by));
+                match next.filter(|next| *next < count) {
+                    Some(next) => {
+                        self.finish_renaming(true);
+                        self.start_renaming(next, text);
+                    }
+                    None => {
+                        let other = self.is_renaming_another();
+                        self.finish_renaming(true);
+                        self.leave_name(other);
+                    }
+                }
+            }
             Asked::Renamed { keep } => {
                 if !matches!(event, Some(Event::KeyDown { repeat: true, .. })) {
                     let other = self.is_renaming_another();
@@ -549,6 +582,9 @@ impl<O: Output> Studio<O> {
                     self.select_clips(primary, others, text);
                 }
                 timeline::Asked::Group { moves, copy } => self.move_clips(&moves, copy),
+                timeline::Asked::NewTrack { moves, copy } => {
+                    self.parts_to_new_track(&moves, copy);
+                }
                 timeline::Asked::Focus => self.tracks.focus_timeline = true,
                 timeline::Asked::MenuOn { clip, track, at } => {
                     self.context.clicked = Some(match clip {

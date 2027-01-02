@@ -53,7 +53,7 @@ const LINE_GAP: f64 = 12.0;
 const EDGE: f64 = 8.0;
 const LEAST_EDGE: f64 = 6.0;
 /// How far the pointer moves before it drags. Less is a click.
-const SLACK: f32 = 4.0;
+pub const SLACK: f32 = 4.0;
 /// How much of a clip that would be trimmed shows through.
 const COVERED: f32 = 0.65;
 /// How much of its colour a clip keeps while the song plays and it is not playing.
@@ -98,6 +98,12 @@ pub enum Asked {
     /// Move clips together, or with `copy` leave them and put copies there.
     Group {
         moves: Vec<(ClipId, TrackId, ClipTimes)>,
+        copy: bool,
+    },
+    /// Move clips to a new track below the last, or with `copy` put copies there. The one
+    /// from the highest track is first.
+    NewTrack {
+        moves: Vec<(ClipId, ClipTimes)>,
         copy: bool,
     },
     /// Give the timeline the keyboard.
@@ -223,6 +229,8 @@ struct ClipDrag {
     copy: bool,
     /// Without a move, only this one stays chosen.
     alone_on_click: bool,
+    /// It is below the last track, where letting go makes a new one.
+    below: bool,
 }
 
 /// The corners of a box, as a place in ticks and a row.
@@ -645,10 +653,12 @@ impl Timeline {
     fn landings(&self, drag: &ClipDrag) -> Vec<(Option<ClipId>, usize, ClipTimes)> {
         let shift = drag.now.start - drag.old.start;
         let down = drag.row as isize - drag.from as isize;
-        let held = std::iter::once((drag.id, drag.row, drag.now));
-        let others = drag.with.iter().map(|(id, row, times)| {
+        // Below the last track, they all share the new one.
+        let new = drag.below.then_some(self.rows.len());
+        let held = std::iter::once((drag.id, new.unwrap_or(drag.row), drag.now));
+        let others = drag.with.iter().map(move |(id, row, times)| {
             let start = times.start + shift;
-            let row = row.saturating_add_signed(down);
+            let row = new.unwrap_or_else(|| row.saturating_add_signed(down));
             (Some(*id), row, ClipTimes { start, ..*times })
         });
         held.chain(others).collect()
@@ -659,6 +669,11 @@ impl Timeline {
     pub fn landing(&self) -> Option<(usize, ClipTimes)> {
         let drag = self.clip_drag.as_ref().filter(|drag| drag.moved)?;
         Some((drag.row, drag.now))
+    }
+
+    /// Whether clips are held below the last track, where letting go makes a new one.
+    pub fn is_below(&self) -> bool {
+        self.clip_drag.as_ref().is_some_and(|drag| drag.below)
     }
 
     /// Whether the song still has what this drag holds, where it was.
@@ -846,6 +861,12 @@ impl Timeline {
             self.nudge_group(key, id, old);
             return;
         }
+        // Down from the last track makes a new one for a clip on its own. A group stops.
+        if !edge && key == Key::Down && self.row + 1 >= self.rows.len() {
+            let moves = vec![(id, old)];
+            self.asked.push(Asked::NewTrack { moves, copy: false });
+            return;
+        }
         let grid = self.grid();
         let later = matches!(key, Key::Right | Key::Down);
         let (row, times) = match key {
@@ -950,7 +971,10 @@ impl Timeline {
         }
         let option = modifiers.word && !modifiers.command && !modifiers.control;
         if option && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
-            self.nudge(key, modifiers.shift);
+            // A held key would leave a trail of new tracks.
+            if !(repeat && key == Key::Down && self.row + 1 >= self.rows.len()) {
+                self.nudge(key, modifiers.shift);
+            }
             return true;
         }
         if modifiers != Modifiers::default() {
@@ -1095,6 +1119,7 @@ impl Timeline {
             point,
             moved: false,
             free: modifiers.command,
+            below: false,
         });
         self.scrolled_at = None;
     }
@@ -1121,7 +1146,9 @@ impl Timeline {
         let last = self.rows.len().saturating_sub(1);
         // The pointer is measured from the top of the row that was pressed.
         let from = self.clip_drag.as_ref().map_or(0, |drag| drag.from);
-        let under = self.place_at(self.span(from).0 + point[1]).min(last);
+        let pointed = self.place_at(self.span(from).0 + point[1]);
+        let below = pointed > last;
+        let under = pointed.min(last);
         let Some(drag) = &mut self.clip_drag else {
             return;
         };
@@ -1149,7 +1176,8 @@ impl Timeline {
             }
         };
         if drag.id.is_some() && drag.part == Part::Body && !in_strip {
-            drag.row = under;
+            drag.below = below;
+            drag.row = if below { drag.from } else { under };
         }
         if !drag.with.is_empty() {
             // The whole group stops where one of them would leave.
@@ -1160,10 +1188,12 @@ impl Timeline {
             let down = drag.row as isize - drag.from as isize;
             let from = drag.from;
             let old = drag.old;
+            let below = drag.below;
             let (back, on, up, under) = self.group_limits(&all);
             if let Some(drag) = &mut self.clip_drag {
                 drag.now.start = old.start + shift.clamp(back, on);
-                drag.row = from.saturating_add_signed(down.clamp(up, under));
+                let down = if below { 0 } else { down.clamp(up, under) };
+                drag.row = from.saturating_add_signed(down);
             }
         }
         self.set_content();
@@ -1226,6 +1256,21 @@ impl Timeline {
             } else if drag.alone_on_click {
                 self.choose(drag.id, drag.id.into_iter().collect());
             }
+            return;
+        }
+        if drag.below {
+            let mut all: Vec<_> = drag.with.clone();
+            all.extend(drag.id.map(|id| (id, drag.from, drag.old)));
+            all.sort_by_key(|(_, row, times)| (*row, times.start));
+            let shift = drag.now.start - drag.old.start;
+            let moves = all.into_iter().map(|(id, _, times)| {
+                let start = times.start + shift;
+                (id, ClipTimes { start, ..times })
+            });
+            self.asked.push(Asked::NewTrack {
+                moves: moves.collect(),
+                copy: drag.copy,
+            });
             return;
         }
         if drag.id.is_some() && (drag.row, drag.now) == (drag.from, drag.old) {
@@ -1401,26 +1446,55 @@ impl Timeline {
                     scene.fill(Lane::area_of(covered, &view), look::NOTE_RADIUS, color);
                 }
             }
-            // What is held looks like itself, in the colours of where it would land.
-            let looks = Self::clip_look(theme, row, true);
-            let source = id.and_then(|id| {
-                self.rows.iter().find_map(|row| {
-                    let at = row.ids.iter().position(|other| *other == id)?;
-                    Some((&row.lane, at))
-                })
-            });
-            match source {
-                Some((lane, at)) => {
-                    let shade = id.and_then(|id| self.shade(theme, row, id));
-                    lane.paint_moved(at, lane_times(*times), &view, looks, shade, scene);
-                }
-                None => {
-                    let new = lanes::Clip::new(lane_times(*times), Vec::new());
-                    Lane::new(vec![new]).paint(&view, |_| looks, |_| None, scene);
-                }
-            }
+            self.paint_held(row, *id, *times, &view, theme, scene);
         }
         self.paint_box(place, area, theme, scene);
+    }
+
+    /// Draws a clip that is held, where it would land in the row that this one stands for.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_held(
+        &self,
+        row: &Row,
+        id: Option<ClipId>,
+        times: ClipTimes,
+        view: &lanes::View,
+        theme: Theme,
+        scene: &mut Scene,
+    ) {
+        // What is held looks like itself, in the colours of where it would land.
+        let looks = Self::clip_look(theme, row, true);
+        let source = id.and_then(|id| {
+            self.rows.iter().find_map(|row| {
+                let at = row.ids.iter().position(|other| *other == id)?;
+                Some((&row.lane, at))
+            })
+        });
+        match source {
+            Some((lane, at)) => {
+                let shade = id.and_then(|id| self.shade(theme, row, id));
+                lane.paint_moved(at, lane_times(times), view, looks, shade, scene);
+            }
+            None => {
+                let new = lanes::Clip::new(lane_times(times), Vec::new());
+                Lane::new(vec![new]).paint(view, |_| looks, |_| None, scene);
+            }
+        }
+    }
+
+    /// Draws what is held below the last track, in the place of a new one.
+    pub fn paint_below(&self, area: Rect, theme: Theme, scene: &mut Scene) {
+        let Some(drag) = self.clip_drag.as_ref().filter(|drag| drag.below) else {
+            return;
+        };
+        let view = self.view(area);
+        for (id, _, times) in self.landings(drag) {
+            let found = id.and_then(|id| self.find(id));
+            let Some(row) = found.and_then(|(place, _)| self.rows.get(place)) else {
+                continue;
+            };
+            self.paint_held(row, id, times, &view, theme, scene);
+        }
     }
 
     /// Draws the part of the choosing box that is in a row.
@@ -1779,7 +1853,12 @@ impl Widget for RowView {
                 let drag = timeline.clip_drag.as_ref();
                 if let Some(drag) = drag.filter(|drag| drag.moved && !in_strip) {
                     // Brings tracks that are out of sight into it.
-                    let (top, height) = timeline.span(drag.row);
+                    let place = if drag.below {
+                        timeline.rows.len()
+                    } else {
+                        drag.row
+                    };
+                    let (top, height) = timeline.span(place);
                     let top = top - timeline.span(drag.from).0;
                     ctx.show_area(Rect::new(point[0].max(0.0), top, 1.0, height));
                 }
