@@ -23,6 +23,8 @@ pub enum Icon {
     Click,
     /// A pencil, with its point at the bottom left.
     Draw,
+    /// A line that rises and falls, with a point at each end.
+    Movement,
     /// A horseshoe magnet with its ends up.
     Snap,
     /// Two arrows that chase each other around.
@@ -64,7 +66,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Play,
         Self::Pause,
         Self::Stop,
@@ -73,6 +75,7 @@ impl Icon {
         Self::Keep,
         Self::Click,
         Self::Draw,
+        Self::Movement,
         Self::Snap,
         Self::Loop,
         Self::Export,
@@ -145,6 +148,13 @@ impl Icon {
                 ]);
                 // Where the blunt end is painted another colour.
                 pen.join(&[[0.75, -3.75], [3.75, -0.75]]);
+            }
+            Self::Movement => {
+                const ENDS: [[f32; 2]; 2] = [[-5.25, 3.25], [5.25, -3.25]];
+                pen.join(&[ENDS[0], [-1.75, -4.0], [1.75, 4.0], ENDS[1]]);
+                for end in ENDS {
+                    pen.dot(end, 2.0);
+                }
             }
             Self::Snap => {
                 const OUTER: f32 = 5.75;

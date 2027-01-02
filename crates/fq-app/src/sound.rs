@@ -238,7 +238,7 @@ pub struct Sound<O> {
     solo_pads: BTreeSet<PadId>,
     /// The last short note that was asked for while the device was opening: its track,
     /// pitch and velocity.
-    unsent_preview: Option<(TrackId, u8, u8)>,
+    unsent_preview: Option<(TrackId, u8, u8, [f32; 3])>,
     /// A sound to try once the device is open, on no track of the song.
     unsent_audition: Option<(TrackId, Track, u8, u8)>,
     /// What shows how a sound is, while it plays or is paused.
@@ -785,16 +785,22 @@ impl<O: Output> Sound<O> {
 
     /// Plays one short note.
     pub fn preview(&mut self, pitch: u8, velocity: u8, song: &Song) {
+        self.preview_moving(pitch, velocity, [0.0; 3], song);
+    }
+
+    /// As [`preview`](Self::preview), with the note held at this pitch, brightness and
+    /// loudness of its own movement, in semitones and shares of a whole.
+    pub fn preview_moving(&mut self, pitch: u8, velocity: u8, moved: [f32; 3], song: &Song) {
         let Some(track) = self.chosen_track(song) else {
             return;
         };
         self.open(song);
         if let Some(link) = &mut self.link {
             // A preview that cannot be heard now is not worth hearing later.
-            let _ = link.band.preview(track, pitch, velocity);
+            let _ = link.band.preview_moving(track, pitch, velocity, moved);
         } else if self.is_opening() {
             // Several at once would be loud, and only the last still matters.
-            self.unsent_preview = Some((track, pitch, velocity));
+            self.unsent_preview = Some((track, pitch, velocity, moved));
             self.unsent_audition = None;
         }
     }
@@ -1412,10 +1418,10 @@ impl<O: Output> Sound<O> {
             _ => return false,
         }
         let sent = self.send_notes();
-        if let (Some(link), Some((track, pitch, velocity))) =
+        if let (Some(link), Some((track, pitch, velocity, moved))) =
             (&mut self.link, self.unsent_preview.take())
         {
-            let _ = link.band.preview(track, pitch, velocity);
+            let _ = link.band.preview_moving(track, pitch, velocity, moved);
         }
         self.start_phrase(song);
         sent

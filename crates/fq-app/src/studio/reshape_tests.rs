@@ -434,7 +434,7 @@ fn every_tool_is_found_by_both_names() {
         // And the song has no key.
         let reason = match kind {
             ToolKind::Strum => Some("No chosen notes start together."),
-            ToolKind::NewMelody => Some("Choose a key first."),
+            ToolKind::NewMelody | ToolKind::FollowShape => Some("Choose a key first."),
             ToolKind::Spread => Some("Only drum tracks have rows to spread."),
             ToolKind::Vary => Some("Only drum tracks have beats to vary."),
             ToolKind::DrumFill => Some("Only drum tracks have fills."),
@@ -468,7 +468,7 @@ fn drums_have_no_lengths_or_opposites() {
     let faint: Vec<_> = items.items().iter().map(is_faint).collect();
     let expected = [
         false, true, false, false, false, true, true, false, false, true, false, false, false,
-        false, true, true, true, false, false, true, false,
+        false, true, true, true, false, false, true, false, true,
     ];
     assert_eq!(faint, expected);
     t.tool(ToolKind::LineUp);
@@ -1433,5 +1433,92 @@ fn the_controls_of_both_fit_in_the_smallest_window_and_work_by_keyboard() {
         assert!(t.studio.reshaping.tool != before, "{kind:?}");
         t.key(Key::Enter);
         assert!(!t.studio.is_reshaping(), "{kind:?}");
+    }
+}
+
+#[test]
+fn follow_a_shape_asks_for_a_key_then_writes_notes_to_keep_or_cancel() {
+    let mut t = played();
+    t.open_reshape();
+    t.tool(ToolKind::FollowShape);
+    assert_eq!(t.status(), "Choose a key first.");
+    assert_eq!(t.hundredths(), PLAYED);
+    assert!(t.is_visible(t.studio.reshape.follow.no_key));
+    t.click_on(t.studio.reshape.cancel);
+
+    in_c(&mut t);
+    let before = t.studio.song().clone();
+    t.open_reshape();
+    t.tool(ToolKind::FollowShape);
+    assert_ne!(t.hundredths(), PLAYED);
+    assert_eq!(t.roll_of().ghosts().len(), 2);
+    t.click_on(t.studio.reshape.cancel);
+    assert!(*t.studio.song() == before);
+
+    t.open_reshape();
+    t.tool(ToolKind::FollowShape);
+    let made = t.hundredths();
+    t.click_on(t.studio.reshape.keep);
+    assert_eq!(t.hundredths(), made);
+    assert!(t.undo());
+    assert!(*t.studio.song() == before);
+}
+
+#[test]
+fn a_shape_drawn_on_the_grid_is_followed() {
+    let mut t = empty_part();
+    in_c(&mut t);
+    t.tool(ToolKind::FollowShape);
+    let follow = &t.studio.reshape.follow;
+    let (outline, drawn) = (follow.outline, follow.drawn);
+    assert!(!t.is_visible(drawn));
+    t.pick_item(outline, 5);
+    assert!(t.is_visible(drawn));
+    // Down across the grid.
+    let roll = t.studio.tree.rect(t.studio.ids.roll);
+    let from = [roll.x + 100.0, roll.y + 80.0];
+    let to = [roll.x + roll.w - 100.0, roll.y + 200.0];
+    t.drag(from, to);
+    let notes = t.hundredths();
+    assert!(notes.len() > 4, "{notes:?}");
+    assert!(
+        notes.first().unwrap().0 > notes.last().unwrap().0,
+        "{notes:?}"
+    );
+    assert!(t.studio.is_reshaping());
+}
+
+#[test]
+fn follow_a_shape_works_by_keyboard_in_the_smallest_window() {
+    let mut t = empty_part();
+    in_c(&mut t);
+    t.resize((640.0, 420.0));
+    t.do_and_lay_out(ActionId::Reshape(ToolKind::FollowShape));
+    assert!(!t.hundredths().is_empty());
+    t.pick_item(t.studio.reshape.follow.outline, 5);
+    let follow = &t.studio.reshape.follow;
+    let ids = [
+        follow.outline,
+        follow.drawn,
+        follow.lowest,
+        follow.highest,
+        follow.each,
+        follow.join,
+        follow.full,
+        follow.stray,
+    ];
+    t.focus(t.studio.reshape.tools);
+    for id in ids {
+        for _ in 0..4 {
+            if t.focused() == Some(id) {
+                break;
+            }
+            t.key(Key::Tab);
+        }
+        assert_eq!(t.focused(), Some(id));
+        // It scrolls into view.
+        let rect = t.studio.tree.rect(id);
+        assert!(rect.y >= 0.0 && rect.y + rect.h <= 420.0, "{rect:?}");
+        assert!(rect.x + rect.w <= 640.0, "{rect:?}");
     }
 }

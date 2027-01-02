@@ -51,6 +51,12 @@ impl Picture {
         Self::new("Loudness shape", words, None)
     }
 
+    /// Your own shape of Follow a shape.
+    pub fn outline() -> Self {
+        let words = |y: f32| format!("{:.0}% of the way to Highest note", y * 100.0);
+        Self::new("Your shape", words, None)
+    }
+
     fn new(name: &'static str, words: fn(f32) -> String, start: Option<f32>) -> Self {
         Self {
             name,

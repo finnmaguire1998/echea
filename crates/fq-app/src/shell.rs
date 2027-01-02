@@ -116,7 +116,7 @@ pub struct Parts {
     /// a menu then.
     /// Goes next, so that the tools after it stay. Find still has what it offers.
     pub gives_way: WidgetId,
-    pub folding_tools: [WidgetId; 2],
+    pub folding_tools: [WidgetId; 3],
     /// Gives the panel a window of its own. Left of its tools, where there is room after
     /// them, so that it takes none of theirs.
     pub own_window: BarItem,
@@ -793,11 +793,13 @@ impl Widget for SongMenu {
 pub struct NotesPanel {
     pub show_keys: bool,
     pub show_reshape: bool,
+    /// The bar over the grid while a note's movement is drawn.
+    pub show_movement: bool,
 }
 
 impl Widget for NotesPanel {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [grid, keys, reshape] = ctx.children()[..] else {
+        let [grid, keys, reshape, movement] = ctx.children()[..] else {
             return max;
         };
         let mut height = max.h;
@@ -816,6 +818,11 @@ impl Widget for NotesPanel {
         }
         ctx.layout_child(grid, Size::new(width, height));
         ctx.place_child(grid, 0.0, 0.0);
+        if self.show_movement {
+            // Below the bar numbers, and clear of the scroll bar.
+            let size = ctx.layout_child(movement, Size::new(width, height));
+            ctx.place_child(movement, (width - size.w - MARGIN).max(0.0), 24.0);
+        }
         max
     }
 

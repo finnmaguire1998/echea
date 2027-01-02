@@ -157,7 +157,12 @@ impl Controls {
 }
 
 /// The points after what a picture asks, which keeps at least `fewest` and at most `most`.
-fn changed(points: Points, action: &Action, fewest: usize, most: usize) -> Option<Points> {
+pub(super) fn changed(
+    points: Points,
+    action: &Action,
+    fewest: usize,
+    most: usize,
+) -> Option<Points> {
     let mut places = points.places().to_vec();
     let place = |[x, y]: [f32; 2]| -> Place {
         let part = |v: f32| (v.clamp(0.0, 1.0) * 1000.0).round() as u16;

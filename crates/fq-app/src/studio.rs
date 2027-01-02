@@ -48,6 +48,7 @@ use crate::{
     midi::Keyboards,
     mixer::Mixer,
     move_lane::Lane,
+    movement_bar,
     new_sound_file::{self, NewSound},
     outputs::Outputs,
     pack_window::PackWindow,
@@ -216,6 +217,8 @@ struct Ids {
     /// Only for drums.
     steps: WidgetId,
     draw: WidgetId,
+    /// Opens the chosen note to draw its movement.
+    draw_movement: WidgetId,
     snap: WidgetId,
     /// Chooses what shows below the grid.
     lane: WidgetId,
@@ -297,6 +300,7 @@ impl Ids {
                         item(self.length_slot, LENGTH_WIDTH, BUTTON_GAP),
                         item(self.grid, GRID_WIDTH, BUTTON_GAP),
                         item(self.draw, ICON_BUTTON_WIDTH, BUTTON_GAP),
+                        item(self.draw_movement, ICON_BUTTON_WIDTH, BUTTON_GAP),
                         item(self.snap, ICON_BUTTON_WIDTH, BUTTON_GAP),
                         item(self.lane, LANE_WIDTH, BUTTON_GAP),
                         item(self.quantise, QUANTISE_WIDTH, BUTTON_GAP),
@@ -308,7 +312,7 @@ impl Ids {
                 self.mixer.clone(),
             ],
             gives_way: self.lane,
-            folding_tools: [self.reshape, self.quantise],
+            folding_tools: [self.draw_movement, self.reshape, self.quantise],
             own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
@@ -411,6 +415,8 @@ pub struct Studio<O> {
     trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
+    /// The bar over the grid while a note is open.
+    movement_bar: movement_bar::Widgets,
     reshaping: Reshaping,
     tracks: Tracks,
     mixer: Mixer,
@@ -515,6 +521,7 @@ impl<O: Output> Studio<O> {
         let notes;
         let turn_loop;
         let show_keys = keys_button(&shortcuts);
+        let movement_widgets;
         let reshape_widgets;
         // This is the order for the Tab key.
         let length_slot;
@@ -560,6 +567,7 @@ impl<O: Output> Studio<O> {
             length_field: tree.add(length_slot, TextField::new("Length", "2.3.0").bare()),
             grid: tree.add(root, grid_button(GridSize::default())),
             draw: tree.add(root, draw_button(false, &shortcuts)),
+            draw_movement: tree.add(root, movement_button(false, &shortcuts)),
             snap: tree.add(root, snap_button(true, &shortcuts)),
             lane: tree.add(root, lane_button()),
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
@@ -582,6 +590,7 @@ impl<O: Output> Studio<O> {
             keys: {
                 let keys = tree.add(notes, Keys::new());
                 reshape_widgets = reshape_panel::Widgets::new(&mut tree, notes);
+                movement_widgets = Some(movement_bar::Widgets::new(&mut tree, notes));
                 keys
             },
             sound: {
@@ -662,6 +671,7 @@ impl<O: Output> Studio<O> {
             dragged: None,
             trying: None,
             reshape: reshape_widgets,
+            movement_bar: movement_widgets.expect("added with the notes"),
             reshaping: Reshaping::default(),
             tracks,
             mixer,
@@ -843,6 +853,7 @@ impl<O: Output> Studio<O> {
         // Once for each frame, however far a control was turned.
         self.apply_reshape();
         self.show_reshape();
+        self.show_movement();
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
         self.tree.layout(size, text);
@@ -1093,6 +1104,17 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if self.follow_pads(id, &action, event, text) {
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.movement_bar.asked(id, &action) {
+                match asked {
+                    movement_bar::Asked::Kind(kind) => self.roll().choose_movement(kind),
+                    movement_bar::Asked::Done => {
+                        self.roll().close_movement();
+                        self.to_panel = true;
+                    }
+                }
                 redraw = true;
                 continue;
             }
@@ -1757,6 +1779,16 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        for (pitch, velocity, values) in self.roll().take_heard_moving() {
+            if !self.sound.is_playing() {
+                let history = &self.history;
+                self.sound
+                    .preview_moving(pitch, velocity, values, history.song());
+            }
+        }
+        if let Some(path) = self.roll().take_shape() {
+            self.follow_drawn(&path);
+        }
         for (pitch, velocity) in self.roll().take_heard() {
             self.sound.preview(pitch, velocity, self.history.song());
         }
@@ -2063,6 +2095,24 @@ impl<O: Output> Studio<O> {
         self.show_pad_keys();
         self.show_tools();
         self.unknown = unknown_text(self.history.song()).or_else(|| self.missing_text());
+    }
+
+    /// Shows the bar over the grid while a note is open, and lights its button.
+    fn show_movement(&mut self) {
+        let roll = self.roll();
+        let (open, brightens) = (roll.movement(), roll.brightens());
+        let panel = self.tree.get_mut::<NotesPanel>(self.ids.notes);
+        let panel = panel.expect("this widget is the notes panel");
+        if std::mem::replace(&mut panel.show_movement, open.is_some()) != open.is_some() {
+            let button = movement_button(open.is_some(), &self.shortcuts);
+            *self
+                .tree
+                .get_mut(self.ids.draw_movement)
+                .expect("this widget is a button") = button;
+        }
+        if let Some(kind) = open {
+            self.movement_bar.show(&mut self.tree, kind, brightens);
+        }
     }
 
     /// Makes the switches beside the notes agree with the roll. In steps, a click always adds a
@@ -2846,6 +2896,21 @@ fn draw_button(on: bool, shortcuts: &Shortcuts) -> Button {
     lit_if(on, button)
 }
 
+/// Lit while a note is open to draw its movement.
+fn movement_button(on: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on {
+        "Close the note"
+    } else {
+        "Draw movement"
+    };
+    let action = ActionId::Note(NoteAction::DrawMovement);
+    let button = icon_button(Icon::Movement, name, action, shortcuts).about(
+        "Opens the chosen note, to draw how its pitch, brightness or loudness moves. Hold \
+         Option and drag to draw freely.",
+    );
+    lit_if(on, button)
+}
+
 /// Lit while notes line up with the grid.
 fn snap_button(on: bool, shortcuts: &Shortcuts) -> Button {
     let name = if on { "Turn snap off" } else { "Turn snap on" };
@@ -3058,6 +3123,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod movement_tests;
 #[cfg(test)]
 mod new_sound_tests;
 #[cfg(test)]

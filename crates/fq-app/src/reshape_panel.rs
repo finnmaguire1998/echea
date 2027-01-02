@@ -20,6 +20,7 @@ use crate::{
 
 mod boxes;
 pub mod curves;
+pub mod follow;
 pub mod intervals;
 pub mod melody;
 pub mod movements;
@@ -82,6 +83,7 @@ pub struct Widgets {
     pub melody: melody::Controls,
     pub rhythms: rhythms::Controls,
     pub intervals: intervals::Controls,
+    pub follow: follow::Controls,
     pub dice: WidgetId,
     pub reset: WidgetId,
     pub cancel: WidgetId,
@@ -112,7 +114,7 @@ pub struct Fits {
 impl Fits {
     fn takes(self, kind: ToolKind) -> bool {
         match kind {
-            ToolKind::NewMelody => !self.drums,
+            ToolKind::NewMelody | ToolKind::FollowShape => !self.drums,
             ToolKind::Spread => self.drums,
             // The others change the notes there are.
             _ if self.notes == 0 => false,
@@ -163,6 +165,7 @@ impl Widgets {
             melody: melody::Controls::new(tree, controls),
             rhythms: rhythms::Controls::new(tree, controls),
             intervals: intervals::Controls::new(tree, controls),
+            follow: follow::Controls::new(tree, controls),
             dice: tree.add(controls, dice_button()),
             reset: tree.add(panel, button("Reset", false)),
             cancel: tree.add(panel, button("Cancel", true)),
@@ -189,6 +192,7 @@ impl Widgets {
             || self.melody.is_control(id)
             || self.rhythms.is_control(id)
             || self.intervals.is_control(id)
+            || self.follow.is_control(id)
     }
 
     /// The drums that Spread can be given, as pitch and name.
@@ -256,6 +260,9 @@ impl Widgets {
             Some(tool @ Tool::AddNotes(_)) => {
                 ids.extend(self.intervals.show(tree, tool, fits));
             }
+            Some(Tool::Follow(follow)) => {
+                ids.extend(self.follow.show(tree, follow, fits));
+            }
             Some(Tool::Backwards | Tool::UpsideDown) | None => {}
         }
         // New melody has its own, at the top.
@@ -280,7 +287,8 @@ impl Widgets {
             let movements = ornaments.or_else(|| self.movements.set(id, action, tool));
             let melody = movements.or_else(|| self.melody.set(id, action, tool));
             let rhythms = melody.or_else(|| self.rhythms.set(id, action, tool));
-            rhythms.or_else(|| self.intervals.set(id, action, tool))
+            let intervals = rhythms.or_else(|| self.intervals.set(id, action, tool));
+            intervals.or_else(|| self.follow.set(id, action, tool))
         };
         if let Some(tool) = tool.and_then(set) {
             return Some(Asked::Set(tool));

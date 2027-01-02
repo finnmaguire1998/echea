@@ -344,6 +344,9 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::SwitchOff),
         Note(NoteAction::Join),
         Note(NoteAction::ClearMoves),
+        Note(NoteAction::DrawMovement),
+        Note(NoteAction::CopyMovement),
+        Note(NoteAction::PasteMovement),
         Note(NoteAction::OctaveUp),
         Note(NoteAction::OctaveDown),
         Note(NoteAction::StretchLonger),
@@ -522,6 +525,9 @@ impl ActionId {
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
                 NoteAction::ClearMoves => "notes.clear_movements",
+                NoteAction::DrawMovement => "notes.draw_movement",
+                NoteAction::CopyMovement => "notes.copy_movement",
+                NoteAction::PasteMovement => "notes.paste_movement",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
                 NoteAction::StretchLonger => "notes.stretch_longer",
@@ -813,6 +819,9 @@ impl ActionId {
                 NoteAction::Join => "merge glue one",
                 NoteAction::ToKey => "scale fit in tune",
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
+                NoteAction::DrawMovement => "bend pitch brightness loudness vibrato automation",
+                NoteAction::CopyMovement => "bend slide wobble",
+                NoteAction::PasteMovement => "bend slide wobble",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
                 NoteAction::StretchLonger => "slower spread scale double time",
@@ -984,6 +993,9 @@ impl ActionId {
                 | NoteAction::EditLane
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
+                | NoteAction::DrawMovement
+                | NoteAction::CopyMovement
+                | NoteAction::PasteMovement
                 | NoteAction::Reshape
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded => {
@@ -1487,6 +1499,9 @@ mod tests {
             "notes.switch_off",
             "notes.join",
             "notes.clear_movements",
+            "notes.draw_movement",
+            "notes.copy_movement",
+            "notes.paste_movement",
             "notes.octave_up",
             "notes.octave_down",
             "notes.stretch_longer",
@@ -1524,6 +1539,7 @@ mod tests {
             "reshape.vary",
             "reshape.add_notes",
             "reshape.drum_fill",
+            "reshape.follow_shape",
             "notes.steps",
             "notes.draw",
             "notes.snap",

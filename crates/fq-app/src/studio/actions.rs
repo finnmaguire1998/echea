@@ -16,6 +16,7 @@ use fq_ui::finder::{Finder, Row};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::piano_roll::OPENS_ONE;
 use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
@@ -328,6 +329,9 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::EditLane => "Edit the lane with keys",
         NoteAction::Fit => "Show the whole clip",
         NoteAction::ClearMoves => "Clear movements",
+        NoteAction::DrawMovement => "Draw movement",
+        NoteAction::CopyMovement => "Copy movement",
+        NoteAction::PasteMovement => "Paste movement",
         NoteAction::Quantise => "Quantise",
         NoteAction::Reshape => "Reshape",
         NoteAction::OpenUp => "Open up low notes",
@@ -798,6 +802,10 @@ impl<O: Output> Studio<O> {
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
+                    NoteAction::DrawMovement if roll.is_drums() => "Drum hits do not move.",
+                    NoteAction::DrawMovement => OPENS_ONE,
+                    NoteAction::CopyMovement => "Choose one note that moves.",
+                    NoteAction::PasteMovement => "Copy a movement first.",
                     NoteAction::OpenUp => "No low notes crowd each other.",
                     NoteAction::EditLane => "Show the pedal or a wheel first.",
                     NoteAction::StretchLonger | NoteAction::StretchShorter
@@ -819,7 +827,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
-                let melody = kind == ToolKind::NewMelody;
+                let melody = kind.writes_in_key();
                 let keyless = melody && self.clip_key().is_none();
                 let roll = self.roll();
                 let drums = roll.is_drums();
@@ -1004,6 +1012,7 @@ impl<O: Output> Studio<O> {
                     (ids.start_empty, ActionId::StartEmpty),
                     (ids.steps, ActionId::Steps),
                     (ids.draw, ActionId::Draw),
+                    (ids.draw_movement, ActionId::Note(NoteAction::DrawMovement)),
                     (ids.snap, ActionId::Snap),
                     (ids.turn_loop, ActionId::Loop),
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
