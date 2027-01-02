@@ -85,6 +85,8 @@ const FILE: f32 = 180.0;
 const FILE_GAP: f32 = 12.0;
 const TOOL_GAP: f32 = 4.0;
 const NAME_PADDING: f32 = 8.0;
+/// Between a name and what comes after it.
+const WORD_GAP: f32 = 4.0;
 const DOT: f32 = 10.0;
 /// How far a press moves before it lifts the card.
 const LIFT: f32 = 6.0;
@@ -129,7 +131,7 @@ pub enum Body {
     Compressor(Box<compressor_panel::Parts>),
     /// A limiter's picture with its dials.
     Limiter(Box<limiter_panel::Parts>),
-    /// The two waves of a synth, and how each note goes.
+    /// The waves of a synth, and how each note goes.
     Core(Box<Core>),
 }
 
@@ -212,6 +214,11 @@ fn lay_cells(ctx: &mut LayoutCtx, cells: &[Cell], columns: &[f32], area: Rect, r
         }
         y += MAIN_HEIGHT + row_gap;
     }
+}
+
+/// How much room there is below the top line of a card this high.
+pub fn inside(height: f32) -> f32 {
+    Shares::new(height).inside
 }
 
 impl Card {
@@ -580,6 +587,9 @@ pub struct Name {
     pub on: bool,
     /// The place of a track's colour, and which of a synth's waves it has the colour of.
     pub wave: Option<(u8, usize)>,
+    /// A few words after it, in the colour of the track with this place.
+    after: Option<(String, u8)>,
+    after_shaped: Option<TextLayout>,
     moves: bool,
     /// Knows when it is pressed.
     button: Button,
@@ -594,6 +604,8 @@ impl Name {
             text: text.into(),
             on: true,
             wave: None,
+            after: None,
+            after_shaped: None,
             moves: false,
             button: Button::new(text),
             pressed: None,
@@ -618,6 +630,20 @@ impl Name {
         self.on = on;
         changed
     }
+
+    /// Returns whether that is a change.
+    pub fn show_after(&mut self, after: Option<(String, u8)>) -> bool {
+        let changed = self.after != after;
+        if changed {
+            (self.after, self.after_shaped) = (after, None);
+        }
+        changed
+    }
+
+    #[cfg(test)]
+    pub fn after(&self) -> &str {
+        self.after.as_ref().map_or("", |(words, _)| words)
+    }
 }
 
 impl Widget for Name {
@@ -626,11 +652,15 @@ impl Widget for Name {
         let text = self
             .shaped
             .get_or_insert_with(|| ctx.text.layout(&self.text, look::STRONG_TEXT, None));
+        let after = self.after.as_ref().map_or(0.0, |(words, _)| {
+            let shape = || ctx.text.layout(words, look::STRONG_TEXT, None);
+            WORD_GAP + self.after_shaped.get_or_insert_with(shape).width()
+        });
         // The card first asks how much it wants.
         let width = if max.w.is_finite() {
             max.w
         } else {
-            text.width() + 2.0 * NAME_PADDING
+            text.width() + after + 2.0 * NAME_PADDING
         };
         Size::new(width, max.h)
     }
@@ -679,6 +709,11 @@ impl Widget for Name {
             let x = area.x + NAME_PADDING;
             scene.push_clip(area);
             draw_text(scene, text, Rect { x, ..area }, color);
+            if let (Some(after), Some((_, track))) = (&self.after_shaped, &self.after) {
+                let x = x + text.width() + WORD_GAP;
+                let color = if self.on { theme.track(*track) } else { color };
+                draw_text(scene, after, Rect { x, ..area }, color);
+            }
             scene.pop_clip();
         }
         if ctx.shows_ring() {

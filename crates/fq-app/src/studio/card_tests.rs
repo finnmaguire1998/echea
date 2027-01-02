@@ -511,7 +511,9 @@ fn every_dial_and_list_says_what_it_does() {
             let said = t.help().expect("a box shows");
             // A few of the synth's have names of their own, as they are below a title. Some
             // controls have a usual name too, which has a test of its own.
-            let others = ["Touch", "Amount", "Level", "Wave 1", "Wave 2"];
+            let others = [
+                "Touch", "Amount", "Level", "Wave 1", "Wave 2", "Wave 3", "Wave 4",
+            ];
             let others = others.iter().filter(|_| t.studio.sound_panel.is_synth());
             let fits = others.chain([&name]).any(|name| {
                 let rest = said.strip_prefix(&format!("{name} {about}"));

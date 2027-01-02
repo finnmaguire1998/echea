@@ -541,6 +541,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 return format!("Add panel: {}", panel.name());
             }
+            ActionId::AddWave => "Add wave",
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
@@ -678,6 +679,13 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 (!self.sound_panel.has_panel(panel), "It is already added.")
             }
+            ActionId::AddWave if !self.sound_panel.is_synth() => {
+                (false, "Only the synth has waves.")
+            }
+            ActionId::AddWave => (
+                self.sound_panel.next_wave().is_some(),
+                "A sound can have four waves.",
+            ),
             ActionId::RestoreShortcuts => {
                 (!self.shortcuts.are_default(), "None have been changed.")
             }
@@ -910,7 +918,11 @@ impl<O: Output> Studio<O> {
                 // Only a drag asks for this, and it has no button.
                 AskedOfRow::Move(..) => return None,
                 AskedOfRow::AddPanel(panel) => ActionId::AddPanel(panel),
+                AskedOfRow::AddWave => ActionId::AddWave,
                 AskedOfRow::ShowPanel(_)
+                | AskedOfRow::ShowWave(_)
+                | AskedOfRow::SwitchWave(_)
+                | AskedOfRow::RemoveWave(_)
                 | AskedOfRow::SwitchPanel(_)
                 | AskedOfRow::RemovePanel(_) => return None,
                 AskedOfRow::Add(kind) => ActionId::AddEffect(kind),
@@ -1406,6 +1418,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 self.change_effects(AskedOfRow::AddPanel(panel), None, text);
             }
+            ActionId::AddWave => self.change_effects(AskedOfRow::AddWave, None, text),
             ActionId::PasteEffect => self.change_effects(AskedOfRow::Paste, None, text),
             ActionId::Effect(effect_row::Choice::CopyAll) => {
                 self.change_effects(AskedOfRow::Do(0, effect_row::Choice::CopyAll), None, text);
@@ -1651,7 +1664,7 @@ impl<O: Output> Studio<O> {
         }
         // People should see what changes.
         let panel = match action {
-            ActionId::Preset(_) | ActionId::AddPanel(_) => Some(SOUND),
+            ActionId::Preset(_) | ActionId::AddPanel(_) | ActionId::AddWave => Some(SOUND),
             _ if self.zooms_song(action) => None,
             _ if action.group() == "Effects" || action.group() == "Drum pads" => Some(SOUND),
             _ if action.is_for_grid() || action.group() == "Notes" => Some(NOTES),

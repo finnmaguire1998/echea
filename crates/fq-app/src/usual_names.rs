@@ -7,7 +7,7 @@ use fq_devices::{
     controls::{
         FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, FOLLOW_PITCH, GLIDE,
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
-        VOLUME_SUSTAIN, WAVE_1, WAVE_2,
+        VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
     },
     drum_kit, echo, filter, limiter, reverb, sampler, synth,
 };
@@ -52,7 +52,11 @@ const NAMES: [(&str, &[ParameterId], &str); 23] = [
     ),
     (synth::ID, &[FOLLOW_PITCH], "Also called key tracking."),
     (synth::ID, &[GLIDE], "Also called portamento."),
-    (synth::ID, &[WAVE_1, WAVE_2], "Also called an oscillator."),
+    (
+        synth::ID,
+        &[WAVE_1, WAVE_2, WAVE_3, WAVE_4],
+        "Also called an oscillator.",
+    ),
     (sampler::ID, &[OWN_PITCH], "Also called the root note."),
     (
         sampler::ID,
@@ -148,6 +152,8 @@ mod tests {
             (synth::ID, "Playing", "Glide", "Also called portamento."),
             (synth::ID, "Wave 1", "Wave", OSCILLATOR),
             (synth::ID, "Wave 2", "Wave", OSCILLATOR),
+            (synth::ID, "Wave 3", "Wave", OSCILLATOR),
+            (synth::ID, "Wave 4", "Wave", OSCILLATOR),
             (
                 sampler::ID,
                 "Pitch",
