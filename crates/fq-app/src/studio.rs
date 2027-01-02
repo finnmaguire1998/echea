@@ -34,7 +34,6 @@ use fq_ui::{
 };
 
 use crate::{
-    shortcut_panel::ShortcutPanel,
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
     crowded::{self, Crowding},
@@ -59,6 +58,7 @@ use crate::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
+    shortcut_panel::ShortcutPanel,
     sound::{Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
@@ -82,11 +82,11 @@ mod file_preview_tests;
 #[cfg(test)]
 mod fill_tests;
 mod go_to;
+#[cfg(test)]
+mod go_to_tests;
 mod held;
 #[cfg(test)]
 mod held_tests;
-#[cfg(test)]
-mod go_to_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;

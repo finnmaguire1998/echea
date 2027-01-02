@@ -9,9 +9,9 @@ use fq_gfx::{Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_ui::{
     look::{self, Theme},
     menu,
-    tree::{Event, Modifiers, Size},
+    tree::{Event, Size},
 };
-use winit::keyboard::KeyCode;
+use fq_window::command_alone;
 
 use crate::shell::{BAR_HEIGHT, MARGIN};
 
@@ -32,22 +32,6 @@ const BELOW: f32 = 36.0;
 /// Narrower than this has one column, and narrower than the next has two.
 const TWO_COLUMNS: f32 = 760.0;
 const THREE_COLUMNS: f32 = 1040.0;
-
-/// Whether this is the key that shortcuts are held with.
-pub fn is_command_key(key: KeyCode) -> bool {
-    if cfg!(target_os = "macos") {
-        matches!(key, KeyCode::SuperLeft | KeyCode::SuperRight)
-    } else {
-        matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight)
-    }
-}
-
-/// Whether Command is down and nothing else is.
-fn alone(modifiers: Modifiers) -> bool {
-    // Elsewhere, Control is all of these.
-    let mac = cfg!(target_os = "macos");
-    modifiers.command && !modifiers.shift && !(mac && (modifiers.word || modifiers.control))
-}
 
 /// One line: the keys, and what they do.
 struct Line {
@@ -96,7 +80,7 @@ impl ShortcutPanel {
     /// Goes away on anything but holding Command still. Returns whether it showed.
     pub fn follow(&mut self, event: &Event) -> bool {
         let keeps = match *event {
-            Event::ModifiersChanged(modifiers) => alone(modifiers),
+            Event::ModifiersChanged(modifiers) => command_alone(modifiers),
             Event::PointerDown { .. }
             | Event::SecondaryDown { .. }
             | Event::Scroll { .. }
@@ -280,22 +264,4 @@ fn width_of(columns: &[[f32; 2]]) -> f32 {
         .sum();
     let gaps = columns.len().saturating_sub(1) as f32 * COLUMN_GAP;
     columns_wide + gaps + 2.0 * PADDING
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_command_key_counts_as_one() {
-        let (command, other) = if cfg!(target_os = "macos") {
-            (KeyCode::SuperLeft, KeyCode::ControlLeft)
-        } else {
-            (KeyCode::ControlRight, KeyCode::SuperLeft)
-        };
-        assert!(is_command_key(command));
-        for key in [other, KeyCode::ShiftLeft, KeyCode::AltLeft, KeyCode::KeyD] {
-            assert!(!is_command_key(key), "{key:?}");
-        }
-    }
 }

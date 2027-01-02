@@ -365,7 +365,7 @@ impl App {
     /// of it, so a press that began in another app is not heard of.
     fn follow_command(&mut self, event: &KeyEvent) {
         let command = match event.physical_key {
-            PhysicalKey::Code(code) => shortcut_panel::is_command_key(code),
+            PhysicalKey::Code(code) => fq_window::is_command_key(code),
             PhysicalKey::Unidentified(_) => false,
         };
         if command && event.state == ElementState::Pressed && !event.repeat {

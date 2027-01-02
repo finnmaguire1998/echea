@@ -96,7 +96,10 @@ fn holding_command_for_a_second_shows_it_and_letting_go_takes_it_away() {
     assert_eq!(held.keys_for("Save"), Some("⌘S".into()));
     assert!(held.rows().len() <= 24);
     let area = held.t.studio.shortcut_panel.area().unwrap();
-    assert!(area.y > held.t.size.h / 2.0, "it is in the lower part: {area:?}");
+    assert!(
+        area.y > held.t.size.h / 2.0,
+        "it is in the lower part: {area:?}"
+    );
     held.let_go();
     assert!(!held.is_shown());
 }
@@ -206,7 +209,11 @@ fn the_timeline_lists_what_it_does_with_clips() {
     held.hold();
     let names = held.names();
     let place = |name: &str| names.iter().position(|other| other == name);
-    for near in ["Duplicate the clip", "Loop the chosen clip", "Show the whole song"] {
+    for near in [
+        "Duplicate the clip",
+        "Loop the chosen clip",
+        "Show the whole song",
+    ] {
         let near = place(near).unwrap_or_else(|| panic!("no {near}: {names:?}"));
         assert!(near < place("Save").unwrap(), "{names:?}");
     }
