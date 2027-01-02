@@ -589,7 +589,7 @@ impl<O: Output> Studio<O> {
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
             // Above everything but the boxes that cover it.
-            guide: Guide::add(&mut tree, root),
+            guide: Guide::add(&mut tree, root, "End the tour"),
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),

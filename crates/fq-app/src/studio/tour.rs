@@ -612,13 +612,13 @@ impl<O: Output> Studio<O> {
         let spot = self.ids.guide.spot(&self.tree);
         let play = self.tour_part().is_some_and(plays);
         let is_on = |id| self.tree.rect(id).contains(point);
-        // The message about a lost output says to choose another, so that stays possible.
-        let lost = self.sound.is_lost() && self.tour_part().is_some();
+        // With no sound, choosing another output may bring it back, so that stays possible.
+        let silent = self.sound.has_problem() && self.tour_part().is_some();
         let recording = self.live.is_recording() && self.tour_part().is_some();
         spot.is_some_and(|spot| spot.contains(point))
             || play && is_on(self.ids.play)
             || recording && is_on(self.ids.record)
-            || lost && is_on(self.ids.output)
+            || silent && is_on(self.ids.output)
     }
 
     /// Whether a point is on the card or on what the tour leaves in use.

@@ -574,3 +574,33 @@ fn a_take_can_be_ended_at_a_later_stop() {
     t.click_at_point(record);
     assert!(!t.studio.live.is_recording());
 }
+
+#[test]
+fn another_output_can_be_chosen_when_the_device_will_not_open() {
+    let mut t = Test::new();
+    t.device.0.borrow_mut().break_it();
+    t.start_tour();
+    t.key(Key::Space);
+    t.studio.update();
+    t.click_on(t.studio.ids.output);
+    assert!(t.studio.tree.popup().is_some(), "{}", t.status());
+}
+
+#[test]
+fn the_welcome_card_fits_the_smallest_window() {
+    let folder = Folder::new();
+    let mut t = folder.first();
+    // The smallest window is also what a window at 200% is laid out as.
+    t.set_window(SMALLEST);
+    for theme in Theme::ALL {
+        t.studio.tree.set_theme(theme);
+        t.studio.layout(t.size, &mut t.text);
+        let card = t.studio.tree.rect(t.studio.ids.guide.card);
+        assert!(card.x >= 0.0 && card.y >= 0.0, "{card:?}");
+        assert!(card.x + card.w <= SMALLEST.0 && card.y + card.h <= SMALLEST.1);
+        for button in [t.studio.ids.guide.next, t.studio.ids.guide.other] {
+            let area = t.studio.tree.rect(button);
+            assert_eq!(area.intersect(card), area);
+        }
+    }
+}

@@ -430,6 +430,11 @@ impl<O: Output> Sound<O> {
         self.problem.as_deref() == Some(DEVICE_LOST)
     }
 
+    /// Whether something stops the sound, which [`message`](Self::message) explains.
+    pub fn has_problem(&self) -> bool {
+        self.problem.is_some()
+    }
+
     /// Plays on this output from now on, or on the Mac's for `None`. Also clears a problem
     /// that another output may solve.
     pub fn choose(&mut self, output: Option<OutputId>) {

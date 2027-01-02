@@ -86,13 +86,13 @@ pub struct Guide {
 }
 
 impl Guide {
-    pub fn add(tree: &mut Tree, parent: WidgetId) -> Self {
+    pub fn add(tree: &mut Tree, parent: WidgetId, close_label: &str) -> Self {
         let card = tree.add(parent, GuideCard::default());
         Self {
             card,
             chapter: tree.add(card, MenuButton::new("", Vec::new())),
             close: {
-                let close = Button::new("End the tour").icon_only(Icon::Cancel);
+                let close = Button::new(close_label).icon_only(Icon::Cancel);
                 tree.add(card, close.quiet())
             },
             back: tree.add(card, Button::new("Back").quiet()),
