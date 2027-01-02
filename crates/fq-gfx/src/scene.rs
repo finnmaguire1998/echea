@@ -3,6 +3,7 @@
 //! Positions and sizes are in logical points. The renderer converts them to
 //! pixels, so views never need to know the display's scale.
 
+use crate::image::Image;
 use crate::text::TextLayout;
 
 /// An axis-aligned rectangle.
@@ -117,6 +118,14 @@ pub enum Primitive {
         blur: f32,
         color: Color,
     },
+    /// Part of a picture, stretched to fill `rect`.
+    Image {
+        rect: Rect,
+        image: Image,
+        /// The part of the picture to show, in its own dots.
+        source: Rect,
+        opacity: f32,
+    },
     /// Text whose top left corner is at `origin`. Emoji keep their own colours.
     Text {
         layout: TextLayout,
@@ -140,6 +149,7 @@ impl Primitive {
             | Self::Arc { color, .. }
             | Self::Shadow { color, .. }
             | Self::Text { color, .. } => fade(color),
+            Self::Image { opacity: own, .. } => *own *= opacity,
         }
     }
 }
@@ -274,6 +284,7 @@ mod tests {
             | Primitive::Arc { color, .. }
             | Primitive::Shadow { color, .. }
             | Primitive::Text { color, .. } => [color.0[3]; 2],
+            Primitive::Image { opacity, .. } => [*opacity; 2],
         });
         items.collect()
     }

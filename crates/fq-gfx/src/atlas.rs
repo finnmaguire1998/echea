@@ -9,6 +9,7 @@ use swash::{
 };
 
 use crate::{
+    image::Image,
     scene::Rect,
     text::{Glyph, GlyphRun},
 };
@@ -208,6 +209,8 @@ pub struct Atlas {
     queue: wgpu::Queue,
     scaler: ScaleContext,
     slots: HashMap<Key, Entry>,
+    /// Where each picture is in the colour sheet.
+    images: HashMap<u64, [u32; 2]>,
     masks: Sheet,
     colors: Sheet,
     new_glyphs: u32,
@@ -221,6 +224,7 @@ impl Atlas {
         Self {
             scaler: ScaleContext::new(),
             slots: HashMap::new(),
+            images: HashMap::new(),
             masks: Sheet::new(
                 device,
                 "glyph masks",
@@ -264,7 +268,10 @@ impl Atlas {
             .retain(|_, entry| matches!(entry, Entry::Stored(slot) if slot.sheet != kind));
         match kind {
             SheetKind::Mask => self.masks.reset(&self.device),
-            SheetKind::Color => self.colors.reset(&self.device),
+            SheetKind::Color => {
+                self.images.clear();
+                self.colors.reset(&self.device);
+            }
         }
     }
 
@@ -274,6 +281,20 @@ impl Atlas {
             SheetKind::Color => &self.colors,
         };
         sheet.size < sheet.max_size
+    }
+
+    /// Finds where a picture is in the colour sheet, putting it there first if needed.
+    pub fn image(&mut self, image: &Image) -> Result<[u32; 2], Full> {
+        if let Some(at) = self.images.get(&image.id) {
+            return Ok(*at);
+        }
+        let (width, height) = (image.width, image.height);
+        let full = Full(SheetKind::Color);
+        let at = self.colors.allocate(width, height).ok_or(full)?;
+        self.colors
+            .upload(&self.queue, at, [width, height], &image.rgba);
+        self.images.insert(image.id, at);
+        Ok(at)
     }
 
     /// Finds a glyph, drawing it first if needed. `x` and `y` are its position
