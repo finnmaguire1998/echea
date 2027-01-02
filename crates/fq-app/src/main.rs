@@ -58,6 +58,7 @@ mod pictures;
 mod playing;
 mod rack;
 mod rail;
+mod ready;
 mod recent_file;
 mod record_file;
 mod recorder;

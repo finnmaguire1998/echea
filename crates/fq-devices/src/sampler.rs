@@ -1118,7 +1118,7 @@ fn descriptor() -> DeviceDescriptor {
                 "Sound",
                 "Volume",
                 "How loud the sound is. The lowest setting is silent.",
-                number("dB", (SILENT_DB, 6.0), 0.0, Linear, 5.0),
+                number("dB", (SILENT_DB, 12.0), 0.0, Linear, 5.0),
             ),
             describe(
                 "Sound",

@@ -255,7 +255,7 @@ fn the_controls_are_as_agreed() {
     assert_eq!(
         found,
         [
-            "1 Volume true: -60 to 6 dB, 0",
+            "1 Volume true: -60 to 12 dB, 0",
             "2 Tune true: -24 to 24 semitones, 0",
             "3 Fade in true: 0 to 2000 ms, 0",
             "4 Fade out true: 2 to 5000 ms, 5",

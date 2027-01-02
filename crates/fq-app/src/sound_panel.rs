@@ -7,6 +7,7 @@
 use std::{
     array,
     cell::Cell as Flag,
+    collections::BTreeMap,
     collections::BTreeSet,
     rc::Rc,
     time::{Duration, Instant},
@@ -51,6 +52,7 @@ use crate::{
     pads::{Asked, PadBoard, PadFace},
     pictures::{Picture, Shape},
     rack::{self, BANK},
+    ready::Record,
     route_map::{self, Place, RouteMap, Stop},
     shell::Panel,
     sound::known_instrument,
@@ -95,6 +97,7 @@ const BEND_RANGE: ParameterId = ParameterId(9);
 
 /// Lets someone choose another file for a sampler.
 const REPLACE: &str = "Replace";
+const AS_IT_WAS: &str = "Use as it was";
 const NO_SOUND: &str = "No sound";
 /// On the card of an instrument whose recordings are being read.
 const LOADING: &str = "Loading";
@@ -141,6 +144,8 @@ pub struct SoundPanel {
     lift: Option<Lift>,
     /// Whether an effect has been copied, so that "Paste effect" can be chosen.
     pub can_paste: bool,
+    /// What was done to samplers when their sounds came in, until the song is closed.
+    ready: BTreeMap<DeviceId, Vec<Record>>,
     /// One for each kind of instrument that has been shown.
     instruments: Vec<Instrument>,
     /// Which of them is shown.
@@ -390,6 +395,10 @@ struct FileTools {
     /// Its length, and whether it is in stereo.
     about: WidgetId,
     replace: WidgetId,
+    /// Shows after a sound that came in was trimmed, and gives it back as it was.
+    as_it_was: WidgetId,
+    /// What that button does now.
+    undo: Vec<Command>,
     /// Why there is nothing to turn.
     message: WidgetId,
     /// The controls, while the message is in their place.
@@ -484,6 +493,7 @@ impl SoundPanel {
             reveal: false,
             lift: None,
             can_paste: false,
+            ready: BTreeMap::new(),
             instruments: Vec::new(),
             shown: 0,
             item: None,
@@ -560,6 +570,46 @@ impl SoundPanel {
         self.now().file.as_ref().map(|file| file.replace)
     }
 
+    /// What was done to these samplers when their sounds came in.
+    pub fn made_ready(&mut self, records: Vec<(DeviceId, Record)>) {
+        for (device, record) in records {
+            // One for each file, so that undo finds the one of the sound that it brings back.
+            self.ready.entry(device).or_default().push(record);
+        }
+    }
+
+    /// What takes back what was done to this sampler, before it gets another sound.
+    pub fn hand_back(&self, song: &Song, device: DeviceId) -> Vec<Command> {
+        let done = self.record(song, device);
+        done.map_or_else(Vec::new, |done| done.hand_back(song, device))
+    }
+
+    /// What was last done to the file that this sampler has now.
+    fn record(&self, song: &Song, device: DeviceId) -> Option<&Record> {
+        let zone = song.zone(device)?;
+        let all = self.ready.get(&device)?;
+        let mut newest = all.iter().rev();
+        let exact = newest.find(|record| record.is_of(zone));
+        exact.or_else(|| all.iter().rev().find(|record| record.is_about(zone)))
+    }
+
+    /// Another song was opened.
+    pub fn forget_ready(&mut self) {
+        self.ready.clear();
+    }
+
+    /// The button that gives the sound back as it was, if this sampler can.
+    pub fn as_it_was(&self) -> Option<WidgetId> {
+        let file = self.now().file.as_ref()?;
+        (!file.undo.is_empty()).then_some(file.as_it_was)
+    }
+
+    /// What pressing it changes, if that is what an action asks for.
+    pub fn asked_as_it_was(&self, id: WidgetId, action: &Action) -> Option<Vec<Command>> {
+        let is_it = *action == Action::Pressed && self.as_it_was() == Some(id);
+        is_it.then(|| self.now().file.as_ref().map(|file| file.undo.clone()))?
+    }
+
     /// Makes every card agree with this track of the song. Returns whether anything
     /// changed. If another kind of device is chosen, so did [`panel`](Self::panel).
     ///
@@ -623,7 +673,12 @@ impl SoundPanel {
         }
         let file = zone.map(|zone| &zone.sound);
         let heard = file.map_or(Heard::default(), |sound| heard(&sound.file));
-        changed |= self.instruments[self.shown].show_file(tree, file, sound, heard);
+        let device = pad.map_or(shown.instrument().0, |pad| pad.instrument().0);
+        let done = self.record(song, device).and_then(|done| {
+            let words = done.words(song, device)?.to_owned();
+            Some((words, done.as_it_was(song, device)))
+        });
+        changed |= self.instruments[self.shown].show_file(tree, file, sound, heard, done);
 
         self.row = EffectCard::deal(&mut self.effects, tree, self.chain, &row);
         // A rack gives each pad an instrument, and has nothing before them.
@@ -1382,6 +1437,7 @@ impl SoundPanel {
     /// Whether this is a button about the instrument's sounds.
     pub fn is_tool(&self, id: WidgetId) -> bool {
         self.replace() == Some(id)
+            || self.as_it_was() == Some(id)
             || self.add_wave() == Some(id)
             || self
                 .now()
@@ -1576,6 +1632,8 @@ impl Instrument {
             name: tree.add(id, FileName::default()),
             about: tree.add(id, Label::new("")),
             replace: tree.add(id, Tool::new(Face::Word, REPLACE)),
+            as_it_was: tree.add(id, Tool::new(Face::Word, AS_IT_WAS)),
+            undo: Vec::new(),
             message: tree.add(id, Label::new("")),
             hidden: None,
         });
@@ -1778,6 +1836,7 @@ impl Instrument {
         sound: Option<&SoundFile>,
         controls: &Sound,
         heard: Heard,
+        done: Option<(String, Vec<Command>)>,
     ) -> bool {
         let Some(file) = &mut self.file else {
             return false;
@@ -1786,12 +1845,27 @@ impl Instrument {
         if let Some(name) = tree.get_mut::<FileName>(file.name) {
             changed |= name.show(sound.map_or(NO_SOUND, |sound| &sound.name));
         }
-        let about = sound.map_or(String::new(), |sound| about_file(sound, heard.stereo));
+        let done = done.filter(|_| heard.trouble.is_none());
+        // What was done to it takes the place of its length, until something changes.
+        let about = match &done {
+            Some((words, _)) => words.clone(),
+            None => sound.map_or(String::new(), |sound| about_file(sound, heard.stereo)),
+        };
+        let undo = done.map_or_else(Vec::new, |(_, undo)| undo);
+        let mut words = vec![file.replace];
+        words.extend((!undo.is_empty()).then_some(file.as_it_was));
+        file.undo = undo;
         let message = heard.trouble.map_or(String::new(), |trouble| {
             let word = trouble.word();
             format!("This sound is {word}. Drop the file here to bring it back.")
         });
-        for (id, text) in [(file.about, about), (file.message, message)] {
+        let texts = [(file.about, about), (file.message, message)];
+        let widget = card(tree, self.card);
+        if widget.header.words != words {
+            widget.header.words = words;
+            changed = true;
+        }
+        for (id, text) in texts {
             if let Some(label) = tree.get_mut::<Label>(id) {
                 changed |= label.set(&text);
             }

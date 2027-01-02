@@ -134,6 +134,15 @@ impl Test {
         self.studio.layout(self.size, &mut self.text);
     }
 
+    /// Presses "Use as it was" on the card, for tests of the file exactly as it is.
+    pub fn as_it_was(&mut self) {
+        self.studio.layout(self.size, &mut self.text);
+        let button = self.studio.sound_panel.as_it_was();
+        let button = button.expect("the card offers it");
+        self.reach(button);
+        self.click_on(button);
+    }
+
     fn drop_and_wait(&mut self, files: &[PathBuf]) {
         self.drop_files(files);
         self.wait_for_sounds();
@@ -784,6 +793,7 @@ fn an_export_sounds_like_the_app_sample_for_sample() {
     let mut t = folder.start();
     let file = write(&folder.join("Kick.wav"), &kick());
     t.drop_and_wait(&[file]);
+    t.as_it_was();
     t.write_note();
     t.wait(AFTER_KICK);
     t.do_it(ActionId::Play);
@@ -1075,6 +1085,10 @@ fn the_card_says_what_the_file_is() {
         (long, "1 min 5 s mono"),
     ] {
         t.drop_and_wait(&[file]);
+        // A file with no sound in it, such as a flat line, is left as it is.
+        if t.studio.sound_panel.as_it_was().is_some() {
+            t.as_it_was();
+        }
         assert_eq!(t.about_file(), says);
     }
     let name = t.studio.sound_panel.shown_name(&t.studio.tree, None).0;
@@ -1107,7 +1121,8 @@ fn nothing_on_the_card_is_cut_off_or_overlaps() {
                 let panel = &t.studio.sound_panel;
                 let [name, about] = panel.file().unwrap();
                 let replace = panel.replace().unwrap();
-                let mut parts = vec![panel.name(None), name, about, replace];
+                let as_it_was = panel.as_it_was().unwrap();
+                let mut parts = vec![panel.name(None), name, about, replace, as_it_was];
                 parts.extend(panel.controls().map(|(id, _)| id));
                 let card = panel.cards()[0];
                 for id in &parts {
@@ -1115,7 +1130,10 @@ fn nothing_on_the_card_is_cut_off_or_overlaps() {
                     let area = t.studio.tree.rect(*id);
                     let holder = t.studio.tree.rect(card);
                     assert!(t.is_visible(*id), "{size:?} {expanded} {area:?}");
-                    assert_eq!(area.intersect(holder), area, "{size:?} {holder:?}");
+                    let inside = area.intersect(holder);
+                    // Widths of words are not whole numbers.
+                    let lost = (area.w - inside.w).max(area.h - inside.h);
+                    assert!(lost < 0.01, "{size:?} {holder:?} {area:?}");
                     for other in parts.iter().filter(|other| *other != id) {
                         let other = t.studio.tree.rect(*other);
                         assert!(area.intersect(other).is_empty(), "{area:?} {other:?}");
@@ -1344,7 +1362,7 @@ const OPEN: u8 = 46;
 
 impl Folder {
     /// A new song with a drum track, whose pads show.
-    fn rack(&self) -> Test {
+    pub(super) fn rack(&self) -> Test {
         let mut t = self.start();
         t.resize((1280.0, 800.0));
         t.add_with(1);
@@ -1366,7 +1384,7 @@ impl Test {
         (id, pad.clone())
     }
 
-    fn drop_on_pad(&mut self, files: &[PathBuf], note: u8) {
+    pub(super) fn drop_on_pad(&mut self, files: &[PathBuf], note: u8) {
         self.drop_at(files, Some(self.on_pad(note)));
         self.wait_for_sounds();
     }
@@ -1434,7 +1452,10 @@ fn a_sound_dropped_on_an_empty_pad_plays_from_its_letter() {
     let heard = t.hear_letter('x', snare().len());
     assert!(is_quieter_copy(&heard, &snare()));
     t.is_one_step(&before);
-    // A song with one short note plays all of it, exactly as it was recorded.
+    // As it was, a song with one short note plays all of it, exactly as it was recorded.
+    t.show_sound_tab_of_a_sampler();
+    t.tap_pad(EMPTY);
+    t.as_it_was();
     t.write_hit(EMPTY, 0);
     let heard = t.rendered(12_000);
     assert!(heard[..9_000] == snare() && heard[9_000..].iter().all(|s| *s == 0.0));
@@ -1806,7 +1827,9 @@ fn saved_pads(folder: &Folder) -> [PathBuf; 3] {
         write(&folder.join("Crack.wav"), &snare()),
     ];
     t.drop_on_pad(from_ref(&files[0]), KICK);
+    t.as_it_was();
     t.drop_on_pad(from_ref(&files[1]), EMPTY);
+    t.as_it_was();
     t.write_hit(KICK, 0);
     t.write_hit(EMPTY, 8 * TICKS_PER_SIXTEENTH);
     let project = folder.join("Beat.echea");
@@ -1928,6 +1951,8 @@ fn the_card_of_a_pad_leaves_out_what_a_pad_ignores() {
         controls.map(|(_, parameter)| parameter.id.0).collect()
     };
     assert_eq!(ids(&t), [1, 2, 3, 4, 5, 7, 8]);
+    assert_eq!(t.about_file(), "Trimmed");
+    t.as_it_was();
     assert_eq!(t.about_file(), "0.2 s mono");
     t.drop_and_wait(&[file]);
     assert_eq!(ids(&t), [1, 2, 3, 4, 5, 6, 7, 8, 9], "a track has them");

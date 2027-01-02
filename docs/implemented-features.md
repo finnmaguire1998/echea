@@ -240,6 +240,13 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Or choose "Sound file…" on an empty pad, or "Replace" on one with a sound.
 - When you drop a closed hat and there is an open one, the app offers to let it cut off the open one.
 
+## Sounds that are ready at once
+
+- A sound that you drop or choose for a sampler skips the silence around it, and is made about as loud as the other sounds, by 12 dB at most.
+- A single clear note also plays in tune: C on the keyboard sounds like a C. The card says which note it was tuned from, or that it found no single note.
+- A sound on a drum pad is trimmed and levelled, and keeps its pitch.
+- "Use as it was" on the card gives back the whole file with the settings from before, until you close the song. The file itself is never changed.
+
 ## Effects
 
 - Add up to 8 effects to a track. Turn them off, reorder them (drag a card by its name) or remove them.
