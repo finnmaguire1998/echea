@@ -317,10 +317,11 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 @media(max-width:640px){.list summary{display:flex;justify-content:space-between;align-items:center;min-height:56px;cursor:pointer}.list summary h3{margin:0;padding:0}
 .list summary::after{content:"+";font-size:24px;color:var(--faint)}.list details[open] summary::after{content:"\2212"}.list details ul{padding-bottom:18px}}
 /* With less room, each effect is a row, with its picture beside its name. */
+@media(max-width:1100px){.wide-only{display:none}}
 @media(max-width:900px){.rack{grid-template-columns:minmax(0,1fr);gap:6px}
 .unit{grid-template:"name draw" auto "on draw" 1fr/minmax(0,11fr) minmax(0,13fr);align-items:start}
 .unit button{grid-area:name;min-height:44px;padding:10px 8px 4px 14px}.unit p{grid-area:on;padding:0 8px 10px 14px}.draw{grid-area:draw;height:70px;margin:2px 6px 4px 0}.draw svg{height:50px}.wide-only{display:none}.transport #play{min-width:9.5em}.tip{order:1}.rack{order:2}.tr{padding-inline:8px;text-align:center}}
-@media(max-width:360px){.tr{font-size:12px;padding-inline:3px}}
+@media(max-width:360px){.unit button{font-size:14px;padding-left:10px}.unit p{font-size:12px;padding-left:10px;gap:4px;white-space:nowrap}.tr{font-size:12px;padding-inline:3px}}
 @media(prefers-reduced-motion:no-preference){
 /* One page fades into the next, where the browser can do that. */
 @view-transition{navigation:auto}

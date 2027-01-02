@@ -43,20 +43,23 @@ const prepare=()=>rack??=(async()=>{
   const [code]=await Promise.all([fetch(`${base}effects.wasm`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}),ctx.audioWorklet.addModule(`${base}effects.js`)]);
   await WebAssembly.compile(code);
   for(const e of fx)e.node=new AudioWorkletNode(ctx,'effect',{outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{code,kind:e.kind,bpm:158,values:[...e.values,[e.control,e.value]]}});
-})().catch(()=>{rack=undefined;fx.forEach(e=>delete e.node);const note=document.getElementById('hint');if(note){note.textContent='The effects could not be loaded, so the song plays without them.';note.hidden=false}});
+})().catch(()=>{rack=undefined;fx.forEach(e=>delete e.node);const note=document.getElementById('hint');note.textContent=`The effects could not be loaded, so ${tracks.length?'the song':'the melody'} plays without them.`;note.hidden=false});
 // Puts the effects for one track between its sound and where it goes next. Each has a way
-// round it, so that it can be turned on and off without a click.
+// round it, so that it can be turned on and off without a click. The sound also fades into
+// it, or an echo would repeat the sharp edge where it began.
 const through=(from,where)=>fx.filter(e=>e.node&&where(e)).reduce((sound,e)=>{
-  const dry=e.dry=ctx.createGain(),wet=e.wet=ctx.createGain(),both=ctx.createGain();
-  dry.gain.value=e.on?0:1;wet.gain.value=e.on?1:0;
-  sound.connect(dry).connect(both);sound.connect(e.node).connect(wet).connect(both);
-  wires.push(()=>{sound.disconnect();e.node.disconnect();say(e,{on:false});e.wet=e.dry=null});
+  const dry=e.dry=ctx.createGain(),into=e.into=ctx.createGain(),wet=e.wet=ctx.createGain(),both=ctx.createGain();
+  dry.gain.value=e.on?0:1;into.gain.value=wet.gain.value=e.on?1:0;
+  sound.connect(dry).connect(both);sound.connect(into).connect(e.node).connect(wet).connect(both);
+  wires.push(()=>{sound.disconnect();into.disconnect();e.node.disconnect();say(e,{on:false});e.wet=e.dry=null});
   return both},from);
 const flip=e=>{
   if(!e.wet)return;
   clearTimeout(e.rest);
   if(e.on)say(e,{on:true});else e.rest=setTimeout(()=>{if(!e.on)say(e,{on:false})},200);
-  e.dry.gain.setTargetAtTime(e.on?0:1,ctx.currentTime,.02);e.wet.gain.setTargetAtTime(e.on?1:0,ctx.currentTime,.02)};
+  // Turning on waits a moment, until the effect has heard that it is on.
+  const now=ctx.currentTime+(e.on?.03:0);
+  for(const [way,open] of [[e.dry,!e.on],[e.into,e.on],[e.wet,e.on]]){way.gain.cancelScheduledValues(now);way.gain.setTargetAtTime(open?1:0,now,.02)}};
 const wake=()=>{ctx??=new AudioContext();return ctx.resume()};
 const stop=()=>{token++;stopNow?.();stopNow=null};
 async function start(button,names,{many=false,from=0,ended=()=>{}}={}){
@@ -75,6 +78,8 @@ async function start(button,names,{many=false,from=0,ended=()=>{}}={}){
     const ears=[];
     nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain(),ear=ctx.createAnalyser();s.buffer=b;ear.fftSize=1024;ears[i]=ear;
       if(many){gains[i]=g;g.gain.value=on[i]?1:0}
+      // Part of the way along, every track is in the middle of a note, so it fades in.
+      if(from){g.gain.value=0;g.gain.setTargetAtTime(on[i]?1:0,at,.01)}
       s.connect(g);through(g,e=>many?e.track===names[i]:e.b===button).connect(ear).connect(all);s.start(at,from);return s});
     fx.forEach(e=>{if(e.wet)say(e,{at:at-from,on:e.on})});
     watch(ears,many,mine);
@@ -129,10 +134,22 @@ if(play)fx.forEach(e=>{
   const turn=on=>{e.on=on;e.b.setAttribute('aria-pressed',on);unit.classList.toggle('on',on);flip(e)};
   const begin=()=>{if(e.on&&!stopNow){from=LENGTH/4;play.click();from=0}};
   e.b.addEventListener('click',()=>{turn(!e.on);begin()});
-  slide.addEventListener('input',()=>{e.value=shape(e,slide.value/100);say(e,{set:[e.control,e.value]});draw();if(!e.on)turn(true)});
+  // `part` is the last place that counted. A finger that lands on a picture may only be
+  // scrolling the page, so nothing counts until it moves sideways or is lifted.
+  let part,finger=null,moved=false;
+  const take=()=>{
+    if(slide.value===part)return;
+    part=slide.value;moved=true;e.value=shape(e,part/100);say(e,{set:[e.control,e.value]});draw();if(!e.on)turn(true)};
   // A browser lets a page start its sound only once a finger is lifted.
-  slide.addEventListener('change',begin);
-  slide.value=place(e)*100;draw();
+  const lift=()=>{if(moved){moved=false;begin()}};
+  slide.addEventListener('pointerdown',ev=>{finger=ev.pointerType==='touch'?ev.clientX:null});
+  slide.addEventListener('pointermove',ev=>{if(finger!==null&&Math.abs(ev.clientX-finger)>8){finger=null;take()}});
+  slide.addEventListener('pointerup',()=>{if(finger!==null){finger=null;take()}lift()});
+  // The browser has taken the finger over, to scroll.
+  slide.addEventListener('pointercancel',()=>{if(finger!==null){finger=NaN;slide.value=part}});
+  slide.addEventListener('input',()=>{if(finger===null)take();else if(Number.isNaN(finger))slide.value=part});
+  slide.addEventListener('change',()=>{if(Number.isNaN(finger))slide.value=part;else lift()});
+  slide.value=place(e)*100;part=slide.value;draw();
 });
 // The wide pictures take the keyboard's focus only where they can be scrolled.
 const narrow=matchMedia('(max-width: 640px)');

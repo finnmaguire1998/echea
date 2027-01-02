@@ -23,20 +23,29 @@ pub struct Effect {
     sent: EventBuffer,
 }
 
-/// Creates an effect with its usual settings, or returns null if there is none with this
-/// number. This allocates, so call it before the sound goes through it.
-// SAFETY: no other function in the program has this name.
-#[unsafe(no_mangle)]
-pub extern "C" fn effect_create(kind: u32, sample_rate: f64) -> *mut Effect {
-    let mut device: Box<dyn Device> = match kind {
+/// The effect that the website knows by this number.
+fn effect(kind: u32) -> Option<Box<dyn Device>> {
+    Some(match kind {
         0 => Box::new(echo::Echo::new()),
         1 => Box::new(reverb::Reverb::new()),
         2 => Box::new(drive::Drive::new()),
         3 => Box::new(crush::Crush::new()),
         4 => Box::new(filter::Filter::new()),
         5 => Box::new(tone::Tone::new()),
-        _ => return std::ptr::null_mut(),
-    };
+        _ => return None,
+    })
+}
+
+/// Creates an effect with its usual settings. This allocates, so call it before the sound
+/// goes through it.
+///
+/// # Panics
+///
+/// Panics if there is no effect with this number.
+// SAFETY: no other function in the program has this name.
+#[unsafe(no_mangle)]
+pub extern "C" fn effect_create(kind: u32, sample_rate: f64) -> *mut Effect {
+    let mut device = effect(kind).expect("the website names only effects that exist");
     device.prepare(&ProcessConfig {
         sample_rate,
         max_frames: FRAMES,
@@ -166,18 +175,10 @@ mod tests {
         [0, 1].map(|side| std::array::from_fn(|i| made[side * FRAMES + i]))
     }
 
-    fn create(kind: u32) -> *mut Effect {
-        let effect = effect_create(kind, RATE);
-        assert!(!effect.is_null());
-        effect
-    }
-
     #[test]
     fn each_number_makes_the_effect_that_the_website_expects() {
-        let names = [0, 1, 2, 3, 4, 5].map(|kind| {
-            // SAFETY: `effect` came from `effect_create`, and only this thread uses it.
-            unsafe { &*create(kind) }.device.descriptor().id.to_string()
-        });
+        let names =
+            [0, 1, 2, 3, 4, 5].map(|kind| effect(kind).map(|one| one.descriptor().id.to_string()));
         let expected = [
             echo::ID,
             reverb::ID,
@@ -186,14 +187,14 @@ mod tests {
             filter::ID,
             tone::ID,
         ];
-        assert_eq!(names, expected);
-        assert!(effect_create(6, RATE).is_null());
+        assert_eq!(names, expected.map(|id| Some(id.to_string())));
+        assert!(effect(6).is_none());
     }
 
     #[test]
     fn it_sounds_exactly_like_the_effect_in_the_app() {
         let blocks = 200;
-        let effect = create(4);
+        let effect = effect_create(4, RATE);
         // SAFETY: `effect` came from `effect_create`, and only this thread uses it.
         assert!(unsafe { effect_set(effect, filter::CUTOFF.0, 620.0) });
         let made = run(effect, blocks);
@@ -238,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_reset_forgets_the_echoes() {
-        let effect = create(0);
+        let effect = effect_create(0, RATE);
         run(effect, 400);
         // SAFETY: `effect` came from `effect_create`, only this thread uses it, and its input
         // has room for both sides.

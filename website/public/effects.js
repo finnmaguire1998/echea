@@ -5,12 +5,13 @@ class Effect extends AudioWorkletProcessor {
     super();
     echea ??= new WebAssembly.Instance(new WebAssembly.Module(code)).exports;
     this.effect = echea.effect_create(kind, sampleRate);
-    for (const [control, value] of values) echea.effect_set(this.effect, control, value);
+    // The newest value of each control that has moved since it last made sound.
+    this.changes = new Map(values);
     this.bpm = bpm;
     this.at = 0;
     this.on = false;
     this.port.onmessage = ({ data }) => {
-      if (data.set) echea.effect_set(this.effect, ...data.set);
+      if (data.set) this.changes.set(...data.set);
       if (data.at !== undefined) this.at = data.at;
       // It forgets what it heard the last time it was on.
       if (data.on && !this.on) echea.effect_reset(this.effect);
@@ -32,6 +33,8 @@ class Effect extends AudioWorkletProcessor {
   process([heard], [made]) {
     if (!this.on) return true;
     this.sides();
+    for (const [control, value] of this.changes) echea.effect_set(this.effect, control, value);
+    this.changes.clear();
     for (const side of [0, 1]) {
       if (heard[side]) this.input[side].set(heard[side]);
       else this.input[side].fill(0);

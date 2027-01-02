@@ -34,7 +34,7 @@ import { version } from '../release.js';
 <div class="bleed"><div class="win crop" role="group" aria-label="Picture of a sound being shaped"><Shot name="sound" width="2304" height="1100" alt="The Sound tab: a synth showing its two waves and the shape of each note, beside its filter panel." /></div></div>
 <div class="in"><div class="listen"><canvas class="scope" aria-hidden="true"></canvas><div class="row fx">{clipEffects.map((e) => (
 <button type="button" data-clip="fx-dry" data-effect={e.kind === undefined ? undefined : JSON.stringify(e)} aria-pressed="false"><Fragment set:html={icon} />{e.name}</button>
-))}</div><p class="small">One melody, with a different effect each time.<span class="seen"> The line is the sound you are hearing.</span></p></div></div></section>
+))}</div><p class="small">One melody, with a different effect each time.<span class="seen"> The line is the sound you are hearing.</span></p><p class="small" id="hint" hidden></p></div></div></section>
 
 <section id="playing"><div class="in"><div class="head"><h2>Made for playing</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads. Then balance the tracks.</p></div>
 <div class="pair"><div class="win crop" role="group" aria-label="Picture of the drum pads"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="1076" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div>

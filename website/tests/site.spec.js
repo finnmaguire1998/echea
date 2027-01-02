@@ -10,11 +10,22 @@ const faults = new WeakMap();
 test.beforeEach(async ({ page, baseURL }) => {
   // Keeps a note of what the page asks its audio to do, as a test cannot listen.
   await page.addInitScript(() => {
-    window.heard = { started: 0, gains: [] };
+    window.heard = { started: 0, gains: [], from: [] };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       window.heard.started += 1;
+      window.heard.from.push(args[1] ?? 0);
       return start.apply(this, args);
+    };
+    // Everything on its way to the speakers also passes a meter.
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (to, ...rest) {
+      if (to instanceof AudioDestinationNode && to.context instanceof AudioContext) {
+        window.heard.meter ??= to.context.createAnalyser();
+        window.heard.meter.smoothingTimeConstant = 0;
+        connect.call(this, window.heard.meter);
+      }
+      return connect.call(this, to, ...rest);
     };
     const change = AudioParam.prototype.setTargetAtTime;
     AudioParam.prototype.setTargetAtTime = function (value, ...args) {
@@ -113,6 +124,7 @@ test('an effect starts the song, and turns off while the song goes on', async ({
   await expect(play).toHaveAttribute('aria-pressed', 'true');
   await started(page).toBe(6);
   // It starts where every track plays, a quarter of the way along.
+  for (const from of await page.evaluate(() => window.heard.from)) expect(from).toBeCloseTo((8 * 4 * 60) / 158, 2);
   await expect.poll(() => page.locator('#head').evaluate((line) => new DOMMatrix(getComputedStyle(line).transform).e / line.parentNode.offsetWidth)).toBeGreaterThan(0.15);
   // More than one can be on.
   await echo.click();
@@ -147,11 +159,79 @@ test('dragging the picture of an effect turns it on and changes its picture and 
   await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'true');
 });
 
+// How loud the top of the sound is, from 4 kHz up, in dB: the loudest of a second.
+const top = (page) => page.evaluate(async () => {
+  const { meter } = window.heard, bins = new Float32Array(meter.frequencyBinCount);
+  let loudest = -200;
+  for (let i = 0; i < 20; i++) {
+    await new Promise((done) => { setTimeout(done, 50); });
+    meter.getFloatFrequencyData(bins);
+    const first = Math.round((4000 / meter.context.sampleRate) * meter.fftSize);
+    loudest = Math.max(loudest, ...bins.subarray(first));
+  }
+  return loudest;
+});
+
+test('the song goes through its effects, with the setting shown, even one chosen while it was stopped', async ({ page }) => {
+  const play = page.locator('#play'), { slider, button } = { slider: unit(page, 'Filter').getByRole('slider'), button: page.getByRole('button', { name: 'Filter' }) };
+  await button.click();
+  await started(page).toBe(6);
+  await button.click();
+  await page.waitForTimeout(300);
+  const open = await top(page);
+  await play.click();
+  // Many small moves, as a slow drag makes, and then the song starts again by itself.
+  await slider.evaluate((one) => {
+    for (let at = 100; at >= 0; at--) {
+      one.value = at;
+      one.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    one.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(page.locator('.unit.on output')).toHaveText('80 Hz');
+  await started(page).toBe(12);
+  await page.waitForTimeout(300);
+  expect(await top(page)).toBeLessThan(open - 30);
+});
+
+test('scrolling the page from a picture leaves its effect alone, and a sideways drag does not', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium' || !phone(page), 'only Chromium can be given real touches');
+  const reverb = unit(page, 'Reverb'), slider = reverb.getByRole('slider'), button = reverb.getByRole('button');
+  await slider.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+  const touch = await page.context().newCDPSession(page);
+  const swipe = async (dx, dy) => {
+    const { x, y, width, height } = await slider.boundingBox();
+    const at = { x: x + width * 0.3, y: y + height / 2 };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    for (let i = 1; i <= 8; i++) {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x + (dx * i) / 8, y: at.y + (dy * i) / 8 }] });
+    }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const before = await page.evaluate(() => window.scrollY);
+  await swipe(0, -160);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 50);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(reverb.locator('output')).toHaveText('60%');
+  await expect(slider).toHaveValue('60');
+  await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'false');
+  await swipe(60, 0);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(reverb.locator('output')).not.toHaveText('60%');
+  await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('no name in the tracks and effects is cut off', async ({ page }) => {
   for (const width of [320, 390, 600, 700, 768, 901, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     const cut = await page.locator('.transport').evaluate((box) => [...box.querySelectorAll('button, .unit p')].filter((e) => e.scrollWidth > e.clientWidth + 1 || [...e.children].some((c) => c.getBoundingClientRect().right > e.getBoundingClientRect().right + 1)).map((e) => e.textContent));
     expect(cut, `${width} wide`).toEqual([]);
+    // Nor does a name run under its switch, or a line break in two.
+    const crowded = await page.locator('.unit').evaluateAll((all) => all.filter((one) => {
+      const [name, knob] = one.querySelector('button').children;
+      return name.getBoundingClientRect().right > knob.getBoundingClientRect().left || one.querySelector('p').clientHeight > 45;
+    }).map((one) => one.textContent));
+    expect(crowded, `${width} wide`).toEqual([]);
   }
 });
 
