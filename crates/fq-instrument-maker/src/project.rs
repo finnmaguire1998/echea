@@ -200,15 +200,17 @@ impl Project {
         }
     }
 
-    /// The instruments that were saved with at least one recording, with their names.
-    pub fn all(app: &Path) -> Vec<(String, String)> {
+    /// The instruments that were saved with at least one recording, or that `also` asks for,
+    /// with their names.
+    pub fn all(app: &Path, also: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         let all = fs::read_dir(app.join(INSTRUMENTS));
         let all = all.into_iter().flatten().flatten();
         let mut all: Vec<_> = all
             .filter_map(|one| {
                 let project = Self::open(app, one.file_name().to_str()?)?;
                 let saved = project.load().ok()??;
-                (!saved.recordings.is_empty()).then_some((project.id, saved.name))
+                (!saved.recordings.is_empty() || also(&project.id))
+                    .then_some((project.id, saved.name))
             })
             .collect();
         all.sort_by(|a, b| {

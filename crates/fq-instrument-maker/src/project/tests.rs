@@ -33,7 +33,7 @@ fn what_is_saved_comes_back_and_is_the_open_one() {
     assert_eq!(Project::last(&app), project);
     assert_eq!(project.load().unwrap(), Some(saved(&["0.wav"])));
     assert_eq!(
-        Project::all(&app),
+        Project::all(&app, |_| false),
         [(project.id.clone(), "Neat upright".into())]
     );
 }
@@ -43,7 +43,7 @@ fn an_empty_one_leaves_no_folder() {
     let folder = Folder::new("project-empty");
     let app = folder.path();
     Project::new(&app).save(&saved(&[])).unwrap();
-    assert!(Project::all(&app).is_empty());
+    assert!(Project::all(&app, |_| false).is_empty());
     assert!(!app.join(INSTRUMENTS).exists());
 }
 

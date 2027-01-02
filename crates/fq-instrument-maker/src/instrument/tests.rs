@@ -125,6 +125,12 @@ fn the_song_holds_what_echea_holds_and_the_chosen_one_plays_first() {
     assert!(instrument.undo());
     assert!(!instrument.can_undo());
     assert!(instrument.redo());
+    // Nor does undoing something else change it back.
+    instrument.change(1, Change::Gain(2.0));
+    instrument.prefer(2);
+    assert!(instrument.undo());
+    assert_eq!(order(&instrument), ["C4 again.wav", "C4.wav"]);
+    instrument.prefer(1);
     let sounds = instrument.sounds();
     let song = instrument.song();
     for recording in song.recordings() {

@@ -196,3 +196,49 @@ fn of_two_takes_of_a_note_echea_gets_the_one_chosen_here_first() {
         assert_eq!((maker, echea), (chosen, chosen));
     }
 }
+
+#[test]
+fn reopening_keeps_the_take_that_was_chosen() {
+    let mut app = App::new("reopen-take");
+    let short = app.files.write("C4 a.wav", &wav(&sine(60, 0.5)));
+    let mut long = sine(60, 0.5);
+    long.extend_from_within(..);
+    let long = app.files.write("C4 b.wav", &wav(&long));
+    app.shown.drop(&[short, long]);
+    let playing = |shown: &Shown| {
+        let song = shown.screen.instrument.song();
+        song.recordings().next().unwrap().sound.frames
+    };
+    let second = app.shown.screen.instrument.rows()[1].item.id;
+    app.shown.screen.pick(second);
+    let chosen = playing(&app.shown);
+    // Saved, as it is when the app closes.
+    app.shown.screen.save();
+
+    let again = open(&app.app, &app.library);
+    assert_eq!(playing(&again), chosen);
+}
+
+#[test]
+fn an_added_instrument_with_nothing_left_in_it_can_still_be_taken_out() {
+    let mut app = App::new("emptied");
+    app.add_a_recording("C4.wav", 60);
+    app.type_name("Soon empty");
+    app.press_add();
+    app.menu(Choice::Remove);
+    assert!(app.shown.screen.instrument.is_empty());
+    app.menu(Choice::NewInstrument);
+    let others: Vec<_> = app.shown.screen.others().map(str::to_owned).collect();
+    assert_eq!(others, ["Soon empty"]);
+
+    // And so when the app is opened again.
+    app.add_a_recording("E4.wav", 64);
+    app.shown.screen.save();
+    let mut again = open(&app.app, &app.library);
+    let others: Vec<_> = again.screen.others().map(str::to_owned).collect();
+    assert_eq!(others, ["Soon empty"]);
+    assert!(again.screen.choose_item(Choice::ALL.len()));
+    again.wait();
+    assert!(again.screen.choose(Choice::RemoveFromEchea));
+    assert!(app.added().is_empty());
+}

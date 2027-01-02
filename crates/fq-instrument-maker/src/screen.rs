@@ -371,6 +371,7 @@ impl Screen {
     /// Where Echea looks for instruments that are added.
     pub fn set_library(&mut self, folder: PathBuf) {
         self.library = Some(folder);
+        self.look_for_others();
         self.look_at_library();
         self.refresh();
     }
@@ -417,7 +418,9 @@ impl Screen {
     pub fn can(&self, choice: Choice) -> bool {
         match choice {
             Choice::NewInstrument => {
-                self.project.is_some() && !self.instrument.is_empty() && !self.is_busy()
+                self.project.is_some()
+                    && (!self.instrument.is_empty() || self.published)
+                    && !self.is_busy()
             }
             Choice::RemoveFromEchea => self.published && self.publishing.is_none(),
             // Only a Mac has the dialog to choose them with.
@@ -673,12 +676,14 @@ impl Screen {
     }
 
     fn add_to_echea(&mut self) -> bool {
-        let (Some(library), Some(project)) = (&self.library, &self.project) else {
-            return false;
-        };
         if self.publishing.is_some() || self.restoring {
             return false;
         }
+        // What is in Echea is kept here, so that it can be changed and taken out.
+        self.save();
+        let (Some(library), Some(project)) = (&self.library, &self.project) else {
+            return false;
+        };
         // In the order that the engine gets them here too.
         let publication = Publication::new(
             library,
@@ -852,7 +857,9 @@ impl Screen {
             format!("This sounds like {note}, but it isn't certain. Compare it with a key.")
         };
         self.release(CLICKED);
-        // Of several at this key and strength, the engine then plays this one.
+        // Of several at this key and strength, this one then plays, here and in Echea. Only a
+        // choice by the user does that, not what the window chooses by itself.
+        self.instrument.prefer(id);
         self.give_player();
         let velocity = if row.placed.soft { SOFT } else { LOUD };
         self.start(CLICKED, row.placed.key, velocity);
@@ -952,10 +959,6 @@ impl Screen {
     }
 
     fn give_player(&mut self) {
-        // Of several at one key and strength, the chosen one plays, here and in Echea.
-        if let Some(id) = self.chosen {
-            self.instrument.prefer(id);
-        }
         let song = self.instrument.song();
         self.player.set_instrument(song, self.instrument.sounds());
     }
@@ -1141,7 +1144,10 @@ impl Screen {
         let (Some(folder), Some(project)) = (&self.folder, &self.project) else {
             return;
         };
-        self.others = Project::all(folder);
+        // One that was added stays listed with nothing in it, or it could not be taken out.
+        let library = self.library.as_deref();
+        let added = |id: &str| library.is_some_and(|library| library.join(id).is_dir());
+        self.others = Project::all(folder, added);
         self.others.retain(|(id, _)| *id != project.id);
     }
 

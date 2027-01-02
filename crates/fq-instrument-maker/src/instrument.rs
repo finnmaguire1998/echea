@@ -493,7 +493,9 @@ impl Instrument {
         let Some(items) = self.undo.pop() else {
             return false;
         };
-        self.redo.push(std::mem::replace(&mut self.items, items));
+        let before = std::mem::replace(&mut self.items, items);
+        self.keep_picks(&before);
+        self.redo.push(before);
         self.end_step();
         self.arrange();
         true
@@ -503,10 +505,21 @@ impl Instrument {
         let Some(items) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.items, items));
+        let before = std::mem::replace(&mut self.items, items);
+        self.keep_picks(&before);
+        self.undo.push(before);
         self.end_step();
         self.arrange();
         true
+    }
+
+    /// Which take plays was never a step, so undo and redo leave it as it was `before`.
+    fn keep_picks(&mut self, before: &[Entry]) {
+        for entry in &mut self.items {
+            if let Some(was) = before.iter().find(|was| was.item.id == entry.item.id) {
+                entry.edit.picked = was.edit.picked;
+            }
+        }
     }
 
     fn change_all(&mut self, items: Vec<Entry>) {
