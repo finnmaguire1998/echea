@@ -75,6 +75,7 @@ mod starter;
 mod steadiness;
 mod steps;
 mod studio;
+mod swing;
 mod synth_cards;
 mod synth_panels;
 mod timeline;

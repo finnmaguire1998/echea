@@ -240,7 +240,7 @@ impl Test {
     }
 
     /// Turns the wheel until a step can be seen.
-    fn scroll_to(&mut self, pitch: u8, step: i64) {
+    pub fn scroll_to(&mut self, pitch: u8, step: i64) {
         self.studio.layout(self.size, &mut self.text);
         let (grid, cell) = (self.grid(), self.cell(pitch, step));
         let by = |start: f32, end: f32, low: f32, high: f32| {
