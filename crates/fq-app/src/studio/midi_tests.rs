@@ -171,7 +171,7 @@ fn connected(id: MidiSourceId, name: &str) -> MidiNews {
 
 /// How a note sounds by itself, from its first sample.
 fn alone(pitch: u8, velocity: u8, frames: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut song = Song::default();
+    let mut song = crate::starter::blank();
     let note = Note {
         pitch,
         start: 0,

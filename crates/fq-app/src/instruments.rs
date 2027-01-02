@@ -1992,6 +1992,7 @@ mod tests {
             "Rainy Window",
             "Glass Stairs",
             "Sunday Best",
+            "Open Window",
             "Garden Gate",
         ];
         assert_eq!(names(&search("piano", &[])), piano);

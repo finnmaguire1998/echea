@@ -141,7 +141,7 @@ fn new_songs_can_start_blank_again() {
     assert_eq!(t.status(), "New songs will start blank.");
     assert!(!t.lists(ActionId::StartBlank));
     t.new_without_saving();
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     assert!(!folder.join(KEPT).exists());
 }
 
@@ -153,7 +153,7 @@ fn a_damaged_starting_song_gives_the_empty_song_and_says_so() {
     t.start_act(ActionId::UseAsStart);
     fs::write(folder.join(KEPT).join("project.json"), "{ not a song").unwrap();
     t.new_without_saving();
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     t.press("starting song could not be used", "OK");
     t.nothing_asked();
     // It can still be given up.

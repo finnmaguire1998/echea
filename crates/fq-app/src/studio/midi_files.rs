@@ -212,7 +212,7 @@ fn brought_in(
     }
 
     // The track that a song starts with makes way, if nothing has been done to it.
-    let mut unused = (*before == Song::default())
+    let mut unused = crate::files::is_untouched(before)
         .then(|| before.tracks().next().map(|(id, _)| id))
         .flatten();
     let mut first = None;

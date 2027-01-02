@@ -179,6 +179,17 @@ pub fn replace_sound(song: &Song, id: PadId, sound: SoundFile, name: &str) -> Ve
     vec![Command::RemovePad(id), add]
 }
 
+/// Where a drum of a new rack sits. The kick and snare, which carry the song, stay in the
+/// middle.
+fn new_pan(kind: DrumKind) -> f32 {
+    match kind {
+        DrumKind::ClosedHat | DrumKind::OpenHat => 0.3,
+        DrumKind::Clap => -0.2,
+        DrumKind::Tom => -0.35,
+        _ => 0.0,
+    }
+}
+
 /// The six drums on their usual notes, on a track that is not in the song yet. With a kit,
 /// they sound as it does. "Open hat" is cut off by "Closed hat".
 pub fn new_rack(song: &Song, mut track: Track, kit: Option<PresetId>) -> Track {
@@ -196,6 +207,7 @@ pub fn new_rack(song: &Song, mut track: Track, kit: Option<PresetId>) -> Track {
         let (volume_db, sound) = drum_values(|id| value_in(values, id), *place);
         let mut info = pad.info().clone();
         info.volume_db = volume_db;
+        info.pan = new_pan(PLACES[*place].kind);
         if PLACES[*place].kind == DrumKind::OpenHat {
             info.cut_by.extend(closed);
         }
@@ -227,6 +239,8 @@ pub fn turn_into_pads(song: &Song, id: TrackId) -> Vec<Command> {
         let (volume_db, sound) = drum_values(values, drum);
         let mut info = pad.info().clone();
         info.volume_db = volume_db;
+        // A kit plays everything in the middle, and these pads sound as it did.
+        info.pan = 0.0;
         let device = pad.instrument().0;
         let new = Pad::new(info, device)
             .with_kind(pad.kind())

@@ -281,7 +281,7 @@ fn a_letter_sounds_the_same_as_that_note_in_a_song() {
     t.play('a');
     let live = t.device.record(STEP);
 
-    let mut song = Song::default();
+    let mut song = crate::starter::blank();
     let note = Note {
         pitch: 48,
         start: 0,

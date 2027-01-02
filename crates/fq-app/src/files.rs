@@ -254,7 +254,7 @@ impl Files {
             let song = files.start_with_loop();
             return (files, song);
         }
-        files.start_untitled(&Song::default(), None);
+        files.start_untitled(&starter::blank(), None);
         let mut song = None;
         if useless.is_empty() {
             song = files.ask_about_found();
@@ -268,7 +268,7 @@ impl Files {
                 ),
             );
         }
-        (files, song.unwrap_or_default())
+        (files, song.unwrap_or_else(starter::blank))
     }
 
     pub fn next_request(&mut self) -> Option<Request> {
@@ -294,7 +294,7 @@ impl Files {
     /// Whether nothing would be lost without this song's edits. An empty song that
     /// has not been saved anywhere is not worth keeping.
     pub fn is_saved(&self, song: &Song) -> bool {
-        *song == self.saved || (self.place.is_none() && *song == Song::default())
+        *song == self.saved || (self.place.is_none() && is_untouched(song))
     }
 
     /// Something the user should know.
@@ -396,7 +396,7 @@ impl Files {
                 song
             }
             other => {
-                let song = Song::default();
+                let song = starter::blank();
                 self.start_untitled(&song, None);
                 let why = match other {
                     Some(Ok(opened)) => Some(opened.problems.join("\n")),
@@ -708,6 +708,14 @@ impl Files {
             return;
         }
         self.end_first_time();
+        self.write_edits(edits, song);
+    }
+
+    /// As [`record`](Self::record), for edits that the app made itself.
+    fn write_edits(&mut self, edits: &[Command], song: &Song) {
+        if edits.is_empty() {
+            return;
+        }
         if self.problem.is_some() || !self.is_in_place() {
             // Some earlier edits are missing from the journal.
             return self.protect(song);
@@ -1228,7 +1236,7 @@ impl Files {
                 // If this fails, recording the edits tries again, and says why.
                 let _ = project.take_sounds(song, &sounds);
             }
-            self.record(&edits_between(&self.saved, song), song);
+            self.write_edits(&edits_between(&self.saved, song), song);
         }
     }
 
@@ -1762,6 +1770,11 @@ impl Private {
     }
 }
 
+/// Nothing has been done to this new song.
+pub(crate) fn is_untouched(song: &Song) -> bool {
+    *song == Song::default() || *song == starter::blank()
+}
+
 /// Finds the unsaved edits of windows that crashed, and tidies up after those
 /// that had none. Also returns where the songs are that cannot be restored.
 fn left_behind(parent: &Path) -> (VecDeque<Found>, Vec<String>) {
@@ -1793,7 +1806,7 @@ fn left_behind(parent: &Path) -> (VecDeque<Found>, Vec<String>) {
             None => Project::open_made_with(&private.untitled(), &private.began_as()),
         };
         // See `Files::is_saved`.
-        let worth_keeping = |song: &Song| place.is_some() || *song != Song::default();
+        let worth_keeping = |song: &Song| place.is_some() || !is_untouched(song);
         match result {
             Ok(opened) if opened.unsaved.as_ref().is_some_and(worth_keeping) => {
                 found.push_back(Found {

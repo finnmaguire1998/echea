@@ -1,10 +1,31 @@
 //! The loop that is ready to play the first time someone opens the app.
 
-use fq_model::Song;
+use fq_model::{Command, Song};
 
 /// The loop that a newcomer hears first. It is original, and released under CC0 1.0.
 pub fn song() -> Song {
     fq_format::built_in_song(include_bytes!("starter.json")).unwrap_or_default()
+}
+
+/// A new song: one synth track with the sound that new tracks start with.
+pub fn blank() -> Song {
+    let mut song = Song::default();
+    let (device, _) = song
+        .tracks()
+        .next()
+        .expect("a song has a track")
+        .1
+        .instrument();
+    let sound = crate::studio::usual_sound();
+    let preset = Command::SetPreset(device, sound.preset());
+    let values = sound
+        .controls()
+        .map(|(id, value)| Command::SetControl(device, id, Some(value)));
+    for command in values.chain([preset]) {
+        let done = song.apply(command);
+        debug_assert!(done.is_ok(), "a preset has only good values");
+    }
+    song
 }
 
 #[cfg(test)]

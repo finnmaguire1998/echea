@@ -65,7 +65,7 @@ fn only_a_first_launch_has_the_loop() {
     for mut t in [empty.start(), unreadable.launch(), Test::new()] {
         t.nothing_asked();
         assert!(!t.has_note());
-        assert_eq!(*t.studio.song(), Song::default());
+        assert_eq!(*t.studio.song(), crate::starter::blank());
     }
 }
 
@@ -136,7 +136,7 @@ fn starting_empty_is_one_undo_step() {
     t.key(Key::Space);
     let loop_notes = t.notes();
     t.click_on(t.studio.ids.start_empty);
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     assert_eq!(t.shown_tempo(), 120.0);
     assert_eq!(t.title(), ("Untitled".into(), true));
     assert!(t.studio.is_playing(), "it carries on");
@@ -210,7 +210,7 @@ fn the_note_and_its_button_fit_and_work_with_the_keyboard() {
     t.key(Key::Tab);
     assert_eq!(t.focused(), Some(button));
     t.key(Key::Space);
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     assert!(!t.studio.is_playing());
     assert_eq!(t.focused(), Some(t.studio.ids.roll));
 }
@@ -287,7 +287,7 @@ fn the_loop_can_be_copied_into_an_empty_song() {
     assert!(!t.has_note());
     // First the paste, then the empty song.
     assert!(t.undo());
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     assert!(t.undo());
     assert_eq!(*t.studio.song(), starter::song());
     assert_eq!(t.studio.roll().chosen(), []);

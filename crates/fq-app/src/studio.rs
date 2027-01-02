@@ -101,6 +101,7 @@ mod in_key;
 #[cfg(test)]
 mod in_key_tests;
 mod instrument;
+pub(crate) use instrument::usual_sound;
 #[cfg(test)]
 mod interval_tests;
 mod kept;
@@ -1939,7 +1940,7 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         self.history.end_step();
         let before = self.song().clone();
-        for edit in edits_between(&before, &Song::default()) {
+        for edit in edits_between(&before, &crate::starter::blank()) {
             let made = self.history.apply(edit);
             debug_assert!(made.is_ok(), "{made:?}");
         }
@@ -3309,6 +3310,8 @@ mod soften_tests;
 mod sound_tests;
 #[cfg(test)]
 mod starter_tests;
+#[cfg(test)]
+mod starting_tests;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]

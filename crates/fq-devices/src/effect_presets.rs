@@ -122,6 +122,11 @@ const TONE: &[EffectPreset] = &[
             (tone::LEVEL, -1.0),
         ],
     ),
+    preset(
+        6,
+        "Leave room for the bass",
+        &[(tone::LOW, -6.0), (tone::MID, -3.0), (tone::MID_AT, 300.0)],
+    ),
 ];
 
 /// Shape is Warm, Strong or Fuzz.

@@ -250,8 +250,13 @@ impl Card {
             .map(|id| ctx.layout_child(*id, all(f32::INFINITY)).w)
             .collect();
         right += word_widths.iter().sum::<f32>();
+        // A long name widens the list, so that it is never cut short.
+        let list_width = list.map_or(0.0, |id| {
+            let wanted = ctx.layout_child(id, all(f32::INFINITY)).w;
+            wanted.max(SHORT_LIST)
+        });
         if list.is_some() {
-            right += SHORT_LIST + TOOL_GAP;
+            right += list_width + TOOL_GAP;
         }
         if menu.is_some() {
             right += MENU;
@@ -306,8 +311,8 @@ impl Card {
         }
         let mut x = width - end - right;
         if let Some(list) = list {
-            drop_in(ctx, *list, all(SHORT_LIST), x, top);
-            x += SHORT_LIST + TOOL_GAP;
+            drop_in(ctx, *list, all(list_width), x, top);
+            x += list_width + TOOL_GAP;
         }
         for (id, width) in words.iter().zip(word_widths) {
             let size = ctx.layout_child(*id, all(width));

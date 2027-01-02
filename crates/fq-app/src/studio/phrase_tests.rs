@@ -15,7 +15,7 @@ const STEP: usize = 6_000;
 /// A bass, which the first track of a new song does not have.
 const BASS: &str = "Deep Water";
 /// The sound of that track.
-const OWN: &str = "Clear Morning";
+const OWN: &str = "Open Window";
 
 type Action = fn(&mut Test);
 

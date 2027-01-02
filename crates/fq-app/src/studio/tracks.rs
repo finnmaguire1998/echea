@@ -361,7 +361,11 @@ impl<O: Output> Studio<O> {
         if kind == Track::SYNTH && self.add_chosen_sound(text) {
             return;
         }
-        if self.new_track(kind, fq_model::Sound::default(), text) {
+        let sound = match kind {
+            Track::SYNTH => super::instrument::usual_sound(),
+            _ => fq_model::Sound::default(),
+        };
+        if self.new_track(kind, sound, text) {
             self.reveal_panel(NOTES, true);
         }
     }

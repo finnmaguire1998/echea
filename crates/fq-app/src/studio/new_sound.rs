@@ -2,7 +2,10 @@
 
 use fq_devices::drum_kit;
 
-use super::{instrument::first_sound, *};
+use super::{
+    instrument::{first_sound, usual_sound},
+    *,
+};
 use crate::instruments::{Item, items};
 
 impl<O: Output> Studio<O> {
@@ -54,7 +57,7 @@ impl<O: Output> Studio<O> {
     /// Adds a synth track with the usual sound, and shows its notes.
     pub(super) fn add_usual(&mut self) {
         let (add, id, clip) = self.track_for(self.history.song(), None, |_, track| {
-            track.with_kind(Track::SYNTH)
+            track.with_kind(Track::SYNTH).with_sound(usual_sound())
         });
         self.history.end_step();
         if self.history.apply(add).is_err() {

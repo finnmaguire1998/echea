@@ -117,7 +117,8 @@ fn the_whole_sound_can_change_while_the_melody_plays() {
         }
         check(&mut t, before, "a control");
     }
-    for place in (0..PRESETS.len()).rev() {
+    // The last one is what the song started with, so choosing it would undo the rest.
+    for place in (0..PRESETS.len() - 1).rev() {
         let before = t.studio.song().clone();
         t.choose_preset(place);
         check(&mut t, before, PRESETS[place].name);
@@ -170,9 +171,9 @@ fn turning_a_dial_away_and_back_leaves_nothing_to_undo() {
     }
     t.send(Event::PointerMove { point: [x, y] });
     t.send(Event::PointerUp { point: [x, y] });
-    // The first preset is what a new song has.
-    t.choose_preset(0);
-    assert_eq!(*t.studio.song(), Song::default());
+    // A new song has the starting sound, which is the last of the list.
+    t.choose_preset(PRESETS.len() - 1);
+    assert_eq!(*t.studio.song(), crate::starter::blank());
     assert!(!t.studio.history.undo());
     assert!(t.studio.title().1, "it is still saved");
 
@@ -193,7 +194,7 @@ fn turning_a_dial_away_and_back_leaves_nothing_to_undo() {
     assert_eq!(value(&t), first);
     t.undo();
     assert_eq!(value(&t), 0.0);
-    assert_eq!(*t.studio.song(), Song::default());
+    assert_eq!(*t.studio.song(), crate::starter::blank());
 }
 
 #[test]

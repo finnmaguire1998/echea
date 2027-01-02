@@ -180,7 +180,7 @@ fn the_arrow_beside_any_sound_plays_it_and_chooses_nothing() {
         assert!(t.hears_a_note(), "{name}");
         assert_eq!(t.studio.song(), &before, "{name}");
         let lit = t.studio.instruments.lit(&t.studio.tree);
-        assert_eq!(lit, Some(PRESETS[0].id), "{name}");
+        assert_eq!(lit, Some(fq_devices::presets::STARTING), "{name}");
     }
     assert!(!t.undo());
 }
@@ -315,7 +315,7 @@ fn up_and_down_move_to_the_next_sound_and_use_it() {
     // The last of the kits, above the first bass.
     assert_eq!(t.sound_of_chosen(), KITS[KITS.len() - 1].name);
     // The whole walk is one step, back to the sound before the first try.
-    let first = PRESETS[0].name;
+    let first = "Open Window";
     assert!(t.undo());
     assert_eq!(t.sound_of_chosen(), first);
 }

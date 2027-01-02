@@ -63,7 +63,11 @@ pub struct Preset {
     pub values: &'static [(ParameterId, f32)],
 }
 
-/// The first is the sound every new song starts with, and has no values.
+/// The sound that new synth tracks start with. It is a little wide, so that a song sounds
+/// open before any effect.
+pub const STARTING: PresetId = PresetId(300);
+
+/// The first has no values: it is what a synth sounds like when nothing is set.
 pub const PRESETS: &[Preset] = &[
     Preset {
         id: PresetId(1),
@@ -3269,6 +3273,14 @@ pub const PRESETS: &[Preset] = &[
             (OUTPUT_LEVEL, 4.0),
         ],
     },
+    Preset {
+        id: STARTING,
+        name: "Open Window",
+        category: Category::Keys,
+        about: "Wide, clear",
+        also: "starting piano",
+        values: &[(FINE_2, 9.0), (SPREAD, 70.0)],
+    },
 ];
 
 /// The drum kit's sounds. The first is the one that new tracks have, and has no values.
@@ -4003,8 +4015,8 @@ mod tests {
         let groups = [
             Bass, Lead, Pluck, Bells, Keys, Organ, Pad, Strings, Brass, Effects,
         ];
-        assert_eq!(groups.map(count), [22, 18, 14, 10, 12, 6, 18, 8, 8, 8]);
-        assert_eq!(PRESETS.len(), 124);
+        assert_eq!(groups.map(count), [22, 18, 14, 10, 13, 6, 18, 8, 8, 8]);
+        assert_eq!(PRESETS.len(), 125);
     }
 
     #[test]

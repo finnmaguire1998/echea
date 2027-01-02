@@ -82,6 +82,11 @@ pub(super) fn first_sound(kind: &str, preset: Option<PresetId>) -> Sound {
     sound
 }
 
+/// What a new synth track starts with.
+pub(crate) fn usual_sound() -> Sound {
+    first_sound(Track::SYNTH, Some(presets::STARTING))
+}
+
 pub(super) fn is_drums(kind: &str) -> bool {
     kind == drum_kit::ID || kind == Track::RACK
 }

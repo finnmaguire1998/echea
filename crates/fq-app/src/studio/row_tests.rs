@@ -116,12 +116,12 @@ fn middle(area: Rect) -> f32 {
 #[test]
 fn the_second_line_follows_the_sound() {
     let mut t = Test::new();
-    assert_eq!(t.plays(0), PRESETS[0].name);
+    assert_eq!(t.plays(0), "Open Window");
     t.show_sound_tab();
     t.choose_preset(2);
     assert_eq!(t.plays(0), PRESETS[2].name);
     assert!(t.undo());
-    assert_eq!(t.plays(0), PRESETS[0].name);
+    assert_eq!(t.plays(0), "Open Window");
     assert!(t.redo());
     assert_eq!(t.plays(0), PRESETS[2].name);
     t.add_with(1);
