@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use fq_compiler::{Sounds, render_offline};
-use fq_devices::echo::{AMOUNT, Echo, REPEATS, SIDE_TO_SIDE, TIME};
+use fq_devices::echo::{AMOUNT, Echo, REPEATS, SIDE_TO_SIDE, SWING, TIME};
 use fq_devices::presets::{Category, PRESETS};
 use fq_devices::synth::Synth;
 use fq_engine::device::{
@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let steady = [BPM];
 
     save(&folder, "01 No echo", &play(None, &steady)?)?;
-    let echoes: [(&str, &[(ParameterId, f32)]); 11] = [
+    let echoes: [(&str, &[(ParameterId, f32)]); 19] = [
         ("02 As it starts", &[]),
         ("03 Time 1-16", &[(TIME, 0.0)]),
         ("04 Time 1-8", &[(TIME, 1.0)]),
@@ -66,11 +66,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             "12 Side to side, louder and longer",
             &[(SIDE_TO_SIDE, 1.0), (AMOUNT, 60.0), (REPEATS, 60.0)],
         ),
+        ("13 Time 1-8 triplet", &[(TIME, 6.0)]),
+        ("14 Time 1-4 triplet", &[(TIME, 7.0)]),
+        ("15 Time 1-16 dotted", &[(TIME, 8.0)]),
+        ("16 Time 5-16", &[(TIME, 9.0)]),
+        ("17 Time 7-16", &[(TIME, 10.0)]),
+        (
+            "18 Time 1-8, Swing 30 percent",
+            &[(TIME, 1.0), (SWING, 30.0)],
+        ),
+        (
+            "19 Time 1-8, Swing 67 percent",
+            &[(TIME, 1.0), (SWING, 67.0)],
+        ),
+        (
+            "20 Time 1-8, Swing 100 percent",
+            &[(TIME, 1.0), (SWING, 100.0)],
+        ),
     ];
     for (name, values) in echoes {
         save(&folder, name, &play(Some(values), &steady)?)?;
     }
-    let name = "13 Tempo goes from 100 to 140 halfway";
+    let name = "21 Tempo goes from 100 to 140 halfway";
     save(&folder, name, &play(Some(&[]), &[BPM, 140.0])?)?;
     println!("The files are in {}", folder.display());
     Ok(())

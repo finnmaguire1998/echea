@@ -10,7 +10,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use fq_devices::echo::{
-    AMOUNT, Echo, HOLD, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
+    AMOUNT, Echo, HOLD, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, SWING, TIME, TONE, WOW,
 };
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
@@ -27,8 +27,11 @@ fn main() {
     measure("held", &[(HOLD, 1.0)], false);
     let apart = [(RIGHT_TIME, 1.0), (NUDGE, 30.0)];
     measure("the sides apart and nudged", &apart, false);
+    measure("swung", &[(SWING, 67.0)], false);
     let all = [(RIGHT_TIME, 1.0), (NUDGE, 30.0), (WOW, 100.0)];
     measure("the sides apart, nudged and wavering", &all, false);
+    let swung = [(SWING, 67.0), all[0], all[1], all[2]];
+    measure("the sides apart, nudged, wavering and swung", &swung, false);
     measure("every control and the tempo always moving", &all, true);
 }
 
@@ -54,6 +57,7 @@ fn measure(name: &str, more: &[(ParameterId, f32)], moving: bool) {
                 (RIGHT_TIME, if even { 1.0 } else { 6.0 }),
                 (WOW, if even { 100.0 } else { 10.0 }),
                 (NUDGE, if even { 30.0 } else { -30.0 }),
+                (SWING, if even { 100.0 } else { 10.0 }),
             ];
             let events = values.map(|(id, value)| TimedEvent {
                 frame: 0,

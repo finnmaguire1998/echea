@@ -198,10 +198,11 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Right-click an effect's card to turn it off or on, duplicate it, move it or remove it.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
 - Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
+- Loosen an echo with Swing, which plays every second repeat late, or with uneven lengths: triplets, dotted lengths, 5/16 and 7/16.
 - **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
-- **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
+- **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note, even or uneven. Drag the points on its picture.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
 - **Utility:** level, width and keeping the bass in the middle.

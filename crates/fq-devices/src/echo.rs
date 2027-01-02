@@ -26,6 +26,7 @@ pub const HOLD: ParameterId = ParameterId(6);
 pub const RIGHT_TIME: ParameterId = ParameterId(7);
 pub const WOW: ParameterId = ParameterId(8);
 pub const NUDGE: ParameterId = ParameterId(9);
+pub const SWING: ParameterId = ParameterId(10);
 
 /// How long Amount, Repeats, Tone, Side to side and Hold take to reach a new value.
 const GLIDE_MS: f32 = 20.0;
@@ -44,7 +45,19 @@ const FADE_SECONDS: f64 = 0.03;
 pub(crate) const SLOWEST_BPM: f64 = 20.0;
 pub(crate) const FASTEST_BPM: f64 = 300.0;
 /// How many beats each choice of Time lasts.
-const BEATS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
+const BEATS: [f64; 11] = [
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    1.5,
+    2.0,
+    1.0 / 3.0,
+    2.0 / 3.0,
+    0.375,
+    1.25,
+    1.75,
+];
 const LONGEST_BEATS: f64 = 2.0;
 /// Anything quieter becomes 0, because extremely small numbers can slow a processor down.
 const SILENT: f32 = 1e-15;
@@ -53,7 +66,7 @@ const SILENT: f32 = 1e-15;
 pub struct Echo {
     descriptor: Arc<DeviceDescriptor>,
     /// What each control is set to, in the order of the descriptor.
-    values: [f32; 9],
+    values: [f32; 10],
     bpm: f64,
     /// Made by `prepare`.
     sound: Option<Sound>,
@@ -69,7 +82,7 @@ impl Echo {
     /// ignores controls it does not have.
     pub fn with_values(values: &[(ParameterId, f32)]) -> Self {
         let descriptor = descriptor();
-        let mut defaults = [0.0; 9];
+        let mut defaults = [0.0; 10];
         for (value, parameter) in defaults.iter_mut().zip(&descriptor.parameters) {
             *value = parameter.default_value();
         }
@@ -113,9 +126,10 @@ impl Echo {
             right_time,
             tone,
             side_to_side,
-            wow,
-            nudge,
             hold,
+            wow,
+            swing,
+            nudge,
         ] = self.values;
         // `limit` keeps the choice in the list.
         let beats = |choice| BEATS.get(choice).copied().unwrap_or(LONGEST_BEATS);
@@ -125,6 +139,7 @@ impl Echo {
         Settings {
             seconds: [left, right].map(|beats| beats * 60.0 / self.bpm),
             nudge: f64::from(nudge) / 1_000.0,
+            swing: swing / 100.0,
             wow: wow / 100.0,
             hold: hold >= 0.5,
             repeats: repeats / 100.0,
@@ -217,6 +232,8 @@ struct Settings {
     seconds: [f64; 2],
     /// How much later every echo is heard. Below 0, it is earlier.
     nudge: f64,
+    /// How much later every second echo is heard, as a part of half the time it waits.
+    swing: f32,
     /// What is in the memory goes round as it is, and nothing is added.
     hold: bool,
     /// These are from 0 to 1.
@@ -253,6 +270,17 @@ struct Sound {
     strength: Smoother,
     /// Where the filter is now, on each side.
     filtered: [f32; 2],
+    /// Every second echo is heard late, or still was a moment ago.
+    swings: bool,
+    /// What in `memory` is to be heard late: the sound that came in, and every second time
+    /// that it has gone round. The rest is heard on time. Only kept while `swings`.
+    late: Memory,
+    /// Where the late sound that is heard comes from.
+    swung: [Distance; 2],
+    /// How much of what comes in goes to `late`, from 0 to 1, so that it starts softly.
+    late_part: Smoother,
+    /// Where the filter is for what becomes late next, on each side.
+    late_filtered: [f32; 2],
     /// Nothing has been played since `prepare` or `reset`, so changes need no glide.
     fresh: bool,
 }
@@ -260,17 +288,17 @@ struct Sound {
 impl Sound {
     fn new(rate: f64, settings: &Settings) -> Self {
         let nudge = f64::from(NUDGE_MS) / 1_000.0;
-        let longest = samples(
-            LONGEST_BEATS * 60.0 / SLOWEST_BPM + nudge + WOW_SECONDS,
-            rate,
-        );
+        let memory = |beats: f64| {
+            let seconds = beats * 60.0 / SLOWEST_BPM + nudge + WOW_SECONDS;
+            Memory::new(samples(seconds, rate) + CURVE_REACH)
+        };
         let glide = || Smoother::new(rate as f32, GLIDE_MS / 1_000.0, 0.0);
         let distance = || Distance::new(samples(FADE_SECONDS, rate));
         let mut waver = Lfo::new(rate as f32);
         waver.set_frequency(WOW_HERTZ);
         let mut sound = Self {
             rate,
-            memory: Memory::new(longest + CURVE_REACH),
+            memory: memory(LONGEST_BEATS),
             round: [distance(), distance()],
             heard: [distance(), distance()],
             hold: glide(),
@@ -283,6 +311,12 @@ impl Sound {
             side_to_side: glide(),
             strength: glide(),
             filtered: [0.0; 2],
+            swings: false,
+            // Swing moves an echo by up to half of its time.
+            late: memory(LONGEST_BEATS * 1.5),
+            swung: [distance(), distance()],
+            late_part: glide(),
+            late_filtered: [0.0; 2],
             fresh: true,
         };
         sound.follow(settings);
@@ -294,6 +328,19 @@ impl Sound {
         // Rounded on its own, so that it is as far from the beat at every tempo.
         let nudge = (settings.nudge * self.rate).round() as isize;
         let heard = round.map(|distance| distance.saturating_add_signed(nudge).max(1));
+        let swing = 0.5 * f64::from(settings.swing);
+        let late = settings
+            .seconds
+            .map(|seconds| (seconds * swing * self.rate).round() as usize);
+        let swung = [heard[0] + late[0], heard[1] + late[1]];
+        if settings.swing > 0.0 && !self.swings {
+            // Nothing is late yet, and what is heard moves away from where it is now.
+            self.swings = true;
+            self.swung = self.heard;
+            self.late.forget();
+            self.late_filtered = [0.0; 2];
+            self.late_part.jump(0.0);
+        }
         let wow = settings.wow * (WOW_SECONDS * self.rate) as f32;
         self.wavers = wow > 0.0;
         self.hold_is_on = settings.hold;
@@ -305,6 +352,7 @@ impl Sound {
             (&mut self.strength, strength),
             (&mut self.hold, f32::from(settings.hold)),
             (&mut self.wow, wow),
+            (&mut self.late_part, 1.0),
         ];
         for (control, value) in controls {
             if self.fresh {
@@ -313,8 +361,9 @@ impl Sound {
                 control.set_target(value);
             }
         }
-        let places = self.round.iter_mut().chain(&mut self.heard);
-        for (place, distance) in places.zip(round.into_iter().chain(heard)) {
+        let places = [&mut self.round, &mut self.heard, &mut self.swung];
+        let places = places.into_iter().flatten();
+        for (place, distance) in places.zip([round, heard, swung].into_iter().flatten()) {
             if self.fresh {
                 place.jump(distance);
             } else {
@@ -330,15 +379,28 @@ impl Sound {
         } else {
             0
         };
-        longest(&self.heard) + reach
+        let heard = if self.swings {
+            longest(&self.heard).max(longest(&self.swung))
+        } else {
+            longest(&self.heard)
+        };
+        heard + reach
     }
 
     fn reset(&mut self, settings: &Settings) {
         self.memory.forget();
         self.filtered = [0.0; 2];
         self.waver.reset(0.0);
+        self.swings = false;
         self.fresh = true;
         self.follow(settings);
+    }
+
+    /// The late sound is heard on time again, so nothing changes when it is no longer kept.
+    fn swung_is_back(&self) -> bool {
+        let places = self.swung.iter().zip(&self.heard);
+        let mut places = places.map(|(swung, heard)| (swung.rests(), heard.rests()));
+        places.all(|(swung, heard)| swung.is_some() && swung == heard)
     }
 
     /// How much later Wow makes the next sample. Below 0, it is earlier.
@@ -357,12 +419,14 @@ impl Sound {
         // Most echoes have one distance for everything. They take the same steps, so it is
         // quicker to work them out once.
         let first = self.round[0];
-        let together = self.round[1] == first && self.heard == [first; 2];
+        let together = self.round[1] == first && self.heard == [first; 2] && !self.swings;
         let wavers = self.wavers || self.wow.is_moving();
         let holds = self.hold_is_on || self.hold.is_moving();
         for (left, right) in left.iter_mut().zip(right) {
             self.fresh = false;
-            let (echo, out);
+            let (echo, mut out);
+            // What came round of the late sound.
+            let mut late = [0.0; 2];
             if together {
                 let place = self.round[0].next_sample();
                 echo = fade(place, |distance| self.memory.read(distance));
@@ -376,12 +440,22 @@ impl Sound {
                 let round = self.round.each_mut().map(Distance::next_sample);
                 let heard = self.heard.each_mut().map(Distance::next_sample);
                 echo = apart(round, |distance| self.memory.read(distance));
-                out = if wavers {
-                    let later = self.later();
-                    apart(heard, |distance| self.memory.read_between(distance, later))
-                } else {
-                    apart(heard, |distance| self.memory.read(distance))
+                let later = if wavers { self.later() } else { 0.0 };
+                let hear = |memory: &Memory, places| {
+                    if wavers {
+                        apart(places, |distance| memory.read_between(distance, later))
+                    } else {
+                        apart(places, |distance| memory.read(distance))
+                    }
                 };
+                out = hear(&self.memory, heard);
+                if self.swings {
+                    late = apart(round, |distance| self.late.read(distance));
+                    // Takes the late sound away from where it would be, and adds it later.
+                    let swung = self.swung.each_mut().map(Distance::next_sample);
+                    let [from, to] = [heard, swung].map(|places| hear(&self.late, places));
+                    out = [0, 1].map(|side| out[side] + (to[side] - from[side]));
+                }
             }
 
             let strength = self.strength.next_sample();
@@ -391,18 +465,41 @@ impl Sound {
 
             // The first echo is what goes in now, so only the later ones are filtered.
             let repeats = self.repeats.next_sample();
-            let [again_left, again_right] = self.filtered.map(|side| side * repeats);
-            let straight = [*left + again_left, *right + again_right];
-            let crossed = [0.5 * *left + 0.5 * *right + again_right, again_left];
+            let again = self.filtered.map(|side| side * repeats);
             let side_to_side = self.side_to_side.next_sample();
-            let mut new = mix(straight, crossed, side_to_side);
+            let mut new = circle([*left, *right], again, side_to_side);
+            let hold = if holds { self.hold.next_sample() } else { 0.0 };
             if holds {
                 // Exactly what is in the memory, so it can go round for ever. Mixing never
                 // makes anything louder.
                 let held = mix(echo, [echo[1], echo[0]], side_to_side);
-                new = mix(new.map(clean), held, self.hold.next_sample());
+                new = mix(new.map(clean), held, hold);
             }
             self.memory.write(new.map(clean));
+            if self.swings {
+                // What was on time is late the next time round, and the other way about.
+                let on_time = [0, 1].map(|side| echo[side] - late[side]);
+                for (filtered, echo) in self.late_filtered.iter_mut().zip(on_time) {
+                    *filtered = clean(*filtered + strength * (echo - *filtered));
+                }
+                let again = self.late_filtered.map(|side| side * repeats);
+                let input = [*left, *right];
+                let mut next = circle(input, again, side_to_side);
+                if holds {
+                    let held = mix(on_time, [on_time[1], on_time[0]], side_to_side);
+                    next = mix(next.map(clean), held, hold);
+                }
+                let part = self.late_part.next_sample();
+                // A bad sample is not in the memory, so it must not be here either.
+                self.late.write([0, 1].map(|side| {
+                    if new[side].is_finite() {
+                        clean(next[side] * part)
+                    } else {
+                        0.0
+                    }
+                }));
+                self.swings = !self.swung_is_back();
+            }
 
             let amount = self.amount.next_sample();
             *left += out[0] * amount;
@@ -413,6 +510,14 @@ impl Sound {
             self.heard = self.round;
         }
     }
+}
+
+/// What goes round next: the sound that comes in, and what came round before.
+fn circle([left, right]: [f32; 2], again: [f32; 2], side_to_side: f32) -> [f32; 2] {
+    let [again_left, again_right] = again;
+    let straight = [left + again_left, right + again_right];
+    let crossed = [0.5 * left + 0.5 * right + again_right, again_left];
+    mix(straight, crossed, side_to_side)
 }
 
 /// All of `from` when `part` is 0, and all of `to` when it is 1.
@@ -573,6 +678,11 @@ impl Distance {
         (self.from, self.to, part)
     }
 
+    /// Where it is, if it is not moving and is not about to.
+    fn rests(&self) -> Option<usize> {
+        (self.done >= self.length && self.to == self.wanted).then_some(self.to)
+    }
+
     /// The longest that is still heard, or soon will be.
     pub(crate) fn longest(&self) -> usize {
         let old = if self.done < self.length {
@@ -601,13 +711,27 @@ fn descriptor() -> DeviceDescriptor {
         curve,
         smoothing_ms: GLIDE_MS,
     };
-    let times = ["1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2"];
+    // Songs store the place in this list, so new ones go at the end.
+    let times = [
+        "1/16",
+        "1/8",
+        "1/8 dotted",
+        "1/4",
+        "1/4 dotted",
+        "1/2",
+        "1/8 triplet",
+        "1/4 triplet",
+        "1/16 dotted",
+        "5/16",
+        "7/16",
+    ];
     DeviceDescriptor {
         id: ID.into(),
         name: "Echo".into(),
         kind: DeviceKind::Effect,
         // In this order the Echo's card is narrowest, because its lists are in two columns
-        // both when it has two lines and when it has three.
+        // both when it has two lines and when it has three. Its two switches follow each
+        // other, so that they can share the room of one list.
         parameters: vec![
             control(
                 TIME,
@@ -652,6 +776,12 @@ fn descriptor() -> DeviceDescriptor {
                 "Sends the echoes to the left and right in turn.",
             ),
             control(
+                HOLD,
+                "Hold",
+                ParameterKind::Switch { default: false },
+                "Keeps what is in the echo going round without fading. New sound is not added to it.",
+            ),
+            control(
                 WOW,
                 "Wow",
                 ParameterKind::Number {
@@ -665,16 +795,16 @@ fn descriptor() -> DeviceDescriptor {
                 "How much the pitch of the echoes wavers, slowly up and down.",
             ),
             control(
+                SWING,
+                "Swing",
+                number("%", 0.0, 100.0, 0.0, Curve::Linear),
+                "Plays every second echo late, so the echoes roll instead of ticking evenly.",
+            ),
+            control(
                 NUDGE,
                 "Nudge",
                 number("ms", -NUDGE_MS, NUDGE_MS, 0.0, Curve::Linear),
                 "Plays every echo a little before or after the beat.",
-            ),
-            control(
-                HOLD,
-                "Hold",
-                ParameterKind::Switch { default: false },
-                "Keeps what is in the echo going round without fading. New sound is not added to it.",
             ),
         ],
     }

@@ -64,6 +64,25 @@ const ECHO: &[EffectPreset] = &[
             (echo::TONE, 1_800.0),
         ],
     ),
+    preset(
+        6,
+        "Rolling",
+        &[
+            (echo::TIME, 1.0),
+            (echo::SWING, 67.0),
+            (echo::REPEATS, 55.0),
+            (echo::AMOUNT, 35.0),
+        ],
+    ),
+    preset(
+        7,
+        "Five steps",
+        &[
+            (echo::TIME, 9.0),
+            (echo::REPEATS, 50.0),
+            (echo::AMOUNT, 35.0),
+        ],
+    ),
 ];
 
 /// Type is Cut highs, Cut lows or Keep middle.

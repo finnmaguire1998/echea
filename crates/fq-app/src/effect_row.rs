@@ -7,7 +7,7 @@ use fq_devices::{
     effect_presets::{EffectPreset, effect_presets},
     filter, reverb, tone, utility,
 };
-use fq_engine::device::{Device, DeviceDescriptor, DeviceKind};
+use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterKind};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
 use fq_ui::{
     icon::Icon,
@@ -30,6 +30,9 @@ const UNKNOWN: &str = "This version of Echea cannot play this effect. It is kept
 pub const FULL: &str = "A track can have 8 effects for now.";
 /// Says the same as [`Song::MOST_ECHOES_AND_REVERBS`].
 pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
+/// Three lines of three. With more controls than this, two switches that follow each other
+/// share the room of one, so that the card is no wider.
+const MOST_CELLS: usize = 9;
 /// What the list calls a setting that this version does not have.
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
@@ -216,7 +219,8 @@ impl EffectCard {
                 let pictures = pictures.into_iter().collect();
                 // Tone's three dials are the reason to have it, so they are large.
                 let large = &*device.id == tone::ID;
-                let cells = device.parameters.iter().map(|parameter| {
+                let parameters = device.parameters.iter();
+                let cells = parameters.map(|parameter| {
                     let (cell, control) = if large && parameter.main {
                         Cell::main(tree, card, &device.id, parameter, &parameter.name)
                     } else {
@@ -225,8 +229,17 @@ impl EffectCard {
                     shown.controls.push(control);
                     cell
                 });
+                let mut cells: Vec<_> = cells.collect();
+                if cells.len() > MOST_CELLS {
+                    let is_switch =
+                        |p: &ParameterDescriptor| matches!(p.kind, ParameterKind::Switch { .. });
+                    let mut pairs = device.parameters.windows(2);
+                    if let Some(first) = pairs.position(|pair| pair.iter().all(is_switch)) {
+                        Cell::pair(&mut cells, first);
+                    }
+                }
                 Body::Controls {
-                    cells: cells.collect(),
+                    cells,
                     pictures,
                     blocks: Vec::new(),
                     more: false,

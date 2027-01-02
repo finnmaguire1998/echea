@@ -92,7 +92,19 @@ const LONGER: f32 = 10_000.0;
 const FALL_STEPS: usize = 28;
 
 /// How long each of [`echo::TIME`]'s choices is, in beats.
-const ECHO_BEATS: [f32; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
+const ECHO_BEATS: [f32; 11] = [
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    1.5,
+    2.0,
+    1.0 / 3.0,
+    2.0 / 3.0,
+    0.375,
+    1.25,
+    1.75,
+];
 const LAST_BEAT: f32 = 4.0;
 /// Where the first and the last beat of that picture are.
 const FIRST_AT: f32 = 0.04;
@@ -104,7 +116,15 @@ const ROOM_SECONDS: f32 = 12.5;
 const ROOM_STEPS: usize = 60;
 /// How long the choices of [`reverb::WAIT_AS`] are after the first, in seconds. The picture
 /// does not know the tempo, so this is at 120 beats a minute.
-const ROOM_WAITS: [f32; 4] = [0.031_25, 0.062_5, 0.125, 0.25];
+const ROOM_WAITS: [f32; 7] = [
+    0.031_25,
+    0.062_5,
+    0.125,
+    0.25,
+    1.0 / 12.0,
+    0.187_5,
+    1.0 / 6.0,
+];
 
 /// How long a drum's picture is, in seconds. The start of it is stretched, because that is
 /// where the most happens.
@@ -822,15 +842,21 @@ fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Ve
     let again = value(echo::REPEATS) / 100.0;
     let amount = value(echo::AMOUNT) / 100.0;
     let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
+    // Every second echo is late by up to half of the first wait.
+    let swing = 0.5 * value(echo::SWING) / 100.0;
     // The beat and the height of each echo, when they wait for these times in turn.
     let echoes = |waits: [f32; 2]| {
         let mut echoes = Vec::new();
         let (mut beat, mut level) = (waits[0], amount);
-        for wait in waits.into_iter().cycle().skip(1) {
-            if beat > LAST_BEAT {
+        let late = [swing * waits[0], 0.0].into_iter().cycle();
+        for (wait, late) in waits.into_iter().cycle().skip(1).zip(late) {
+            // A little more, because thirds of a beat are not exact.
+            if beat > LAST_BEAT + 0.001 {
                 break;
             }
-            echoes.push([beat, level]);
+            if beat + late <= LAST_BEAT + 0.001 {
+                echoes.push([beat + late, level]);
+            }
             beat += wait;
             level *= again;
         }
@@ -853,7 +879,13 @@ fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Ve
     }
     // The louder of two at the same time hides the other.
     all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(b[1].total_cmp(&a[1])));
-    all.dedup_by_key(|echo| echo[0]);
+    all.dedup_by(|next, kept| {
+        let same = next[0] - kept[0] < 0.001;
+        if same {
+            kept[1] = kept[1].max(next[1]);
+        }
+        same
+    });
     let echoes = all.into_iter().map(|[beat, level]| [at(beat), level]);
     let bars = std::iter::once([at(0.0), 1.0]).chain(echoes).collect();
     (Drawing::Bars(bars), points)
@@ -1365,6 +1397,44 @@ mod tests {
         let beat = (LAST_AT - FIRST_AT) / LAST_BEAT;
         for (point, at) in points.iter().zip([1.0, 2.0]) {
             assert!((point.at[0] - FIRST_AT - at * beat).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn a_swung_echo_shows_where_it_is_heard() {
+        let mut test = Test::new(Picture::Echo);
+        let beats = |test: &Test| {
+            let Drawing::Bars(bars) = test.draw().0 else {
+                panic!("echoes are bars");
+            };
+            let beat = (LAST_AT - FIRST_AT) / LAST_BEAT;
+            let places = bars.iter().map(|[x, _]| (x - FIRST_AT) / beat);
+            places
+                .map(|at| (at * 1_000.0).round() / 1_000.0)
+                .collect::<Vec<_>>()
+        };
+        test.values.insert(echo::TIME.0, 3.0);
+        test.values.insert(echo::SWING.0, 50.0);
+        assert_eq!(beats(&test), [0.0, 1.25, 2.0, 3.25, 4.0]);
+        // The points stay on the bars that they set.
+        let (drawing, points) = test.draw();
+        let Drawing::Bars(bars) = drawing else {
+            panic!("echoes are bars");
+        };
+        assert_eq!([points[0].at, points[1].at], [bars[1], bars[2]]);
+        // Each side is late by its own time. This is a half on the right.
+        test.values.insert(echo::RIGHT_TIME.0, 6.0);
+        assert_eq!(beats(&test), [0.0, 1.25, 2.0, 2.5, 3.25, 4.0]);
+        // In turn, only those on the left are late.
+        test.values.insert(echo::RIGHT_TIME.0, 2.0);
+        test.values.insert(echo::SIDE_TO_SIDE.0, 1.0);
+        assert_eq!(beats(&test), [0.0, 1.25, 1.5, 2.75, 3.0]);
+        // Both points are there for every time.
+        test.values.insert(echo::SWING.0, 100.0);
+        for (time, right) in (0..11).flat_map(|time| (0..12).map(move |right| (time, right))) {
+            test.values.insert(echo::TIME.0, time as f32);
+            test.values.insert(echo::RIGHT_TIME.0, right as f32);
+            assert_eq!(test.draw().1.len(), 2);
         }
     }
 

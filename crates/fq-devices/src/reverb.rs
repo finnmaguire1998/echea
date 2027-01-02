@@ -33,7 +33,7 @@ pub const AMOUNT: ParameterId = ParameterId(8);
 const CONTROLS: usize = 8;
 const LONGEST_WAIT_MS: f32 = 200.0;
 /// How many beats each choice of Wait as lasts, after the first.
-const BEATS: [f64; 4] = [0.0625, 0.125, 0.25, 0.5];
+const BEATS: [f64; 7] = [0.0625, 0.125, 0.25, 0.5, 1.0 / 6.0, 0.375, 1.0 / 3.0];
 const LONGEST_BEATS: f64 = 0.5;
 
 /// Fewer ring more, and take longer until a click sounds like a room.
@@ -735,7 +735,17 @@ fn descriptor() -> DeviceDescriptor {
         curve,
         smoothing_ms: GLIDE_MS,
     };
-    let waits = ["Milliseconds", "1/64", "1/32", "1/16", "1/8"];
+    // Songs store the place in this list, so new ones go at the end.
+    let waits = [
+        "Milliseconds",
+        "1/64",
+        "1/32",
+        "1/16",
+        "1/8",
+        "1/16 triplet",
+        "1/16 dotted",
+        "1/8 triplet",
+    ];
     DeviceDescriptor {
         id: ID.into(),
         name: "Reverb".into(),

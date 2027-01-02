@@ -132,8 +132,23 @@ impl Test {
         let (_, popup) = self.studio.tree.popup().expect("the menu is open");
         match by {
             Mouse => {
-                let point = [popup.x + 20.0, popup.y + 4.0 + 26.0 * (item as f32 + 0.5)];
+                let middle = 26.0 * (item as f32 + 0.5);
+                let count = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
+                let hidden = (26.0 * count.len() as f32 + 8.0 - popup.h).max(0.0);
+                // A list that is longer than the window scrolls. From its top, go down until
+                // the item shows.
+                let down = (middle + 21.0 - popup.h).clamp(0.0, hidden);
+                if hidden > 0.0 {
+                    let point = [popup.x + 20.0, popup.y + 20.0];
+                    for delta in [-10_000.0, down] {
+                        let delta = [0.0, delta];
+                        self.send(Event::Scroll { point, delta });
+                    }
+                }
+                let point = [popup.x + 20.0, popup.y + 4.0 + middle - down];
                 self.drag(point, point);
+                // The cards may have scrolled, which the next frame shows.
+                self.studio.layout(self.size, &mut self.text);
             }
             Keyboard => {
                 // The arrows pass over whatever is faint, so go there and look.
@@ -208,7 +223,7 @@ impl Test {
         // The controls are those of the chosen device, with its values.
         let place = self.shown_place();
         let count = self.studio.sound_panel.controls().count();
-        assert_eq!(count == 9, place.is_some());
+        assert_eq!(count == 10, place.is_some());
         if let Some(place) = place {
             let controls = self.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
