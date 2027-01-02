@@ -25,6 +25,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+- With a sound interface that has more than two outputs, send a track or the metronome to outputs 3 and 4, and so on. While those are not there, everything plays on Main, and your choice is kept.
 
 ## MIDI files
 
@@ -46,6 +47,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
+- Send the clicks to other outputs of a sound interface, in the menu beside the metronome. A drummer can then hear them while the room does not. This Mac remembers the choice.
 - See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
 - Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
@@ -82,6 +84,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Balance every track in one place, with a strip for each and one for the whole song.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
+- Choose which outputs each track plays on, at the bottom of its strip. An export has every track, wherever it plays.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
 ## Timeline

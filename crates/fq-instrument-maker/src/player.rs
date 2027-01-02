@@ -404,8 +404,8 @@ fn make_render(bands: Sender<Band>) -> MakeRender {
         );
         // Nobody wants it if the device is not needed any more.
         let _ = bands.send(band);
-        Box::new(move |left, right, time| {
-            clock.set(time);
+        Box::new(move |left, right, extra| {
+            clock.set(extra.time);
             engine.render(left, right);
         })
     })

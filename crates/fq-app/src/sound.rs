@@ -702,6 +702,7 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.band.set_metronome(on);
             link.band.set_click_gain(self.clicks.level);
+            link.band.set_click_output(self.clicks.output);
             link.unsent = true;
         }
         self.send(song);
@@ -1467,6 +1468,7 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.band.collect_garbage();
             link.unsent |= link.band.end_count();
+            link.unsent |= link.band.outputs_changed();
         }
         self.remove_failed();
         self.follow_file();
@@ -1575,6 +1577,8 @@ impl<O: Output> Sound<O> {
             return;
         };
         self.problem = None;
+        band.use_more_outputs();
+        band.set_click_output(self.clicks.output);
         band.set_metronome(self.clicks_with_song());
         band.set_click_gain(self.clicks.level);
         band.set_solo_pads(self.solo_pads.clone());
@@ -1712,9 +1716,9 @@ fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
         });
         // Nobody wants it if the device is not needed any more.
         let _ = bands.send(band);
-        Box::new(move |left, right, time| {
-            clock.set(time);
-            engine.render(left, right);
+        Box::new(move |left, right, extra| {
+            clock.set(extra.time);
+            engine.render_all(left, right, extra.more);
         })
     })
 }
@@ -1836,7 +1840,7 @@ mod tests {
     use super::fragile::BROKEN;
     use fq_engine::player::PatternError;
     use fq_model::{ClipTimes, Command, ControlId, LoopRange, Note, Track};
-    use fq_platform::audio::{AudioOutput, RenderFn};
+    use fq_platform::audio::{AudioOutput, Extra, RenderFn};
     use fq_platform::{control, outputs::OutputId};
     use fq_time::bar_start;
 
@@ -1851,7 +1855,11 @@ mod tests {
         /// Plays one block.
         fn play(&mut self) {
             let (mut left, mut right) = ([0.0; 64], [0.0; 64]);
-            self.1.as_mut().unwrap()(&mut left, &mut right, 0);
+            let extra = Extra {
+                time: 0,
+                more: &mut [],
+            };
+            self.1.as_mut().unwrap()(&mut left, &mut right, extra);
         }
     }
 
@@ -1913,7 +1921,11 @@ mod tests {
             let (mut left, mut right) = (vec![0.0; blocks * 256], vec![0.0; blocks * 256]);
             let mut render = self.0.borrow_mut();
             for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
-                render.as_mut().unwrap()(left, right, 0);
+                let extra = Extra {
+                    time: 0,
+                    more: &mut [],
+                };
+                render.as_mut().unwrap()(left, right, extra);
             }
             (left, right)
         }
@@ -2034,11 +2046,19 @@ mod tests {
         fn start(&mut self, config: StreamConfig, mut render: MakeRender) {
             let hushed = move |config| {
                 let mut render = render(config);
-                Box::new(move |left: &mut [f32], right: &mut [f32], time| {
-                    render(left, right, time);
-                    left.fill(0.0);
-                    right.fill(0.0);
-                }) as RenderFn
+                Box::new(
+                    move |left: &mut [f32], right: &mut [f32], extra: Extra<'_>| {
+                        let Extra { time, more } = extra;
+                        let all = Extra {
+                            time,
+                            more: &mut *more,
+                        };
+                        render(left, right, all);
+                        left.fill(0.0);
+                        right.fill(0.0);
+                        more.fill(0.0);
+                    },
+                ) as RenderFn
             };
             self.0.start(config, Box::new(hushed));
         }

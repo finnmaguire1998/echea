@@ -32,14 +32,16 @@ const FORMAT: &str = "freequency";
 /// had no movements of the pedal and the wheels. In version 11 no pad had a sound file. In
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
-/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-const VERSION: u32 = 18;
+/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks. In
+/// version 18 every track played on the first pair of outputs.
+const VERSION: u32 = 19;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
 /// it. Real songs never do, and this leaves plenty until [`LARGEST_ID`].
 const HIGH_ID: u64 = 1 << 52;
-/// The only place that a track's sound can go in this version.
+/// Where a track's sound goes unless someone chose another pair of outputs. Those are named by
+/// their channels, such as "3-4".
 const MAIN_OUTPUT: &str = "main";
 
 /// Times are in ticks, with 80,640 to a quarter note. A song is always in 4/4 in this
@@ -99,6 +101,26 @@ pub struct InfoData {
     #[serde(default)]
     pan: f32,
     muted: bool,
+    /// Always there in a song, and in a journal from version 20 on.
+    output: Option<String>,
+}
+
+/// What a pair of outputs is called in a file.
+fn output_text(output: u8) -> String {
+    match u32::from(output) * 2 {
+        0 => MAIN_OUTPUT.into(),
+        before => format!("{}-{}", before + 1, before + 2),
+    }
+}
+
+/// The pair of outputs that a track in a file has, if this version can use it.
+fn read_output(track: &Value) -> Option<u8> {
+    output_of(track.get("output")?.as_str()?)
+}
+
+/// The pair of outputs with this name.
+fn output_of(text: &str) -> Option<u8> {
+    (0..TrackInfo::OUTPUTS).find(|output| output_text(*output) == text)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -117,7 +139,6 @@ pub struct TrackData {
     pads: Vec<PadData>,
     /// The group it belongs to. Always `null` for now.
     parent: Option<u64>,
-    output: String,
     active_lane: u64,
     /// Takes. There is always one for now.
     lanes: Vec<LaneData>,
@@ -548,6 +569,7 @@ impl InfoData {
             volume_db: info.volume_db,
             pan: info.pan,
             muted: info.muted,
+            output: Some(output_text(info.output)),
         }
     }
 
@@ -559,6 +581,10 @@ impl InfoData {
             volume_db: self.volume_db,
             pan: self.pan,
             muted: self.muted,
+            output: match self.output {
+                Some(output) => output_of(&output)?,
+                None => 0,
+            },
         };
         (self.id < LARGEST_ID).then_some((TrackId::new(self.id), info))
     }
@@ -906,7 +932,6 @@ impl TrackData {
                 .map(|(id, pad)| PadData::new(id, pad))
                 .collect(),
             parent: None,
-            output: MAIN_OUTPUT.into(),
             active_lane: 0,
             lanes: vec![LaneData {
                 id: 0,
@@ -922,16 +947,14 @@ impl TrackData {
     /// `None` if this version cannot use all of it. A track from before version 3
     /// gets a synth with the default sound and the id `new`.
     pub fn parts(self, new: DeviceId) -> Option<(TrackId, Track)> {
+        self.info.output.as_ref()?;
         let (id, info) = self.info.parts()?;
         let instrument = match self.instrument {
             Some(instrument) => instrument.parts()?,
             None => Instrument::default(),
         };
         let [lane] = <[LaneData; 1]>::try_from(self.lanes).ok()?;
-        let known = self.parent.is_none()
-            && self.output == MAIN_OUTPUT
-            && self.slots.is_empty()
-            && self.active_lane == lane.id;
+        let known = self.parent.is_none() && self.slots.is_empty() && self.active_lane == lane.id;
         let mut track = instrument.track(info, new);
         for effect in self.effects {
             let (id, effect) = effect.parts()?;
@@ -1890,7 +1913,7 @@ impl Reader {
             && has_notes
             && sounds.is_none_or(Value::is_array)
             && value.get("parent") == Some(&Value::Null)
-            && value.get("output") == Some(&json!(MAIN_OUTPUT))
+            && read_output(value).is_some()
             && value.get("slots") == Some(&json!([]))
             && active.is_some_and(|id| lane.and_then(|lane| lane.get("id")) == Some(id));
         if !known && let Some(name) = self.name() {
@@ -1930,7 +1953,8 @@ impl Reader {
             }
         };
         let has_pan = self.has_pan || value.get("pan").is_some();
-        let (info, bad) = read_info(value, usual, has_pan);
+        let (mut info, bad) = read_info(value, usual, has_pan);
+        info.output = read_output(value).unwrap_or(0);
         if !bad.is_empty() {
             self.problems.push(format!(
                 "“{}” is missing its {}, so it has the usual one.",
@@ -2196,6 +2220,7 @@ impl Reader {
             volume_db: 0.0,
             pan: 0.0,
             muted: false,
+            output: 0,
         };
         // The limits are those of a track.
         let (info, mut bad) = read_info(value, usual, true);

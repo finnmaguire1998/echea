@@ -45,6 +45,7 @@ impl PadInfo {
             volume_db: self.volume_db,
             pan: self.pan,
             muted: self.muted,
+            output: 0,
         };
         let info = info.checked().map_err(|_| EditError::BadPad)?;
         if self.note > crate::MIDI_MAX {

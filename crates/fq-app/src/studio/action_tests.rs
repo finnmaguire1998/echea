@@ -267,6 +267,9 @@ fn check_every_button(t: &mut Test) {
     left_out.push(t.studio.instruments.add_folder());
     // The sound output is a list of values too, of whatever is plugged in.
     left_out.push(t.studio.ids.output);
+    // And so is where each track plays.
+    let strips = 0..t.names().len();
+    left_out.extend(strips.map(|place| t.studio.mixer.strip(place).output));
     // How that tab plays files.
     let instruments = &t.studio.instruments;
     // How the files are heard is chosen in their own menu.
@@ -327,6 +330,11 @@ fn check_every_button(t: &mut Test) {
         }
         for action in actions {
             let meaning = t.studio.meaning(id, &action);
+            // Where the clicks play is a list of values as well.
+            if matches!(action, Action::Chosen(CLICK_OUTPUTS..)) && id == t.studio.ids.click_menu {
+                assert_eq!(meaning, None);
+                continue;
+            }
             let is_title = |(menu, item)| (id, &action) == (menu, &Action::Chosen(item));
             if titles.iter().copied().any(is_title) {
                 assert_eq!(meaning, None);

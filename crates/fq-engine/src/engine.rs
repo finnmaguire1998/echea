@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::plan::{InstalledNode, Node, NodeId, RenderPlan, StereoMut};
 use crate::spsc::{Consumer, Producer, channel};
@@ -79,7 +79,12 @@ pub struct Engine {
     pool: Option<Pool>,
     /// See [`Controller::bad_samples`].
     bad_samples: Arc<AtomicU64>,
+    /// See [`Controller::more_pairs`]. [`UNKNOWN`] before the first block.
+    more_pairs: Arc<AtomicUsize>,
 }
+
+/// Nothing has been rendered yet.
+const UNKNOWN: usize = usize::MAX;
 
 /// Sends plans to an [`Engine`]. It must not be used on the audio thread.
 pub struct Controller {
@@ -89,6 +94,7 @@ pub struct Controller {
     outgoing: Producer<Box<Performance>>,
     garbage: Consumer<Box<Performance>>,
     bad_samples: Arc<AtomicU64>,
+    more_pairs: Arc<AtomicUsize>,
 }
 
 /// What the controller knows about a node in the last submitted plan.
@@ -125,6 +131,7 @@ impl Engine {
         let (plans_in, plans_out) = channel(QUEUE_CAPACITY);
         let (garbage_in, garbage_out) = channel(QUEUE_CAPACITY);
         let bad_samples = Arc::new(AtomicU64::new(0));
+        let more_pairs = Arc::new(AtomicUsize::new(UNKNOWN));
         let engine = Engine {
             max_frames,
             current: None,
@@ -133,6 +140,7 @@ impl Engine {
             outgoing: garbage_in,
             pool: (!workers.is_empty()).then(|| Pool::new(workers)),
             bad_samples: Arc::clone(&bad_samples),
+            more_pairs: Arc::clone(&more_pairs),
         };
         let controller = Controller {
             max_frames,
@@ -140,6 +148,7 @@ impl Engine {
             outgoing: plans_in,
             garbage: garbage_out,
             bad_samples,
+            more_pairs,
         };
         (engine, controller)
     }
@@ -166,7 +175,22 @@ impl Engine {
     /// is longer, the rest of it is silent. Every sample is a finite number.
     #[cfg_attr(feature = "rtsan", rtsan_standalone::nonblocking)]
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.render_all(left, right, &mut []);
+    }
+
+    /// As [`render`](Self::render), for a device with more outputs. `more` holds the further
+    /// pairs one after another: the left of the first, its right, the left of the second,
+    /// and so on. Each side is as long as `left`. A pair that the plan has nothing for is
+    /// silent, and what the plan has for a pair that is not here is not heard.
+    #[cfg_attr(feature = "rtsan", rtsan_standalone::nonblocking)]
+    pub fn render_all(&mut self, left: &mut [f32], right: &mut [f32], more: &mut [f32]) {
         self.swap_plans();
+        more.fill(0.0);
+        let length = left.len();
+        if let Some(pairs) = more.len().checked_div(2 * length) {
+            // Relaxed: this number stands alone.
+            self.more_pairs.store(pairs, Ordering::Relaxed);
+        }
         let frames = left.len().min(right.len());
         // `frames` is at most either length, so these cannot panic.
         let (left, left_rest) = left.split_at_mut(frames);
@@ -181,7 +205,7 @@ impl Engine {
         // `new` rules out a length of 0, which would panic.
         let left = left.chunks_mut(self.max_frames);
         let right = right.chunks_mut(self.max_frames);
-        let mut bad = 0;
+        let (mut bad, mut done) = (0, 0);
         for (left, right) in left.zip(right) {
             let mut block = StereoMut { left, right };
             let output = block.reborrow();
@@ -189,9 +213,12 @@ impl Engine {
                 Some(pool) => pool.render(&mut current.plan, &mut current.nodes, output),
                 None => current.plan.render(&mut current.nodes, output),
             }
+            current.plan.copy_more(more, length, done, block.len());
+            done += block.len();
             // Nothing may change the sound after this.
             bad += silence_bad_samples(block.left) + silence_bad_samples(block.right);
         }
+        bad += silence_bad_samples(more);
         if bad > 0 {
             // Relaxed: this number stands alone.
             self.bad_samples.fetch_add(bad, Ordering::Relaxed);
@@ -369,6 +396,14 @@ impl Controller {
         self.bad_samples.load(Ordering::Relaxed)
     }
 
+    /// How many further pairs of outputs the last block had room for. `None` before the first
+    /// block.
+    pub fn more_pairs(&self) -> Option<usize> {
+        // Relaxed: this number stands alone.
+        let pairs = self.more_pairs.load(Ordering::Relaxed);
+        (pairs != UNKNOWN).then_some(pairs)
+    }
+
     /// Frees retired plans and nodes. Returns how many were freed, counting each
     /// plan and each node as one.
     ///
@@ -456,7 +491,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::nodes::{Mix, Sine, Synth};
-    use crate::plan::{GraphSpec, Stereo, compile};
+    use crate::plan::{CompileError, GraphSpec, Stereo, compile, compile_with_more};
 
     /// Counts how often the current thread allocates or frees memory.
     struct CountingAllocator;
@@ -1063,5 +1098,73 @@ pub(crate) mod tests {
         freed += control.collect_garbage();
         // Each new plan replaced one, and the only node was always carried over.
         assert_eq!(freed, swaps);
+    }
+
+    #[test]
+    fn each_pair_of_outputs_gets_what_was_sent_to_it_and_nothing_else() {
+        const LENGTH: usize = 300;
+        let ids = [0, 1, 2].map(NodeId);
+        let spec = GraphSpec {
+            nodes: ids.iter().map(|id| (*id, vec![])).collect(),
+            output: ids[0],
+        };
+        // Pairs 0 and 2 of the further ones. Nothing goes to pair 1, and there is no pair 9.
+        let more = [(0, ids[1]), (2, ids[2]), (9, ids[1])];
+        for workers in [0, 2] {
+            std::thread::scope(|scope| {
+                let (sender, handles) = std::sync::mpsc::channel();
+                for _ in 0..workers {
+                    let sender = sender.clone();
+                    scope.spawn(move || {
+                        let (handle, mut worker) = WorkerHandle::for_this_thread();
+                        sender.send(handle).unwrap();
+                        worker.run();
+                    });
+                }
+                let handles = handles.iter().take(workers).collect();
+                let (mut engine, mut control) = Engine::with_workers(128, handles);
+                let plan = compile_with_more(&spec, &more, 128).unwrap();
+                let starts = [1.0, 10_001.0, 20_001.0];
+                let nodes = ids.iter().zip(starts);
+                let nodes =
+                    nodes.map(|(id, start)| (*id, Box::new(Counter(start)) as Box<dyn Node>));
+                control.submit(plan, nodes.collect()).unwrap();
+                let (mut left, mut right) = ([9.0; LENGTH], [9.0; LENGTH]);
+                let mut more = [9.0; 6 * LENGTH];
+                let calls = heap_calls(|| engine.render_all(&mut left, &mut right, &mut more));
+                assert_eq!(calls, 0);
+                let ramp = |start: f32| (0..LENGTH).map(move |i| start + i as f32);
+                let silence = || std::iter::repeat_n(0.0, LENGTH);
+                assert!(left.iter().copied().eq(ramp(1.0)));
+                assert_eq!(left, right);
+                for side in [0, 1] {
+                    let of =
+                        |pair: usize| more[(2 * pair + side) * LENGTH..][..LENGTH].iter().copied();
+                    assert!(of(0).eq(ramp(10_001.0)));
+                    assert!(of(1).eq(silence()));
+                    assert!(of(2).eq(ramp(20_001.0)));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_further_output_has_to_be_in_the_graph_and_has_no_bad_samples() {
+        let spec = GraphSpec {
+            nodes: vec![(NodeId(0), vec![])],
+            output: NodeId(0),
+        };
+        let missing = compile_with_more(&spec, &[(0, NodeId(5))], 64).err();
+        assert_eq!(missing, Some(CompileError::MissingNode(NodeId(5))));
+        let (mut engine, mut control) = Engine::new(64);
+        let mut more = [9.0; 128];
+        engine.render_all(&mut [0.0; 64], &mut [0.0; 64], &mut more);
+        assert_eq!(more, [0.0; 128], "there is no plan yet");
+        let plan = compile_with_more(&spec, &[(0, NodeId(0))], 64).unwrap();
+        let bad = Box::new(Tracked(f32::NAN, Arc::new(())));
+        control.submit(plan, vec![(NodeId(0), bad)]).unwrap();
+        engine.render_all(&mut [0.0; 64], &mut [0.0; 64], &mut more);
+        assert_eq!(more, [0.0; 128]);
+        assert_eq!(control.bad_samples(), 256);
     }
 }

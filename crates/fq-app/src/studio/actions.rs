@@ -982,7 +982,7 @@ impl<O: Output> Studio<O> {
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => Some(ActionId::ClickOnlyRecording),
+                _ => (item < CLICK_OUTPUTS).then_some(ActionId::ClickOnlyRecording),
             },
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)

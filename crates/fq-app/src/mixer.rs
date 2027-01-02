@@ -12,6 +12,7 @@ use fq_ui::{
     button::Button,
     fader::{self, Fader},
     look,
+    menu::MenuButton,
     meter::{self, Levels, Meter},
     slider::Slider,
     tree::{
@@ -21,13 +22,13 @@ use fq_ui::{
 };
 
 use crate::{
-    control,
+    control, more_outputs,
     shell::{MARGIN, Panel},
     song_area::draw_text,
     track_list::{mute_button, shorten},
 };
 
-const STRIP: f32 = 84.0;
+const STRIP: f32 = 88.0;
 const BETWEEN: f32 = 4.0;
 const PITCH: f32 = STRIP + BETWEEN;
 const MAIN: f32 = 96.0;
@@ -40,8 +41,10 @@ const BUTTON: f32 = 32.0;
 const VALUE: f32 = 18.0;
 /// Where the volume and its meter begin.
 const TOP: f32 = NAME + PAN + BUTTONS;
-/// The value, and the peak below it, which only Main has.
-const BOTTOM: f32 = 2.0 * VALUE;
+/// The value, and what is below it: the peak of Main, or where a track plays.
+const BOTTOM: f32 = 2.0 * (VALUE + RING);
+/// Room above and below the lowest row for the ring that shows where the keyboard is.
+const RING: f32 = 4.0;
 /// Between a volume and its meter.
 const APART: f32 = 4.0;
 const PAIR: f32 = fader::WIDTH + APART + meter::WIDTH;
@@ -51,7 +54,7 @@ const LINE: f32 = 1.0;
 /// Pan moves in steps of this many hundredths.
 const PAN_STEP: f64 = 1.0;
 /// How many widgets each strip has.
-const EACH: usize = 6;
+const EACH: usize = 7;
 
 /// What someone asked for. Tracks are given by their place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +67,8 @@ pub enum Request {
     Volume(usize, f32),
     /// From -1 on the left to 1 on the right.
     Pan(usize, f32),
+    /// Play on this pair of outputs.
+    Output(usize, u8),
     MainVolume(f32),
     /// Forget the highest level of the song.
     ClearPeak,
@@ -88,13 +93,20 @@ pub struct StripIds {
     pub mute: WidgetId,
     pub solo: WidgetId,
     pub fader: WidgetId,
+    pub output: WidgetId,
     pub meter: WidgetId,
 }
 
 impl StripIds {
     fn all(&self) -> [WidgetId; EACH] {
         [
-            self.name, self.pan, self.mute, self.solo, self.fader, self.meter,
+            self.name,
+            self.pan,
+            self.mute,
+            self.solo,
+            self.fader,
+            self.output,
+            self.meter,
         ]
     }
 }
@@ -131,6 +143,7 @@ impl Mixer {
                 mute: tree.add(strips_area, mute_button(false).width(BUTTON)),
                 solo: tree.add(strips_area, solo_button(false)),
                 fader: tree.add(strips_area, Fader::new("Volume", 0.0)),
+                output: tree.add(strips_area, output_menu()),
                 meter: tree.add(strips_area, Meter::default()),
             })
             .collect();
@@ -181,6 +194,7 @@ impl Mixer {
         song: &Song,
         chosen: TrackId,
         solo: &BTreeSet<TrackId>,
+        more_pairs: u8,
     ) {
         let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
         if ids != self.ids {
@@ -200,6 +214,16 @@ impl Mixer {
             *get::<Button>(tree, strip.mute) = mute;
             *get::<Button>(tree, strip.solo) = solo_button(solo.contains(&id));
             get::<Fader>(tree, strip.fader).set_value(info.volume_db.into());
+            let items = more_outputs::items("", info.output, more_pairs);
+            let menu = get::<MenuButton>(tree, strip.output);
+            if menu.items() != items {
+                menu.set_items(items);
+            }
+            // One that the device does not have comes after all those that it has.
+            let place = info.output.min(more_pairs.saturating_add(1));
+            menu.set_chosen(Some(place.into()));
+            menu.set_shows(Some(more_outputs::short_name(info.output)));
+            menu.set_faint(info.output > more_pairs);
         }
         get::<Fader>(tree, self.main.fader).set_value(song.main_volume_db().into());
         let strips = get::<Strips>(tree, self.strips_area);
@@ -263,6 +287,9 @@ impl Mixer {
             }
             Action::ValueChanged(pan) if id == strip.pan => {
                 Some(Request::Pan(place, (pan / 100.0) as f32))
+            }
+            Action::Chosen(item) if id == strip.output => {
+                Some(Request::Output(place, u8::try_from(item).ok()?))
             }
             Action::Submitted if id == strip.pan => Some(Request::Pan(place, 0.0)),
             _ => None,
@@ -384,6 +411,12 @@ fn solo_button(on: bool) -> Button {
     }
 }
 
+/// Which outputs a track plays on.
+fn output_menu() -> MenuButton {
+    MenuButton::choice("Output", Vec::new(), None)
+        .about("Where this track plays: with the rest of the song, or on other outputs.")
+}
+
 /// Text in the middle of an area.
 fn centred(scene: &mut Scene, text: &TextLayout, area: Rect, color: fq_gfx::Color) {
     let spare = (area.w - text.width()).max(0.0);
@@ -414,7 +447,7 @@ impl Widget for Area {
         ctx.layout_child(meter, Size::new(meter::WIDTH, height));
         ctx.place_child(meter, left + fader::WIDTH + APART, TOP);
         ctx.layout_child(peak, Size::new(MAIN, VALUE));
-        ctx.place_child(peak, main, max.h - VALUE);
+        ctx.place_child(peak, main, max.h - VALUE - RING);
         if self
             .shaped
             .as_ref()
@@ -499,7 +532,7 @@ impl Widget for Strips {
             if x + STRIP <= 0.0 || x >= max.w {
                 continue;
             }
-            let [name, pan, mute, solo, fader, meter] = *strip else {
+            let [name, pan, mute, solo, fader, output, meter] = *strip else {
                 continue;
             };
             let mut put = |id, left, top, w, h| {
@@ -515,6 +548,8 @@ impl Widget for Strips {
             put(solo, second, top, BUTTON, look::CONTROL_HEIGHT);
             let left = (STRIP - PAIR) / 2.0;
             put(fader, left, TOP, fader::WIDTH, height);
+            let (edge, top) = (2.0 * EDGE, max.h - VALUE - RING);
+            put(output, edge, top, STRIP - 2.0 * edge, VALUE);
             put(
                 meter,
                 left + fader::WIDTH + APART,

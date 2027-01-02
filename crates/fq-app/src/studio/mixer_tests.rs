@@ -20,12 +20,12 @@ impl Test {
         );
     }
 
-    fn strip(&self, place: usize) -> StripIds {
+    pub fn strip(&self, place: usize) -> StripIds {
         self.studio.mixer.strip(place)
     }
 
     /// Three tracks called A, B and C, with B chosen, and the Mixer open.
-    fn mixing() -> Self {
+    pub fn mixing() -> Self {
         let mut t = Self::with_three();
         t.show_mixer();
         t
@@ -315,7 +315,8 @@ fn tab_goes_through_the_chosen_strip_and_then_main() {
     let mut t = Test::mixing();
     let strip = t.strip(1);
     let main = t.studio.mixer.main();
-    for id in [strip.pan, strip.mute, strip.solo, strip.fader, main.fader] {
+    let strip = [strip.pan, strip.mute, strip.solo, strip.fader, strip.output];
+    for id in strip.into_iter().chain([main.fader]) {
         t.key(Key::Tab);
         assert_eq!(t.focused(), Some(id));
     }

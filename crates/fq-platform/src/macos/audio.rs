@@ -30,8 +30,8 @@ use objc2_core_audio_types::*;
 use super::hardware::{Claim, CoreAudio, Hardware};
 use super::thread::{FlushDenormals, HostClock, Workgroup};
 use crate::audio::{
-    AudioError, AudioEvent, AudioOutput, Channels, Meter, RateChange, RenderFn, StreamConfig,
-    StreamStats, copy_to_channels, frames_to_nanos, render_in_blocks,
+    AudioError, AudioEvent, AudioOutput, Channels, MORE_PAIRS, Meter, RateChange, RenderFn,
+    StreamConfig, StreamStats, copy_to_channels, frames_to_nanos, render_in_blocks,
 };
 use crate::audio_group::AudioGroup;
 use crate::outputs::OutputId;
@@ -188,6 +188,7 @@ impl AudioOutput for CoreAudioOutput {
         shared.renderer.install(Renderer {
             render,
             scratch: vec![0.0; accepted.buffer_frames as usize * 2].into(),
+            more: vec![0.0; accepted.buffer_frames as usize * 2 * MORE_PAIRS].into(),
             sample_rate: accepted.sample_rate,
         })?;
         let session =
@@ -347,6 +348,9 @@ struct Renderer {
     render: RenderFn,
     /// Half for the left and half for the right.
     scratch: Box<[f32]>,
+    /// As much again for each further pair of outputs. There is room for the most, because
+    /// the stream can move to a device with more of them.
+    more: Box<[f32]>,
     sample_rate: u32,
 }
 
@@ -502,12 +506,16 @@ unsafe extern "C-unwind" fn io_proc(
         // Letting a panic continue into CoreAudio would end the whole program.
         // The panic itself allocates and prints, so this one block may be late.
         let result = catch_unwind(AssertUnwindSafe(|| {
+            // A channel without a partner stays silent.
+            let pairs = (total / 2).saturating_sub(1).min(MORE_PAIRS);
+            let room = pairs * renderer.scratch.len();
+            let more = renderer.more.get_mut(..room).unwrap_or_default();
             render_in_blocks(
                 &mut *renderer.render,
-                &mut renderer.scratch,
+                (&mut renderer.scratch, more),
                 frames,
                 (time, sample_rate),
-                |offset, left, right| {
+                |offset, left, right, more| {
                     let mut first = 0;
                     for buffer in buffers.iter_mut() {
                         // A stream that is turned off counts too, so that the
@@ -521,7 +529,7 @@ unsafe extern "C-unwind" fn io_proc(
                         // SAFETY: CoreAudio owns this buffer and lends it to us
                         // for this call. Nothing else refers to it.
                         let samples = unsafe { samples_in(buffer) };
-                        copy_to_channels(left, right, samples, channels, offset);
+                        copy_to_channels(left, right, more, samples, channels, offset);
                     }
                 },
             );
@@ -1288,6 +1296,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::audio::Extra;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
     use std::sync::atomic::AtomicPtr;
@@ -1338,16 +1347,17 @@ pub(super) mod tests {
         timed_with(frames, move |left, right, _| render(left, right))
     }
 
-    /// As `shared_with`, but `render` is also given the time of each block.
+    /// As `shared_with`, but `render` is also given the rest of each block.
     fn timed_with(
         frames: usize,
-        render: impl FnMut(&mut [f32], &mut [f32], u64) + Send + 'static,
+        render: impl FnMut(&mut [f32], &mut [f32], Extra<'_>) + Send + 'static,
     ) -> &'static Shared {
         let shared: &Shared = Box::leak(Box::new(Shared::new(&CoreAudio)));
         shared.device.store(DEVICE, Ordering::Relaxed);
         let installed = shared.renderer.install(Renderer {
             render: Box::new(render),
             scratch: vec![0.0; frames * 2].into(),
+            more: vec![0.0; frames * 2 * MORE_PAIRS].into(),
             sample_rate: 48_000,
         });
         assert_eq!(installed, Ok(()));
@@ -1481,6 +1491,66 @@ pub(super) mod tests {
         assert_eq!(play_counting(&[2, 1]), [both, vec![0.0; 150]]);
     }
 
+    /// Every sample says which side it is for and when it is played.
+    #[test]
+    fn a_device_of_8_channels_gets_each_pair_in_one_stream_or_in_several() {
+        for streams in [&[8][..], &[2, 6], &[4, 4], &[1, 7]] {
+            let mut next = 0.0;
+            let shared = timed_with(64, move |left, right, extra| {
+                let length = left.len();
+                assert_eq!(extra.more.len(), 6 * length);
+                let (first, rest) = extra.more.split_at_mut(2 * length);
+                // Nothing is sent to the third pair.
+                let last = &mut rest[2 * length..];
+                let sides = [left, right].into_iter();
+                let sides = sides.chain(first.chunks_exact_mut(length));
+                for (side, samples) in sides.chain(last.chunks_exact_mut(length)).enumerate() {
+                    for (i, sample) in samples.iter_mut().enumerate() {
+                        *sample = 1_000.0 * (side as f32 + 1.0) + next + i as f32;
+                    }
+                }
+                next += length as f32;
+            });
+            let out = call_proc(io_proc, shared, DEVICE, streams, 150, None, None);
+            assert_eq!(out.allocations, 0);
+            for frame in 0..150 {
+                let heard: Vec<_> = out
+                    .streams
+                    .iter()
+                    .zip(streams)
+                    .flat_map(|(samples, count)| {
+                        &samples[frame * *count as usize..][..*count as usize]
+                    })
+                    .copied()
+                    .collect();
+                let at = |side: f32| 1_000.0 * side + frame as f32;
+                let expected = [
+                    at(1.0),
+                    at(2.0),
+                    at(3.0),
+                    at(4.0),
+                    0.0,
+                    0.0,
+                    at(5.0),
+                    at(6.0),
+                ];
+                assert_eq!(heard, expected, "{streams:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_device_has_no_further_pairs_below_four_channels_and_never_too_many() {
+        for (channels, pairs) in [(1, 0), (2, 0), (3, 0), (4, 1), (5, 1), (200, MORE_PAIRS)] {
+            let shared = timed_with(64, move |left, _, extra| {
+                assert_eq!(extra.more.len(), pairs * 2 * left.len());
+            });
+            let out = call_proc(io_proc, shared, DEVICE, &[channels], 64, None, None);
+            assert!(out.streams[0].iter().all(|sample| *sample == 0.0));
+            assert!(!shared.panicked.load(Ordering::Relaxed), "{channels}");
+        }
+    }
+
     #[test]
     fn a_stream_that_is_off_keeps_its_place() {
         let shared = shared_with(64, |left, right| {
@@ -1506,7 +1576,7 @@ pub(super) mod tests {
     #[test]
     fn each_block_is_told_when_it_will_be_heard() {
         let (sender, times) = channel();
-        let shared = timed_with(64, move |_, _, time| sender.send(time).unwrap());
+        let shared = timed_with(64, move |_, _, extra| sender.send(extra.time).unwrap());
         let block = frames_to_nanos(64, 48_000);
         let due = shared.clock.now() + shared.clock.to_ticks(20_000_000);
         call(shared, DEVICE, 128, Some(due));
@@ -1574,6 +1644,7 @@ pub(super) mod tests {
                 right.fill(2.0);
             }),
             scratch: vec![0.0; 128].into(),
+            more: [].into(),
             sample_rate: 48_000,
         });
         assert_eq!(installed, Ok(()));
@@ -1606,6 +1677,7 @@ pub(super) mod tests {
         let installed = output.shared.renderer.install(Renderer {
             render: Box::new(|_, _, _| {}),
             scratch: vec![0.0; 128].into(),
+            more: [].into(),
             sample_rate: 48_000,
         });
         assert_eq!(installed, Ok(()));
@@ -1760,6 +1832,7 @@ pub(super) mod tests {
         pub(crate) offered: bool,
         alive: bool,
         floats: bool,
+        pub(crate) channels: u32,
         rate: u32,
         offers: Vec<u32>,
         refuses_rate: bool,
@@ -1798,6 +1871,7 @@ pub(super) mod tests {
             offered: true,
             alive: true,
             floats: true,
+            channels: 2,
             rate: 48_000,
             offers: vec![44_100, 48_000],
             refuses_rate: false,
@@ -2003,6 +2077,10 @@ pub(super) mod tests {
 
         fn takes_floats(&self, id: AudioObjectID) -> Result<bool, AudioError> {
             self.with(id, |device| device.floats)
+        }
+
+        fn channels(&self, id: AudioObjectID) -> u32 {
+            self.with(id, |device| device.channels).unwrap_or(0)
         }
 
         fn buffer_frames(&self, id: AudioObjectID) -> Result<u32, AudioError> {
@@ -2254,7 +2332,7 @@ pub(super) mod tests {
             let mut output = CoreAudioOutput::with_hardware(fake);
             let alive = Arc::new(());
             let held = Arc::clone(&alive);
-            let render = move |_: &mut [f32], _: &mut [f32], _| {
+            let render = move |_: &mut [f32], _: &mut [f32], _: Extra<'_>| {
                 let _ = &held;
             };
             assert_eq!(output.start(CONFIG, Box::new(render)), Err(REFUSED));
@@ -3715,7 +3793,7 @@ pub(super) mod tests {
         let fake = two_devices();
         let (mut watching, _received) = playing(fake);
         let mut count = 0.0;
-        let render = move |left: &mut [f32], _: &mut [f32], _| {
+        let render = move |left: &mut [f32], _: &mut [f32], _: Extra<'_>| {
             for left in left {
                 *left = count;
                 count += 1.0;
@@ -3724,6 +3802,7 @@ pub(super) mod tests {
         let installed = watching.shared.renderer.install(Renderer {
             render: Box::new(render),
             scratch: vec![0.0; 128].into(),
+            more: [].into(),
             sample_rate: 48_000,
         });
         assert_eq!(installed, Ok(()));

@@ -15,13 +15,27 @@ pub use UnsupportedOutput as SystemOutput;
 
 use crate::outputs::OutputId;
 
-/// Fills the left and right blocks, which have the same length. The last value is when
-/// the first sample will reach the device, in nanoseconds on the clock that
-/// [`crate::clock`] uses. It runs on the audio thread, so it must be real-time safe.
-pub type RenderFn = Box<dyn FnMut(&mut [f32], &mut [f32], u64) + Send>;
+/// Fills the left and right blocks, which have the same length, and any further outputs. It
+/// runs on the audio thread, so it must be real-time safe.
+pub type RenderFn = Box<dyn FnMut(&mut [f32], &mut [f32], Extra<'_>) + Send>;
+
+/// What else a [`RenderFn`] is given for each block.
+pub struct Extra<'a> {
+    /// When the first sample will reach the device, in nanoseconds on the clock that
+    /// [`crate::clock`] uses.
+    pub time: u64,
+    /// Room for the device's further pairs of outputs, one after another: the left of the
+    /// first, its right, the left of the second, and so on. Each side is as long as the
+    /// block. It is silent at first, and empty if the device has no more than two channels.
+    pub more: &'a mut [f32],
+}
+
+/// How many pairs of outputs can be used after the first. Any others stay silent.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) const MORE_PAIRS: usize = 31;
 
 /// What a [`RenderFn`] holds.
-type Render<'a> = dyn FnMut(&mut [f32], &mut [f32], u64) + 'a;
+type Render<'a> = dyn FnMut(&mut [f32], &mut [f32], Extra<'_>) + 'a;
 
 /// How a stream runs, or how the caller would like it to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,21 +292,22 @@ impl Meter {
 }
 
 /// Renders `frames` samples in blocks. Half of `scratch` is for the left and half
-/// for the right, so no block is longer than that. Passes each block to `write`
-/// with its position. The first block is heard at `time`, in nanoseconds, and `render`
+/// for the right, so no block is longer than that. `more` is for further pairs, and has the
+/// length of `scratch` for each. Passes each block to `write` with its position. The first block is heard at `time`, in nanoseconds, and `render`
 /// is told when each one is. Real-time safe if both closures are.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn render_in_blocks(
     render: &mut Render<'_>,
-    scratch: &mut [f32],
+    (scratch, more): (&mut [f32], &mut [f32]),
     frames: usize,
     (time, sample_rate): (u64, u32),
-    mut write: impl FnMut(usize, &[f32], &[f32]),
+    mut write: impl FnMut(usize, &[f32], &[f32], &[f32]),
 ) {
     let longest = scratch.len() / 2;
     if longest == 0 {
         return;
     }
+    let sides = more.len() / longest;
     // Half is never past the end, so this cannot panic.
     let (left, right) = scratch.split_at_mut(longest);
     let mut done = 0;
@@ -301,11 +316,19 @@ pub(crate) fn render_in_blocks(
         let (Some(left), Some(right)) = (left.get_mut(..length), right.get_mut(..length)) else {
             return;
         };
+        let Some(more) = more.get_mut(..sides * length) else {
+            return;
+        };
         left.fill(0.0);
         right.fill(0.0);
+        more.fill(0.0);
         let later = frames_to_nanos(done as u64, sample_rate);
-        render(left, right, time.saturating_add(later));
-        write(done, left, right);
+        let extra = Extra {
+            time: time.saturating_add(later),
+            more: &mut *more,
+        };
+        render(left, right, extra);
+        write(done, left, right, more);
         done += length;
     }
 }
@@ -326,12 +349,14 @@ pub(crate) struct Channels {
 /// Copies samples to an interleaved buffer, starting at frame `offset`. Samples
 /// that do not fit are left out. Real-time safe.
 ///
-/// A device's first channel gets the left, its second the right, and any others
-/// silence. A device with a single channel gets both sides, at half the level.
+/// A device's first channel gets the left and its second the right. The others get the sides
+/// in `more`, as [`Extra::more`] has them, or silence. A device with a single channel gets
+/// both sides, at half the level.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn copy_to_channels(
     left: &[f32],
     right: &[f32],
+    more: &[f32],
     out: &mut [f32],
     channels: Channels,
     offset: usize,
@@ -344,8 +369,9 @@ pub(crate) fn copy_to_channels(
     if count == 0 {
         return;
     }
+    let length = left.len();
     let frames = out.chunks_exact_mut(count).skip(offset);
-    for (frame, (left, right)) in frames.zip(left.iter().zip(right)) {
+    for (i, (frame, (left, right))) in frames.zip(left.iter().zip(right)).enumerate() {
         if total == 1 {
             frame.fill((left + right) * 0.5);
             continue;
@@ -354,7 +380,11 @@ pub(crate) fn copy_to_channels(
             *sample = match channel {
                 0 => *left,
                 1 => *right,
-                _ => 0.0,
+                _ => {
+                    // No block has so many samples that this is too large.
+                    let place = (channel - 2).saturating_mul(length).saturating_add(i);
+                    more.get(place).copied().unwrap_or(0.0)
+                }
             };
         }
     }
@@ -451,7 +481,7 @@ mod tests {
     fn count_up(scratch: usize, frames: usize) -> (Vec<usize>, Vec<f32>) {
         let (mut sizes, mut next) = (Vec::new(), 0.0);
         let mut out = vec![-1.0; frames];
-        let mut render = |left: &mut [f32], right: &mut [f32], _| {
+        let mut render = |left: &mut [f32], right: &mut [f32], _: Extra<'_>| {
             assert_eq!(left.len(), right.len());
             sizes.push(left.len());
             for (left, right) in left.iter_mut().zip(right) {
@@ -462,10 +492,10 @@ mod tests {
         let mut scratch = vec![0.0; scratch * 2];
         render_in_blocks(
             &mut render,
-            &mut scratch,
+            (&mut scratch, &mut []),
             frames,
             (0, 48_000),
-            |at, left, right| {
+            |at, left, right, _| {
                 assert!(left.iter().zip(right).all(|(left, right)| *left == -right));
                 out[at..at + left.len()].copy_from_slice(left)
             },
@@ -491,30 +521,32 @@ mod tests {
     #[test]
     fn each_block_has_its_own_time() {
         let mut times = Vec::new();
-        let mut render = |_: &mut [f32], _: &mut [f32], time| times.push(time);
+        let mut render = |_: &mut [f32], _: &mut [f32], extra: Extra<'_>| times.push(extra.time);
         let start = (5_000, 48_000);
-        render_in_blocks(&mut render, &mut [0.0; 128], 150, start, |_, _, _| {});
+        let scratch = (&mut [0.0; 128][..], &mut [][..]);
+        render_in_blocks(&mut render, scratch, 150, start, |_, _, _, _| {});
         let later = |frames| 5_000 + frames_to_nanos(frames, 48_000);
         assert_eq!(times, [later(0), later(64), later(128)]);
     }
 
     #[test]
     fn blocks_start_silent() {
-        let mut render = |_: &mut [f32], _: &mut [f32], _| {};
+        let mut render = |_: &mut [f32], _: &mut [f32], _: Extra<'_>| {};
         render_in_blocks(
             &mut render,
-            &mut [9.0; 8],
+            (&mut [9.0; 8], &mut [9.0; 16]),
             8,
             (0, 48_000),
-            |_, left, right| {
+            |_, left, right, more| {
                 assert_eq!((left, right), (&[0.0; 4][..], &[0.0; 4][..]));
+                assert_eq!(more, [0.0; 16]);
             },
         );
     }
 
     /// Copies left samples of 1 and 2, and right samples of 5 and 6.
     fn copy(out: &mut [f32], channels: Channels, offset: usize) {
-        copy_to_channels(&[1.0, 2.0], &[5.0, 6.0], out, channels, offset);
+        copy_to_channels(&[1.0, 2.0], &[5.0, 6.0], &[], out, channels, offset);
     }
 
     #[test]
@@ -543,6 +575,24 @@ mod tests {
     }
 
     #[test]
+    fn each_further_channel_gets_its_own_side_and_the_rest_are_silent() {
+        // Two samples for each of three more channels.
+        let more = [10.0, 11.0, 20.0, 21.0, 30.0, 31.0];
+        let mut out = [9.0; 12];
+        let channels = Channels {
+            count: 6,
+            first: 0,
+            total: 6,
+        };
+        copy_to_channels(&[1.0, 2.0], &[5.0, 6.0], &more, &mut out, channels, 0);
+        let expected = [
+            [1.0, 5.0, 10.0, 20.0, 30.0, 0.0],
+            [2.0, 6.0, 11.0, 21.0, 31.0, 0.0],
+        ];
+        assert_eq!(out, expected.concat()[..]);
+    }
+
+    #[test]
     fn copying_never_runs_past_the_buffer() {
         let channels = |count| Channels {
             count,
@@ -550,10 +600,10 @@ mod tests {
             total: count,
         };
         let mut out = [0.0; 5];
-        copy_to_channels(&[1.0; 9], &[2.0; 9], &mut out, channels(2), 1);
+        copy_to_channels(&[1.0; 9], &[2.0; 9], &[], &mut out, channels(2), 1);
         assert_eq!(out, [0.0, 0.0, 1.0, 2.0, 0.0]);
-        copy_to_channels(&[7.0; 9], &[7.0; 9], &mut out, channels(0), 0);
-        copy_to_channels(&[7.0; 9], &[7.0; 9], &mut out, channels(2), 99);
+        copy_to_channels(&[7.0; 9], &[7.0; 9], &[], &mut out, channels(0), 0);
+        copy_to_channels(&[7.0; 9], &[7.0; 9], &[], &mut out, channels(2), 99);
         assert_eq!(out, [0.0, 0.0, 1.0, 2.0, 0.0]);
     }
 

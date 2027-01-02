@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use fq_platform::outputs::{OutputDevice, OutputId, OutputList};
 use fq_ui::menu::MenuItem;
 
+use crate::more_outputs;
+
 const FILE: &str = "sound-output.txt";
 const MESSAGE_TIME: Duration = Duration::from_secs(10);
 /// The longest name in a message, in characters.
@@ -37,6 +39,8 @@ pub struct Outputs {
     /// What was in use in the last list that had any output.
     used: Option<OutputDevice>,
     message: Option<(String, Instant)>,
+    /// The furthest pair of outputs that anything is to play on. 0 is the first.
+    needed: u8,
 }
 
 impl Outputs {
@@ -51,7 +55,23 @@ impl Outputs {
             away: None,
             used: None,
             message: None,
+            needed: 0,
         }
+    }
+
+    /// How many pairs of outputs there are after the first.
+    pub fn more_pairs(&self) -> u8 {
+        self.device_in_use().map_or(0, more_outputs::more_pairs)
+    }
+
+    /// Call this before the devices or the choice change.
+    pub fn set_needed(&mut self, output: u8) {
+        self.needed = output;
+    }
+
+    /// Whether something has to play on Main, because its own outputs are not here.
+    fn lacks_outputs(&self) -> bool {
+        self.needed > self.more_pairs()
     }
 
     /// What to pass to `Sound::choose`. `None` is the same as the Mac.
@@ -78,7 +98,7 @@ impl Outputs {
                 .is_some_and(|used| self.listed(&used.id).is_none());
         if gone && playing {
             let name = used.as_ref().map_or("", |used| &used.name);
-            self.say(disconnected_while_playing(name));
+            self.say(disconnected_while_playing(name, self.lacks_outputs()));
         }
         if let Some(chosen) = self.chosen.clone() {
             match self.listed(&chosen.id).cloned() {
@@ -102,12 +122,11 @@ impl Outputs {
                     let before = self.away.replace(Away::Gone);
                     let name = short(&chosen.name);
                     if first && before.is_none() {
-                        self.say(format!(
-                            "{name} is not connected. Sound plays on the Mac’s output for now."
-                        ));
+                        let where_to = plays_on(self.lacks_outputs());
+                        self.say(format!("{name} is not connected. {where_to}"));
                     } else if matches!(before, None | Some(Away::Back)) {
                         if !playing {
-                            self.say(disconnected(&name));
+                            self.say(disconnected(&name, self.lacks_outputs()));
                         } else if before == Some(Away::Back) {
                             // What it said about its return is not true any more.
                             self.message = None;
@@ -134,9 +153,12 @@ impl Outputs {
             None => Away::Gone,
         });
         if playing {
-            self.say(disconnected_while_playing(&chosen.name));
+            self.say(disconnected_while_playing(
+                &chosen.name,
+                self.lacks_outputs(),
+            ));
         } else {
-            self.say(disconnected(&short(&chosen.name)));
+            self.say(disconnected(&short(&chosen.name), self.lacks_outputs()));
         }
         self.used = self.device_in_use().cloned();
         true
@@ -158,6 +180,12 @@ impl Outputs {
         self.away = None;
         self.message = None;
         self.used = self.device_in_use().cloned();
+        if self.list.is_some() && self.lacks_outputs() {
+            let missing = more_outputs::name(self.needed);
+            self.say(format!(
+                "There is no {missing} on this output. What goes there plays on Main."
+            ));
+        }
         self.remember();
     }
 
@@ -293,20 +321,33 @@ fn read(file: &Path) -> Option<OutputDevice> {
     let mut lines = text.lines();
     let (id, name) = (lines.next()?, lines.next()?);
     (lines.next().is_none() && !id.is_empty()).then(|| OutputDevice {
+        // Only what the Mac lists is asked about this.
+        channels: 0,
         id: OutputId(id.into()),
         name: name.into(),
     })
 }
 
-fn disconnected_while_playing(name: &str) -> String {
-    format!(
-        "{} was disconnected. Press Play to use another output.",
-        short(name)
-    )
+/// With `all_main`, something was on other outputs than Main, which the next one lacks.
+fn disconnected_while_playing(name: &str, all_main: bool) -> String {
+    let what = if all_main {
+        "Press Play to hear everything on Main."
+    } else {
+        "Press Play to use another output."
+    };
+    format!("{} was disconnected. {what}", short(name))
 }
 
-fn disconnected(name: &str) -> String {
-    format!("{name} was disconnected. Sound plays on the Mac’s output for now.")
+fn disconnected(name: &str, all_main: bool) -> String {
+    format!("{name} was disconnected. {}", plays_on(all_main))
+}
+
+fn plays_on(all_main: bool) -> &'static str {
+    if all_main {
+        "Everything plays on Main for now."
+    } else {
+        "Sound plays on the Mac’s output for now."
+    }
 }
 
 /// Cut to fit in a message.
@@ -327,6 +368,7 @@ mod tests {
 
     fn device(name: &str) -> OutputDevice {
         OutputDevice {
+            channels: 2,
             id: id(name),
             name: name.into(),
         }

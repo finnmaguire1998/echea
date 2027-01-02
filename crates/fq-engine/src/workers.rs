@@ -378,7 +378,9 @@ impl Pool {
         };
         plan.copy_output(output.reborrow());
         if self.alone.is_some() {
-            self.silent = is_silent(output.left) && is_silent(output.right);
+            self.silent = is_silent(output.left)
+                && is_silent(output.right)
+                && plan.all_more(output.len(), is_silent);
         }
     }
 
@@ -1610,6 +1612,44 @@ mod tests {
             without += u32::from(!engine.pool().unwrap().helped);
         }
         assert!((1..=3).contains(&without), "{without} blocks without help");
+    }
+
+    #[test]
+    fn a_large_song_on_further_outputs_keeps_its_workers() {
+        /// Takes this long on whichever thread runs it, and plays this.
+        struct Plays(u64, f32);
+        impl Node for Plays {
+            fn process(&mut self, _: &[Stereo<'_>], out: StereoMut<'_>) {
+                PRETEND.set(PRETEND.get() + self.0);
+                out.both(|out| out.fill(self.1));
+            }
+        }
+        for (level, kept) in [(0.5, true), (1e-6, false)] {
+            let (handle, _worker) = WorkerHandle::for_this_thread();
+            let (mut engine, mut control) = Engine::with_workers(64, vec![handle]);
+            engine.set_alone(ALONE);
+            let [main, quiet, other] = [0, 1, 2].map(NodeId);
+            let spec = GraphSpec {
+                nodes: vec![(main, vec![]), (quiet, vec![]), (other, vec![])],
+                output: main,
+            };
+            // Nothing is heard on the main output. These take 1,200, and a block may take 640,
+            // or 1,280 in silence.
+            let plan = crate::plan::compile_with_more(&spec, &[(1, other)], 64).unwrap();
+            let nodes: Vec<(_, Box<dyn Node>)> = vec![
+                (main, Box::new(Plays(400, 0.0))),
+                (quiet, Box::new(Plays(400, 0.0))),
+                (other, Box::new(Plays(400, level))),
+            ];
+            control.submit(plan, nodes).unwrap();
+            let (mut left, mut right, mut more) = ([0.0; 64], [0.0; 64], [0.0; 256]);
+            let mut without = 0;
+            for _ in 0..3 * CALM_BLOCKS {
+                engine.render_all(&mut left, &mut right, &mut more);
+                without += u32::from(!engine.pool().unwrap().helped);
+            }
+            assert_eq!(without == 0, kept, "{without} blocks without help");
+        }
     }
 
     #[test]

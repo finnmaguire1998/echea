@@ -288,7 +288,14 @@ fn heard(device: &Device) -> bool {
     let (mut left, mut right) = (vec![0.0; 256], vec![0.0; 256]);
     let mut any = false;
     for _ in 0..8 {
-        render(&mut left, &mut right, 0);
+        render(
+            &mut left,
+            &mut right,
+            fq_platform::audio::Extra {
+                time: 0,
+                more: &mut [],
+            },
+        );
         any |= left.iter().any(|sample| *sample != 0.0);
     }
     any
@@ -300,7 +307,14 @@ fn quiet(device: &Device) {
     let render = device.as_mut().expect("the device is open");
     let (mut left, mut right) = (vec![0.0; 256], vec![0.0; 256]);
     for _ in 0..2_000 {
-        render(&mut left, &mut right, 0);
+        render(
+            &mut left,
+            &mut right,
+            fq_platform::audio::Extra {
+                time: 0,
+                more: &mut [],
+            },
+        );
     }
 }
 

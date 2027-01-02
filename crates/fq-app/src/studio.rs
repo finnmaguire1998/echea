@@ -47,6 +47,7 @@ use crate::{
     loader::{Loader, Wait},
     midi::Keyboards,
     mixer::Mixer,
+    more_outputs,
     move_lane::Lane,
     new_sound_file::{self, NewSound},
     outputs::Outputs,
@@ -1063,8 +1064,22 @@ impl<O: Output> Studio<O> {
                     }
                 }
                 Action::Chosen(item) if id == self.ids.output => {
+                    self.count_outputs();
                     self.outputs.choose(item);
+                    self.show_more_outputs();
                     self.sound.choose(self.outputs.chosen());
+                    self.free_space(event, text);
+                    redraw = true;
+                }
+                Action::Chosen(item) if id == self.ids.click_menu => {
+                    // What comes before these is in the list of actions.
+                    let output = item.checked_sub(CLICK_OUTPUTS);
+                    if let Some(Ok(output)) = output.map(u8::try_from) {
+                        self.change_clicks(Clicks {
+                            output,
+                            ..self.sound.clicks()
+                        });
+                    }
                     self.free_space(event, text);
                     redraw = true;
                 }
@@ -1282,10 +1297,18 @@ impl<O: Output> Studio<O> {
     /// The Mac's outputs have changed. Returns whether to draw again.
     pub fn outputs_changed(&mut self, list: OutputList) -> bool {
         let playing = self.sound.is_playing();
+        let said = self.outputs.message().map(str::to_owned);
+        self.count_outputs();
         if self.outputs.show(list, playing) && playing {
             self.stop_for_lost_output();
         }
+        // It goes by itself after a while, so what the last edit said must not cover it.
+        let says = self.outputs.message();
+        if says.is_some() && says != said.as_deref() {
+            self.note_message = None;
+        }
         self.take_back_output();
+        self.show_more_outputs();
         self.record();
         self.refresh()
     }
@@ -1296,9 +1319,11 @@ impl<O: Output> Studio<O> {
             return;
         };
         let playing = self.sound.is_playing();
+        self.count_outputs();
         if self.outputs.missing(&id, playing) && playing {
             self.stop_for_lost_output();
         }
+        self.show_more_outputs();
     }
 
     /// Does what Stop does, because the output that the song played on has gone.
@@ -1604,7 +1629,8 @@ impl<O: Output> Studio<O> {
     fn change_clicks(&mut self, clicks: Clicks) {
         self.sound.set_clicks(clicks, self.history.song());
         click_file::save(self.folder.as_deref(), clicks);
-        self.set_items(self.ids.click_menu, click_items(clicks));
+        let items = click_items(clicks, self.outputs.more_pairs());
+        self.set_items(self.ids.click_menu, items);
     }
 
     fn apply(&mut self, command: Command) {
@@ -2506,7 +2532,7 @@ fn click_button(on: bool, shortcuts: &Shortcuts) -> Button {
 
 /// Beside the metronome's button.
 fn click_menu(clicks: Clicks) -> MenuButton {
-    MenuButton::new("Count-in and click", click_items(clicks))
+    MenuButton::new("Count-in and click", click_items(clicks, 0))
         .level(
             "Click level",
             f64::from(Clicks::MOST_LEVEL),
@@ -2514,17 +2540,23 @@ fn click_menu(clicks: Clicks) -> MenuButton {
         )
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
-        .about("Bars of clicks before a recording, and how loud the clicks are.")
+        .about("Bars of clicks before a recording, how loud the clicks are, and where they go.")
 }
 
-fn click_items(clicks: Clicks) -> Vec<MenuItem> {
+/// Where the outputs begin in the menu of the clicks.
+const CLICK_OUTPUTS: usize = Clicks::MOST_BARS as usize + 2;
+
+/// `more` is how many pairs of outputs there are after Main.
+fn click_items(clicks: Clicks, more: u8) -> Vec<MenuItem> {
     let bars = 0..=Clicks::MOST_BARS;
     let bars = bars
         .map(|bars| MenuItem::new(actions::count_in_name(bars)).ticked(bars == clicks.count_in));
     let only = MenuItem::new("Click only while recording")
         .ticked(clicks.only_recording)
         .line_above();
-    bars.chain([only]).collect()
+    let mut outputs = more_outputs::items("Click goes to ", clicks.output, more).into_iter();
+    let main = outputs.next().map(MenuItem::line_above);
+    bars.chain([only]).chain(main).chain(outputs).collect()
 }
 
 fn undo_button(shortcuts: &Shortcuts) -> Button {
@@ -2887,6 +2919,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod more_outputs_tests;
 #[cfg(test)]
 mod new_sound_tests;
 #[cfg(test)]

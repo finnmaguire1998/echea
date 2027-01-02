@@ -57,7 +57,14 @@ fn render(device: &Device, blocks: usize) -> (Vec<f32>, usize) {
     CALLS.set(0);
     for _ in 0..blocks {
         WATCHED.set(true);
-        render(&mut left, &mut right, now_nanos());
+        render(
+            &mut left,
+            &mut right,
+            fq_platform::audio::Extra {
+                time: now_nanos(),
+                more: &mut [],
+            },
+        );
         WATCHED.set(false);
         all.extend_from_slice(&left);
     }

@@ -81,7 +81,7 @@ impl Test {
     }
 
     /// Every focus ring, and what shows of it.
-    fn rings_drawn(&self) -> Vec<(Rect, Rect)> {
+    pub fn rings_drawn(&self) -> Vec<(Rect, Rect)> {
         let ring = self.studio.theme().focus_ring();
         let mut scene = Scene::default();
         self.studio.paint(&mut scene);

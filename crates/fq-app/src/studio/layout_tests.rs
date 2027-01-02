@@ -1025,6 +1025,7 @@ fn hints_and_messages_fit_the_smallest_window() {
 fn what_is_said_about_outputs_fits_and_leaves_their_button_showing() {
     let name = "Studio Display Speakers";
     let device = |name: &str| fq_platform::outputs::OutputDevice {
+        channels: 2,
         id: fq_platform::outputs::OutputId(name.into()),
         name: name.into(),
     };

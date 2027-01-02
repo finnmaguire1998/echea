@@ -14,6 +14,8 @@ pub struct OutputDevice {
     pub id: OutputId,
     /// As the Mac shows it. No two in a list are the same.
     pub name: String,
+    /// How many channels of sound it takes.
+    pub channels: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
