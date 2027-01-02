@@ -175,7 +175,7 @@ pub struct TrackData {
     /// What it plays while it is frozen. Left out for a track that is not, and before the
     /// lanes. It is there from version 21 on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    frozen: Option<FrozenData>,
+    frozen: Option<Box<FrozenData>>,
     /// The group it belongs to. Always `null` for now.
     parent: Option<u64>,
     output: String,
@@ -1007,7 +1007,7 @@ impl TrackData {
                 .pads()
                 .map(|(id, pad)| PadData::new(id, pad))
                 .collect(),
-            frozen: track.frozen().map(FrozenData::new),
+            frozen: track.frozen().map(|f| Box::new(FrozenData::new(f))),
             parent: None,
             output: MAIN_OUTPUT.into(),
             active_lane: 0,
@@ -1052,7 +1052,7 @@ impl TrackData {
             let (id, clip) = clip.parts()?;
             track = track.with_sound_clip(id, clip);
         }
-        track = track.with_frozen(self.frozen.map(FrozenData::frozen));
+        track = track.with_frozen(self.frozen.map(|f| f.frozen()));
         known.then_some((id, track))
     }
 }

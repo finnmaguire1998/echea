@@ -486,6 +486,16 @@ impl<O: Output> Studio<O> {
             },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
+            ActionId::JoinClips => "Join the chosen clips",
+            ActionId::PasteAsSound => "Paste as sound",
+            ActionId::Bounce => "Bounce track to sound",
+            ActionId::BounceDry => "Bounce track without effects",
+            ActionId::Freeze => {
+                return either(self.is_frozen(), "Unfreeze track", "Freeze track");
+            }
+            ActionId::FreezeAgain => "Freeze track again",
+            ActionId::MakeInstrument => "Turn track into an instrument",
+            ActionId::MakeDrumPad => "Turn track into a drum pad",
             ActionId::FindSound => "Find the sound file of the clip",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
@@ -743,6 +753,34 @@ impl<O: Output> Studio<O> {
                 (notes.is_some(), CHOOSE_CLIP)
             }
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::JoinClips => {
+                let chosen = self
+                    .tracks
+                    .list
+                    .timeline()
+                    .selection()
+                    .into_iter()
+                    .collect();
+                let can = bounce::joinable(self.song(), &chosen).is_some();
+                (can, "Choose two or more clips on one track.")
+            }
+            ActionId::PasteAsSound => {
+                let can = self.copied_track().is_some();
+                (can, "Copy clips of one track first.")
+            }
+            ActionId::FreezeAgain => {
+                let stale = self.song().is_stale(self.tracks.chosen);
+                (stale, "The frozen sound is up to date.")
+            }
+            ActionId::Freeze => {
+                let chosen = self.song().track(self.tracks.chosen);
+                let can = !chosen.is_some_and(Track::is_sound);
+                (can, "A track of sound is light already.")
+            }
+            ActionId::MakeDrumPad => {
+                let can = self.one_file_of(self.tracks.chosen).is_some();
+                (can, "It needs sound from one file.")
+            }
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
                 (lost, "Choose a missing or damaged clip.")
@@ -1449,6 +1487,20 @@ impl<O: Output> Studio<O> {
                 self.split_clips(&chosen);
             }
             ActionId::FindSound => self.find_file(),
+            ActionId::JoinClips => {
+                self.cancel_drag(text);
+                self.join_clips();
+            }
+            ActionId::PasteAsSound => {
+                self.cancel_drag(text);
+                self.paste_as_sound();
+            }
+            ActionId::Bounce => self.bounce_track(true),
+            ActionId::BounceDry => self.bounce_track(false),
+            ActionId::Freeze => self.freeze_or_unfreeze(),
+            ActionId::FreezeAgain => self.freeze(self.tracks.chosen),
+            ActionId::MakeInstrument => self.make_instrument(),
+            ActionId::MakeDrumPad => self.make_drum_pad(),
             ActionId::StartEmpty => self.start_empty(text),
             ActionId::Find => {
                 if self.shell().is_finder_open() {

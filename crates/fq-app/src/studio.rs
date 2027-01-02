@@ -77,6 +77,9 @@ use crate::{
 
 mod actions;
 mod arrange;
+mod bounce;
+#[cfg(test)]
+mod bounce_tests;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
@@ -533,6 +536,8 @@ pub struct Studio<O> {
     /// An email to open, until the window takes it.
     mail: Option<String>,
     sharing: share::Sharing,
+    /// A sound that is being made from a track.
+    render: Option<bounce::Render>,
 }
 
 impl<O: Output> Studio<O> {
@@ -790,6 +795,7 @@ impl<O: Output> Studio<O> {
             has_address: crate::feedback::has_address(),
             mail: None,
             sharing: share::Sharing::default(),
+            render: None,
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -1379,6 +1385,11 @@ impl<O: Output> Studio<O> {
             if self.leave_words(text) {
                 return true;
             }
+            if self.render.is_some() {
+                self.cancel_render();
+                self.refresh();
+                return true;
+            }
             if self.is_previewing() {
                 self.silence();
                 return true;
@@ -1495,6 +1506,7 @@ impl<O: Output> Studio<O> {
         // This cancels it. The song comes first, because it matters more.
         self.export_wait = None;
         self.export = None;
+        self.render = None;
         // Last, so that a slow device cannot delay the files.
         self.sound.shutdown();
     }
@@ -1643,7 +1655,10 @@ impl<O: Output> Studio<O> {
         // Knobs move dials, which should keep up with the hand.
         let follows_closely = self.live.shows_keys() || self.from_keyboard.wants_turns();
         let midi = self.keyboards.wake(follows_closely);
-        let loading = self.loader.is_busy() || self.export_wait.is_some() || self.packs.is_busy();
+        let loading = self.loader.is_busy()
+            || self.export_wait.is_some()
+            || self.render.is_some()
+            || self.packs.is_busy();
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
@@ -2035,6 +2050,8 @@ impl<O: Output> Studio<O> {
             self.loader.end_wait(None);
         } else if let Some(export) = &self.export {
             export.cancel();
+        } else if self.render.is_some() {
+            self.note_message = Some("Wait for the sound to be made, or press Escape.".into());
         } else if self.files.is_asking() {
             // One question at a time.
         } else if !self.has_something_to_export() {
@@ -2088,7 +2105,7 @@ impl<O: Output> Studio<O> {
                 self.files.tell(title, detail);
             }
             Some(Ended::Failed(why)) => self.files.tell("The song could not be exported", &why),
-            Some(Ended::Cancelled) | None => {}
+            Some(Ended::Made { .. } | Ended::Cancelled) | None => {}
         }
     }
 
@@ -2097,6 +2114,7 @@ impl<O: Output> Studio<O> {
     fn replace_song(&mut self, song: Option<Song>, text: &mut TextSystem) -> bool {
         let Some(song) = song else { return false };
         self.cancel_drag(text);
+        self.render = None;
         self.trying = None;
         self.coming = None;
         self.sound.set_playing(None, self.history.song());
@@ -2595,6 +2613,7 @@ impl<O: Output> Studio<O> {
         let waiting = self.export_wait.is_some();
         let waiting = waiting.then(|| "Exporting: waiting for the sounds…".to_owned());
         let export = progress.or(waiting).or(exported);
+        let export = self.render_status().or(export);
         let reading = self.loader.reading();
         let reading = reading.map(|name| format!("Reading “{}”…", crate::drop::short(&name)));
         let roll = self.roll();

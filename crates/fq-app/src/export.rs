@@ -13,10 +13,10 @@ use std::{
     time::Duration,
 };
 
-use fq_compiler::{Sounds, render_to_end};
+use fq_compiler::{Sounds, bounce, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_format::wav;
-use fq_model::Song;
+use fq_format::{Media, wav};
+use fq_model::{Song, SoundFile};
 
 use crate::sound::instrument;
 
@@ -55,6 +55,11 @@ pub enum Ended {
     NameTaken,
     /// Why, in words for the user.
     Failed(String),
+    /// A render for bouncing or freezing is in the song's sounds, and starts at this tick.
+    Made {
+        sound: SoundFile,
+        start: i64,
+    },
 }
 
 /// An export on its own thread. Dropping it cancels it and waits for the thread.
@@ -96,6 +101,20 @@ impl Export {
         })?;
         export.place = chosen;
         Ok(export)
+    }
+
+    /// Renders part of the song into its sounds, as the file of `name`. `song` is a copy.
+    pub fn render(
+        song: Song,
+        sounds: Sounds,
+        part: fq_compiler::Part,
+        media: Media,
+        name: String,
+    ) -> io::Result<Self> {
+        Self::run(move |shared| {
+            let mut carry_on = |share| shared.carry_on(share);
+            render(&song, &sounds, &part, &media, name, &mut carry_on)
+        })
     }
 
     /// Where the file goes.
@@ -180,6 +199,51 @@ fn export(
     }
     let result = write(&left, &right, place, replace, carry_on);
     result.unwrap_or_else(|error| Ended::Failed(format!("The file could not be written: {error}.")))
+}
+
+fn render(
+    song: &Song,
+    sounds: &Sounds,
+    part: &fq_compiler::Part,
+    media: &Media,
+    name: String,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+) -> Ended {
+    let bounced = match bounce(song, sounds, instrument, SAMPLE_RATE, part, carry_on) {
+        Ok(Some(bounced)) => bounced,
+        // No clips, or told to stop.
+        Ok(None) if carry_on(1.0) => return Ended::Silent,
+        Ok(None) => return Ended::Cancelled,
+        Err(error) => return Ended::Failed(format!("It could not be played: {error}.")),
+    };
+    let samples = || bounced.left.iter().chain(&bounced.right);
+    if samples().all(|sample| *sample == 0.0) {
+        return Ended::Silent;
+    }
+    let frames = bounced.left.len() as u64;
+    if frames > Song::LONGEST_SOUND {
+        return Ended::Failed("It is longer than ten minutes, which is too long.".into());
+    }
+    // What is beyond full level is kept as it is, in a file with decimals.
+    let mut bytes = Vec::new();
+    let written = if samples().any(|sample| sample.abs() > 1.0) {
+        wav::write_decimals(&mut bytes, SAMPLE_RATE, &bounced.left, Some(&bounced.right))
+    } else {
+        wav::write_stereo(&mut bytes, SAMPLE_RATE, &bounced.left, &bounced.right)
+    };
+    let file = written.and_then(|()| media.add(&bytes, "wav"));
+    match file {
+        Ok(file) => Ended::Made {
+            sound: SoundFile {
+                file,
+                name,
+                sample_rate: SAMPLE_RATE,
+                frames,
+            },
+            start: bounced.start,
+        },
+        Err(error) => Ended::Failed(format!("The sound could not be kept: {error}.")),
+    }
 }
 
 /// Writes a small file, such that one with the chosen name is always whole. A file that is

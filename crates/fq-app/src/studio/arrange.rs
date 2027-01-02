@@ -14,6 +14,8 @@ use crate::timeline::Origin;
 /// A clip that was cut or copied.
 #[derive(Clone)]
 pub struct Copied {
+    /// The track that it was on.
+    track: TrackId,
     /// How many tracks below the top one of those copied.
     down: usize,
     /// Where it was.
@@ -21,6 +23,29 @@ pub struct Copied {
     content: Content,
     /// The file of a clip of sound, in case it is pasted into a song that does not have it.
     file: Option<Arc<Vec<u8>>>,
+}
+
+impl Copied {
+    pub(super) fn track(&self) -> TrackId {
+        self.track
+    }
+
+    /// The commands that put this copy where it was, on this track.
+    pub(super) fn put_on(&self, song: &Song, track: TrackId) -> Result<Vec<Command>, EditError> {
+        match &self.content {
+            Content::Notes(clip) => song.place(&[Placed {
+                track,
+                times: self.times,
+                what: What::Copy(clip.clone()),
+            }]),
+            Content::Sound(clip) => {
+                let id = song.new_clip_id();
+                let mut clip = clip.clone();
+                clip.times.start = self.times.start;
+                Ok(vec![Command::AddSoundClip(track, id, Box::new(clip))])
+            }
+        }
+    }
 }
 
 /// What a copied clip holds.
@@ -282,6 +307,7 @@ impl<O: Output> Studio<O> {
             return;
         };
         let media = self.files.media();
+        let tracks: Vec<TrackId> = self.song().tracks().map(|(id, _)| id).collect();
         let copied = content.into_iter();
         self.copied = copied
             .map(|(place, times, content)| {
@@ -293,6 +319,7 @@ impl<O: Output> Studio<O> {
                     Content::Notes(_) => None,
                 };
                 Copied {
+                    track: tracks[place],
                     down: place - top,
                     times,
                     content,

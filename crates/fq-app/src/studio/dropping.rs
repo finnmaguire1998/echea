@@ -435,7 +435,10 @@ impl<O: Output> Studio<O> {
 
     /// Takes in the sounds that are ready now. Returns whether anything changed.
     pub(super) fn follow_loader(&mut self) -> bool {
-        let wait = self.export_wait.as_mut().map(|(wait, _)| wait);
+        let wait = match &mut self.export_wait {
+            Some((wait, _)) => Some(wait),
+            None => bounce::waiting(&mut self.render),
+        };
         let changed = self.loader.poll(wait);
         if changed {
             let sounds = self.loader.sounds().clone();
@@ -445,7 +448,8 @@ impl<O: Output> Studio<O> {
             self.show_instrument();
         }
         self.start_export();
-        self.add_loaded() || changed
+        let rendered = self.follow_render();
+        self.add_loaded() || changed || rendered
     }
 
     /// Starts the export that waited, once every sound is ready, missing or damaged.

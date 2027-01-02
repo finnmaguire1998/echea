@@ -350,7 +350,8 @@ impl TrackList {
             let info = track.info();
             let name = tree.get_mut::<Name>(row.name);
             let name = name.expect("this widget is a name");
-            name.show(track, !is_heard(&self.solo, id, info));
+            let stale = track.frozen().map(|_| song.is_stale(id));
+            name.show(track, !is_heard(&self.solo, id, info), stale);
             name.key = (id.number() % 256) as u8;
             if old.get(place).is_none_or(|old| old.muted != info.muted) {
                 let button = tree.get_mut(row.mute);
@@ -922,6 +923,7 @@ struct Name {
     plays: String,
     /// The instrument and preset that `plays` was made for.
     sound: Option<(String, Option<PresetId>)>,
+    frozen: Option<bool>,
     #[cfg(test)]
     times_named: usize,
     /// What fits of both lines, and the width that they were made for.
@@ -929,7 +931,8 @@ struct Name {
 }
 
 impl Name {
-    fn show(&mut self, track: &Track, faint: bool) {
+    /// `frozen` says whether a frozen track is out of date.
+    fn show(&mut self, track: &Track, faint: bool, frozen: Option<bool>) {
         let info = track.info();
         if self.name != info.name {
             self.name.clone_from(&info.name);
@@ -939,8 +942,14 @@ impl Name {
         // Making an instrument to read its name is slow, and this runs after every edit.
         let (kind, preset) = (track.kind(), track.instrument().1.preset());
         let known = self.sound.as_ref();
-        if known.is_none_or(|(old, other)| old != kind || *other != preset) {
-            self.plays = sound_name(track);
+        let changed = self.frozen != frozen;
+        if changed || known.is_none_or(|(old, other)| old != kind || *other != preset) {
+            self.frozen = frozen;
+            self.plays = match frozen {
+                Some(false) => "Frozen".into(),
+                Some(true) => "Frozen, out of date".into(),
+                None => sound_name(track),
+            };
             self.sound = Some((kind.to_owned(), preset));
             self.shaped = None;
             #[cfg(test)]

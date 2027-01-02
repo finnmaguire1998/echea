@@ -251,6 +251,20 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Put one clip where the chosen ones were.
+    JoinClips,
+    /// Paste what the copied clips sounded like.
+    PasteAsSound,
+    /// Make a track of sound that plays what the chosen track plays.
+    Bounce,
+    BounceDry,
+    /// Freeze the chosen track, or unfreeze it.
+    Freeze,
+    FreezeAgain,
+    /// Make a new instrument from the sound of the chosen track.
+    MakeInstrument,
+    /// Put the sound of a track of sound on the first pad of a new drum track.
+    MakeDrumPad,
     /// Choose the file of a clip of sound that is missing or damaged.
     FindSound,
     /// With this type of instrument.
@@ -359,6 +373,14 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        JoinClips,
+        PasteAsSound,
+        Bounce,
+        BounceDry,
+        Freeze,
+        FreezeAgain,
+        MakeInstrument,
+        MakeDrumPad,
         FindSound,
         Export,
         ShareLast,
@@ -544,6 +566,14 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::JoinClips => "clip.join",
+            Self::PasteAsSound => "clip.paste_as_sound",
+            Self::Bounce => "track.bounce",
+            Self::BounceDry => "track.bounce_dry",
+            Self::Freeze => "track.freeze",
+            Self::FreezeAgain => "track.freeze_again",
+            Self::MakeInstrument => "track.instrument_from",
+            Self::MakeDrumPad => "track.drum_pad",
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
@@ -748,6 +778,14 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::JoinClips
+            | Self::PasteAsSound
+            | Self::Bounce
+            | Self::BounceDry
+            | Self::Freeze
+            | Self::FreezeAgain
+            | Self::MakeInstrument
+            | Self::MakeDrumPad
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
@@ -870,6 +908,14 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::JoinClips => "merge glue combine consolidate",
+            Self::PasteAsSound => "audio render copy",
+            Self::Bounce => "render audio print stem",
+            Self::BounceDry => "render audio dry",
+            Self::Freeze => "unfreeze lighten heavy processor",
+            Self::FreezeAgain => "refreeze update",
+            Self::MakeInstrument => "sampler capture resample",
+            Self::MakeDrumPad => "sample pad drum",
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
@@ -1593,6 +1639,14 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.join",
+            "clip.paste_as_sound",
+            "track.bounce",
+            "track.bounce_dry",
+            "track.freeze",
+            "track.freeze_again",
+            "track.instrument_from",
+            "track.drum_pad",
             "clip.find_file",
             "song.export",
             "song.share_last",

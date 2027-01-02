@@ -98,6 +98,8 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    /// Does what this action does, to the chosen track or clips.
+    Run(ActionId),
 }
 
 #[derive(Default)]
@@ -382,6 +384,17 @@ impl<O: Output> Studio<O> {
                 menu.line();
                 let action = Some(ActionId::SplitClips);
                 menu.add("Split here", Does::Split, action, split);
+                let chosen = self
+                    .tracks
+                    .list
+                    .timeline()
+                    .selection()
+                    .into_iter()
+                    .collect();
+                if bounce::joinable(self.song(), &chosen).is_some() {
+                    let action = ActionId::JoinClips;
+                    menu.add("Join clips", Does::Run(action), Some(action), true);
+                }
                 let action = Some(ActionId::LoopClip);
                 menu.add("Loop this clip", Does::Loop, action, true);
                 menu.line();
@@ -395,6 +408,10 @@ impl<O: Output> Studio<O> {
                 let paste = self.can_arrange(NoteAction::Paste).0;
                 let action = Some(ActionId::Note(NoteAction::Paste));
                 menu.add("Paste here", Does::PasteHere, action, paste);
+                if self.copied_track().is_some() {
+                    let action = ActionId::PasteAsSound;
+                    menu.add("Paste as sound", Does::Run(action), Some(action), true);
+                }
             }
             Subject::Below => {
                 let room = self.song().tracks().count() < Song::MOST_TRACKS;
@@ -430,6 +447,30 @@ impl<O: Output> Studio<O> {
                 menu.line();
                 let mute = if muted { "Unmute" } else { "Mute" };
                 menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
+                menu.line();
+                let track = self.song().track(id);
+                let is_sound = track.is_some_and(Track::is_sound);
+                let frozen = track.is_some_and(|track| track.frozen().is_some());
+                let run = |menu: &mut Items, name, action| {
+                    menu.add(name, Does::Run(action), Some(action), true);
+                };
+                run(&mut menu, "Bounce to sound", ActionId::Bounce);
+                if frozen {
+                    run(&mut menu, "Unfreeze", ActionId::Freeze);
+                    if self.song().is_stale(id) {
+                        run(&mut menu, "Freeze again", ActionId::FreezeAgain);
+                    }
+                } else if !is_sound {
+                    run(&mut menu, "Freeze", ActionId::Freeze);
+                }
+                run(
+                    &mut menu,
+                    "Turn into an instrument",
+                    ActionId::MakeInstrument,
+                );
+                if self.one_file_of(id).is_some() {
+                    run(&mut menu, "Turn into a drum pad", ActionId::MakeDrumPad);
+                }
                 menu.line();
                 item(&mut menu, Choice::Up, "Move up");
                 item(&mut menu, Choice::Down, "Move down");
@@ -637,6 +678,9 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Does::Loop if primary == under => self.loop_around(under),
+                    Does::Run(action) => {
+                        self.run(action, false, text);
+                    }
                     Does::FindFile if primary == under => self.find_file_of(under),
                     _ => {}
                 }
@@ -650,6 +694,10 @@ impl<O: Output> Studio<O> {
                     Does::PasteHere => {
                         let line = self.tracks.list.timeline().grid().nearest(at);
                         self.paste_clips_at(line, place);
+                    }
+                    Does::Run(ActionId::PasteAsSound) => {
+                        let line = self.tracks.list.timeline().grid().nearest(at);
+                        self.paste_as_sound_at(line, track);
                     }
                     _ => {}
                 }
@@ -673,6 +721,10 @@ impl<O: Output> Studio<O> {
                     }
                     Does::Change(choice) => {
                         self.change_order(id, place, choice, text);
+                    }
+                    Does::Run(action) => {
+                        self.change_tracks(track_list::Request::Choose(place), None, text);
+                        self.run(action, false, text);
                     }
                     _ => {}
                 }

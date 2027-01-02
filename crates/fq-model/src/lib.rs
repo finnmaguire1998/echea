@@ -15,6 +15,7 @@ mod effect;
 mod find_key;
 mod frozen;
 mod history;
+mod join;
 mod key;
 mod moves;
 mod note_moves;
