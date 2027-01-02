@@ -126,16 +126,48 @@ pub struct Player {
 }
 
 /// How far the notes of one chord move to another's: the furthest any voice moves, then all of
-/// them together. Both are in order from the lowest, which is the pairing that moves least.
+/// them together. Where one chord has more notes, a voice of the other splits, or two join.
+/// The voices never cross, which is the pairing that moves least. It does not allocate.
 fn movement(from: Voicing, to: Voicing) -> (u8, u32) {
-    let (from, to) = (from.pitches(), to.pitches());
-    let pairs = (0..from.len().max(to.len())).map(|place| {
-        let of = |notes: &[u8]| notes[place.min(notes.len() - 1)];
-        of(from).abs_diff(of(to))
-    });
-    pairs.fold((0, 0), |(most, all), far| {
-        (most.max(far), all + u32::from(far))
-    })
+    let (mut more, mut fewer) = (from.pitches(), to.pitches());
+    if more.len() < fewer.len() {
+        std::mem::swap(&mut more, &mut fewer);
+    }
+    if fewer.is_empty() {
+        return (0, 0);
+    }
+    // The best way of pairing each number of notes from the bottom of both, first by the
+    // furthest move alone.
+    let best = |cost: &dyn Fn(u8) -> u32, join: fn(u32, u32) -> u32| {
+        let mut row = [u32::MAX; MOST];
+        for (place, &note) in more.iter().enumerate() {
+            // From the top, so that each place still holds what the note below left there.
+            for other in (0..fewer.len().min(place + 1)).rev() {
+                let before = match (place, other) {
+                    (0, _) => 0,
+                    (_, 0) => row[0],
+                    _ => row[other].min(row[other - 1]),
+                };
+                if before != u32::MAX {
+                    row[other] = join(before, cost(note.abs_diff(fewer[other])));
+                }
+            }
+        }
+        row[fewer.len() - 1]
+    };
+    let most = best(&u32::from, u32::max);
+    // Then by all of the moves, among the pairings that go no further than that.
+    let all = best(
+        &|far| {
+            if u32::from(far) > most {
+                u32::MAX
+            } else {
+                u32::from(far)
+            }
+        },
+        u32::saturating_add,
+    );
+    (u8::try_from(most).unwrap_or(u8::MAX), all)
 }
 
 impl Player {
@@ -289,28 +321,50 @@ mod tests {
         assert!(flat(chords(c, 3, false), &[0]).is_empty());
     }
 
-    /// The furthest that any voice moves, for the best of every way of pairing them.
+    /// The furthest that any voice moves, for the best of every way of pairing them. Each
+    /// note of the larger chord goes with one of the smaller, and each of those is used.
     fn best_of_every_order(from: &[u8], to: &[u8]) -> u8 {
-        if from.is_empty() {
-            return 0;
-        }
-        let pairs = (0..to.len()).map(|place| {
-            let mut rest = to.to_vec();
-            let taken = rest.remove(place);
-            from[0]
-                .abs_diff(taken)
-                .max(best_of_every_order(&from[1..], &rest))
+        let (more, fewer) = if from.len() < to.len() {
+            (to, from)
+        } else {
+            (from, to)
+        };
+        let ways = fewer.len().pow(more.len() as u32);
+        let furthest = (0..ways).filter_map(|mut way| {
+            let (mut used, mut furthest) = (0u8, 0);
+            for &note in more {
+                let other = way % fewer.len();
+                way /= fewer.len();
+                used |= 1 << other;
+                furthest = furthest.max(note.abs_diff(fewer[other]));
+            }
+            (used.count_ones() as usize == fewer.len()).then_some(furthest)
         });
-        pairs.min().unwrap()
+        furthest.min().unwrap()
     }
 
     #[test]
     fn smooth_movement_moves_no_voice_further_than_it_must() {
-        for root in 0..12 {
-            let key = key(root, Scale::Major);
-            let play = chords(key, 3, true).unwrap();
-            for first in [60, 62, 64, 65, 67, 69, 71] {
-                for second in [60, 62, 64, 65, 67, 69, 71] {
+        let whites = [60, 62, 64, 65, 67, 69, 71];
+        for (root, scale) in [
+            (0, Scale::Major),
+            (7, Scale::Major),
+            (0, Scale::Minor),
+            (9, Scale::Minor),
+        ] {
+            let key = key(root, scale);
+            for (size, spread) in [3, 4, 5]
+                .into_iter()
+                .flat_map(|size| [(size, Spread::Close), (size, Spread::Open)])
+            {
+                let mut play = chords(key, size, true).unwrap();
+                if let Some(chords) = &mut play.chords {
+                    chords.spread = spread;
+                }
+                for (first, second) in whites
+                    .into_iter()
+                    .flat_map(|first| whites.map(|second| (first, second)))
+                {
                     let mut player = Player::default();
                     let from = player.press(Some(play), first);
                     let to = player.press(Some(play), second);
@@ -320,15 +374,18 @@ mod tests {
                     let (chord, _) = play.chord(second).unwrap();
                     let low = play.chord_low(second);
                     for octave in [-12, 0, 12] {
-                        for inversion in 0..3 {
+                        for inversion in 0..chord.kind.intervals().len() {
                             let low = (low + octave) as u8;
-                            let Some(other) = chord.voicing(low, inversion, Spread::Close) else {
+                            let Some(other) = chord.voicing(low, inversion, spread) else {
                                 continue;
                             };
                             let drift = i32::from(other.pitches()[0]) - play.chord_low(second);
                             if drift.abs() <= DRIFT {
                                 let other = best_of_every_order(from.pitches(), other.pitches());
-                                assert!(furthest <= other, "{root} {first} {second}");
+                                assert!(
+                                    furthest <= other,
+                                    "{root} {scale:?} {size} {spread:?} {first} {second}"
+                                );
                             }
                         }
                     }
