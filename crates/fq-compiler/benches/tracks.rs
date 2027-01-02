@@ -58,8 +58,9 @@ fn main() {
             while !band.update(&song, &Sounds::default()).unwrap() {
                 engine.render(&mut [0.0], &mut [0.0]);
             }
+            // As on the Sound tab, whether or not a picture is in sight there.
+            band.watch_levels(song.tracks().next().map(|(id, _)| id));
             if watched {
-                band.watch_levels(song.tracks().next().map(|(id, _)| id));
                 let scope = band.scope(None).expect("the first track has a synth");
                 scope.watch(true);
             }

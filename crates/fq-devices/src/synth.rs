@@ -1145,19 +1145,18 @@ impl Sound {
             voice.render(left, right, &mix, seen.as_mut(), sample, now);
             voice.stop_if_silent();
         }
+        let output: [f32; STEP] = at(self.output);
         if let (Some(scope), Some(mut seen)) = (scope, seen) {
-            for (i, sums) in [&mut seen.before, &mut seen.after]
-                .into_iter()
-                .flat_map(|s| s.iter_mut().enumerate())
-            {
+            let both = seen.before.iter_mut().zip(&mut seen.after);
+            for ((before, after), output) in both.zip(output) {
                 // Half, for the middle of the two sides.
-                *sums *= 0.5 * self.output.at(self.sample + i);
+                *before *= 0.5 * output;
+                *after *= 0.5 * output;
             }
             let frames = left.len().min(STEP);
             scope.write(&seen.before[..frames], &seen.after[..frames]);
         }
-        for (i, (left, right)) in left.iter_mut().zip(right).enumerate() {
-            let output = self.output.at(self.sample + i);
+        for ((left, right), output) in left.iter_mut().zip(right).zip(output) {
             *left = ceiling(*left * output);
             *right = ceiling(*right * output);
         }
