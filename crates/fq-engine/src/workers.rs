@@ -1536,8 +1536,11 @@ mod tests {
                 assert_eq!(pool(&engine), (true, true));
             }
             time.store(700, Ordering::Relaxed);
-            // The last node always runs after the others. Run until this thread had one.
-            while engine.pool().unwrap().calm > 0 {
+            // The last node always runs after the others. Run until this thread had one,
+            // which starts the count again. The worker can take them all for long enough
+            // to end the help instead, which also sets the count to zero, so go on until
+            // there is help again.
+            while engine.pool().unwrap().calm > 0 || !engine.pool().unwrap().helped {
                 render(&mut engine, &mut out);
             }
             time.store(0, Ordering::Relaxed);
