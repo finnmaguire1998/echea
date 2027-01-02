@@ -52,4 +52,8 @@ The first version. It runs on macOS.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
 - Send feedback from the app, as a ready-filled email.
 
+### Instrument maker
+
+- A second app opens beside Echea, with the same themes and zoom. It is the start of turning recordings into instruments, and cannot read them yet. Its name is a working one.
+
 [What you can do today](docs/implemented-features.md) has the whole list.
