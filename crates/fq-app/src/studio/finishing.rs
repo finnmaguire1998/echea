@@ -37,8 +37,8 @@ pub(super) struct Finishing {
     after_save: bool,
     /// Waits for the song's sounds.
     pending: Option<Wanted>,
-    /// A mix that is being worked out. Dropping it stops it.
-    job: Option<(Export, Wanted)>,
+    /// Mixes that are being worked out, one for a song. Dropping one stops it.
+    jobs: Vec<(Export, Wanted)>,
     /// The mastering app is to be opened.
     wants_mastering: bool,
     /// Where to put the cursor, once this song is open.
@@ -47,7 +47,7 @@ pub(super) struct Finishing {
 
 impl Finishing {
     pub fn is_working(&self) -> bool {
-        self.job.is_some()
+        !self.jobs.is_empty()
     }
 
     /// Another song is open, so there are no sounds to work this one out from. A mix that is
@@ -59,9 +59,17 @@ impl Finishing {
 }
 
 impl Finishing {
+    /// Lets the mixes that a test holds go on.
+    #[cfg(test)]
+    pub fn release(&self) {
+        for (export, _) in &self.jobs {
+            export.release();
+        }
+    }
+
     /// Whether a mix of this song is waiting or being written.
     fn is_sending(&self, id: &str) -> bool {
-        let running = self.job.as_ref().map(|(_, wanted)| wanted);
+        let running = self.jobs.iter().map(|(_, wanted)| wanted);
         self.pending
             .iter()
             .chain(running)
@@ -104,13 +112,9 @@ impl<O: Output> Studio<O> {
     fn send_mix(&mut self, saved: SavedNow, open: bool) {
         let id = saved.id.to_string();
         // A newer save of a song that is still to be opened is to be opened too.
-        let waiting = self.finishing.pending.as_ref();
-        let running = self.finishing.job.as_ref().map(|(_, wanted)| wanted);
-        let open = open
-            || waiting
-                .into_iter()
-                .chain(running)
-                .any(|old| old.open && old.id == id);
+        let waiting = self.finishing.pending.iter();
+        let running = self.finishing.jobs.iter().map(|(_, wanted)| wanted);
+        let open = open || waiting.chain(running).any(|old| old.open && old.id == id);
         let wanted = Wanted {
             song: saved.song,
             id,
@@ -118,8 +122,8 @@ impl<O: Output> Studio<O> {
             name: saved.name,
             open,
         };
-        // A newer save makes the older mix useless.
-        self.finishing.job = None;
+        // A newer save makes the older mix of this song useless.
+        self.finishing.jobs.retain(|(_, old)| old.id != wanted.id);
         self.finishing.pending = Some(wanted);
         if !open {
             self.note_message = Some(SENDING.into());
@@ -150,7 +154,7 @@ impl<O: Output> Studio<O> {
         self.follow_saves();
         self.start_mix();
         self.finishing.pending = None;
-        if let Some((export, _)) = self.finishing.job.take() {
+        for (export, _) in self.finishing.jobs.drain(..) {
             export.wait();
         }
     }
@@ -179,7 +183,7 @@ impl<O: Output> Studio<O> {
             wanted.name.clone(),
         );
         match export {
-            Ok(export) => self.finishing.job = Some((export, wanted)),
+            Ok(export) => self.finishing.jobs.push((export, wanted)),
             Err(error) => self.note_message = Some(format!("The mix could not be made: {error}.")),
         }
     }
@@ -193,25 +197,28 @@ impl<O: Output> Studio<O> {
         }
         self.start_mix();
         self.move_to_asked();
-        let Some((export, wanted)) = &mut self.finishing.job else {
-            return;
-        };
-        let Some(ended) = export.take_result() else {
+        let mut ended = Vec::new();
+        let mut at = 0;
+        while at < self.finishing.jobs.len() {
+            let (export, wanted) = &mut self.finishing.jobs[at];
+            if let Some(result) = export.take_result() {
+                ended.push((result, self.finishing.jobs.remove(at).1));
+                continue;
+            }
             if wanted.open {
                 let percent = export.percent();
                 self.note_message = Some(format!("Working out the mix… {percent}%"));
             }
-            return;
-        };
-        let Some((_, wanted)) = self.finishing.job.take() else {
-            return;
-        };
-        match ended {
-            Ended::Done { .. } if wanted.open => self.ask_mastering(&wanted),
-            Ended::Failed(why) => {
-                self.note_message = Some(format!("The mix could not be sent. {why}"));
+            at += 1;
+        }
+        for (result, wanted) in ended {
+            match result {
+                Ended::Done { .. } if wanted.open => self.ask_mastering(&wanted),
+                Ended::Failed(why) => {
+                    self.note_message = Some(format!("The mix could not be sent. {why}"));
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
 

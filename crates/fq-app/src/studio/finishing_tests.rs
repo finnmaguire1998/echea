@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf, thread};
 use fq_format::handover::{self, App, Request};
 
 use super::{file_tests::Folder, tests::Test, *};
+use crate::export::HELD;
 use crate::files::Reply;
 
 struct Shared {
@@ -288,4 +289,37 @@ fn a_mix_that_cannot_be_written_is_said() {
     let said = t.studio.note_message.clone().unwrap();
     assert!(said.starts_with("The mix could not be sent."), "{said}");
     assert!(!t.studio.take_wants_mastering());
+}
+
+#[test]
+fn a_save_of_one_song_does_not_stop_the_mix_of_another() {
+    let shared = Shared::new();
+    let mut t = sent(&shared);
+    let first = t.id();
+    let other = shared.folder.join("Copy.echea");
+    t.save_as(other);
+    t.finish_song();
+    t.send_mix();
+    let second = t.id();
+    let file = |id: &str| handover::read(&shared.shared(), id).unwrap().0.file;
+    let (one, two) = (file(&first), file(&second));
+
+    // Saved, and another song opened and saved, while the first mix is still being written.
+    HELD.set(true);
+    t.click(64, 8);
+    t.command('s', false);
+    HELD.set(false);
+    let song = t
+        .studio
+        .files
+        .open_recent(shared.place.clone(), t.studio.history.song());
+    t.studio.replace_song(song, &mut t.text);
+    t.click(67, 12);
+    t.command('s', false);
+    t.studio.finishing.release();
+    t.send_mix();
+
+    assert_eq!(t.id(), first);
+    assert_ne!(file(&first), one);
+    assert_ne!(file(&second), two);
 }
