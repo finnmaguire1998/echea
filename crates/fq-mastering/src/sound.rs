@@ -203,3 +203,71 @@ pub fn finished_picture(
     }
     Some((columns, held))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::testing::Folder;
+
+    /// The files that `fq-media` is tested with.
+    fn theirs(name: &str) -> PathBuf {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../fq-media/tests/reading");
+        PathBuf::from(folder).join(name)
+    }
+
+    fn loaded(path: &Path) -> Result<Sound, Unreadable> {
+        load(path, &mut |_| true).unwrap()
+    }
+
+    /// A silent WAV file with one channel of 16 bits.
+    fn silence(rate: u32, frames: usize) -> Vec<u8> {
+        let data = frames as u32 * 2;
+        let mut file = b"RIFF".to_vec();
+        file.extend((36 + data).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend(16_u32.to_le_bytes());
+        for half in [1_u16, 1] {
+            file.extend(half.to_le_bytes());
+        }
+        file.extend(rate.to_le_bytes());
+        file.extend((rate * 2).to_le_bytes());
+        for half in [2_u16, 16] {
+            file.extend(half.to_le_bytes());
+        }
+        file.extend(b"data");
+        file.extend(data.to_le_bytes());
+        file.resize(file.len() + data as usize, 0);
+        file
+    }
+
+    #[test]
+    fn every_kind_of_file_is_read() {
+        for name in [
+            "apple/16.wav",
+            "apple/16.aiff",
+            "sounds/stereo-44100.mp3",
+            "sounds/stereo-44100.m4a",
+            "sounds/stereo-44100.ogg",
+            "sounds/stereo-44100.flac",
+        ] {
+            let sound = loaded(&theirs(name)).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+            assert!(sound.frames() > 0, "{name}");
+            assert_eq!(sound.left.len(), sound.right.len(), "{name}");
+            assert!(sound.left.iter().any(|s| s.abs() > 0.1), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_song_of_15_minutes_is_read_and_a_longer_one_is_refused() {
+        let folder = Folder::new("long");
+        let most = 15 * 60 * 48_000;
+        let longest = folder.write("longest.wav", &silence(RATE, most));
+        assert_eq!(loaded(&longest).unwrap().frames(), most);
+        // A low rate keeps the file small. It is refused before its rate is changed.
+        let over = 15 * 60 * 8_000 + 1;
+        let over = folder.write("over.wav", &silence(8_000, over));
+        assert_eq!(loaded(&over), Err(Unreadable::Because(TOO_LONG.into())));
+    }
+}

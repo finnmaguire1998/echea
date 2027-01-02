@@ -595,3 +595,35 @@ fn a_file_put_back_is_read_again_by_a_click_or_space_on_the_same_song() {
         assert_eq!(app.status(), "Press Space to play, and B to compare.");
     }
 }
+
+#[test]
+fn add_songs_asks_for_files_where_there_is_a_dialog_for_them() {
+    let mut app = App::new(None);
+    app.screen.choose(Choice::AddSongs);
+    assert_eq!(app.screen.take_wants_files(), cfg!(target_os = "macos"));
+    assert!(!app.screen.take_wants_files());
+}
+
+#[test]
+fn a_click_on_original_or_finished_switches_what_is_heard() {
+    let folder = Folder::new("switch");
+    let quiet = folder.song("Quiet.wav", 220.0, 0.05);
+    let mut app = App::new(None);
+    app.add(&[quiet]);
+    // Each side as it is, so that the two differ.
+    app.click_middle(app.screen.ids.equally);
+    app.key(Key::Space, Modifiers::default());
+    let peak = |side: &[f32]| side.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+    let heard = |app: &App| {
+        play(&app.device, 2_400);
+        peak(&play(&app.device, 4_800)[0])
+    };
+    let finished = heard(&app);
+    let tabs = app.screen.tree.rect(app.screen.ids.compare);
+    let y = tabs.y + tabs.h / 2.0;
+    app.click([tabs.x + 8.0, y]);
+    let original = heard(&app);
+    assert!(finished > original * 3.0, "{finished} {original}");
+    app.click([tabs.x + tabs.w - 8.0, y]);
+    assert!((heard(&app) / finished - 1.0).abs() < 0.05);
+}

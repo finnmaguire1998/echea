@@ -641,3 +641,17 @@ impl Widget for DropBox {
         node.set_label(HEADING);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_list_says_what_to_do_in_the_agreed_words() {
+        assert_eq!(
+            format!("{HEADING}. {} {}", EXPLANATION[0], EXPLANATION[1]),
+            "Drop your songs here. Or choose “Finish this song” in Echea. \
+             Your songs and files are never changed."
+        );
+    }
+}
