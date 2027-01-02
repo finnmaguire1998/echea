@@ -300,6 +300,49 @@ fn find_lists_it_for_each_of_its_words() {
     }
 }
 
+/// How long a frame takes to prepare, without the graphics card, while a note is held and
+/// this effect is the only one: the middle of 1,000 frames, in milliseconds.
+fn frame_ms(kind: &str) -> f64 {
+    let mut t = Test::new();
+    t.size = Size::new(1280.0, 800.0);
+    t.show_sound_tab();
+    let mut now = Instant::now();
+    t.studio.pretend_time = Some(now);
+    let id = t.studio.song().new_device_id();
+    let chain = t.studio.sound_panel.row_chain();
+    let effect = Box::new(Effect::new(kind));
+    t.studio.apply(Command::AddEffect(chain, id, 0, effect));
+    t.studio.show_sound();
+    t.studio.layout(t.size, &mut t.text);
+    t.command_shift_k();
+    t.play('a');
+    let mut times: Vec<f64> = (0..1_000)
+        .map(|_| {
+            t.listen(FRAME_SAMPLES);
+            now += Duration::from_secs_f64(1.0 / 60.0);
+            t.studio.pretend_time = Some(now);
+            let start = Instant::now();
+            t.studio.update();
+            t.studio.layout(t.size, &mut t.text);
+            let mut scene = Scene::default();
+            t.studio.paint(&mut scene);
+            start.elapsed().as_secs_f64() * 1_000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+#[test]
+#[ignore = "a measurement, which needs a release build"]
+fn a_frame_with_a_limiter_takes_little_longer_than_with_a_reverb() {
+    for run in 1..=3 {
+        let [limiter, reverb] = [ID, fq_devices::reverb::ID].map(frame_ms);
+        println!("run {run}: limiter {limiter:.4} ms, reverb {reverb:.4} ms");
+        assert!(limiter - reverb <= 0.5, "the limit is 0.5 ms longer");
+    }
+}
+
 /// The words painted inside a widget, each with its width.
 fn painted(c: &With, id: WidgetId) -> Vec<(f32, fq_gfx::Color)> {
     let area = c.t.studio.tree.rect(id);
