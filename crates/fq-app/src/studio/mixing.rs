@@ -14,8 +14,15 @@ impl<O: Output> Studio<O> {
     pub(super) fn follow_mixer(&mut self, asked: Request, event: &Event, text: &mut TextSystem) {
         match asked {
             Request::Choose(place) => {
+                if let Some(how) = self.mixer.extend_held(&self.tree, place) {
+                    self.choose_also(place, how, text);
+                    return;
+                }
                 self.choose_place(place, text);
                 self.tracks.to_focus = Some(self.mixer.name(self.chosen_place()));
+            }
+            Request::Step(by) if self.mixer.shift_stepped(&self.tree, self.chosen_place()) => {
+                self.step_range(by, text);
             }
             Request::Step(by) if self.step_into_pads(by) => {}
             Request::Step(by) => {
@@ -161,18 +168,27 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn set_pan(&mut self, place: usize, pan: f32) {
-        self.change_info(place, |info| info.pan = pan);
+        let Some(id) = self.track_at(place) else {
+            return;
+        };
+        self.shift_pan(id, pan);
         self.tracks.volume_changed();
-        let track = self.song().tracks().nth(place);
-        self.note_message = track.map(|(_, track)| pan_text(track.info()));
+        let track = self.song().track(id);
+        let said = track.map(|track| pan_text(track.info()));
+        self.note_message = said.map(|said| format!("{said}{}", self.and_more(id)));
     }
 
     pub(super) fn toggle_solo(&mut self, place: usize) {
         let Some(id) = self.track_at(place) else {
             return;
         };
-        if !self.solo.remove(&id) {
-            self.solo.insert(id);
+        let on = !self.solo.contains(&id);
+        for id in self.reach(id) {
+            if on {
+                self.solo.insert(id);
+            } else {
+                self.solo.remove(&id);
+            }
         }
         self.show_song();
     }
@@ -189,6 +205,8 @@ impl<O: Output> Studio<O> {
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
         let can_paste = self.sound_panel.can_paste;
+        let also = self.chosen_set();
+        self.mixer.set_also(&mut self.tree, song, &also);
         let solo = (&self.solo, &self.sound_panel.solo);
         self.mixer
             .show(&mut self.tree, song, chosen, solo, can_paste);

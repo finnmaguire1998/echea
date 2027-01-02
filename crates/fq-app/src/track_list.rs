@@ -27,6 +27,7 @@ use fq_ui::{
 
 use crate::loudness::Line;
 use crate::movement;
+use crate::studio::several::Extend;
 use crate::{
     mixer::is_heard,
     row_height::{Height, Heights},
@@ -102,6 +103,8 @@ pub enum Choice {
     Up,
     Down,
     Delete,
+    /// The next colour in the palette.
+    Color,
 }
 
 /// What someone asked for. Tracks are given by their place in the list.
@@ -330,6 +333,46 @@ impl TrackList {
                 });
             }
         }
+    }
+
+    /// Shows these tracks as chosen with the chosen one.
+    pub fn set_also(&mut self, tree: &mut Tree, song: &Song, also: &BTreeSet<TrackId>) {
+        let rows = tree.get_mut::<Rows>(self.rows_area);
+        let rows = rows.expect("this widget holds the rows");
+        rows.also = song.tracks().map(|(id, _)| also.contains(&id)).collect();
+        // Their menus say how many tracks they will reach.
+        let count = self.infos.len();
+        for (place, (row, (id, _))) in self.rows.iter().zip(song.tracks()).enumerate() {
+            let reach = if also.contains(&id) { also.len() } else { 1 };
+            let mut items = menu_items(place, count, song.room_to_copy(id).is_ok());
+            if reach > 1 {
+                counted(&mut items, reach, count);
+            }
+            let menu = tree.get_mut::<MenuButton>(row.menu);
+            let menu = menu.expect("this widget is a menu");
+            if menu.items() != items {
+                menu.set_items(items);
+            }
+        }
+    }
+
+    /// Whether the row at this place shows as chosen with the chosen one.
+    #[cfg(test)]
+    pub fn is_also(&self, tree: &Tree, place: usize) -> bool {
+        let rows = tree.get::<Rows>(self.rows_area);
+        rows.is_some_and(|rows| rows.also.get(place) == Some(&true))
+    }
+
+    /// What Command or Shift asked for at the latest press of this row's name.
+    pub fn extend_held(&self, tree: &Tree, place: usize) -> Option<Extend> {
+        let name = tree.get::<Name>(self.rows[place].name);
+        name.and_then(|name| name.extend)
+    }
+
+    /// Whether Shift was held for the latest arrow that went up or down the rows.
+    pub fn shift_stepped(&self, tree: &Tree) -> bool {
+        tree.get::<Rows>(self.rows_area)
+            .is_some_and(|rows| rows.shift)
     }
 
     /// Whether Option was held for the latest press of this row's arrow.
@@ -716,6 +759,7 @@ pub fn can_choose(choice: Choice, place: usize, count: usize, can_copy: bool) ->
         Choice::Up => place > 0,
         Choice::Down => place + 1 < count,
         Choice::Delete => count > 1,
+        Choice::Color => true,
     }
 }
 
@@ -728,6 +772,27 @@ pub enum TrackPointed {
     Below,
 }
 
+/// What the choices are called when they reach several tracks. Moving and deleting take all
+/// of them.
+fn counted(items: &mut [MenuItem], reach: usize, tracks: usize) {
+    for (item, choice) in items.iter_mut().zip(CHOICES) {
+        let name = match choice {
+            Choice::Up => format!("Move {reach} tracks up"),
+            Choice::Down => format!("Move {reach} tracks down"),
+            Choice::Delete => format!("Delete {reach} tracks"),
+            Choice::Rename | Choice::Duplicate | Choice::Color => continue,
+        };
+        let line = item.has_line_above();
+        *item = MenuItem::new(name);
+        if choice == Choice::Delete && reach >= tracks {
+            *item = item.clone().disabled();
+        }
+        if line {
+            *item = item.clone().line_above();
+        }
+    }
+}
+
 /// One for each of [`CHOICES`]. Those that cannot be used now are faint.
 fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
     let items = CHOICES.map(|choice| {
@@ -737,6 +802,7 @@ fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
             Choice::Up => "Move up",
             Choice::Down => "Move down",
             Choice::Delete => "Delete",
+            Choice::Color => unreachable!("the colour is not in this menu"),
         };
         let item = MenuItem::new(name);
         let can = can_choose(choice, place, count, can_copy);
@@ -758,6 +824,10 @@ struct Rows {
     /// The colour of each track.
     colors: Vec<u8>,
     chosen: usize,
+    /// Which rows are chosen with it.
+    also: Vec<bool>,
+    /// Shift was held for the latest arrow.
+    shift: bool,
     /// The row whose name is being typed.
     renaming: Option<usize>,
     /// See [`TrackList::show_drop`].
@@ -771,6 +841,8 @@ impl Rows {
             still: false,
             colors: Vec::new(),
             chosen: 0,
+            also: Vec::new(),
+            shift: false,
             renaming: None,
             drop: None,
         }
@@ -846,12 +918,17 @@ impl Widget for Rows {
             let mut timeline = self.timeline.borrow_mut();
             return timeline.use_empty(event, LEFT - SHIFT, ctx);
         };
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
         let by = match key {
-            _ if *modifiers != Modifiers::default() => return Handled::No,
+            _ if *modifiers != Modifiers::default() && *modifiers != shift => return Handled::No,
             Key::Up => -1.0,
             Key::Down => 1.0,
             _ => return Handled::No,
         };
+        self.shift = modifiers.shift;
         ctx.emit(Action::ValueChanged(by));
         Handled::Yes
     }
@@ -870,6 +947,12 @@ impl Widget for Rows {
         let (top, height) = span(self.chosen);
         let row = Rect::new(x, top, w, height);
         scene.fill(row, 0.0, theme.chosen_row());
+        for (place, _) in self.also.iter().enumerate().filter(|(_, on)| **on) {
+            if place != self.chosen {
+                let (top, height) = span(place);
+                scene.fill(Rect::new(x, top, w, height), 0.0, theme.chosen_row());
+            }
+        }
         let across = Rect::new(x + LEFT, y, (w - LEFT).max(0.0), h);
         let leaving = timeline.playhead_strength(ctx);
         timeline.paint_empty(across, theme, leaving, scene);
@@ -914,6 +997,8 @@ impl Widget for Rows {
 /// A click sends [`Action::Selected`]. A double click or Enter sends [`Action::Submitted`].
 #[derive(Default)]
 struct Name {
+    /// What was held for the latest press.
+    extend: Option<Extend>,
     name: String,
     /// It is not heard.
     faint: bool,
@@ -968,7 +1053,10 @@ impl Widget for Name {
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
-            Event::PointerDown { clicks, .. } => {
+            Event::PointerDown {
+                clicks, modifiers, ..
+            } => {
+                self.extend = Extend::held(modifiers);
                 ctx.request_focus();
                 ctx.emit(if clicks == 2 {
                     Action::Submitted

@@ -260,7 +260,8 @@ impl History {
     /// Whether the open step has come back to where it began. For example, a note was
     /// dragged away and back again.
     fn ends_in_nothing(&self) -> bool {
-        self.open && matches!(self.undo.last().map(Vec::as_slice), Some([only]) if self.is_so(only))
+        let last = self.undo.last().filter(|step| !step.is_empty());
+        self.open && last.is_some_and(|step| step.iter().all(|command| self.is_so(command)))
     }
 
     /// Whether a command would change nothing.
@@ -406,7 +407,16 @@ impl History {
 
 /// Adds a command that takes back the latest change to its step.
 fn add_inverse(step: &mut Vec<Command>, inverse: Command) {
-    if !step.last().is_some_and(|last| covers(last, &inverse)) {
+    // A drag of several faders takes turns between them, so the one for this track may be
+    // further back. Changes to different tracks do not depend on their order.
+    let covered = if matches!(inverse, Command::ChangeTrack(..)) {
+        let tracks = step.iter().rev();
+        let mut tracks = tracks.take_while(|other| matches!(other, Command::ChangeTrack(..)));
+        tracks.any(|other| covers(other, &inverse))
+    } else {
+        step.last().is_some_and(|last| covers(last, &inverse))
+    };
+    if !covered {
         step.push(inverse);
     }
 }

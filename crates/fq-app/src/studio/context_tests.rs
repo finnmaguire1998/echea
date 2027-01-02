@@ -365,6 +365,7 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
             "Duplicate track",
             "-",
             "Mute",
+            "Next colour",
             "-",
             "Move up",
             "(Move down)",

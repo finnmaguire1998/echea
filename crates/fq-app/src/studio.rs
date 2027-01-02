@@ -84,6 +84,7 @@ mod checking;
 #[cfg(test)]
 mod chord_tests;
 mod context;
+pub mod several;
 mod share;
 pub use share::Share;
 mod dropping;
@@ -519,6 +520,8 @@ pub struct Studio<O> {
     unknown: Option<String>,
     shortcuts: Shortcuts,
     context: context::Context,
+    unlimited_volumes: several::Unlimited,
+    unlimited_pans: several::Unlimited,
     finding: Finding,
     /// Whatever the box asks about someone's shortcuts.
     asking: Asking,
@@ -782,6 +785,8 @@ impl<O: Output> Studio<O> {
             unknown: None,
             shortcuts,
             context: context::Context::default(),
+            unlimited_volumes: Default::default(),
+            unlimited_pans: Default::default(),
             finding: Finding::default(),
             asking: Asking::default(),
             settings,
@@ -2228,6 +2233,8 @@ impl<O: Output> Studio<O> {
         self.tracks.list.timeline().show(&song, track, clip);
         self.show_wave();
         self.tracks.list.show(&mut self.tree, &song, track);
+        let also = self.chosen_set();
+        self.tracks.list.set_also(&mut self.tree, &song, &also);
         self.show_strips(&song);
         self.show_instruments();
         self.show_instrument();
@@ -3313,6 +3320,8 @@ mod row_tests;
 mod rub_tests;
 #[cfg(test)]
 mod set_take_tests;
+#[cfg(test)]
+mod several_tests;
 #[cfg(test)]
 mod share_tests;
 #[cfg(test)]

@@ -15,7 +15,7 @@ use crate::{
     rack,
     row_height::{self, Height},
     timeline,
-    track_list::{Choice, Request as Asked, TrackList, place_of, typed_name, volume_text},
+    track_list::{Choice, Request as Asked, TrackList, place_of, typed_name},
 };
 
 pub struct Tracks {
@@ -23,6 +23,10 @@ pub struct Tracks {
     /// Which one the panel shows, and live notes and previews play on. It is not part of
     /// the song, so it is neither saved nor undone.
     pub chosen: TrackId,
+    /// The others that are chosen with it. See [`super::several`].
+    pub(super) also: BTreeSet<TrackId>,
+    /// The end of the range that Shift and an arrow move.
+    pub(super) far_end: Option<TrackId>,
     /// The clip on it whose notes show, if any. This is not part of the song either.
     pub clip: Option<ClipId>,
     renaming: Option<Renaming>,
@@ -50,6 +54,8 @@ impl Tracks {
             heights_song: id,
             list,
             chosen: first,
+            also: BTreeSet::new(),
+            far_end: None,
             clip: clip_at(song, first, 0),
             renaming: None,
             reveal: false,
@@ -231,6 +237,10 @@ impl<O: Output> Studio<O> {
                 self.set_height(place, next, all, text);
             }
             Asked::Open(place) => {
+                if let Some(how) = self.tracks.list.extend_held(&self.tree, place) {
+                    self.choose_also(place, how, text);
+                    return;
+                }
                 self.choose_place(place, text);
                 self.tracks.reveal = false;
                 let track = self.song().track(self.tracks.chosen);
@@ -243,6 +253,9 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Choose(place) => self.choose_place(place, text),
+            Asked::Step(by) if self.tracks.list.shift_stepped(&self.tree) => {
+                self.step_range(by, text);
+            }
             Asked::Step(by) => {
                 let last = self.song().tracks().count() - 1;
                 let place = self.chosen_place().saturating_add_signed(by).min(last);
@@ -260,7 +273,9 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Mute(place) => {
-                self.change_info(place, |info| info.muted = !info.muted);
+                if let Some(id) = self.track_at(place) {
+                    self.mute_tracks(id);
+                }
                 if let Some(event) = event {
                     self.free_space(event, text);
                 }
@@ -289,11 +304,24 @@ impl<O: Output> Studio<O> {
         event: Option<&Event>,
         text: &mut TextSystem,
     ) {
-        self.choose_place(place, text);
+        // A track that is chosen with others stays so, and they come with it.
+        let together = self
+            .track_at(place)
+            .is_some_and(|id| self.reach(id).len() > 1);
+        if !together {
+            self.choose_place(place, text);
+        }
         if choice == Choice::Rename {
             return self.start_renaming(place, text);
         }
-        if !self.change_order(self.tracks.chosen, place, choice, text) {
+        let Some(id) = self.track_at(place) else {
+            return;
+        };
+        if choice == Choice::Color {
+            self.recolor_tracks(id);
+            return;
+        }
+        if !self.change_order(id, place, choice, text) {
             return;
         }
         self.tracks.reveal = true;
@@ -313,8 +341,29 @@ impl<O: Output> Studio<O> {
         choice: Choice,
         text: &mut TextSystem,
     ) -> bool {
+        let ids = self.reach(id);
+        if ids.len() > 1 && matches!(choice, Choice::Up | Choice::Down | Choice::Delete) {
+            let commands = self.order_commands(&ids, choice);
+            if commands.is_empty() {
+                return false;
+            }
+            self.cancel_drag(text);
+            let before = self.song().clone();
+            let said = self.named_or_counted(&ids);
+            self.history.end_step();
+            if self.history.apply_to(None, &commands).is_err() {
+                return false;
+            }
+            self.history.end_step();
+            self.choose_after(&before);
+            if choice == Choice::Delete {
+                self.note_message = Some(format!("Deleted {said}."));
+            }
+            self.show_song();
+            return true;
+        }
         let command = match choice {
-            Choice::Rename => return false,
+            Choice::Rename | Choice::Color => return false,
             Choice::Duplicate => {
                 let song = self.song();
                 let Some(track) = song.track(id) else {
@@ -457,7 +506,8 @@ impl<O: Output> Studio<O> {
         let Some(id) = self.track_at(place) else {
             return;
         };
-        if id != self.tracks.chosen {
+        // A plain choice lets go of the others.
+        if id != self.tracks.chosen || !self.tracks.also.is_empty() {
             self.cancel_drag(text);
             self.set_chosen(id);
             self.show_song();
@@ -466,6 +516,9 @@ impl<O: Output> Studio<O> {
 
     /// Show the song afterwards.
     pub(super) fn set_chosen(&mut self, id: TrackId) {
+        self.tracks.also.clear();
+        self.unlimited_volumes.clear();
+        self.unlimited_pans.clear();
         if self.tracks.chosen == id {
             return;
         }
@@ -803,10 +856,12 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn set_volume(&mut self, place: usize, volume_db: f32) {
-        self.change_info(place, |info| info.volume_db = volume_db);
+        let Some(id) = self.track_at(place) else {
+            return;
+        };
+        self.shift_volume(id, volume_db);
         self.tracks.volume_changed = true;
-        let track = self.song().tracks().nth(place);
-        self.note_message = track.map(|(_, track)| volume_text(track.info()));
+        self.note_message = self.volume_said(id);
     }
 
     fn start_renaming(&mut self, place: usize, text: &mut TextSystem) {

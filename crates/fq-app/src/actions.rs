@@ -457,6 +457,7 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Track(Choice::Color),
         Height(Row::Folded),
         Height(Row::Normal),
         Height(Row::Tall),
@@ -637,6 +638,7 @@ impl ActionId {
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
+                Choice::Color => "track.colour",
             },
             Self::Height(Height::Folded) => "track.fold",
             Self::Height(Height::Normal) => "track.normal_height",
@@ -966,6 +968,7 @@ impl ActionId {
                 Choice::Duplicate => "copy double clone",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
+                Choice::Color => "color palette tint",
             },
             Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
                 "collapse smaller row height"
@@ -1764,6 +1767,7 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.colour",
             "track.fold",
             "track.normal_height",
             "track.tall",

@@ -16,13 +16,14 @@ use fq_ui::{
     meter::{self, Levels, Meter},
     slider::Slider,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
-        Tree, Widget, WidgetId,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
+        Pointing, Size, Tree, Widget, WidgetId,
     },
     turn::Turn,
 };
 
 use crate::knobs::Target;
+use crate::studio::several::Extend;
 use crate::{
     control, effect_row,
     mixer_effects::{self as fx, Chosen, Fx, FxIds},
@@ -323,6 +324,30 @@ impl Mixer {
     /// The drum tracks whose pads are open.
     pub fn open_pads(&self) -> &BTreeSet<TrackId> {
         &self.open
+    }
+
+    /// Shows these tracks as chosen with the chosen one.
+    pub fn set_also(&mut self, tree: &mut Tree, song: &Song, also: &BTreeSet<TrackId>) {
+        let strips = get::<Strips>(tree, self.strips_area);
+        strips.also = song.tracks().map(|(id, _)| also.contains(&id)).collect();
+    }
+
+    #[cfg(test)]
+    pub fn is_also(&self, tree: &Tree, place: usize) -> bool {
+        let strips = tree.get::<Strips>(self.strips_area);
+        strips.is_some_and(|strips| strips.also.get(place) == Some(&true))
+    }
+
+    /// What Command or Shift asked for at the latest press of this strip's name.
+    pub fn extend_held(&self, tree: &Tree, place: usize) -> Option<Extend> {
+        let name = tree.get::<Name>(self.strips[place].name);
+        name.and_then(|name| Extend::held(name.held))
+    }
+
+    /// Whether Shift was held for an arrow on the name at this place.
+    pub fn shift_stepped(&self, tree: &Tree, place: usize) -> bool {
+        let name = tree.get::<Name>(self.strips[place].name);
+        name.is_some_and(|name| name.held.shift)
     }
 
     /// Marks the strips of these tracks until this time.
@@ -924,6 +949,8 @@ struct Strips {
     reveal: Option<usize>,
     /// Which strips are marked.
     marked: Vec<bool>,
+    /// Which tracks are chosen with the chosen one.
+    also: Vec<bool>,
     /// The strip of a pad to bring into view, by its place among those of all tracks.
     reveal_pad: Option<usize>,
     /// The pads of each track.
@@ -1201,6 +1228,12 @@ impl Widget for Strips {
                 centred(scene, value, below, theme.text());
             }
         }
+        for (place, _) in self.also.iter().enumerate().filter(|(_, on)| **on) {
+            let row = inside(left(place), STRIP);
+            if row.w > 0.0 && place != self.chosen {
+                scene.fill(row, 0.0, theme.chosen_row());
+            }
+        }
         // A frame in the accent colour around each marked strip, as far as it shows.
         for (place, _) in self.marked.iter().enumerate().filter(|(_, on)| **on) {
             let frame = inside(left(place), STRIP);
@@ -1228,6 +1261,8 @@ impl Widget for Strips {
 /// how far along to choose.
 #[derive(Default)]
 struct Name {
+    /// What was held for the latest press or key.
+    held: Modifiers,
     name: String,
     faint: bool,
     shaped: Option<(TextLayout, f32)>,
@@ -1260,11 +1295,13 @@ impl Widget for Name {
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
-            Event::PointerDown { .. } => {
+            Event::PointerDown { modifiers, .. } => {
+                self.held = modifiers;
                 ctx.request_focus();
                 ctx.emit(Action::Selected(0));
             }
             Event::KeyDown { key, modifiers, .. } if !modifiers.command => {
+                self.held = modifiers;
                 let by = match key {
                     Key::Left => -1.0,
                     Key::Right => 1.0,

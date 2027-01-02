@@ -602,6 +602,7 @@ impl<O: Output> Studio<O> {
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
+                Choice::Color => "Give the track the next colour",
             },
             ActionId::Height(height) => match height {
                 Height::Folded => "Fold the track",
@@ -955,6 +956,7 @@ impl<O: Output> Studio<O> {
                     Choice::Up => (place > 0, "This is the first track."),
                     Choice::Down => (place + 1 < count, "This is the last track."),
                     Choice::Delete => (count > 1, "A song needs at least one track."),
+                    Choice::Color => (true, ""),
                 }
             }
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 && !self.sound_panel.is_synth() => {

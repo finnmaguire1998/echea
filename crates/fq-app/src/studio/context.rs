@@ -444,13 +444,45 @@ impl<O: Output> Studio<O> {
                 menu.add("Rename", Does::Rename, rename, true);
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
                 menu.line();
-                let mute = if muted { "Unmute" } else { "Mute" };
+                // How many tracks a change will reach is said before it is made.
+                let reach = self.reach(id).len();
+                let named = |verb: &str, after: &str| match reach {
+                    1 => format!("{verb}{after}"),
+                    count => format!("{verb} {count} tracks{after}"),
+                };
+                let mute = named(if muted { "Unmute" } else { "Mute" }, "");
                 menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
+                let color = match reach {
+                    1 => "Next colour".to_owned(),
+                    count => format!("Next colour for {count} tracks"),
+                };
+                menu.add(
+                    color,
+                    Does::Change(Choice::Color),
+                    track(Choice::Color),
+                    true,
+                );
                 menu.line();
-                item(&mut menu, Choice::Up, "Move up");
-                item(&mut menu, Choice::Down, "Move down");
-                menu.line();
-                item(&mut menu, Choice::Delete, "Delete");
+                if reach == 1 {
+                    item(&mut menu, Choice::Up, "Move up");
+                    item(&mut menu, Choice::Down, "Move down");
+                    menu.line();
+                    item(&mut menu, Choice::Delete, "Delete");
+                } else {
+                    let ids = self.reach(id);
+                    let many = |choice| !self.order_commands(&ids, choice).is_empty();
+                    for (choice, name, after) in [
+                        (Choice::Up, "Move", " up"),
+                        (Choice::Down, "Move", " down"),
+                        (Choice::Delete, "Delete", ""),
+                    ] {
+                        if choice == Choice::Delete {
+                            menu.line();
+                        }
+                        let does = Does::Change(choice);
+                        menu.add(named(name, after), does, track(choice), many(choice));
+                    }
+                }
             }
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
@@ -716,6 +748,7 @@ impl<O: Output> Studio<O> {
                     Does::Mute => {
                         self.change_tracks(track_list::Request::Mute(place), None, text);
                     }
+                    Does::Change(Choice::Color) => self.recolor_tracks(id),
                     Does::Change(choice) => {
                         self.change_order(id, place, choice, text);
                     }
