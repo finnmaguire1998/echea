@@ -238,3 +238,30 @@ fn escape_during_a_drag_leaves_it_on() {
     t.key(Key::Escape);
     assert!(t.studio.roll().pitches_from_keys());
 }
+
+#[test]
+fn a_click_on_an_on_screen_key_gives_its_pitch_too() {
+    let mut t = Test::pitching(&[(48, 0, 1)], 1);
+    let keys = t.studio.tree.rect(t.studio.ids.keys);
+    // The third white key, E3. The arrows and their gaps take 28 points at each end.
+    let point = [
+        keys.x + 28.0 + (keys.w - 56.0) * 2.5 / 14.0,
+        keys.y + keys.h - 5.0,
+    ];
+    t.drag(point, point);
+    assert_eq!(t.tune(), [52]);
+}
+
+#[test]
+fn nothing_is_cut_off_in_the_smallest_window() {
+    let mut t = Test::with_steps_of(&[(48, 0, 1)]);
+    t.resize((640.0, 420.0));
+    t.switch_pitching();
+    let status = t.studio.tree.rect(t.studio.ids.status);
+    let width = t.text.layout(ON, fq_ui::look::SMALL_TEXT, None).width();
+    assert!(status.x + width <= 640.0, "{status:?} {width}");
+    t.click_on(t.studio.ids.note_menu);
+    let (_, menu) = t.studio.tree.popup().expect("More is open");
+    assert!(menu.x >= 0.0 && menu.x + menu.w <= 640.0, "{menu:?}");
+    assert!(menu.y >= 0.0 && menu.y + menu.h <= 420.0, "{menu:?}");
+}

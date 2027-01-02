@@ -112,3 +112,24 @@ fn naming_is_switched_off_in_find_and_remembered() {
     t.chord("adg");
     assert_eq!(t.status(), NAMED);
 }
+
+#[test]
+fn no_name_is_cut_off_in_the_smallest_window() {
+    let mut t = Test::with_keys();
+    t.resize((640.0, 420.0));
+    t.chord("adg");
+    assert_eq!(t.status(), NAMED);
+    let status = t.studio.tree.rect(t.studio.ids.status);
+    // Every set of the twelve notes, above each bass and with sharps or flats.
+    let flats = SongKey::new(5, Scale::Major);
+    for (set, bass) in (1..4_096_u16).flat_map(|set| (48..60_u8).map(move |bass| (set, bass))) {
+        let notes = (0..12).filter(|note| set & (1 << note) != 0);
+        let pitches = [bass].into_iter().chain(notes.map(|note| 60 + note));
+        for key in [None, Some(flats)] {
+            let name = fq_model::played_name(pitches.clone(), key).unwrap_or_default();
+            let width = t.text.layout(&name, fq_ui::look::SMALL_TEXT, None).width();
+            // The speaker button is to its right.
+            assert!(status.x + width <= 600.0, "{name}: {width}");
+        }
+    }
+}

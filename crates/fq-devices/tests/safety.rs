@@ -267,8 +267,9 @@ fn play_at_random(
                         // One of the latest 60 keys, which may be up already.
                         key: NoteKey((block * 6).saturating_sub(random() % 60)),
                     },
+                    // The key of the next event, which joins if that starts a note.
                     6 => DeviceEvent::Join {
-                        key: NoteKey((block * 6).saturating_sub(random() % 60)),
+                        key: NoteKey(block * 6 + i as u32 + 1),
                     },
                     7 if random().is_multiple_of(8) => DeviceEvent::LetGoKept,
                     4 if random().is_multiple_of(4) => DeviceEvent::Cut,
