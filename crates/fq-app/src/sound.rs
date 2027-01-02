@@ -1362,13 +1362,12 @@ impl<O: Output> Sound<O> {
         if self.is_ending_midi(song) {
             return;
         }
-        if let Some(link) = self.link.as_mut().filter(|link| link.unsent) {
-            if std::mem::take(&mut link.another_song) {
-                link.band.start_another_song();
-            }
-            let _ = link;
+        if self.link.as_ref().is_some_and(|link| link.unsent) {
             let heard = self.heard_instead(song);
             if let Some(link) = &mut self.link {
+                if std::mem::take(&mut link.another_song) {
+                    link.band.start_another_song();
+                }
                 let result = link
                     .band
                     .update(heard.as_ref().unwrap_or(song), &self.sounds);

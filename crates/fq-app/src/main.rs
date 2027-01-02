@@ -661,6 +661,11 @@ impl App {
                             reply(Reply::Path(paths.into_iter().next()));
                         });
                     }
+                    Request::ChooseMidi => {
+                        dialogs::choose_files(view, &["mid", "midi"], false, move |paths| {
+                            reply(Reply::Paths(paths));
+                        });
+                    }
                     Request::ChooseSounds { several } => {
                         let endings = fq_media::EXTENSIONS;
                         dialogs::choose_files(view, endings, several, move |paths| {
@@ -682,7 +687,7 @@ impl App {
         // Other systems have no dialogs yet, so every answer is to cancel.
         let _ = self.messages.send_event(Message::Reply(match request {
             Request::Ask { .. } => Reply::Button(usize::MAX),
-            Request::ChooseSounds { .. } => Reply::Paths(Vec::new()),
+            Request::ChooseSounds { .. } | Request::ChooseMidi => Reply::Paths(Vec::new()),
             _ => Reply::Path(None),
         }));
     }
