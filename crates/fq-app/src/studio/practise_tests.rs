@@ -18,6 +18,16 @@ impl Test {
         t
     }
 
+    /// Where each note is in the song.
+    fn places(&self) -> Vec<i64> {
+        let (_, track) = self.studio.song().tracks().next().unwrap();
+        let notes = track.clips().flat_map(|(_, clip)| {
+            let start = clip.times().start;
+            clip.notes().map(move |(_, note)| start + note.start)
+        });
+        notes.collect()
+    }
+
     fn cursor_at(&mut self, at: i64) {
         self.studio.tracks.list.timeline().set_cursor(at);
     }
@@ -323,4 +333,44 @@ fn in_the_smallest_window_the_speeds_are_beside_record() {
     // Keys skip nothing here, as every item can be chosen but Rub out while stopped.
     t.keys_in_menu(menu, &[Key::End, Key::Enter]);
     assert_eq!(t.studio.sound.speed(), 50);
+}
+
+#[test]
+fn moving_the_cursor_while_waiting_moves_where_the_recording_starts() {
+    for bars in [0, 1] {
+        let mut t = Test::on_note();
+        t.do_it(ActionId::RecordFor(bars));
+        t.shortcut('r');
+        t.wait(BEAT);
+        t.studio.move_cursor(bar_start(2));
+        t.wait(BEAT);
+        assert!(t.studio.sound.is_waiting() && t.is_recording(), "{bars}");
+        t.play('a');
+        t.wait(STEP);
+        t.lift('a');
+        t.wait(STEP);
+        assert_eq!(t.places(), [bar_start(2)], "{bars}");
+    }
+}
+
+#[test]
+fn rub_out_cannot_be_chosen_while_waiting() {
+    let mut t = Test::on_note();
+    t.shortcut('r');
+    t.wait(BEAT);
+    t.do_it(ActionId::RubOut);
+    t.studio.update();
+    assert!(!t.studio.live.rub.is_on());
+    assert!(t.studio.sound.is_waiting() && t.is_recording());
+}
+
+#[test]
+fn a_wait_ends_with_its_recording() {
+    let mut t = Test::on_note();
+    t.shortcut('r');
+    // As when another instrument is chosen.
+    t.studio.stop_recording();
+    assert!(!t.studio.is_playing());
+    t.tap('a');
+    assert!(!t.studio.is_playing());
 }

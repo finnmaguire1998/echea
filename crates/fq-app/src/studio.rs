@@ -2362,7 +2362,8 @@ impl<O: Output> Studio<O> {
             changed = true;
         }
         let rubbing = self.live.rub.is_on();
-        let can_rub = rubbing || playing && self.sound.count_left().is_none();
+        let begun = self.sound.count_left().is_none() && !self.sound.is_waiting();
+        let can_rub = rubbing || playing && begun;
         let folded = self.folded_record_items((rubbing, can_rub));
         let items = record_items(self.record_bars, folded);
         changed |= self.set_items(self.ids.record_menu, items);

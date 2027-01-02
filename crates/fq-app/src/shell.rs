@@ -287,11 +287,12 @@ impl Shell {
         self.folded.contains(&tool)
     }
 
-    /// Whether the last layout left `Parts::bar_gives_way` out of the top bar.
+    /// The top bar has the button of a slower speed only while there is one.
     pub fn set_slow(&mut self, slow: bool) {
         self.slow = slow;
     }
 
+    /// Whether the last layout left `Parts::bar_gives_way` out of the top bar.
     pub fn is_bar_folded(&self) -> bool {
         self.bar_folded
     }

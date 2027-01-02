@@ -517,6 +517,10 @@ impl<O: Output> Studio<O> {
         self.live.recorder.stop(self.live.input_time);
         // Past the end, it stops at the next bar line.
         self.sound.set_open_ended(false, self.history.song());
+        // Without its recording, there is nothing to wait for.
+        if self.sound.is_waiting() {
+            self.sound.set_playing(None, self.history.song());
+        }
     }
 
     /// The song reached its end, so this does what Stop does.

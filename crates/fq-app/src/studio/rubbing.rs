@@ -159,7 +159,8 @@ impl<O: Output> Studio<O> {
         if self.live.rub.is_on() {
             return self.stop_rubbing();
         }
-        if !self.sound.is_playing() || self.sound.count_left().is_some() {
+        let not_begun = self.sound.count_left().is_some() || self.sound.is_waiting();
+        if !self.sound.is_playing() || not_begun {
             return;
         }
         if self.live.is_recording() {
