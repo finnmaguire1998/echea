@@ -170,6 +170,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - 124 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
 - Pictures of each wave and of a note's shape, with points you can drag.
 
+## Organ
+
+- Choose one of five organ sounds under Organ in the Instruments list.
+- Mix nine plain tones with sliders, from an octave below the key to three octaves above it. A picture shows them added together.
+- Click and Knock add to the start of each note.
+- The speaker spins: Off, Slow or Fast. It takes a few seconds to change speed, and the modulation wheel changes it too.
+- Up to 16 keys at once. How hard a key is hit changes nothing, and the pitch wheel does nothing.
+
 ## Recorded instruments
 
 - "More instruments…", at the end of the Instruments list and in Find, opens a window with packs: an orchestra, pianos and organs, guitars and basses, and sounds in the character of classic synthesisers.

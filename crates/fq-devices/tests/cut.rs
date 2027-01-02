@@ -3,6 +3,7 @@
 use fq_devices::click::{self, Click};
 use fq_devices::drum_kit::{DrumKit, PLACES};
 use fq_devices::one_drum::OneDrum;
+use fq_devices::organ::{self, Organ};
 use fq_devices::recorded::{self, Recorded};
 use fq_devices::sampler::{self, Sampler};
 use fq_devices::synth::Synth;
@@ -51,6 +52,9 @@ fn instruments() -> Vec<(&'static str, Box<dyn Device>, u8)> {
         ("click", Box::new(Click::new()), click::BAR),
         ("test synth", Box::new(nodes::Synth::new(RATE).0), 60),
     ];
+    // Its speaker hears everything a little late, so it is off here.
+    let still = [(organ::SPEAKER, organ::SPEAKER_OFF)];
+    all.push(("organ", Box::new(Organ::with_values(&still)), 60));
     for place in PLACES {
         all.push((place.name, Box::new(DrumKit::new()), place.pitch));
         all.push((place.name, Box::new(OneDrum::new(place.kind)), 60));

@@ -10,6 +10,7 @@ use fq_ui::{
     look,
     menu::{MenuButton, MenuItem},
     tree::{Action, LayoutCtx, Size, Tree, WidgetId},
+    upright::Upright,
 };
 
 use crate::{label::Label, piano_roll, usual_names::also_called};
@@ -58,6 +59,8 @@ impl Control {
         // The types of a filter's panel show themselves.
         let changed = if let Some(dial) = tree.get_mut::<Dial>(self.id) {
             dial.set_value(value.into())
+        } else if let Some(slider) = tree.get_mut::<Upright>(self.id) {
+            slider.set_value(value.into())
         } else if let Some(menu) = tree.get_mut::<MenuButton>(self.id) {
             let item = Some(value as usize);
             let changed = menu.chosen() != item;

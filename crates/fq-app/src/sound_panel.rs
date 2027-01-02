@@ -17,7 +17,7 @@ use fq_devices::{
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, filter, organ,
     presets::{self, Preset},
     reverb, sampler, tone, utility,
 };
@@ -46,6 +46,7 @@ use crate::{
     label::Label,
     level::Level,
     loader::{Trouble, recordings},
+    organ_panel,
     pad::Pad,
     pad_card::PadCard,
     pads::{Asked, PadBoard, PadFace},
@@ -1615,6 +1616,10 @@ impl Instrument {
                 instrument.synth = Some(Box::new(synth));
                 body
             }
+            Some(device) if kind == Some(organ::ID) => {
+                let parts = organ_panel::Parts::new(tree, id, device, &mut instrument.shown);
+                Body::Organ(Box::new(parts))
+            }
             Some(device) => instrument.add_controls(tree, device),
         };
         let (sounds, file) = (instrument.sounds.as_ref(), instrument.file.as_ref());
@@ -2186,7 +2191,7 @@ impl SoundPanel {
 mod tests {
     use std::collections::BTreeMap;
 
-    use fq_devices::{controls::*, drum_kit, echo, presets::KITS, synth::Synth};
+    use fq_devices::{controls::*, drum_kit, echo, organ, presets::KITS, synth::Synth};
     use fq_engine::device::{Device, ParameterId, ParameterKind};
     use fq_gfx::{Primitive, Rect, Scene, TextSystem};
     use fq_model::{Chain, Effect};
@@ -2194,6 +2199,7 @@ mod tests {
         accesskit,
         dial::Dial,
         tree::{Event, Key, LayoutCtx, Modifiers, Services, Size, Widget},
+        upright::Upright,
     };
 
     use fq_devices::presets::PRESETS;
@@ -2397,6 +2403,10 @@ mod tests {
                     ids.extend([parts.words, parts.picture, parts.listen, parts.matching]);
                     let cells = parts.cells.iter();
                     ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
+                }
+                Body::Organ(parts) => {
+                    ids.extend(parts.sliders.iter().copied().chain([parts.picture]));
+                    ids.extend(parts.cells.iter().flat_map(cell));
                 }
                 Body::Core(core) => {
                     let is_low = self.tree.rect(core.waves[0].picture).h == 0.0;
@@ -3194,5 +3204,81 @@ mod tests {
         let (shown, words) = after(&test);
         assert_eq!(words, "2 4");
         assert!(test.tree.rect(shown[3]).w > before);
+    }
+
+    /// The organ's sliders, and its dials in the order Click, Knock, Speaker and Level.
+    fn organ(test: &Test) -> (Vec<WidgetId>, Vec<WidgetId>) {
+        let Body::Organ(parts) = &card_of(&test.tree, test.panel.now().card).body else {
+            panic!("the organ has a card of its own");
+        };
+        let dials = parts.cells.iter().map(Cell::id).collect();
+        (parts.sliders.clone(), dials)
+    }
+
+    #[test]
+    fn the_organ_has_nine_sliders_from_deep_to_high_that_change_it() {
+        let mut test = Test::with(LARGE, organ::ID);
+        let (sliders, dials) = organ(&test);
+        assert_eq!((sliders.len(), dials.len()), (9, 4));
+        let xs: Vec<_> = sliders.iter().map(|id| test.tree.rect(*id).x).collect();
+        assert!(xs.is_sorted_by(|a, b| a < b), "{xs:?}");
+        for (place, slider) in sliders.into_iter().enumerate() {
+            let edits = test.act(slider, Action::ValueChanged(37.0));
+            let id = ControlId(organ::SLIDERS[place].0);
+            assert_eq!(edits, [Command::SetControl(SYNTH, id, Some(37.0))]);
+            assert_eq!(test.tree.get::<Upright>(slider).unwrap().value(), 37.0);
+        }
+        let speaker = ControlId(organ::SPEAKER.0);
+        let edits = test.act(dials[2], Action::Chosen(2));
+        assert_eq!(edits, [Command::SetControl(SYNTH, speaker, Some(2.0))]);
+    }
+
+    #[test]
+    fn a_ready_made_sound_moves_the_organ_s_sliders() {
+        let mut test = Test::with(LARGE, organ::ID);
+        let (sliders, _) = organ(&test);
+        let value =
+            |test: &Test, place: usize| test.tree.get::<Upright>(sliders[place]).unwrap().value();
+        assert_eq!(value(&test, 8), 0.0);
+        // Sunday Choir.
+        test.choose_preset(2);
+        assert_eq!(value(&test, 8), 65.0);
+        assert!(!test.says_changed());
+        test.act(sliders[8], Action::ValueChanged(1.0));
+        assert!(test.says_changed());
+    }
+
+    #[test]
+    fn nothing_of_the_organ_is_cut_off_in_a_low_panel_and_tab_reaches_it_all() {
+        for size in [SMALL, LARGE] {
+            let mut test = Test::with(size, organ::ID);
+            let card = test.panel.now().card;
+            let area = test.tree.rect(card);
+            // All nine sliders show together in the smallest window. The rest of the card
+            // scrolls into view, as other wide cards do.
+            let (sliders, _) = organ(&test);
+            let last = test.tree.rect(sliders[8]);
+            assert!(last.x + last.w <= size.w, "{size:?} {last:?}");
+            let inside = test.inside(card);
+            let mut drawn = Vec::new();
+            for id in &inside {
+                let rect = test.tree.rect(*id);
+                assert!(rect.w > 0.0 && rect.h > 0.0, "{size:?} {rect:?}");
+                assert!(rect.x >= area.x && rect.x + rect.w <= area.x + area.w);
+                assert!(rect.y >= area.y && rect.y + rect.h <= area.y + area.h);
+                for other in &drawn {
+                    assert!(rect.intersect(*other).is_empty(), "{size:?} {rect:?}");
+                }
+                drawn.push(rect);
+            }
+            let (sliders, dials) = organ(&test);
+            let mut reached = BTreeSet::new();
+            for _ in 0..40 {
+                reached.insert(format!("{:?}", test.tab()));
+            }
+            for id in sliders.into_iter().chain(dials) {
+                assert!(reached.contains(&format!("{id:?}")), "{size:?} {id:?}");
+            }
+        }
     }
 }

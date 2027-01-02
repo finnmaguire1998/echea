@@ -15,7 +15,7 @@ use fq_devices::{
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
-    echo, filter, reverb,
+    echo, filter, organ, reverb,
     synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
@@ -51,6 +51,8 @@ pub enum Picture {
     Room,
     /// The one at this place in [`PLACES`].
     Drum(usize),
+    /// The organ's tones added together.
+    Organ,
 }
 
 /// Where 100 Hz, 1 kHz and 10 kHz are from left to right.
@@ -83,6 +85,7 @@ const SWEEP_STEPS: usize = 400;
 /// How many times a wave repeats in its picture, if its tuning is 0.
 const WAVE_COUNT: f32 = 2.0;
 const WAVE_STEPS: usize = 240;
+const ORGAN_STEPS: usize = 320;
 /// A wave fills this much of its picture's height.
 const WAVE_HEIGHT: f32 = 0.84;
 
@@ -150,6 +153,30 @@ pub type Values<'a> = &'a dyn Fn(ParameterId) -> f32;
 /// Finds the description of one of the device's controls.
 pub type Find<'a> = &'a dyn Fn(ParameterId) -> Option<&'a ParameterDescriptor>;
 
+/// Twice round the main note, which is once round the deepest tone.
+fn tones(value: Values) -> Drawing {
+    let tones: [_; organ::TONES] = std::array::from_fn(|tone| {
+        let level = value(organ::SLIDERS[tone]) / 100.0;
+        let semitones = organ::TONE_NAMES[tone].1 as f32;
+        // The nearest whole number of turns, so that the picture closes.
+        let turns = (2.0 * (semitones / 12.0).exp2()).round();
+        (level * level, turns)
+    });
+    let most: f32 = tones.iter().map(|(level, _)| level).sum();
+    // Room for a wave of one slider all the way up.
+    let most = most.max(1.0);
+    let last = (ORGAN_STEPS - 1) as f32;
+    let points = (0..ORGAN_STEPS).map(|step| {
+        let x = step as f32 / last;
+        let sum: f32 = tones
+            .iter()
+            .map(|(level, turns)| level * (std::f32::consts::TAU * turns * x).sin())
+            .sum();
+        [x, 0.5 + WAVE_HEIGHT / 2.0 * sum / most]
+    });
+    Drawing::Around(points.collect(), 0.5)
+}
+
 impl Picture {
     /// Words for people who cannot see it, and what is written below it.
     pub fn words(self) -> (&'static str, [&'static str; 2]) {
@@ -165,6 +192,7 @@ impl Picture {
             Self::Bands => ("Lows, mids and highs", ["Low", "High"]),
             Self::Room => ("How the room fades", ["Now", "12 seconds later"]),
             Self::Drum(_) => ("The drum", ["Drag the points, or turn the dials", ""]),
+            Self::Organ => ("The tones added together", ["", ""]),
         }
     }
 
@@ -184,7 +212,7 @@ impl Picture {
             Self::Filter | Self::Kept => graph.anywhere(MARKS),
             Self::NoteFilter | Self::Sweep => graph.upright(MARKS),
             // Its name is above it.
-            Self::Wave(_) => graph.anywhere(&[]),
+            Self::Wave(_) | Self::Organ => graph.anywhere(&[]),
             _ => graph,
         }
     }
@@ -192,7 +220,7 @@ impl Picture {
     /// The most points that it has.
     pub fn most_points(self) -> usize {
         match self {
-            Self::Wave(_) | Self::Steps => 0,
+            Self::Wave(_) | Self::Steps | Self::Organ => 0,
             Self::Kept | Self::Sweep | Self::Filter => 1,
             Self::Echo | Self::Room | Self::Drum(_) => 2,
             Self::Note | Self::NoteFilter | Self::Bands => 3,
@@ -203,7 +231,7 @@ impl Picture {
     /// has it both ways.
     pub fn arrows(self, point: usize) -> [ParameterId; 2] {
         let [across, up] = match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => unreachable!("it has no points"),
+            (Self::Wave(_) | Self::Steps | Self::Organ, _) => unreachable!("it has no points"),
             (Self::Kept, _) => [Some(CUTOFF), Some(RESONANCE)],
             (Self::NoteFilter, 0) => [Some(FILTER_ATTACK), Some(SHAPE_AMOUNT)],
             (Self::NoteFilter, 1) => [Some(FILTER_DECAY), Some(FILTER_SUSTAIN)],
@@ -242,6 +270,7 @@ impl Picture {
             Self::Sweep => sweep(value, |id| named(find(id), value(id))),
             Self::Note => note(value, find, words),
             Self::Steps => (steps(value), Vec::new()),
+            Self::Organ => (tones(value), Vec::new()),
             Self::Echo => repeats(value, words),
             Self::Filter => filtered(value, |id| named(find(id), value(id))),
             Self::Bands => bands(value, |id| named(find(id), value(id))),
@@ -292,7 +321,7 @@ impl Picture {
             })
         };
         match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => {}
+            (Self::Wave(_) | Self::Steps | Self::Organ, _) => {}
             (Self::Kept, _) => {
                 set(CUTOFF, Some(hertz_at(x)));
                 let level = FLOOR_DB + y * (TOP_DB - FLOOR_DB);
@@ -412,7 +441,7 @@ impl Picture {
     /// The controls that a point changes.
     pub fn controls(self, point: usize) -> &'static [u32] {
         match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => &[],
+            (Self::Wave(_) | Self::Steps | Self::Organ, _) => &[],
             (Self::Kept, _) => &[CUTOFF.0, RESONANCE.0],
             (Self::NoteFilter, 0) => &[FILTER_ATTACK.0, SHAPE_AMOUNT.0],
             (Self::NoteFilter, 1) => &[FILTER_DECAY.0, FILTER_SUSTAIN.0],
@@ -1074,6 +1103,7 @@ mod tests {
                 Picture::Bands => tone::ID,
                 Picture::Room => reverb::ID,
                 Picture::Drum(_) => drum_kit::ID,
+                Picture::Organ => organ::ID,
             };
             let device = create(kind).unwrap().descriptor();
             Self {
