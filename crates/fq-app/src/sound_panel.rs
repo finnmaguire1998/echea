@@ -1021,8 +1021,7 @@ impl SoundPanel {
             return false;
         };
         let pad = self.pad.and_then(|id| pad_of(track, id));
-        self.echo
-            .follow_notes_of((self.track, pad.map(|_| self.pad).flatten()));
+        self.echo.follow_notes_of((self.track, pad.and(self.pad)));
         let ms_per_tick = song.tempo().samples_per_tick(1_000.0);
         // Each echo, with how many ticks after a note each of its bars is heard.
         let mut echoes = Vec::new();
