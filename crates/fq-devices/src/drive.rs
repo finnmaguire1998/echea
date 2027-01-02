@@ -473,15 +473,20 @@ fn without_tiny_one(value: f32) -> f32 {
     if value.abs() < 1e-15 { 0.0 } else { value }
 }
 
-/// Leaves quiet samples as they are, and rounds off louder ones so that they stay below 1.
+/// Leaves quiet samples as they are, and rounds off louder ones so that they stay below 1. It
+/// works both out, because then the processor can do several at once.
+#[inline]
 fn rounded_off(sample: f64) -> f64 {
     let over = (sample.abs() - ROUND_FROM) * (1.0 / (1.0 - ROUND_FROM));
-    if over <= 0.0 {
-        return sample;
-    }
+    // Never below 0, so that this never divides by 0.
+    let most = over.max(0.0);
     // At most 0.999, because the nearest number that fits could be 1.
-    let size = ROUND_FROM + (0.999 - ROUND_FROM) * (over / (1.0 + over));
-    size.copysign(sample)
+    let size = ROUND_FROM + (0.999 - ROUND_FROM) * (most / (1.0 + most));
+    if over <= 0.0 {
+        sample
+    } else {
+        size.copysign(sample)
+    }
 }
 
 /// Everything that `prepare` makes.
@@ -621,10 +626,10 @@ impl Side {
         self.oversampler.up(sound, high)
     }
 
-    /// Bends what one sample became.
+    /// Bends what one sample became, with what comes back round.
     #[inline]
-    fn bend(&mut self, bend: &Bend, around: Option<&RoundStep>, paces: Paces, sound: &mut [f32]) {
-        if let Some(around) = around.filter(|around| around.back > 0.0) {
+    fn go_round(&mut self, bend: &Bend, around: &RoundStep, paces: Paces, sound: &mut [f32]) {
+        if around.back > 0.0 {
             self.round.apply(bend, around, paces, sound, &mut self.last);
         } else {
             self.round = Round::default();
@@ -780,10 +785,14 @@ impl Sound {
         for ((step, around), _) in steps.iter_mut().zip(&mut rounds).zip(&*left) {
             let bend_moves = self.drive.is_moving()
                 || self.clean_bass.is_moving()
-                || self.growl.is_moving()
+                || (growls && self.growl.is_moving())
                 || self.shares.iter().any(Smoother::is_moving);
             step.clean_bass = self.clean_bass.next_sample();
-            let growl = self.growl.next_sample();
+            let growl = if growls {
+                self.growl.next_sample()
+            } else {
+                0.0
+            };
             if bend_moves {
                 self.move_bend(step.clean_bass, growl);
             }
@@ -797,7 +806,6 @@ impl Sound {
                 around.back = growl * self.back;
             }
         }
-        let rounds = growls.then_some(&rounds[..]);
         let [first, second] = &mut self.sides;
         let mut parts = [[Parts::default(); MOST_FRAMES]; 2];
         let mut high = [[0.0; MOST_HIGH]; 2];
@@ -805,36 +813,64 @@ impl Sound {
         // Both sides have the same rate.
         let times = first.up(left, &steps, left_parts, left_high);
         second.up(right, &steps, right_parts, right_high);
-        // What comes back round makes the processor wait for it. With the sides in turn, it can
-        // work on one while it waits for the other.
-        let both = left_high.chunks_exact_mut(times);
-        let both = both.zip(right_high.chunks_exact_mut(times));
-        for (place, (step, (left, right))) in steps.iter().zip(both).take(left.len()).enumerate() {
-            let around = rounds.and_then(|rounds| rounds.get(place));
-            first.bend(&step.bend, around, self.paces, left);
-            second.bend(&step.bend, around, self.paces, right);
+        let (lefts, rights) = (
+            left_high.chunks_exact_mut(times),
+            right_high.chunks_exact_mut(times),
+        );
+        if growls {
+            // What comes back round makes the processor wait for it. With the sides in turn, it
+            // can work on one while it waits for the other.
+            let places = steps.iter().zip(&rounds).take(left.len());
+            for ((step, around), (left, right)) in places.zip(lefts.zip(rights)) {
+                first.go_round(&step.bend, around, self.paces, left);
+                second.go_round(&step.bend, around, self.paces, right);
+            }
+        } else {
+            for (side, high) in [(&mut *first, lefts), (&mut *second, rights)] {
+                side.round = Round::default();
+                for (step, sound) in steps.iter().zip(high).take(left.len()) {
+                    step.bend.apply(sound, &mut side.last);
+                }
+            }
         }
         first.down(left_high, left, &steps, left_parts, self.centring);
         second.down(right_high, right, &steps, right_parts, self.centring);
         let [left_parts, right_parts] = parts;
-        let parts = left_parts.into_iter().zip(right_parts);
-        for ((left, right), (first, second)) in left.iter_mut().zip(right).zip(parts) {
-            let mix = f64::from(self.mix.next_sample());
-            let level = f64::from(self.level.next_sample());
-            let rounding = f64::from(self.rounding.next_sample());
-            let mixed = |Parts { dry, bass, driven }| {
-                let plain = (dry + mix * (bass + driven - dry)) * level;
-                if rounding == 0.0 {
-                    narrowed(plain)
-                } else if rounding == 1.0 {
-                    rounded_off(plain) as f32
-                } else {
-                    narrowed(plain + rounding * (rounded_off(plain) - plain))
-                }
-            };
-            *left = mixed(first);
-            *right = mixed(second);
+        let sound = left.iter_mut().zip(right);
+        let parts = sound.zip(left_parts.into_iter().zip(right_parts));
+        // Each way has a loop of its own, which is much quicker than asking for every sample.
+        if self.rounding.is_moving() {
+            for (sound, parts) in parts {
+                let rounding = f64::from(self.rounding.next_sample());
+                self.mix(sound, parts, |sample| {
+                    narrowed(sample + rounding * (rounded_off(sample) - sample))
+                });
+            }
+        } else if growls {
+            for (sound, parts) in parts {
+                self.mix(sound, parts, |sample| rounded_off(sample) as f32);
+            }
+        } else {
+            for (sound, parts) in parts {
+                self.mix(sound, parts, narrowed);
+            }
         }
+    }
+
+    /// Puts one sample of both sides together. `finish` is what happens to it last.
+    #[inline]
+    fn mix(
+        &mut self,
+        (left, right): (&mut f32, &mut f32),
+        (first, second): (Parts, Parts),
+        finish: impl Fn(f64) -> f32,
+    ) {
+        let mix = f64::from(self.mix.next_sample());
+        let level = f64::from(self.level.next_sample());
+        let mixed =
+            |Parts { dry, bass, driven }| finish((dry + mix * (bass + driven - dry)) * level);
+        *left = mixed(first);
+        *right = mixed(second);
     }
 
     fn latency(&self) -> u32 {
