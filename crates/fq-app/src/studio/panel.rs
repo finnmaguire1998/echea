@@ -84,8 +84,9 @@ impl<O: Output> Studio<O> {
                 let other = 1 - self.instruments.tab(&self.tree);
                 self.open_tab(other);
             }
-            // `respond` sends these to the Files tab itself.
-            Asked::Files => {}
+            // `respond` sends these on itself.
+            Asked::Files | Asked::Kept => {}
+            Asked::Keep => self.keep_search(),
             // Escape empties the box, and leaves it once it is empty.
             Asked::ClearSearch => {
                 let mut services = Services {
@@ -272,6 +273,19 @@ impl<O: Output> Studio<O> {
         // The panel may have gone since the last event, such as in a narrower window.
         self.drop_stale_try();
         if self.trying.is_none() {
+            return false;
+        }
+        // Enter and Escape belong to a kept search and to its new name.
+        let focused = self.tree.focused();
+        let on_kept = focused == Some(self.instruments.kept_list());
+        let naming = focused == Some(self.instruments.kept_name());
+        if let Event::KeyDown { key, .. } = *event
+            && matches!(key, Key::Enter | Key::Escape)
+            && (naming || (on_kept && key == Key::Enter))
+        {
+            if on_kept {
+                self.keep_tried();
+            }
             return false;
         }
         match *event {

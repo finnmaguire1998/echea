@@ -1,14 +1,17 @@
 //! Uses the core card and the panels of the synth as a person would.
 
 use fq_devices::{
-    controls::{CUTOFF, SHAPE_AMOUNT, SPREAD, SWEEP_WAVE, WAVE_1, WAVE_2_ON, WOBBLE},
+    controls::{
+        CUTOFF, FILTER_WAVES, MOVEMENT_WAVES, SHAPE_AMOUNT, SPREAD, SWEEP_WAVE, WAVE_1, WAVE_2_ON,
+        WOBBLE,
+    },
     presets::PRESETS,
 };
 use fq_model::PadId;
 use fq_ui::graph::Graph;
 
 use super::{Mouse, *};
-use crate::{pictures::Picture, synth_panels::Panel};
+use crate::{pictures::Picture, synth_panels::Panel, wave_button::WaveButton};
 
 /// The place of each panel in "+ Add panel", and of an effect.
 const FIRST_PANEL: usize = 1;
@@ -350,4 +353,104 @@ fn a_panel_stays_when_its_last_control_goes_back() {
     t.one_step(|t| t.key(Key::Home));
     assert_eq!(t.sound().control(ControlId(SPREAD.0)), None);
     assert_eq!(t.panels(), [Panel::Spread]);
+}
+
+/// The three buttons of a panel.
+fn wave_buttons(t: &Test, panel: Panel) -> [WidgetId; 3] {
+    let synth = t.studio.sound_panel.synth();
+    synth.panel(panel).waves.unwrap()
+}
+
+#[test]
+fn a_panel_can_be_for_one_wave() {
+    for size in [crate::SMALLEST_WINDOW, LARGE] {
+        for by in BOTH {
+            for (panel, control) in [
+                (Panel::Movement, MOVEMENT_WAVES),
+                (Panel::Filter, FILTER_WAVES),
+            ] {
+                let mut t = with_sound("Plain waves", size);
+                t.studio.run(ActionId::AddPanel(panel), false, &mut t.text);
+                t.studio.history.end_step();
+                t.studio.layout(t.size, &mut t.text);
+                let value = |t: &Test| t.sound().control(ControlId(control.0));
+                let chosen = |t: &Test| {
+                    let button = |id| t.studio.tree.get::<WaveButton>(id).unwrap();
+                    wave_buttons(t, panel).map(|id| button(id).chosen)
+                };
+                assert_eq!(chosen(&t), [true, false, false]);
+                let buttons = wave_buttons(&t, panel);
+                for (place, expected) in [(1, Some(1.0)), (2, Some(2.0)), (0, None)] {
+                    t.one_step(|t| t.press_it(buttons[place], by));
+                    assert_eq!(value(&t), expected);
+                    assert_eq!(chosen(&t), [0, 1, 2].map(|i| i == place));
+                }
+                // Everything in the top line fits beside each other.
+                let card = t.studio.sound_panel.synth().panel(panel);
+                let (card, menu, name) = (card.card, card.menu, card.name);
+                let line = [name].into_iter().chain(buttons).chain([menu]);
+                let places: Vec<_> = line.map(|id| t.studio.tree.rect(id)).collect();
+                let whole = t.studio.tree.rect(card);
+                assert!(whole.w <= size.0, "{panel:?} {whole:?}");
+                assert!(places[1].x >= whole.x + 40.0);
+                for pair in places[1..].windows(2) {
+                    assert!(pair[0].x + pair[0].w <= pair[1].x + 0.01, "{places:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_choice_of_waves_waits_while_wave_2_is_off() {
+    for by in BOTH {
+        let mut t = with_sound("Clear Morning", LARGE);
+        let buttons = wave_buttons(&t, Panel::Filter);
+        t.press_it(buttons[2], by);
+        let chosen = t.sound().clone();
+        t.studio.layout(t.size, &mut t.text);
+        let switch = t.studio.sound_panel.synth().core.waves[1].switch.unwrap();
+        let shows = |t: &Test| buttons.map(|id| t.is_visible(id));
+        assert_eq!(shows(&t), [true; 3]);
+        t.press_it(switch, by);
+        t.studio.layout(t.size, &mut t.text);
+        assert_eq!(shows(&t), [false; 3]);
+        t.press_it(switch, by);
+        t.studio.layout(t.size, &mut t.text);
+        assert_eq!(shows(&t), [true; 3]);
+        assert_eq!(*t.sound(), chosen);
+    }
+}
+
+#[test]
+fn a_panel_for_one_wave_is_on_its_line() {
+    let mut t = with_sound("Plain waves", LARGE);
+    for panel in [Panel::Movement, Panel::Filter, Panel::Spread] {
+        t.studio.run(ActionId::AddPanel(panel), false, &mut t.text);
+    }
+    t.studio.layout(t.size, &mut t.text);
+    let map = t.studio.sound_panel.map();
+    // The top and the bottom of both waves, Movement, the Filter and Spread.
+    let places = |t: &Test| {
+        let names = t.studio.tree.children(map);
+        [0, 1, 2, 3, 4].map(|i| {
+            let area = t.studio.tree.rect(names[i]);
+            (area.y, area.y + area.h)
+        })
+    };
+    let [first, second, movement, filter, spread] = places(&t);
+    assert!(first.1 <= second.0 && movement == filter && filter == spread);
+    let filter_buttons = wave_buttons(&t, Panel::Filter);
+    for (button, line) in [(1, first), (2, second)] {
+        t.press_it(filter_buttons[button], Mouse);
+        t.studio.layout(t.size, &mut t.text);
+        let [_, _, before, filter, after] = places(&t);
+        assert_eq!(filter, line);
+        assert_eq!(before, (first.0, second.1), "across both lines");
+        assert_eq!(after, spread, "the waves have met");
+    }
+    let switch = t.studio.sound_panel.synth().core.waves[1].switch.unwrap();
+    t.press_it(switch, Mouse);
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(places(&t)[2..], [movement, filter, spread]);
 }

@@ -15,7 +15,7 @@ mod row;
 mod sounds;
 
 use fq_engine::device::Device;
-pub use fq_engine::meter::Peak;
+pub use fq_engine::meter::{Peak, Reading};
 use fq_engine::player::PatternError;
 use fq_model::{Command, LoopRange, Song, Track, TrackId};
 

@@ -70,6 +70,7 @@ fn palette(theme: Theme) -> Vec<Color> {
         let notes = (1..=127).map(move |velocity| theme.track_note(place, velocity));
         let others = [
             theme.track(place),
+            theme.wave(place, 1),
             theme.clip(place),
             theme.faint_track_note(place),
         ];
@@ -90,7 +91,8 @@ fn palette(theme: Theme) -> Vec<Color> {
 fn is_tint(color: Color, theme: Theme) -> bool {
     // A picture that does nothing now is grey.
     let grey = (theme.field_edge(), theme.card());
-    let tracks = (0..fq_ui::look::TRACKS).map(|place| (theme.track(place), theme.clip(place)));
+    let tracks = (0..fq_ui::look::TRACKS)
+        .flat_map(|place| [0, 1].map(|wave| (theme.wave(place, wave), theme.clip(place))));
     let mut tracks = tracks.chain([grey]);
     tracks.any(|(track, clip)| {
         // The filter's pictures have a darker surface.

@@ -44,14 +44,6 @@ impl Label {
         }
     }
 
-    /// Where the song is.
-    pub fn position(text: impl Into<String>) -> Self {
-        Self {
-            style: look::POSITION_TEXT,
-            ..Self::value(text)
-        }
-    }
-
     #[cfg(test)]
     pub fn text(&self) -> &str {
         &self.text
