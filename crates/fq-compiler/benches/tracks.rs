@@ -10,8 +10,13 @@
 //!
 //! The system may interrupt any block, which makes the worst run look slow. Every run plays
 //! exactly the same, so a block that is slow because of the sound itself is slow in every
-//! run. The last number is the slowest block when each counts with its best run.
+//! run. The slowest block is the one that is slowest when each counts with its best run.
+//!
+//! Without echoes, every other run is with someone watching the sound of the first synth's
+//! filter. The last number is how much longer all blocks then take, each with its best run.
+//! The limit is 1%.
 
+use std::iter;
 use std::time::Instant;
 
 use fq_compiler::{Playback, Sounds, playback};
@@ -36,7 +41,13 @@ fn main() {
         let song = full_song(preset.values, echoes);
         let mut times = Vec::new();
         let mut each_best = vec![f64::INFINITY; BLOCKS];
-        for _ in 0..RUNS {
+        let mut each_best_watched = each_best.clone();
+        let watching: &[bool] = if echoes == 0 {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        for watched in iter::repeat_n(watching, RUNS).flatten().copied() {
             let make = |_, _: &Track| Box::new(Synth::new()) as Box<_>;
             let Playback {
                 mut engine,
@@ -47,19 +58,31 @@ fn main() {
             while !band.update(&song, &Sounds::default()).unwrap() {
                 engine.render(&mut [0.0], &mut [0.0]);
             }
+            if watched {
+                band.watch_levels(song.tracks().next().map(|(id, _)| id));
+                let scope = band.scope(None).expect("the first track has a synth");
+                scope.watch(true);
+            }
             let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
             let mut loudest = 0.0_f32;
-            for best in &mut each_best {
+            let each_best = match watched {
+                true => &mut each_best_watched,
+                false => &mut each_best,
+            };
+            for best in each_best {
                 let start = Instant::now();
                 engine.render(&mut left, &mut right);
                 let time = start.elapsed().as_secs_f64() * 1e6;
-                times.push(time);
+                if !watched {
+                    times.push(time);
+                }
                 *best = best.min(time);
                 loudest = left.iter().fold(loudest, |peak, s| peak.max(s.abs()));
             }
             assert!(loudest > 0.0, "nothing was played");
         }
         times.sort_by(f64::total_cmp);
+        let [alone, watched] = [&each_best, &each_best_watched].map(|all| all.iter().sum::<f64>());
         let slowest = each_best.into_iter().fold(0.0, f64::max);
         let [best, middle, worst, slowest] = [
             times[0],
@@ -72,6 +95,10 @@ fn main() {
             "{:<20} {echoes} echoes: best {best}, middle {middle}, worst {worst}, slowest block {slowest}",
             preset.name
         );
+        if echoes == 0 {
+            let more = (watched / alone - 1.0) * 100.0;
+            println!("{:<20} {more:.2}% longer while watched", preset.name);
+        }
     }
 }
 

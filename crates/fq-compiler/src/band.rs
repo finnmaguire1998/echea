@@ -16,6 +16,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::click::{self, Click};
 use fq_engine::align::{Align, AlignControls};
@@ -33,6 +34,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Sample};
+use fq_engine::scope::Scope;
 use fq_model::{DeviceId, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -954,6 +956,20 @@ impl Band {
                 .reduce(Reading::and)
         });
         readings.reduce(Reading::and)
+    }
+
+    /// Where this device of the watched track, or of one of its pads, sends its sound for a
+    /// picture. `None` for the device is the track's instrument. Ask again before each use,
+    /// because another instrument has another. `None` if it never does, or is not playing.
+    pub fn scope(&self, device: Option<DeviceId>) -> Option<Arc<Scope>> {
+        let scopes = self.watched_members().filter_map(|member| match device {
+            None => member.player.scope(),
+            Some(id) => {
+                let pads = || member.rack.as_ref()?.scope(id);
+                member.row.scope(id).or_else(pads)
+            }
+        });
+        scopes.last().cloned()
     }
 
     /// The members that play the track that someone watches.
@@ -4088,6 +4104,47 @@ mod tests {
         // Switched off, it does nothing. Another track's effects are not watched.
         song.apply(Command::SwitchEffect(effect, false)).unwrap();
         assert_eq!(take(&song, Some(bass)).0, Some(Reading::default()));
+    }
+
+    #[test]
+    fn a_picture_gets_the_sound_of_its_own_device() {
+        let (mut song, bass, melody) = two_tracks();
+        let effect = song.new_device_id();
+        let filter = Box::new(Effect::new(fq_devices::filter::ID));
+        song.apply(Command::AddEffect(Chain::Track(bass), effect, 0, filter))
+            .unwrap();
+        let other = song.new_device_id();
+        let utility = Box::new(Effect::new(fq_devices::utility::ID));
+        song.apply(Command::AddEffect(Chain::Track(bass), other, 1, utility))
+            .unwrap();
+        let mut playback = playback(RATE, 256, real);
+        playback.band.watch_levels(Some(bass));
+        playback.band.play_from(0);
+        hear(&mut playback, &song);
+        let after = |scope: &Scope| {
+            let (mut before, mut after) = ([0.0; 64], [0.0; 64]);
+            scope.read(&mut before, &mut after);
+            after
+        };
+        let instrument = playback.band.scope(None).unwrap();
+        let filter = playback.band.scope(Some(effect)).unwrap();
+        assert!(playback.band.scope(Some(other)).is_none(), "it has none");
+        // Only what someone watches is sent.
+        filter.watch(true);
+        hear(&mut playback, &song);
+        assert_eq!(after(&instrument), [0.0; 64]);
+        assert!(after(&filter).iter().any(|sample| *sample != 0.0));
+        instrument.watch(true);
+        hear(&mut playback, &song);
+        assert!(after(&instrument).iter().any(|sample| *sample != 0.0));
+
+        // Only the watched track has any.
+        playback.band.watch_levels(Some(melody));
+        assert!(playback.band.scope(Some(effect)).is_none());
+        let instrument = playback.band.scope(None).unwrap();
+        assert!(!instrument.is_watched(), "it is another synth");
+        playback.band.watch_levels(None);
+        assert!(playback.band.scope(None).is_none());
     }
 
     #[test]

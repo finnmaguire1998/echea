@@ -15,6 +15,7 @@ pub mod phrase;
 pub mod plan;
 pub mod player;
 pub mod sample;
+pub mod scope;
 mod slides;
 pub mod song_time;
 pub mod spsc;

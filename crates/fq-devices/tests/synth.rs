@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 use common::{N, decibels, spectrum, warped};
 use fq_devices::controls::*;
 use fq_devices::presets::{PRESETS, Preset};
-use fq_devices::synth::{Synth, heard};
+use fq_devices::synth::{NoteNow, Synth, heard};
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, NoteControl, NoteKey, ParameterId, ParameterKind,
@@ -21,6 +21,7 @@ use fq_engine::device::{
 use fq_engine::engine::Engine;
 use fq_engine::plan::{GraphSpec, Node, NodeId, StereoMut, compile};
 use fq_engine::player::{Pattern, PatternNote, Player, Sounding};
+use fq_engine::scope::{KEPT, Scope};
 
 type Values = Vec<(ParameterId, f32)>;
 
@@ -1694,4 +1695,152 @@ fn waves_3_and_4_spread_the_other_way_round() {
             assert!(left == right && peak(&left) > 0.001, "{state:?}");
         }
     }
+}
+
+/// Plays these blocks of 480 samples, and gives what the synth says after each.
+fn watch(synth: &mut Synth, scope: &Scope, blocks: &[&[TimedEvent]]) -> Vec<Option<NoteNow>> {
+    let (mut left, mut right) = ([0.0; 480], [0.0; 480]);
+    let each = blocks.iter().map(|events| {
+        process(synth, &mut left, &mut right, events);
+        NoteNow::read(scope)
+    });
+    each.collect()
+}
+
+/// For the picture of its sound.
+#[test]
+fn watching_never_changes_the_sound() {
+    for preset in PRESETS {
+        let play = |watched: bool| {
+            let mut synth = ready(preset.values, RATE, 1_000);
+            synth.scope().unwrap().watch(watched);
+            let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
+            let blocks = left.chunks_mut(1_000).zip(right.chunks_mut(1_000));
+            for (block, (left, right)) in blocks.enumerate() {
+                let events: &[TimedEvent] = match block {
+                    0 => &[on(3, 1, 48, 100), on(700, 2, 55, 60)],
+                    9 => &[off(501, 1), on(501, 3, 64, 120)],
+                    15 => &[off(0, 2), off(9, 3)],
+                    _ => &[],
+                };
+                process(&mut synth, left, right, events);
+            }
+            (left, right)
+        };
+        let unwatched = play(false);
+        assert!(unwatched.0.iter().any(|sample| *sample != 0.0));
+        assert!(play(true) == unwatched, "{}", preset.name);
+    }
+}
+
+#[test]
+fn someone_who_watches_gets_the_sound_before_and_after_the_filters() {
+    // Without the filter, one wave in the middle is the same before and after, and the same
+    // as what is played.
+    let plain = [
+        (WAVE_2_ON, 0.0),
+        (SPREAD, 0.0),
+        (WIDTH, 0.0),
+        (THICKNESS, 0.0),
+    ];
+    let hear = |values: &[(ParameterId, f32)]| {
+        let mut synth = ready(&with(&plain, values), RATE, 1_000);
+        let scope = synth.scope().unwrap();
+        scope.watch(true);
+        let mut out = vec![0.0; 24_000];
+        let mut other = vec![0.0; 1_000];
+        for (block, out) in out.chunks_mut(1_000).enumerate() {
+            let note = [on(0, 1, 45, 100), on(0, 2, 52, 100)];
+            process(
+                &mut synth,
+                out,
+                &mut other,
+                if block == 0 { &note } else { &[] },
+            );
+        }
+        let (mut before, mut after) = (vec![0.0; KEPT], vec![0.0; KEPT]);
+        assert_eq!(scope.read(&mut before, &mut after), 24_000);
+        (before, after, out[24_000 - KEPT..].to_vec())
+    };
+    let size = |sound: &[f32]| sound.iter().map(|s| s * s).sum::<f32>().sqrt();
+    let apart = |a: &[f32], b: &[f32]| {
+        let apart: Vec<_> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+        size(&apart) / size(a)
+    };
+    // With the filter off, all that is played should be what goes into it.
+    let whole = hear(&[(FILTER_PANEL, PANEL_OFF)]).2;
+    assert!(size(&whole) > 1.0);
+    let still = [(RESONANCE, 0.0), (SHAPE_AMOUNT, 0.0), (WOBBLE, 0.0)];
+    let on = with(&still, &[(FILTER_PANEL, PANEL_ON), (FOLLOW_PITCH, 0.0)]);
+    for (cutoff, most) in [(20_000.0, 1.0), (100.0, 0.7)] {
+        let (before, after, out) = hear(&with(&on, &[(CUTOFF, cutoff)]));
+        assert!(apart(&out, &after) < 1e-3, "{}", apart(&out, &after));
+        assert!(apart(&whole, &before) < 1e-3, "{}", apart(&whole, &before));
+        assert!(size(&after) < most * size(&before));
+    }
+    // A wave that the filter is not for is in neither.
+    let (before, after, out) = hear(&[
+        (FILTER_PANEL, PANEL_ON),
+        (FILTER_WAVES, ONLY_WAVE_2),
+        (WAVE_2_ON, 1.0),
+        (LEVEL_2, -1_000.0),
+    ]);
+    assert!(size(&out) > 1.0);
+    assert!(size(&before).max(size(&after)) < 1e-3);
+}
+
+/// The thin line and the two dots on its pictures are drawn from this.
+#[test]
+fn the_newest_note_says_where_its_filter_is() {
+    let values = [
+        (FILTER_PANEL, PANEL_ON),
+        (CUTOFF, 500.0),
+        (FOLLOW_PITCH, 0.0),
+        (TOUCH_BRIGHTNESS, 0.0),
+        (SHAPE_AMOUNT, 2.0),
+        (WOBBLE, 0.0),
+        (FILTER_ATTACK, 100.0),
+        (FILTER_DECAY, 100.0),
+        (FILTER_SUSTAIN, 50.0),
+        (FILTER_RELEASE, 200.0),
+        (VOLUME_RELEASE, 300.0),
+        (SWEEP_SPEED, 5.0),
+    ];
+    let mut synth = ready(&values, RATE, 480);
+    let scope = synth.scope().unwrap();
+    scope.watch(true);
+    let quiet: &[TimedEvent] = &[];
+    assert_eq!(watch(&mut synth, &scope, &[quiet]), [None]);
+
+    // Each block is 10 ms.
+    let start = [on(0, 1, 48, 100)];
+    let mut blocks = vec![quiet; 40];
+    blocks[0] = &start;
+    let heard: Vec<_> = watch(&mut synth, &scope, &blocks);
+    let heard: Vec<_> = heard.into_iter().map(Option::unwrap).collect();
+    assert!((heard[4].filter_place - 0.5).abs() < 0.03, "{heard:?}");
+    assert!((heard[14].filter_place - 1.5).abs() < 0.03, "{heard:?}");
+    assert_eq!(heard[39].filter_place, 2.0);
+    assert!((heard[39].filter_level - 0.5).abs() < 0.01);
+    for now in &heard {
+        // It opens by two octaves.
+        let expected = 500.0 * (2.0 * now.filter_level).exp2();
+        assert!((now.cutoff_hertz / expected - 1.0).abs() < 0.01, "{now:?}");
+        assert!(now.sweep.abs() <= 1.0 && now.q > 0.5, "{now:?}");
+    }
+    // Five turns in a second, so two in 0.4 seconds.
+    assert!((heard[39].sweep_turns - 2.0).abs() < 0.02, "{heard:?}");
+
+    // A newer note takes over, and the old one goes on without being shown.
+    let newer = [on(0, 2, 60, 100)];
+    let now = watch(&mut synth, &scope, &[&newer])[0].unwrap();
+    assert!(now.filter_place < 0.2 && now.sweep_turns < 0.1, "{now:?}");
+
+    // Let go, it closes, and then there is no note.
+    let up = [off(0, 1), off(0, 2)];
+    let mut blocks = vec![quiet; 200];
+    blocks[0] = &up;
+    let heard = watch(&mut synth, &scope, &blocks);
+    assert!((heard[9].unwrap().filter_place - 3.5).abs() < 0.03);
+    assert_eq!(heard[199], None);
 }

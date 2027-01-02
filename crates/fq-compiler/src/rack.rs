@@ -23,6 +23,7 @@ use fq_engine::meter::{Peak, Reading};
 use fq_engine::nodes::Mix;
 use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
+use fq_engine::scope::Scope;
 use fq_engine::song_time::SongTime;
 use fq_engine::spsc::{Consumer, Producer, channel};
 use fq_model::{DeviceId, Pad, PadId, Track, Zone};
@@ -66,6 +67,8 @@ struct Place {
     /// Of the instrument, as the last update had it.
     device: DeviceId,
     level: Arc<Level>,
+    /// Where the instrument sends its sound for a picture, if it does.
+    scope: Option<Arc<Scope>>,
     /// Takes new sounds to the instrument.
     samples: Producer<Option<Sample>>,
     /// The sound that the instrument has.
@@ -346,6 +349,17 @@ impl Rack {
         readings.reduce(Reading::and)
     }
 
+    /// Where this instrument or effect of a pad sends its sound for a picture. `None` if it
+    /// never does, or is not here.
+    pub fn scope(&self, id: DeviceId) -> Option<&Arc<Scope>> {
+        let places = self.places.iter().filter(|place| !place.leaving);
+        let scopes = places.map(|place| match place.device == id {
+            true => place.scope.as_ref(),
+            false => place.row.scope(id),
+        });
+        scopes.flatten().next()
+    }
+
     /// Frees what the engine no longer uses.
     pub fn collect_garbage(&mut self) {
         self.dealer.collect_garbage();
@@ -505,6 +519,7 @@ impl Rack {
         let rate = tools.sample_rate;
         let time = Arc::clone(&self.time);
         let level = Arc::<Level>::default();
+        let scope = device.scope();
         let (samples, waiting) = channel(MOST_WAITING);
         let device = Box::new(WithSound {
             instrument: device,
@@ -532,6 +547,7 @@ impl Rack {
             instrument,
             device: pad.instrument().0,
             level,
+            scope,
             samples,
             sample: None,
             row: Row::new(Arc::clone(&self.time)),
