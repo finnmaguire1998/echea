@@ -454,6 +454,10 @@ impl PianoRoll {
 
     /// Whether there is anything to make louder or softer.
     pub fn has_target(&self) -> bool {
+        // Asked of many menu items, so the chosen notes are not copied out each time.
+        if !self.chosen.is_empty() {
+            return self.notes.iter().any(|(id, _)| self.chosen.contains(id));
+        }
         !self.targets().is_empty()
     }
 

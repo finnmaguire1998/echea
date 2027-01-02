@@ -1915,6 +1915,12 @@ impl Player {
                     self.add(DeviceEvent::NoteOff { key }, rest);
                 }
                 self.tell_notes(event, rest);
+                // A live key that it now has too, so that unplugging takes what it keeps.
+                let mut live = self.live.iter().flatten();
+                let held = live.find(|live| live.note == key && live.rubs.is_none());
+                if let Some(held) = held {
+                    self.noted = Some(held.key);
+                }
             }
         }
     }
@@ -3874,6 +3880,25 @@ mod tests {
         controls.end_live(5..=9, 0).unwrap();
         run(&mut player, 128, 64);
         assert_eq!(gone.load(Ordering::Relaxed), 0);
+        controls.end_live(0..=4, 0).unwrap();
+        run(&mut player, 128, 64);
+        assert_eq!(gone.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_keyboard_unplugged_takes_the_notes_kept_of_keys_held_before_the_device_was_on() {
+        let gone = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let higher = Higher {
+            gone: gone.clone(),
+            ..Higher::default()
+        };
+        let synth = Box::new(Synth::new(RATE).0);
+        let (mut player, mut controls) =
+            Player::create(RATE, MAX_FRAMES, synth, Some(Box::new(higher)), None);
+        controls.play_live(live(1, 0, start(60))).unwrap();
+        run(&mut player, 128, 64);
+        controls.switch_notes(true).unwrap();
+        run(&mut player, 128, 64);
         controls.end_live(0..=4, 0).unwrap();
         run(&mut player, 128, 64);
         assert_eq!(gone.load(Ordering::Relaxed), 1);
