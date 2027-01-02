@@ -1,30 +1,29 @@
 //! What the notes that are played together are called.
 
-use crate::{Key, sharp_name};
+use crate::{Chord, ChordKind, Key, sharp_name};
 
-/// The kinds of chord that have a name here: semitones above the root, the words for it and the
-/// short form. Where two have the same notes and neither root is the lowest note, the one that
-/// comes first is meant. So a suspended fourth comes before a suspended second, and a seventh
-/// before a sixth.
-const KINDS: [(&[u8], &str, &str); 17] = [
-    (&[0, 4, 7], "major", ""),
-    (&[0, 3, 7], "minor", "m"),
-    (&[0, 3, 6], "diminished", "dim"),
-    (&[0, 4, 8], "augmented", "aug"),
-    (&[0, 5, 7], "suspended 4th", "sus4"),
-    (&[0, 2, 7], "suspended 2nd", "sus2"),
-    (&[0, 4, 7, 10], "7", "7"),
-    (&[0, 4, 7, 11], "major 7", "maj7"),
-    (&[0, 3, 7, 10], "minor 7", "m7"),
-    (&[0, 3, 6, 10], "half diminished", "m7♭5"),
-    (&[0, 3, 6, 9], "diminished 7", "dim7"),
-    (&[0, 4, 7, 9], "6", "6"),
-    (&[0, 3, 7, 9], "minor 6", "m6"),
-    (&[0, 2, 4, 7, 10], "9", "9"),
-    (&[0, 2, 4, 7, 11], "major 9", "maj9"),
-    (&[0, 2, 3, 7, 10], "minor 9", "m9"),
-    (&[0, 2, 4, 7], "added 9th", "add9"),
-];
+/// The words for a kind of chord, as they are said.
+fn words(kind: ChordKind) -> &'static str {
+    match kind {
+        ChordKind::Major => "major",
+        ChordKind::Minor => "minor",
+        ChordKind::Diminished => "diminished",
+        ChordKind::Augmented => "augmented",
+        ChordKind::Sus2 => "suspended 2nd",
+        ChordKind::Sus4 => "suspended 4th",
+        ChordKind::Sixth => "6",
+        ChordKind::Minor6 => "minor 6",
+        ChordKind::Major7 => "major 7",
+        ChordKind::Seventh => "7",
+        ChordKind::Minor7 => "minor 7",
+        ChordKind::HalfDiminished => "half diminished",
+        ChordKind::Diminished7 => "diminished 7",
+        ChordKind::Major9 => "major 9",
+        ChordKind::Ninth => "9",
+        ChordKind::Minor9 => "minor 9",
+        ChordKind::Add9 => "added 9th",
+    }
+}
 
 /// The distance between two different notes, by semitones less whole octaves.
 const INTERVALS: [&str; 12] = [
@@ -79,21 +78,8 @@ pub fn played_name(pitches: impl IntoIterator<Item = u8>, key: Option<Key>) -> O
     let classes = notes
         .iter()
         .fold(0_u16, |bits, pitch| bits | 1 << (pitch % 12));
-    let fits = |root: u8, intervals: &[u8]| {
-        let wanted = intervals.iter();
-        classes == wanted.fold(0, |bits, step| bits | 1 << ((root + step) % 12))
-    };
-    let from_bass = KINDS
-        .iter()
-        .find(|(intervals, ..)| fits(bass % 12, intervals));
-    let found = from_bass.map(|kind| (bass % 12, kind)).or_else(|| {
-        let mut kinds = KINDS.iter();
-        kinds.find_map(|kind| {
-            let root = (0..12).find(|root| fits(*root, kind.0))?;
-            Some((root, kind))
-        })
-    });
-    let Some((root, (_, words, short))) = found else {
+    // Here a chord is named even where another reading is as good.
+    let Some((Chord { root, kind }, _)) = Chord::read(classes, bass) else {
         let names: Vec<_> = notes
             .iter()
             .map(|pitch| spoken(&note(key, *pitch)))
@@ -101,8 +87,8 @@ pub fn played_name(pitches: impl IntoIterator<Item = u8>, key: Option<Key>) -> O
         return Some(names.join(", "));
     };
     let (root_name, bass_name) = (note(key, root), note(key, bass));
-    let mut long = format!("{} {words}", spoken(&root_name));
-    let mut brief = format!("{root_name}{short}");
+    let mut long = format!("{} {}", spoken(&root_name), words(kind));
+    let mut brief = format!("{root_name}{}", kind.suffix());
     if bass % 12 != root {
         long = format!("{long} over {}", spoken(&bass_name));
         brief = format!("{brief}/{bass_name}");
@@ -143,6 +129,23 @@ mod tests {
             Some("E flat major (E♭)")
         );
         assert_eq!(name(&[63, 67, 70]), "D sharp major (D♯)");
+    }
+
+    /// Notes with a clear chord are called the same here as everywhere else.
+    #[test]
+    fn a_clear_chord_has_the_name_it_has_above_the_notes() {
+        for first in 48..60_u8 {
+            for set in 0..1_u32 << 12 {
+                let pitches = (0..12).filter(|n| set & (1 << n) != 0).map(|n| first + n);
+                let pitches: Vec<_> = pitches.collect();
+                let Some(chord) = Chord::of(pitches.iter().copied()) else {
+                    continue;
+                };
+                let short = chord.name(None, pitches.first().copied());
+                let said = name(&pitches);
+                assert!(said.ends_with(&format!("({short})")), "{pitches:?}: {said}");
+            }
+        }
     }
 
     /// The words and short form of each kind that has to be named.
