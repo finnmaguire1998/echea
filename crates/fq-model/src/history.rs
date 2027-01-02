@@ -241,6 +241,11 @@ impl History {
                 clip.is_some_and(|clip| clip.times() == *times)
                     && self.song.track_of(*id) == Some(*track)
             }
+            Command::ChangeSoundClip(id, track, times) => {
+                let clip = self.song.sound_clip(*id);
+                clip.is_some_and(|clip| clip.times == *times)
+                    && self.song.track_of(*id) == Some(*track)
+            }
             Command::SetMoves(id, kind, range, moves) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.has_moves(*kind, range, moves))
@@ -291,6 +296,7 @@ impl History {
             | Command::AddMovingNote(..)
             | Command::RemoveNote(_)
             | Command::AddClip(..)
+            | Command::AddSoundClip(..)
             | Command::RemoveClip(_)
             | Command::AddTrack(..)
             | Command::RemoveTrack(_)
@@ -369,6 +375,10 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         (Command::RemoveNote(a), Command::SetNoteMoves(b, ..)) => a == b,
         (Command::SwitchNote(a, _) | Command::RemoveNote(a), Command::SwitchNote(b, _)) => a == b,
         (Command::ChangeClip(a, ..) | Command::RemoveClip(a), Command::ChangeClip(b, ..)) => a == b,
+        (
+            Command::ChangeSoundClip(a, ..) | Command::RemoveClip(a),
+            Command::ChangeSoundClip(b, ..),
+        ) => a == b,
         (Command::SetMoves(a, x, whole, _), Command::SetMoves(b, y, part, _)) => {
             (a, x) == (b, y) && whole.start <= part.start && part.end <= whole.end
         }

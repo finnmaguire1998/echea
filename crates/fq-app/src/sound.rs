@@ -70,7 +70,7 @@ pub mod fragile {
     use std::sync::Arc;
 
     use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
-    use fq_engine::sample::{Recordings, Sample};
+    use fq_engine::sample::{Recordings, Runs, Sample};
     use fq_model::{Track, TrackId};
 
     thread_local! {
@@ -113,6 +113,10 @@ pub mod fragile {
 
         fn set_recordings(&mut self, recordings: Option<Recordings>) {
             self.1.set_recordings(recordings);
+        }
+
+        fn set_runs(&mut self, runs: Option<Runs>) {
+            self.1.set_runs(runs);
         }
     }
 

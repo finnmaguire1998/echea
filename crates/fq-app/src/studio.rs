@@ -445,6 +445,8 @@ pub struct Studio<O> {
     settings_message: Option<&'static str>,
     /// Had the keyboard before the box of Send feedback opened.
     feedback_back: Option<WidgetId>,
+    /// Whether Send feedback is offered. Tests of it turn this on.
+    has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
 }
@@ -660,6 +662,7 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            has_address: crate::feedback::has_address(),
             mail: None,
         };
         if files_tab {
@@ -1742,12 +1745,18 @@ impl<O: Output> Studio<O> {
             export.cancel();
         } else if self.files.is_asking() {
             // One question at a time.
-        } else if self.song().notes().next().is_none() {
+        } else if !self.has_something_to_export() {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
         } else {
             self.files.ask_where_to_export();
         }
+    }
+
+    /// Whether the song has notes, or sound files on its timeline.
+    fn has_something_to_export(&self) -> bool {
+        let song = self.song();
+        song.notes().next().is_some() || song.timeline_files().next().is_some()
     }
 
     /// Whether an export runs, or waits for sounds.
@@ -2754,6 +2763,7 @@ fn unknown_text(song: &Song) -> Option<String> {
             Track::RACK,
             sampler::ID,
             Track::RECORDED,
+            Track::SOUND,
         ]
         .contains(&kind)
             || known_instrument(kind).is_some()
@@ -2937,6 +2947,8 @@ mod stretch_tests;
 mod tests;
 #[cfg(test)]
 mod theme_tests;
+#[cfg(test)]
+mod timeline_sound_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
