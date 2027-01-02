@@ -386,3 +386,57 @@ fn a_newer_mix_that_ends_before_here_stops_at_the_start() {
     assert_eq!(rig.link.shared.position.load(Ordering::Relaxed), 0);
     assert!(rig.left[12_000..].iter().all(|sample| *sample == 0.0));
 }
+
+#[test]
+fn every_card_control_is_heard_within_50_ms_without_a_click() {
+    use fq_devices::{compressor, equaliser, utility};
+    use fq_master::{COMPRESSOR, EQUALISER};
+
+    let made = made(220.0, 0.3, Aim::Balanced);
+    let mut start = made.spec.clone();
+    // A point at the tone, for the equaliser, and a compressor that has work to do.
+    start.song.effects[EQUALISER]
+        .values
+        .insert(equaliser::frequency(0).0, 220.0);
+    start.song.effects[EQUALISER]
+        .values
+        .insert(equaliser::on(0).0, 1.0);
+    start.song.effects[COMPRESSOR]
+        .values
+        .insert(compressor::STARTS_AT.0, -24.0);
+    let changes: [(&str, usize, fq_engine::device::ParameterId, f32); 5] = [
+        ("a point", EQUALISER, equaliser::gain(0), 9.0),
+        ("Starts at", COMPRESSOR, compressor::STARTS_AT, -40.0),
+        ("Strength", COMPRESSOR, compressor::STRENGTH, 8.0),
+        ("Bass in middle", UTILITY, utility::BASS_IN_MIDDLE, 1.0),
+        ("Width", UTILITY, utility::WIDTH, 2.0),
+    ];
+    for (name, effect, control, value) in changes {
+        let mut changed = start.clone();
+        changed.song.effects[effect].values.insert(control.0, value);
+        let commands = turns(&start, &changed).expect(name);
+
+        let mut rig = Rig::new();
+        rig.send(Command::Load(start.deck(), 0));
+        rig.send(Command::Play);
+        rig.play(12_000, 256);
+        for command in commands {
+            rig.send(command);
+        }
+        rig.play(12_000, 256);
+        let mut as_it_was = Rig::new();
+        as_it_was.send(Command::Load(start.deck(), 0));
+        as_it_was.send(Command::Play);
+        as_it_was.play(24_000, 256);
+
+        let sides = [(&rig.left, &as_it_was.left), (&rig.right, &as_it_was.right)];
+        let differs = sides.iter().any(|(a, b)| {
+            let part = a[14_400..].iter().zip(&b[14_400..]);
+            part.fold(0.0_f32, |m, (a, b)| m.max((a - b).abs())) > 0.001
+        });
+        // Bass that is the same on both sides has nothing to move.
+        assert!(differs || name == "Bass in middle", "{name} is not heard");
+        let most = step(&as_it_was.left).max(step(&rig.left[18_000..]));
+        assert!(step(&rig.left) <= most * 1.2, "{name} clicks");
+    }
+}

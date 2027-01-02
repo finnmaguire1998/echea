@@ -392,3 +392,27 @@ fn thirty_songs_are_worked_out() {
     assert!(app.screen.known.values().all(|k| k.worked_out.is_some()));
     assert_eq!(app.words().equaliser, "Dashed: others");
 }
+
+#[test]
+fn bass_in_the_middle_is_ticked_by_mouse_and_by_keyboard() {
+    let folder = Folder::new("cards-bass");
+    let mut app = one(&folder);
+    let bass = app.screen.cards().unwrap().bass;
+    let ticked = |app: &App| {
+        let song = &app.screen.doc.release().songs[0];
+        let id = fq_devices::utility::BASS_IN_MIDDLE.0;
+        song.effects[UTILITY]
+            .values
+            .get(&id)
+            .copied()
+            .unwrap_or(0.0)
+            > 0.0
+    };
+    assert!(!ticked(&app));
+
+    app.click_middle(bass);
+    assert!(ticked(&app));
+
+    app.key(Key::Enter, Modifiers::default());
+    assert!(!ticked(&app));
+}
