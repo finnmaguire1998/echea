@@ -256,6 +256,45 @@ pub fn add_moves(commands: &mut [Command], of: impl Fn(NoteId, &Note) -> Option<
     }
 }
 
+/// Two notes of a pitch that start no further apart than this are one, played twice. It is a
+/// 64th note.
+const TOGETHER: i64 = TICKS_PER_QUARTER / 16;
+/// A note shorter than that and softer than this was not meant.
+const SOFT: u8 = 30;
+
+/// What tidying would take away.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Untidy {
+    /// The softer of two equal notes, or the later if they are as loud.
+    pub doubled: BTreeSet<NoteId>,
+    pub short: BTreeSet<NoteId>,
+}
+
+/// Which of these notes are doubled or very short. Taking both away leaves nothing more to
+/// find. Notes of one pitch never overlap in a song, so no note runs into the next.
+pub fn untidy(notes: &[(NoteId, Note)]) -> Untidy {
+    let short = notes.iter();
+    let short = short.filter(|(_, note)| note.length < TOGETHER && note.velocity < SOFT);
+    let short: BTreeSet<_> = short.map(|(id, _)| *id).collect();
+    let mut in_order = notes.to_vec();
+    in_order.sort_by_key(|(_, note)| order(note));
+    let mut doubled = BTreeSet::new();
+    let mut kept: Option<(NoteId, Note)> = None;
+    for (id, note) in in_order {
+        let equal = kept
+            .filter(|(_, kept)| kept.pitch == note.pitch && note.start - kept.start <= TOGETHER);
+        match equal {
+            Some((other, kept_note)) if note.velocity > kept_note.velocity => {
+                doubled.insert(other);
+                kept = Some((id, note));
+            }
+            Some(_) => _ = doubled.insert(id),
+            None => kept = Some((id, note)),
+        }
+    }
+    Untidy { doubled, short }
+}
+
 #[cfg(test)]
 mod tests {
     use fq_model::{History, Song};
@@ -314,6 +353,71 @@ mod tests {
         let after = drop_on(&mut history(&notes), &[(NoteId::new(0), to)]);
         assert_eq!(after[0], (0, to));
         after[1..].iter().map(|(_, note)| *note).collect()
+    }
+
+    #[test]
+    fn the_louder_of_two_equal_notes_stays() {
+        let close = TOGETHER;
+        let soft = Note {
+            velocity: 60,
+            ..note(60, 0, close)
+        };
+        let loud = note(60, close, 5 * close);
+        let found = untidy(&with_ids(&[soft, loud]));
+        assert_eq!(found.doubled, BTreeSet::from([NoteId::new(0)]));
+        assert_eq!(found.short, BTreeSet::new());
+        // As loud as each other, the later goes. Further apart, or another pitch, both stay.
+        let first = Note {
+            velocity: 100,
+            ..soft
+        };
+        let found = untidy(&with_ids(&[first, loud]));
+        assert_eq!(found.doubled, BTreeSet::from([NoteId::new(1)]));
+        let later = note(60, close + 1, 5 * close);
+        let higher = note(61, close, 5 * close);
+        assert_eq!(untidy(&with_ids(&[soft, later])), Untidy::default());
+        assert_eq!(untidy(&with_ids(&[soft, higher])), Untidy::default());
+    }
+
+    #[test]
+    fn very_short_means_short_and_soft() {
+        let of = |length, velocity| Note {
+            velocity,
+            ..note(60, 0, length)
+        };
+        for (note, is) in [
+            (of(TOGETHER - 1, 29), true),
+            (of(TOGETHER, 29), false),
+            (of(TOGETHER - 1, 30), false),
+        ] {
+            assert_eq!(untidy(&with_ids(&[note])).short.len(), usize::from(is));
+        }
+    }
+
+    #[test]
+    fn tidying_twice_changes_nothing_the_second_time() {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15);
+        let mut found_some = 0;
+        for turn in 0..2_000 {
+            let mut notes = Vec::new();
+            let mut end = [0; 3];
+            for _ in 0..40 {
+                let pitch = random.below(3) as usize;
+                let start = end[pitch] + random.below(TOGETHER);
+                end[pitch] = start + 1 + random.below(2 * TOGETHER);
+                let new = note(60 + pitch as u8, start, end[pitch]);
+                notes.push(Note {
+                    velocity: 1 + random.below(127) as u8,
+                    ..new
+                });
+            }
+            let mut notes = with_ids(&notes);
+            let found = untidy(&notes);
+            found_some += found.doubled.len() + found.short.len();
+            notes.retain(|(id, _)| !found.doubled.contains(id) && !found.short.contains(id));
+            assert_eq!(untidy(&notes), Untidy::default(), "turn {turn}");
+        }
+        assert!(found_some > 2_000, "{found_some}");
     }
 
     #[test]

@@ -130,6 +130,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
 - Hear a note as you add or move it.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
+- See the chosen note's start, length, pitch and loudness above the notes, and type new ones. With several notes, "+3" or "-10" moves them all.
+- "Tidy up notes…" shows double hits and very short, soft notes, and removes the ones you leave ticked.
 
 ## Drum steps
 
@@ -137,6 +139,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Drag along a row to add or remove several hits.
 - Drag a hit up or down to change how loud it is.
 - Switch between steps and the piano roll at any time. The hits stay the same.
+- Right-click a drum's name to move its row earlier or later, to fill it every 2, 4 or 8 steps, or to clear it. ⇧F10 opens the same menu.
 
 ## Playing and recording
 

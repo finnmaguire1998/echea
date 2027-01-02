@@ -54,10 +54,13 @@ mod lower_lane;
 mod note_drag;
 mod paint;
 mod part_end;
+mod row_edit;
 mod rows;
 mod step_drag;
 #[cfg(test)]
 mod tests;
+mod tidy;
+mod values;
 mod widget;
 
 use keyboard::is_edit;
@@ -65,7 +68,9 @@ use lower_lane::{bend_control, loudness_text};
 use note_drag::{Taken, beneath, earliest, keep_apart};
 use paint::Look;
 pub use paint::{grid_lines, shape_numbers};
+pub use row_edit::RowChoice;
 use rows::{Rows, near_pitch};
+pub use values::Value;
 
 const MIDDLE_C: u8 = 60;
 const OCTAVE: usize = 12;
@@ -206,11 +211,15 @@ pub enum NoteAction {
     OpenUp,
     /// Shows or hides the marks under crowded low notes.
     MarkCrowded,
+    /// Finds doubled and very short notes, to mend them if asked.
+    Tidy,
+    /// Something to do with the drum row that the keyboard is on.
+    Row(RowChoice),
 }
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::ChooseAll,
         Self::Cut,
         Self::Copy,
@@ -225,6 +234,7 @@ impl NoteAction {
         Self::ToKey,
         Self::OpenUp,
         Self::MarkCrowded,
+        Self::Tidy,
         Self::Fit,
     ];
 }
@@ -260,6 +270,8 @@ struct EndDrag {
 pub struct PianoRoll {
     /// The last right-click on a note or hit, until it is taken.
     pointed: Option<Pointed>,
+    /// The last right-click on the name of a drum row, until it is taken.
+    pointed_row: Option<u8>,
     track: TrackId,
     /// The track's place in the palette.
     color: u8,
@@ -375,6 +387,8 @@ pub struct PianoRoll {
     lane: Lane,
     /// The name of each lane.
     lane_names: Vec<TextLayout>,
+    /// Notes that tidying would change, to outline.
+    untidy: BTreeSet<NoteId>,
     /// Notes as they were before a change that is not kept yet, to draw faintly.
     ghosts: Vec<Note>,
     /// Which low notes are too close, as the song was when the studio last looked.
@@ -513,6 +527,7 @@ impl PianoRoll {
         let rows = Rows::Pitches;
         let mut roll = Self {
             pointed: None,
+            pointed_row: None,
             track,
             color: 0,
             views: BTreeMap::new(),
@@ -588,6 +603,7 @@ impl PianoRoll {
             bend_control: None,
             bend_range: 0.0,
             ghosts: Vec::new(),
+            untidy: BTreeSet::new(),
             crowding: Crowding::default(),
             marks_crowded: true,
         };

@@ -81,6 +81,8 @@ pub enum Key {
     Escape,
     Backspace,
     Delete,
+    /// The function key that opens menus, with Shift.
+    F10,
     /// A lower case letter, digit or symbol used in a shortcut.
     Character(char),
 }

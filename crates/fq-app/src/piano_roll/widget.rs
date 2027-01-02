@@ -111,6 +111,9 @@ impl Widget for PianoRoll {
                     return Handled::No;
                 }
             }
+            Event::SecondaryDown { point, .. } if self.row_at_name(ctx.size(), point).is_some() => {
+                self.point_at_row(ctx.size(), point);
+            }
             Event::SecondaryDown { point, .. } if self.shows_steps() => {
                 let step = self.step_at(ctx.size(), point);
                 let hits: Vec<_> = step.map_or(Vec::new(), |(pitch, step)| {
@@ -285,6 +288,9 @@ impl Widget for PianoRoll {
             self.paint_steps(grid, outline, theme, scene);
         } else {
             self.paint_notes(grid, outline, theme, scene);
+        }
+        if self.shows_steps() {
+            self.paint_untidy(grid, theme, scene);
         }
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);

@@ -129,6 +129,7 @@ impl PianoRoll {
                 self.paint_hollow(grid, note, color, scene);
             }
         }
+        self.paint_untidy(grid, theme, scene);
         for line in self.crowded_lines(grid) {
             scene.fill(line, 0.0, theme.faint_text());
         }
