@@ -1,5 +1,6 @@
 //! How a device sends its sound to the screen, for a picture of it.
 
+use std::hint::black_box;
 use std::iter;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -75,8 +76,11 @@ impl Scope {
     /// Starts or stops watching. What was heard before is forgotten. Not for the audio thread.
     pub fn watch(&self, on: bool) {
         if on {
+            // The system hands out memory only once something is written to it, which must not be
+            // the audio thread. `black_box` keeps the compiler from leaving these zeros out.
+            let empty = || AtomicU64::new(black_box(0));
             self.samples
-                .get_or_init(|| iter::repeat_with(AtomicU64::default).take(KEPT).collect());
+                .get_or_init(|| iter::repeat_with(empty).take(KEPT).collect());
             if !self.is_watched() {
                 // Relaxed: only this thread uses `from`.
                 let written = self.written.load(Ordering::Relaxed);
