@@ -48,6 +48,8 @@ pub struct Bar {
     pub top: f32,
     /// Where what comes out ends.
     pub out: f32,
+    /// The sound was turned down enough here to be worth a mark.
+    pub marked: bool,
 }
 
 impl Default for History {
@@ -155,13 +157,17 @@ impl History {
         let mut bars: Vec<Bar> = Vec::new();
         for (column, level, down) in heights {
             let (top, out) = (up(level), up(level - down));
+            let marked = top > 0.0 && down > LEAST_MARKED_DB;
             match bars.last_mut() {
-                Some(bar) if bar.top == top && bar.out == out => bar.right = across(column + 1),
+                Some(bar) if (bar.top, bar.out, bar.marked) == (top, out, marked) => {
+                    bar.right = across(column + 1);
+                }
                 _ => bars.push(Bar {
                     left: across(column),
                     right: across(column + 1),
                     top,
                     out,
+                    marked,
                 }),
             }
         }
@@ -183,11 +189,6 @@ const LEAST_MARKED_DB: f32 = 0.45;
 const MARK: f32 = 4.0;
 
 impl Bar {
-    /// Whether the sound was turned down enough here to be worth a mark.
-    fn is_marked(&self) -> bool {
-        self.top - self.out > LEAST_MARKED_DB / -FLOOR_DB
-    }
-
     /// Where it is drawn from, and how wide, in a picture this wide that starts here.
     fn span(&self, from: f32, width: f32) -> (f32, f32) {
         let x = from + self.left * width;
@@ -397,7 +398,7 @@ impl Widget for HistoryPicture {
             let (top, mut out) = (y_at(bar.top), y_at(bar.out));
             if self.shows == Shows::SharpMoments {
                 // The whole bar is strong or soft, because only the highs were turned down.
-                if bar.is_marked() {
+                if bar.marked {
                     scene.fill(Rect::new(x, area.y, width, MARK), 0.0, color);
                     out = bottom;
                 } else {
@@ -585,12 +586,14 @@ mod tests {
             (0.5, 0.3, false),
             (0.5, 0.5, true),
             (0.5, 12.0, true),
+            // Far over full level, where both ends of the bar are at the top.
+            (8.0, 6.0, true),
             (0.02, 6.0, true),
             (0.0, 0.0, false),
         ] {
             let mut history = History::default();
             history.hear(reading(level, down_db), Instant::now());
-            let marked = history.bars(240.0)[0].is_marked();
+            let marked = history.bars(240.0)[0].marked;
             assert_eq!(marked, expected, "{level}, {down_db} dB");
         }
     }
@@ -665,6 +668,7 @@ mod tests {
             right,
             top: 1.0,
             out: 0.5,
+            marked: true,
         }
     }
 

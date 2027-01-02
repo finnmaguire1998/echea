@@ -162,12 +162,17 @@ fn a_sharp_sound_is_marked_and_a_soft_one_is_not() {
             .count()
     };
     assert!(marks(&c) > 0);
+    // Their bars are stronger than the others.
+    let strong = fq_ui::look::Theme::Charcoal.window().mix(color, 0.7);
+    let bars = |c: &With| super::tests::drawn(&c.t, strong).len();
+    assert!(bars(&c) > 0);
 
     // The starting sound cut off above 1 kHz has nothing sharp in it.
     let mut c = With::new().with_filter(0.0, 1_000.0);
     c.hold_a_note();
     assert!(c.picture().has_sound() && !c.is_marked());
-    assert_eq!((marks(&c), c.picture().held()), (0, ""));
+    c.t.reach(c.parts().picture);
+    assert_eq!((marks(&c), bars(&c), c.picture().held()), (0, 0, ""));
 }
 
 #[test]
@@ -335,4 +340,18 @@ fn nothing_is_cut_off_in_the_smallest_window() {
             "{area:?} {panel:?}"
         );
     }
+}
+
+#[test]
+fn the_sentence_follows_the_dials() {
+    let mut c = With::new();
+    let words = |c: &With| {
+        let label = c.t.studio.tree.get::<crate::label::Label>(c.parts().words);
+        label.unwrap().text().to_owned()
+    };
+    assert_eq!(words(&c), "Calms sharp sounds above 6.0 kHz");
+    let amount = c.parts().dials[0];
+    c.t.turn(amount, -5_000.0);
+    c.look();
+    assert_eq!(words(&c), "Changes nothing at 0.0 dB");
 }
