@@ -153,6 +153,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.
 - Move a dial or slider with a knob on your keyboard: right-click it, choose **Connect a knob**, then turn a knob. A small dot marks it. The dial moves once the knob passes its value, so it never jumps, and one turn is one step to undo. A knob on a synth's control follows the synth track you choose. **Disconnect knob** removes the link. Links are remembered on this computer. The pedal and the modulation wheel cannot be connected.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
+- Choose beside Record to record 1, 2, 4 or 8 bars. It starts on the next bar line or after the count-in, counts down the bars, stops by itself and loops them. One undo takes it back.
+- While the song plays, press Rub out and hold a key or pad to remove its notes as the playhead passes them. In a narrow window it is in the menu beside Record.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
 - Keep what you just played while Record was off, with the Keep button or ⇧⌘R. Press it again for what you played before that. Undo takes it back.
@@ -259,10 +261,13 @@ A second app beside Echea. Its name is a working one.
 ## Window and appearance
 
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
+- "Match the Mac", beside the themes, turns the app light and dark with the Mac. In the dark it uses Charcoal or Black, whichever you used last.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.
 - "About Echea", in the Echea menu, says which version and build you have, what the app is and its licence, with links to the website, the source code and the licences of the libraries inside it.
 - Drag the line above the Notes and Sound tabs to share out the height.
-- Open the Mixer in a window of its own, beside the song or on another screen. Close it, or press ⌘W there, to put the Mixer back in its tab.
+- Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens, in any mix. Close one, or press ⌘W there, to put it back in its tab.
+- With all three in windows, the song has the whole height of the main window.
+- The app opens its windows where you left them, and gives the same sections windows again.
 - The app follows your Mac's setting for less movement.
 - Sound follows your Mac's chosen output, such as when you plug in headphones.
 - Zoom the whole window from 75% to 200% (⌘=, ⌘−, and ⌘0 for the actual size, or the View menu). It stops where the window has no room for more, and is remembered.

@@ -24,6 +24,10 @@ pub const BAR_HEIGHT: f32 = 52.0;
 const LEAST_GAP: f32 = 8.0;
 /// The least of the top bar that stays empty after the key before the middle closes up.
 const ROOM_TO_GRAB: f32 = 44.0;
+/// The least room that the song's name keeps, before a button of the top bar gives way.
+const LEAST_NAME: f32 = 80.0;
+/// And how far left of the middle of the window playback is pushed at most, before it does.
+const MOST_OFF_CENTRE: f32 = 24.0;
 /// Between the position and its time.
 const TIME_GAP: f32 = 8.0;
 /// With less room than this for the song's name, a mark says that it was edited.
@@ -93,6 +97,8 @@ pub struct Parts {
     pub song_menu: WidgetId,
     /// Centred in the window.
     pub middle: Vec<BarItem>,
+    /// The one of `middle` that a menu has instead, where the bar is too narrow for it.
+    pub bar_gives_way: WidgetId,
     /// Which of the middle shows where the song is.
     pub position: WidgetId,
     /// The time, after the position in the middle. The first thing to go.
@@ -111,6 +117,9 @@ pub struct Parts {
     /// Goes next, so that the tools after it stay. Find still has what it offers.
     pub gives_way: WidgetId,
     pub folding_tools: [WidgetId; 2],
+    /// Gives the panel a window of its own. Left of its tools, where there is room after
+    /// them, so that it takes none of theirs.
+    pub own_window: BarItem,
     /// Shows and hides the on-screen keys.
     pub show_keys: WidgetId,
     pub status: WidgetId,
@@ -152,6 +161,8 @@ pub struct Shell {
     unused_tools: Vec<WidgetId>,
     /// The ones of `Parts::folding_tools` that the last layout had no room for.
     folded: Vec<WidgetId>,
+    /// The last layout left `Parts::bar_gives_way` out of the top bar.
+    bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
@@ -163,8 +174,8 @@ pub struct Shell {
     edge: [f32; 2],
     /// The last layout was wide enough for the panel and its rail.
     wide: bool,
-    /// The panel that has a window of its own, and the area of the tree that shows there.
-    elsewhere: Option<(usize, Rect)>,
+    /// For each panel that has a window of its own, the area of the tree that shows there.
+    elsewhere: [Option<Rect>; 3],
     /// The top of each line across the window, apart from the divider's, and where it
     /// starts.
     lines: Vec<(f32, f32)>,
@@ -184,6 +195,7 @@ impl Shell {
             both: None,
             unused_tools: Vec::new(),
             folded: Vec::new(),
+            bar_folded: false,
             finder_open: false,
             packs_open: false,
             feedback_open: false,
@@ -191,7 +203,7 @@ impl Shell {
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
             wide: false,
-            elsewhere: None,
+            elsewhere: [None; 3],
             lines: Vec::new(),
         }
     }
@@ -258,10 +270,10 @@ impl Shell {
         self.parts.as_ref()?.panels.get(self.panel).cloned()
     }
 
-    /// Lays this panel out in the area of a window of its own, and not below the song. It must
-    /// not be the one that shows there.
-    pub fn set_elsewhere(&mut self, panel: Option<(usize, Rect)>) {
-        self.elsewhere = panel;
+    /// Lays each panel that has an area here out in a window of its own, and not below the
+    /// song.
+    pub fn set_elsewhere(&mut self, panels: [Option<Rect>; 3]) {
+        self.elsewhere = panels;
     }
 
     pub fn is_expanded(&self) -> bool {
@@ -281,6 +293,11 @@ impl Shell {
     /// have it.
     pub fn is_folded(&self, tool: WidgetId) -> bool {
         self.folded.contains(&tool)
+    }
+
+    /// Whether the last layout left `Parts::bar_gives_way` out of the top bar.
+    pub fn is_bar_folded(&self) -> bool {
+        self.bar_folded
     }
 
     /// Whether the panel is open, and the window is wide enough to show it.
@@ -335,7 +352,7 @@ impl Shell {
         }
     }
 
-    fn lay_out_bar(&self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
+    fn lay_out_bar(&mut self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
         let end = width - MARGIN;
         let mut place = |id, x: f32, wanted: f32| {
             // A very narrow window cuts off whatever does not fit.
@@ -346,7 +363,33 @@ impl Shell {
         let left = MARGIN.max(self.window_buttons);
         let right = (end - length(&parts.right)).max(left);
         let mut items = parts.middle.clone();
-        if let Some(with_time) = self.with_time(parts, width) {
+        // With the gaps closed up and only the key's icon, would the name still have room?
+        let closed = |items: &[BarItem]| {
+            let last = items.len().saturating_sub(1);
+            let gap = |(at, item): (usize, &BarItem)| match at == last {
+                true => 0.0,
+                false => item.gap.min(parts.key.gap),
+            };
+            let items = items.iter().enumerate();
+            items.map(|item| item.1.width + gap(item)).sum::<f32>()
+        };
+        let icon = ICON_BUTTON_WIDTH + parts.key.gap;
+        let whole = closed(&items);
+        let most = right - icon - whole;
+        let name = most - LEAST_GAP - left;
+        let off_centre = ((width - whole) / 2.0).round() - most;
+        // Whether the key can still follow these in full, with room to move the window by.
+        let key_follows = |whole: f32, last: f32| {
+            ((width - whole) / 2.0).round() + whole + last + parts.key.width <= right - ROOM_TO_GRAB
+        };
+        let spare = items.iter().find(|item| item.id == parts.bar_gives_way);
+        let spare = spare.map_or(0.0, |item| item.width + parts.key.gap);
+        let last = items.last().map_or(0.0, |item| item.gap);
+        let costs_the_key = !key_follows(whole, last) && key_follows(whole - spare, last);
+        self.bar_folded = name < LEAST_NAME || off_centre > MOST_OFF_CENTRE || costs_the_key;
+        if self.bar_folded {
+            items.retain(|item| item.id != parts.bar_gives_way);
+        } else if let Some(with_time) = self.with_time(parts, width) {
             items = with_time;
         }
         // Where the key would leave little of the bar to move the window by, the wider gaps of
@@ -410,6 +453,8 @@ impl Shell {
 
     /// Everything between the top bar and the status line.
     fn lay_out_middle(&mut self, parts: &Parts, ctx: &mut LayoutCtx, width: f32, height: f32) {
+        // No window of the app is narrower, and the row of tools has enough to do there.
+        let real = width >= crate::SMALLEST_WINDOW.0;
         let rail = if self.wide {
             ctx.layout_child(parts.rail, Size::new(rail::WIDTH, height));
             ctx.place_child(parts.rail, 0.0, BAR_HEIGHT);
@@ -430,10 +475,12 @@ impl Shell {
         };
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
+        // With every panel in a window of its own, only the row of tabs is below the song.
+        let all_out = self.elsewhere.iter().all(Option::is_some);
         let most = height - DIVIDER - TABS - LEAST_PANEL;
         let shown = self.song_height.min(most);
-        self.both = (most >= LEAST_SONG).then_some([shown, most]);
-        let is_strip = self.expanded || self.both.is_none();
+        self.both = (most >= LEAST_SONG && !all_out).then_some([shown, most]);
+        let is_strip = !all_out && (self.expanded || self.both.is_none());
 
         let mut y = BAR_HEIGHT;
         let mut left = height;
@@ -442,17 +489,22 @@ impl Shell {
             (y, left) = (y + height, left - height);
             (top, height)
         };
-        let (top, h) = take(if is_strip { STRIP } else { shown });
+        let (top, h) = take(match (all_out, is_strip) {
+            (true, _) => height - TABS,
+            (false, true) => STRIP,
+            (false, false) => shown,
+        });
         ctx.layout_child(parts.song, Size::new(width, h));
         ctx.place_child(parts.song, panel_width, top);
-        let (top, h) = take(DIVIDER);
-        if !is_strip {
+        let (top, h) = take(if all_out { 0.0 } else { DIVIDER });
+        if !is_strip && !all_out {
             ctx.layout_child(parts.divider, Size::new(width, h));
             ctx.place_child(parts.divider, panel_width, top);
         }
         // The divider draws its own line, so that it can brighten.
         self.lines = vec![(BAR_HEIGHT - LINE, 0.0)];
-        self.lines.extend(is_strip.then_some((top, panel_width)));
+        self.lines
+            .extend((is_strip || all_out).then_some((top, panel_width)));
         let (top, h) = take(TABS);
         self.lines.push((top + h - LINE, panel_width));
         let window = width;
@@ -466,6 +518,7 @@ impl Shell {
             room = (width - size.w - GAP).max(0.0);
         }
         let panel = parts.panels.get(self.panel);
+        let panel = panel.filter(|_| self.elsewhere.get(self.panel) == Some(&None));
         let mut tools = panel.map_or_else(Vec::new, |panel| panel.tools.clone());
         tools.retain(|tool| !self.unused_tools.contains(&tool.id));
         // The tabs move closer together before a tool that cannot be folded is lost.
@@ -474,21 +527,28 @@ impl Shell {
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
         let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
         ctx.place_child(parts.tabs, margin, top);
-        let fit = |tools: &[BarItem]| tabs.w + GAP + length(tools) <= room;
         self.folded.clear();
-        for folding in parts.folding_tools {
-            if !fit(&tools) {
-                tools.retain(|tool| tool.id != folding);
-                self.folded.push(folding);
-            }
-        }
-        if !fit(&tools) {
-            tools.retain(|tool| tool.id != parts.gives_way);
-        }
-        while !tools.is_empty() && !fit(&tools) {
-            tools.pop();
-        }
+        self.fold(parts, &mut tools, room - tabs.w - GAP);
         let mut x = margin + room - length(&tools);
+        let button = parts.own_window;
+        let gap = if tools.is_empty() { 0.0 } else { button.gap };
+        if panel.is_some() && real {
+            // The tabs move closer together for it, if that is all it takes. No tool moves.
+            let beside = x - margin - GAP - button.width - gap;
+            let narrowest = tabs.w > beside
+                && ctx
+                    .layout_child(parts.tabs, Size::new(beside.max(0.0), h))
+                    .w
+                    > beside;
+            if narrowest {
+                ctx.layout_child(parts.tabs, Size::new(spare, h));
+            } else {
+                let size = ctx.layout_child(button.id, Size::new(button.width, h));
+                ctx.place_child(button.id, x - gap - size.w, middle(size));
+            }
+            // Laying them out again moved them.
+            ctx.place_child(parts.tabs, margin, top);
+        }
         for tool in tools {
             let size = ctx.layout_child(tool.id, Size::new(tool.width, h));
             ctx.place_child(tool.id, x, middle(size));
@@ -501,6 +561,51 @@ impl Shell {
         }
         // The line above the status line goes right across.
         self.lines.push((top + h, 0.0));
+    }
+
+    /// Leaves out tools until the rest fit in this room.
+    fn fold(&mut self, parts: &Parts, tools: &mut Vec<BarItem>, room: f32) {
+        let fit = |tools: &[BarItem]| length(tools) <= room;
+        for folding in parts.folding_tools {
+            if !fit(tools) && tools.iter().any(|tool| tool.id == folding) {
+                tools.retain(|tool| tool.id != folding);
+                self.folded.push(folding);
+            }
+        }
+        if !fit(tools) {
+            tools.retain(|tool| tool.id != parts.gives_way);
+        }
+        while !tools.is_empty() && !fit(tools) {
+            tools.pop();
+        }
+    }
+
+    /// Fills the window that a panel has to itself: its tools in a row at the top, if it has
+    /// any, and the panel below them.
+    fn lay_out_own_window(
+        &mut self,
+        parts: &Parts,
+        ctx: &mut LayoutCtx,
+        panel: &Panel,
+        area: Rect,
+    ) {
+        // Below the line under the window's title bar.
+        let mut top = area.y + LINE;
+        let mut tools = panel.tools.clone();
+        tools.retain(|tool| !self.unused_tools.contains(&tool.id));
+        if !tools.is_empty() {
+            self.fold(parts, &mut tools, (area.w - 2.0 * MARGIN).max(0.0));
+            let mut x = area.x + MARGIN;
+            for tool in tools {
+                let size = ctx.layout_child(tool.id, Size::new(tool.width, TABS));
+                ctx.place_child(tool.id, x, top + (TABS - size.h) / 2.0);
+                x += tool.width + tool.gap;
+            }
+            top += TABS;
+        }
+        let size = Size::new(area.w, (area.y + area.h - top).max(0.0));
+        ctx.layout_child(panel.id, size);
+        ctx.place_child(panel.id, area.x, top);
     }
 
     fn lay_out_status(&self, parts: &Parts, ctx: &mut LayoutCtx, window: Size) {
@@ -560,13 +665,10 @@ impl Widget for Shell {
             self.lay_out_bar(&parts, ctx, max.w);
             self.lay_out_middle(&parts, ctx, max.w, height);
             self.lay_out_status(&parts, ctx, max);
-            if let Some((index, area)) = self.elsewhere
-                && let Some(panel) = parts.panels.get(index)
-            {
-                // Below the line under the window's title bar.
-                let size = Size::new(area.w, (area.h - LINE).max(0.0));
-                ctx.layout_child(panel.id, size);
-                ctx.place_child(panel.id, area.x, area.y + LINE);
+            for (panel, area) in parts.panels.iter().zip(self.elsewhere) {
+                if let Some(area) = area {
+                    self.lay_out_own_window(&parts, ctx, panel, area);
+                }
             }
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
@@ -594,9 +696,15 @@ impl Widget for Shell {
             let line = Rect::new(window.x + left, window.y + top, window.w - left, LINE);
             scene.fill(line, 0.0, ctx.theme().field_edge());
         }
-        if let Some((_, area)) = self.elsewhere {
+        for (tab, area) in self.elsewhere.into_iter().enumerate() {
+            let Some(area) = area else { continue };
             let line = Rect { h: LINE, ..area };
             scene.fill(line, 0.0, ctx.theme().field_edge());
+            // The notes have their tools above the grid.
+            if tab == 0 {
+                let line = Rect::new(area.x, area.y + TABS, area.w, LINE);
+                scene.fill(line, 0.0, ctx.theme().field_edge());
+            }
         }
     }
 

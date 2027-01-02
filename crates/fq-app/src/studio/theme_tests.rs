@@ -349,3 +349,42 @@ fn the_box_finds_the_themes() {
     assert_eq!(t.studio.theme(), Theme::Light);
     assert_eq!(t.ticked(), ["Theme: Light"]);
 }
+
+#[test]
+fn matching_the_mac_turns_light_and_dark_with_it_until_a_theme_is_chosen() {
+    let mut t = Test::new();
+    t.studio
+        .run(ActionId::Theme(Theme::Black), false, &mut t.text);
+    assert!(!t.studio.set_mac_dark(false), "a chosen theme stays");
+    assert_eq!(t.studio.theme(), Theme::Black);
+    t.studio.run(ActionId::MatchMac, false, &mut t.text);
+    assert!(t.studio.follows_mac());
+    assert_eq!(t.studio.theme(), Theme::Light);
+    assert_eq!(t.ticked(), ["Theme: Match the Mac"]);
+    assert!(t.studio.set_mac_dark(true));
+    assert_eq!(t.studio.theme(), Theme::Black, "the dark one used last");
+    assert!(!t.studio.set_mac_dark(true));
+    t.studio
+        .run(ActionId::Theme(Theme::Charcoal), false, &mut t.text);
+    assert!(!t.studio.follows_mac());
+    assert!(!t.studio.set_mac_dark(false));
+    assert_eq!(t.studio.theme(), Theme::Charcoal);
+    assert_eq!(t.ticked(), ["Theme: Charcoal"]);
+}
+
+#[test]
+fn matching_the_mac_is_remembered() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.studio
+        .run(ActionId::Theme(Theme::Black), false, &mut t.text);
+    t.studio.run(ActionId::MatchMac, false, &mut t.text);
+    t.studio.set_mac_dark(false);
+    let mut t = folder.start();
+    assert!(t.studio.follows_mac());
+    assert_eq!(t.studio.theme(), Theme::Black, "until the window has said");
+    t.studio.set_mac_dark(false);
+    assert_eq!(t.studio.theme(), Theme::Light);
+    assert!(t.studio.set_mac_dark(true));
+    assert_eq!(t.studio.theme(), Theme::Black);
+}

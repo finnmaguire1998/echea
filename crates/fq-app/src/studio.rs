@@ -55,7 +55,7 @@ use crate::{
     panel_file, part_length,
     piano_roll::{NoteAction, PianoRoll},
     rail::Rail,
-    reshape_panel,
+    record_file, reshape_panel,
     shell::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
         START_EMPTY_WIDTH, Shell, SongMenu,
@@ -108,7 +108,9 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod popping;
 mod reshaping;
+mod rubbing;
 mod shortcuts;
 #[cfg(test)]
 mod start_tests;
@@ -184,6 +186,10 @@ struct Ids {
     song_menu: WidgetId,
     play: WidgetId,
     record: WidgetId,
+    /// How long Record goes on.
+    record_menu: WidgetId,
+    /// Turns rubbing out on and off.
+    rub: WidgetId,
     keep: WidgetId,
     position: WidgetId,
     position_field: WidgetId,
@@ -226,8 +232,8 @@ struct Ids {
     share: WidgetId,
     share_menu: WidgetId,
     expand: WidgetId,
-    /// Gives the Mixer a window of its own.
-    mixer_window: WidgetId,
+    /// Gives the section that shows a window of its own.
+    own_window: WidgetId,
     /// Holds the grid and the keys.
     notes: WidgetId,
     roll: WidgetId,
@@ -257,9 +263,12 @@ impl Ids {
             rail: self.rail,
             instruments: self.instruments,
             song_menu: self.song_menu,
+            bar_gives_way: self.rub,
             middle: vec![
                 item(self.play, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.record, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.record_menu, CLICK_MENU_WIDTH, ICON_GAP),
+                item(self.rub, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.keep, ICON_BUTTON_WIDTH, KEEP_GAP),
                 item(self.position, POSITION_WIDTH, KEEP_GAP),
                 item(self.tempo, TEMPO_WIDTH, GAP),
@@ -296,13 +305,11 @@ impl Ids {
                     ],
                 },
                 self.sound.clone(),
-                Panel {
-                    tools: vec![item(self.mixer_window, ICON_BUTTON_WIDTH, GAP)],
-                    ..self.mixer.clone()
-                },
+                self.mixer.clone(),
             ],
             gives_way: self.lane,
             folding_tools: [self.reshape, self.quantise],
+            own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
@@ -320,6 +327,10 @@ impl Ids {
 pub struct Studio<O> {
     tree: Tree,
     ids: Ids,
+    /// The theme chosen, and whether it follows the Mac.
+    chosen_theme: theme_file::Saved,
+    /// The Mac is dark, as far as the window has said.
+    mac_is_dark: bool,
     /// Where the theme is remembered, if anywhere.
     folder: Option<PathBuf>,
     /// How large everything in the window is.
@@ -427,6 +438,10 @@ pub struct Studio<O> {
     shows_playing: bool,
     /// Whether the button is red.
     shows_recording: bool,
+    /// Whether the Rub out button is lit, and whether it can be pressed.
+    shows_rubbing: (bool, bool),
+    /// How many bars Record goes on for, or 0 for until it is pressed again.
+    record_bars: u8,
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -476,9 +491,10 @@ impl<O: Output> Studio<O> {
         }
         let shortcuts = Shortcuts::with(&chosen.shortcuts);
         let clicks = click_file::load(folder);
+        let record_bars = record_file::load(folder);
         let mut tree = Tree::new(Shell::new());
-        let theme = theme_file::load(folder);
-        tree.set_theme(theme);
+        let chosen_theme = theme_file::load_saved(folder);
+        tree.set_theme(chosen_theme.theme);
         // Only a key brings it.
         tree.hide_ring();
         let root = tree.root();
@@ -508,6 +524,8 @@ impl<O: Output> Studio<O> {
             song_menu: tree.add(root, SongMenu::new()),
             play: tree.add(root, play_button(false, &shortcuts)),
             record: tree.add(root, record_button(false, &shortcuts)),
+            record_menu: tree.add(root, record_menu(record_bars)),
+            rub: tree.add(root, rub_button(false, false, &shortcuts)),
             keep: tree.add(root, keep_button(false, &shortcuts)),
             position: {
                 position_slot = tree.add(root, Position::new(position_text(None)));
@@ -554,7 +572,7 @@ impl<O: Output> Studio<O> {
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
             },
-            mixer_window: tree.add(root, mixer_window_button(&shortcuts)),
+            own_window: tree.add(root, own_window_button(NOTES, &shortcuts)),
             expand: tree.add(root, expand_button(false, &shortcuts)),
             notes: {
                 notes = tree.add(root, NotesPanel::default());
@@ -597,6 +615,8 @@ impl<O: Output> Studio<O> {
         let mut studio = Self {
             tree,
             ids,
+            chosen_theme,
+            mac_is_dark: true,
             folder: folder.map(Path::to_path_buf),
             clipboard: Box::new(clipboard),
             clipboard_error: None,
@@ -658,6 +678,8 @@ impl<O: Output> Studio<O> {
             pretend_time: None,
             shows_playing: false,
             shows_recording: false,
+            shows_rubbing: (false, false),
+            record_bars,
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -717,8 +739,44 @@ impl<O: Output> Studio<O> {
 
     /// Changes every colour, and remembers that. Draw again afterwards.
     fn choose_theme(&mut self, theme: Theme) {
+        self.chosen_theme.theme = theme;
+        self.chosen_theme.follows = false;
+        if theme.is_dark() {
+            self.chosen_theme.dark = theme;
+        }
         self.tree.set_theme(theme);
-        theme_file::save(self.folder.as_deref(), theme);
+        theme_file::save_saved(self.folder.as_deref(), self.chosen_theme);
+    }
+
+    /// Whether the app turns light and dark with the Mac. The window must not be told its
+    /// appearance then, or it would only say that back.
+    pub fn follows_mac(&self) -> bool {
+        self.chosen_theme.follows
+    }
+
+    /// The window says whether the Mac is dark. Returns whether to draw again.
+    pub fn set_mac_dark(&mut self, dark: bool) -> bool {
+        self.mac_is_dark = dark;
+        self.follows_mac() && self.show_theme()
+    }
+
+    fn match_mac(&mut self) {
+        self.chosen_theme.follows = true;
+        self.chosen_theme.theme = self.chosen_theme.dark;
+        theme_file::save_saved(self.folder.as_deref(), self.chosen_theme);
+        self.show_theme();
+    }
+
+    /// Takes the theme that suits the Mac. Returns whether that is a change.
+    fn show_theme(&mut self) -> bool {
+        let theme = if self.mac_is_dark {
+            self.chosen_theme.dark
+        } else {
+            Theme::Light
+        };
+        let changed = self.tree.theme() != theme;
+        self.tree.set_theme(theme);
+        changed
     }
 
     /// How much to enlarge everything in a window of this many of the system's points.
@@ -814,10 +872,8 @@ impl<O: Output> Studio<O> {
             };
             self.tree.focus(panel.focus, &mut services);
         }
-        if self.tree.takes_text() {
-            // An action from the Mixer's window can start typing in the main one.
-            self.bring_main();
-        }
+        // An action from one window can start typing in another.
+        self.follow_text_window();
     }
 
     /// Draws everything. Returns where the caret is, if something takes text.
@@ -1055,7 +1111,9 @@ impl<O: Output> Studio<O> {
                 } else {
                     self.keys().velocity()
                 };
-                self.sound.preview(pitch, velocity, self.history.song());
+                if !self.live.rub.is_on() {
+                    self.sound.preview(pitch, velocity, self.history.song());
+                }
                 // A pad also shows its drum's controls.
                 self.show_sound();
                 redraw = true;
@@ -1136,6 +1194,9 @@ impl<O: Output> Studio<O> {
             }
         }
         self.play_presses();
+        for (pitch, down) in self.sound_panel.take_pad_holds(&mut self.tree) {
+            self.hold_pad(down.then_some(pitch));
+        }
         if tempo_changed && matches!(event, Event::PointerDown { .. }) {
             // A click elsewhere applied a typed tempo. What the click itself
             // does, such as dragging a note, is another step.
@@ -1479,8 +1540,7 @@ impl<O: Output> Studio<O> {
     /// Returns whether anything changed.
     fn follow_levels(&mut self, now: Instant) -> bool {
         let mixed = self.follow_mixer_levels(now);
-        let shown = self.shell().panel().map(|panel| panel.id);
-        let is_shown = shown == Some(self.ids.sound.id);
+        let is_shown = self.shows(SOUND);
         self.sound
             .watch_levels(is_shown.then_some(self.tracks.chosen));
         if !is_shown {
@@ -1527,6 +1587,11 @@ impl<O: Output> Studio<O> {
         self.history.song()
     }
 
+    fn shell_ref(&self) -> &Shell {
+        let shell = self.tree.get(self.tree.root());
+        shell.expect("the root is the shell")
+    }
+
     fn shell(&mut self) -> &mut Shell {
         let shell = self.tree.get_mut(self.tree.root());
         shell.expect("the root is the shell")
@@ -1534,12 +1599,15 @@ impl<O: Output> Studio<O> {
 
     /// Shows a tab's panel. With `focus`, also gives it the keyboard.
     fn show_panel(&mut self, index: usize, focus: bool) {
-        if index != NOTES {
+        if self.windows.is_out(index) {
+            return;
+        }
+        if index != NOTES && !self.windows.is_out(NOTES) {
             self.keep_reshape();
         }
-        if index != MIXER {
-            self.windows.other_tab = index;
-        }
+        self.windows.showed(index);
+        let button = self.tree.get_mut(self.ids.own_window);
+        *button.expect("this widget is a button") = own_window_button(index, &self.shortcuts);
         self.shell().show_panel(index);
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
         tabs.expect("this widget is the tabs").select(index);
@@ -1549,7 +1617,7 @@ impl<O: Output> Studio<O> {
     /// Gives the panel nearly all the height, or shares it with the song again.
     fn set_expanded(&mut self, expanded: bool) {
         self.shell().set_expanded(expanded);
-        self.roll().show_lane(expanded);
+        self.show_lane_if_room();
         let button = self.tree.get_mut(self.ids.expand);
         *button.expect("this widget is a button") = expand_button(expanded, &self.shortcuts);
     }
@@ -1623,6 +1691,7 @@ impl<O: Output> Studio<O> {
             self.take_back_output();
         } else {
             self.stop_recording();
+            self.stop_rubbing();
             self.live.song_stops();
         }
         self.live.interrupt_memory();
@@ -1647,6 +1716,15 @@ impl<O: Output> Studio<O> {
         self.sound.set_metronome(on, self.history.song());
         let button = self.tree.get_mut(self.ids.click);
         *button.expect("this widget is a button") = click_button(on, &self.shortcuts);
+    }
+
+    /// Chooses how long Record goes on, and remembers that.
+    fn choose_record_length(&mut self, bars: u8) {
+        self.record_bars = bars;
+        record_file::save(self.folder.as_deref(), bars);
+        let folded = self.shell().is_bar_folded();
+        let rub = folded.then_some(self.shows_rubbing);
+        self.set_items(self.ids.record_menu, record_items(bars, rub));
     }
 
     /// Changes the count-in or the clicks, and remembers that. The song stays the same.
@@ -1718,10 +1796,7 @@ impl<O: Output> Studio<O> {
     }
 
     fn shows_notes(&mut self) -> bool {
-        let roll = self.ids.roll;
-        self.shell()
-            .panel()
-            .is_some_and(|panel| panel.focus == roll)
+        self.shows(NOTES)
     }
 
     /// Turns the song into an empty one, as one step to undo.
@@ -2039,7 +2114,7 @@ impl<O: Output> Studio<O> {
     /// Leaves out what this track does not have, and makes the menu of lanes agree with the
     /// roll. Returns whether that changed.
     fn show_lanes(&mut self) -> bool {
-        let is_expanded = self.shell().is_expanded();
+        let is_expanded = self.shell().is_expanded() || self.windows.is_out(NOTES);
         let roll = self.roll();
         let is_drums = roll.is_drums();
         let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
@@ -2300,6 +2375,18 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") = record_button(recording, &self.shortcuts);
             changed = true;
         }
+        let rubbing = self.live.rub.is_on();
+        let can_rub = rubbing || playing && self.sound.count_left().is_none();
+        let folded = self.shell().is_bar_folded();
+        let items = record_items(self.record_bars, folded.then_some((rubbing, can_rub)));
+        changed |= self.set_items(self.ids.record_menu, items);
+        if self.shows_rubbing != (rubbing, can_rub) {
+            self.shows_rubbing = (rubbing, can_rub);
+            let button = self.tree.get_mut(self.ids.rub);
+            *button.expect("this widget is a button") =
+                rub_button(rubbing, can_rub, &self.shortcuts);
+            changed = true;
+        }
         let can_keep = !recording && self.live.can_keep();
         if self.shows_keep != can_keep {
             self.shows_keep = can_keep;
@@ -2445,7 +2532,10 @@ impl<O: Output> Studio<O> {
             Some(left) => (left.max(1) as u64)
                 .div_ceil(TICKS_PER_QUARTER as u64)
                 .to_string(),
-            None => position_text(Some(at)),
+            None => self
+                .live
+                .bars_left()
+                .unwrap_or_else(|| position_text(Some(at))),
         };
         changed |= self.position().set(&place);
         self.show_playing(position, self.playing_time()) || changed
@@ -2538,6 +2628,37 @@ fn keep_button(can: bool, shortcuts: &Shortcuts) -> Button {
     if can { button } else { button.disabled() }
 }
 
+/// Beside Record.
+fn record_menu(bars: u8) -> MenuButton {
+    MenuButton::new("Record for", record_items(bars, None))
+        .arrow_only()
+        .width(CLICK_MENU_WIDTH)
+        .about("How long a recording goes on. After a set number of bars, they loop.")
+}
+
+/// `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
+/// for its button.
+fn record_items(chosen: u8, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
+    let items = record_file::BARS
+        .map(|bars| MenuItem::new(actions::record_for_name(bars)).ticked(bars == chosen));
+    let rub = rub.map(|(on, can)| {
+        let item = MenuItem::new("Rub out").ticked(on).line_above();
+        if can { item } else { item.disabled() }
+    });
+    items.into_iter().chain(rub).collect()
+}
+
+/// Lit while rubbing out, and faint while the song is stopped.
+fn rub_button(on: bool, can: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on { "Stop rubbing out" } else { "Rub out" };
+    let button = icon_button(Icon::Rub, name, ActionId::RubOut, shortcuts)
+        .about("Hold a key or pad to remove its notes as the song passes them.");
+    match can {
+        true => lit_if(on, button),
+        false => button.disabled(),
+    }
+}
+
 /// Red while recording.
 fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
     let name = if recording {
@@ -2609,9 +2730,18 @@ fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
 }
 
-fn mixer_window_button(shortcuts: &Shortcuts) -> Button {
+/// What gives the section of this tab a window.
+fn window_action(tab: usize) -> ActionId {
+    match tab {
+        NOTES => ActionId::NotesWindow,
+        SOUND => ActionId::SoundWindow,
+        _ => ActionId::MixerWindow,
+    }
+}
+
+fn own_window_button(tab: usize, shortcuts: &Shortcuts) -> Button {
     let name = "Open in its own window";
-    icon_button(Icon::OwnWindow, name, ActionId::MixerWindow, shortcuts)
+    icon_button(Icon::OwnWindow, name, window_action(tab), shortcuts)
         .about("You can put it beside the song or on another screen.")
 }
 
@@ -2979,6 +3109,10 @@ mod recorded_tests;
 mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod rub_tests;
+#[cfg(test)]
+mod set_take_tests;
 #[cfg(test)]
 mod share_tests;
 #[cfg(test)]

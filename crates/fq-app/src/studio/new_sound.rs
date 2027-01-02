@@ -46,7 +46,7 @@ impl<O: Output> Studio<O> {
                 self.mark_coming_as_added();
             }
         } else if self.new_track(item.kind, first_sound(item.kind, Some(item.id)), text) {
-            self.show_panel(NOTES, true);
+            self.reveal_panel(NOTES, true);
         }
         true
     }
@@ -64,6 +64,6 @@ impl<O: Output> Studio<O> {
         self.set_chosen(id);
         self.tracks.clip = Some(clip);
         self.show_song();
-        self.show_panel(NOTES, true);
+        self.reveal_panel(NOTES, true);
     }
 }

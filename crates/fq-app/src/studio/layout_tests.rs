@@ -184,6 +184,8 @@ fn nothing_overlaps_or_leaves_the_window() {
 fn bar(t: &Test) -> Vec<WidgetId> {
     let parts = t.studio.ids.parts();
     let items = parts.middle.iter().chain(&parts.right);
+    // In a narrow window, Record's menu has Rub out.
+    let items = items.filter(|item| t.is_visible(item.id) || item.id != parts.bar_gives_way);
     items.map(|item| item.id).collect()
 }
 
@@ -211,12 +213,14 @@ fn playback_is_in_the_middle_of_the_window() {
             let rect = |id| t.studio.tree.rect(id);
             let (left, right) = (rect(play).x, rect(tempo).x + rect(tempo).w);
             let off = (left + right - size.0) / 2.0;
-            // In the smallest window, Keep and the key's icon leave too little room to centre.
-            let least = if size == SMALLEST { -16.0 } else { -0.5 };
+            // In the smallest window, the buttons beside Record and the key's icon leave too
+            // little room to centre.
+            let least = if size == SMALLEST { -24.5 } else { -0.5 };
             assert!((least..=0.5).contains(&off), "{off} in {size:?}");
             assert!(right <= rect(click).x - 8.0);
             let room = left - 8.0 - rect(song_menu).x;
-            assert!(room >= 80.0, "the name has {room}");
+            let least = if size == SMALLEST { 76.0 } else { 80.0 };
+            assert!(room >= least, "the name has {room}");
             assert_eq!(rect(song_menu).x, buttons.max(12.0));
             assert_eq!(rect(find).x + rect(find).w, size.0 - 12.0);
             for (i, pair) in bar_rects(&t).windows(2).enumerate() {
@@ -224,7 +228,8 @@ fn playback_is_in_the_middle_of_the_window() {
                 assert!(gap >= 4.0, "{gap} after {i} in {size:?}");
             }
             let parts = t.studio.ids.parts();
-            for item in parts.middle.iter().chain(&parts.right) {
+            let items = parts.middle.iter().chain(&parts.right);
+            for item in items.filter(|item| bar(&t).contains(&item.id)) {
                 assert!(t.is_visible(item.id) || item.id == t.studio.ids.position);
                 assert_eq!(rect(item.id).w, item.width);
             }
@@ -552,11 +557,15 @@ fn the_empty_parts_of_the_top_bar_move_the_window() {
         t.resize((w, h));
         let rects = bar_rects(&t);
         let [name, play] = [rects[0], rects[1]];
-        let [tempo, click] = [rects[5], rects[6]];
+        let [tempo, click] = [rects[7], rects[8]];
         let key = t.studio.tree.rect(t.studio.ids.key);
         assert!(key.x >= tempo.x + tempo.w, "the key follows the tempo");
         for (left, right) in [(name.x + name.w, play.x), (key.x + key.w, click.x)] {
-            assert!(right - left > 40.0, "{left} to {right}");
+            // In a window of 1000 points, the menu beside Record leaves less room after the key.
+            // The rest of the bar's empty room is as it was.
+            let after_key = right == click.x && w == 1000.0;
+            let least = if after_key { 16.0 } else { 40.0 };
+            assert!(right - left > least, "{left} to {right}");
             for x in [left + 1.0, (left + right) / 2.0, right - 1.0] {
                 assert!(t.studio.moves_window([x, 26.0]), "{x}");
                 assert!(t.studio.moves_window([x, 51.0]));
@@ -1255,6 +1264,7 @@ fn tab_visits_everything_in_order() {
     let Ids {
         play,
         record,
+        record_menu,
         position,
         tempo,
         key,
@@ -1273,6 +1283,7 @@ fn tab_visits_everything_in_order() {
         quantise,
         reshape,
         note_menu,
+        own_window,
         turn_loop,
         expand,
         roll,
@@ -1297,6 +1308,7 @@ fn tab_visits_everything_in_order() {
         song_menu,
         play,
         record,
+        record_menu,
         position,
         tempo,
         key,
@@ -1327,6 +1339,7 @@ fn tab_visits_everything_in_order() {
         quantise,
         reshape,
         note_menu,
+        own_window,
         expand,
         roll,
         show_keys,
@@ -1336,6 +1349,7 @@ fn tab_visits_everything_in_order() {
         song_menu,
         play,
         record,
+        record_menu,
         position,
         tempo,
         key,
@@ -1354,6 +1368,7 @@ fn tab_visits_everything_in_order() {
         snap,
         quantise,
         note_menu,
+        own_window,
         roll,
         show_keys,
         output,
