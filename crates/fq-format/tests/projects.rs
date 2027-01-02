@@ -17,7 +17,7 @@ use fq_format::{Identity, OpenError, Opened, Project};
 use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
-    Song, Sound, Track, TrackId, TrackInfo, Zone,
+    Song, Sound, SoundClip, SoundTimes, Track, TrackId, TrackInfo, Zone,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start};
 
@@ -84,7 +84,7 @@ fn the_file_can_be_read_and_compared() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let expected = r#"{
   "format": "freequency",
-  "version": 17,
+  "version": 18,
   "song_id": "ID",
   "created": 1798571825,
   "made_from": null,
@@ -713,7 +713,7 @@ fn the_journal_is_written_in_a_form_that_people_can_read() {
     let (id, made_from) = (identity.id, identity.made_from.unwrap());
     let expected = [
         format!(
-            "{{\"journal\":19,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
+            "{{\"journal\":20,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
              \"created\":1798571825,\"made_from\":\"{made_from}\"}}\n"
         ),
         "{\"edits\":[{\"remove\":1},{\"tempo\":150.0}]}\n".into(),
@@ -901,8 +901,8 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["18", "999999999999999999999999", "17.5"] {
-        let newer = text().replacen(r#""version": 17"#, &format!(r#""version": {version}"#), 1);
+    for version in ["19", "999999999999999999999999", "18.5"] {
+        let newer = text().replacen(r#""version": 18"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
             let error = open_text(&text).err().unwrap();
@@ -924,7 +924,7 @@ fn a_newer_journal_is_kept_but_not_used() {
     drop(project);
     let journal = path.join("journal.log");
     let text = fs::read_to_string(&journal).unwrap();
-    fs::write(&journal, text.replacen(":19,", ":20,", 1)).unwrap();
+    fs::write(&journal, text.replacen(":20,", ":21,", 1)).unwrap();
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.unsaved, None);
     assert!(
@@ -1090,10 +1090,15 @@ fn random_damage_never_breaks_anything() {
                 let clip = edited.new_clip_id();
                 let times = ClipTimes::new(Song::LONGEST - STEP, STEP);
                 let new = Clip::new(times).with_notes([(id, note(127, 0))]);
-                let track = edited.tracks().next().unwrap().0;
-                edited
-                    .apply(Command::AddClip(track, clip, Box::new(new)))
-                    .unwrap();
+                let (id, track) = edited.tracks().next().unwrap();
+                let add = if track.is_sound() {
+                    let sound = common::sound("85944171f73967e8.wav", 64);
+                    let times = SoundTimes::whole(Song::LONGEST - 1, &sound);
+                    Command::AddSoundClip(id, clip, Box::new(SoundClip { sound, times }))
+                } else {
+                    Command::AddClip(id, clip, Box::new(new))
+                };
+                edited.apply(add).unwrap();
                 if round % 30 > 2 {
                     continue;
                 }
@@ -3256,7 +3261,7 @@ fn a_project_from_before_song_ids_still_opens() {
     drop(project);
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let lines = format!(
-        "\"version\": 17,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
+        "\"version\": 18,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
         identity.id
     );
     let text = text.replace(",\n        \"zones\": []", "");
@@ -3821,7 +3826,7 @@ fn a_new_instrument_comes_back_from_the_journal() {
     drop(opened);
 
     // The version before had every line but this one, so its journals still open.
-    let older = whole.replacen(r#"{"journal":19,"#, r#"{"journal":10,"#, 1);
+    let older = whole.replacen(r#"{"journal":20,"#, r#"{"journal":10,"#, 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

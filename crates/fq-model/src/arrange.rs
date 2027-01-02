@@ -5,7 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::{
-    Clip, ClipId, ClipTimes, Command, DeviceId, EditError, Note, NoteId, PadId, Song, TrackId,
+    Clip, ClipId, ClipTimes, Command, DeviceId, EditError, Note, NoteId, PadId, PlacedSound, Song,
+    TrackId,
 };
 
 /// Something to put in the song with [`Song::place`].
@@ -37,16 +38,35 @@ impl Song {
     /// A clip that is split keeps its id on the left. Every piece gets all the notes and
     /// movements, so that each can be drawn out again.
     pub fn place(&self, items: &[Placed]) -> Result<Vec<Command>, EditError> {
+        self.place_all(items, &[])
+    }
+
+    /// As [`place`](Self::place), for clips of notes and of sound in one go.
+    pub fn place_all(
+        &self,
+        notes: &[Placed],
+        sounds: &[PlacedSound],
+    ) -> Result<Vec<Command>, EditError> {
         let mut ids = NewIds {
             clip: self.new_clip_id(),
             note: self.new_note_id(),
         };
+        let mut commands = self.place_notes(notes, &mut ids)?;
+        commands.extend(self.place_sounds(sounds, &mut ids)?);
+        Ok(commands)
+    }
+
+    fn place_notes(&self, items: &[Placed], ids: &mut NewIds) -> Result<Vec<Command>, EditError> {
         let mut moving = Moving::new();
         let mut added = Vec::new();
         let mut covered = BTreeMap::<TrackId, Vec<Range<i64>>>::new();
         for Placed { track, times, what } in items {
-            if self.track(*track).is_none() {
-                return Err(EditError::MissingTrack);
+            if self
+                .track(*track)
+                .ok_or(EditError::MissingTrack)?
+                .is_sound()
+            {
+                return Err(EditError::NotesOrSound);
             }
             if !times.are_allowed() {
                 return Err(EditError::BadTimes);
@@ -226,6 +246,9 @@ impl Song {
             *clip_id = ids.next_clip()?;
             *clip = ids.copy(clip, clip.times)?;
         }
+        for (clip_id, _) in &mut new.sound_clips {
+            *clip_id = ids.next_clip()?;
+        }
         let id = self.new_track_id();
         Ok(Command::AddTrack(id, place + 1, Box::new(new)))
     }
@@ -243,7 +266,12 @@ impl Song {
             return Err(EditError::MissingTrack);
         };
         track.info.muted = false;
-        track.clips = vec![(self.new_clip_id(), Clip::new(times))];
+        // A track of sound holds no clip of notes, so it starts with nothing.
+        track.sound_clips.clear();
+        track.clips.clear();
+        if !track.is_sound() {
+            track.clips = vec![(self.new_clip_id(), Clip::new(times))];
+        }
         Ok(Command::AddTrack(new, place, track))
     }
 
@@ -329,13 +357,15 @@ impl Song {
         let track = self.track(id).ok_or(EditError::MissingTrack)?;
         let count =
             |track: &crate::Track| track.clips().map(|(_, c)| c.notes().count()).sum::<usize>();
-        self.room_for_copy(track, track.clips.len(), count(track))
+        // It has only one of the two kinds of clip.
+        let clips = track.clips.len() + track.sound_clips.len();
+        self.room_for_copy(track, clips, count(track))
     }
 
     /// Whether there is room for [`copy_track_without_clips`](Self::copy_track_without_clips).
     pub fn room_to_copy_without_clips(&self, id: TrackId) -> Result<(), EditError> {
         let track = self.track(id).ok_or(EditError::MissingTrack)?;
-        self.room_for_copy(track, 1, 0)
+        self.room_for_copy(track, usize::from(!track.is_sound()), 0)
     }
 
     /// Whether another track like this one fits, with this many clips and notes.
@@ -349,8 +379,7 @@ impl Song {
         if all().count() >= Self::MOST_TRACKS {
             return Err(EditError::TooManyTracks);
         }
-        let clips: usize = all().map(|track| track.clips.len()).sum();
-        if clips + more_clips > Self::MOST_CLIPS {
+        if self.clip_count() + more_clips > Self::MOST_CLIPS {
             return Err(EditError::TooManyClips);
         }
         let count =
@@ -371,13 +400,13 @@ impl Song {
 }
 
 /// Hands out ids that the song has not used.
-struct NewIds {
+pub(crate) struct NewIds {
     clip: ClipId,
     note: NoteId,
 }
 
 impl NewIds {
-    fn next_clip(&mut self) -> Result<ClipId, EditError> {
+    pub(crate) fn next_clip(&mut self) -> Result<ClipId, EditError> {
         let next = self.clip.0.checked_add(1).ok_or(EditError::OutOfRange)?;
         Ok(std::mem::replace(&mut self.clip, ClipId(next)))
     }

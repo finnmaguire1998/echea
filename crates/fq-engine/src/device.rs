@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::meter::Readings;
 use crate::plan::{Stereo, StereoMut};
-use crate::sample::{Recordings, Sample};
+use crate::sample::{Recordings, Runs, Sample};
 
 /// An instrument or effect.
 ///
@@ -37,6 +37,10 @@ pub trait Device: Send {
     fn set_sample(&mut self, _sample: Option<Sample>) {}
     /// As [`set_sample`](Self::set_sample), for an instrument made of many recordings.
     fn set_recordings(&mut self, _recordings: Option<Recordings>) {}
+    /// Gives it the sounds of the timeline, or takes them away. They are for the tempo of the
+    /// next `process`. Real-time safe. Only a track of sound plays them, by the time in
+    /// [`ProcessContext::transport`].
+    fn set_runs(&mut self, _runs: Option<Runs>) {}
     /// Where it reports what it does to the sound, if it does. Always the same one. Not for
     /// the audio thread.
     fn readings(&self) -> Option<Arc<Readings>> {
@@ -63,7 +67,8 @@ pub struct ProcessContext<'a> {
     pub output: StereoMut<'a>,
     /// In the order they happen. Events on the same sample apply in list order.
     pub events: &'a [TimedEvent],
-    /// Notes the device sends on, such as from an arpeggiator. Empty at the start of each call.
+    /// Notes that a [`DeviceKind::Notes`] device sends to the instrument. Empty at the start of
+    /// each call. Nothing receives those of other devices.
     pub sent: &'a mut EventBuffer,
     pub transport: Transport,
 }
@@ -74,8 +79,7 @@ pub struct Transport {
     pub playing: bool,
     /// Quarter notes per minute.
     pub bpm: f64,
-    /// Quarter notes from the start of the loop, never below 0. It is 0 while stopped.
-    /// Once there is a timeline, it will count from the start of the song.
+    /// Quarter notes from the start of the song, never below 0. It is 0 while stopped.
     /// It moves in a straight line within a call.
     pub position: f64,
 }
@@ -236,6 +240,9 @@ pub struct DeviceDescriptor {
 pub enum DeviceKind {
     Instrument,
     Effect,
+    /// Changes the notes of a track before its instrument gets them. See
+    /// [`note_stage`](crate::note_stage).
+    Notes,
 }
 
 /// One control of a device.

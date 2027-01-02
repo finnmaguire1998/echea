@@ -1,5 +1,6 @@
 //! Built-in instruments and effects. They also build for WebAssembly.
 
+pub mod arpeggiator;
 pub mod click;
 pub mod compressor;
 pub mod controls;
@@ -22,6 +23,7 @@ pub mod recorded;
 pub mod reverb;
 pub mod sampler;
 pub mod silent;
+pub mod sound_track;
 pub mod synth;
 pub mod tone;
 pub mod utility;
@@ -36,6 +38,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         drum_kit::ID => Box::new(drum_kit::DrumKit::new()),
         sampler::ID => Box::new(sampler::Sampler::new()),
         recorded::ID => Box::new(recorded::Recorded::new()),
+        sound_track::ID => Box::new(sound_track::SoundTrack::new()),
         echo::ID => Box::new(echo::Echo::new()),
         filter::ID => Box::new(filter::Filter::new()),
         utility::ID => Box::new(utility::Utility::new()),
@@ -45,6 +48,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         compressor::ID => Box::new(compressor::Compressor::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
+        arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
 }
@@ -60,6 +64,7 @@ mod tests {
             drum_kit::ID,
             sampler::ID,
             recorded::ID,
+            sound_track::ID,
             echo::ID,
             filter::ID,
             utility::ID,
@@ -69,6 +74,7 @@ mod tests {
             compressor::ID,
             reverb::ID,
             crush::ID,
+            arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);

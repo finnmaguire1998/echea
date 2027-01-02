@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::{Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, Zone};
+use crate::{
+    Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Zone,
+};
 
 /// Identifies a track for as long as the song exists. Ids are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -108,6 +110,8 @@ pub struct Track {
     pub(crate) effects: Vec<(DeviceId, Effect)>,
     /// In order of their start. In a song, they do not overlap.
     pub(crate) clips: Vec<(ClipId, Clip)>,
+    /// In order of their start, which all differ. Only a sound track has any.
+    pub(crate) sound_clips: Vec<(ClipId, SoundClip)>,
     /// In order of their notes. Only a drum rack has any.
     pub(crate) pads: Vec<(PadId, Pad)>,
 }
@@ -123,6 +127,8 @@ impl Track {
     pub const MOST_PADS: usize = 64;
     /// The kind of a track whose instrument is made of many recordings.
     pub const RECORDED: &str = "freequency.recorded";
+    /// The kind of a track that holds clips of sound instead of notes, and has no instrument.
+    pub const SOUND: &str = "freequency.sound";
 
     /// A track without clips, and a synth with its default sound.
     pub fn new(info: TrackInfo, instrument: DeviceId) -> Self {
@@ -136,6 +142,7 @@ impl Track {
             recorded: None,
             effects: Vec::new(),
             clips: Vec::new(),
+            sound_clips: Vec::new(),
             pads: Vec::new(),
         }
     }

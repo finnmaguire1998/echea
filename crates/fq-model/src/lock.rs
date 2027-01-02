@@ -44,8 +44,10 @@ impl Song {
                 let old = self.track(*id)?.info();
                 track(*id).filter(|_| old.name != info.name || old.color != info.color)
             }
-            Command::AddClip(id, ..) => track(*id),
-            Command::ChangeClip(id, to, _) => clip(*id).or_else(|| track(*to)),
+            Command::AddClip(id, ..) | Command::AddSoundClip(id, ..) => track(*id),
+            Command::ChangeClip(id, to, _) | Command::ChangeSoundClip(id, to, _) => {
+                clip(*id).or_else(|| track(*to))
+            }
             Command::AddNote(id, ..)
             | Command::AddMovingNote(id, ..)
             | Command::RemoveClip(id)
@@ -106,6 +108,45 @@ mod tests {
             Command::SetPartKey(clip, Some(None)),
             Command::AddClip(track, song.new_clip_id(), new),
         ]
+    }
+
+    #[test]
+    fn a_locked_track_of_sound_keeps_its_clips() {
+        use crate::sound_clip::tests::{add, clip, sound_track};
+
+        let mut song = Song::default();
+        let (locked, open) = (sound_track(&mut song), sound_track(&mut song));
+        let held = add(&mut song, locked, clip(1, 4, 44_100)).unwrap();
+        let free = add(&mut song, open, clip(2, 8, 44_100)).unwrap();
+        let times = song.sound_clip(held).unwrap().times;
+        song.apply(Command::LockTrack(locked, true)).unwrap();
+        let mut history = History::new(song);
+        let before = history.song().clone();
+        let new = history.song().new_clip_id();
+        for edit in [
+            Command::AddSoundClip(locked, new, Box::new(clip(3, 12, 44_100))),
+            Command::ChangeSoundClip(held, open, times),
+            Command::ChangeSoundClip(free, locked, times),
+            Command::RemoveClip(held),
+        ] {
+            assert_eq!(
+                history.apply(edit.clone()),
+                Err(EditError::Locked),
+                "{edit:?}"
+            );
+        }
+        assert_eq!(history.song(), &before);
+
+        // A copy without clips is another empty track of sound, and is not locked.
+        let copy = before.copy_track_without_clips(locked, "Copy".into(), times_of_a_bar());
+        history.apply(copy.unwrap()).unwrap();
+        let (_, copy) = history.song().tracks().nth(2).unwrap();
+        assert!(copy.is_sound() && !copy.is_locked());
+        assert_eq!(copy.sound_clips().count() + copy.clips().count(), 0);
+    }
+
+    fn times_of_a_bar() -> ClipTimes {
+        ClipTimes::new(fq_time::bar_start(0), fq_time::bar_start(1))
     }
 
     #[test]
