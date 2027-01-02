@@ -309,11 +309,11 @@ impl Widget for PianoRoll {
         } else {
             self.paint_notes(grid, outline, theme, scene);
         }
-        self.paint_time(roll, theme, scene);
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
         }
         scene.pop_clip();
+        self.paint_time(roll, theme, scene);
         self.paint_lane(lane, right, theme, scene);
         let [left, top] = [grid.x - LINE, grid.y - LINE];
         for edge in [
