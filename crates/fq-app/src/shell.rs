@@ -125,6 +125,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The window of the sounds in the song, which also covers everything.
+    pub sounds: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -148,6 +150,7 @@ pub struct Shell {
     folded: Vec<WidgetId>,
     finder_open: bool,
     packs_open: bool,
+    sounds_open: bool,
     feedback_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
@@ -179,6 +182,7 @@ impl Shell {
             folded: Vec::new(),
             finder_open: false,
             packs_open: false,
+            sounds_open: false,
             feedback_open: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
@@ -220,6 +224,15 @@ impl Shell {
 
     pub fn set_finder_open(&mut self, open: bool) {
         self.finder_open = open;
+    }
+
+    /// Whether `Parts::sounds` covers everything.
+    pub fn is_sounds_open(&self) -> bool {
+        self.sounds_open
+    }
+
+    pub fn set_sounds_open(&mut self, open: bool) {
+        self.sounds_open = open;
     }
 
     /// Whether `Parts::feedback` covers everything.
@@ -551,6 +564,10 @@ impl Widget for Shell {
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
+            }
+            if self.sounds_open {
+                ctx.layout_child(parts.sounds, max);
+                ctx.place_child(parts.sounds, 0.0, 0.0);
             }
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);

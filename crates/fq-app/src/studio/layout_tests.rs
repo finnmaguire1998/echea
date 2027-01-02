@@ -1574,6 +1574,7 @@ fn the_songs_menu_does_what_the_buttons_did() {
             MenuItem::new("Import MIDI file…").line_above(),
             MenuItem::new("Save clip as MIDI file…").disabled(),
             MenuItem::new("Save song as MIDI file…").disabled(),
+            MenuItem::new("Sounds in this song…").line_above(),
             MenuItem::new("Use this song for new songs").line_above(),
             item("Export", "⌘E").line_above(),
         ];

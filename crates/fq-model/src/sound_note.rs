@@ -18,9 +18,9 @@ impl SoundNote {
     }
 
     fn is_good(&self) -> bool {
-        [&self.source, &self.licence].iter().all(|text| {
-            text.chars().count() <= Self::MOST && !text.chars().any(char::is_control)
-        })
+        [&self.source, &self.licence]
+            .iter()
+            .all(|text| text.chars().count() <= Self::MOST && !text.chars().any(char::is_control))
     }
 }
 

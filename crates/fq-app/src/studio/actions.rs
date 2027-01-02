@@ -70,6 +70,7 @@ pub fn song_actions(start: bool) -> Vec<ActionId> {
         ActionId::ImportMidi,
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
+        ActionId::SongSounds,
         ActionId::UseAsStart,
     ];
     if start {
@@ -97,6 +98,7 @@ pub fn song_items(
             ActionId::ImportMidi => "Import MIDI file…",
             ActionId::SaveClipMidi => "Save clip as MIDI file…",
             ActionId::SaveSongMidi => "Save song as MIDI file…",
+            ActionId::SongSounds => "Sounds in this song…",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
             _ if exporting => "Cancel export",
@@ -104,9 +106,13 @@ pub fn song_items(
         });
         let item = with_keys(item, action, shortcuts);
         match (action, no_earlier) {
-            (ActionId::ImportMidi | ActionId::UseAsStart | ActionId::Export, _) => {
-                item.line_above()
-            }
+            (
+                ActionId::ImportMidi
+                | ActionId::SongSounds
+                | ActionId::UseAsStart
+                | ActionId::Export,
+                _,
+            ) => item.line_above(),
             // The reason is where keys would show, so there is room for only a few words.
             (ActionId::EarlierSaves, Some(why)) => {
                 let never_saved = why == crate::files::NEVER_SAVED;
@@ -415,6 +421,7 @@ impl<O: Output> Studio<O> {
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
+            ActionId::SongSounds => "Sounds in this song",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -1013,7 +1020,8 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        if self.shell().is_feedback_open() {
+        // The window of sounds has boxes to type in, and nothing behind it should change.
+        if self.shell().is_feedback_open() || self.shell().is_sounds_open() {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1190,6 +1198,7 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::SendFeedback => return self.open_feedback(text),
+            ActionId::SongSounds => self.open_song_sounds(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
