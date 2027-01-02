@@ -774,3 +774,30 @@ fn a_moving_growl_stays_below_full_level() {
     );
     assert!(out.0.iter().chain(&out.1).all(|sample| sample.abs() < 1.0));
 }
+
+/// Some speakers run this slowly, where the growl rings close to the highest tone there is.
+#[test]
+fn growl_stays_safe_at_low_rates() {
+    for rate in [8_000.0, 11_025.0, 16_000.0, 22_050.0] {
+        for shape in 0..3 {
+            let values = [(SHAPE, shape as f32), (DRIVE, 100.0), (GROWL, 100.0)];
+            let sound = bass_note(1.0, 60_000);
+            let events: Vec<_> = (0..=50)
+                .map(|i| set(1_000 * i, TONE, 4.0 * i as f32 - 100.0))
+                .collect();
+            let mut device = prepared(&values, rate);
+            let out = run(&mut device, &sound, &events, &[256]);
+            assert!(
+                out.0.iter().all(|sample| sample.abs() < 1.0),
+                "shape {shape} at {rate}"
+            );
+            let silence = (vec![0.0; rate as usize], vec![0.0; rate as usize]);
+            let out = run(&mut device, &silence, &[], &[256]).0;
+            let end = &out[rate as usize * 9 / 10..];
+            assert!(
+                end.iter().all(|sample| sample.abs() < 0.001),
+                "shape {shape} at {rate} never ends"
+            );
+        }
+    }
+}

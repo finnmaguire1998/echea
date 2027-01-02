@@ -102,6 +102,9 @@ const BACK_AFTER: usize = 2;
 /// How much later still it is, in samples. Worked out by listening to every shape at every rate,
 /// so that the growl rings at the same pitch.
 const BACK_MORE: f64 = 0.15;
+/// The furthest that the middle of the filter turns in half a sample. What [`Ring::new`] works
+/// out is only right for small angles, and this is only reached below 22 kHz.
+const MOST_ANGLE: f64 = 0.25;
 /// How much louder a little ringing is after one round, with all of Growl and Drive. Above 1,
 /// it rings by itself.
 const MOST_ROUND: f32 = 4.0;
@@ -262,12 +265,12 @@ impl Ring {
     /// `root` is how many times higher than usual it rings, and `angle` is how far
     /// [`RING_HERTZ`] turns in half a sample.
     fn new(root: f64, angle: f64) -> Self {
-        let angle = angle * root;
+        let angle = (angle * root).min(MOST_ANGLE);
         // The sound comes back late, which alone would make it ring lower. The filter is moved
         // up until both together are in step at the wanted pitch.
         let late = tangent(angle * (2.0 * (BACK_AFTER as f64 + BACK_MORE))) * (0.5 / RING_Q);
         let square = late * late;
-        // Nearly the square root of `1 + square`, which is at most 1.03.
+        // Nearly the square root of `1 + square`, which is at most 1.1.
         let root = 1.0 + square * (0.5 - 0.125 * square);
         let tangent = tangent(angle) * (late + root);
         Self {
@@ -277,8 +280,8 @@ impl Ring {
     }
 }
 
-/// The tangent of a small angle. Below 0.52, which is the most here, it is right to 1 in 10,000.
-/// It is far quicker than the exact one, and the same on every processor.
+/// The tangent of a small angle. Below 0.52, which is the most here from 44,100 samples a second
+/// up, it is right to 1 in 10,000. It is far quicker than the exact one, and the same on every processor.
 fn tangent(angle: f64) -> f64 {
     let square = angle * angle;
     let rest = 2.0 / 15.0 + square * (17.0 / 315.0 + square * (62.0 / 2_835.0));
