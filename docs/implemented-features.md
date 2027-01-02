@@ -258,6 +258,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Drop several files on a pad, and they fill the empty pads from there on. Drop them beside the pads, and they fill the first empty ones.
 - Or choose "Sound file…" on an empty pad, or "Replace" on one with a sound.
 - When you drop a closed hat and there is an open one, the app offers to let it cut off the open one.
+- Slice a loop onto pads: choose "Slice to pads…" on a clip of sound or on a sampler track. Cut it at its hits, at every beat, half beat or quarter beat, or into equal parts, and add, move or remove cuts by hand. You get a new drum rack and a clip that plays the loop as it was, so you can move its notes to rearrange it. Each piece stops at its own end, or plays on.
 
 ## Effects
 
