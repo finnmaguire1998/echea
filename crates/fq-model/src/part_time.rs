@@ -146,12 +146,27 @@ fn note_moves_after(
         let mut new = moves.clone();
         for kind in NoteMoveKind::ALL {
             let points = moves.points(kind).iter().copied();
+            let lost = points.clone().any(|(tick, _)| gone.contains(&tick));
             let points = points.filter(|(tick, _)| !gone.contains(tick));
             let points = points.map(|(tick, value)| {
                 let tick = if tick >= from { tick + by } else { tick };
                 (tick, value)
             });
-            new = new.with(kind, points.collect());
+            let mut points: Vec<_> = points.collect();
+            // The note goes on at the level that it reached in what is gone.
+            if lost {
+                let level = |tick| moves.at(kind, tick).round() as i16;
+                let next = points.partition_point(|(tick, _)| *tick < gone.start);
+                let before = gone.start - 1;
+                if points[..next].last().is_none_or(|(tick, _)| *tick < before) {
+                    points.insert(next, (before, level(before)));
+                }
+                let next = points.partition_point(|(tick, _)| *tick < gone.start);
+                if points.get(next).is_none_or(|(tick, _)| *tick > gone.start) {
+                    points.insert(next, (gone.start, level(gone.end)));
+                }
+            }
+            new = new.with(kind, points);
         }
         new
     };
@@ -606,6 +621,22 @@ mod tests {
         // The start of the note is cut away.
         apply(&mut song, id, TimeEdit::Keep, 16..32);
         assert_eq!(moved(&song), [(0, 0), (4 * STEP, 0), (6 * STEP, 100)]);
+    }
+
+    #[test]
+    fn a_note_keeps_the_level_it_reached_in_time_that_is_taken_out() {
+        let (mut song, id) = song_with(ClipTimes::new(0, bar_start(2)), &[note(60, 0, 16)], &[]);
+        let (note_id, _) = song.clip(id).unwrap().notes().next().unwrap();
+        let pitch = NoteMoveKind::Pitch;
+        // Up during the 6th step of the note, and there to the end.
+        let points = vec![(5 * STEP, 0), (6 * STEP, 100)];
+        song.apply(Command::SetNoteMoves(note_id, pitch, points))
+            .unwrap();
+        apply(&mut song, id, TimeEdit::Remove, 4..8);
+        let moves = song.clip(id).unwrap().note_moves(note_id).unwrap();
+        let at = |tick| moves.at(pitch, tick);
+        assert_eq!((at(0), at(4 * STEP - 1)), (0.0, 0.0));
+        assert_eq!((at(4 * STEP), at(11 * STEP)), (100.0, 100.0));
     }
 
     #[test]
