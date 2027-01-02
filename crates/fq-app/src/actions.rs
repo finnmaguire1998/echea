@@ -114,6 +114,10 @@ pub enum ActionId {
     /// Play from the place where the song last stopped.
     PlayOn,
     Record,
+    /// How many bars Record goes on for, or 0 for until it is pressed again.
+    RecordFor(u8),
+    /// While it is on, held keys remove notes instead of playing.
+    RubOut,
     /// Add what was played while Record was off.
     Keep,
     Undo,
@@ -268,6 +272,12 @@ pub fn all() -> Vec<ActionId> {
         Play,
         PlayOn,
         Record,
+        RecordFor(0),
+        RecordFor(1),
+        RecordFor(2),
+        RecordFor(4),
+        RecordFor(8),
+        RubOut,
         Keep,
         Undo,
         Redo,
@@ -418,6 +428,8 @@ impl ActionId {
             Self::Play => "song.play",
             Self::PlayOn => "song.play_on",
             Self::Record => "song.record",
+            Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
+            Self::RubOut => "song.rub_out",
             Self::Keep => "song.keep",
             Self::Undo => "song.undo",
             Self::Redo => "song.redo",
@@ -603,6 +615,8 @@ impl ActionId {
             Self::Play
             | Self::PlayOn
             | Self::Record
+            | Self::RecordFor(_)
+            | Self::RubOut
             | Self::Keep
             | Self::Undo
             | Self::Redo
@@ -705,6 +719,8 @@ impl ActionId {
             Self::Play => "start pause",
             Self::PlayOn => "carry on resume continue",
             Self::Record => "capture",
+            Self::RecordFor(_) => "record length loop",
+            Self::RubOut => "erase delete remove notes hits",
             Self::Keep => "capture before missed retrospective",
             Self::Undo => "back mistake",
             Self::Redo => "again",
@@ -1381,6 +1397,12 @@ mod tests {
             "song.play",
             "song.play_on",
             "song.record",
+            "song.record_for_0",
+            "song.record_for_1",
+            "song.record_for_2",
+            "song.record_for_4",
+            "song.record_for_8",
+            "song.rub_out",
             "song.keep",
             "song.undo",
             "song.redo",
