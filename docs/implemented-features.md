@@ -73,7 +73,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Keep a search you use often. It becomes a row above the list, which you can rename, move and remove. Kept searches are remembered on this Mac.
 - Choose instruments or your files on the rail at the left edge. Click the lit button, or the arrow in the panel, to put the panel away, and drag the panel's edge to make it wider or thinner, or right out of the way.
 - Give a track another instrument, and keep its notes, effects and volume. An empty track can also change to drums, or back. One with notes stays a drum track, or stays another instrument.
-- Add the folders where you keep sounds to the panel's Files section, and find a file by typing a few letters (⌘F). Use it with Return, ＋ or by dragging it onto the song.
+- Add the folders where you keep sounds to the panel's Files section, and find a file by typing a few letters (⌘F). Return puts it in the song at the cursor, ＋ puts it on a new track, and you can drag it onto the timeline. Right-click it for "Play it with notes".
 - Click a file in the Files section, or move to it with the arrows, to hear it before you use it, at a volume of its own.
 - A strip below the list shows the chosen file's name, length, a picture of its sound and what Return will do. Click the picture or ▸ to hear it, or ■ to stop.
 - With "Start in time with the song" on in the strip's menu, files start on the next bar, and a loop with its tempo in its name follows the song's tempo. The strip says how its pitch changes. The same menu plays files through the chosen track's effects.
@@ -88,6 +88,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Timeline
 
+- Put a sound file on the timeline: drag it there, or choose "Sound file…" from "+ Add track". A label says where it will land before you let go.
+- A clip of sound shows its waveform. Move it, also to another sound track, copy it and delete it. The Wave tab shows it in full.
+- If a clip's file is missing or damaged, the clip keeps its place, and "Find file…" brings it back.
 - See the whole song at a glance, with bar numbers, clips and a moving playhead.
 - Click to place the cursor. Click a clip to choose it, and double-click it to open its notes.
 - Drag the loop, or either of its ends. Hold ⌘ to ignore the grid.
@@ -222,7 +225,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 ## Your own sounds
 
-- Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.
+- Drag a sound file onto the track names, or choose "Sound file played by notes…" from "+ Add track", and play it from the keyboard.
 - The sound is saved with the song and included in an export. Its card has Replace and eight controls.
 
 ## Drum kit
@@ -262,14 +265,20 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - "Copy" and "Copy all effects" are on an effect's menu. "Paste effect" adds them after the other effects of a track: it is in "+ Effect" and in the box that finds actions. Command C and Command V do the same while an effect's card has the keyboard.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
 - Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
+- Turn up **Make way** on an Echo or a Reverb, and it steps back by up to 24 dB while the sound plays, then rises in the gaps. Return sets how quickly, from 50 ms to 1 second. The picture dims while the effect is held down.
 - **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
-- **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
+- **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder. Turn up Growl to feed the sound back into itself, until it snarls and rings. Drive and Tone change the growl.
 - **Utility:** level, width and keeping the bass in the middle.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
+- **Equaliser:** draw how loud each part of a sound is, from the lowest to the highest. Double-click the picture to add a point, up to eight, and drag it. Scroll over a point to make it wider or narrower. Each point has one of six types, and a sentence says what it does. Press Listen to hear only the part that the chosen point is about.
+- **Soften S:** calms sharp S and T sounds in a voice, only while they last. Its picture marks each sharp moment of the last two seconds. Set how far to turn them down, where the sharp sounds start and how sharp a sound must be, and press "Hear what goes" to hear only what is taken away.
+- **Cloud:** scatters the last moments of a sound into many tiny pieces, for soft pads and broken textures. Set how long the pieces are, how far back they come from, how many there are, how many play an octave away or backwards, and how wide they spread. Its picture shows the last two seconds, with the pieces as they play.
+- **Halo:** a long reverb whose tail climbs, or sinks, in octaves. Set how long it lasts, how much of it climbs, how bright it is, and where the bass stays out of it. Its picture shows the tail with a layer for each octave.
+- **Smear:** draws the hard start of every sound out into a short wash, and leaves the pitch alone. Set how far it spreads, how it drifts, how bright and how wide it is. Its picture shows one hit, before and after.
 - **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order. While it keeps going, add or take away single notes with Shift and a key, or with the sustain pedal held on a MIDI keyboard. Start from another note of the order, play each note up to eight times, and let each round fade.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.

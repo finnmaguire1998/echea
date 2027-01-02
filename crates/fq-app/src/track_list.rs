@@ -4,7 +4,7 @@
 //! It never changes the song. It shows what the studio tells it to, and turns what people
 //! do into [`Request`]s.
 
-use std::{cell::RefMut, collections::BTreeSet};
+use std::{cell::RefMut, collections::BTreeSet, ops::Range};
 
 use fq_devices::drum_kit;
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextStyle, TextSystem};
@@ -92,6 +92,7 @@ pub const INSTRUMENTS: [(&str, &str); 2] = [("Synth", Track::SYNTH), ("Drums", d
 
 /// What it has after those, which opens a window to choose files.
 pub const SOUND_FILE: &str = "Sound file…";
+pub const PLAYED_FILE: &str = "Sound file played by notes…";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -124,8 +125,10 @@ pub enum Request {
     Menu(usize, Choice),
     /// With an instrument of this type.
     Add(&'static str),
-    /// With sound files to choose.
+    /// With sound files to choose, which go in the song.
     AddSound,
+    /// With sound files to choose, which notes play.
+    AddPlayed,
 }
 
 struct Row {
@@ -383,7 +386,11 @@ impl TrackList {
         match action {
             Action::Chosen(item) if id == self.add => {
                 let kind = INSTRUMENTS.get(*item).map(|(_, kind)| Request::Add(kind));
-                return Some(kind.unwrap_or(Request::AddSound));
+                let files = match item.saturating_sub(INSTRUMENTS.len()) {
+                    0 => Request::AddSound,
+                    _ => Request::AddPlayed,
+                };
+                return Some(kind.unwrap_or(files));
             }
             Action::Submitted if id == self.field => return renamed(true),
             Action::Submitted if id == self.rename => return renamed(true),
@@ -543,6 +550,40 @@ impl TrackList {
         } else {
             Landing::New
         })
+    }
+
+    /// The grid line at or before this point of the timeline, if the point is on it: on a
+    /// row, on the ruler or below the tracks, and not on the names.
+    pub fn tick_at(&self, tree: &Tree, [x, y]: [f32; 2]) -> Option<i64> {
+        let song = tree.rect(self.song);
+        if !self.is_shown(tree) || !song.contains([x, y]) {
+            return None;
+        }
+        let left = tree.rect(self.rows_area).x - SHIFT + LEFT;
+        (x >= left).then(|| self.timeline.borrow().line_before(x - left))
+    }
+
+    /// Where a clip over these ticks would be drawn in the row at this place, as far as it
+    /// is in sight.
+    pub fn clip_area(&self, tree: &Tree, place: usize, ticks: Range<i64>) -> Option<Rect> {
+        if !self.is_shown(tree) {
+            return None;
+        }
+        let song = tree.rect(self.song);
+        let rows = tree.rect(self.rows_area);
+        let left = rows.x - SHIFT + LEFT;
+        let timeline = self.timeline.borrow();
+        let (top, height) = timeline.span(place);
+        let [from, to] = [ticks.start, ticks.end].map(|tick| left + timeline.place(tick));
+        let (from, to) = (from.max(left), to.min(song.x + song.w));
+        let (first, last) = (song.y + RULER, song.y + song.h - height);
+        let top = (rows.y + top).min(last).max(first);
+        Some(Rect::new(
+            from,
+            top + 3.0,
+            (to - from).max(3.0),
+            height - 6.0,
+        ))
     }
 
     /// The part of the window that something would change if it landed there: a row, or the
@@ -1082,7 +1123,8 @@ impl AddTrack {
     fn new() -> Self {
         const NAME: &str = "+ Add track";
         let names = INSTRUMENTS.iter().map(|(name, _)| *name);
-        let items = names.chain([SOUND_FILE]).map(MenuItem::new).collect();
+        let files = [SOUND_FILE, PLAYED_FILE];
+        let items = names.chain(files).map(MenuItem::new).collect();
         Self {
             menu: MenuButton::new(NAME, items),
             full: Button::new(NAME).disabled(),

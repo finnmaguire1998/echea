@@ -10,7 +10,7 @@ use common::{
     RATE, RATES, Random, Sound, check_safety, db, noise, prepare, run, set, sine, size_of,
 };
 use fq_devices::reverb::{
-    AMOUNT, BASS_IN_MIDDLE, ID, LENGTH, Reverb, SIZE, TONE, WAIT, WAIT_AS, WIDTH,
+    AMOUNT, BASS_IN_MIDDLE, ID, LENGTH, MAKE_WAY, RETURN, Reverb, SIZE, TONE, WAIT, WAIT_AS, WIDTH,
 };
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_engine::device::{
@@ -129,8 +129,16 @@ fn the_controls_are_permanent() {
         (WIDTH, "Width", [0.0, 100.0], 100.0, percent()),
         (BASS_IN_MIDDLE, "Bass in middle", [0.0, 1.0], 1.0, None),
         (AMOUNT, "Amount", [0.0, 100.0], 20.0, percent()),
+        (MAKE_WAY, "Make way", [0.0, 24.0], 0.0, unit("dB", even)),
+        (
+            RETURN,
+            "Return",
+            [50.0, 1_000.0],
+            300.0,
+            unit("ms", by_ratio),
+        ),
     ];
-    let ids = [1, 2, 3, 4, 5, 6, 7, 8];
+    let ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     assert_eq!(expected.each_ref().map(|c| c.0.0), ids);
     let expected =
         expected.map(|(id, name, ends, first, unit)| (id, name.into(), ends, first, unit));

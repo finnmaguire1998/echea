@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    arpeggiator, compressor, crush, drive,
+    arpeggiator, cloud, compressor, crush, drive,
     drum::DrumKind,
-    drum_kit, echo, filter, one_drum,
+    drum_kit, echo, equaliser, filter, halo, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
-    reverb, tone, utility,
+    reverb, smear, soften_s, tone, utility,
 };
 use fq_model::Scale;
 use fq_model::{DeviceId, Track as SongTrack, TrackId};
@@ -247,10 +247,14 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Choose the file of a clip of sound that is missing or damaged.
+    FindSound,
     /// With this type of instrument.
     AddTrack(&'static str),
-    /// Choose sound files, and make a track for each.
+    /// Choose sound files, and put each in the song on a sound track.
     AddSound,
+    /// Choose sound files, and make a track for each, which notes play.
+    AddPlayed,
     /// Choose another file for the sampler on the chosen track, or for the chosen pad.
     ReplaceSound,
     MuteTrack,
@@ -351,6 +355,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        FindSound,
         Export,
         ShareLast,
         StartEmpty,
@@ -453,6 +458,7 @@ pub fn all() -> Vec<ActionId> {
         AddTrack(SongTrack::SYNTH),
         AddTrack(drum_kit::ID),
         AddSound,
+        AddPlayed,
         ReplaceSound,
         Track(Choice::Rename),
         MuteTrack,
@@ -475,6 +481,11 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(crush::ID),
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
+        AddEffect(equaliser::ID),
+        AddEffect(soften_s::ID),
+        AddEffect(cloud::ID),
+        AddEffect(halo::ID),
+        AddEffect(smear::ID),
         AddEffect(arpeggiator::ID),
         PasteEffect,
         ShowInstrument,
@@ -542,6 +553,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::StartEmpty => "song.start_empty",
@@ -640,6 +652,7 @@ impl ActionId {
             // It needs a permanent id of its own here.
             Self::AddTrack(_) => return None,
             Self::AddSound => "track.add_sound",
+            Self::AddPlayed => "track.add_played_sound",
             Self::ReplaceSound => "track.replace_sound",
             Self::MuteTrack => "track.mute",
             Self::Solo => "track.solo",
@@ -664,8 +677,14 @@ impl ActionId {
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
+            Self::AddEffect(kind) if kind == equaliser::ID => "effects.add_equaliser",
+            Self::AddEffect(kind) if kind == soften_s::ID => "effects.add_soften_s",
+            Self::AddEffect(kind) if kind == cloud::ID => "effects.add_cloud",
+            Self::AddEffect(kind) if kind == halo::ID => "effects.add_halo",
+            Self::AddEffect(kind) if kind == smear::ID => "effects.add_smear",
             // It needs a permanent id of its own here.
             Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
+            // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
@@ -753,6 +772,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::FindSound
             | Self::Export
             | Self::ShareLast
             | Self::StartEmpty
@@ -802,6 +822,7 @@ impl ActionId {
             Self::AddDrum(_) | Self::Pad(_) | Self::MovePad(_) => "Drum pads",
             Self::AddTrack(_)
             | Self::AddSound
+            | Self::AddPlayed
             | Self::ReplaceSound
             | Self::MuteTrack
             | Self::Solo
@@ -871,6 +892,7 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",
@@ -968,7 +990,8 @@ impl ActionId {
             }
             Self::DoublePart => "copy repeat twice bars longer part",
             Self::AddTrack(_) => "new instrument",
-            Self::AddSound => "import sample audio wav load new track",
+            Self::AddSound => "import sample audio wav load new track timeline",
+            Self::AddPlayed => "import sample audio wav load new sampler keys",
             Self::ReplaceSound => "change swap sample audio wav load",
             Self::MuteTrack => "silence quiet",
             Self::Solo => "hear only alone",
@@ -993,11 +1016,26 @@ impl ActionId {
             Self::AddEffect(kind) if kind == tone::ID => "eq equaliser bass treble mids rumble fx",
             Self::AddEffect(kind) if kind == reverb::ID => "room hall space ambience fx",
             Self::AddEffect(kind) if kind == crush::ID => "bitcrusher lo-fi crunch grit sampler fx",
+            Self::AddEffect(kind) if kind == equaliser::ID => {
+                "eq bass treble mud harsh air notch bell shelf fx"
+            }
             Self::AddEffect(kind) if kind == drive::ID => {
                 "distortion saturation overdrive fuzz grit warm fx"
             }
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == soften_s::ID => {
+                "de-esser deesser sibilance harsh sharp voice vocal fx"
+            }
+            Self::AddEffect(kind) if kind == cloud::ID => {
+                "granular grains texture pad ambient scatter fx"
+            }
+            Self::AddEffect(kind) if kind == halo::ID => {
+                "shimmer reverb octave space ambient texture fx"
+            }
+            Self::AddEffect(kind) if kind == smear::ID => {
+                "diffusion blur soft wash ambient texture fx"
             }
             Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
@@ -1595,6 +1633,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.find_file",
             "song.export",
             "song.share_last",
             "song.start_empty",
@@ -1776,6 +1815,7 @@ mod tests {
             "track.add_synth",
             "track.add_drums",
             "track.add_sound",
+            "track.add_played_sound",
             "track.replace_sound",
             "track.rename",
             "track.mute",
@@ -1798,6 +1838,11 @@ mod tests {
             "effects.add_crush",
             "effects.add_drive",
             "effects.add_compressor",
+            "effects.add_equaliser",
+            "effects.add_soften_s",
+            "effects.add_cloud",
+            "effects.add_halo",
+            "effects.add_smear",
             "effects.add_arpeggiator",
             "effects.paste",
             "effects.show_instrument",
