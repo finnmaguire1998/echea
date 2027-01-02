@@ -5,6 +5,9 @@
 //! through filters. The sum can then be squashed a little, for warmth. A [`Shape`]
 //! changes that recipe for one hit.
 //!
+//! Attack, Tone and Dirt change each drum differently, and could make cymbals and percussion
+//! louder than the kick. A [`Ceiling`] holds those down.
+//!
 //! The recipes are original, and released under CC0 1.0.
 
 use std::array;
@@ -58,6 +61,15 @@ const WIRES_DB: (f32, f32) = (24.0, 3.0);
 const MOST_SPREAD: f32 = 2.5;
 /// How much louder the metal gets, to make up for the noise that goes, in dB.
 const METAL_DB: f32 = 8.0;
+
+/// The kick that a [`Ceiling`] listens to needs few samples, because it is a low sound. Its
+/// loudest moment comes within this many of them, which is 50 ms.
+const CEILING_RATE: f32 = 6_000.0;
+const CEILING_SAMPLES: usize = 300;
+/// The kick can still seem a tiny bit louder than it is. This makes up for that.
+const CEILING_MARGIN_DB: f32 = 0.1;
+/// How long a sound that was held down takes to come most of the way back up.
+const LET_GO_SECONDS: f32 = 0.03;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrumKind {
@@ -491,6 +503,8 @@ pub struct Drum {
     sounds: [Sound; 2],
     /// Which of them is the new one.
     newest: usize,
+    /// Only cymbals and percussion have one.
+    ceiling: Option<Box<Ceiling>>,
     recipe: &'static Recipe,
     rate: f32,
 }
@@ -508,6 +522,7 @@ impl Drum {
         Self {
             sounds: array::from_fn(|_| Sound::new(recipe, seed, sample_rate)),
             newest: 0,
+            ceiling: recipe.percussion.map(|_| Box::new(Ceiling::new())),
             recipe,
             rate: sample_rate,
         }
@@ -520,7 +535,11 @@ impl Drum {
             old.fade_out(samples(HIT_FADE_SECONDS, self.rate));
             self.newest = 1 - self.newest;
         }
-        self.sounds[self.newest].start(self.recipe, hit);
+        let top = match &mut self.ceiling {
+            Some(ceiling) => ceiling.over(hit) / self.recipe.gain,
+            None => f32::INFINITY,
+        };
+        self.sounds[self.newest].start(self.recipe, hit, top);
     }
 
     /// Fades out over 5 ms.
@@ -574,6 +593,64 @@ impl Recipe {
             wait(burst.start * spread, rate) + samples(burst.fall.seconds(length), rate)
         });
         tones.chain(bursts).max().unwrap_or(0)
+    }
+}
+
+/// Finds how loud a kick with the same dials would be, so that no other drum gets louder.
+///
+/// It works out the start of that kick without playing it. That takes about as long as a few
+/// dozen samples of a cymbal, and only the first hit after a dial has moved needs it.
+struct Ceiling {
+    kick: Sound,
+    /// The pitch, length and shape of the last kick, and its peak at full level.
+    last: Option<((f32, f32, Shape), f32)>,
+}
+
+impl Ceiling {
+    fn new() -> Self {
+        let mut kick = Sound::new(&KICK, DrumKind::Kick as u32 + 1, CEILING_RATE);
+        // The click is noise, which is louder or quieter by chance at each sample rate. Without
+        // it, the kick is never louder here than where it plays.
+        kick.noise_level = 0.0;
+        Self { kick, last: None }
+    }
+
+    /// The loudest that a drum may be for this hit, at full level and velocity. There is no
+    /// limit while Attack, Tone and Dirt are where they start, because no drum needs it then.
+    fn over(&mut self, hit: Hit) -> f32 {
+        // The kick's own control stays in the middle, whatever this drum's does.
+        let shape = Shape {
+            own: 0.0,
+            ..hit.shape.limited()
+        };
+        if shape == Shape::default() {
+            return f32::INFINITY;
+        }
+        let dials = (
+            limited(hit.semitones, PITCH, 0.0),
+            limited(hit.length, LENGTH, 1.0),
+            shape,
+        );
+        if let Some((last, peak)) = self.last
+            && last == dials
+        {
+            return peak;
+        }
+        let (semitones, length, shape) = dials;
+        let kick = Hit {
+            velocity: 127,
+            level_db: 0.0,
+            semitones,
+            length,
+            shape,
+        };
+        self.kick.start(&KICK, kick, f32::INFINITY);
+        let mut sound = [0.0; CEILING_SAMPLES];
+        self.kick.add_to(&KICK, &mut sound);
+        let peak = sound.iter().fold(0.0, |peak: f32, s| peak.max(s.abs()));
+        let peak = peak * from_db(-CEILING_MARGIN_DB);
+        self.last = Some((dials, peak));
+        peak
     }
 }
 
@@ -710,6 +787,12 @@ struct Sound {
     after_attack: f32,
     /// The part of the sound below the split.
     low: f32,
+    /// The loudest it may be, before `gain`.
+    top: f32,
+    /// What holds it under `top`. This is 1 until it would be too loud.
+    held: f32,
+    /// How much of the way back up is left after each sample.
+    let_go: f32,
     percussion: Option<Box<Percussion>>,
 }
 
@@ -753,6 +836,9 @@ impl Sound {
             attack: Envelope::new(rate),
             after_attack: 1.0,
             low: 0.0,
+            top: f32::INFINITY,
+            held: 1.0,
+            let_go: (-1.0 / (LET_GO_SECONDS * rate)).exp(),
             percussion: recipe
                 .percussion
                 .map(|kind| Box::new(Percussion::new(kind, seed, rate))),
@@ -760,7 +846,8 @@ impl Sound {
     }
 
     /// Everything starts from the beginning, so the same hit always sounds the same.
-    fn start(&mut self, recipe: &Recipe, hit: Hit) {
+    /// `top` is the loudest it may be, before the gain of its recipe, level and velocity.
+    fn start(&mut self, recipe: &Recipe, hit: Hit, top: f32) {
         let level = limited(hit.level_db, LEVEL, 0.0);
         let length = limited(hit.length, LENGTH, 1.0);
         let pitch = (limited(hit.semitones, PITCH, 0.0) / 12.0).exp2();
@@ -786,6 +873,7 @@ impl Sound {
         fall(&mut self.attack, recipe.attack);
         self.after_attack = self.changes.attack_gain(0.0);
         self.low = 0.0;
+        (self.top, self.held) = (top, 1.0);
         if let Some(percussion) = &mut self.percussion {
             percussion.start(pitch, length, shape.own, self.remaining);
             return;
@@ -870,7 +958,22 @@ impl Sound {
             }
             sum = low * self.low + high * (sum - self.low);
         }
+        if self.top < f32::INFINITY {
+            sum *= self.hold(sum.abs());
+        }
         sum * self.gain
+    }
+
+    /// The gain that keeps a sample as loud as this under the top. It drops at once, and then
+    /// comes back slowly. A sound that is never too loud keeps its exact samples.
+    fn hold(&mut self, size: f32) -> f32 {
+        if self.held < 1.0 {
+            self.held = 1.0 - (1.0 - self.held) * self.let_go;
+        }
+        if size * self.held > self.top {
+            self.held = self.top / size;
+        }
+        self.held
     }
 
     /// The tones and the noise of a drum that has no [`Percussion`].
@@ -947,4 +1050,94 @@ fn samples(seconds: f32, rate: f32) -> u64 {
 /// Like [`samples`], but it can be 0.
 fn wait(seconds: f32, rate: f32) -> u64 {
     (f64::from(seconds) * f64::from(rate)).round() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NEW: [DrumKind; 6] = [
+        DrumKind::Rim,
+        DrumKind::Shaker,
+        DrumKind::Cowbell,
+        DrumKind::Crash,
+        DrumKind::Ride,
+        DrumKind::HandDrum,
+    ];
+
+    fn hit(attack: f32, tone: f32, own: f32) -> Hit {
+        Hit {
+            velocity: 127,
+            level_db: 0.0,
+            semitones: 0.0,
+            length: 1.0,
+            shape: Shape {
+                attack,
+                tone,
+                dirt: 0.0,
+                own,
+            },
+        }
+    }
+
+    /// The start of the sound, and how far it was held down.
+    fn play(drum: &mut Drum, hit: Hit) -> (Vec<f32>, f32) {
+        drum.reset();
+        drum.hit(hit);
+        let (mut sound, mut least) = (Vec::new(), 1.0_f32);
+        for _ in 0..4_800 {
+            let mut sample = [0.0];
+            drum.add_to(&mut sample);
+            sound.push(sample[0]);
+            least = least.min(drum.sounds[drum.newest].held);
+        }
+        (sound, least)
+    }
+
+    #[test]
+    fn nothing_holds_a_drum_down_at_its_usual_settings() {
+        for kind in NEW {
+            let mut drum = Drum::new(kind, 48_000.0);
+            // Its own control, its pitch and its length need no ceiling either.
+            for (own, semitones, length) in [(0.0, 0.0, 1.0), (1.0, -12.0, 4.0), (-1.0, 12.0, 0.25)]
+            {
+                drum.hit(Hit {
+                    semitones,
+                    length,
+                    ..hit(0.0, 0.0, own)
+                });
+                assert_eq!(drum.sounds[drum.newest].top, f32::INFINITY, "{kind:?}");
+            }
+        }
+        assert!(Drum::new(DrumKind::Kick, 48_000.0).ceiling.is_none());
+    }
+
+    #[test]
+    fn only_a_sound_that_is_too_loud_is_held_down() {
+        let mut crash = Drum::new(DrumKind::Crash, 48_000.0);
+        assert!(play(&mut crash, hit(-1.0, 1.0, 0.0)).1 < 0.75);
+        // A hard attack makes the kick far louder than the crash, so there is nothing to do.
+        let (sound, least) = play(&mut crash, hit(1.0, 1.0, 0.0));
+        assert_eq!(least, 1.0);
+        crash.ceiling = None;
+        assert!(sound == play(&mut crash, hit(1.0, 1.0, 0.0)).0);
+    }
+
+    #[test]
+    fn the_ceiling_follows_the_dials_from_one_hit_to_the_next() {
+        let fresh = |hit| play(&mut Drum::new(DrumKind::Crash, 48_000.0), hit).0;
+        let mut crash = Drum::new(DrumKind::Crash, 48_000.0);
+        let (soft, softer) = (hit(-0.5, 1.0, 0.0), hit(-1.0, 1.0, 0.0));
+        let short = Hit {
+            length: 0.25,
+            ..softer
+        };
+        let low = Hit {
+            semitones: -12.0,
+            ..softer
+        };
+        for hit in [soft, softer, softer, short, low, soft] {
+            assert!(play(&mut crash, hit).0 == fresh(hit), "{hit:?}");
+        }
+    }
 }
