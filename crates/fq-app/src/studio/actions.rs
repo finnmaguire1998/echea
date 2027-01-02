@@ -340,6 +340,9 @@ impl<O: Output> Studio<O> {
         if !self.files.has_start() {
             actions.retain(|action| *action != ActionId::StartBlank);
         }
+        if !self.has_address {
+            actions.retain(|action| *action != ActionId::SendFeedback);
+        }
         // Each after the others of its group.
         for (next, more) in [("Sounds", effects.collect()), ("Effects", tracks)] {
             let place = actions.iter().position(|action| action.group() == next);

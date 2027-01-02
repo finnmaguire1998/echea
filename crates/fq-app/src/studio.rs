@@ -440,6 +440,8 @@ pub struct Studio<O> {
     settings_message: Option<&'static str>,
     /// Had the keyboard before the box of Send feedback opened.
     feedback_back: Option<WidgetId>,
+    /// Whether Send feedback is offered. Tests of it turn this on.
+    has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
     sharing: share::Sharing,
@@ -653,6 +655,7 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            has_address: crate::feedback::has_address(),
             mail: None,
             sharing: share::Sharing::default(),
         };
