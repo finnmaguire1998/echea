@@ -385,14 +385,14 @@ impl Screen {
 
     /// Chooses this song. If one is playing, this one plays from its start.
     fn pick(&mut self, id: u64) {
+        // The file may be back.
+        self.known.entry(id).or_default().problem = None;
         if self.chosen == Some(id) {
             return;
         }
         self.player.unload();
         (self.chosen, self.given, self.news) = (Some(id), None, None);
         self.in_memory = None;
-        // The file may be back.
-        self.known.entry(id).or_default().problem = None;
         if let Some(running) = &self.running
             && running.id == id
         {
@@ -584,7 +584,11 @@ impl Screen {
     }
 
     fn toggle_play(&mut self) {
-        if self.player.playing() {
+        let known = self.chosen.and_then(|id| self.known.get_mut(&id));
+        if known.is_some_and(|known| known.problem.take().is_some()) {
+            // The file may be back, so it is read again.
+            self.follow_release();
+        } else if self.player.playing() {
             self.player.pause();
         } else {
             self.player.play();

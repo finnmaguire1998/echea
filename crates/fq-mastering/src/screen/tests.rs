@@ -569,3 +569,29 @@ fn space_still_plays_once_the_arrow_keys_have_chosen_a_song() {
     app.draw();
     assert!(app.screen.player.playing());
 }
+
+#[test]
+fn a_file_put_back_is_read_again_by_a_click_or_space_on_the_same_song() {
+    let folder = Folder::new("back");
+    let first = folder.song("First.wav", 220.0, 0.1);
+    let file = folder.song("Here.wav", 220.0, 0.1);
+    let bytes = fs::read(&file).unwrap();
+    let mut app = App::new(None);
+    app.add(&[first, file.clone()]);
+    for by_click in [true, false] {
+        app.click(app.row(0));
+        app.settle();
+        fs::remove_file(&file).unwrap();
+        app.click(app.row(1));
+        app.settle();
+        assert!(app.status().starts_with("“Here” can't be found."));
+        fs::write(&file, &bytes).unwrap();
+        if by_click {
+            app.click(app.row(1));
+        } else {
+            app.key(Key::Space, Modifiers::default());
+        }
+        app.settle();
+        assert_eq!(app.status(), "Press Space to play, and B to compare.");
+    }
+}
