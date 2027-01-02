@@ -102,8 +102,8 @@ const BACK_AFTER: usize = 2;
 /// How much later still it is, in samples. Worked out by listening to every shape at every rate,
 /// so that the growl rings at the same pitch.
 const BACK_MORE: f64 = 0.15;
-/// How much louder a little ringing is after one round, with all of Growl and Drive. Above 1, it rings by
-/// itself.
+/// How much louder a little ringing is after one round, with all of Growl and Drive. Above 1,
+/// it rings by itself.
 const MOST_ROUND: f32 = 4.0;
 /// The ringing that comes back is at most this much of the sound that goes in, at Drive 0% and
 /// 100%. So it is as loud beside a quiet sound as beside a loud one, and goes when the sound
@@ -259,7 +259,8 @@ struct Ring {
 }
 
 impl Ring {
-    /// `root` is how many times higher than usual it rings, and `angle` is how far [`RING_HERTZ`] turns in half a sample.
+    /// `root` is how many times higher than usual it rings, and `angle` is how far
+    /// [`RING_HERTZ`] turns in half a sample.
     fn new(root: f64, angle: f64) -> Self {
         let angle = angle * root;
         // The sound comes back late, which alone would make it ring lower. The filter is moved
