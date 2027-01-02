@@ -166,7 +166,7 @@ fn pads_are_written_in_a_form_that_people_can_read() {
         ])
         .unwrap();
     let journal = fs::read_to_string(path.join("journal.log")).unwrap();
-    assert!(journal.starts_with("{\"journal\":22,"), "{journal}");
+    assert!(journal.starts_with("{\"journal\":24,"), "{journal}");
     for part in [
         r#"{"change_pad":{"id":0,"note":37,"name":"Kick","#,
         r#"{"add_effect":{"pad":0,"at":0,"effect":{"#,
@@ -553,7 +553,7 @@ fn a_file_from_before_pads_had_sound_files_still_opens() {
     drop(project);
     let journal = path.join("journal.log");
     let whole = fs::read_to_string(&journal).unwrap();
-    let older = whole.replacen("{\"journal\":22,", "{\"journal\":12,", 1);
+    let older = whole.replacen("{\"journal\":24,", "{\"journal\":12,", 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

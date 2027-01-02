@@ -20,7 +20,7 @@ const url = (guide) => `${base}help/${guide.slug}/`;
 <div class="top"><h1>Help</h1><p class="lead">Short guides to the things you will want to do first.</p></div>
 <section class="start" aria-labelledby="start"><h2 id="start">{startName}</h2><div class="two">
 <a class="card" href={url(install)}><h3>{install.name}</h3><p>{install.about}</p></a>
-<a class="card beat1" href={url(beat)}><div><h3>{beat.name}</h3><p>{beat.about}</p></div><figure class="shot"><div class="pic"><Shot name="steps" width={2304} height={660} alt="" /></div></figure></a>
+<a class="card beat1" href={url(beat)}><div><h3>{beat.name}</h3><p>{beat.about}</p></div><figure class="shot"><div class="pic"><Shot name="steps" width={2304} height={934} alt="" /></div></figure></a>
 </div>
 {install.sections.length > 0 && <ul class="also" aria-label={install.name}>
 {install.sections.map(([id, name]) => <li><a href={`${url(install)}#${id}`}>{name}</a></li>)}

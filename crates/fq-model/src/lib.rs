@@ -16,6 +16,8 @@ mod effect;
 mod find_key;
 mod history;
 mod key;
+mod kit;
+mod lock;
 mod moves;
 mod note_moves;
 mod pad;
@@ -48,6 +50,8 @@ pub use effect::Effect;
 pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
 pub use key::{Key, Scale, sharp_name};
+pub use kit::KitDials;
+pub use lock::Refused;
 pub use moves::MoveKind;
 pub use note_moves::{NoteMoveKind, NoteMoves};
 pub use pad::{Pad, PadId, PadInfo};
@@ -118,6 +122,10 @@ pub enum Command {
     MoveTrack(TrackId, usize),
     /// Changes the name, colour, volume, pan or mute.
     ChangeTrack(TrackId, TrackInfo),
+    /// Locks a track and its clips, or unlocks it. See [`History`] for what a lock stops.
+    LockTrack(TrackId, bool),
+    /// Locks a clip, or unlocks it.
+    LockClip(ClipId, bool),
     /// Gives a track another instrument, with these settings. Its notes, effects and mix
     /// stay. The id comes from [`Song::new_device_id`].
     SetInstrument(TrackId, DeviceId, Box<Instrument>),
@@ -195,6 +203,8 @@ pub enum Command {
     /// Changes everything about a pad but its sound. To take its notes along when it
     /// changes note, make a [`ChangeNote`](Self::ChangeNote) for each in the same step.
     ChangePad(PadId, PadInfo),
+    /// Turns the dials that change every pad of a drum rack together.
+    SetKitDials(TrackId, KitDials),
     /// Replaces some lines of the words.
     SpliceWords(words::Splice),
 }
@@ -284,6 +294,8 @@ pub enum EditError {
     TooManySounds,
     /// The song already has [`Song::MOST_ECHOES_AND_REVERBS`].
     TooManyEchoesAndReverbs,
+    /// A lock is in the way. Only [`History`] says so.
+    Locked,
     /// There is no such pad.
     MissingPad,
     /// A pad's settings are not allowed, or its track is not a drum rack.
@@ -336,6 +348,7 @@ impl fmt::Display for EditError {
             Self::BadRecording => "an instrument cannot play those recordings",
             Self::TooMuchSound => "the song has no room for more sound",
             Self::TooManySounds => "the song has no room for more sound files",
+            Self::Locked => "it is locked",
             Self::MissingPad => "that pad no longer exists",
             Self::BadPad => "a pad cannot be like that there",
             Self::BadSoundNote => "that cannot be written beside a sound",
@@ -718,6 +731,15 @@ impl Song {
                 let old = std::mem::replace(&mut self.tracks[place].1.info, info);
                 Command::ChangeTrack(id, old)
             }
+            Command::LockTrack(id, locked) => {
+                let place = self.index_of(id)?;
+                let old = std::mem::replace(&mut self.tracks[place].1.locked, locked);
+                Command::LockTrack(id, old)
+            }
+            Command::LockClip(id, locked) => {
+                let old = std::mem::replace(&mut self.clip_mut(id)?.locked, locked);
+                Command::LockClip(id, old)
+            }
             Command::AddNote(clip_id, id, note) => {
                 let clip = self.clip(clip_id).ok_or(EditError::MissingClip)?;
                 if self.clip_of.contains_key(&id) {
@@ -919,6 +941,15 @@ impl Song {
                 pads.sort_by_key(|(_, pad)| pad.info.note);
                 Command::ChangePad(id, old)
             }
+            Command::SetKitDials(id, dials) => {
+                let place = self.index_of(id)?;
+                let dials = dials.checked()?;
+                if self.tracks[place].1.kind != Track::RACK {
+                    return Err(EditError::BadTrack);
+                }
+                let old = std::mem::replace(&mut self.tracks[place].1.kit, dials);
+                Command::SetKitDials(id, old)
+            }
         })
     }
 
@@ -958,6 +989,7 @@ impl Song {
             next_device = next_device.max(next(device.0)?);
         }
         track.info = track.info.checked()?;
+        track.kit = track.kit.checked()?;
         if !track::is_good_kind(&track.kind) {
             return Err(EditError::BadDevice);
         }

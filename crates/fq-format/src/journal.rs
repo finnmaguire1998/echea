@@ -16,10 +16,10 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, DetailsData, EffectData, InfoData, InstrumentData, LoopData,
-        MovesData, MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData,
-        SoundClipData, SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text,
-        pad_ids,
+        ClipData, ControlData, DetailsData, EffectData, InfoData, InstrumentData, KitData,
+        LoopData, MovesData, MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData,
+        PlaceData, SoundClipData, SwingData, TimingData, TrackData, WordData, ZoneData,
+        key_of_text, key_text, pad_ids,
     },
 };
 
@@ -30,10 +30,11 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, version 19 no swing, version 20 no words, and version 21 no title, artist or
-/// cover. Edits that follow recovered ones go into the same file, so lines of this version can
-/// come after a first line that says an older one.
-const VERSION: u32 = 22;
+/// no clips of sound, version 19 no swing, version 20 no words, version 21 no locks, version 22 no
+/// dials for a whole drum kit, and version 23 no title, artist or cover. Edits that follow
+/// recovered ones go into the same file, so lines of this version can come after a first line that
+/// says an older one.
+const VERSION: u32 = 24;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -177,7 +178,11 @@ enum Line {
         cuts: Vec<u64>,
     },
     RemovePad(u64),
+    LockTrack(u64, bool),
+    LockClip(u64, bool),
     ChangePad(PadInfoData),
+    /// The track, and where the dials of its whole drum kit are now.
+    KitDials(u64, KitData),
     /// The project file with this fingerprint has all of the edits above. This
     /// is written just before the file is replaced. If a crash comes between
     /// the two, the file still has its old fingerprint.
@@ -219,6 +224,8 @@ impl Line {
             }
             Self::RemoveTrack(id) => Command::RemoveTrack(TrackId::new(id)),
             Self::MoveTrack(id, to) => Command::MoveTrack(TrackId::new(id), to),
+            Self::LockTrack(id, on) => Command::LockTrack(TrackId::new(id), on),
+            Self::LockClip(id, on) => Command::LockClip(ClipId::new(id), on),
             Self::ChangeTrack(info) => {
                 let (id, info) = info.parts()?;
                 Command::ChangeTrack(id, info)
@@ -324,6 +331,9 @@ impl Line {
                 let pad = pad.with_cuts(pad_ids(cuts)?);
                 Command::AddPad(TrackId::new(track), id, Box::new(pad))
             }
+            Self::KitDials(track, dials) => {
+                Command::SetKitDials(TrackId::new(track), dials.dials())
+            }
             Self::RemovePad(id) => Command::RemovePad(PadId::new(id)),
             Self::ChangePad(info) => {
                 let (id, info) = info.parts()?;
@@ -406,6 +416,8 @@ fn line(edit: &Command) -> Line {
         Command::RemoveTrack(id) => Line::RemoveTrack(id.number()),
         Command::MoveTrack(id, to) => Line::MoveTrack(id.number(), *to),
         Command::ChangeTrack(id, info) => Line::ChangeTrack(InfoData::new(*id, info)),
+        Command::LockTrack(id, on) => Line::LockTrack(id.number(), *on),
+        Command::LockClip(id, on) => Line::LockClip(id.number(), *on),
         Command::SetInstrument(track, id, instrument) => Line::Instrument {
             track: track.number(),
             instrument: InstrumentData::new(
@@ -490,6 +502,7 @@ fn line(edit: &Command) -> Line {
         },
         Command::RemovePad(id) => Line::RemovePad(id.number()),
         Command::ChangePad(id, info) => Line::ChangePad(PadInfoData::new(*id, info)),
+        Command::SetKitDials(track, dials) => Line::KitDials(track.number(), KitData::new(*dials)),
         Command::SetZone(device, zone) => {
             Line::Zone(device.number(), zone.as_deref().map(ZoneData::new))
         }

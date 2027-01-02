@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Zone,
+    Clip, ClipId, DeviceId, EditError, Effect, KitDials, Pad, PadId, Recorded, Sound, SoundClip,
+    Zone,
 };
 
 /// Identifies a track for as long as the song exists. Ids are never reused.
@@ -99,6 +100,8 @@ pub struct Instrument {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub(crate) info: TrackInfo,
+    /// See [`is_locked`](Self::is_locked).
+    pub(crate) locked: bool,
     pub(crate) instrument_id: DeviceId,
     pub(crate) kind: String,
     pub(crate) sound: Sound,
@@ -112,6 +115,8 @@ pub struct Track {
     pub(crate) sound_clips: Vec<(ClipId, SoundClip)>,
     /// In order of their notes. Only a drum rack has any.
     pub(crate) pads: Vec<(PadId, Pad)>,
+    /// What changes all of them together. Only a rack hears it.
+    pub(crate) kit: KitDials,
 }
 
 impl Track {
@@ -132,6 +137,7 @@ impl Track {
     pub fn new(info: TrackInfo, instrument: DeviceId) -> Self {
         Self {
             info,
+            locked: false,
             instrument_id: instrument,
             kind: Self::SYNTH.into(),
             sound: Sound::default(),
@@ -141,6 +147,7 @@ impl Track {
             clips: Vec::new(),
             sound_clips: Vec::new(),
             pads: Vec::new(),
+            kit: KitDials::default(),
         }
     }
 
@@ -200,8 +207,31 @@ impl Track {
         self
     }
 
+    /// Turns the dials of a drum rack. For reading a saved song. Checked when the track joins
+    /// a song.
+    pub fn with_kit(mut self, dials: KitDials) -> Self {
+        self.kit = dials;
+        self
+    }
+
+    /// Where the dials that change every pad are.
+    pub fn kit(&self) -> KitDials {
+        self.kit
+    }
+
     pub fn info(&self) -> &TrackInfo {
         &self.info
+    }
+
+    /// Its name, colour, place and clips cannot be changed until it is unlocked.
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// The same track, locked or not. For reading a saved song.
+    pub fn with_lock(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
     }
 
     /// What plays the notes, and what it is set to.

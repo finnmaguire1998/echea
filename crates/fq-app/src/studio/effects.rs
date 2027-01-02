@@ -232,6 +232,11 @@ impl<O: Output> Studio<O> {
     ) {
         // A widget belongs to a place, so a drag in one would go on with another effect.
         self.cancel_drag(text);
+        // Effects are those of one pad at a time.
+        if self.sound_panel.is_several() {
+            self.sound_panel.choose_pad(self.sound_panel.pad());
+            self.show_sound();
+        }
         let mut next = None;
         match asked {
             Asked::Paste => self.paste_effects(),

@@ -145,8 +145,12 @@ passes "a good title alone" pr-title --title "$subject"
 fails "no ticket" "no ticket" pr --title "$subject" <<<"${pr/Closes #12/}"
 fails "a ticket only in a note" "no ticket" pr --title "$subject" <<<"${pr/Closes #12/<!-- Closes #12 -->}"
 passes "a small document fix has no ticket" pr --title 'docs: mend a spelling mistake' <<<"${pr/Closes #12/}"
-fails "an unticked box" "checklist" pr --title "$subject" <<<"${pr/\[x\] Checks/[ ] Checks}"
-passes "a draft may have one" pr --title "$subject" --draft <<<"${pr/\[x\] Checks/[ ] Checks}"
+# GitHub's `App` check is what says whether the checks pass, so nobody has to tick that box.
+passes "the checks left to GitHub" pr --title "$subject" <<<"${pr/\[x\] Checks/[ ] Checks}"
+passes "the same with Windows line ends" pr --title "$subject" <<<"$(sed 's/\[x\] Checks/[ ] Checks/; s/$/\r/' <<<"$pr")"
+fails "an unticked box" "checklist" pr --title "$subject" <<<"${pr/\[x\] Commits/[ ] Commits}"
+fails "another box that only starts like it" "checklist" pr --title "$subject" <<<"${pr/\[x\] Checks pass/[ ] Checks pass on a Mac}"
+passes "a draft may have one" pr --title "$subject" --draft <<<"${pr/\[x\] Commits/[ ] Commits}"
 fails "a Claude link in a description" "Claude link" pr --title "$subject" <<<"$pr
 https://$host.ai/code/session_abc"
 count=$((count + 1))

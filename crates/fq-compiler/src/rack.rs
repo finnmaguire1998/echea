@@ -9,11 +9,12 @@
 //! The track's own effects and channel come after that. Its player has a
 //! [`Dealer`](fq_engine::dealer::Dealer) for an instrument, which gives each pad its notes.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use fq_devices::silent::Silent;
+use fq_devices::{kit_dials, silent::Silent};
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::channel::{Channel, ChannelControls};
 use fq_engine::dealer::{DealerControls, PadControls, PadLine};
@@ -25,7 +26,7 @@ use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
 use fq_engine::song_time::SongTime;
 use fq_engine::spsc::{Consumer, Producer, channel};
-use fq_model::{DeviceId, Pad, PadId, Track, Zone};
+use fq_model::{ControlId, DeviceId, KitDials, Pad, PadId, Sound, Track, Zone};
 
 use crate::align::Stop;
 use crate::band::volume;
@@ -208,6 +209,30 @@ impl Place {
         let effects = self.row.latencies();
         effects.fold(self.instrument.latency_samples(), u32::saturating_add)
     }
+}
+
+/// What a pad's instrument is set to and plays, with the dials of the whole kit. The song is
+/// not changed.
+fn turned(dials: KitDials, pad: &Pad) -> (Cow<'_, Sound>, Option<Cow<'_, Zone>>) {
+    let (sound, zone) = (pad.instrument().1, pad.zone());
+    if dials.is_middle() {
+        return (Cow::Borrowed(sound), zone.map(Cow::Borrowed));
+    }
+    let mut turned = sound.clone();
+    let own = |id| sound.control(ControlId(id));
+    let moved = (dials.pitch, dials.length, dials.punch);
+    for (id, value) in kit_dials::turned(pad.kind(), own, moved) {
+        // A sound has room for every control that an instrument has.
+        let set = turned.set_control(ControlId(id), Some(value));
+        debug_assert!(set.is_ok(), "a dial's value is a good one");
+    }
+    let zone = zone.map(|zone| {
+        let mut zone = zone.clone();
+        let (frames, least) = (zone.sound.frames, Zone::SHORTEST);
+        zone.end = kit_dials::turned_end(zone.start, zone.end, frames, dials.length, least);
+        Cow::Owned(zone)
+    });
+    (Cow::Owned(turned), zone)
 }
 
 /// How loud a pad is, where 1 leaves the sound as it is. A solo wins over mute.
@@ -442,8 +467,9 @@ impl Rack {
             place.device = pad.instrument().0;
             let instrument = &mut place.instrument;
             let send = |id, value| instrument.set_parameter(id, value).is_ok();
-            updated.controlled &= send_controls(&mut place.controls, pad.instrument().1, send);
-            updated.controlled &= place.send_sound(pad.zone(), sounds);
+            let (sound, zone) = turned(track.kit(), pad);
+            updated.controlled &= send_controls(&mut place.controls, &sound, send);
+            updated.controlled &= place.send_sound(zone.as_deref(), sounds);
             let is_new = !place.nodes.is_empty();
             let effects: Vec<_> = pad.effects().collect();
             let row = place.row.update(&effects, tools, is_new);
@@ -598,8 +624,7 @@ mod tests {
     use fq_engine::live::live_queue;
     use fq_engine::player::{LiveAction, LiveKey, LiveNote, Played};
     use fq_model::{
-        Chain, Clip, ClipTimes, Command, ControlId, Effect, Note, PadInfo, Song, SoundFile,
-        TrackId, TrackInfo,
+        Chain, Clip, ClipTimes, Command, Effect, Note, PadInfo, Song, SoundFile, TrackId, TrackInfo,
     };
     use fq_time::{TICKS_PER_SIXTEENTH, Tempo, bar_start};
 
@@ -2036,5 +2061,144 @@ mod tests {
             assert_eq!(peak(&hear(&mut playback, 256)), 0.0);
         }
         assert!(hear(&mut playback, 256) == recording(0, 256));
+    }
+
+    // The dials of the whole kit.
+
+    const TURNED: KitDials = KitDials {
+        pitch: -3.0,
+        length: 0.5,
+        punch: 0.75,
+    };
+
+    fn turn(song: &mut Song, track: TrackId, dials: KitDials) {
+        song.apply(Command::SetKitDials(track, dials)).unwrap();
+    }
+
+    fn set(song: &mut Song, pad: PadId, control: u32, value: f32) {
+        let device = song.pad(pad).unwrap().instrument().0;
+        let command = Command::SetControl(device, ControlId(control), Some(value));
+        song.apply(command).unwrap();
+    }
+
+    #[test]
+    fn kit_dials_sound_as_if_each_drum_had_been_turned() {
+        let (mut song, track, pads) = kit_song();
+        // The kick has a pitch and a length of its own, which the dials start from.
+        set(&mut song, pads[0], 1, 2.0);
+        set(&mut song, pads[0], 2, 150.0);
+        let plain = render(&song);
+
+        let mut by_hand = song.clone();
+        for pad in &pads {
+            let (pitch, length) = if *pad == pads[0] {
+                (-1.0, 75.0)
+            } else {
+                (-3.0, 50.0)
+            };
+            set(&mut by_hand, *pad, 1, pitch);
+            set(&mut by_hand, *pad, 2, length);
+            set(&mut by_hand, *pad, 3, 75.0);
+        }
+        let mut turned = song.clone();
+        turn(&mut turned, track, TURNED);
+        assert!(render(&turned) == render(&by_hand));
+        assert!(apart(&render(&turned), &plain) > 0.05);
+        // The pads' own settings are as they were.
+        assert_eq!(
+            turned.sound(turned.pad(pads[0]).unwrap().instrument().0),
+            song.sound(song.pad(pads[0]).unwrap().instrument().0)
+        );
+
+        // Back in the middle, every sample is as before.
+        turn(&mut turned, track, KitDials::default());
+        assert!(render(&turned) == plain);
+    }
+
+    #[test]
+    fn kit_dials_come_back_to_the_middle_while_playing_without_a_trace() {
+        let (mut song, track, _) = kit_song();
+        let heard = |turns: bool, song: &mut Song| {
+            let mut playback = playback(RATE, 256, built_in);
+            settle(&mut playback, song);
+            if turns {
+                turn(song, track, TURNED);
+                settle(&mut playback, song);
+                turn(song, track, KitDials::default());
+                settle(&mut playback, song);
+            }
+            playback.band.play_from(0);
+            let mut sound = Vec::new();
+            for _ in 0..400 {
+                update(&mut playback, song);
+                sound.extend(hear(&mut playback, 256));
+            }
+            sound
+        };
+        let plain = heard(false, &mut song);
+        assert!(peak(&plain) > 0.05);
+        assert!(heard(true, &mut song) == plain);
+    }
+
+    #[test]
+    fn kit_dials_tune_and_shorten_sound_files() {
+        let (mut song, track) = song(Track::RACK);
+        let pad = add_sound(&mut song, track, 38, Some(zone(SNARE, 9_000)));
+        add_note(&mut song, track, 38, 0, 127);
+        let render = |song: &Song| {
+            render_offline(song, &sounds(), 0, built_in, RATE, 256, 30_000)
+                .unwrap()
+                .0
+        };
+        let plain = render(&song);
+        let mut by_hand = song.clone();
+        set(&mut by_hand, pad, 2, -3.0);
+        let mut shorter = zone(SNARE, 9_000);
+        shorter.end = 4_500;
+        let device = by_hand.pad(pad).unwrap().instrument().0;
+        by_hand
+            .apply(Command::SetZone(device, Some(Box::new(shorter))))
+            .unwrap();
+        turn(&mut song, track, TURNED);
+        assert!(render(&song) == render(&by_hand));
+        assert!(apart(&render(&song), &plain) > 0.05);
+        turn(&mut song, track, KitDials::default());
+        assert!(render(&song) == plain);
+    }
+
+    #[test]
+    fn turning_a_kit_dial_does_not_restart_a_hit() {
+        let (mut song, track) = song(Track::RACK);
+        add_sound(&mut song, track, 38, Some(zone(SNARE, 9_000)));
+        add_note(&mut song, track, 38, 0, 127);
+        let mut playback = playback(RATE, 96, built_in);
+        let ready = sounds();
+        for _ in 0..200 {
+            if playback.band.update(&song, &ready).unwrap() {
+                break;
+            }
+            hear(&mut playback, 96);
+        }
+        playback.band.play_from(0);
+        let mut heard = Vec::new();
+        for block in 0..80 {
+            if block == 20 {
+                turn(
+                    &mut song,
+                    track,
+                    KitDials {
+                        pitch: 7.0,
+                        length: 0.5,
+                        punch: 1.0,
+                    },
+                );
+            }
+            playback.band.update(&song, &ready).unwrap();
+            heard.extend(hear(&mut playback, 96));
+        }
+        // It goes on as recorded, up to the new end.
+        let recorded = recording(0, 9_000);
+        assert!(apart(&heard[100..4_000], &recorded[100..4_000]) < 1e-6);
+        assert_eq!(peak(&heard[4_900..]), 0.0);
     }
 }

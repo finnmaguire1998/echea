@@ -166,7 +166,9 @@ fn the_menu_of_a_clip() {
             "-",
             "Export as a sound file…",
             "-",
-            "Delete"
+            "Delete",
+            "-",
+            "Lock"
         ]
     );
     assert_eq!(t.selected_clips(), [later], "it becomes chosen first");
@@ -365,9 +367,11 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
         [
             "Rename",
             "Duplicate track",
+            "Duplicate without clips",
             "Export as a sound file…",
             "-",
             "Mute",
+            "Lock",
             "-",
             "Move up",
             "(Move down)",
