@@ -10,12 +10,16 @@ use common::{
     RATE, RATES, Random, Sound, check_safety, db, noise, prepare, run, set, sine, size_of,
 };
 use fq_devices::compressor::{
-    ATTACK, AUTO_RELEASE, BLEND, Compressor, ID, KEEP_BASS_OUT, LEVEL, LISTEN, RELEASE, STRENGTH,
-    turned_down,
+    ATTACK, AUTO_RELEASE, BLEND, Compressor, ID, KEEP_BASS_OUT, KEEP_HIGHS_OUT, LEVEL, LISTEN,
+    RELEASE, STRENGTH, turned_down,
 };
 use fq_dsp::filter::{Filter, FilterMode};
-use fq_engine::device::{Curve, Device, DeviceKind, ParameterId, ParameterKind, Tail};
+use fq_engine::device::{
+    Curve, Device, DeviceKind, EventBuffer, ParameterId, ParameterKind, ProcessContext, Tail,
+    TimedEvent, Transport,
+};
 use fq_engine::meter::Reading;
+use fq_engine::plan::{Stereo, StereoMut};
 
 fn from_db(db: f64) -> f64 {
     10_f64.powf(db / 20.0)
@@ -83,6 +87,7 @@ fn the_controls_are_permanent() {
         (5, "Release", [10.0, 1_000.0], 120.0),
         (6, "Auto release", [0.0, 1.0], 1.0),
         (7, "Keep bass out", [20.0, 500.0], 20.0),
+        (10, "Keep highs out", [100.0, 20_000.0], 20_000.0),
         (8, "Blend", [0.0, 100.0], 100.0),
         (9, "Level", [-24.0, 24.0], 0.0),
         (2, "Listen", [0.0, 1.0], 0.0),
@@ -99,6 +104,7 @@ fn the_controls_are_permanent() {
         Some(("ms", Curve::Exponential)),
         Some(("ms", Curve::Exponential)),
         None,
+        Some(("Hz", Curve::Exponential)),
         Some(("Hz", Curve::Exponential)),
         Some(("%", Curve::Linear)),
         Some(("dB", Curve::Linear)),
@@ -462,6 +468,85 @@ fn the_readings_are_what_it_really_did() {
         readings.watch(false);
         device.reset();
         assert!(run(&mut device, &sound, &same, &[256]) == out);
+    }
+}
+
+/// As `run`, with another sound for it to listen to.
+fn run_keyed(device: &mut Compressor, sound: &Sound, key: &Sound, events: &[TimedEvent]) -> Sound {
+    let frames = sound.0.len();
+    let mut out = (vec![0.0; frames], vec![0.0; frames]);
+    let mut sent = EventBuffer::new(1);
+    for start in (0..frames).step_by(256) {
+        let end = (start + 256).min(frames);
+        let now: Vec<_> = (events.iter())
+            .filter(|event| (start..end).contains(&event.frame))
+            .map(|event| TimedEvent {
+                frame: event.frame - start,
+                ..*event
+            })
+            .collect();
+        let part = |sound: &'_ Sound| (sound.0[start..end].to_vec(), sound.1[start..end].to_vec());
+        let (main, heard) = (part(sound), part(key));
+        let inputs = [&main, &heard].map(|(left, right)| Stereo { left, right });
+        device.process(ProcessContext {
+            inputs: &inputs,
+            output: StereoMut {
+                left: &mut out.0[start..end],
+                right: &mut out.1[start..end],
+            },
+            events: &now,
+            sent: &mut sent,
+            transport: Transport {
+                playing: true,
+                bpm: 120.0,
+                position: 0.0,
+            },
+        });
+    }
+    out
+}
+
+fn both(wave: Vec<f32>) -> Sound {
+    (wave.clone(), wave)
+}
+
+#[test]
+fn another_sound_sets_it_off_instead_of_its_own() {
+    // A quiet sound is turned down when the other one is loud.
+    let quiet = both(sine_at(-30.0, 48_000, 500.0, RATE));
+    let loud = both(sine_at(-6.0, 48_000, 500.0, RATE));
+    let silence = both(vec![0.0; 48_000]);
+    let mut device = Compressor::new();
+    prepare(&mut device, RATE, 256);
+    let out = run_keyed(&mut device, &quiet, &loud, &[]);
+    let turned =
+        db(size_of(&quiet.0[24_000..], 500.0, RATE) / size_of(&out.0[24_000..], 500.0, RATE));
+    let curve = f64::from(turned_down(-6.0, -20.0, 3.0));
+    assert!((turned - curve).abs() < 0.1, "{turned} and {curve}");
+    // A loud one is left alone while the other one is silent.
+    let mut device = Compressor::new();
+    prepare(&mut device, RATE, 256);
+    assert!(run_keyed(&mut device, &loud, &silence, &[]) == loud);
+}
+
+#[test]
+fn listen_gives_the_other_sound_with_its_highs_and_bass_cut() {
+    let sound = both(noise(40_000, 1));
+    let key = both(noise(40_000, 2));
+    let mut device = Compressor::with_values(&[(LISTEN, 1.0)]);
+    prepare(&mut device, RATE, 256);
+    assert!(run_keyed(&mut device, &sound, &key, &[]) == key);
+}
+
+#[test]
+fn highs_that_are_kept_out_do_not_set_it_off() {
+    let values = [(KEEP_HIGHS_OUT, 200.0)];
+    for rate in RATES {
+        let high = settled_turn(&values, 8_000.0, -6.0, rate);
+        assert!(high.abs() < 0.1, "{high} at {rate}");
+        let bass = settled_turn(&values, 50.0, -6.0, rate);
+        let curve = f64::from(turned_down(-6.0, -20.0, 3.0));
+        assert!((bass - curve).abs() < 0.3, "{bass} and {curve} at {rate}");
     }
 }
 

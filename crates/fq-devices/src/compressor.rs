@@ -1,4 +1,5 @@
-//! An effect that evens out the loud and quiet moments of a sound.
+//! An effect that evens out the loud and quiet moments of a sound. It can also listen to
+//! another sound, given as a second input, so that a kick makes a bass dip.
 //!
 //! ```text
 //!        ┌─ ear ─ how far to turn it down ─┐
@@ -15,6 +16,7 @@ use fq_engine::device::{
     ProcessConfig, ProcessContext, Tail,
 };
 use fq_engine::meter::{Reading, Readings};
+use fq_engine::plan::Stereo;
 
 use crate::effect::{Controls, GLIDE_MS, Step, go_through};
 use crate::level::{from_db, narrowed};
@@ -32,13 +34,16 @@ pub const AUTO_RELEASE: ParameterId = ParameterId(6);
 pub const KEEP_BASS_OUT: ParameterId = ParameterId(7);
 pub const BLEND: ParameterId = ParameterId(8);
 pub const LEVEL: ParameterId = ParameterId(9);
+pub const KEEP_HIGHS_OUT: ParameterId = ParameterId(10);
 
-const CONTROLS: usize = 9;
+const CONTROLS: usize = 10;
 
 /// The curve bends this far below and above where it starts, in dB.
 const BEND_DB: f32 = 3.0;
 /// At this setting, Keep bass out is off.
 const ALL_BASS_HERTZ: f32 = 20.0;
+/// At this setting, Keep highs out is off.
+const ALL_HIGHS_HERTZ: f32 = 20_000.0;
 /// Flat, so that the filter does not ring.
 const FLAT_Q: f32 = 0.707;
 /// How long it waits before it lets go. Without this, it would follow each single wave of a
@@ -120,11 +125,20 @@ impl Device for Compressor {
             readings,
         } = self;
         let mut reading = readings.is_watched().then(Reading::default);
+        // The sound to listen to, if it is not its own.
+        let key = context.inputs.get(1).copied();
+        let mut done = 0;
         go_through(context, |step| match step {
             Step::Sound(left, right) => {
+                let frames = left.len().min(right.len());
                 if let Some(sound) = sound {
-                    sound.render(left, right, reading.as_mut());
+                    let key = key.map(|key| Stereo {
+                        left: key.left.get(done..done + frames).unwrap_or(&[]),
+                        right: key.right.get(done..done + frames).unwrap_or(&[]),
+                    });
+                    sound.render(left, right, key, reading.as_mut());
                 }
+                done += frames;
             }
             Step::Set(id, value) => {
                 controls.set(id, value);
@@ -202,11 +216,12 @@ impl Sound {
             release,
             auto_release,
             keep_bass_out,
+            keep_highs_out,
             blend,
             level,
             listen,
         ] = values;
-        self.ear.follow(keep_bass_out, self.fresh);
+        self.ear.follow(keep_bass_out, keep_highs_out, self.fresh);
         // These only change how fast it turns, so they need no glide.
         self.turn.set(attack, release, auto_release >= 0.5);
         let controls = [
@@ -229,12 +244,22 @@ impl Sound {
     }
 
     /// Adds what it does to the reading, if there is one.
-    fn render(&mut self, left: &mut [f32], right: &mut [f32], mut reading: Option<&mut Reading>) {
-        for (left, right) in left.iter_mut().zip(right) {
+    fn render(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        key: Option<Stereo<'_>>,
+        mut reading: Option<&mut Reading>,
+    ) {
+        let finite = |side: f32| if side.is_finite() { side } else { 0.0 };
+        for (at, (left, right)) in left.iter_mut().zip(right).enumerate() {
             self.fresh = false;
-            let input = [*left, *right].map(|side| if side.is_finite() { side } else { 0.0 });
-            // To listen to another sound, give that one to the ear instead.
-            let heard = self.ear.hear(input);
+            let input = [*left, *right].map(finite);
+            // Missing sound is silence.
+            let from = key.map_or(input, |key| {
+                [key.left, key.right].map(|side| finite(side.get(at).copied().unwrap_or(0.0)))
+            });
+            let heard = self.ear.hear(from);
             let loudest = narrowed(heard[0].abs().max(heard[1].abs()));
 
             let level_db = 20.0 * loudest.max(SILENT).log10();
@@ -283,22 +308,55 @@ fn energy([left, right]: [f64; 2]) -> f64 {
     left * left + right * right
 }
 
-/// Hears the sound that sets the effect off, which has less bass if Keep bass out is on.
+/// Hears the sound that sets the effect off, which has less bass if Keep bass out is on,
+/// and fewer highs if Keep highs out is on.
 struct Ear {
-    /// How much of the filters is heard, from 0 to 1.
-    part: Smoother,
-    /// In octaves above 1 Hz, so that a glide sounds even.
-    hertz: Smoother,
-    /// On the left and right. They always run, so that they are ready when Keep bass out is
-    /// switched on.
-    filters: [Filter; 2],
+    bass: Cut,
+    highs: Cut,
 }
 
 impl Ear {
     fn new(rate: f32) -> Self {
+        Self {
+            bass: Cut::new(rate, FilterMode::HighPass),
+            highs: Cut::new(rate, FilterMode::LowPass),
+        }
+    }
+
+    fn follow(&mut self, bass_hertz: f32, highs_hertz: f32, at_once: bool) {
+        let on = bass_hertz > ALL_BASS_HERTZ;
+        self.bass.follow(bass_hertz, on, at_once);
+        let on = highs_hertz < ALL_HIGHS_HERTZ;
+        self.highs.follow(highs_hertz, on, at_once);
+    }
+
+    fn reset(&mut self) {
+        self.bass.reset();
+        self.highs.reset();
+    }
+
+    fn hear(&mut self, input: [f32; 2]) -> [f64; 2] {
+        let heard = self.bass.hear(input.map(f64::from));
+        self.highs.hear(heard)
+    }
+}
+
+/// One of the ear's filters.
+struct Cut {
+    /// How much of the filter is heard, from 0 to 1.
+    part: Smoother,
+    /// In octaves above 1 Hz, so that a glide sounds even.
+    hertz: Smoother,
+    /// On the left and right. They always run, so that they are ready when the filter is
+    /// switched on.
+    filters: [Filter; 2],
+}
+
+impl Cut {
+    fn new(rate: f32, mode: FilterMode) -> Self {
         let filter = || {
             let mut filter = Filter::new(rate);
-            filter.set_mode(FilterMode::HighPass);
+            filter.set_mode(mode);
             filter
         };
         let glide = || Smoother::new(rate, GLIDE_MS / 1_000.0, 0.0);
@@ -309,8 +367,8 @@ impl Ear {
         }
     }
 
-    fn follow(&mut self, hertz: f32, at_once: bool) {
-        glide(&mut self.part, f32::from(hertz > ALL_BASS_HERTZ), at_once);
+    fn follow(&mut self, hertz: f32, on: bool, at_once: bool) {
+        glide(&mut self.part, f32::from(on), at_once);
         glide(&mut self.hertz, hertz.log2(), at_once);
         if at_once {
             self.set_filters(hertz);
@@ -329,15 +387,18 @@ impl Ear {
         }
     }
 
-    fn hear(&mut self, input: [f32; 2]) -> [f64; 2] {
+    fn hear(&mut self, input: [f64; 2]) -> [f64; 2] {
         if self.hertz.is_moving() {
             let hertz = self.hertz.next_sample().exp2();
             self.set_filters(hertz);
         }
         let part = f64::from(self.part.next_sample());
         let [left, right] = &mut self.filters;
-        let without_bass = [left.process(input[0]), right.process(input[1])];
-        [0, 1].map(|side| faded(input[side].into(), without_bass[side].into(), part))
+        let filtered = [
+            left.process(narrowed(input[0])),
+            right.process(narrowed(input[1])),
+        ];
+        [0, 1].map(|side| faded(input[side], filtered[side].into(), part))
     }
 }
 
@@ -506,6 +567,13 @@ fn descriptor() -> DeviceDescriptor {
                 false,
                 by_ratio("Hz", [ALL_BASS_HERTZ, 500.0], ALL_BASS_HERTZ),
                 "Stops sound below this from setting it off. At 20 Hz it is off.",
+            ),
+            control(
+                KEEP_HIGHS_OUT,
+                "Keep highs out",
+                false,
+                by_ratio("Hz", [100.0, ALL_HIGHS_HERTZ], ALL_HIGHS_HERTZ),
+                "Stops sound above this from setting it off. At 20,000 Hz it is off.",
             ),
             control(
                 BLEND,
