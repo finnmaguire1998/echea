@@ -9,11 +9,11 @@ use std::thread;
 use common::{RATE, noise, prepare, run, sine};
 use fq_devices::effect_presets::{EffectPreset, effect_presets};
 use fq_devices::{
-    cloud, compressor, create, crush, drive, echo, equaliser, filter, halo, limiter, reverb, smear,
-    soften_s, tone, utility,
+    chop, cloud, compressor, create, crush, drive, echo, equaliser, filter, halo, limiter, punch,
+    reverb, shift, smear, soften_s, tone, utility,
 };
 
-const EFFECTS: [&str; 14] = [
+const EFFECTS: [&str; 16] = [
     echo::ID,
     filter::ID,
     utility::ID,
@@ -28,6 +28,8 @@ const EFFECTS: [&str; 14] = [
     halo::ID,
     smear::ID,
     limiter::ID,
+    punch::ID,
+    shift::ID,
 ];
 
 #[test]
@@ -130,4 +132,24 @@ fn every_setting_keeps_the_sound_under_full_level() {
             }
         }
     });
+}
+
+#[test]
+fn chop_has_about_fifteen_patterns_of_our_own() {
+    let patterns = effect_presets(chop::ID);
+    assert_eq!(patterns.len(), 16);
+    assert!(patterns[0].values.is_empty());
+    let device = create(chop::ID).unwrap().descriptor();
+    for (i, pattern) in patterns.iter().enumerate() {
+        for (id, value) in pattern.values {
+            let control = device.parameters.iter().find(|p| p.id == *id).unwrap();
+            assert_eq!(control.limit(*value), Some(*value), "{}", pattern.name);
+            assert_ne!(*value, control.default_value(), "{}", pattern.name);
+        }
+        for other in &patterns[i + 1..] {
+            assert_ne!(pattern.id, other.id);
+            assert_ne!(pattern.name, other.name);
+            assert_ne!(pattern.values, other.values, "{}", pattern.name);
+        }
+    }
 }

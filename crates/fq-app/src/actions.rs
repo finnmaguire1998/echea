@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    arpeggiator, cloud, compressor, crush, drive,
+    arpeggiator, chop, cloud, compressor, crush, drive,
     drum::DrumKind,
     drum_kit, echo, equaliser, filter, halo, limiter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
-    reverb, smear, soften_s, tone, utility,
+    punch, reverb, shift, smear, soften_s, tone, utility,
 };
 use fq_model::Scale;
 use fq_model::{DeviceId, Track as SongTrack, TrackId};
@@ -477,6 +477,9 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(cloud::ID),
         AddEffect(halo::ID),
         AddEffect(smear::ID),
+        AddEffect(punch::ID),
+        AddEffect(chop::ID),
+        AddEffect(shift::ID),
         AddEffect(arpeggiator::ID),
         PasteEffect,
         ShowInstrument,
@@ -658,6 +661,9 @@ impl ActionId {
             Self::AddEffect(kind) if kind == cloud::ID => "effects.add_cloud",
             Self::AddEffect(kind) if kind == halo::ID => "effects.add_halo",
             Self::AddEffect(kind) if kind == smear::ID => "effects.add_smear",
+            Self::AddEffect(kind) if kind == punch::ID => "effects.add_punch",
+            Self::AddEffect(kind) if kind == chop::ID => "effects.add_chop",
+            Self::AddEffect(kind) if kind == shift::ID => "effects.add_shift",
             // It needs a permanent id of its own here.
             Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             // It needs a permanent id of its own here.
@@ -993,6 +999,15 @@ impl ActionId {
             }
             Self::AddEffect(kind) if kind == limiter::ID => {
                 "loud louder maximise peak ceiling master dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == punch::ID => {
+                "drum kick thump snap transient attack weight glue fx"
+            }
+            Self::AddEffect(kind) if kind == chop::ID => {
+                "stutter repeat reverse backwards half speed tape stop glitch fx"
+            }
+            Self::AddEffect(kind) if kind == shift::ID => {
+                "pitch octave harmony harmoniser fifth detune transpose fx"
             }
             Self::AddEffect(kind) if kind == soften_s::ID => {
                 "de-esser deesser sibilance harsh sharp voice vocal fx"

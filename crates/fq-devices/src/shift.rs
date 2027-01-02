@@ -357,13 +357,20 @@ fn best_jump(kept: &Kept, end: usize, behind: f64, way: f64, least: f64, rate: f
             here.wrapping_add(jump)
         };
         let other = kept.before(there, look);
-        let pairs = pattern.iter().step_by(every).zip(other.iter().step_by(every));
+        let pairs = pattern
+            .iter()
+            .step_by(every)
+            .zip(other.iter().step_by(every));
         let (mut both, mut theirs) = (0.0_f64, 0.0_f64);
         for (a, b) in pairs {
             both += f64::from(*a) * f64::from(*b);
             theirs += f64::from(*b) * f64::from(*b);
         }
-        if theirs > 0.0 { both / theirs.sqrt() } else { 0.0 }
+        if theirs > 0.0 {
+            both / theirs.sqrt()
+        } else {
+            0.0
+        }
     };
     let (first, last) = (
         least.ceil() as usize,

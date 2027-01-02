@@ -8,8 +8,8 @@ use fq_engine::device::ParameterId;
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
 use crate::{
-    cloud, compressor, crush, drive, echo, filter, halo, limiter, reverb, smear, soften_s, tone,
-    utility,
+    chop, cloud, compressor, crush, drive, echo, filter, halo, limiter, punch, reverb, shift,
+    smear, soften_s, tone, utility,
 };
 
 #[derive(Debug)]
@@ -517,6 +517,306 @@ const LIMITER: &[EffectPreset] = &[
     preset(3, "Loud", &[(limiter::LOUDER, 8.0)]),
 ];
 
+const PUNCH: &[EffectPreset] = &[
+    preset(1, "Weight", &[]),
+    preset(
+        2,
+        "Tight kick",
+        &[
+            (punch::DRIVE, 40.0),
+            (punch::SNAP, 15.0),
+            (punch::TAIL, -35.0),
+            (punch::NOTE, 31.0),
+            (punch::RING, 160.0),
+        ],
+    ),
+    preset(
+        3,
+        "Big room",
+        &[
+            (punch::DRIVE, 40.0),
+            (punch::SHAPE, 1.0),
+            (punch::GLUE, 1.0),
+            (punch::TAIL, 45.0),
+            (punch::THUMP, 40.0),
+            (punch::RING, 400.0),
+        ],
+    ),
+    preset(
+        4,
+        "Dusty",
+        &[
+            (punch::DRIVE, 55.0),
+            (punch::SHAPE, 1.0),
+            (punch::CRUNCH, 40.0),
+            (punch::SOFTEN, 45.0),
+            (punch::THUMP, 20.0),
+        ],
+    ),
+    preset(
+        5,
+        "Hit harder",
+        &[
+            (punch::DRIVE, 45.0),
+            (punch::SHAPE, 2.0),
+            (punch::GLUE, 1.0),
+            (punch::SNAP, 35.0),
+            (punch::THUMP, 45.0),
+            (punch::MIX, 70.0),
+        ],
+    ),
+    preset(
+        6,
+        "Soft touch",
+        &[
+            (punch::DRIVE, 10.0),
+            (punch::SNAP, -40.0),
+            (punch::SOFTEN, 30.0),
+            (punch::THUMP, 20.0),
+        ],
+    ),
+];
+
+const CHOP: &[EffectPreset] = &[
+    preset(1, "All play", &[]),
+    preset(
+        2,
+        "Stutter end",
+        &[
+            (chop::step_id(12), 1.0),
+            (chop::step_id(13), 1.0),
+            (chop::step_id(14), 1.0),
+            (chop::step_id(15), 1.0),
+        ],
+    ),
+    preset(
+        3,
+        "Double take",
+        &[
+            (chop::step_id(4), 1.0),
+            (chop::step_id(5), 1.0),
+            (chop::step_id(12), 1.0),
+            (chop::step_id(13), 1.0),
+        ],
+    ),
+    preset(
+        4,
+        "Rewind",
+        &[
+            (chop::step_id(12), 2.0),
+            (chop::step_id(13), 2.0),
+            (chop::step_id(14), 2.0),
+            (chop::step_id(15), 2.0),
+        ],
+    ),
+    preset(
+        5,
+        "Half time",
+        &[
+            (chop::step_id(0), 3.0),
+            (chop::step_id(1), 3.0),
+            (chop::step_id(2), 3.0),
+            (chop::step_id(3), 3.0),
+            (chop::step_id(4), 3.0),
+            (chop::step_id(5), 3.0),
+            (chop::step_id(6), 3.0),
+            (chop::step_id(7), 3.0),
+            (chop::step_id(8), 3.0),
+            (chop::step_id(9), 3.0),
+            (chop::step_id(10), 3.0),
+            (chop::step_id(11), 3.0),
+            (chop::step_id(12), 3.0),
+            (chop::step_id(13), 3.0),
+            (chop::step_id(14), 3.0),
+            (chop::step_id(15), 3.0),
+        ],
+    ),
+    preset(
+        6,
+        "Tape stop",
+        &[
+            (chop::step_id(8), 4.0),
+            (chop::step_id(9), 4.0),
+            (chop::step_id(10), 4.0),
+            (chop::step_id(11), 4.0),
+            (chop::step_id(12), 4.0),
+            (chop::step_id(13), 4.0),
+            (chop::step_id(14), 4.0),
+            (chop::step_id(15), 4.0),
+        ],
+    ),
+    preset(
+        7,
+        "Gaps",
+        &[
+            (chop::step_id(3), 5.0),
+            (chop::step_id(7), 5.0),
+            (chop::step_id(11), 5.0),
+            (chop::step_id(14), 5.0),
+            (chop::step_id(15), 5.0),
+        ],
+    ),
+    preset(
+        8,
+        "Backwards beats",
+        &[
+            (chop::step_id(4), 2.0),
+            (chop::step_id(5), 2.0),
+            (chop::step_id(6), 2.0),
+            (chop::step_id(7), 2.0),
+            (chop::step_id(12), 2.0),
+            (chop::step_id(13), 2.0),
+            (chop::step_id(14), 2.0),
+            (chop::step_id(15), 2.0),
+        ],
+    ),
+    preset(
+        9,
+        "Machine stutter",
+        &[
+            (chop::step_id(2), 1.0),
+            (chop::step_id(3), 1.0),
+            (chop::step_id(5), 1.0),
+            (chop::step_id(6), 1.0),
+            (chop::step_id(7), 1.0),
+            (chop::step_id(10), 1.0),
+            (chop::step_id(11), 1.0),
+            (chop::step_id(12), 1.0),
+            (chop::step_id(13), 1.0),
+            (chop::step_id(14), 1.0),
+            (chop::step_id(15), 1.0),
+        ],
+    ),
+    preset(
+        10,
+        "Slow ending",
+        &[
+            (chop::step_id(8), 3.0),
+            (chop::step_id(9), 3.0),
+            (chop::step_id(10), 3.0),
+            (chop::step_id(11), 3.0),
+            (chop::step_id(12), 3.0),
+            (chop::step_id(13), 3.0),
+            (chop::step_id(14), 3.0),
+            (chop::step_id(15), 3.0),
+        ],
+    ),
+    preset(
+        11,
+        "Drop out",
+        &[
+            (chop::step_id(8), 5.0),
+            (chop::step_id(9), 5.0),
+            (chop::step_id(10), 5.0),
+            (chop::step_id(11), 5.0),
+        ],
+    ),
+    preset(
+        12,
+        "Off beats",
+        &[
+            (chop::step_id(1), 1.0),
+            (chop::step_id(3), 1.0),
+            (chop::step_id(5), 1.0),
+            (chop::step_id(7), 1.0),
+            (chop::step_id(9), 1.0),
+            (chop::step_id(11), 1.0),
+            (chop::step_id(13), 1.0),
+            (chop::step_id(15), 1.0),
+        ],
+    ),
+    preset(
+        13,
+        "Stop and go",
+        &[
+            (chop::step_id(6), 4.0),
+            (chop::step_id(7), 4.0),
+            (chop::step_id(14), 4.0),
+            (chop::step_id(15), 4.0),
+        ],
+    ),
+    preset(
+        14,
+        "Answer back",
+        &[
+            (chop::BARS, 1.0),
+            (chop::step_id(20), 2.0),
+            (chop::step_id(21), 2.0),
+            (chop::step_id(22), 2.0),
+            (chop::step_id(23), 2.0),
+            (chop::step_id(28), 1.0),
+            (chop::step_id(29), 1.0),
+            (chop::step_id(30), 1.0),
+            (chop::step_id(31), 1.0),
+        ],
+    ),
+    preset(
+        15,
+        "Turnaround",
+        &[
+            (chop::BARS, 1.0),
+            (chop::step_id(24), 1.0),
+            (chop::step_id(25), 1.0),
+            (chop::step_id(26), 1.0),
+            (chop::step_id(27), 1.0),
+            (chop::step_id(28), 4.0),
+            (chop::step_id(29), 4.0),
+            (chop::step_id(30), 4.0),
+            (chop::step_id(31), 4.0),
+        ],
+    ),
+    preset(
+        16,
+        "Long build",
+        &[
+            (chop::BARS, 2.0),
+            (chop::step_id(36), 1.0),
+            (chop::step_id(37), 1.0),
+            (chop::step_id(44), 1.0),
+            (chop::step_id(45), 1.0),
+            (chop::step_id(52), 1.0),
+            (chop::step_id(53), 1.0),
+            (chop::step_id(54), 1.0),
+            (chop::step_id(55), 1.0),
+            (chop::step_id(57), 1.0),
+            (chop::step_id(58), 1.0),
+            (chop::step_id(59), 1.0),
+            (chop::step_id(60), 2.0),
+            (chop::step_id(61), 2.0),
+            (chop::step_id(62), 2.0),
+            (chop::step_id(63), 2.0),
+        ],
+    ),
+];
+
+const SHIFT: &[EffectPreset] = &[
+    preset(1, "Octave above", &[]),
+    preset(
+        2,
+        "Octave below",
+        &[
+            (shift::SEMITONES, -12.0),
+            (shift::TONE, 60.0),
+            (shift::MIX, 45.0),
+        ],
+    ),
+    preset(
+        3,
+        "Fifth above",
+        &[(shift::SEMITONES, 7.0), (shift::MIX, 40.0)],
+    ),
+    preset(4, "Wide", &[(shift::SEMITONES, 0.0), (shift::SPREAD, 80.0)]),
+    preset(
+        5,
+        "Two octaves up",
+        &[
+            (shift::SEMITONES, 24.0),
+            (shift::TONE, 65.0),
+            (shift::MIX, 25.0),
+        ],
+    ),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -535,6 +835,9 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         halo::ID => HALO,
         smear::ID => SMEAR,
         limiter::ID => LIMITER,
+        punch::ID => PUNCH,
+        chop::ID => CHOP,
+        shift::ID => SHIFT,
         _ => &[],
     }
 }

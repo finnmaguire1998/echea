@@ -13,13 +13,13 @@ use std::{
 };
 
 use fq_devices::{
-    cloud, compressor,
+    chop, cloud, compressor,
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
     echo, equaliser, filter, halo, limiter,
     presets::{self, Preset},
-    reverb, sampler, smear, soften_s, tone, utility,
+    punch, reverb, sampler, shift, smear, soften_s, tone, utility,
 };
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
@@ -76,7 +76,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 14] = [
+const PANEL_EFFECTS: [&str; 17] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -91,6 +91,9 @@ const PANEL_EFFECTS: [&str; 14] = [
     cloud::ID,
     halo::ID,
     smear::ID,
+    punch::ID,
+    chop::ID,
+    shift::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -1089,7 +1092,8 @@ impl SoundPanel {
     fn meters(&self) -> Vec<WidgetId> {
         let instruments = self.instruments.iter().map(|instrument| instrument.meter);
         let effects = self.effects.iter().map(|card| card.meter);
-        instruments.chain(effects).collect()
+        let thumps = self.effects.iter().filter_map(EffectCard::thump_meter);
+        instruments.chain(effects).chain(thumps).collect()
     }
 
     /// Moves the meters that show, and the pictures of what was heard. `take` gives the
@@ -1115,6 +1119,14 @@ impl SoundPanel {
             if let Some(dimming) = &mut card.dimming {
                 let reading = read(effect).filter(|_| card.on);
                 changed |= dimming.follow(tree, reading, now);
+            }
+            if let Some(thump) = card.thump_meter() {
+                let level = read(effect).filter(|_| card.on).map_or(0.0, |r| r.level);
+                let both = Peak {
+                    left: level,
+                    right: level,
+                };
+                changed |= meter_of(tree, thump).hear(both, now);
             }
             let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
             // Both pictures ask even while they stand still, so that nothing old is left.

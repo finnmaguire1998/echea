@@ -10,9 +10,7 @@ mod common;
 
 use common::{RATE, RATES, Random, never_uses_the_heap, noise, prepare, set, sine};
 use fq_devices::chop::{BARS, Chop, MIX, STEPS, Step, step_id};
-use fq_engine::device::{
-    Device, EventBuffer, ParameterId, ProcessContext, TimedEvent, Transport,
-};
+use fq_engine::device::{Device, EventBuffer, ParameterId, ProcessContext, TimedEvent, Transport};
 use fq_engine::plan::{Stereo, StereoMut};
 
 /// How a stretch of the song is played: at this tempo, from this sample of the song, in
@@ -46,7 +44,10 @@ fn run(device: &mut dyn Device, sound: &[f32], play: &Play<'_>) -> Vec<f32> {
     let mut waiting = play.events;
     while start < sound.len() {
         let end = (start + sizes.next().unwrap()).min(sound.len());
-        let now = waiting.iter().take_while(|event| event.frame <= end).count();
+        let now = waiting
+            .iter()
+            .take_while(|event| event.frame <= end)
+            .count();
         let (now, later) = waiting.split_at(now);
         waiting = later;
         let events: Vec<_> = (now.iter())
@@ -82,7 +83,11 @@ fn run(device: &mut dyn Device, sound: &[f32], play: &Play<'_>) -> Vec<f32> {
 /// A Chop with these steps, by their places from 0.
 fn chop(bars: f32, steps: &[(usize, Step)]) -> Chop {
     let mut values = vec![(BARS, bars)];
-    values.extend(steps.iter().map(|(place, step)| (step_id(*place), *step as u8 as f32)));
+    values.extend(
+        steps
+            .iter()
+            .map(|(place, step)| (step_id(*place), *step as u8 as f32)),
+    );
     Chop::with_values(&values)
 }
 
@@ -277,7 +282,11 @@ fn it_cannot_harm_the_audio_thread() {
         for bad in [f32::NAN, f32::INFINITY, f32::MAX, f32::MIN] {
             let mut sound = sound.clone();
             sound[100] = bad;
-            assert!(run(&mut device, &sound, &play).iter().all(|s| s.is_finite()));
+            assert!(
+                run(&mut device, &sound, &play)
+                    .iter()
+                    .all(|s| s.is_finite())
+            );
         }
     }
 }

@@ -3,9 +3,9 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    arpeggiator, cloud, compressor, crush, drive, echo,
+    arpeggiator, chop, cloud, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    equaliser, filter, halo, limiter, reverb, smear,
+    equaliser, filter, halo, limiter, punch, reverb, shift, smear,
     soften_s::{self, HEAR_WHAT_GOES},
     tone, utility,
 };
@@ -19,6 +19,7 @@ use fq_ui::{
 
 use crate::{
     card::{Body, Card, Header, Name, Switch},
+    chop_panel,
     cloud_picture::CloudPicture,
     compressor_panel::{self, Press},
     control::{Cell, Control},
@@ -29,7 +30,7 @@ use crate::{
     level::Level,
     limiter_panel,
     pictures::Picture,
-    soften_panel,
+    punch_panel, shift_panel, soften_panel,
     sound_history::HistoryPicture,
     sound_panel::Shown,
     synth_panels::Panel,
@@ -46,7 +47,7 @@ const MOST_CELLS: usize = 9;
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 14] = [
+pub const EFFECTS: [(&str, &str); 17] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -61,6 +62,9 @@ pub const EFFECTS: [(&str, &str); 14] = [
     ("Cloud", cloud::ID),
     ("Halo", halo::ID),
     ("Smear", smear::ID),
+    ("Punch", punch::ID),
+    ("Chop", chop::ID),
+    ("Shift", shift::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -110,6 +114,13 @@ impl Choice {
             Self::Remove => ("Remove", true),
         }
     }
+}
+
+/// What only one kind of card has.
+pub enum Own {
+    Punch(punch_panel::Parts),
+    Shift(shift_panel::Parts),
+    Chop(chop_panel::Parts),
 }
 
 /// What someone asked for. Effects are given by their place on the track.
@@ -256,6 +267,8 @@ pub struct EffectCard {
     pub limiter: Option<limiter_panel::Parts>,
     /// The picture and button of Soften S.
     pub soften: Option<soften_panel::Parts>,
+    /// The meter of the thump, the line of a Shift or the steps of a Chop.
+    pub own: Option<Own>,
     /// The picture of a cloud.
     pub cloud: Option<WidgetId>,
     /// Dims the picture of an Echo or a Reverb while it makes way.
@@ -297,6 +310,7 @@ impl EffectCard {
         let (mut panel, mut points) = (None, None);
         let (mut compressor, mut soften) = (None, None);
         let (mut cloud, mut dimming) = (None, None);
+        let mut own = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -318,6 +332,21 @@ impl EffectCard {
                 let parts = limiter_panel::Parts::new(tree, card, device, &mut shown);
                 limiter = Some(parts.clone());
                 Body::Limiter(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == punch::ID => {
+                let parts = punch_panel::Parts::new(tree, card, device, &mut shown);
+                own = Some(Own::Punch(parts.clone()));
+                Body::Punch(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == shift::ID => {
+                let parts = shift_panel::Parts::new(tree, card, device, &mut shown);
+                own = Some(Own::Shift(parts.clone()));
+                Body::Shift(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == chop::ID => {
+                let parts = chop_panel::Parts::new(tree, card, device, &mut shown);
+                own = Some(Own::Chop(parts.clone()));
+                Body::Chop(Box::new(parts))
             }
             (Some(device), None) if &*device.id == soften_s::ID => {
                 let parts = soften_panel::Parts::new(tree, card, device, &mut shown);
@@ -399,6 +428,7 @@ impl EffectCard {
             compressor,
             limiter,
             soften,
+            own,
             cloud,
             dimming,
             on: true,
@@ -511,11 +541,26 @@ impl EffectCard {
         if let Some(parts) = &self.soften {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
+        match &self.own {
+            Some(Own::Shift(parts)) => changed |= parts.show(tree, &self.shown, effect.sound()),
+            Some(Own::Chop(parts)) => {
+                changed |= parts.show(tree, &self.shown, effect.sound(), color);
+            }
+            Some(Own::Punch(_)) | None => {}
+        }
         if let Some(picture) = self.cloud {
             let picture = tree.get_mut::<CloudPicture>(picture);
             changed |= picture.expect("this widget is the picture").show(color);
         }
         changed
+    }
+
+    /// The meter of the added low tone, on a Punch.
+    pub fn thump_meter(&self) -> Option<WidgetId> {
+        match &self.own {
+            Some(Own::Punch(parts)) => Some(parts.thump),
+            _ => None,
+        }
     }
 
     /// The picture of what was heard, if it has one.
@@ -601,6 +646,9 @@ impl EffectCard {
         if let Some(parts) = &self.soften {
             return Some(parts.hear);
         }
+        if let Some(Own::Chop(parts)) = &self.own {
+            return Some(parts.grid);
+        }
         match (&self.panel, &self.points) {
             (Some(panel), _) => panel.first(),
             (None, Some(points)) => Some(points.first()),
@@ -672,6 +720,11 @@ impl EffectCard {
             if let Some(edit) = edit {
                 return vec![edit];
             }
+        }
+        if let Some(Own::Chop(parts)) = &self.own
+            && let Some(edit) = parts.respond(id, action, effect)
+        {
+            return vec![edit];
         }
         let shown = &self.shown;
         shown.respond(id, action, sound, effect, |control| {

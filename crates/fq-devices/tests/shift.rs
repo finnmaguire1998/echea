@@ -107,8 +107,7 @@ fn a_tone_comes_out_at_the_asked_pitch_with_few_false_tones() {
             let values = [(SEMITONES, semitones), (FINE, cents), (MIX, 100.0)];
             let sound = both(sine(LONG, hertz, RATE));
             let out = played(&values, &sound, RATE).0;
-            let wanted =
-                hertz * ((f64::from(semitones) + f64::from(cents) / 100.0) / 12.0).exp2();
+            let wanted = hertz * ((f64::from(semitones) + f64::from(cents) / 100.0) / 12.0).exp2();
             let (pitch, false_db) = heard(&out, RATE);
             let off = 1_200.0 * (pitch / wanted).log2();
             let case = format!("{semitones} semitones {cents} cents on {hertz} Hz");
@@ -163,7 +162,11 @@ fn spread_takes_left_and_right_apart() {
     let sound = both(sine(LONG, 440.0, RATE));
     let together = played(&[(SEMITONES, 7.0)], &sound, RATE);
     assert_eq!(together.0, together.1);
-    let apart = played(&[(SEMITONES, 7.0), (SPREAD, 100.0), (MIX, 100.0)], &sound, RATE);
+    let apart = played(
+        &[(SEMITONES, 7.0), (SPREAD, 100.0), (MIX, 100.0)],
+        &sound,
+        RATE,
+    );
     let [left, right] = [&apart.0, &apart.1].map(|side| heard(side, RATE).0);
     let cents = 1_200.0 * (right / left).log2();
     assert!((cents - 20.0).abs() < 2.0, "{cents}");

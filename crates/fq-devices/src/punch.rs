@@ -224,7 +224,20 @@ impl Sound {
     }
 
     fn follow(&mut self, values: [f32; CONTROLS]) {
-        let [drive, shape, glue, crunch, snap, tail, soften, thump, note, ring, hear, mix] = values;
+        let [
+            drive,
+            shape,
+            glue,
+            crunch,
+            snap,
+            tail,
+            soften,
+            thump,
+            note,
+            ring,
+            hear,
+            mix,
+        ] = values;
         let hertz = 440.0 * ((note - 69.0) / 12.0).exp2();
         let [warm, strong, fuzz] = &mut self.shapes;
         let chosen = |place: f32| f32::from((shape - place).abs() < 0.5);
@@ -255,8 +268,7 @@ impl Sound {
         let seconds = ring / 1_000.0;
         if seconds != self.ring_seconds {
             self.ring_seconds = seconds;
-            self.low_level
-                .set_times(self.rate, 0.003, seconds / 6.9);
+            self.low_level.set_times(self.rate, 0.003, seconds / 6.9);
         }
     }
 

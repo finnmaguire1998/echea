@@ -13,10 +13,10 @@ use fq_ui::{
 };
 
 use crate::{
-    compressor_panel,
+    chop_panel, compressor_panel,
     control::{Block, CELL, CONTROL_GAP, Cell, MAIN_HEIGHT, ROW_GAP, drop_in, wrap},
     filter_panel::{Parts, TAB_ROW},
-    level, limiter_panel, soften_panel,
+    level, limiter_panel, punch_panel, shift_panel, soften_panel,
     song_area::draw_text,
     synth_cards::Core,
     track_list::shorten,
@@ -131,6 +131,12 @@ pub enum Body {
     Compressor(Box<compressor_panel::Parts>),
     /// A limiter's picture with its dials.
     Limiter(Box<limiter_panel::Parts>),
+    /// Punch's dials in named groups, with the meter of the thump.
+    Punch(Box<punch_panel::Parts>),
+    /// The interval of a Shift, above its dials.
+    Shift(Box<shift_panel::Parts>),
+    /// Chop's steps.
+    Chop(Box<chop_panel::Parts>),
     /// Soften S's picture with its button and dials.
     Soften(Box<soften_panel::Parts>),
     /// The waves of a synth, and how each note goes.
@@ -406,6 +412,18 @@ impl Card {
             }
             Body::Limiter(limiter) => {
                 let width = limiter.lay_out(ctx, top, shares.inside);
+                [width, width.max(header)]
+            }
+            Body::Punch(punch) => {
+                let width = punch.lay_out(ctx, top, shares.inside);
+                [width, width.max(header)]
+            }
+            Body::Shift(shift) => {
+                let width = shift.lay_out(ctx, top);
+                [width, width.max(header)]
+            }
+            Body::Chop(chop) => {
+                let width = chop.lay_out(ctx, top, shares.inside);
                 [width, width.max(header)]
             }
             Body::Soften(soften) => {

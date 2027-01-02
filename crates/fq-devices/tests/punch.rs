@@ -38,7 +38,9 @@ fn hits(seconds: f64, rate: f64) -> Vec<f32> {
 }
 
 fn highest(sound: &[f32]) -> f32 {
-    sound.iter().fold(0.0, |most, sample| most.max(sample.abs()))
+    sound
+        .iter()
+        .fold(0.0, |most, sample| most.max(sample.abs()))
 }
 
 fn energy(sound: &[f32]) -> f64 {
@@ -70,9 +72,7 @@ fn the_added_low_tone_is_at_the_pitch_of_its_note() {
             let late = &out[rate as usize..];
             let rises: Vec<f64> = (late.windows(2).enumerate())
                 .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
-                .map(|(i, pair)| {
-                    i as f64 + f64::from(-pair[0]) / f64::from(pair[1] - pair[0])
-                })
+                .map(|(i, pair)| i as f64 + f64::from(-pair[0]) / f64::from(pair[1] - pair[0]))
                 .collect();
             let turns = (rises.len() - 1) as f64;
             let hertz = turns * rate / (rises[rises.len() - 1] - rises[0]);
@@ -158,7 +158,10 @@ fn drive_crunch_and_softening_change_what_they_say() {
         let frequency = if value == DRIVE { 100.0 } else { 1_000.0 };
         let sound = both(sine(48_000, frequency, RATE));
         let out = played(&[(value, 100.0)], &sound, RATE).0;
-        assert!(size_of(&out[24_000..], 3.0 * frequency, RATE) > 0.01, "{value:?}");
+        assert!(
+            size_of(&out[24_000..], 3.0 * frequency, RATE) > 0.01,
+            "{value:?}"
+        );
     }
     let high = both(sine(48_000, 12_000.0, RATE));
     let soft = played(&[(SOFTEN, 100.0)], &high, RATE).0;
@@ -170,8 +173,17 @@ fn drive_crunch_and_softening_change_what_they_say() {
 #[test]
 fn glue_brings_loud_and_quiet_closer() {
     let level = |scale: f32| {
-        let sound = both(sine(48_000, 200.0, RATE).iter().map(|s| s * scale).collect());
-        size_of(&played(&[(GLUE, 1.0)], &sound, RATE).0[24_000..], 200.0, RATE)
+        let sound = both(
+            sine(48_000, 200.0, RATE)
+                .iter()
+                .map(|s| s * scale)
+                .collect(),
+        );
+        size_of(
+            &played(&[(GLUE, 1.0)], &sound, RATE).0[24_000..],
+            200.0,
+            RATE,
+        )
     };
     let apart = db(level(1.0) / level(0.1));
     println!("20 dB apart comes out {apart:.1} dB apart");

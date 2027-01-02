@@ -45,7 +45,11 @@ impl Follower {
     /// Takes the next level, from 0 up, and returns where it is. Real-time safe.
     #[inline]
     pub fn next(&mut self, level: f32) -> f32 {
-        let pace = if level > self.at { self.rise } else { self.fall };
+        let pace = if level > self.at {
+            self.rise
+        } else {
+            self.fall
+        };
         self.at += pace * (level - self.at);
         // Numbers extremely close to 0 can slow the processor down.
         if self.at < 1e-12 {

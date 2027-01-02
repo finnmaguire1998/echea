@@ -84,7 +84,7 @@ impl Step {
 }
 
 /// The control of the step at this place, from 0. Saved songs store it.
-pub fn step_id(place: usize) -> ParameterId {
+pub const fn step_id(place: usize) -> ParameterId {
     ParameterId(FIRST_STEP + place as u32)
 }
 
@@ -316,7 +316,13 @@ impl Sound {
 
     /// Changes the sound in place. The first sample is `start` steps into the song, each
     /// sample goes `each` steps on, and a stopped song plays everything as it comes.
-    fn render(&mut self, left: &mut [f32], right: &mut [f32], playing: bool, [start, each]: [f64; 2]) {
+    fn render(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        playing: bool,
+        [start, each]: [f64; 2],
+    ) {
         let fade = (FADE_SECONDS * self.rate).max(1.0);
         let change = 1.0 / (CHANGE_SECONDS * self.rate).max(1.0);
         let wanted = if playing { self.wanted } else { Pattern::NONE };
@@ -428,7 +434,12 @@ impl Device for Chop {
                 // In steps, which are a quarter of a beat each.
                 let each = bpm.max(1.0) / 60.0 / sound.rate * 4.0;
                 let time = [position * 4.0 + done as f64 * each, each];
-                sound.render(&mut left[done..frame], &mut right[done..frame], playing, time);
+                sound.render(
+                    &mut left[done..frame],
+                    &mut right[done..frame],
+                    playing,
+                    time,
+                );
             }
             done = frame;
             if let DeviceEvent::SetParameter { id, value } = event {

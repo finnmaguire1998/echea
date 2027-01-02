@@ -107,6 +107,7 @@ impl Control {
     }
 }
 
+#[derive(Clone)]
 pub enum Cell {
     /// A large dial.
     Main(WidgetId),
