@@ -9,6 +9,7 @@
 mod arrange;
 mod arrange_sound;
 mod change_key;
+mod chord_name;
 mod clip;
 mod effect;
 mod history;
@@ -33,6 +34,7 @@ use fq_time::{TICKS_PER_QUARTER, Tempo};
 pub use arrange::{Placed, What};
 pub use arrange_sound::{PlacedSound, WhatSound};
 pub use change_key::{OutOfRange, change_key, semitones};
+pub use chord_name::played_name;
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
 pub use history::{History, StepId};

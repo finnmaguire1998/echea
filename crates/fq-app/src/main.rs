@@ -1075,6 +1075,9 @@ impl ApplicationHandler<Message> for App {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
                 let events = pane.input.translate(event, scale, Instant::now());
                 let held = pane.input.held();
+                if let WindowEvent::ModifiersChanged(held) = &event {
+                    self.studio.set_shift(held.state().shift_key());
+                }
                 for event in events {
                     self.take_input(place, event);
                 }

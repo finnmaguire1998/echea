@@ -316,6 +316,8 @@ mod tests {
                     }
                     DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::MoveNote { .. }
                     | DeviceEvent::Cut => {
                         panic!("a song without these sends none")

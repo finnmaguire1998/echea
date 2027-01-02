@@ -48,6 +48,7 @@ use crate::{
 
 mod actions;
 mod crowding;
+mod from_keys;
 mod grow;
 mod in_key;
 mod keyboard;
@@ -216,6 +217,8 @@ pub enum NoteAction {
     StretchShorter,
     /// Chosen notes, or all of them, move on to the key.
     ToKey,
+    /// Switches "Pitch from keys" on or off.
+    PitchFromKeys,
     Fit,
     /// Only in the menu while its button does not fit.
     Quantise,
@@ -245,7 +248,7 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::ChooseAll,
         Self::Choose,
         Self::ChooseRow,
@@ -267,6 +270,7 @@ impl NoteAction {
         Self::PlayChosen,
         Self::ShowOthers,
         Self::SwitchPart,
+        Self::PitchFromKeys,
         Self::OpenUp,
         Self::MarkCrowded,
         Self::Tidy,
@@ -457,6 +461,9 @@ pub struct PianoRoll {
     /// The part of the faint note that the pointer went down on, until it goes up.
     behind_press: Option<(TrackId, ClipId)>,
     asked_part: Option<(TrackId, ClipId)>,
+    /// Each key that is played gives its pitch to the chosen notes.
+    from_keys: bool,
+    pitching: Option<from_keys::Pitching>,
     /// Loudness that is being changed with the pointer, and what to go back to.
     loudness: Option<(velocity::Drag, Before)>,
     /// What the pedal and each wheel do, in the order of [`MoveKind::ALL`].
@@ -693,6 +700,8 @@ impl PianoRoll {
             behind: Vec::new(),
             behind_press: None,
             asked_part: None,
+            from_keys: false,
+            pitching: None,
         };
         roll.show(song);
         roll.first_middle = Some(roll.middle_of_notes());

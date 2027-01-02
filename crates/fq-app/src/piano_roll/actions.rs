@@ -38,6 +38,7 @@ impl PianoRoll {
                 .any(|(_, moves)| moves.count() > 0),
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
+            NoteAction::PitchFromKeys => !self.is_drums(),
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
@@ -64,6 +65,7 @@ impl PianoRoll {
                 | NoteAction::ShowOthers
                 | NoteAction::PlayChosen
                 | NoteAction::Choose
+                | NoteAction::PitchFromKeys
         ) {
             self.anchor = None;
         }
@@ -161,6 +163,7 @@ impl PianoRoll {
             NoteAction::AddRow => self.choose_row(self.pitch, true),
             NoteAction::ShowOthers => self.show_others = !self.show_others,
             NoteAction::SwitchPart => self.ask_for_part(),
+            NoteAction::PitchFromKeys => self.set_pitches_from_keys(!self.from_keys),
             // The studio does these.
             NoteAction::Reshape
             | NoteAction::Tidy

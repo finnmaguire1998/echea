@@ -150,7 +150,7 @@ const DRUM_ROWS: &str = "Drum tracks show every drum.";
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
 pub fn note_items(
     folded: [bool; 2],
-    [marks, others]: [bool; 2],
+    ticks: [bool; 3],
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
@@ -164,11 +164,11 @@ pub fn note_items(
         let mut item = with_keys(MenuItem::new(name), ActionId::Note(action), shortcuts);
         let starts_tools =
             action == NoteAction::Quantise || action == NoteAction::Reshape && !folded[0];
-        if action == NoteAction::MarkCrowded {
-            item = item.ticked(marks);
-        }
-        if action == NoteAction::ShowOthers {
-            item = item.ticked(others);
+        match action {
+            NoteAction::MarkCrowded => item = item.ticked(ticks[0]),
+            NoteAction::PitchFromKeys => item = item.ticked(ticks[1]),
+            NoteAction::ShowOthers => item = item.ticked(ticks[2]),
+            _ => {}
         }
         let starts_group = matches!(
             action,
@@ -333,6 +333,7 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::SwitchOff => "Switch off",
         NoteAction::Join => "Join",
         NoteAction::ToKey => "Move to the key",
+        NoteAction::PitchFromKeys => "Pitch from keys",
         NoteAction::OctaveUp => "Octave up",
         NoteAction::OctaveDown => "Octave down",
         NoteAction::StretchLonger => "Stretch longer",
@@ -496,6 +497,14 @@ impl<O: Output> Studio<O> {
             ActionId::Expand => {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
+            }
+            ActionId::NameChords => {
+                let on = self.played_name.is_on();
+                return either(
+                    on,
+                    "Stop naming the chords you play",
+                    "Name the chords you play",
+                );
             }
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
@@ -813,6 +822,8 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Note(note) if self.acts_on_clips(action) => self.can_arrange(note),
             ActionId::Note(action) => {
+                let recording = self.live.is_recording();
+                let records = recording && action == NoteAction::PitchFromKeys;
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
@@ -829,6 +840,8 @@ impl<O: Output> Studio<O> {
                     NoteAction::SwitchPart => "Show other tracks first.",
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
+                    NoteAction::PitchFromKeys if roll.is_drums() => "Drums have no pitch.",
+                    NoteAction::PitchFromKeys => "Stop recording first.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
@@ -853,7 +866,7 @@ impl<O: Output> Studio<O> {
                     NoteAction::Row(_) => "That row has no hits.",
                     _ => CHOOSE,
                 };
-                (roll.can(action), reason)
+                (roll.can(action) && !records, reason)
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
@@ -1414,6 +1427,7 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::NameChords => self.played_name.switch(self.folder.as_deref()),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),

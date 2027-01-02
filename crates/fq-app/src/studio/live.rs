@@ -63,7 +63,9 @@ const TAP: Duration = Duration::from_millis(30);
 
 /// Marks the keys of notes that are held in the note view. Like other previews, they are not
 /// remembered or recorded.
-const ROLL_KEYS: u64 = 1 << 62;
+// Not the bit of `LiveKey::JOINS`, which the engine reads.
+const ROLL_KEYS: u64 = 1 << 61;
+const _: () = assert!(ROLL_KEYS & LiveKey::JOINS == 0);
 
 struct Held {
     source: Source,
@@ -392,10 +394,17 @@ impl<O: Output> Studio<O> {
     fn start_live_at(&mut self, source: Source, pitch: u8, velocity: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
-        let mut key = LiveKey(self.live.next_key);
-        if matches!(source, Source::Roll) {
-            key.0 |= ROLL_KEYS;
+        // With Shift, the note joins or leaves an arpeggio that keeps going. While keys give
+        // pitches to notes, Shift is for that. A press in the note view is not a key, and
+        // Shift there is for choosing notes.
+        let in_view = matches!(source, Source::Roll);
+        let pitches = self.roll().takes_pitches() && self.roll().has_chosen();
+        let joins = self.shift && !pitches && !in_view;
+        let mut mark = if joins { LiveKey::JOINS } else { 0 };
+        if in_view {
+            mark |= ROLL_KEYS;
         }
+        let key = LiveKey(self.live.next_key | mark);
         self.live.next_key = self.live.next_key.wrapping_add(1);
         let action = LiveAction::Start { pitch, velocity };
         let note = LiveNote {
@@ -406,6 +415,9 @@ impl<O: Output> Studio<O> {
         if self.sound.play_live(note, self.history.song()) {
             self.live.held.push(Held { source, key, pitch });
             self.show_played(pitch);
+        }
+        if !in_view {
+            self.pitch_from_key(pitch);
         }
     }
 
@@ -549,6 +561,7 @@ impl<O: Output> Studio<O> {
             // The app is closing, or it is already known that there is no sound.
             self.stop_recording();
         }
+        self.stop_pitching_to_record();
     }
 
     pub(super) fn stop_recording(&mut self) {
@@ -601,6 +614,9 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        if let LiveAction::Start { pitch, .. } = note.action {
+                            self.pitch_from_key(pitch);
+                        }
                     }
                     let rubs = match played {
                         Played::Note { note, place } => self.live.rub.played(track, note, place),

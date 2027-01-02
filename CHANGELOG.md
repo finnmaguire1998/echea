@@ -41,6 +41,8 @@ The first version. It runs on macOS.
 - Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Write a melody by clicking steps, and show only the note rows a part uses.
+- Turn a drum row round, fill it every few steps or clear it, from a right-click on its name.
+- Type a note's start, length, pitch and loudness, and tidy away double hits and very short notes.
 - Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
@@ -52,6 +54,9 @@ The first version. It runs on macOS.
 - Add a second note above or below each one, for octaves, fifths and thirds.
 - Choose notes that are alike, such as every second kick, and click a row's name to choose the row.
 - See other tracks' notes behind yours, and play only the chosen notes.
+- See the name of the chord you play.
+- Give chosen notes a new pitch by playing a key.
+- Change an arpeggio that keeps going, one note at a time, and choose where it starts, how often each note plays and how it fades.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
