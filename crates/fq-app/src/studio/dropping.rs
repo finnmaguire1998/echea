@@ -39,9 +39,18 @@ pub struct Hovering {
 pub struct Silent {
     /// Of the track or pad.
     name: String,
-    is_pad: bool,
+    what: What,
     sound: String,
     trouble: Trouble,
+}
+
+/// What has a sound that cannot be played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    Track,
+    Pad,
+    /// A file on the timeline. The rest of its track may be heard.
+    File,
 }
 
 impl<O: Output> Studio<O> {
@@ -490,6 +499,18 @@ impl<O: Output> Studio<O> {
             let (sound, name) = (drop::short(&sound.name), drop::short(name));
             Some(format!("“{sound}” is {word}, so “{name}” is silent."))
         })
+        .or_else(|| {
+            song.tracks().find_map(|(_, track)| {
+                let mut files = track.sound_clips().map(|(_, clip)| &clip.sound);
+                let (sound, trouble) =
+                    files.find_map(|sound| Some((sound, trouble(&sound.file)?)))?;
+                let (word, sound) = (trouble.word(), drop::short(&sound.name));
+                let name = drop::short(&track.info().name);
+                Some(format!(
+                    "“{sound}” is {word}, so “{name}” plays without it."
+                ))
+            })
+        })
     }
 }
 
@@ -564,11 +585,11 @@ fn refused_text(batch: &Batch) -> Option<String> {
 
 /// The tracks and pads that would be heard if their sound could be played.
 fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<Silent> {
-    let silent = |name: &str, zone: Option<&Zone>, is_pad| {
+    let silent = |name: &str, zone: Option<&Zone>, what| {
         let sound = &zone?.sound;
         Some(Silent {
             name: name.to_owned(),
-            is_pad,
+            what,
             sound: sound.name.clone(),
             trouble: trouble(&sound.file)?,
         })
@@ -577,6 +598,19 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
     let mut all = Vec::new();
     for (_, track) in song.tracks() {
         let info = track.info();
+        if is_loud(info.muted, info.volume_db) {
+            let mut seen = BTreeSet::new();
+            let files = track.sound_clips().map(|(_, clip)| &clip.sound);
+            let files = files.filter(|sound| seen.insert(&sound.file));
+            all.extend(files.filter_map(|sound| {
+                Some(Silent {
+                    name: sound.name.clone(),
+                    what: What::File,
+                    sound: sound.name.clone(),
+                    trouble: trouble(&sound.file)?,
+                })
+            }));
+        }
         let played: BTreeSet<_> = track
             .clips()
             .flat_map(|(_, clip)| clip.notes())
@@ -585,13 +619,13 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
         if played.is_empty() || !is_loud(info.muted, info.volume_db) {
             continue;
         }
-        all.extend(silent(&info.name, track.zone(), false));
+        all.extend(silent(&info.name, track.zone(), What::Track));
         if let Some(recorded) = track.recorded()
             && let Some(Lost::All(trouble)) = recordings_lost(recorded, &trouble)
         {
             all.push(Silent {
                 name: info.name.clone(),
-                is_pad: false,
+                what: What::Track,
                 sound: recorded.name.clone(),
                 trouble,
             });
@@ -599,7 +633,7 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
         all.extend(track.pads().filter_map(|(_, pad)| {
             let info = pad.info();
             let is_heard = played.contains(&info.note) && is_loud(info.muted, info.volume_db);
-            silent(&info.name, pad.zone().filter(|_| is_heard), true)
+            silent(&info.name, pad.zone().filter(|_| is_heard), What::Pad)
         }));
     }
     all
@@ -619,14 +653,23 @@ fn trouble_of(silent: &[Silent]) -> Option<&'static str> {
 /// What to say about an export that left something out.
 pub fn exported_text(silent: &[Silent]) -> Option<String> {
     let word = trouble_of(silent)?;
+    let count = |what| silent.iter().filter(|one| one.what == what).count();
+    let (pads, files) = (count(What::Pad), count(What::File));
     Some(match silent {
+        [one] if files > 0 => format!(
+            "Exported without “{}”, because it is {word}.",
+            drop::short(&one.name)
+        ),
+        _ if files == silent.len() => {
+            format!("Exported without {files} sound files, because they are {word}.")
+        }
         [one] => format!(
             "Exported, but “{}” is silent: its sound is {word}.",
             drop::shorter(&one.name)
         ),
         _ => {
-            let pads = silent.iter().filter(|one| one.is_pad).count();
             let what = match pads {
+                _ if files > 0 => "tracks, pads and sound files",
                 0 => "tracks",
                 pads if pads == silent.len() => "pads",
                 _ => "tracks and pads",
@@ -641,17 +684,28 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
 
 /// The longest of each thing that can be said about an export that left something out.
 #[cfg(test)]
-pub fn silent_examples(name: &str) -> [String; 2] {
-    let silent = |is_pad, trouble| Silent {
+pub fn silent_examples(name: &str) -> [String; 5] {
+    let silent = |what, trouble| Silent {
         name: name.into(),
-        is_pad,
+        what,
         sound: name.into(),
         trouble,
     };
-    let one = [silent(false, Trouble::Damaged)];
-    let mut many = vec![silent(false, Trouble::Missing); 10];
-    many.extend(vec![silent(true, Trouble::Damaged); 10]);
-    [&one[..], &many].map(|silent| exported_text(silent).expect("something is silent"))
+    let (missing, damaged) = (Trouble::Missing, Trouble::Damaged);
+    let some = |what| {
+        let mut some = vec![silent(what, missing); 10];
+        some.extend(vec![silent(what, damaged); 10]);
+        some
+    };
+    let mixed = [some(What::Track), some(What::Pad), some(What::File)].concat();
+    [
+        vec![silent(What::Track, damaged)],
+        vec![silent(What::File, damaged)],
+        [some(What::Track), some(What::Pad)].concat(),
+        some(What::File),
+        mixed,
+    ]
+    .map(|silent| exported_text(&silent).expect("something is silent"))
 }
 
 /// Why there is nothing to export, if that is because of sounds that cannot be played.

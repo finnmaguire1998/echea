@@ -23,18 +23,23 @@ objc2-app-kit = { version = "0.2.2", features = [
     "NSAccessibility",
     "NSAlert",
     "NSApplication",
+    "NSAttributedString",
     "NSButton",
     "NSCell",
+    "NSColor",
     "NSControl",
     "NSEvent",
+    "NSFont",
     "NSMenu",
     "NSMenuItem",
     "NSOpenPanel",
     "NSPanel",
+    "NSParagraphStyle",
     "NSPasteboard",
     "NSResponder",
     "NSSavePanel",
     "NSSharingService",
+    "NSText",
     "NSView",
     "NSWindow",
     "NSWorkspace",
@@ -66,7 +71,13 @@ objc2-foundation = { version = "0.2.2", features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { version = "0.2.2", features = ["NSGraphics", "NSGraphicsContext"] }
+objc2-app-kit = { version = "0.2.2", features = [
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSTextField",
+    "NSTextStorage",
+    "NSTextView",
+] }
 objc2-foundation = { version = "0.2.2", features = ["NSRunLoop"] }
 
 # Windows and menus may only be used on the main thread, which the usual test runner
