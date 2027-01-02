@@ -3485,8 +3485,11 @@ mod tests {
         (playback, sound)
     }
 
+    /// The sound that went out, the sound that was kept, and its bar lines.
+    type HeardAndKept = (Vec<f32>, Vec<f32>, Vec<(u64, bool)>);
+
     /// Plays a loop and a bit of two tracks, and returns what was heard and what was kept.
-    fn heard_and_kept(song: &Song, metronome: bool, count: i64) -> (Vec<f32>, Vec<f32>, Vec<u64>) {
+    fn heard_and_kept(song: &Song, metronome: bool, count: i64) -> HeardAndKept {
         let mut playback = playback(RATE, 256, synth);
         let recent = Recent::new(RATE);
         playback.band.keep_recent(Arc::clone(&recent));
@@ -3510,7 +3513,9 @@ mod tests {
         // A bar is four beats, at 173 beats a minute.
         let bar = 4.0 * 60.0 / 173.0 * f64::from(RATE);
         assert!(bars.len() >= 3);
-        for (line, place) in bars.iter().enumerate() {
+        for (line, (place, whole)) in bars.iter().enumerate() {
+            // Also over the end of the loop.
+            assert_eq!(*whole, line > 0, "{bars:?}");
             assert!((*place as f64 - line as f64 * bar).abs() <= 1.0, "{bars:?}");
         }
         let (clicking, kept, _) = heard_and_kept(&song, true, 0);
@@ -3534,7 +3539,7 @@ mod tests {
         let (plain, _, _) = heard_and_kept(&song, false, 0);
         // What is kept begins with the block in which the count ends, and its first bar line
         // is where the song starts.
-        let start = bars[0] as usize;
+        let start = bars[0].0 as usize;
         assert!(start < 256, "{start}");
         let sounds = |sound: &[f32]| sound.iter().position(|sample| *sample != 0.0).unwrap();
         assert!(sounds(&kept).abs_diff(start + sounds(&plain)) <= 1);
