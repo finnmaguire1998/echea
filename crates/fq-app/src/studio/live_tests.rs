@@ -13,6 +13,7 @@ use super::{
     tests::Test,
     *,
 };
+use crate::export::HELD;
 use crate::keys::Letter;
 use crate::sound::fragile::BROKEN;
 
@@ -214,7 +215,9 @@ fn a_note_held_while_recording_is_in_the_export() {
     assert!(matches!(request, Some(Request::ChoosePlace { .. })));
     // The sound carries on while the user chooses.
     t.wait(STEP);
+    HELD.set(true);
     t.reply(Reply::Path(Some(folder.join("Recorded.wav"))));
+    HELD.set(false);
     assert!(t.studio.export.is_some());
     assert_eq!(t.all_notes().len(), 2);
     // The file has what the song had when it started, and not what comes later.
