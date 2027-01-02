@@ -15,7 +15,7 @@ use fq_model::{Song, SoundFile};
 
 use crate::{Fingerprint, project::sync_folder, safe_file};
 
-const FOLDER: &str = "media";
+pub(crate) const FOLDER: &str = "media";
 /// The largest file, in bytes. The app cannot read sound from a larger one.
 const MOST_BYTES: u64 = 512 << 20;
 /// How much of a file is copied at a time.
@@ -212,7 +212,7 @@ impl Media {
 
     /// Copies a sound from the newest of the earlier folders that has it whole. Returns whether
     /// there was one. With `strict`, this fails if one of them is there but cannot be opened.
-    fn fetch(&self, file: &str, strict: bool) -> io::Result<bool> {
+    pub(crate) fn fetch(&self, file: &str, strict: bool) -> io::Result<bool> {
         for from in &self.earlier {
             if !lock(&from.shared.held).contains_key(file) {
                 match from.open_file(file) {

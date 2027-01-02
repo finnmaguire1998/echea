@@ -16,10 +16,18 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
+use fq_format::{
+    EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version,
+    second_copy::original_of,
+};
 use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track};
 
-use crate::{drop::Over, export, recent_file, starter};
+use crate::{
+    drop::Over,
+    export, recent_file,
+    second_copy::{News, SecondCopy},
+    starter,
+};
 
 /// How long to wait before the journal is forced to the disk again.
 const DISK_REST: Duration = Duration::from_millis(200);
@@ -49,6 +57,12 @@ pub const NAME_TAKEN: [&str; 2] = [
     "Choose another name.",
 ];
 
+/// What the window about second copies says, and offers.
+const SECOND_COPY: &str = "Keep a second copy of every song";
+const SECOND_COPY_WHY: &str = "Choose another disk or folder, and each save also writes the song \
+    there, so that a lost or broken disk does not take your songs with it.";
+const SECOND_COPY_BUTTONS: &[&str] = &["Choose a folder…", "Cancel", "Off"];
+
 /// Something the window should do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -65,6 +79,8 @@ pub enum Request {
     },
     /// Let the user choose a folder of sounds. Reply with its path.
     ChooseSoundFolder,
+    /// Let the user choose where second copies go. Reply with its path.
+    ChooseCopyFolder,
     /// Let the user choose a file of recorded instruments. Reply with its path.
     ChoosePack,
     /// Let the user choose a MIDI file. Reply with its path.
@@ -112,6 +128,9 @@ enum Waiting {
     /// Which sound files to use, and the track whose sound to replace, if any.
     Sounds(Option<Over>),
     SoundFolder,
+    /// Where second copies go, or nowhere.
+    SecondCopy,
+    CopyFolder,
     Pack,
     Midi,
     /// Where to save this MIDI file.
@@ -152,6 +171,10 @@ pub struct Files {
     place: Option<PathBuf>,
     /// A damaged project that the song came from. It must not be replaced.
     original: Option<PathBuf>,
+    /// The name of the song that was opened from its second copy, until it is saved.
+    copy_name: Option<String>,
+    /// The second copy of each song.
+    pub(crate) second: SecondCopy,
     /// The project that the song is an earlier save of, until it is saved.
     earlier_of: Option<PathBuf>,
     /// The earlier saves, newest first. Kept here because reading them takes the disk.
@@ -215,6 +238,8 @@ impl Files {
             sounds: None,
             place: None,
             original: None,
+            copy_name: None,
+            second: SecondCopy::new(folder),
             earlier_of: None,
             earlier: Vec::new(),
             chosen: None,
@@ -278,7 +303,9 @@ impl Files {
     /// The name of the open project.
     pub fn name(&self) -> String {
         let name = self.place.as_ref().and_then(|place| place.file_stem());
-        name.map_or("Untitled".into(), |name| name.to_string_lossy().into())
+        let name = name.map(|name| name.to_string_lossy().into_owned());
+        let name = name.or_else(|| self.copy_name.clone());
+        name.unwrap_or_else(|| "Untitled".into())
     }
 
     /// Which song is open, for remembering how it is viewed.
@@ -551,6 +578,7 @@ impl Files {
     /// The app is closing and nothing more can be asked. Unsaved edits stay in
     /// the journal, and are offered when the app starts again.
     pub fn close(&mut self, song: &Song) {
+        self.second.close();
         if self.is_saved(song) {
             self.forget_current();
             if let Some(private) = self.private.take() {
@@ -628,6 +656,59 @@ impl Files {
     /// The files that were chosen and what they are for, once.
     pub fn take_chosen_sounds(&mut self) -> Option<(Vec<PathBuf>, Option<Over>)> {
         self.chosen_sounds.take()
+    }
+
+    /// Asks where second copies go. Does nothing if something else is being asked.
+    pub fn ask_about_second_copy(&mut self) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::SecondCopy);
+            let now = match self.second.folder() {
+                Some(folder) => format!("Copies go to:\n{}", folder.display()),
+                None => "It is off.".into(),
+            };
+            self.requests.push_back(Request::Ask {
+                title: SECOND_COPY.into(),
+                detail: format!("{SECOND_COPY_WHY}\n\n{now}"),
+                buttons: SECOND_COPY_BUTTONS,
+            });
+        }
+    }
+
+    fn choose_copy_folder(&mut self, folder: Option<PathBuf>) {
+        // A song's own files are all that belong in its folder.
+        if let Some(folder) = &folder
+            && is_in_project(&folder.join("copy"))
+        {
+            return self.tell(
+                "Choose another folder",
+                "This folder is an Echea song, and only the song’s own files belong in it.",
+            );
+        }
+        if let Err(error) = self.second.choose(folder) {
+            self.tell("The second copy could not be set up", &format!("{error}."));
+        }
+    }
+
+    /// Takes in what the second copy has to say. Returns what to show on the status line.
+    pub fn follow_second_copy(&mut self) -> Option<String> {
+        let mut status = None;
+        // The others wait until the user can read them.
+        while self.waiting.is_none()
+            && let Some(news) = self.second.news()
+        {
+            match news {
+                News::Away(disk) => {
+                    status = Some(format!(
+                        "Saved. The second copy will follow when “{disk}” is back."
+                    ));
+                }
+                News::Failed { song, why } => self.tell(
+                    &format!("The second copy of “{song}” could not be made"),
+                    &format!("The song itself is safe.\n\n{why}"),
+                ),
+            }
+        }
+        status
     }
 
     /// Asks for a MIDI file. Does nothing if something else is being asked.
@@ -791,6 +872,12 @@ impl Files {
             (Waiting::MidiPlace(file), Reply::Path(Some(path))) => self.save_midi(path, &file),
             (Waiting::Midi, Reply::Paths(paths)) => self.midi = paths.into_iter().next(),
             (Waiting::SoundFolder, Reply::Path(Some(path))) => self.sound_folder = Some(path),
+            (Waiting::SecondCopy, Reply::Button(0)) => {
+                self.waiting = Some(Waiting::CopyFolder);
+                self.requests.push_back(Request::ChooseCopyFolder);
+            }
+            (Waiting::SecondCopy, Reply::Button(2)) => self.choose_copy_folder(None),
+            (Waiting::CopyFolder, Reply::Path(Some(path))) => self.choose_copy_folder(Some(path)),
             (Waiting::Pack, Reply::Path(Some(path))) => self.pack = Some(path),
             (Waiting::Sounds(over), Reply::Paths(paths)) if !paths.is_empty() => {
                 self.chosen_sounds = Some((paths, over));
@@ -913,6 +1000,13 @@ impl Files {
             return false;
         }
         let here = self.place.as_ref().is_some_and(|p| same(p, &place));
+        if !here && original_of(&place).is_some() {
+            self.tell(
+                "Choose another place",
+                "That song is a second copy, which Echea keeps up to date itself.",
+            );
+            return false;
+        }
         // A song that already has a place stays there, so this is another one.
         let from = self.place.as_ref().or(self.earlier_of.as_ref());
         let identity = match from {
@@ -940,6 +1034,8 @@ impl Files {
         self.remember(Some(&place));
         self.recent = recent_file::add(self.own_folder.as_deref(), &place);
         self.end_first_time();
+        self.second.saved(&place);
+        self.copy_name = None;
         self.place = Some(place);
         self.original = None;
         self.identity = identity;
@@ -960,6 +1056,9 @@ impl Files {
             self.tell("The project could not be opened", FROM_BEFORE);
             return None;
         }
+        if let Some(first) = original_of(path) {
+            return self.open_copy(path, &first);
+        }
         let opened = match Project::open(path) {
             Ok(opened) => opened,
             Err(error) => {
@@ -968,6 +1067,38 @@ impl Files {
             }
         };
         self.open_found(path, opened)
+    }
+
+    /// Opens a second copy as a song that has not been saved anywhere, so that nothing is
+    /// ever saved into it.
+    fn open_copy(&mut self, path: &Path, first: &Path) -> Option<Song> {
+        let opened = match Project::read_saved(path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.tell("The project could not be opened", &error.to_string());
+                return None;
+            }
+        };
+        self.end_first_time();
+        self.forget_current();
+        self.identity = opened.identity;
+        self.start_untitled(&opened.song, Some(opened.media));
+        if let Some(private) = &self.private {
+            private.write(EARLIER_OF, Some(path));
+        }
+        self.earlier_of = Some(path.to_owned());
+        self.copy_name = name_of_first(path);
+        self.look_for_earlier();
+        let mut detail = format!(
+            "The first one is here:\n{}\n\nSaving this one asks for a new place.",
+            first.display()
+        );
+        if !opened.problems.is_empty() {
+            let listed = opened.problems.len().min(LISTED);
+            detail += &format!("\n\n{}", opened.problems[..listed].join("\n"));
+        }
+        self.tell("This is a second copy", &detail);
+        Some(opened.song)
     }
 
     /// Opens the song that was open last, or the starter loop, if it is not too late
@@ -1096,6 +1227,7 @@ impl Files {
                 self.original = place;
             }
         }
+        self.copy_name = self.earlier_of.as_deref().and_then(name_of_first);
         self.look_for_earlier();
         self.tell_problems(&opened.problems);
         Some(song)
@@ -1213,6 +1345,7 @@ impl Files {
         self.sounds = None;
         self.place = None;
         self.original = None;
+        self.copy_name = None;
         self.earlier_of = None;
         self.earlier.clear();
         self.problem = None;
@@ -1279,6 +1412,12 @@ impl Files {
     }
 }
 
+/// The name of the song that a second copy was made from, if this folder is one.
+fn name_of_first(copy: &Path) -> Option<String> {
+    let first = original_of(copy)?;
+    Some(first.file_stem()?.to_string_lossy().into_owned())
+}
+
 /// Whether anything has this name.
 fn is_there(place: &Path) -> bool {
     place.symlink_metadata().is_ok()
@@ -1317,7 +1456,7 @@ fn keep_copy(place: &Path, song: &Song, sounds: Option<&Media>) -> Result<(), Op
 
 /// The name of the disk that a path is on, if that disk is not connected. The Mac puts
 /// other disks under `/Volumes`.
-fn unconnected_disk(place: &Path) -> Option<String> {
+pub fn unconnected_disk(place: &Path) -> Option<String> {
     let volumes = Path::new("/Volumes");
     let disk = place.strip_prefix(volumes).ok()?.components().next()?;
     let there = volumes.join(disk).is_dir();

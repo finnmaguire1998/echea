@@ -15,6 +15,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - "Use this song for new songs", in the song menu, the File menu or Find, keeps a copy of the song and its sounds. New then starts from that copy, until you choose "Start new songs blank again".
 - Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
 - The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
+- "Second copy…", in the File menu, the song menu or Find, takes another disk or folder. Each save then also writes the song there, with its sounds and earlier saves, without making you wait. If the disk is not there, the copy follows when it is back. A copy that you open says where the first one is, and saving it asks for a new place.
 - Each save that changes something keeps the song as it was before, up to 10 times. "Earlier saves", in the song menu or in Find, lists them by date and time. The one you choose opens as an unsaved song, with its sounds.
 - If part of a project is damaged, the app says what could not be used and leaves the damaged project as it was.
 - Undo (⌘Z) and redo (⇧⌘Z) your edits.

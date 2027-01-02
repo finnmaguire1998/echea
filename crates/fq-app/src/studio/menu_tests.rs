@@ -190,6 +190,7 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::Open,
         ActionId::Save,
         ActionId::SaveAs,
+        ActionId::SecondCopy,
         ActionId::UseAsStart,
         ActionId::ImportMidi,
     ];
