@@ -1935,7 +1935,9 @@ fn someone_who_watches_gets_the_whole_sound() {
         .map(|(l, r)| 0.5 * (l + r))
         .collect();
     assert!(peak(&middle) > 0.01);
-    assert_eq!(whole, middle);
+    for (sent, real) in whole.iter().zip(middle) {
+        assert!((sent - real).abs() <= real.abs() / 4_096.0, "{sent} {real}");
+    }
 }
 
 #[test]

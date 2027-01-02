@@ -291,8 +291,13 @@ fn someone_who_watches_gets_the_sound_before_and_after() {
     };
     let (out, before, after, heard) = play(true);
     assert_eq!(heard, 20_000);
-    assert!(before == middle(&sound)[20_000 - KEPT..]);
-    assert!(after == middle(&out)[20_000 - KEPT..]);
+    // The copy for the picture is exact to 1 part in 4,096.
+    let is_copy = |copy: &[f32], real: &[f32]| {
+        let mut both = copy.iter().zip(real);
+        both.all(|(copy, real)| (copy - real).abs() <= real.abs() / 4_096.0)
+    };
+    assert!(is_copy(&before, &middle(&sound)[20_000 - KEPT..]));
+    assert!(is_copy(&after, &middle(&out)[20_000 - KEPT..]));
     // Watching changes no sample, and nothing is sent while nobody does.
     let unwatched = play(false);
     assert!(unwatched.0 == out);

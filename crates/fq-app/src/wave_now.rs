@@ -396,7 +396,6 @@ mod tests {
         TimedEvent, Transport,
     };
     use fq_engine::plan::StereoMut;
-    use fq_engine::scope::KEPT_WHOLE;
 
     use super::*;
 
@@ -445,7 +444,7 @@ mod tests {
             });
             let scope = self.synth.scope().unwrap();
             NoteNow::read(&scope).is_some_and(|note| {
-                let from = (self.rate, KEPT_WHOLE);
+                let from = (self.rate, scope.kept());
                 self.wave
                     .follow((note.hertz, note.note), from, 1.0 / 60.0, |whole| {
                         scope.read_whole(whole)
@@ -633,7 +632,7 @@ mod tests {
             let mut times: Vec<_> = (0..500)
                 .map(|_| {
                     let start = Instant::now();
-                    let from = (rate, KEPT_WHOLE);
+                    let from = (rate, scope.kept());
                     let wave = &mut played.wave;
                     wave.follow((note.hertz, note.note), from, 1.0 / 60.0, |whole| {
                         scope.read_whole(whole)

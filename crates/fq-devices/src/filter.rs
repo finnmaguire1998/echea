@@ -141,7 +141,9 @@ fn render_seen(sound: &mut Sound, left: &mut [f32], right: &mut [f32], scope: &S
     for (left, right) in left.chunks_mut(PART).zip(right.chunks_mut(PART)) {
         let before = middle(left, right);
         sound.render(left, right);
-        scope.write(&before[..left.len()], &middle(left, right)[..left.len()]);
+        let after = &middle(left, right)[..left.len()];
+        // It is all that there is to hear.
+        scope.write(&before[..left.len()], after, after);
     }
 }
 
