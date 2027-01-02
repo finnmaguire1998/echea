@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// A song with these notes, given as pitch, start and end in sixteenths' hundredths.
-fn with(notes: &[(u8, i64, i64)]) -> Test {
+pub(super) fn with(notes: &[(u8, i64, i64)]) -> Test {
     let mut t = Test::new();
     let mut song = Song::default();
     for &(pitch, start, end) in notes {
@@ -43,7 +43,7 @@ const HALF_LINED_UP: [(u8, i64, i64); 2] = [(60, 20, 220), (64, 390, 490)];
 
 impl Test {
     /// Every note as pitch, start and end in hundredths of a sixteenth.
-    fn hundredths(&self) -> Vec<(u8, i64, i64)> {
+    pub(super) fn hundredths(&self) -> Vec<(u8, i64, i64)> {
         let part = |ticks| ticks * 100 / STEP;
         let notes = self.studio.song().notes().map(|(_, note)| note);
         let mut notes: Vec<_> = notes
@@ -53,7 +53,7 @@ impl Test {
         notes
     }
 
-    fn roll_of(&self) -> &PianoRoll {
+    pub(super) fn roll_of(&self) -> &PianoRoll {
         self.studio.tree.get(self.studio.ids.roll).unwrap()
     }
 
@@ -68,7 +68,7 @@ impl Test {
     }
 
     /// Chooses from a menu with the keyboard, which passes over what is faint.
-    fn pick_item(&mut self, menu: WidgetId, item: usize) {
+    pub(super) fn pick_item(&mut self, menu: WidgetId, item: usize) {
         self.click_on(menu);
         self.key(Key::Home);
         let items = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
@@ -82,7 +82,7 @@ impl Test {
         self.pick_item(self.studio.reshape.tools, place.unwrap());
     }
 
-    fn turn_dial(&mut self, slider: WidgetId, key: Key) {
+    pub(super) fn turn_dial(&mut self, slider: WidgetId, key: Key) {
         self.focus(slider);
         self.key(key);
     }
@@ -437,6 +437,7 @@ fn every_tool_is_found_by_both_names() {
             ToolKind::NewMelody => Some("Choose a key first."),
             ToolKind::Spread => Some("Only drum tracks have rows to spread."),
             ToolKind::Vary => Some("Only drum tracks have beats to vary."),
+            ToolKind::DrumFill => Some("Only drum tracks have fills."),
             _ => None,
         };
         assert_eq!(entry.reason, reason);
@@ -467,7 +468,7 @@ fn drums_have_no_lengths_or_opposites() {
     let faint: Vec<_> = items.items().iter().map(is_faint).collect();
     let expected = [
         false, true, false, false, false, true, true, false, false, true, false, false, false,
-        false, true, true, true, false, false,
+        false, true, true, true, false, false, true, false,
     ];
     assert_eq!(faint, expected);
     t.tool(ToolKind::LineUp);
@@ -1137,7 +1138,7 @@ fn empty_part() -> Test {
     t
 }
 
-fn in_c(t: &mut Test) {
+pub(super) fn in_c(t: &mut Test) {
     t.do_and_lay_out(ActionId::Key(KeyChoice::Root(0)));
 }
 
