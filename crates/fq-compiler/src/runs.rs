@@ -45,7 +45,8 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
         };
         let frames = (sound.frames() as u64).max(1);
         let step = f64::from(sound.sample_rate()) / f64::from(sample_rate);
-        // The song can say that its file is longer than it is, so this counts the real one.
+        // The song can say that its file is longer than it is, so these count the real one.
+        let from = times.from % frames;
         let length = times
             .length
             .min(frames.saturating_mul(SoundTimes::MOST_REPEATS));
@@ -56,10 +57,10 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
             // Where in the file it would be by now.
             let here = open.run.from as f64 + since - open.passed as f64;
             // One of them can have started the file again when the other has not.
-            let turns = ((here - times.from as f64) / frames as f64).round();
+            let turns = ((here - from as f64) / frames as f64).round();
             let turns = turns.clamp(0.0, SoundTimes::MOST_REPEATS as f64);
             let turned = turns as u64 * frames;
-            let apart = here - (times.from + turned) as f64;
+            let apart = here - (from + turned) as f64;
             let reaches = open.to as f64 + NEAR >= here;
             (open.file == file && open.level == times.level && apart.abs() <= NEAR && reaches)
                 .then_some(turned)
@@ -68,7 +69,7 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
         let carried = before.as_ref().and_then(carries_on);
         let mut now = match (before, carried) {
             (Some(open), Some(turned)) => Open {
-                to: times.from.saturating_add(turned).saturating_add(length),
+                to: from.saturating_add(turned).saturating_add(length),
                 ..open
             },
             (before, _) => {
@@ -78,8 +79,8 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
                         sound: sound.clone(),
                         start: sample(times.start),
                         end: 0,
-                        from: times.from,
-                        fades_in: times.from > 0,
+                        from,
+                        fades_in: from > 0,
                         fades_out: false,
                         gain: times.gain(),
                     },
@@ -87,7 +88,7 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
                     tick: times.start,
                     passed: 0,
                     base: sample(times.start),
-                    to: times.from.saturating_add(length),
+                    to: from.saturating_add(length),
                     level: times.level,
                 }
             }

@@ -797,17 +797,19 @@ fn ten_minutes_play_to_the_end_without_a_gap_in_120_mb() {
 
 #[test]
 fn a_file_shorter_than_the_song_says_plays_no_more_than_the_most_times() {
-    let mut studio = Studio::new(120.0);
-    let mut sound = studio.file(RATE, decimal(vec![0.5; 2]), None);
-    sound.frames = 1_000_000;
-    let times = SoundTimes {
-        start: 0,
-        from: 0,
-        length: sound.frames * SoundTimes::MOST_REPEATS,
-        level: 0,
-    };
-    studio.add(&sound, times);
-    let most = 2 * SoundTimes::MOST_REPEATS as usize;
-    let (left, _) = studio.render(0, most + 1_000);
-    assert!(left[most..].iter().all(|sample| *sample == 0.0));
+    for from in [0, 999_999] {
+        let mut studio = Studio::new(120.0);
+        let mut sound = studio.file(RATE, decimal(vec![0.5; 2]), None);
+        sound.frames = 1_000_000;
+        let times = SoundTimes {
+            start: 0,
+            from,
+            length: sound.frames * SoundTimes::MOST_REPEATS,
+            level: 0,
+        };
+        studio.add(&sound, times);
+        let most = 2 * SoundTimes::MOST_REPEATS as usize;
+        let (left, _) = studio.render(0, most + 1_000);
+        assert!(left[most..].iter().all(|sample| *sample == 0.0));
+    }
 }
