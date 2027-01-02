@@ -1759,10 +1759,10 @@ impl<O: Output> Studio<O> {
     /// Makes the changes that the roll asks for, all or none of them, as one undo step.
     fn edit_notes(&mut self) {
         self.preview_part();
-        if let Some(times) = self.roll().take_times() {
-            if let Some(clip) = self.tracks.clip {
-                self.set_part_times(clip, times);
-            }
+        if let Some(times) = self.roll().take_times()
+            && let Some(clip) = self.tracks.clip
+        {
+            self.set_part_times(clip, times);
         }
         if let Some(length) = self.roll().take_length() {
             self.drag_part_end(length);
