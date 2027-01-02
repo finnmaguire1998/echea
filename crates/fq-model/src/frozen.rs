@@ -44,9 +44,11 @@ impl Song {
     /// from its volume, pan and mute. It is not the same from one version of Echea to the
     /// next if that version keeps other things about a track.
     pub fn fingerprint(&self, id: TrackId) -> u64 {
-        let Some(track) = self.track(id) else {
-            return 0;
-        };
+        self.track(id).map_or(0, |track| self.fingerprint_of(track))
+    }
+
+    /// The same for a track that is in this song, or about to join it.
+    pub(crate) fn fingerprint_of(&self, track: &Track) -> u64 {
         let mut hash = Fnv::new();
         // Writing to a hash never fails.
         let _ = write!(
@@ -69,6 +71,18 @@ impl Song {
     pub fn is_stale(&self, id: TrackId) -> bool {
         let frozen = self.track(id).and_then(Track::frozen);
         frozen.is_some_and(|frozen| frozen.fingerprint != self.fingerprint(id))
+    }
+
+    /// The song with this track unfrozen, to render it from its notes and effects.
+    pub fn thawed(&self, id: TrackId) -> Cow<'_, Song> {
+        if self.track(id).and_then(Track::frozen).is_none() {
+            return Cow::Borrowed(self);
+        }
+        let mut song = self.clone();
+        for (_, track) in song.tracks.iter_mut().filter(|(other, _)| *other == id) {
+            track.frozen = None;
+        }
+        Cow::Owned(song)
     }
 
     /// The song as it is played: each frozen track is a sound track that plays its file.
@@ -208,5 +222,35 @@ mod tests {
         bad.sound.file = "../x.wav".into();
         let track = track.clone().with_frozen(Some(bad));
         assert_eq!(Song::with_track(id, track), Err(EditError::BadSoundClip));
+    }
+    #[test]
+    fn a_copy_of_a_frozen_track_is_as_up_to_date_as_its_source() {
+        let mut song = Song::default();
+        let (id, track) = song.tracks().next().unwrap();
+        let frozen = Frozen {
+            sound: SoundFile {
+                file: "0123456789abcdef.wav".into(),
+                name: "Bounce".into(),
+                sample_rate: 48_000,
+                frames: 48_000,
+            },
+            start: 0,
+            fingerprint: song.fingerprint(id),
+        };
+        let track = track.clone().with_frozen(Some(frozen));
+        let other = song.new_track_id();
+        let stand_in = Track::new(song.new_track_info(), song.new_device_id());
+        for command in [
+            Command::AddTrack(other, 1, Box::new(stand_in)),
+            Command::RemoveTrack(id),
+            Command::AddTrack(id, 0, Box::new(track)),
+            Command::RemoveTrack(other),
+        ] {
+            song.apply(command).unwrap();
+        }
+        let copy = song.new_track_id();
+        song.apply(song.copy_track(id, "Copy".into()).unwrap())
+            .unwrap();
+        assert!(!song.is_stale(id) && !song.is_stale(copy));
     }
 }

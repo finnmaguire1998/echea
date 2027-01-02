@@ -248,6 +248,13 @@ impl Song {
         for (clip_id, _) in &mut new.sound_clips {
             *clip_id = ids.next_clip()?;
         }
+        // The new ids would make a frozen copy look out of date when it is not.
+        if !self.is_stale(id) {
+            let fingerprint = self.fingerprint_of(&new);
+            if let Some(frozen) = &mut new.frozen {
+                frozen.fingerprint = fingerprint;
+            }
+        }
         let id = self.new_track_id();
         Ok(Command::AddTrack(id, place + 1, Box::new(new)))
     }

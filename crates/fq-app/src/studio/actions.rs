@@ -497,6 +497,7 @@ impl<O: Output> Studio<O> {
             ActionId::MakeInstrument => "Turn track into an instrument",
             ActionId::MakeDrumPad => "Turn track into a drum pad",
             ActionId::FindSound => "Find the sound file of the clip",
+            ActionId::Export if self.render.is_some() => "Cancel rendering",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }

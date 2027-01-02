@@ -1229,8 +1229,7 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             // The status line's button is "Freeze" after an overload.
-            if let Some(track) = self.freeze_pressed(id, &action) {
-                self.freeze(track);
+            if self.press_status_button(id, &action) {
                 redraw = true;
                 continue;
             }
@@ -2061,7 +2060,7 @@ impl<O: Output> Studio<O> {
         } else if let Some(export) = &self.export {
             export.cancel();
         } else if self.render.is_some() {
-            self.note_message = Some("Wait for the sound to be made, or press Escape.".into());
+            self.cancel_render();
         } else if self.files.is_asking() {
             // One question at a time.
         } else if !self.has_something_to_export() {
@@ -2696,15 +2695,18 @@ impl<O: Output> Studio<O> {
                 "Drag a note or its edge. Right-click for more, or Option-right-click to cut it."
             }
         };
-        let button = self.offers_freeze(status);
-        let freeze = button.is_some();
-        let offered = freeze || self.offers_share(status);
+        let button = self.status_button(status);
+        let offered = button.is_some() || self.offers_share(status);
         let label = self.tree.get_mut::<Label>(self.ids.status);
         changed |= label.expect("this widget is a label").set(status);
         self.overload.button = button;
         self.shell().set_share(offered);
         let share = self.tree.get_mut::<Button>(self.ids.share);
-        let label = if freeze { "Freeze" } else { "Share" };
+        let label = match button {
+            Some(overload::StatusButton::Freeze(_)) => "Freeze",
+            Some(overload::StatusButton::CancelRender) => "Cancel",
+            None => "Share",
+        };
         changed |= share.expect("this widget is a button").set_label(label);
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();

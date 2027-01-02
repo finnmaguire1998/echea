@@ -419,11 +419,7 @@ impl<O: Output> Studio<O> {
             self.note_message = Some("A track of sound is light already.".into());
             return;
         }
-        let mut song = self.song().clone();
-        if track.frozen().is_some() {
-            let thawed = track.clone().with_frozen(None);
-            song = thaw(&song, id, thawed);
-        }
+        let song = self.song().thawed(id).into_owned();
         let part = Part {
             track: id,
             effects: true,
@@ -542,34 +538,14 @@ pub(super) fn joinable(song: &Song, clips: &BTreeSet<ClipId>) -> Option<(TrackId
     (clips.len() > 1 && tracks.all(|track| track == Some(first))).then_some((first, sound))
 }
 
-/// The song with this track in place of the one with its id.
-fn thaw(song: &Song, id: TrackId, track: Track) -> Song {
-    let mut song = song.clone();
-    let place = place_of(&song, id).unwrap_or(usize::MAX);
-    let other = song.new_track_id();
-    let stand_in = Track::new(song.new_track_info(), song.new_device_id());
-    let alone = song.tracks().count() == 1;
-    let mut commands = vec![
-        Command::RemoveTrack(id),
-        Command::AddTrack(id, place, Box::new(track)),
-    ];
-    if alone {
-        commands.insert(0, Command::AddTrack(other, 1, Box::new(stand_in)));
-        commands.push(Command::RemoveTrack(other));
-    }
-    for command in commands {
-        // Taking a track away and putting it back is never refused.
-        let made = song.apply(command);
-        debug_assert!(made.is_ok(), "{made:?}");
-    }
-    song
-}
-
 impl<O: Output> Studio<O> {
     /// The file that every clip of this track of sound plays, with the part of it that the
     /// first clip plays, if there is only one file.
     pub(super) fn one_file_of(&self, id: TrackId) -> Option<(SoundFile, u64, u64)> {
         let track = self.song().track(id)?;
+        if let Some(zone) = track.zone().filter(|_| track.kind() == sampler::ID) {
+            return Some((zone.sound.clone(), zone.start, zone.end));
+        }
         let mut clips = track.sound_clips();
         let (_, first) = clips.next()?;
         let file = &first.sound;
@@ -581,7 +557,7 @@ impl<O: Output> Studio<O> {
             })
     }
 
-    /// A new drum track whose first pad plays the file of this track of sound, at the volume
+    /// A new drum track whose first pad plays the one file of this track, at the volume
     /// and pan of the track, which is muted.
     pub(super) fn make_drum_pad(&mut self) {
         let source = self.tracks.chosen;

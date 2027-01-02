@@ -6,6 +6,9 @@ use super::*;
 /// notice, this is well within two seconds.
 const TIMED_FOR: Duration = Duration::from_millis(500);
 
+/// How long it waits for a second gap before it forgets about the first.
+const WAIT_FOR_MORE: Duration = Duration::from_secs(5);
+
 /// How long the offer stays.
 const OFFERED_FOR: Duration = Duration::from_secs(15);
 
@@ -17,8 +20,14 @@ pub(super) struct Overload {
     timing: Option<(Instant, u64)>,
     /// The track that can be frozen, and the news that says so.
     offer: Option<(TrackId, String)>,
-    /// The track that the status line's button freezes, while it says "Freeze".
-    pub button: Option<TrackId>,
+    /// What the status line's button does, while it is not "Share".
+    pub button: Option<StatusButton>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum StatusButton {
+    Freeze(TrackId),
+    CancelRender,
 }
 
 impl<O: Output> Studio<O> {
@@ -36,10 +45,14 @@ impl<O: Output> Studio<O> {
                 self.overload.timing = Some((now, trouble));
             }
             Some((since, before)) if now.duration_since(since) >= TIMED_FOR => {
+                let again = trouble > before;
+                if !again && now.duration_since(since) < WAIT_FOR_MORE {
+                    return;
+                }
                 self.overload.timing = None;
                 let costs = self.sound.take_costs();
                 self.sound.set_timing(false);
-                if trouble > before {
+                if again {
                     self.offer_freeze(costs, now);
                 }
             }
@@ -65,14 +78,28 @@ impl<O: Output> Studio<O> {
         self.exported = Some((news, now + OFFERED_FOR));
     }
 
-    /// The track to freeze, if this was a press of the "Freeze" button.
-    pub(super) fn freeze_pressed(&self, id: WidgetId, action: &Action) -> Option<TrackId> {
+    /// What the status line's button should do, while the status line says this.
+    pub(super) fn status_button(&self, status: &str) -> Option<StatusButton> {
+        if self.render_status().as_deref() == Some(status) {
+            return Some(StatusButton::CancelRender);
+        }
+        self.offers_freeze(status).map(StatusButton::Freeze)
+    }
+
+    /// Does what the status line's button says, if this was a press of it and it is not
+    /// "Share".
+    pub(super) fn press_status_button(&mut self, id: WidgetId, action: &Action) -> bool {
         let pressed = id == self.ids.share && matches!(action, Action::Pressed);
-        self.overload.button.filter(|_| pressed)
+        match self.overload.button.filter(|_| pressed) {
+            Some(StatusButton::Freeze(track)) => self.freeze(track),
+            Some(StatusButton::CancelRender) => self.cancel_render(),
+            None => return false,
+        }
+        true
     }
 
     /// The track to freeze, if the status line, which says this, has the Freeze button.
-    pub(super) fn offers_freeze(&self, status: &str) -> Option<TrackId> {
+    fn offers_freeze(&self, status: &str) -> Option<TrackId> {
         let (id, news) = self.overload.offer.as_ref()?;
         let track = self.history.song().track(*id)?;
         (self.exported.is_some() && news == status && track.frozen().is_none()).then_some(*id)

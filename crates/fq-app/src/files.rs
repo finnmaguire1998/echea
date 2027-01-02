@@ -1341,7 +1341,14 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
     // make it another instrument.
     let ids = |track: &Track| {
         let recorded = track.recorded().cloned();
-        (track.instrument().0, track.kind().to_owned(), recorded)
+        // No edit freezes or unfreezes a track, so that puts it back too.
+        let frozen = track.frozen().cloned();
+        (
+            track.instrument().0,
+            track.kind().to_owned(),
+            recorded,
+            frozen,
+        )
     };
     let in_both = |id| match (from.track(id), to.track(id)) {
         (Some(from), Some(to)) => ids(from) == ids(to),
@@ -2043,6 +2050,25 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{command:?}: {error}"));
         }
         assert_eq!(song, *to);
+    }
+
+    #[test]
+    fn freezing_and_unfreezing_are_among_the_edits() {
+        let song = Song::default();
+        let (id, track) = song.tracks().next().unwrap();
+        let frozen = fq_model::Frozen {
+            sound: fq_model::SoundFile {
+                file: "0123456789abcdef.wav".into(),
+                name: "Bounce".into(),
+                sample_rate: 48_000,
+                frames: 48_000,
+            },
+            start: 0,
+            fingerprint: 1,
+        };
+        let frozen = Song::with_track(id, track.clone().with_frozen(Some(frozen))).unwrap();
+        check(&song, &frozen);
+        check(&frozen, &song);
     }
 
     #[test]

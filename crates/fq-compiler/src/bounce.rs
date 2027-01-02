@@ -85,6 +85,13 @@ fn gain(decibels: f32) -> f32 {
 /// A copy of the song that holds only this track, with nothing that changes what it is heard
 /// as apart from itself. `None` if there is no such track.
 fn alone(song: &Song, part: &Part) -> Option<Song> {
+    // A frozen file has the effects in it and all of the parts, so less than that is
+    // rendered from the notes.
+    let song = if part.effects && part.clips.is_none() {
+        std::borrow::Cow::Borrowed(song)
+    } else {
+        song.thawed(part.track)
+    };
     let mut song = song.playable().into_owned();
     let track = song.track(part.track)?;
     let mut info = track.info().clone();
@@ -121,9 +128,14 @@ fn alone(song: &Song, part: &Part) -> Option<Song> {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{drive, echo, reverb, sound_track, synth::Synth, utility};
+    use fq_devices::{
+        arpeggiator, cloud, compressor, crush, drive, drum_kit, echo, equaliser, filter, halo,
+        limiter, reverb, sampler, smear, soften_s, sound_track, synth::Synth, tone, utility,
+    };
     use fq_engine::sample::Side;
-    use fq_model::{Chain, ControlId, Effect, Frozen, Note, SoundFile, TrackInfo};
+    use fq_model::{
+        Chain, ControlId, Effect, Frozen, Note, Pad, PadInfo, SoundFile, TrackInfo, Zone,
+    };
     use fq_time::{TICKS_PER_SIXTEENTH, Tempo, bar_start};
 
     use super::*;
@@ -303,5 +315,168 @@ mod tests {
         };
         let stopped = bounce(&song, &sounds, synth, RATE, &whole(id), &mut stop);
         assert_eq!(stopped, Ok(None));
+    }
+    /// The most that a bounce of this track differs from live playback.
+    fn difference(song: &Song, id: TrackId, sounds: &Sounds) -> (f32, f32) {
+        let any = |_: TrackId, track: &Track| match track.kind() {
+            Track::SOUND => fq_devices::create(sound_track::ID).unwrap(),
+            kind => fq_devices::create(kind).unwrap(),
+        };
+        let bounced = bounce(song, sounds, any, RATE, &whole(id), &mut |_| true);
+        let bounced = bounced.unwrap().unwrap();
+        let (frozen, mut replayed) = frozen(song, id, &bounced);
+        // The instrument's own sounds are not needed to play the file.
+        for file in song.timeline_files() {
+            if let Some(long) = sounds.long(&file.file) {
+                replayed.insert_long(file.file.clone(), long.clone());
+            }
+        }
+        let play = |song: &Song, sounds: &Sounds| {
+            render_offline(song, sounds, 0, any, RATE, 256, FRAMES).unwrap()
+        };
+        let live = play(song, sounds);
+        let replay = play(&frozen, &replayed);
+        let peak = live.0.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        let sides = [(&live.0, &replay.0), (&live.1, &replay.1)];
+        let worst = sides
+            .into_iter()
+            .flat_map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - b).abs()))
+            .fold(0.0, f32::max);
+        (peak, worst)
+    }
+
+    /// One track of this kind, with two notes from the second bar on.
+    fn playing(kind: &str, pitch: u8) -> (Song, TrackId) {
+        let mut song = Song::default();
+        song.apply(Command::SetLoop(fq_model::LoopRange {
+            on: false,
+            ..song.loop_range()
+        }))
+        .unwrap();
+        let (id, first) = song.tracks().next().unwrap();
+        let clip = first.clips().next().unwrap().0;
+        if kind != Track::SYNTH {
+            let info = first.info().clone();
+            let notes = first.clips().next().unwrap().1.clone();
+            // A song keeps at least one track, so another one stands in meanwhile.
+            let other = song.new_track_id();
+            let stand_in = Track::new(song.new_track_info(), song.new_device_id());
+            song.apply(Command::AddTrack(other, 1, Box::new(stand_in)))
+                .unwrap();
+            song.apply(Command::RemoveTrack(id)).unwrap();
+            let mut track = Track::new(info, song.new_device_id())
+                .with_kind(kind)
+                .with_clip(clip, notes);
+            if kind == sampler::ID {
+                let sound = SoundFile {
+                    file: "fedcba9876543210.wav".into(),
+                    name: "Sample".into(),
+                    sample_rate: RATE,
+                    frames: u64::from(RATE),
+                };
+                track = track.with_zone(Some(Zone::whole(sound)));
+            }
+            song.apply(Command::AddTrack(id, 0, Box::new(track)))
+                .unwrap();
+            song.apply(Command::RemoveTrack(other)).unwrap();
+            if kind == Track::RACK {
+                let info = PadInfo {
+                    note: 36,
+                    name: "Kick".into(),
+                    color: 0,
+                    volume_db: 0.0,
+                    pan: 0.0,
+                    muted: false,
+                    cut_by: Default::default(),
+                };
+                let drum = fq_devices::one_drum::IDS[0].1;
+                let pad = Pad::new(info, song.new_device_id()).with_kind(drum);
+                let add = Command::AddPad(id, song.new_pad_id(), Box::new(pad));
+                song.apply(add).unwrap();
+            }
+        }
+        for start in [16, 22] {
+            let note = Note {
+                pitch,
+                start: start * TICKS_PER_SIXTEENTH,
+                length: 4 * TICKS_PER_SIXTEENTH,
+                velocity: 110,
+            };
+            let note_id = song.new_note_id();
+            song.apply(Command::AddNote(clip, note_id, note)).unwrap();
+        }
+        (song, id)
+    }
+
+    #[test]
+    fn each_built_in_instrument_and_effect_bounces_as_it_plays() {
+        let mut sounds = Sounds::default();
+        let wave = (0..RATE).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+        let sample = sampler::prepare(RATE, wave, None).unwrap();
+        sounds.insert("fedcba9876543210.wav".into(), sample);
+        let mut failed = Vec::new();
+        let mut check = |what: &str, song: &Song, id| {
+            let (peak, worst) = difference(song, id, &sounds);
+            if peak < 0.01 || worst > AGREED {
+                failed.push(format!("{what}: peak {peak}, differs by {worst}"));
+            }
+        };
+        for (kind, pitch) in [
+            (Track::SYNTH, 57),
+            (drum_kit::ID, 36),
+            (sampler::ID, 60),
+            (Track::RACK, 36),
+        ] {
+            let (song, id) = playing(kind, pitch);
+            check(kind, &song, id);
+        }
+        for kind in [
+            arpeggiator::ID,
+            cloud::ID,
+            compressor::ID,
+            crush::ID,
+            drive::ID,
+            echo::ID,
+            equaliser::ID,
+            filter::ID,
+            halo::ID,
+            limiter::ID,
+            reverb::ID,
+            smear::ID,
+            soften_s::ID,
+            tone::ID,
+            utility::ID,
+        ] {
+            let (mut song, id) = playing(Track::SYNTH, 57);
+            let device = song.new_device_id();
+            let effect = Box::new(Effect::new(kind));
+            let add = Command::AddEffect(Chain::Track(id), device, 0, effect);
+            song.apply(add).unwrap();
+            check(kind, &song, id);
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    #[test]
+    fn less_than_all_of_a_frozen_track_comes_from_its_notes_and_effects() {
+        let (song, id) = song();
+        let wet = rendered(&song, &whole(id));
+        let (frozen, sounds) = frozen(&song, id, &wet);
+        let clip = song.track(id).unwrap().clips().next().unwrap().0;
+        for part in [
+            Part {
+                effects: false,
+                ..whole(id)
+            },
+            Part {
+                clips: Some([clip].into()),
+                ..whole(id)
+            },
+        ] {
+            let bounced = bounce(&frozen, &sounds, synth, RATE, &part, &mut |_| true);
+            let bounced = bounced.unwrap().expect("there is something to render");
+            let live = rendered(&song, &part);
+            assert_eq!(bounced.left, live.left);
+        }
     }
 }

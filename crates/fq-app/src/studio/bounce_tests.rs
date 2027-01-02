@@ -132,6 +132,40 @@ fn escape_cancels_a_render_and_changes_nothing() {
 }
 
 #[test]
+fn a_render_can_be_cancelled_by_mouse() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    let before = t.studio.song().clone();
+    for by_button in [true, false] {
+        HELD.set(true);
+        t.bounce_act(ActionId::Bounce);
+        HELD.set(false);
+        if by_button {
+            t.click_on(t.studio.ids.share);
+        } else {
+            t.bounce_act(ActionId::Export);
+        }
+        assert!(t.studio.render.is_none(), "by button: {by_button}");
+        assert_eq!(t.status(), "Cancelled.");
+    }
+    t.wait_for_render();
+    assert_eq!(t.studio.song(), &before);
+}
+
+#[test]
+fn the_file_of_an_instrument_can_become_a_drum_pad() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.do_and_settle(ActionId::MakeInstrument);
+    t.do_and_settle(ActionId::MakeDrumPad);
+    let (_, pad) = t.the_track(2).pads().next().expect("it has a pad");
+    assert_eq!(
+        pad.zone().map(|zone| &zone.sound),
+        t.the_track(1).zone().map(|zone| &zone.sound)
+    );
+}
+
+#[test]
 fn a_track_becomes_an_instrument_and_one_file_becomes_a_drum_pad() {
     let folder = Folder::new();
     let mut t = start(&folder);
@@ -286,4 +320,21 @@ fn one_gap_alone_names_no_track() {
     overload(&mut t, 1, start + Duration::from_millis(600));
     t.studio.refresh();
     assert!(!t.status().starts_with("Overloaded."));
+}
+
+#[test]
+fn a_second_gap_that_comes_late_still_names_a_track() {
+    let folder = Folder::new();
+    let mut t = two_tracks(&folder);
+    t.bounce_act(ActionId::Play);
+    t.studio.update();
+    t.device.record(4_800);
+    t.studio.update();
+    let start = Instant::now();
+    overload(&mut t, 1, start);
+    t.device.record(48_000);
+    overload(&mut t, 1, start + Duration::from_millis(600));
+    overload(&mut t, 2, start + Duration::from_millis(1500));
+    t.studio.refresh();
+    assert!(t.status().starts_with("Overloaded."), "{}", t.status());
 }
