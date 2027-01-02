@@ -241,12 +241,15 @@ impl Bend {
     /// pushed.
     #[inline]
     fn apply(&self, sound: &mut [f32], last: &mut f32) {
+        let mut root = root(*last);
         for four in sound.as_chunks_mut::<4>().0 {
             let now = four.map(|sample| sample * self.push + self.lean);
             let before = [*last, now[0], now[1], now[2]];
-            *last = now[3];
+            let b = now.map(self::root);
+            let a = [root, b[0], b[1], b[2]];
+            (*last, root) = (now[3], b[3]);
             for i in 0..4 {
-                four[i] = bent(before[i], now[i], self.hump) - self.rest;
+                four[i] = bent_from([before[i], now[i]], [a[i], b[i]], self.hump) - self.rest;
             }
         }
     }
@@ -323,23 +326,29 @@ impl Round {
         self.size += paces.rise * (self.peak - self.size);
 
         let [next, later] = self.waiting;
-        let back = next * self.size;
-        self.centre = without_tiny_one(self.centre + paces.centring * (back - self.centre));
-        let back = back - self.centre;
+        // The middle of the sample before, which is as good, and is known already.
+        let back = next * self.size - self.centre;
+        self.centre = without_tiny_one(self.centre + paces.centring * back);
         // There are 8 or 4.
         let times = if sound.len() == 8 { 0.125 } else { 0.25 };
         let (mut added, each) = (self.last, (back - self.last) * times);
         self.last = back;
         let mut before = *last + added;
+        let mut root = root(before);
         let mut sum = 0.0;
         for four in sound.as_chunks_mut::<4>().0 {
             let plain = four.map(|sample| sample * bend.push + bend.lean);
             let now: [f32; 4] = std::array::from_fn(|i| plain[i] + (added + each * (i + 1) as f32));
             let befores = [before, now[0], now[1], now[2]];
+            let b = now.map(self::root);
+            let a = [root, b[0], b[1], b[2]];
             for i in 0..4 {
-                four[i] = bent(befores[i], now[i], bend.hump) - bend.rest;
+                // The same as `bent_from`, but for rounding. It divides once instead of twice.
+                let both = a[i] * b[i];
+                let height = (befores[i] + now[i]) * (both + bend.hump);
+                four[i] = height / ((a[i] + b[i]) * both) - bend.rest;
             }
-            (before, *last) = (now[3], plain[3]);
+            (before, *last, root) = (now[3], plain[3], b[3]);
             added += 4.0 * each;
             sum += (four[0] + four[1]) + (four[2] + four[3]);
         }
@@ -347,13 +356,14 @@ impl Round {
         // The filter keeps only what is near its middle, so a constant offset never comes back.
         let Ring { tangent, share } = step.ring;
         let [first, second] = self.memory;
-        let middle = share * (first + tangent * (sum * times - second));
+        let middle = share * (first - tangent * second) + share * tangent * times * sum;
         let low = second + tangent * middle;
         self.memory = [2.0 * middle - first, 2.0 * low - second].map(without_tiny_one);
         // What the curve makes of a sound of this size is about `size / (1 + size)`. Against
         // that, the ringing is equally strong at every loudness.
-        let part = middle * SENT_BACK * (1.0 + self.size) / (self.size + HARDLY_ANY);
-        let new = step.back * softly_limited(part);
+        // This needs nothing that came round, so the processor can work it out early.
+        let evened = SENT_BACK * (1.0 + self.size) / (self.size + HARDLY_ANY);
+        let new = step.back * softly_limited(middle * evened);
         self.waiting = [later, new];
     }
 }
@@ -404,8 +414,19 @@ fn between(values: &[f32], place: f32) -> f32 {
 /// square roots, which every processor rounds alike.
 #[inline]
 fn bent(before: f32, now: f32, hump: f32) -> f32 {
-    let (a, b) = ((1.0 + before * before).sqrt(), (1.0 + now * now).sqrt());
+    bent_from([before, now], [root(before), root(now)], hump)
+}
+
+/// [`bent`], for when the [`root`] of each sample is known.
+#[inline]
+fn bent_from([before, now]: [f32; 2], [a, b]: [f32; 2], hump: f32) -> f32 {
     (before + now) / (a + b) * (1.0 + hump / (a * b))
+}
+
+/// What [`bent`] calls `q`.
+#[inline]
+fn root(sample: f32) -> f32 {
+    (1.0 + sample * sample).sqrt()
 }
 
 /// Turns everything above [`TONE_HERTZ`] up or down. It turns slowly, over some octaves, and is
@@ -908,21 +929,29 @@ mod tests {
                 for (which, wave) in waves.iter().enumerate() {
                     let values = [shape as f32, drive, tone, 100.0, 0.0, 100.0, 0.0];
                     let mut sound = Sound::new(RATE, values);
-                    let (mut sum, mut most) = (0.0_f64, 0.0_f32);
-                    let frames = 10 * RATE as usize;
-                    for frame in 0..frames {
+                    let (mut first, mut sum, mut most) = (0.0_f64, 0.0_f64, 0.0_f32);
+                    let second = RATE as usize;
+                    for frame in 0..11 * second {
                         // A whole number of turns in a second keeps the sums exact enough.
-                        let turns = (frame % RATE as usize) as f32 * 55.0 / RATE;
+                        let turns = (frame % second) as f32 * 55.0 / RATE;
                         let sample = wave(turns);
                         sound.render(&mut [sample], &mut [sample]);
                         let [Side { round, .. }, _] = &sound.sides;
-                        sum += f64::from(round.last);
+                        let back = f64::from(round.last);
+                        first += if frame < 10 * second { back } else { 0.0 };
+                        // Ten seconds, once the first second has let the middle settle.
+                        sum += if frame < second { 0.0 } else { back };
                         most = most.max(round.last.abs());
                     }
-                    // Next to a full sound, once it is pushed as hard as this one.
-                    let average = (sum / frames as f64).abs() / f64::from(sound.bend.push);
-                    let db = 20.0 * average.log10();
-                    println!("{shape} {drive}% {tone}% {which}: {db:.1} dB, peak {most:.2}");
+                    let db = |sum: f64| 20.0 * (sum / (10.0 * f64::from(RATE))).abs().log10();
+                    let (whole, settled) = (db(first), db(sum));
+                    // The loop carries the sound as loud as Drive pushed it, so this is next to
+                    // a full sound that was pushed as hard.
+                    let db = whole - 20.0 * f64::from(sound.bend.push).log10();
+                    println!(
+                        "{shape} {drive}% {tone}% {which}: {db:.1} dB, peak {most:.2}. Next to \
+                         full level: {whole:.1} dB, and {settled:.1} dB after the first second"
+                    );
                     assert!(most > 0.01, "nothing goes round");
                     assert!(db < -80.0, "{shape} {drive}% {tone}% {which}: {db}");
                 }
