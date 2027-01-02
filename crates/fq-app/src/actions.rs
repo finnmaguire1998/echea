@@ -29,6 +29,7 @@ use crate::{
     piano_roll::{NoteAction, RowChoice},
     reshape::ToolKind,
     row_height::Height,
+    swing,
     synth_panels::Panel,
     touch::Touch,
     track_list::Choice,
@@ -44,6 +45,8 @@ pub enum KeyChoice {
     /// The first note, in semitones above C.
     Root(u8),
     Scale(Scale),
+    /// Suggests keys from the notes of the song.
+    Find,
     /// Whether new and dragged notes land on the key's notes.
     Keep,
     /// Whether only the key's rows show.
@@ -52,13 +55,39 @@ pub enum KeyChoice {
     Move,
     /// Whether the chosen clip has a key of its own.
     Part,
+    /// Whether every key that is played gives a note of the key.
+    InKey,
+    /// Whether every key that is played gives a chord.
+    Chords,
+    /// How many notes those chords have.
+    Size(u8),
+    /// Whether they are spread out.
+    Spread,
+    /// Whether each moves as little as it can from the one before.
+    Smooth,
+    /// Whether the keys of the chords that often come next are marked.
+    Next,
 }
 
 impl KeyChoice {
     pub fn all() -> impl Iterator<Item = Self> {
         let roots = (0..12).map(Self::Root);
         let scales = Scale::ALL.into_iter().map(Self::Scale);
-        let rest = [Self::Keep, Self::Only, Self::Move, Self::Part];
+        let rest = [
+            Self::Find,
+            Self::Keep,
+            Self::Only,
+            Self::Move,
+            Self::Part,
+            Self::InKey,
+            Self::Chords,
+            Self::Size(3),
+            Self::Size(4),
+            Self::Size(5),
+            Self::Spread,
+            Self::Smooth,
+            Self::Next,
+        ];
         [Self::None]
             .into_iter()
             .chain(roots)
@@ -75,6 +104,13 @@ impl KeyChoice {
             Self::Only => "key.only".into(),
             Self::Move => "key.move".into(),
             Self::Part => "key.part".into(),
+            Self::Find => "key.find".into(),
+            Self::InKey => "key.play".into(),
+            Self::Chords => "key.chords".into(),
+            Self::Size(size) => format!("key.chords.{size}"),
+            Self::Spread => "key.chords.spread".into(),
+            Self::Smooth => "key.chords.smooth".into(),
+            Self::Next => "key.chords.next".into(),
         }
     }
 }
@@ -201,6 +237,8 @@ pub enum ActionId {
     ClickOnlyRecording,
     /// Opens a field in the top bar to type where to go.
     GoToBar,
+    /// Plays every second step of the song late, or none.
+    Swing(swing::Choice),
     /// Turn the loop on or off.
     Loop,
     /// Put the loop around the chosen clip.
@@ -367,6 +405,12 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
         Note(NoteAction::Tidy),
+        Note(NoteAction::Chords),
+        Note(NoteAction::ChordSize),
+        Note(NoteAction::ChordTurn),
+        Note(NoteAction::ChordSpread),
+        Note(NoteAction::ChordTry),
+        Note(NoteAction::ChangeChord),
         Louder,
         Quieter,
         Note(NoteAction::Quantise),
@@ -399,6 +443,8 @@ pub fn all() -> Vec<ActionId> {
     all.extend(GridSize::ALL.map(Grid));
     all.extend(Auto::ALL.map(AutoGrid));
     all.extend([FinerGrid, CoarserGrid]);
+    // After the grid, so that "1/16" still finds the grid first.
+    all.extend(swing::Choice::all().map(ActionId::Swing));
     all.extend(KeyChoice::all().map(Key));
     all.extend(part_length::BARS.map(PartLength));
     all.push(PartLengthOther);
@@ -483,6 +529,7 @@ impl ActionId {
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
             Self::GoToBar => "song.go_to",
+            Self::Swing(choice) => return Some(format!("song.swing_{}", choice.id())),
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
             Self::LoopEdit(edit) => match edit {
@@ -553,6 +600,12 @@ impl ActionId {
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
                 NoteAction::Tidy => "notes.tidy",
+                NoteAction::Chords => "notes.chords",
+                NoteAction::ChordSize => "notes.chord_size",
+                NoteAction::ChordTurn => "notes.chord_turn",
+                NoteAction::ChordSpread => "notes.chord_spread",
+                NoteAction::ChordTry => "notes.try_chord",
+                NoteAction::ChangeChord => "notes.change_chord",
                 NoteAction::ClearMoves => "notes.clear_movements",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
@@ -694,6 +747,7 @@ impl ActionId {
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
             | Self::GoToBar
+            | Self::Swing(_)
             | Self::Loop
             | Self::LoopClip
             | Self::LoopEdit(_)
@@ -804,6 +858,7 @@ impl ActionId {
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
             Self::GoToBar => "jump position time seek minutes seconds",
+            Self::Swing(_) => "shuffle groove feel triplet late",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
             Self::LoopEdit(edit) => match edit {
@@ -882,6 +937,11 @@ impl ActionId {
                 NoteAction::ShowOthers => "ghost faint tracks behind",
                 NoteAction::SwitchPart => "ghost faint go to track",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
+                NoteAction::Chords | NoteAction::ChordSize => "chord harmony triad seventh",
+                NoteAction::ChordTurn => "chord inversion",
+                NoteAction::ChordTry => "chord preview hear progression",
+                NoteAction::ChordSpread => "chord voicing open wide",
+                NoteAction::ChangeChord => "chord type inversion spread major minor",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
             Self::Touch(_) => "velocity sensitivity curve loudness",
@@ -898,6 +958,9 @@ impl ActionId {
             Self::FinerGrid => "snap step smaller",
             Self::CoarserGrid => "snap step bigger wider",
             Self::Key(KeyChoice::Part) => "key scale tune notes fit part",
+            Self::Key(KeyChoice::Find) => "guess detect work out which key scale",
+            Self::Key(KeyChoice::InKey) => "play in key scale no wrong notes letters",
+            Self::Key(KeyChoice::Chords) => "chords one finger key play harmony",
             Self::Key(KeyChoice::Move) => "key scale transpose shift capo",
             Self::Key(_) => "key scale tune notes fit",
             Self::PartLength(_) | Self::PartLengthOther => {
@@ -1061,7 +1124,13 @@ impl ActionId {
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
                 | NoteAction::Tidy
-                | NoteAction::Row(_) => {
+                | NoteAction::Row(_)
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
+                | NoteAction::ChangeChord => {
                     return None;
                 }
             },
@@ -1580,6 +1649,12 @@ mod tests {
             "notes.open_up",
             "notes.mark_crowded",
             "notes.tidy",
+            "notes.chords",
+            "notes.chord_size",
+            "notes.chord_turn",
+            "notes.chord_spread",
+            "notes.try_chord",
+            "notes.change_chord",
             "notes.louder",
             "notes.quieter",
             "notes.quantise",
@@ -1645,6 +1720,15 @@ mod tests {
             "grid.auto triplets",
             "grid.finer",
             "grid.coarser",
+            "song.swing_straight",
+            "song.swing_16_light",
+            "song.swing_16_medium",
+            "song.swing_16_strong",
+            "song.swing_16_triplet",
+            "song.swing_8_light",
+            "song.swing_8_medium",
+            "song.swing_8_strong",
+            "song.swing_8_triplet",
             "key.none",
             "key.root.0",
             "key.root.1",
@@ -1666,10 +1750,19 @@ mod tests {
             "key.scale.major pentatonic",
             "key.scale.minor pentatonic",
             "key.scale.blues",
+            "key.find",
             "key.keep",
             "key.only",
             "key.move",
             "key.part",
+            "key.play",
+            "key.chords",
+            "key.chords.3",
+            "key.chords.4",
+            "key.chords.5",
+            "key.chords.spread",
+            "key.chords.smooth",
+            "key.chords.next",
             "clip.bars_1",
             "clip.bars_2",
             "clip.bars_3",

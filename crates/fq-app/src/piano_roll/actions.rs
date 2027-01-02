@@ -39,6 +39,15 @@ impl PianoRoll {
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
             NoteAction::PitchFromKeys => !self.is_drums(),
+            NoteAction::Chords => !self.is_drums() && !self.shows_steps(),
+            NoteAction::ChordSize | NoteAction::ChordTurn | NoteAction::ChordSpread => {
+                self.places_chords()
+            }
+            NoteAction::ChordTry => self.places_chords() && self.scale_key.is_some(),
+            NoteAction::ChangeChord => {
+                let chosen: Vec<_> = self.chosen.iter().copied().collect();
+                self.chord_of(&chosen).is_some()
+            }
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
@@ -66,6 +75,11 @@ impl PianoRoll {
                 | NoteAction::PlayChosen
                 | NoteAction::Choose
                 | NoteAction::PitchFromKeys
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
         ) {
             self.anchor = None;
         }
@@ -164,6 +178,32 @@ impl PianoRoll {
             NoteAction::ShowOthers => self.show_others = !self.show_others,
             NoteAction::SwitchPart => self.ask_for_part(),
             NoteAction::PitchFromKeys => self.set_pitches_from_keys(!self.from_keys),
+            NoteAction::Chords => {
+                self.chord_mode = !self.chord_mode;
+                self.shape.tried = None;
+            }
+            NoteAction::ChordSize => {
+                self.shape.size = if self.shape.size >= 5 {
+                    3
+                } else {
+                    self.shape.size + 1
+                };
+            }
+            NoteAction::ChordTurn => {
+                self.shape.inversion = (self.shape.inversion + 1) % self.shape.size;
+            }
+            NoteAction::ChordSpread => {
+                self.shape.spread = match self.shape.spread {
+                    fq_model::Spread::Close => fq_model::Spread::Open,
+                    fq_model::Spread::Open => fq_model::Spread::Close,
+                };
+            }
+            NoteAction::ChordTry => self.try_next_chord(),
+            NoteAction::ChangeChord => {
+                let ids: Vec<_> = self.chosen.iter().copied().collect();
+                let at = [self.rows.names(), NUMBERS];
+                self.ask_about(ids, at);
+            }
             // The studio does these.
             NoteAction::Reshape
             | NoteAction::Tidy
@@ -219,6 +259,13 @@ impl PianoRoll {
     }
 
     /// The right-click since the last call.
+    /// How the next chord is to be: its notes, how far it is turned and whether spread.
+    pub fn chord_shape(&self) -> (u8, u8, bool) {
+        let shape = self.shape;
+        let spread = shape.spread == fq_model::Spread::Open;
+        (shape.size, shape.inversion, spread)
+    }
+
     pub fn take_pointed(&mut self) -> Option<Pointed> {
         self.pointed.take()
     }

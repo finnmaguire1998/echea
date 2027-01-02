@@ -8,7 +8,7 @@ use std::{
 use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track, TrackId,
+    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
     TrackInfo, Zone,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
@@ -33,7 +33,8 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-const VERSION: u32 = 18;
+/// Version 18 had no swing.
+const VERSION: u32 = 19;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -71,6 +72,8 @@ struct SongData {
     /// It is there from version 14 on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<String>,
+    /// It is there from version 19 on. One that is straight is written too.
+    swing: SwingData,
     /// The rows of the live grid. Always empty for now.
     scenes: [(); 0],
     tracks: Vec<TrackData>,
@@ -86,6 +89,33 @@ pub struct LoopData {
     start: i64,
     length: i64,
     on: bool,
+}
+
+/// How late every second step of the song sounds, in ticks.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SwingData {
+    /// Of one step.
+    grid: i64,
+    late: i64,
+}
+
+impl SwingData {
+    pub fn new(swing: Swing) -> Self {
+        Self {
+            grid: swing.grid.ticks(),
+            late: swing.late,
+        }
+    }
+
+    /// `None` if there is no such grid. The song refuses what else is not allowed.
+    pub fn swing(&self) -> Option<Swing> {
+        let mut grids = GridSize::ALL.into_iter();
+        let grid = grids.find(|grid| grid.ticks() == self.grid)?;
+        Some(Swing {
+            grid,
+            late: self.late,
+        })
+    }
 }
 
 /// What a person can change about a track.
@@ -972,6 +1002,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .map(|key| key_text(Some(key)))
             .into_iter()
             .collect(),
+        swing: SwingData::new(song.swing()),
         scenes: [],
         tracks: song
             .tracks()
@@ -1011,6 +1042,7 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
     reader.check_version(version)?;
     reader.loop_range = value.get("loop").map(LoopData::deserialize);
     reader.keys = value.get("keys").cloned();
+    reader.swing = value.get("swing").map(SwingData::deserialize);
     let list = |name| value.get(name).and_then(Value::as_array);
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
@@ -1238,6 +1270,10 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
         let end = list.find(']').map_or(0, |end| end + 1);
         serde_json::from_str(&list[..end]).unwrap_or_default()
     });
+    reader.swing = text.split_once("\"swing\":").map(|(_, swing)| {
+        let end = swing.find('}').map_or(0, |end| end + 1);
+        serde_json::from_str(&swing[..end])
+    });
     let volume = number("\"main_volume_db\"");
     Ok(reader.finish(identity, number("\"tempo\""), volume))
 }
@@ -1402,6 +1438,7 @@ pub fn with_low_ids(song: &Song) -> Song {
     let mut low = Song::with_track(id, first).expect("only the ids are different");
     let whole = [
         Command::SetTempo(song.tempo()),
+        Command::SetSwing(song.swing()),
         Command::SetMainVolume(song.main_volume_db()),
         Command::SetLoop(song.loop_range()),
         Command::SetKey(song.key()),
@@ -1733,6 +1770,10 @@ struct Reader {
     loop_range: Option<serde_json::Result<LoopData>>,
     /// What the file says about the key, if it is there.
     keys: Option<Value>,
+    /// What the file says about the swing, if it is there.
+    swing: Option<serde_json::Result<SwingData>>,
+    /// The file is new enough to have a swing.
+    has_swing: bool,
     /// The file is new enough to have one.
     has_loop: bool,
     /// A track that is not in the song yet, because its instrument comes later.
@@ -1805,6 +1846,7 @@ impl Reader {
                 self.has_effects = version >= 6.0;
                 self.has_pan = version >= 7.0;
                 self.has_timing = version >= 14.0;
+                self.has_swing = version >= 19.0;
             }
             _ => self.problems.push("The version number is missing.".into()),
         }
@@ -2887,6 +2929,18 @@ impl Reader {
                     loaded.problems.push(problem.into());
                 }
             }
+        }
+        let good = match self.swing {
+            Some(Ok(data)) => {
+                let swing = data.swing();
+                swing.is_some_and(|swing| song.apply(Command::SetSwing(swing)).is_ok())
+            }
+            Some(Err(_)) => false,
+            None => !self.has_swing,
+        };
+        if !good {
+            let problem = "The swing could not be read, so the song now plays straight.";
+            loaded.problems.push(problem.into());
         }
         let range = match self.loop_range {
             Some(Ok(range)) => song.apply(Command::SetLoop(range.range())).is_ok(),

@@ -172,7 +172,7 @@ impl PianoRoll {
     }
 
     /// A note that is switched off: faint, with only its edge clear.
-    fn paint_hollow(&self, grid: Rect, note: Note, color: Color, scene: &mut Scene) {
+    pub(super) fn paint_hollow(&self, grid: Rect, note: Note, color: Color, scene: &mut Scene) {
         if let Some(area) = self.note_area(grid, note) {
             scene.push(Primitive::Quad {
                 rect: area,

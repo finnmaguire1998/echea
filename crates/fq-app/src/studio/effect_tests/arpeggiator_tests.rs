@@ -227,3 +227,27 @@ fn shift_joins(pitching: bool) {
     t.wait(48_000);
     assert_eq!(t.listen(4_800), 0.0);
 }
+
+#[test]
+fn a_note_held_in_the_view_starts_no_arpeggio_that_goes_on() {
+    let mut t = Test::new();
+    t.studio
+        .run(ActionId::AddEffect(ON_NOTES.1), false, &mut t.text);
+    let keep = ControlId(arpeggiator::KEEP_GOING.0);
+    let id = t.effects()[0].0;
+    t.studio.apply(Command::SetControl(id, keep, Some(1.0)));
+    t.click(60, 0);
+    t.wait(48_000);
+    assert_eq!(t.listen(4_800), 0.0, "adding a note leaves nothing playing");
+    let cell = t.cell(60, 0);
+    let point = [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0];
+    t.send(Event::PointerDown {
+        point,
+        clicks: 1,
+        modifiers: Modifiers::default(),
+    });
+    assert!(t.listen(24_000) > 0.01, "it is heard while it is held");
+    t.send(Event::PointerUp { point });
+    t.wait(48_000);
+    assert_eq!(t.listen(4_800), 0.0);
+}

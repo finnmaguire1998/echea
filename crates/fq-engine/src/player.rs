@@ -469,6 +469,10 @@ impl LiveKey {
     /// that a note device keeps going, instead of starting a new one. The pedal does the
     /// same for every note.
     pub const JOINS: u64 = 1 << 62;
+
+    /// Set in the key of a note that goes straight to the instrument, such as one held with
+    /// the pointer to hear it. No note device takes it, and it does not rub anything out.
+    pub const DIRECT: u64 = 1 << 61;
 }
 
 /// Something done on a keyboard. The time is when it happened, in nanoseconds on the
@@ -1518,10 +1522,16 @@ impl Player {
                 let Some(free) = free else {
                     return;
                 };
-                let rubs = self.rubbing.then_some(pitch);
+                let direct = note.key.0 & LiveKey::DIRECT != 0;
+                let rubs = (self.rubbing && !direct).then_some(pitch);
                 let key = match rubs {
                     // No device hears of this one, so its note key ends nothing.
                     Some(_) => NoteKey(self.next_key),
+                    None if direct => {
+                        let (key, event) = self.new_note(pitch, velocity);
+                        self.add(event, rest);
+                        key
+                    }
                     None => {
                         let joins = note.key.0 & LiveKey::JOINS != 0 || self.pedal.is_some();
                         let (key, event) = self.new_note(pitch, velocity);
@@ -1602,7 +1612,12 @@ impl Player {
             .max_by_key(|(_, live)| age(live))?;
         let live = self.live.get_mut(place)?.take()?;
         if live.rubs.is_none() {
-            self.add_key(DeviceEvent::NoteOff { key: live.note }, rest);
+            let off = DeviceEvent::NoteOff { key: live.note };
+            if live.key.0 & LiveKey::DIRECT != 0 {
+                self.add(off, rest);
+            } else {
+                self.add_key(off, rest);
+            }
         }
         Some(place)
     }

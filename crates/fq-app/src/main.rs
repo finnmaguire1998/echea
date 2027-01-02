@@ -76,6 +76,7 @@ mod sound_panel;
 mod starter;
 mod steps;
 mod studio;
+mod swing;
 mod synth_cards;
 mod synth_panels;
 mod timeline;

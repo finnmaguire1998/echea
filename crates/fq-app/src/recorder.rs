@@ -6,7 +6,9 @@ use std::ops::Range;
 
 use fq_devices::drum_kit;
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Movement, Place, Played};
-use fq_model::{Clip, ClipId, ClipTimes, Command, LoopRange, MoveKind, Note, Song, Track, TrackId};
+use fq_model::{
+    Clip, ClipId, ClipTimes, Command, LoopRange, MoveKind, Note, Song, Swing, Track, TrackId,
+};
 use fq_time::{TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::piano_roll::HIT;
@@ -74,7 +76,7 @@ impl RecordedMoves {
     }
 }
 
-/// What the recorder has finished, in order.
+/// What the recorder has finished, in order. Times are where it was heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recorded {
     Note(RecordedNote),
@@ -86,6 +88,45 @@ impl Recorded {
         match self {
             Self::Note(note) => note.pass,
             Self::Moves(moves) => moves.pass,
+        }
+    }
+
+    /// The same, with its times as they go into a song with this swing, so that it is heard
+    /// where it was played.
+    pub fn written(self, swing: Swing) -> Self {
+        // Rounding must not take it back to before a loop that it began with.
+        let place = |tick| {
+            let first = swing.written(tick);
+            let mut near = first..;
+            near.find(|at| swing.heard(*at) >= tick).unwrap_or(first)
+        };
+        match self {
+            Self::Note(note) => {
+                let start = place(note.start);
+                let end = place(note.start.saturating_add(note.length));
+                Self::Note(RecordedNote {
+                    start,
+                    length: (end - start).max(1),
+                    ..note
+                })
+            }
+            Self::Moves(moves) => {
+                let mut points: Vec<(i64, i16)> = Vec::with_capacity(moves.points.len());
+                for (tick, value) in &moves.points {
+                    let tick = place(*tick);
+                    // Two can land on one tick. Only the later counts.
+                    points.pop_if(|last| last.0 == tick);
+                    points.push((tick, *value));
+                }
+                let start = place(moves.range.start);
+                let last = points.last().map_or(start, |last| last.0);
+                let end = place(moves.range.end).max(last + 1);
+                Self::Moves(RecordedMoves {
+                    range: start..end,
+                    points,
+                    ..moves
+                })
+            }
         }
     }
 }
@@ -356,6 +397,9 @@ impl Recorder {
         let key = (!matches!(note.action, LiveAction::Move(_))).then_some(note.key);
         // A second start with the same key ends the first.
         self.cut_earlier_passes(place, |held| Some(held) == key);
+        if matches!(note.action, LiveAction::End) && self.carry_on(note.key) {
+            return;
+        }
         self.finish(place, |held| Some(held.key) == key);
         if let LiveAction::Start { pitch, velocity } = note.action
             && self.takes(note.time_nanos, Some(place))
@@ -775,6 +819,41 @@ impl Recorder {
         }
     }
 
+    /// A key comes up while an older one still holds its pitch, as happens with two chords
+    /// that share a note. A clip cannot lay one note over another, so the older note ends
+    /// where this one began, and this one carries on until the older key comes up. Returns
+    /// whether that is so.
+    fn carry_on(&mut self, key: LiveKey) -> bool {
+        let Some(new) = self.held.iter().position(|held| held.key == key) else {
+            return false;
+        };
+        let (note, total) = (self.held[new].note, self.held[new].total);
+        let older = self.held.iter().position(|held| {
+            let other = &held.note;
+            (other.track, other.pitch, other.pass) == (note.track, note.pitch, note.pass)
+                && held.early == 0
+                && held.total < total
+        });
+        let Some(older) = older else {
+            return false;
+        };
+        let (old_key, old_note, old_total) = {
+            let old = &self.held[older];
+            (old.key, old.note, old.total)
+        };
+        // Too close together to be two notes, and then the older is all of it.
+        if total - old_total < THIRTY_SECOND {
+            self.held.remove(new);
+            return true;
+        }
+        self.held[new].key = old_key;
+        let length = (note.start - old_note.start).max(1);
+        let first = RecordedNote { length, ..old_note };
+        self.finished.push_back(Recorded::Note(first));
+        self.held.remove(older);
+        true
+    }
+
     /// Finishes these notes here. They must have started in this pass.
     fn finish(&mut self, place: Place, which: impl Fn(&Held) -> bool) {
         let finished = &mut self.finished;
@@ -1014,12 +1093,14 @@ fn into_clip(
         (pass.content.start + into_pass, pass.content.end)
     });
     let (start, pass_end) = passes.find(|(start, end)| start < end)?;
+    // Swing brings notes closer together or further apart. What counts is how they were played.
+    let played = |at: i64| song.swing().heard(note.start + at - start);
     let notes = || clip.into_iter().flat_map(Clip::notes);
     // A note past what the clip plays is not heard, so it is no reason to leave one out.
     let heard = times.passes().map(|pass| pass.content.end).max()?;
     let same_pitch =
         || notes().filter(|(_, other)| other.pitch == note.pitch && other.start < heard);
-    if same_pitch().any(|(_, other)| (other.start - start).abs() < THIRTY_SECOND) {
+    if same_pitch().any(|(_, other)| (played(other.start) - played(start)).abs() < THIRTY_SECOND) {
         // It is the same note, played again.
         return None;
     }
@@ -2606,5 +2687,113 @@ mod tests {
             passes_with_moves > 300 && points > 10_000,
             "{passes_with_moves} {points}"
         );
+    }
+
+    #[test]
+    fn what_is_played_is_heard_where_it_was_played_with_each_swing() {
+        let mut seed = 40_u64;
+        let mut below = |most: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % most as u64) as i64
+        };
+        for choice in crate::swing::Choice::all() {
+            let swing = choice.swing();
+            let mut straight = song(&[]);
+            straight.apply(Command::SetSwing(swing)).unwrap();
+            let near = |a: i64, b: i64| (a - b).abs() <= 2;
+            for _ in 0..1_000 {
+                let (start, length) = (below(500_000), 10 + below(100_000));
+                let note = RecordedNote {
+                    track: first(),
+                    pass: 0,
+                    pitch: 60,
+                    velocity: 100,
+                    start,
+                    length,
+                };
+                let Recorded::Note(written) = Recorded::Note(note).written(swing) else {
+                    panic!("a note stays a note");
+                };
+                let mut song = straight.clone();
+                for command in commands(&song, &written) {
+                    song.apply(command).unwrap();
+                }
+                let heard = fq_compiler::track_notes(&song, first());
+                assert_eq!(heard.len(), 1, "{choice:?} {note:?}");
+                let (from, to) = (heard[0].start, heard[0].start + heard[0].length);
+                assert!(near(from, start), "{choice:?} {note:?} {from}");
+                assert!(near(to, start + length), "{choice:?} {note:?} {to}");
+
+                let moves = RecordedMoves {
+                    track: first(),
+                    pass: 0,
+                    kind: MoveKind::Pedal,
+                    range: start..start + length,
+                    points: vec![(start, 1), (start + 1, 0), (start + length / 2, 1)],
+                };
+                let Recorded::Moves(written) = Recorded::Moves(moves).written(swing) else {
+                    panic!("a movement stays a movement");
+                };
+                assert!(written.points.is_sorted_by(|a, b| a.0 < b.0));
+                assert_eq!(written.points[0].0, written.range.start);
+                assert!(written.points.last().unwrap().0 < written.range.end);
+                assert!(near(swing.heard(written.range.end), start + length));
+                let last = written.points.last().unwrap();
+                assert!(near(swing.heard(last.0), start + length / 2) && last.1 == 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fast_roll_keeps_every_hit_with_each_swing() {
+        // A little more than the least that two notes of one pitch can be apart.
+        let apart = THIRTY_SECOND + 10;
+        for choice in crate::swing::Choice::all() {
+            let swing = choice.swing();
+            let mut song = song(&[]);
+            song.apply(Command::SetSwing(swing)).unwrap();
+            for hit in 0..40 {
+                let note = RecordedNote {
+                    track: first(),
+                    pass: 0,
+                    pitch: 60,
+                    velocity: 100,
+                    start: hit * apart,
+                    length: apart / 2,
+                };
+                let Recorded::Note(written) = Recorded::Note(note).written(swing) else {
+                    panic!("a note stays a note");
+                };
+                for command in commands(&song, &written) {
+                    song.apply(command).unwrap();
+                }
+            }
+            assert_eq!(song.notes().count(), 40, "{choice:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_played_as_a_loop_starts_is_never_heard_before_it() {
+        for choice in crate::swing::Choice::all() {
+            let swing = choice.swing();
+            for start in (0..4 * TICKS_PER_SIXTEENTH).step_by(7) {
+                let note = RecordedNote {
+                    track: first(),
+                    pass: 0,
+                    pitch: 60,
+                    velocity: 100,
+                    start,
+                    length: 5_000,
+                };
+                let Recorded::Note(written) = Recorded::Note(note).written(swing) else {
+                    panic!("a note stays a note");
+                };
+                let heard = swing.heard(written.start);
+                assert!(
+                    (start..=start + 2).contains(&heard),
+                    "{choice:?} {start} {heard}"
+                );
+            }
+        }
     }
 }

@@ -114,6 +114,7 @@ impl Test {
                 self.roll().pitches_from_keys(),
                 self.roll().shows_others(),
             ],
+            (self.roll().places_chords(), self.roll().chord_shape().2),
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
@@ -2048,7 +2049,10 @@ fn more_shows_what_can_be_used() {
     let mut t = Test::new();
     // Wide enough for Reshape to have its own button, so More does not list it.
     t.resize((1280.0, 700.0));
-    assert_eq!(t.usable(), [ShowOthers, PitchFromKeys, MarkCrowded, Fit]);
+    assert_eq!(
+        t.usable(),
+        [ShowOthers, PitchFromKeys, MarkCrowded, Chords, Fit]
+    );
     t.click(127, 0);
     let mut expected = NoteAction::ALL.to_vec();
     // Join needs two notes of one pitch, and this one does not move.
@@ -2065,6 +2069,12 @@ fn more_shows_what_can_be_used() {
         // One note has no spacing to stretch.
         StretchLonger,
         StretchShorter,
+        // Chords are not being placed, and one note is no chord.
+        ChordSize,
+        ChordTurn,
+        ChordSpread,
+        ChordTry,
+        ChangeChord,
     ];
     expected.retain(|action| !faint.contains(action));
     assert_eq!(t.usable(), expected);
@@ -2082,6 +2092,7 @@ fn more_shows_what_can_be_used() {
             PitchFromKeys,
             MarkCrowded,
             Tidy,
+            Chords,
             Fit
         ]
     );
@@ -2118,7 +2129,13 @@ fn every_item_in_more_works_like_its_keys() {
             | NoteAction::PlayChosen
             | NoteAction::ShowOthers
             | NoteAction::SwitchPart
-            | NoteAction::PitchFromKeys => unreachable!("it is passed over below"),
+            | NoteAction::PitchFromKeys
+            | NoteAction::Chords
+            | NoteAction::ChordSize
+            | NoteAction::ChordTurn
+            | NoteAction::ChordSpread
+            | NoteAction::ChordTry
+            | NoteAction::ChangeChord => unreachable!("it is passed over below"),
             NoteAction::Delete => return t.key(Key::Delete),
             NoteAction::OctaveUp => return t.key(Key::PageUp),
             NoteAction::OctaveDown => return t.key(Key::PageDown),
@@ -2147,6 +2164,12 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::PitchFromKeys
                 | NoteAction::MarkCrowded
                 | NoteAction::Tidy
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
+                | NoteAction::ChangeChord
         ) {
             continue;
         }
