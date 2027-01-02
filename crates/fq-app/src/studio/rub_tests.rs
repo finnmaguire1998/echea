@@ -245,6 +245,8 @@ fn holding_the_pointer_on_a_drum_pad_rubs_out_that_drum() {
     let point = t.middle(snare);
     t.down(point);
     t.wait(LOOP);
+    // They go while the pad is still held.
+    assert_eq!(t.notes().len(), 2);
     t.send(Event::PointerUp { point });
     t.wait(STEP);
     let mut left: Vec<_> = t.notes().into_iter().map(|note| note.0).collect();
@@ -266,4 +268,54 @@ fn in_the_smallest_window_the_menu_beside_record_has_rub_out() {
         t.key(key);
     }
     assert!(t.studio.is_rubbing());
+}
+
+#[test]
+fn an_on_screen_key_rubs_out_too() {
+    let mut t = Test::with_a_beat();
+    let before = t.notes().len();
+    t.start_rubbing();
+    assert_eq!(t.studio.shows_rubbing, (true, true), "the button is lit");
+    let point = t.white_key(0);
+    t.down(point);
+    t.wait(LOOP);
+    t.send(Event::PointerUp { point });
+    t.wait(STEP);
+    assert_eq!(t.notes().len(), before / 2);
+}
+
+#[test]
+fn a_sampler_pad_rubs_out_and_makes_no_sound() {
+    const KICK: u8 = 36;
+    const SNARE_DRUM: u8 = 38;
+    let mut t = pad_tests::rack();
+    t.start_rubbing();
+    let point = t.middle(t.pad(SNARE_DRUM));
+    t.down(point);
+    assert_eq!(t.listen(STEP), 0.0, "the pad is silent");
+    t.send(Event::PointerUp { point });
+    for step in [4, 12] {
+        t.put(SNARE_DRUM, step * TICKS_PER_SIXTEENTH, TICKS_PER_SIXTEENTH);
+        t.put(KICK, step * TICKS_PER_SIXTEENTH, TICKS_PER_SIXTEENTH);
+    }
+    t.down(point);
+    t.wait(LOOP);
+    let left: Vec<_> = t.notes().into_iter().map(|note| note.0).collect();
+    assert_eq!(left, [KICK, KICK]);
+    t.send(Event::PointerUp { point });
+}
+
+#[test]
+fn what_the_playhead_jumps_over_is_kept() {
+    let mut t = Test::with_a_beat();
+    let before = t.notes().len();
+    t.start_rubbing();
+    t.play('a');
+    t.wait(5 * STEP);
+    t.studio.move_cursor(24 * TICKS_PER_SIXTEENTH);
+    t.wait(STEP);
+    t.lift('a');
+    t.wait(STEP);
+    // Only the one at the fifth step, which it had passed.
+    assert_eq!(t.notes().len(), before - 1);
 }

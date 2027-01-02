@@ -28,6 +28,8 @@ const ROOM_TO_GRAB: f32 = 44.0;
 const LEAST_NAME: f32 = 80.0;
 /// And how far left of the middle of the window playback is pushed at most, before it does.
 const MOST_OFF_CENTRE: f32 = 24.0;
+/// Between the position and its time.
+const TIME_GAP: f32 = 8.0;
 /// With less room than this for the song's name, a mark says that it was edited.
 const WORD_ROOM: f32 = 160.0;
 const STATUS_HEIGHT: f32 = 28.0;
@@ -96,6 +98,10 @@ pub struct Parts {
     pub middle: Vec<BarItem>,
     /// The one of `middle` that a menu has instead, where the bar is too narrow for it.
     pub bar_gives_way: WidgetId,
+    /// Which of the middle shows where the song is.
+    pub position: WidgetId,
+    /// The time, after the position in the middle. The first thing to go.
+    pub time: BarItem,
     /// After the middle where there is room for it, and else one icon before `right`.
     pub key: BarItem,
     pub right: Vec<BarItem>,
@@ -368,6 +374,8 @@ impl Shell {
         self.bar_folded = name < LEAST_NAME || off_centre > MOST_OFF_CENTRE || costs_the_key;
         if self.bar_folded {
             items.retain(|item| item.id != parts.bar_gives_way);
+        } else if let Some(with_time) = self.with_time(parts, width) {
+            items = with_time;
         }
         // Where the key would leave little of the bar to move the window by, the wider gaps of
         // the middle close up, apart from the last.
@@ -409,6 +417,23 @@ impl Shell {
             let icon = right - ICON_BUTTON_WIDTH - key.gap;
             place(key.id, icon, ICON_BUTTON_WIDTH);
         }
+    }
+
+    /// The middle of the top bar with the time in it, if there is room for that without
+    /// anything else giving way.
+    fn with_time(&self, parts: &Parts, width: f32) -> Option<Vec<BarItem>> {
+        let mut items = parts.middle.clone();
+        let place = items.iter().position(|item| item.id == parts.position)?;
+        items[place].gap = TIME_GAP;
+        items.insert(place + 1, parts.time);
+        let whole = length(&items);
+        let centred = ((width - whole) / 2.0).round();
+        let left = MARGIN.max(self.window_buttons);
+        let right = width - MARGIN - length(&parts.right);
+        let after = centred + whole + items.last().map_or(0.0, |item| item.gap);
+        let keeps_key = after + parts.key.width <= right - ROOM_TO_GRAB;
+        let keeps_name = centred - LEAST_GAP - left >= WORD_ROOM;
+        (keeps_key && keeps_name).then_some(items)
     }
 
     /// Everything between the top bar and the status line.

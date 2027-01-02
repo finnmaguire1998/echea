@@ -233,6 +233,9 @@ impl History {
                 self.song.note(*id).is_some()
                     && now.map_or(&[][..], |moves| moves.points(*kind)) == points
             }
+            Command::SwitchNote(id, on) => {
+                self.song.note(*id).is_some() && self.song.is_on(*id) == *on
+            }
             Command::ChangeClip(id, track, times) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.times() == *times)
@@ -364,6 +367,7 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         (Command::ChangeNote(a, _) | Command::RemoveNote(a), Command::ChangeNote(b, _)) => a == b,
         (Command::SetNoteMoves(a, x, _), Command::SetNoteMoves(b, y, _)) => (a, x) == (b, y),
         (Command::RemoveNote(a), Command::SetNoteMoves(b, ..)) => a == b,
+        (Command::SwitchNote(a, _) | Command::RemoveNote(a), Command::SwitchNote(b, _)) => a == b,
         (Command::ChangeClip(a, ..) | Command::RemoveClip(a), Command::ChangeClip(b, ..)) => a == b,
         (Command::SetMoves(a, x, whole, _), Command::SetMoves(b, y, part, _)) => {
             (a, x) == (b, y) && whole.start <= part.start && part.end <= whole.end

@@ -176,6 +176,10 @@ impl Live {
         self.lost_moves = false;
     }
 
+    pub fn is_set_take(&self) -> bool {
+        self.set.is_some()
+    }
+
     /// The song is about to be stopped, or moved while it plays.
     pub fn song_stops(&mut self) {
         self.memory.interrupt();
@@ -375,7 +379,9 @@ impl<O: Output> Studio<O> {
 
     /// Whether something is being dragged. Playing the on-screen keys does not count.
     pub(super) fn is_dragging(&mut self) -> bool {
-        self.pressed && !self.keys().is_pressed()
+        // A held pad is not a drag: rubbing out goes on under it.
+        let on_a_pad = self.live.held.iter().any(|held| held.source == Source::Pad);
+        self.pressed && !on_a_pad && !self.keys().is_pressed()
     }
 
     /// Scrolls the grid if a note that was played is out of sight.
@@ -489,6 +495,8 @@ impl<O: Output> Studio<O> {
 
     /// The song reached its end, so this does what Stop does.
     pub(super) fn song_ended(&mut self) {
+        self.follow_set_take();
+        self.end_set_take(false);
         // The last input may have been long ago, and what was played since then counts.
         self.live.recorder.stop(now_nanos());
         self.stop_rubbing();
@@ -545,6 +553,7 @@ impl<O: Output> Studio<O> {
                     self.live.midi_held.clear();
                     self.forget_rubbing();
                     if !self.sound.is_playing() {
+                        self.end_set_take(false);
                         self.live.recorder.stop(now_nanos());
                     }
                     true

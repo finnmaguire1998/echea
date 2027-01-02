@@ -39,7 +39,7 @@ impl Test {
 
     fn bars_shown(&self) -> String {
         let id = self.studio.ids.position;
-        self.studio.tree.get::<Label>(id).unwrap().text().into()
+        self.studio.tree.get::<Position>(id).unwrap().text().into()
     }
 
     /// The start and length of each note, to the nearest step.
@@ -106,19 +106,21 @@ fn each_length_records_exactly_that_many_bars_and_then_goes_round_them() {
 
 #[test]
 fn with_a_count_in_an_early_note_is_kept_on_the_first_beat() {
-    let mut t = Test::set_to(1).with_no_part();
-    t.studio.change_clicks(Clicks::default());
-    t.shortcut('r');
-    t.wait(BAR - STEP / 2);
-    t.play('a');
-    t.wait(STEP);
-    t.lift('a');
-    t.wait(BAR);
-    assert!(!t.is_recording());
-    let note = t.all_notes()[0];
-    assert_eq!(note.start, 0);
-    assert_eq!(t.part_times(), [(0, bar_start(1))]);
-    assert_eq!(t.loop_now(), whole(1));
+    for bars in [1, 2, 4, 8] {
+        let mut t = Test::set_to(bars).with_no_part();
+        t.studio.change_clicks(Clicks::default());
+        t.shortcut('r');
+        t.wait(BAR - STEP / 2);
+        t.play('a');
+        t.wait(STEP);
+        t.lift('a');
+        t.wait(usize::from(bars) * BAR);
+        assert!(!t.is_recording(), "{bars}");
+        let note = t.all_notes()[0];
+        assert_eq!(note.start, 0, "{bars}");
+        assert_eq!(t.part_times(), [(0, bar_start(bars.into()))]);
+        assert_eq!(t.loop_now(), whole(bars));
+    }
 }
 
 #[test]
@@ -288,6 +290,12 @@ fn a_midi_keyboard_and_its_pedal_are_recorded_to_the_end() {
         value: 127,
     };
     send(&mut t, pedal);
+    let wheel = MidiMessage::ControlChange {
+        channel: 0,
+        controller: 1,
+        value: 90,
+    };
+    send(&mut t, wheel);
     let on = MidiMessage::NoteOn {
         channel: 0,
         note: 48,
@@ -305,6 +313,10 @@ fn a_midi_keyboard_and_its_pedal_are_recorded_to_the_end() {
         .clips()
         .any(|(_, clip)| clip.moves(MoveKind::Pedal).next().is_some());
     assert!(moves, "the pedal was recorded");
+    let wheeled = track
+        .clips()
+        .any(|(_, clip)| clip.moves(MoveKind::Wheel).next().is_some());
+    assert!(wheeled, "the wheel was recorded");
 }
 
 #[test]
@@ -337,4 +349,45 @@ fn until_i_stop_records_as_before() {
     t.wait(5 * BAR);
     assert!(t.is_recording());
     assert_eq!(t.loop_now(), before);
+}
+
+#[test]
+fn it_goes_round_without_a_gap_or_a_stuck_note() {
+    let mut t = Test::set_to(1).with_no_part();
+    t.shortcut('r');
+    t.wait(STEP);
+    t.play('a');
+    t.wait(BAR);
+    assert!(!t.is_recording());
+    t.lift('a');
+    // The playhead goes on at the same speed as it passes where the loop starts again.
+    let mut last = t.studio.sound.position().unwrap();
+    let mut wraps = 0;
+    for _ in 0..2 * BAR / STEP {
+        t.wait(STEP);
+        let now = t.studio.sound.position().unwrap();
+        let passed = (now - last).rem_euclid(bar_start(1));
+        assert!((passed - STEP_TICKS).abs() <= 2, "{last} to {now}");
+        wraps += i32::from(now < last);
+        last = now;
+    }
+    assert_eq!(wraps, 2);
+    // With the notes taken out, nothing is left sounding.
+    t.shortcut('z');
+    t.wait(2 * BAR);
+    assert!(t.listen(STEP) < 1e-4, "nothing still sounds");
+}
+
+#[test]
+fn a_jump_while_it_records_ends_the_take() {
+    let mut t = Test::set_to(2).with_no_part();
+    t.shortcut('r');
+    t.wait(STEP);
+    t.tap('a');
+    let before = t.loop_now();
+    t.studio.move_cursor(bar_start(1));
+    assert!(!t.is_recording());
+    t.wait(STEP);
+    assert_eq!(t.all_notes().len(), 1);
+    assert_ne!(before, whole(1));
 }

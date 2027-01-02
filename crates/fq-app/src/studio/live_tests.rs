@@ -138,7 +138,7 @@ impl Test {
     }
 
     /// The middle of a white key, counted from C3.
-    fn white_key(&self, index: usize) -> [f32; 2] {
+    pub(super) fn white_key(&self, index: usize) -> [f32; 2] {
         let keys = self.studio.tree.rect(self.studio.ids.keys);
         // The arrows and their gaps take 28 points at each end.
         let x = keys.x + 28.0 + (keys.w - 56.0) * (index as f32 + 0.5) / 14.0;

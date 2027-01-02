@@ -17,7 +17,7 @@ const CLOSED: u8 = 42;
 const OPEN: u8 = 46;
 
 /// A new drum track with its pads in view.
-fn rack() -> Test {
+pub(super) fn rack() -> Test {
     let mut t = Test::new();
     t.resize(LARGE);
     t.add_with(DRUMS);

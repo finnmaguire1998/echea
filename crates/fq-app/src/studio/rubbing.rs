@@ -176,6 +176,14 @@ impl<O: Output> Studio<O> {
         if !self.live.rub.is_on() {
             return;
         }
+        self.live.rub.since = None;
+        self.sound.set_rubbing(false);
+        self.let_go_of_rubbing();
+    }
+
+    /// Takes what the held keys have passed, and lets go of them. For when the playhead
+    /// is about to stop or jump: what it jumps over is not rubbed out.
+    pub(super) fn let_go_of_rubbing(&mut self) {
         let place = self.sound.position();
         let repeat = self.song().loop_range();
         for key in self.live.rub.keys.iter_mut().filter(|key| key.up.is_none()) {
@@ -187,8 +195,6 @@ impl<O: Output> Studio<O> {
             };
             key.up = Some(key.total + ahead);
         }
-        self.live.rub.since = None;
-        self.sound.set_rubbing(false);
         self.rub_out();
     }
 
