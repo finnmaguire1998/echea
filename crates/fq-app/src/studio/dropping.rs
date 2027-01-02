@@ -91,7 +91,6 @@ impl<O: Output> Studio<O> {
         if self.waits_for_answer() {
             return;
         }
-        self.dismiss_news();
         let over = self.over(point);
         // A pack is added to the instruments, wherever it is dropped.
         let (packs, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| is_pack(path));

@@ -186,8 +186,6 @@ pub enum ActionId {
     ShareLast,
     StartEmpty,
     Find,
-    /// Show the card of what is new in this version.
-    WhatsNew,
     SendFeedback,
     /// The tour of the window.
     ShowTour,
@@ -361,7 +359,6 @@ pub fn all() -> Vec<ActionId> {
         ShareLast,
         StartEmpty,
         Find,
-        WhatsNew,
         SendFeedback,
         ShowTour,
         ShowNotes,
@@ -540,7 +537,6 @@ impl ActionId {
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
             Self::ShowTour => "help.tour",
-            Self::WhatsNew => "help.whats_new",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -756,7 +752,7 @@ impl ActionId {
             | Self::Theme(_)
             | Self::MatchMac
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback | Self::ShowTour | Self::WhatsNew => "Help",
+            Self::SendFeedback | Self::ShowTour => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -853,7 +849,6 @@ impl ActionId {
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::ShowTour => "tour guide walk through getting started onboarding help new",
-            Self::WhatsNew => "help new version changes update release",
             Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
@@ -1557,7 +1552,6 @@ mod tests {
             "song.share_last",
             "song.start_empty",
             "view.find",
-            "help.whats_new",
             "help.feedback",
             "help.tour",
             "view.notes",

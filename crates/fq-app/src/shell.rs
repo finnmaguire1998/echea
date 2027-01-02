@@ -141,8 +141,6 @@ pub struct Parts {
     pub guide: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
-    /// The card of what is new, in the bottom right corner.
-    pub news: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -172,7 +170,6 @@ pub struct Shell {
     feedback_open: bool,
     /// Where the card of the tour goes, while it shows.
     guide_at: Option<[f32; 2]>,
-    news_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The width the user chose for it. What is shown can be less.
@@ -207,7 +204,6 @@ impl Shell {
             packs_open: false,
             feedback_open: false,
             guide_at: None,
-            news_open: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
@@ -267,15 +263,6 @@ impl Shell {
     /// Shows the card of the tour with its top left corner here, or not at all.
     pub fn set_guide_at(&mut self, at: Option<[f32; 2]>) {
         self.guide_at = at;
-    }
-
-    /// Whether `Parts::news` shows.
-    pub fn is_news_open(&self) -> bool {
-        self.news_open
-    }
-
-    pub fn set_news_open(&mut self, open: bool) {
-        self.news_open = open;
     }
 
     /// Which panel to show.
@@ -699,13 +686,6 @@ impl Widget for Shell {
             if let Some([x, y]) = self.guide_at {
                 ctx.layout_child(parts.guide, max);
                 ctx.place_child(parts.guide, x, y);
-            }
-            if self.news_open {
-                let room = Size::new(max.w - 2.0 * MARGIN, height - MARGIN);
-                let size = ctx.layout_child(parts.news, room);
-                let x = max.w - MARGIN - size.w;
-                let y = max.h - STATUS_HEIGHT - MARGIN - size.h;
-                ctx.place_child(parts.news, x, y);
             }
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);

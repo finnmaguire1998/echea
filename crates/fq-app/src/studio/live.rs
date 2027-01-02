@@ -552,8 +552,6 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
-                        // Playing is starting to work.
-                        self.dismiss_news();
                         if self.holds_sound() {
                             self.note_message = Some(NO_NOTES_HERE.into());
                         }

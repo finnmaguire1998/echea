@@ -286,11 +286,6 @@ impl Files {
         self.identity.id
     }
 
-    /// Whether the app has never been used before, so this is the starter loop.
-    pub fn is_first_launch(&self) -> bool {
-        self.first_time && self.is_starter
-    }
-
     /// Whether the starter loop is open and nobody has done anything to it yet.
     pub fn is_starter(&self) -> bool {
         self.is_starter

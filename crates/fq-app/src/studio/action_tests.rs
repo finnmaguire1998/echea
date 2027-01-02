@@ -275,11 +275,6 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.other_tab());
     // "Keep this search" is about the words in the panel's box, and shows only with some.
     left_out.push(instruments.keep_button());
-    // The card of what is new puts itself away, and its lines show things that have their
-    // own buttons.
-    let news = &t.studio.news.card;
-    left_out.extend(news.lines.iter().map(|line| line.button));
-    left_out.extend([news.close, news.all]);
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
     // The card of the tour moves around the window, and does nothing to the song.
@@ -377,9 +372,9 @@ fn everything_is_listed_once_and_has_a_short_name_and_reason() {
     for mut t in [t, Test::new(), with_drums(), busy(0), with_effects()] {
         let entries = t.studio.entries();
         let effects = t.studio.effect_ids().len();
-        // Without a starting song, there is none to give up, without an address there is
-        // nowhere to send feedback, and nothing is new until the app says its version.
-        assert_eq!(entries.len(), all().len() + t.names().len() + effects - 3);
+        // Without a starting song, there is none to give up, and without an address there is
+        // nowhere to send feedback.
+        assert_eq!(entries.len(), all().len() + t.names().len() + effects - 2);
         for (i, Entry { name, action, .. }) in entries.iter().enumerate() {
             assert!((1..=40).contains(&name.chars().count()), "{name}");
             assert!(entries[..i].iter().all(|other| other.action != *action));
