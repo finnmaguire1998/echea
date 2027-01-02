@@ -12,6 +12,11 @@ const MARK: f32 = 5.0;
 pub trait Turn {
     /// How far along its range the value is, from 0 to 1.
     fn place(&self) -> f64;
+    /// How far along a turn starts from. It differs from [`place`](Self::place) while the
+    /// control is still on the way to its value.
+    fn turns_from(&self) -> f64 {
+        self.place()
+    }
     /// Moves to this far along the range. Returns what the control would have reported if
     /// someone had done this to it, or `None` if nothing changed or it cannot be moved.
     fn turn_to(&mut self, place: f64) -> Option<Action>;

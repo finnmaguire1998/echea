@@ -150,9 +150,16 @@ impl Difference {
     }
 }
 
+/// How many choices are remembered, so that Undo and Redo of one travel.
+const CHOICES_KEPT: usize = 200;
+
 /// The sound that each card showed last.
 #[derive(Default)]
-struct OnCards(std::collections::HashMap<WidgetId, (Owner, Sound)>);
+struct OnCards {
+    last: std::collections::HashMap<WidgetId, (Owner, Sound)>,
+    /// What was chosen here, such as with Put back: the sound before and after.
+    chosen: std::collections::VecDeque<(Sound, Sound)>,
+}
 
 impl OnCards {
     /// Notes what a card is about to show. Nothing differs from what another owner showed.
@@ -161,8 +168,9 @@ impl OnCards {
         card: WidgetId,
         (owner, sound): (Owner, &Sound),
         controls: &[Control],
+        how: Option<How>,
     ) -> Difference {
-        let old = self.0.insert(card, (owner, sound.clone()));
+        let old = self.last.insert(card, (owner, sound.clone()));
         let Some((_, old)) = old.filter(|(other, _)| *other == owner) else {
             return Difference::default();
         };
@@ -176,9 +184,23 @@ impl OnCards {
         };
         let first = changes.next();
         let another = old.preset() != sound.preset();
+        let any = another || first.is_some();
+        let big = another || first.is_some_and(is_choice) || changes.next().is_some();
+        if any && matches!(how, Some(How::Chosen)) {
+            self.chosen.push_back((old.clone(), sound.clone()));
+            if self.chosen.len() > CHOICES_KEPT {
+                self.chosen.pop_front();
+            }
+        }
+        // Nobody here made this change, so it may be Undo or Redo of a choice.
+        let again = any
+            && how.is_none()
+            && self.chosen.iter().any(|(before, after)| {
+                (*before == old && after == sound) || (*after == old && before == sound)
+            });
         Difference {
-            any: another || first.is_some(),
-            big: another || first.is_some_and(is_choice) || changes.next().is_some(),
+            any,
+            big: big || again,
         }
     }
 }
@@ -714,6 +736,7 @@ impl SoundPanel {
                 instrument.card,
                 (Owner::Instrument(track, self.pad), sound),
                 &instrument.shown.controls,
+                how,
             );
             differs |= was.any;
             instrument.show(tree, sound, color, was.travels(how))
@@ -757,6 +780,7 @@ impl SoundPanel {
                 card.card,
                 (Owner::Effect(*id), effect.sound()),
                 card.controls(),
+                how,
             );
             let lit_and_travel = (color, lit, travel.travels(how));
             differs |= travel.any;

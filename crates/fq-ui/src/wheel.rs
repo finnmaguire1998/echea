@@ -322,6 +322,27 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_a_travelling_dial_starts_from_where_the_hand_is() {
+        for (kind, fine) in [(ScrollKind::Fingers, false), (ScrollKind::Wheel, true)] {
+            let mut t = Turning::with(dial());
+            t.f.tree.set_motion(crate::tree::Motion::Full);
+            let start = Instant::now();
+            t.f.tree.set_time(start);
+            t.f.painted();
+            let dial = t.f.tree.get_mut::<Dial>(t.id).unwrap();
+            assert!(dial.travel_to(100.0));
+            t.f.painted();
+            t.f.tree.set_time(start + crate::motion::TRAVEL / 2);
+            t.f.painted();
+            t.source(kind, true, fine);
+            t.rest();
+            t.scroll(0.0, -6.0);
+            let number = t.number();
+            assert!((50.0..99.0).contains(&number), "{kind:?}: {number}");
+        }
+    }
+
+    #[test]
     fn a_notch_of_a_wheel_is_an_arrow_key_press() {
         let mut t = Turning::with(dial());
         t.rest();

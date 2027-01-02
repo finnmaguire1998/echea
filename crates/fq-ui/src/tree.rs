@@ -1012,7 +1012,7 @@ impl Tree {
             ScrollKind::Fingers => {
                 // Carries on from where it was asked to be, so that small moves add up,
                 // unless something else has moved it.
-                let wanted = place.asked(control.place()) + source.part(up);
+                let wanted = place.asked(control.turns_from()) + source.part(up);
                 let wanted = wanted.clamp(0.0, 1.0);
                 (control.turn_to(wanted), wanted)
             }

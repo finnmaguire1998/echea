@@ -682,6 +682,33 @@ fn put_back_turns_even_one_dial_bit_by_bit() {
 }
 
 #[test]
+fn undo_and_redo_of_put_back_turn_even_one_dial_bit_by_bit() {
+    let (mut t, start, _) = moving_dials();
+    // Two turns, so that undoing one of them is not the same change as Put back.
+    t.turn(t.dial(SOFTNESS), 20.0);
+    t.turn(t.dial(SOFTNESS), 20.0);
+    let turned = hands(&mut t, start);
+    let put_back = t.studio.sound_panel.put_back();
+    t.press_tool(put_back, true);
+    hands(&mut t, start);
+    let usual = hands(&mut t, start + AFTER_TRAVEL);
+    t.undo();
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL), usual);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 2), turned);
+    t.studio.run(ActionId::Redo, false, &mut t.text);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 2), turned);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 3), usual);
+    // Undoing what was turned by hand is still there at once.
+    t.undo();
+    hands(&mut t, start + AFTER_TRAVEL * 3);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 4), turned);
+    t.undo();
+    let there = hands(&mut t, start + AFTER_TRAVEL * 4);
+    assert_ne!(there, turned);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 5), there);
+}
+
+#[test]
 fn reduced_motion_turns_no_dial_bit_by_bit() {
     let (mut t, start, before) = moving_dials();
     t.studio.set_motion(Motion::FadesOnly);

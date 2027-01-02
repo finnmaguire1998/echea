@@ -62,6 +62,7 @@ The first version. It runs on macOS.
 - Rub out notes while the loop plays, by holding their key or pad.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
 - Watch a slow drawing of the song's notes while it plays, in the Score tab.
+- See rows and cards slide to make room, and dials and pictures travel to another sound.
 
 ### The app
 

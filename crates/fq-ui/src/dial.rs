@@ -353,6 +353,10 @@ impl Turn for Dial {
         self.range.along(self.value)
     }
 
+    fn turns_from(&self) -> f64 {
+        self.range.along(self.seen())
+    }
+
     fn turn_to(&mut self, place: f64) -> Option<Action> {
         let value = self.range.at(place);
         self.set_value(value)
@@ -387,7 +391,7 @@ impl Turn for Dial {
     fn notch(&mut self, up: bool, fine: bool) -> Option<Action> {
         let sign = if up { 1.0 } else { -1.0 };
         let value = if fine && !self.range.whole {
-            self.range.at(self.place() + sign * STEP / FINE)
+            self.range.at(self.turns_from() + sign * STEP / FINE)
         } else {
             self.steps_away(sign * STEP)
         };
