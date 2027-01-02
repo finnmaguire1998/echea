@@ -449,6 +449,16 @@ fn assert_item_finite(primitive: &Primitive, clip: Rect) {
             numbers.extend([layout.width(), layout.height()]);
             numbers.extend(color.0);
         }
+        Primitive::Image {
+            rect: area,
+            image: _,
+            source,
+            opacity,
+        } => {
+            numbers.extend(rect(area));
+            numbers.extend(rect(source));
+            numbers.push(*opacity);
+        }
     }
     assert!(
         numbers.iter().all(|n| n.is_finite()),

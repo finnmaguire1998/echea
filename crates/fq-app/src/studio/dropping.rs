@@ -82,6 +82,13 @@ impl<O: Output> Studio<O> {
         if self.waits_for_answer() {
             return;
         }
+        // The box of Song details takes a picture, and nothing behind it takes anything.
+        if self.shell().is_details_open() {
+            if let Some(picture) = paths.iter().find(|path| crate::cover::is_picture(path)) {
+                self.use_picture(picture);
+            }
+            return;
+        }
         let over = self.over(point);
         // A pack is added to the instruments, wherever it is dropped.
         let is_pack = |path: &PathBuf| {
@@ -152,6 +159,9 @@ impl<O: Output> Studio<O> {
         let Some(point) = self.hovering.as_ref().map(|hovering| hovering.point) else {
             return;
         };
+        if self.shell().is_details_open() {
+            return;
+        }
         let over = self.over(point);
         let can_keep = self.files.media().is_some();
         let Some(mut hovering) = self.hovering.take() else {
@@ -246,7 +256,16 @@ impl<O: Output> Studio<O> {
         let Some((wait, place)) = ready else { return };
         self.loader.end_wait(None);
         self.export_silent = silent_tracks(&wait.song, |file| wait.trouble(file));
-        match Export::start(wait.song, wait.sounds, place) {
+        let cover = wait.song.details().cover.as_ref().map(|cover| {
+            let media = self.files.media();
+            let kept = media.and_then(|media| media.read(&cover.file).ok());
+            kept.map(|kept| (kept, self.codec))
+        });
+        if matches!(cover, Some(None)) {
+            self.export_ended = Some(Ended::Failed(crate::export::BAD_COVER.into()));
+            return;
+        }
+        match Export::start_with(wait.song, wait.sounds, place, cover.flatten()) {
             Ok(export) => self.export = Some(export),
             Err(error) => self.export_ended = Some(Ended::Failed(format!("{error}."))),
         }

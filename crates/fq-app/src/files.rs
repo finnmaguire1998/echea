@@ -69,6 +69,8 @@ pub enum Request {
     ChoosePack,
     /// Let the user choose a MIDI file. Reply with its path.
     ChooseMidi,
+    /// Let the user choose a picture. Reply with its path.
+    ChoosePicture,
     /// Ask a question. Reply with the number of a button.
     Ask {
         title: String,
@@ -114,6 +116,7 @@ enum Waiting {
     SoundFolder,
     Pack,
     Midi,
+    Picture,
     /// Where to save this MIDI file.
     MidiPlace(Vec<u8>),
     /// Whether to save first.
@@ -185,6 +188,8 @@ pub struct Files {
     is_starter: bool,
     /// Where the user wants the sound, until that is taken.
     export_place: Option<PathBuf>,
+    /// The picture that was chosen.
+    picture: Option<PathBuf>,
     /// The sound files that the user chose, until they are taken.
     chosen_sounds: Option<(Vec<PathBuf>, Option<Over>)>,
     sound_folder: Option<PathBuf>,
@@ -230,6 +235,7 @@ impl Files {
             first_time: false,
             is_starter: false,
             export_place: None,
+            picture: None,
             chosen_sounds: None,
             sound_folder: None,
             pack: None,
@@ -585,6 +591,24 @@ impl Files {
         }
     }
 
+    /// Asks for a picture file. Does nothing if something else is being asked.
+    pub fn ask_for_picture(&mut self) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::Picture);
+            self.requests.push_back(Request::ChoosePicture);
+        }
+    }
+
+    /// The picture that was chosen, once.
+    pub fn take_picture(&mut self) -> Option<PathBuf> {
+        self.picture.take()
+    }
+
+    /// Whether the song has been saved under a name.
+    pub fn is_named(&self) -> bool {
+        self.place.is_some()
+    }
+
     /// The place that was chosen, once.
     pub fn take_export_place(&mut self) -> Option<PathBuf> {
         self.export_place.take()
@@ -790,6 +814,7 @@ impl Files {
             (Waiting::ExportPlace, Reply::Path(Some(path))) => self.export_to(path),
             (Waiting::MidiPlace(file), Reply::Path(Some(path))) => self.save_midi(path, &file),
             (Waiting::Midi, Reply::Paths(paths)) => self.midi = paths.into_iter().next(),
+            (Waiting::Picture, Reply::Paths(paths)) => self.picture = paths.into_iter().next(),
             (Waiting::SoundFolder, Reply::Path(Some(path))) => self.sound_folder = Some(path),
             (Waiting::Pack, Reply::Path(Some(path))) => self.pack = Some(path),
             (Waiting::Sounds(over), Reply::Paths(paths)) if !paths.is_empty() => {
@@ -1483,7 +1508,10 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
     edit(&mut song, Command::SetTempo(to.tempo()));
     edit(&mut song, Command::SetKey(to.key()));
     edit(&mut song, Command::SetMainVolume(to.main_volume_db()));
-    edit(&mut song, Command::SetDetails(Box::new(to.details().clone())));
+    edit(
+        &mut song,
+        Command::SetDetails(Box::new(to.details().clone())),
+    );
     edit(&mut song, Command::SetLoop(to.loop_range()));
     debug_assert!(song == *to, "the edits led to another song");
     edits

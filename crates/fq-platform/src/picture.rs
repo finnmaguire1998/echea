@@ -56,12 +56,10 @@ mod macos {
 
     use objc2::{ClassType, rc::Retained, runtime::AnyObject};
     use objc2_app_kit::{
-        NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext,
-        NSImage, NSImageCompressionFactor,
+        NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage,
+        NSImageCompressionFactor,
     };
-    use objc2_foundation::{
-        NSData, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString,
-    };
+    use objc2_foundation::{NSData, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
 
     use super::{Picture, fitted};
 
@@ -134,9 +132,8 @@ mod macos {
         // SAFETY: The bitmap has `length` bytes in one plane, as the picture does.
         unsafe { ptr::copy_nonoverlapping(picture.rgba.as_ptr(), bitmap.bitmapData(), length) };
         let quality = NSNumber::new_f64(0.9);
-        let quality: Retained<AnyObject> = Retained::into_super(Retained::into_super(
-            Retained::into_super(quality),
-        ));
+        let quality: Retained<AnyObject> =
+            Retained::into_super(Retained::into_super(Retained::into_super(quality)));
         // SAFETY: The key is a constant of AppKit.
         let key: &NSString = unsafe { NSImageCompressionFactor };
         let properties = NSDictionary::from_vec(&[key], vec![quality]);

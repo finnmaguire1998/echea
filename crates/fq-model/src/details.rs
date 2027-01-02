@@ -59,7 +59,7 @@ mod tests {
             album: "Début".into(),
             year: "2027".into(),
             cover: Some(Cover {
-                file: "0123abcd.jpg".into(),
+                file: "0123456789abcdef.jpg".into(),
                 cut: 0.5,
             }),
         }
@@ -111,8 +111,8 @@ mod tests {
                 ..details()
             },
             cover("../secret.jpg", 0.5),
-            cover("0123abcd.jpg", 1.5),
-            cover("0123abcd.jpg", f32::NAN),
+            cover("0123456789abcdef.jpg", 1.5),
+            cover("0123456789abcdef.jpg", f32::NAN),
         ] {
             let refused = song.apply(Command::SetDetails(Box::new(bad.clone())));
             assert_eq!(refused, Err(EditError::BadDetails), "{bad:?}");

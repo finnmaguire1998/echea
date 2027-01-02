@@ -9,7 +9,9 @@ mod click_file;
 mod clip_drag;
 mod compressor_panel;
 mod control;
+mod cover;
 mod crowded;
+mod details_box;
 mod drop;
 mod edge_scroll;
 mod effect_row;
@@ -625,6 +627,12 @@ impl App {
                             reply(Reply::Paths(paths));
                         });
                     }
+                    Request::ChoosePicture => {
+                        let endings = &["jpg", "jpeg", "png"];
+                        dialogs::choose_files(view, endings, false, move |paths| {
+                            reply(Reply::Paths(paths));
+                        });
+                    }
                     Request::ChooseSounds { several } => {
                         let endings = fq_media::EXTENSIONS;
                         dialogs::choose_files(view, endings, several, move |paths| {
@@ -646,7 +654,9 @@ impl App {
         // Other systems have no dialogs yet, so every answer is to cancel.
         let _ = self.messages.send_event(Message::Reply(match request {
             Request::Ask { .. } => Reply::Button(usize::MAX),
-            Request::ChooseSounds { .. } | Request::ChooseMidi => Reply::Paths(Vec::new()),
+            Request::ChooseSounds { .. } | Request::ChooseMidi | Request::ChoosePicture => {
+                Reply::Paths(Vec::new())
+            }
             _ => Reply::Path(None),
         }));
     }

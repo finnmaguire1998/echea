@@ -202,7 +202,12 @@ fn faint_items_follow_what_can_be_done() {
     ];
     let last: Vec<_> = last.into_iter().chain(zoom).collect();
     let with = |middle: &[ActionId]| [&always, middle, &last].concat();
-    assert_eq!(t.choosable(), with(&[]), "there is nothing in the song");
+    let details = [ActionId::SongDetails];
+    assert_eq!(
+        t.choosable(),
+        with(&details),
+        "there is nothing in the song"
+    );
 
     t.click(60, 0);
     let off = ActionId::Note(NoteAction::SwitchOff);
@@ -210,6 +215,7 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
         ActionId::Export,
+        ActionId::SongDetails,
         ActionId::Undo,
         CUT,
         COPY,
@@ -220,7 +226,7 @@ fn faint_items_follow_what_can_be_done() {
     t.choose_menu(COPY);
     assert!(t.can(PASTE));
     t.show_sound_tab();
-    assert_eq!(t.choosable(), with(&notes[..4]), "the grid is hidden");
+    assert_eq!(t.choosable(), with(&notes[..5]), "the grid is hidden");
 
     t.click_on(t.studio.ids.tempo);
     assert!(!t.can(COPY) && !t.can(PASTE), "a tempo cannot be copied");

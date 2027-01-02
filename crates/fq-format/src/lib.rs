@@ -22,8 +22,8 @@ mod project;
 mod safe_file;
 mod settings;
 mod song_file;
-mod versions;
 mod tags;
+mod versions;
 pub mod wav;
 
 use std::fmt;

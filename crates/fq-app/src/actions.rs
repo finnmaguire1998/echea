@@ -139,6 +139,7 @@ pub enum ActionId {
     SaveClipMidi,
     SaveSongMidi,
     Export,
+    SongDetails,
     StartEmpty,
     Find,
     SendFeedback,
@@ -280,6 +281,7 @@ pub fn all() -> Vec<ActionId> {
         DeleteClip,
         SplitClips,
         Export,
+        SongDetails,
         StartEmpty,
         Find,
         SendFeedback,
@@ -433,6 +435,7 @@ impl ActionId {
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
+            Self::SongDetails => "song.details",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -603,6 +606,7 @@ impl ActionId {
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
+            | Self::SongDetails
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -708,6 +712,7 @@ impl ActionId {
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
+            Self::SongDetails => "title artist album year cover art picture tags metadata",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -1375,6 +1380,7 @@ mod tests {
             "clip.delete",
             "clip.split",
             "song.export",
+            "song.details",
             "song.start_empty",
             "view.find",
             "help.feedback",

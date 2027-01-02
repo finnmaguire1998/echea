@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, Cover, Details, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track, TrackId,
-    TrackInfo, Zone,
+    Clip, ClipId, ClipTimes, Command, ControlId, Cover, Details, DeviceId, EditError, Effect, Key,
+    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
+    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track,
+    TrackId, TrackInfo, Zone,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -2926,7 +2926,8 @@ impl Reader {
             let details = DetailsData::deserialize(&details).map(DetailsData::details);
             let set = details.map(|details| song.apply(Command::SetDetails(Box::new(details))));
             if !matches!(set, Ok(Ok(_))) {
-                let problem = "The title, artist and cover could not be read, so the song has none.";
+                let problem =
+                    "The title, artist and cover could not be read, so the song has none.";
                 loaded.problems.push(problem.into());
             }
         }

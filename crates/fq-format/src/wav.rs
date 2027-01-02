@@ -217,7 +217,9 @@ mod tests {
         write_tagged(&mut file, 48_000, &[], &[], &tags()).unwrap();
         let tag = blocks(&file[HEADER..]).pop().unwrap().1;
         assert_eq!(&tag[..6], b"ID3\x03\0\0");
-        let size = tag[6..10].iter().fold(0, |size, b| (size << 7) | usize::from(*b));
+        let size = tag[6..10]
+            .iter()
+            .fold(0, |size, b| (size << 7) | usize::from(*b));
         assert_eq!(size, tag.len() - 10);
         let mut rest = &tag[10..];
         let mut frames = Vec::new();

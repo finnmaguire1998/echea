@@ -1199,6 +1199,21 @@ fn assert_finite(scene: &Scene, size: Size) {
         let rect = |r: &Rect| [r.x, r.y, r.w, r.h];
         // Every field is named, so a new one does not compile until it is added.
         let (shape, color) = match primitive {
+            Primitive::Image {
+                rect: area,
+                image: _,
+                source,
+                opacity,
+            } => {
+                assert!(
+                    [&rect(area)[..], &rect(source), &[*opacity], &rect(&clip)]
+                        .concat()
+                        .iter()
+                        .all(|number| number.is_finite())
+                );
+                count += 1;
+                continue;
+            }
             Primitive::Quad {
                 rect: area,
                 radius,

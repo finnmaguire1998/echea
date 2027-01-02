@@ -38,7 +38,9 @@ use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
     compressor_panel::Press,
+    cover::Codec,
     crowded::{self, Crowding},
+    details_box::DetailsBox,
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
     instruments::Instruments,
@@ -75,6 +77,7 @@ mod browser;
 #[cfg(test)]
 mod browser_tests;
 mod context;
+mod details;
 mod dropping;
 mod effects;
 mod feedback;
@@ -239,6 +242,8 @@ struct Ids {
     feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    /// The box of Song details.
+    details: WidgetId,
 }
 
 impl Ids {
@@ -303,6 +308,7 @@ impl Ids {
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
+            details: self.details,
         }
     }
 }
@@ -433,8 +439,10 @@ pub struct Studio<O> {
     settings: Option<SettingsFile>,
     /// What went wrong with that file, until the next key or click outside the box.
     settings_message: Option<&'static str>,
-    /// Had the keyboard before the box of Send feedback opened.
-    feedback_back: Option<WidgetId>,
+    /// Had the keyboard before the box of Send feedback or Song details opened.
+    box_back: Option<WidgetId>,
+    /// What reads and writes pictures.
+    codec: Codec,
     /// Whether Send feedback is offered. Tests of it turn this on.
     has_address: bool,
     /// An email to open, until the window takes it.
@@ -560,6 +568,7 @@ impl<O: Output> Studio<O> {
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
+            details: tree.add(root, DetailsBox::new()),
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -646,7 +655,8 @@ impl<O: Output> Studio<O> {
             asking: Asking::default(),
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
-            feedback_back: None,
+            box_back: None,
+            codec: Codec::default(),
             has_address: crate::feedback::has_address(),
             mail: None,
         };
@@ -1072,6 +1082,7 @@ impl<O: Output> Studio<O> {
                 }
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
+                _ if id == self.ids.details => self.follow_details(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
@@ -1228,6 +1239,9 @@ impl<O: Output> Studio<O> {
         }
         if let Some(path) = self.files.take_midi() {
             self.import_midi(&path, Some(self.tracks.chosen));
+        }
+        if let Some(path) = self.files.take_picture() {
+            self.use_picture(&path);
         }
         if let Some(name) = self.files.take_midi_saved() {
             self.note_message = Some(format!("Saved “{name}”."));
@@ -2820,6 +2834,8 @@ mod copy_track_tests;
 mod count_tests;
 #[cfg(test)]
 mod crowded_tests;
+#[cfg(test)]
+mod details_tests;
 #[cfg(test)]
 pub mod drop_tests;
 #[cfg(test)]

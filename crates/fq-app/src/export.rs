@@ -15,10 +15,13 @@ use std::{
 
 use fq_compiler::{Sounds, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_format::wav;
+use fq_format::{Tags, wav};
 use fq_model::Song;
 
-use crate::sound::instrument;
+use crate::{cover::Codec, sound::instrument};
+
+/// What to say if the cover picture cannot go into a file.
+pub const BAD_COVER: &str = "The cover picture cannot be read. Choose it again in Song details.";
 
 /// Whatever the sound device uses, so that a file never depends on it.
 const SAMPLE_RATE: u32 = 48_000;
@@ -86,11 +89,32 @@ impl Export {
     /// `song` is a copy, so later edits do not change the file. A file that is at `place`
     /// now is replaced, because the system's window has asked about it. A track whose sound
     /// is not in `sounds` is silent.
+    #[cfg(test)]
     pub fn start(song: Song, sounds: Sounds, place: PathBuf) -> io::Result<Self> {
+        Self::start_with(song, sounds, place, None)
+    }
+
+    /// As [`start`], with the song's cover picture as it is kept, and what can cut it.
+    pub fn start_with(
+        song: Song,
+        sounds: Sounds,
+        place: PathBuf,
+        cover: Option<(Vec<u8>, Codec)>,
+    ) -> io::Result<Self> {
         let replace = exists(&place);
         Self::run(move |shared| {
             let mut carry_on = |share| shared.carry_on(share);
-            export(&song, &sounds, &place, replace, &mut carry_on)
+            let picture = match (&song.details().cover, cover) {
+                (Some(found), Some((kept, codec))) => {
+                    let Some(picture) = codec.square_jpeg(&kept, found.cut) else {
+                        return Ended::Failed(BAD_COVER.into());
+                    };
+                    Some(picture)
+                }
+                _ => None,
+            };
+            let tags = Tags::new(song.details(), picture);
+            export_tagged(&song, &sounds, &place, replace, &mut carry_on, &tags)
         })
     }
 
@@ -153,12 +177,26 @@ pub fn exists(place: &Path) -> bool {
     place.symlink_metadata().is_ok()
 }
 
+/// An export without a picture.
+#[cfg(test)]
 fn export(
     song: &Song,
     sounds: &Sounds,
     place: &Path,
     replace: bool,
     carry_on: &mut dyn FnMut(f32) -> bool,
+) -> Ended {
+    let tags = Tags::new(song.details(), None);
+    export_tagged(song, sounds, place, replace, carry_on, &tags)
+}
+
+fn export_tagged(
+    song: &Song,
+    sounds: &Sounds,
+    place: &Path,
+    replace: bool,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+    tags: &Tags,
 ) -> Ended {
     let (left, right) = match render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on) {
         Ok(Some(sound)) => sound,
@@ -168,7 +206,7 @@ fn export(
     if left.iter().chain(&right).all(|sample| *sample == 0.0) {
         return Ended::Silent;
     }
-    let result = write(&left, &right, place, replace, carry_on);
+    let result = write(&left, &right, place, replace, carry_on, tags);
     result.unwrap_or_else(|error| Ended::Failed(format!("The file could not be written: {error}.")))
 }
 
@@ -190,10 +228,11 @@ fn write(
     place: &Path,
     replace: bool,
     carry_on: &mut dyn FnMut(f32) -> bool,
+    tags: &Tags,
 ) -> io::Result<Ended> {
     let (part, file) = Part::new(place)?;
     let mut file = BufWriter::new(file);
-    wav::write_stereo(&mut file, SAMPLE_RATE, left, right)?;
+    wav::write_tagged(&mut file, SAMPLE_RATE, left, right, tags)?;
     // Closed before it is renamed, which Windows requires.
     flushed(file.into_inner()?.sync_all())?;
     let level = measure(left, right);
@@ -410,7 +449,8 @@ mod tests {
                 .collect()
         };
         let (left, right) = (tone(0.25), tone(3.0));
-        let ended = write(&left, &right, &place, false, &mut |_| true).unwrap();
+        let tags = Tags::default();
+        let ended = write(&left, &right, &place, false, &mut |_| true, &tags).unwrap();
         let Ended::Done {
             level: Some(level), ..
         } = ended

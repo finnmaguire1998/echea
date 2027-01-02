@@ -28,7 +28,7 @@ impl<O: Output> Studio<O> {
     /// Whether choosing this from the menu bar would do anything.
     fn can_choose(&mut self, action: ActionId) -> bool {
         // Only what changes the message.
-        if self.shell().is_feedback_open() {
+        if self.is_box_open() {
             return edits_text(action);
         }
         if self.is_in_text() && action.is_for_grid() {
@@ -56,7 +56,7 @@ impl<O: Output> Studio<O> {
             modifiers: Default::default(),
             repeat: false,
         };
-        if self.shell().is_feedback_open() {
+        if self.is_box_open() {
             // The message knows the usual keys, whatever people chose.
             let usual = menu_bar::key_press(action, true, &Shortcuts::default());
             let press = usual.filter(|_| edits_text(action));

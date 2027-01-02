@@ -35,7 +35,7 @@ const FILE: [&[ActionId]; 5] = [
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
     ],
-    &[ActionId::Export],
+    &[ActionId::Export, ActionId::SongDetails],
 ];
 const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
@@ -196,6 +196,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::SaveSongMidi => "Save song as MIDI file…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
+        ActionId::SongDetails => "Song details…",
         ActionId::Undo => "Undo",
         ActionId::Redo => "Redo",
         ActionId::Note(NoteAction::Cut) => "Cut",
@@ -337,6 +338,7 @@ mod tests {
                     "Save song as MIDI file…",
                     "-",
                     "Export WAV… ⌘E",
+                    "Song details…",
                 ],
             ),
             (
@@ -439,7 +441,11 @@ mod tests {
             ..now(&shortcuts)
         };
         let menus = menus(&now, |_| true);
-        assert_eq!(written(&menus)[1].1.last().unwrap(), "Cancel export ⌘E");
+        let file = &written(&menus)[1].1;
+        assert_eq!(
+            file[file.len() - 2..],
+            ["Cancel export ⌘E", "Song details…"]
+        );
     }
 
     #[test]
@@ -492,7 +498,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 24);
+        assert_eq!(ids.len(), 25);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

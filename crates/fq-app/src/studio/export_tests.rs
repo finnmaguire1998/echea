@@ -14,7 +14,8 @@ use super::{
 
 const HINT: &str = "Arrows move the chosen notes.";
 /// The place of Export in "More", while its button does not fit.
-const EXPORT: usize = 8;
+/// How far down the song's menu Export is, as the arrow keys skip what is faint.
+const EXPORT: usize = 7;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {
