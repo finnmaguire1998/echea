@@ -296,6 +296,10 @@ impl<O: Output> Studio<O> {
         self.finish_typing_length(true);
         self.keep_tried();
         self.bring_main();
+        // Starting from Help while the welcome is up is an answer to it.
+        if self.tour.on.as_ref().is_some_and(|tour| tour.at.is_none()) {
+            tour_file::answered(self.folder.as_deref());
+        }
         self.end_tour();
         let window = self.window_size();
         let now = self.view();
@@ -607,8 +611,12 @@ impl<O: Output> Studio<O> {
     fn is_in_part(&self, point: [f32; 2]) -> bool {
         let spot = self.ids.guide.spot(&self.tree);
         let play = self.tour_part().is_some_and(plays);
+        let is_on = |id| self.tree.rect(id).contains(point);
+        // The message about a lost output says to choose another, so that stays possible.
+        let lost = self.sound.is_lost() && self.tour_part().is_some();
         spot.is_some_and(|spot| spot.contains(point))
-            || play && self.tree.rect(self.ids.play).contains(point)
+            || play && is_on(self.ids.play)
+            || lost && is_on(self.ids.output)
     }
 
     /// Whether a point is on the card or on what the tour leaves in use.

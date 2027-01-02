@@ -3,6 +3,7 @@
 use std::fs;
 
 use fq_gfx::Primitive;
+use fq_platform::audio::AudioEvent;
 use fq_ui::tree::{Key, Modifiers, Motion};
 
 use super::{action_tests::SMALLEST, file_tests::Folder, tests::Test, *};
@@ -514,4 +515,28 @@ fn recording_can_be_started_where_the_record_button_is_outlined() {
     t.start_tour();
     t.shortcut('r');
     assert!(t.studio.live.is_recording());
+}
+
+#[test]
+fn starting_the_tour_over_the_welcome_answers_it() {
+    let folder = Folder::new();
+    let mut t = folder.first();
+    assert_eq!(t.heading(), "Welcome to Echea");
+    t.studio.run(ActionId::ShowTour, false, &mut t.text);
+    drop(t);
+    assert!(folder.first().card().is_none());
+}
+
+#[test]
+fn a_lost_output_can_be_replaced_during_the_tour() {
+    let mut t = Test::new();
+    t.start_tour();
+    let output = t.studio.ids.output;
+    // While sound works, the button is outside the outline like any other.
+    t.click_on(output);
+    assert!(t.studio.tree.popup().is_none());
+    t.key(Key::Space);
+    t.report(AudioEvent::DeviceLost);
+    t.click_on(output);
+    assert!(t.studio.tree.popup().is_some());
 }
