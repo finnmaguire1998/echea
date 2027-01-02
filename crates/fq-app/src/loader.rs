@@ -940,6 +940,14 @@ fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
     Ok((sample_rate, ready_long(audio).ok_or(Refused::Empty)?))
 }
 
+/// How many seconds a file lasts, if it can be read.
+pub(crate) fn seconds_of(path: &Path) -> Option<f64> {
+    catch_unwind(AssertUnwindSafe(|| measure(path)))
+        .ok()?
+        .ok()
+        .map(|length| length.seconds)
+}
+
 /// How many seconds a file lasts.
 fn measure(path: &Path) -> Result<Length, String> {
     let bytes = read_file(path)?;

@@ -584,6 +584,7 @@ impl<O: Output> Studio<O> {
             volume: preview_volume,
             in_time,
             on_track,
+            sort,
             folded,
         } = panel_file::load(folder);
         let notes;
@@ -826,6 +827,7 @@ impl<O: Output> Studio<O> {
         let db = studio.sound.file_volume();
         studio.instruments.set_volume(&mut studio.tree, db);
         studio.hear_files(in_time, on_track);
+        studio.browser.sort = sort;
         studio.sound.set_clicks(clicks, studio.history.song());
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);

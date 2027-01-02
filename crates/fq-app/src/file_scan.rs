@@ -147,6 +147,24 @@ impl Row {
     }
 }
 
+/// In which order files are listed. Folders always come first, by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sort {
+    #[default]
+    Name,
+    /// The newest first.
+    Date,
+    /// The shortest first.
+    Length,
+}
+
+impl Sort {
+    pub const ALL: [Self; 3] = [Self::Name, Self::Date, Self::Length];
+}
+
+/// The most files whose dates or lengths are asked for at once.
+const MOST_ASKED: usize = 2000;
+
 /// What the list should show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
@@ -156,6 +174,7 @@ pub struct View {
     pub open: BTreeSet<PathBuf>,
     /// The user's folders, in their order.
     pub folders: Vec<PathBuf>,
+    pub sort: Sort,
 }
 
 /// The answer to a [`View`], and how the looking is going.
@@ -185,6 +204,8 @@ enum Message {
     /// From the thread that looks.
     Found(PathBuf, Arc<AtomicBool>, Vec<PathBuf>),
     Looked(PathBuf, Arc<AtomicBool>, Result<(), Lost>),
+    /// From the thread that measures: what a file is sorted by, or `None` if it cannot say.
+    Measured(Sort, PathBuf, Option<f64>),
     Stop,
 }
 
@@ -277,11 +298,16 @@ impl Library {
         let (to_index, messages) = mpsc::channel();
         let (to_studio, answers) = mpsc::channel();
         let (to_looker, jobs) = mpsc::channel::<Job>();
+        let (to_measurer, wanted) = mpsc::channel::<(Sort, PathBuf)>();
+        let measured = to_index.clone();
+        let measure = move || measure_all(&wanted, &measured);
         let found = to_index.clone();
         let wake = Arc::clone(&self.wake);
         let look = move || look_through(&jobs, &found);
-        let keep = move || keep_index(&messages, &to_looker, &to_studio, &wake);
+        let keep = move || keep_index(&messages, &to_looker, &to_measurer, &to_studio, &wake);
         let spawn = |name: &str| thread::Builder::new().name(name.into());
+        // Without it, files stay in the order of their names.
+        let _ = spawn("fq-file-measure").spawn(measure);
         if spawn("fq-file-scan").spawn(look).is_ok() && spawn("fq-file-search").spawn(keep).is_ok()
         {
             (self.to_index, self.answers) = (Some(to_index), Some(answers));
@@ -311,6 +337,34 @@ fn look_through(jobs: &Receiver<Job>, found: &Sender<Message>) {
     }
 }
 
+/// A number whose order as a whole number is its own.
+fn ordered(value: f64) -> u64 {
+    let bits = value.to_bits();
+    if bits >> 63 == 0 {
+        bits | 1 << 63
+    } else {
+        !bits
+    }
+}
+
+/// The thread that finds out what files are sorted by, one after another.
+fn measure_all(wanted: &Receiver<(Sort, PathBuf)>, found: &Sender<Message>) {
+    for (sort, path) in wanted {
+        let value = match sort {
+            Sort::Name => None,
+            Sort::Date => std::fs::metadata(&path)
+                .and_then(|about| about.modified())
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|since| since.as_secs_f64()),
+            Sort::Length => crate::loader::seconds_of(&path),
+        };
+        if found.send(Message::Measured(sort, path, value)).is_err() {
+            break;
+        }
+    }
+}
+
 /// What the thread that searches knows.
 #[derive(Default)]
 struct Keeper {
@@ -323,6 +377,10 @@ struct Keeper {
     /// What has been found in folders that are being looked through again. Their old files
     /// stay until that is done, so that the list does not jump.
     again: BTreeMap<PathBuf, Vec<PathBuf>>,
+    /// What files are sorted by, as far as it is known.
+    facts: BTreeMap<(Sort, PathBuf), Option<f64>>,
+    /// Those that have been asked for and not answered.
+    asked: BTreeSet<(Sort, PathBuf)>,
 }
 
 impl Keeper {
@@ -332,6 +390,8 @@ impl Keeper {
             Message::Show(seq, view) => (self.seq, self.view) = (seq, view),
             Message::Look(seq, folder) => {
                 self.seq = seq;
+                // Their files may have changed.
+                self.facts.retain(|(_, path), _| !path.starts_with(&folder));
                 self.stop(&folder);
                 if self.index.has(&folder) {
                     self.again.insert(folder.clone(), Vec::new());
@@ -380,9 +440,70 @@ impl Keeper {
                     self.lost.insert(folder, lost);
                 }
             }
+            Message::Measured(sort, path, value) => {
+                let key = (sort, path);
+                self.asked.remove(&key);
+                self.facts.insert(key, value);
+                // The list moves a few times a second while they come in.
+                return self.asked.is_empty();
+            }
             Message::Stop => {}
         }
         true
+    }
+
+    /// Puts the files that are next to each other in the chosen order. Those that are not
+    /// measured yet, or cannot be, stay at the end in the order of their names.
+    fn sorted(&self, mut rows: Vec<Row>) -> Vec<Row> {
+        let sort = self.view.sort;
+        if sort == Sort::Name {
+            return rows;
+        }
+        let rank = |row: &Row| {
+            let value = self.facts.get(&(sort, row.path())).copied().flatten();
+            match (sort, value) {
+                (Sort::Date, Some(time)) => -time,
+                (_, Some(value)) => value,
+                (_, None) => f64::MAX,
+            }
+        };
+        let mut from = 0;
+        while from < rows.len() {
+            let depth = match &rows[from] {
+                Row::File { depth, .. } => Some(*depth),
+                Row::Found(_) => None,
+                Row::Folder { .. } => {
+                    from += 1;
+                    continue;
+                }
+            };
+            let same = |row: &Row| match row {
+                Row::File { depth: other, .. } => Some(*other) == depth,
+                Row::Found(_) => depth.is_none(),
+                Row::Folder { .. } => false,
+            };
+            let to = from + rows[from..].iter().take_while(|row| same(row)).count();
+            rows[from..to].sort_by_cached_key(|row| ordered(rank(row)));
+            from = to;
+        }
+        rows
+    }
+
+    /// Asks for what the files in the list are sorted by, where it is not known.
+    fn measure(&mut self, measurer: &Sender<(Sort, PathBuf)>) {
+        let sort = self.view.sort;
+        if sort == Sort::Name || !self.asked.is_empty() {
+            return;
+        }
+        let shown = rows(&self.index, &self.view);
+        let paths = shown.iter().filter_map(Row::file);
+        let keys = paths.map(|file| (sort, file.full_path()));
+        let unknown = keys.filter(|key| !self.facts.contains_key(key));
+        for key in unknown.take(MOST_ASKED).collect::<Vec<_>>() {
+            if measurer.send(key.clone()).is_ok() {
+                self.asked.insert(key);
+            }
+        }
     }
 
     fn stop(&mut self, folder: &Path) {
@@ -405,7 +526,7 @@ impl Keeper {
         Snapshot {
             seq: self.seq,
             typed: self.view.typed.clone(),
-            rows: rows(&self.index, &self.view),
+            rows: self.sorted(rows(&self.index, &self.view)),
             looking,
             lost: self.lost.clone(),
             full: self.index.is_full(),
@@ -417,6 +538,7 @@ impl Keeper {
 fn keep_index(
     messages: &Receiver<Message>,
     looker: &Sender<Job>,
+    measurer: &Sender<(Sort, PathBuf)>,
     studio: &Sender<Snapshot>,
     wake: &std::sync::Mutex<Option<Wake>>,
 ) {
@@ -446,6 +568,7 @@ fn keep_index(
             urgent |= keeper.take_in(message, looker);
             dirty = true;
         }
+        keeper.measure(measurer);
         if !dirty || !(urgent || sent.elapsed() >= REST) {
             continue;
         }
@@ -510,6 +633,51 @@ fn list(rows: &mut Vec<Row>, inside: &Folder, path: &Path, depth: u8, open: &BTr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_can_be_listed_by_date_or_length_with_folders_first() {
+        let (looker, _jobs) = mpsc::channel();
+        let (measurer, wanted) = mpsc::channel();
+        let mut keeper = Keeper::default();
+        let root = PathBuf::from("/Sounds");
+        let files = ["a.wav", "b.wav", "c.wav", "In/d.wav"].map(PathBuf::from);
+        keeper.take_in(Message::Look(1, root.clone()), &looker);
+        let stop = Arc::clone(&keeper.looking[&root]);
+        keeper.take_in(
+            Message::Found(root.clone(), stop.clone(), files.to_vec()),
+            &looker,
+        );
+        keeper.take_in(Message::Looked(root.clone(), stop, Ok(())), &looker);
+        let view = View {
+            folders: vec![root.clone()],
+            open: BTreeSet::from([root.clone(), root.join("In")]),
+            sort: Sort::Length,
+            ..View::default()
+        };
+        keeper.take_in(Message::Show(2, view), &looker);
+        keeper.measure(&measurer);
+        let asked: Vec<_> = wanted.try_iter().collect();
+        assert_eq!(asked.len(), 4);
+        // The longest is first by name, one cannot be read, and the shortest is last.
+        for (path, value) in [
+            (&files[0], Some(9.0)),
+            (&files[1], None),
+            (&files[2], Some(1.0)),
+            (&files[3], Some(5.0)),
+        ] {
+            let message = Message::Measured(Sort::Length, root.join(path), value);
+            keeper.take_in(message, &looker);
+        }
+        let names = |keeper: &Keeper| {
+            let rows = keeper.snapshot().rows;
+            let files = rows.iter().filter_map(Row::file);
+            files.map(|file| file.name().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&keeper), ["d.wav", "c.wav", "a.wav", "b.wav"]);
+        // Nothing more is asked for what is known.
+        keeper.measure(&measurer);
+        assert_eq!(wanted.try_iter().count(), 0);
+    }
 
     #[test]
     fn looking_again_keeps_the_old_files_listed_until_all_are_found() {

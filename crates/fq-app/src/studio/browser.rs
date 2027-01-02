@@ -23,7 +23,7 @@ use crate::{
     file_browser::{Asked, Choice, FileList, Shows},
     file_index::{File, MOST_FILES, name_of},
     file_preview::{About, Preview},
-    file_scan::{Library, Snapshot, View, Wake as WakeWindow},
+    file_scan::{Library, Snapshot, Sort, View, Wake as WakeWindow},
     file_strip::{self, Heard, Playing},
     folders_file,
     instruments::{FILES_TAB, thousands},
@@ -64,6 +64,8 @@ pub(super) struct Browser {
     pub(super) in_time: bool,
     /// Files go through the chosen track.
     pub(super) on_track: bool,
+    /// The order of the files.
+    pub(super) sort: Sort,
     /// When the file was asked for, if the song was playing.
     asked: Option<AskedAt>,
     /// The menu gets the keyboard once it has been laid out.
@@ -85,6 +87,8 @@ const FILE_ITEMS: [&str; 2] = ["Put in the song", "Play it with notes"];
 
 /// What can be done with a folder, in the order of [`Choice`].
 const FOLDER_ITEMS: [&str; 2] = ["Look again", "Remove from the list"];
+/// The last items of a file's menu, in the order of [`Sort::ALL`].
+const SORT_ITEMS: [&str; 3] = ["Sort by name", "Sort by date", "Sort by length"];
 
 impl Browser {
     pub(super) fn new(folder: Option<&Path>) -> Self {
@@ -100,6 +104,7 @@ impl Browser {
             drag: None,
             in_time: true,
             on_track: false,
+            sort: Sort::Name,
             asked: None,
             to_menu: false,
             menu_about: None,
@@ -138,6 +143,7 @@ impl<O: Output> Studio<O> {
             typed: self.browser.typed.clone(),
             open: self.browser.open.clone(),
             folders: self.browser.folders.clone(),
+            sort: self.browser.sort,
         });
     }
 
@@ -401,6 +407,9 @@ impl<O: Output> Studio<O> {
                         Choice::Remove => self.remove_folder(&folder),
                     }
                 }
+                (Some(MenuAbout::File(_)), Action::Chosen(item)) if *item >= FILE_ITEMS.len() => {
+                    self.sort_files(*item - FILE_ITEMS.len());
+                }
                 (Some(MenuAbout::File(file)), Action::Chosen(item)) => {
                     let over = match *item {
                         0 => self.song_over(),
@@ -466,10 +475,27 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Lists the files in the order of this item of [`SORT_ITEMS`].
+    fn sort_files(&mut self, item: usize) {
+        let Some(&sort) = Sort::ALL.get(item) else {
+            return;
+        };
+        self.browser.sort = sort;
+        self.save_instruments();
+        self.ask_files();
+    }
+
     fn open_list_menu(&mut self, items: [&str; 2], about: MenuAbout) {
         let id = self.instruments.menu();
+        let shows_sorts = matches!(about, MenuAbout::File(_));
+        let sorts = SORT_ITEMS.iter().zip(Sort::ALL).filter(|_| shows_sorts);
+        let sorts = sorts.enumerate().map(|(place, (name, sort))| {
+            let item = MenuItem::new(*name).ticked(sort == self.browser.sort);
+            if place == 0 { item.line_above() } else { item }
+        });
+        let items = items.map(MenuItem::new).into_iter().chain(sorts);
+        let items = items.collect();
         let menu = self.tree.get_mut::<MenuButton>(id);
-        let items = items.map(MenuItem::new).into();
         menu.expect("this widget is the menu").open_at(items);
         self.browser.menu_about = Some(about);
         self.browser.to_menu = true;

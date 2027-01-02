@@ -504,6 +504,7 @@ impl<O: Output> Studio<O> {
             volume,
             in_time: self.browser.in_time,
             on_track: self.browser.on_track,
+            sort: self.browser.sort,
             folded: self.instruments.folded(&self.tree),
         };
         panel_file::save(self.folder.as_deref(), left);
