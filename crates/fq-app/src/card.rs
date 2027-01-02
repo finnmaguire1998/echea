@@ -16,7 +16,7 @@ use crate::{
     compressor_panel,
     control::{Block, CELL, CONTROL_GAP, Cell, MAIN_HEIGHT, ROW_GAP, drop_in, wrap},
     filter_panel::{Parts, TAB_ROW},
-    level,
+    level, limiter_panel,
     song_area::draw_text,
     synth_cards::Core,
     track_list::shorten,
@@ -127,6 +127,8 @@ pub enum Body {
     Panel(Box<Parts>),
     /// A compressor's picture with its buttons and dials.
     Compressor(Box<compressor_panel::Parts>),
+    /// A limiter's picture with its dials.
+    Limiter(Box<limiter_panel::Parts>),
     /// The two waves of a synth, and how each note goes.
     Core(Box<Core>),
 }
@@ -391,6 +393,10 @@ impl Card {
             }
             Body::Compressor(compressor) => {
                 let width = compressor.lay_out(ctx, top, shares.inside);
+                [width, width.max(header)]
+            }
+            Body::Limiter(limiter) => {
+                let width = limiter.lay_out(ctx, top, shares.inside);
                 [width, width.max(header)]
             }
             Body::Core(core) => {

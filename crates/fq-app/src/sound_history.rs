@@ -34,6 +34,8 @@ pub struct History {
     part: f64,
     /// What was heard in that part.
     waiting: Option<Reading>,
+    /// How far above full level the top of the picture is, in dB.
+    headroom: f32,
 }
 
 /// One bar of the picture. Across it goes from 0 at the left to 1, and up from 0 at the bottom.
@@ -124,7 +126,7 @@ impl History {
         let mut heights: Vec<(usize, f32, f32)> = Vec::new();
         for (i, place) in self.places.iter().enumerate() {
             let column = (first + i) * columns / PLACES;
-            let level = 20.0 * place.level.log10();
+            let level = 20.0 * place.level.log10() - self.headroom;
             match heights.last_mut() {
                 Some((last, top, down)) if *last == column => {
                     (*top, *down) = (top.max(level), down.max(place.down_db));
@@ -193,14 +195,16 @@ struct Drag {
     moved: bool,
 }
 
-/// The four seconds, with a line at Starts at that a drag anywhere moves. Sends
+/// The four seconds, with a line, such as at Starts at, that a drag anywhere moves. Sends
 /// [`Action::PointMoved`] with the line's place, [`Action::PointReset`] after a double click,
 /// and [`Action::PointStepped`] for the arrow keys.
 #[derive(Default)]
 pub struct HistoryPicture {
     pub history: History,
     /// Where the line is, in dB.
-    starts_at: f32,
+    line: f32,
+    /// What the line moves, if not Starts at.
+    name: Option<&'static str>,
     /// The place of a track, which gives the colour.
     track: u8,
     drag: Option<Drag>,
@@ -213,11 +217,35 @@ pub struct HistoryPicture {
 }
 
 impl HistoryPicture {
+    /// One whose line moves something else than Starts at, and whose scale reaches this far
+    /// above full level, in dB. It is as many dB from top to bottom as any other.
+    pub fn with_line(name: &'static str, headroom: f32) -> Self {
+        let history = History {
+            headroom,
+            ..History::default()
+        };
+        Self {
+            history,
+            name: Some(name),
+            ..Self::default()
+        }
+    }
+
+    /// Where the line is, in dB.
+    pub fn line(&self) -> f32 {
+        self.line
+    }
+
     /// Returns whether that is a change.
-    pub fn show(&mut self, starts_at: f32, track: u8) -> bool {
-        let same = (self.starts_at, self.track) == (starts_at, track);
-        (self.starts_at, self.track) = (starts_at, track);
+    pub fn show(&mut self, line: f32, track: u8) -> bool {
+        let same = (self.line, self.track) == (line, track);
+        (self.line, self.track) = (line, track);
         !same
+    }
+
+    /// How far up the picture a level in dB is, from 0 to 1.
+    fn height(&self, db: f32) -> f32 {
+        up(db - self.history.headroom)
     }
 
     /// See [`History::hear`].
@@ -248,10 +276,7 @@ impl HistoryPicture {
 
     /// Whether it holds a sound.
     pub fn has_sound(&self) -> bool {
-        self.history
-            .energies()
-            .into_iter()
-            .all(|energy| energy > 0.0)
+        self.history.places.iter().any(|place| place.level > 0.0)
     }
 
     /// The words about how far the sound was turned down.
@@ -288,7 +313,7 @@ impl Widget for HistoryPicture {
                 } else {
                     self.drag = Some(Drag {
                         from: point[1],
-                        value: self.starts_at,
+                        value: self.line,
                         fine: modifiers.shift,
                         moved: false,
                     });
@@ -296,6 +321,7 @@ impl Widget for HistoryPicture {
                 ctx.redraw();
             }
             Event::PointerMove { point } => {
+                let headroom = self.history.headroom;
                 let Some(drag) = &mut self.drag else {
                     return Handled::No;
                 };
@@ -305,7 +331,10 @@ impl Widget for HistoryPicture {
                 if drag.moved && height > 0.0 {
                     let finer = if drag.fine { FINE } else { 1.0 };
                     let turned = (drag.from - point[1]) / height * -FLOOR_DB / finer;
-                    ctx.emit(Action::PointMoved(0, [0.0, up(drag.value + turned)]));
+                    ctx.emit(Action::PointMoved(
+                        0,
+                        [0.0, up(drag.value + turned - headroom)],
+                    ));
                 }
             }
             Event::PointerUp { .. } | Event::PointerCancel if self.drag.is_some() => {
@@ -358,7 +387,7 @@ impl Widget for HistoryPicture {
             });
         };
         for ((db, _), word) in MARKS.iter().zip(&self.shaped_marks) {
-            let y = y_at(up(*db));
+            let y = y_at(self.height(*db));
             words(
                 word,
                 area.x + PADDING,
@@ -378,10 +407,10 @@ impl Widget for HistoryPicture {
             words(nothing, x, y, theme.faint_text());
         }
         for (db, _) in MARKS {
-            let line = Rect::new(area.x, y_at(up(db)), area.w, 1.0);
+            let line = Rect::new(area.x, y_at(self.height(db)), area.w, 1.0);
             scene.fill(line, 0.0, theme.bar_line());
         }
-        let y = y_at(up(self.starts_at));
+        let y = y_at(self.height(self.line));
         let across = area.w - POINT - PADDING;
         let line = Rect::new(area.x, y - 0.5, across, 1.0);
         scene.fill(line, 0.0, theme.playhead().with_opacity(LINE_STRENGTH));
@@ -407,7 +436,7 @@ impl Widget for HistoryPicture {
 
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::Slider);
-        node.set_label("Starts at");
+        node.set_label(self.name.unwrap_or("Starts at"));
     }
 }
 
@@ -481,6 +510,16 @@ mod tests {
     fn four_seconds_and_no_more_are_kept() {
         let history = heard(&[200; 40]);
         assert_eq!(history.len(), 240);
+    }
+
+    #[test]
+    fn headroom_shows_what_is_above_full_level() {
+        let mut picture = HistoryPicture::with_line("Ceiling", 12.0);
+        // 6 dB above full level, turned down by 7 dB.
+        picture.hear(reading(2.0, 7.0), Instant::now());
+        let bar = picture.history.bars(240.0)[0];
+        assert!((bar.top - 0.9).abs() < 0.001, "{bar:?}");
+        assert!((bar.out - (0.9 - 7.0 / 60.0)).abs() < 0.001, "{bar:?}");
     }
 
     #[test]
