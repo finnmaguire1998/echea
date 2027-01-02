@@ -35,7 +35,7 @@ use fq_engine::player::{
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_engine::workers::WorkerHandle;
-use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{DeviceId, Effect, PadId, Song, Swing, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
@@ -312,6 +312,8 @@ struct Member {
     /// Those of the arpeggiator, which every track has but a drum rack. It is before the
     /// instrument, and switched off unless the song has one.
     note_controls: Controls,
+    /// The swing that the arpeggiator was last told of.
+    note_swing: Swing,
     /// Whether it was last told to play.
     note_on: bool,
     /// What the player plays.
@@ -534,10 +536,18 @@ impl Notes {
 impl Member {
     /// Makes the arpeggiator agree with the track's, if it has one. Returns whether there was
     /// room for all of it.
-    fn show_arpeggiator(&mut self, effect: Option<&Effect>) -> bool {
+    fn show_arpeggiator(&mut self, effect: Option<&Effect>, swing: Swing) -> bool {
         let player = &mut self.player;
-        // The controls go first, so that its first note is right.
+        // The swing and the controls go first, so that its first note is right.
         if let Some(effect) = effect {
+            if swing != self.note_swing {
+                let quarters = |ticks| ticks as f64 / TICKS_PER_QUARTER as f64;
+                let (step, late) = (quarters(swing.grid.ticks()), quarters(swing.late));
+                if player.set_note_swing(step, late).is_err() {
+                    return false;
+                }
+                self.note_swing = swing;
+            }
             let send = |id, value| player.set_note_parameter(id, value).is_ok();
             if !send_controls(&mut self.note_controls, effect.sound(), send) {
                 return false;
@@ -746,7 +756,7 @@ impl Band {
                     .effects()
                     .partition(|(_, effect)| member.rack.is_none() && is_arpeggiator(effect));
                 let arpeggiator = arpeggiators.first().map(|(_, effect)| *effect);
-                controlled &= member.show_arpeggiator(arpeggiator);
+                controlled &= member.show_arpeggiator(arpeggiator, song.swing());
                 let row = member.row.update(&effects, &mut tools, is_new);
                 controlled &= row.controlled;
                 rows_done &= row.done;
@@ -1525,6 +1535,7 @@ impl Band {
             rack: None,
             row: Row::new(time),
             note_controls: note_controls.unwrap_or_default(),
+            note_swing: Swing::STRAIGHT,
             note_on: false,
             player: player_controls,
             stops_phrase: false,
@@ -2182,6 +2193,8 @@ mod tests {
         down: HashMap<NoteKey, u8>,
         /// The pitch of each note, and the sample on which it started.
         starts: Vec<(usize, u8)>,
+        /// The same for its end.
+        ends: Vec<(usize, u8)>,
         /// The place in the song in quarter notes, for each block.
         places: Vec<Option<f64>>,
         /// The first sample after the song, once that has played and stopped.
@@ -2212,7 +2225,9 @@ mod tests {
                         assert_eq!(log.down.insert(key, pitch), None);
                     }
                     DeviceEvent::NoteOff { key } => {
-                        assert!(log.down.remove(&key).is_some());
+                        let at = log.samples + event.frame;
+                        let pitch = log.down.remove(&key).expect("it is down");
+                        log.ends.push((at, pitch));
                     }
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
@@ -5365,6 +5380,188 @@ mod tests {
         for size in [1, 37, 256, 1_024] {
             assert_eq!(starts(&chord, size), expected, "blocks of {size}");
         }
+    }
+
+    /// Every swing that the app offers.
+    const SWINGS: [(GridSize, i64); 8] = [
+        (GridSize::Sixteenth, 1_613),
+        (GridSize::Sixteenth, 3_226),
+        (GridSize::Sixteenth, 4_838),
+        (GridSize::Sixteenth, 6_720),
+        (GridSize::Eighth, 3_226),
+        (GridSize::Eighth, 6_451),
+        (GridSize::Eighth, 9_677),
+        (GridSize::Eighth, 13_440),
+    ];
+
+    /// The songs of [`chord_and_steps`] with a track for each speed of the arpeggiator, and how
+    /// long a step of each is in ticks.
+    fn chords_and_steps() -> (Song, Song, Vec<(TrackId, i64)>) {
+        let (mut chords, mut steps) = chord_and_steps();
+        let (chord, written) = (first(&chords), first(&steps));
+        let mut tracks = Vec::new();
+        for (speed, quarters) in arpeggiator::STEPS.into_iter().enumerate() {
+            let track = add_track(&mut chords);
+            assert_eq!(add_track(&mut steps), track);
+            for pitch in [60, 64, 67] {
+                add_note(&mut chords, track, pitch, 0, 16);
+            }
+            let effect = add_effect(&mut chords, track, arpeggiator::ID);
+            let control = ControlId(arpeggiator::SPEED.0);
+            let set = Command::SetControl(effect, control, Some(speed as f32));
+            chords.apply(set).unwrap();
+            let step = (quarters * TICKS_PER_QUARTER as f64).round() as i64;
+            let starts = (0..bar_start(1)).step_by(step as usize);
+            for (start, pitch) in starts.zip([60, 64, 67].into_iter().cycle()) {
+                // As long as the arpeggiator makes them, up to the end of the loop.
+                let end = (start + step * 6 / 10).min(bar_start(1));
+                let id = steps.new_note_id();
+                let new = note_from(pitch, start, end);
+                steps
+                    .apply(Command::AddNote(clip(&steps, track), id, new))
+                    .unwrap();
+            }
+            tracks.push((track, step));
+        }
+        chords.apply(Command::RemoveTrack(chord)).unwrap();
+        steps.apply(Command::RemoveTrack(written)).unwrap();
+        (chords, steps, tracks)
+    }
+
+    #[test]
+    fn an_arpeggio_swings_as_the_same_steps_written_out() {
+        let (chords, steps, tracks) = chords_and_steps();
+        for (grid, late) in SWINGS {
+            let play = |song: &Song, size: usize| {
+                let song = swung(song, grid, late);
+                let (mut playback, logs) = recording(256);
+                playback.band.play_from(0);
+                playback.band.update(&song, &Sounds::default()).unwrap();
+                // Once round the loop and a little more.
+                for _ in 0..75_008 / size {
+                    block(&mut playback, size);
+                }
+                let heard = |(track, _): &(TrackId, i64)| {
+                    let log = log_of(&logs, *track);
+                    let log = log.lock().unwrap();
+                    (log.starts.clone(), log.ends.clone())
+                };
+                tracks.iter().map(heard).collect::<Vec<_>>()
+            };
+            let expected = play(&steps, 256);
+            for size in [1, 64, 256] {
+                let heard = play(&chords, size);
+                for ((heard, expected), (_, step)) in heard.iter().zip(&expected).zip(&tracks) {
+                    let what = format!("{grid:?} {late}, steps of {step}, blocks of {size}");
+                    for (heard, expected) in [(&heard.0, &expected.0), (&heard.1, &expected.1)] {
+                        assert!(expected.len() >= 4, "{what}");
+                        assert_eq!(heard.len(), expected.len(), "{what}");
+                        for ((at, pitch), (other, same)) in heard.iter().zip(expected) {
+                            assert_eq!(pitch, same, "{what}");
+                            assert!(at.abs_diff(*other) <= 1, "{what}: {at} is not {other}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_step_sticks_or_plays_twice_while_swing_changes_10_000_times() {
+        const LINE: i64 = TICKS_PER_SIXTEENTH / 2;
+        let (mut song, _) = chord_and_steps();
+        let in_song = first(&song);
+        // Keys are held on the other track.
+        let by_hand = add_track(&mut song);
+        let other = add_effect(&mut song, by_hand, arpeggiator::ID);
+        let id = song.track(in_song).unwrap().effects().next().unwrap().0;
+        for effect in [id, other] {
+            // 1/32, and a note fills its step, so that one is always down.
+            for (control, value) in [(arpeggiator::SPEED, 0.0), (arpeggiator::LENGTH, 100.0)] {
+                let set = Command::SetControl(effect, ControlId(control.0), Some(value));
+                song.apply(set).unwrap();
+            }
+        }
+        let mut random = Random(0x2545_F491_4F6C_DD1D);
+        let (mut playback, logs) = recording(64);
+        playback.band.play_from(0);
+        playback.band.update(&song, &Sounds::default()).unwrap();
+        for (key, pitch) in [(1, 72), (2, 76)] {
+            let start = LiveAction::Start {
+                pitch,
+                velocity: 100,
+            };
+            playback.band.play_live(by_hand, live(key, start)).unwrap();
+        }
+        let samples_per_tick = song.tempo().samples_per_tick(RATE.into());
+        let loop_ticks = song.loop_length() as f64;
+        // The last step that played on each track, with how often the song had jumped back.
+        let mut last = [(0, -1); 2];
+        let (mut steps, mut turns) = ([0; 2], 0);
+        for turn in 0..10_000 {
+            let grid = [GridSize::Eighth, GridSize::Sixteenth][random.below(2) as usize];
+            let late = random.below(grid.ticks() as u64 / 2 + 1) as i64;
+            song = swung(&song, grid, late);
+            playback.band.update(&song, &Sounds::default()).unwrap();
+            playback.band.collect_garbage();
+            block(&mut playback, 64);
+            assert_eq!(playback.band.fault(), None);
+            for (i, track) in [in_song, by_hand].into_iter().enumerate() {
+                let log = log_of(&logs, track);
+                let log = log.lock().unwrap();
+                assert!(log.down.len() <= 1, "two notes at once");
+                for (at, _) in &log.starts[steps[i]..] {
+                    let total = *at as f64 / samples_per_tick;
+                    // A jump is on the nearest sample, so a step there may be just before it.
+                    let pass = ((total + 2.0) / loop_ticks).floor();
+                    let heard = (total - pass * loop_ticks).round() as i64;
+                    let written = Swing { grid, late }.written(heard);
+                    let line = (written + LINE / 2).div_euclid(LINE);
+                    let off = (written - line * LINE).abs();
+                    assert!(off <= 4, "turn {turn}: {off} ticks from a step");
+                    let step = (pass as i64, line);
+                    assert!(step > last[i], "turn {turn}: {step:?} after {:?}", last[i]);
+                    last[i] = step;
+                    turns = pass as i64;
+                }
+                steps[i] = log.starts.len();
+            }
+        }
+        assert!(
+            turns >= 5 && steps.iter().all(|count| *count > 200),
+            "{turns} {steps:?}"
+        );
+        for key in [1, 2] {
+            let end = live(key, LiveAction::End);
+            playback.band.play_live(by_hand, end).unwrap();
+        }
+        playback.band.stop();
+        settle(&mut playback, &song);
+        for _ in 0..60 {
+            block(&mut playback, 512);
+        }
+        for track in [in_song, by_hand] {
+            assert!(log_of(&logs, track).lock().unwrap().down.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_swung_arpeggio_exports_as_it_plays_and_the_same_each_time() {
+        let (straight, _) = chord_and_steps();
+        let synth = |_, _: &Track| Box::new(fq_devices::synth::Synth::new()) as Box<dyn Device>;
+        let sounds = Sounds::default();
+        let export = |song: &Song| {
+            let file = crate::render_to_end(song, &sounds, synth, RATE, &mut |_| true);
+            file.unwrap().unwrap()
+        };
+        let song = swung(&straight, GridSize::Sixteenth, 6_720);
+        let once = export(&song);
+        assert!(export(&song) == once);
+        assert!(export(&straight) != once, "the swing is heard");
+        // Up to the end of its only bar.
+        let frames = 60_000;
+        let (left, _) = render_offline(&song, &sounds, 0, synth, RATE, 256, frames).unwrap();
+        assert!(once.0[..frames] == left);
     }
 
     #[test]
