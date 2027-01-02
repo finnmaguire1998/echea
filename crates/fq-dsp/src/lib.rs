@@ -9,6 +9,7 @@ pub mod envelope;
 pub mod eq;
 pub mod filter;
 pub mod lfo;
+pub mod loudness;
 pub mod noise;
 pub mod oscillator;
 pub mod oversample;
