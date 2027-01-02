@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{cloud, compressor, crush, drive, echo, filter, halo, reverb, tone, utility};
+use crate::{cloud, compressor, crush, drive, echo, filter, halo, reverb, smear, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -385,6 +385,42 @@ const HALO: &[EffectPreset] = &[
     ),
 ];
 
+const SMEAR: &[EffectPreset] = &[
+    preset(1, "Soft edges", &[]),
+    preset(
+        2,
+        "Bowed",
+        &[
+            (smear::SPREAD, 650.0),
+            (smear::MOVEMENT, 45.0),
+            (smear::TONE, 5_000.0),
+            (smear::WIDTH, 50.0),
+            (smear::MIX, 100.0),
+        ],
+    ),
+    preset(
+        3,
+        "Under water",
+        &[
+            (smear::SPREAD, 250.0),
+            (smear::MOVEMENT, 100.0),
+            (smear::TONE, 700.0),
+            (smear::WIDTH, 80.0),
+            (smear::MIX, 100.0),
+        ],
+    ),
+    preset(
+        4,
+        "Far behind",
+        &[
+            (smear::SPREAD, 1_200.0),
+            (smear::TONE, 2_500.0),
+            (smear::WIDTH, 100.0),
+            (smear::MIX, 95.0),
+        ],
+    ),
+];
+
 /// Auto release is on unless a setting names it.
 const COMPRESSOR: &[EffectPreset] = &[
     preset(1, "Steady", &[]),
@@ -461,6 +497,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         compressor::ID => COMPRESSOR,
         cloud::ID => CLOUD,
         halo::ID => HALO,
+        smear::ID => SMEAR,
         _ => &[],
     }
 }

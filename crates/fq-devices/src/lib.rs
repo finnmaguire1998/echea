@@ -25,6 +25,7 @@ pub mod recorded;
 pub mod reverb;
 pub mod sampler;
 pub mod silent;
+pub mod smear;
 pub mod sound_track;
 pub mod synth;
 pub mod tone;
@@ -52,6 +53,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         crush::ID => Box::new(crush::Crush::new()),
         cloud::ID => Box::new(cloud::Cloud::new()),
         halo::ID => Box::new(halo::Halo::new()),
+        smear::ID => Box::new(smear::Smear::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -80,6 +82,7 @@ mod tests {
             crush::ID,
             cloud::ID,
             halo::ID,
+            smear::ID,
             arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));

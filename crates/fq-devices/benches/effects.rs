@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Cloud and Halo take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Cloud, Halo and Smear take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,9 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{cloud, compressor, crush, drive, equaliser, filter, halo, reverb, tone, utility};
+use fq_devices::{
+    cloud, compressor, crush, drive, equaliser, filter, halo, reverb, smear, tone, utility,
+};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -105,6 +107,13 @@ fn main() {
         (halo::LEAVE_BASS, [20.0, 500.0]),
         (halo::MIX, [10.0, 100.0]),
     ];
+    let smear_values = [
+        (smear::SPREAD, [20.0, 1_500.0]),
+        (smear::MOVEMENT, [0.0, 100.0]),
+        (smear::TONE, [500.0, 20_000.0]),
+        (smear::WIDTH, [0.0, 100.0]),
+        (smear::MIX, [10.0, 100.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -161,6 +170,8 @@ fn main() {
         // The way up costs more than the way down.
         let mut device = halo::Halo::new();
         measure(&format!("Halo, {name}"), &mut device, halo_values, moving);
+        let mut device = smear::Smear::new();
+        measure(&format!("Smear, {name}"), &mut device, smear_values, moving);
         for watched in [false, true] {
             let mut device = compressor::Compressor::with_values(&[(compressor::STARTS_AT, -30.0)]);
             if let Some(readings) = device.readings() {
