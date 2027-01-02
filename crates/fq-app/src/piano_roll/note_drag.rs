@@ -110,7 +110,7 @@ impl PianoRoll {
 
     /// The room between the notes before and after a tick, not counting one that covers it.
     pub(super) fn room(&self, pitch: u8, tick: i64) -> Range<i64> {
-        let mut room = 0..self.length;
+        let mut room = 0..self.reach();
         for (_, note) in self.notes.iter().filter(|(_, note)| note.pitch == pitch) {
             if note.start > tick {
                 room.end = room.end.min(note.start);
@@ -164,7 +164,7 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         let pitch = self.rows.pitch(usize::try_from(row).ok()?)?;
         // The view can be larger than what there is to see.
-        if !(0.0..self.length as f64).contains(&at) {
+        if !(0.0..self.add_end() as f64).contains(&at) {
             return None;
         }
         // How far across the edges of a note can be held inside it, in ticks.
@@ -407,7 +407,9 @@ impl PianoRoll {
         drag.outside = !self.grid(size.area()).contains(point);
         if drag.kind == DragKind::Paint {
             self.paint_run(&mut drag, size, point);
+            let end = drag.placed.iter().map(|(_, note)| note.end()).max();
             self.drag = Some(drag);
+            self.follow_growth(at, end.unwrap_or(0));
             return self.follow_drag();
         }
         if let DragKind::Stretch(fixed) = drag.kind {
@@ -431,7 +433,7 @@ impl PianoRoll {
             DragKind::Draw => {
                 let mut now = note;
                 if changes_time && !self.is_drums() {
-                    let at = (at as i64).clamp(note.start, self.length - 1);
+                    let at = (at as i64).clamp(note.start, self.reach() - 1);
                     // The step under the pointer belongs to it.
                     let step = self.grid.after(at);
                     now = self.end_at(note, if free { at } else { step }, free);
@@ -498,7 +500,9 @@ impl PianoRoll {
             drag.changed = true;
         }
         drag.changed |= drag.moved;
+        let end = drag.placed.iter().map(|(_, note)| note.end()).max();
         self.drag = Some(drag);
+        self.follow_growth(at, end.unwrap_or(0));
         self.follow_drag();
     }
 
@@ -513,7 +517,7 @@ impl PianoRoll {
     ) -> Vec<(NoteId, Note)> {
         if !self.is_drums() {
             let semitones = self.semitones(held, rows);
-            return note_edits::shift(group, semitones, ticks, self.length);
+            return note_edits::shift(group, semitones, ticks, self.reach());
         }
         // Drums are not evenly spaced, so they move by rows.
         let places = || {
@@ -524,7 +528,7 @@ impl PianoRoll {
         let up = places().min().unwrap_or(0) as isize;
         let down = (self.rows.len() - 1 - places().max().unwrap_or(0)) as isize;
         let rows = rows.clamp(-up, down);
-        let mut placed = note_edits::shift(group, 0, ticks, self.length);
+        let mut placed = note_edits::shift(group, 0, ticks, self.reach());
         for (_, note) in &mut placed {
             let row = self.rows.row(note.pitch);
             let row = row.and_then(|row| row.checked_add_signed(rows));
@@ -549,7 +553,7 @@ impl PianoRoll {
         by: i64,
         free: bool,
     ) -> i64 {
-        let limits = note_edits::time_to_move(group, self.length);
+        let limits = note_edits::time_to_move(group, self.reach());
         let (first, last) = (held.start + limits.start(), held.start + limits.end());
         let start = held.start.saturating_add(by).clamp(first, last);
         if free {
@@ -584,11 +588,11 @@ impl PianoRoll {
         let line = if free {
             asked
         } else {
-            let far = self.length;
+            let far = self.reach();
             self.grid.nearest(asked.clamp(-far, 2 * far))
         };
         let shortest = self.shortest(free);
-        let (all, length) = (&self.notes, self.length);
+        let (all, length) = (&self.notes, self.reach());
         let mut placed = note_edits::stretch(all, group, edge, line - old, shortest, length);
         // This one also stops on a line.
         let now = match edge {
@@ -630,7 +634,7 @@ impl PianoRoll {
         let end = if free {
             end.max(first.min(note.end()))
         } else {
-            let end = end.clamp(0, self.length);
+            let end = end.clamp(0, self.reach());
             // The first line that leaves enough.
             let first = self.grid.at_or_after(first);
             self.grid.nearest(end).max(first.min(note.end()))

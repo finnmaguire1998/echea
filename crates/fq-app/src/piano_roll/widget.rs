@@ -148,7 +148,13 @@ impl Widget for PianoRoll {
                 }
             }
             Event::Scroll { delta: [x, y], .. } => {
-                let (across, down) = (self.across.scroll_by(x), self.down.scroll_by(y));
+                let mut across = self.across.scroll_by(x);
+                // A swipe that can go no further goes on past the end.
+                if !across && x > 0.0 {
+                    self.see_past_end();
+                    across = self.across.scroll_by(x);
+                }
+                let down = self.down.scroll_by(y);
                 if !self.moved(across, down) {
                     return Handled::No;
                 }
@@ -157,7 +163,13 @@ impl Widget for PianoRoll {
                 point: [x, y],
                 amount: [wider, higher],
             } => {
-                let across = self.across.zoom(wider, x - self.rows.names());
+                let x = x - self.rows.names();
+                let mut across = self.across.zoom(wider, x);
+                // Zoomed out as far as the part goes, it goes on to what is past it.
+                if !across && wider < 1.0 {
+                    self.see_past_end();
+                    across = self.across.zoom(wider, x);
+                }
                 // The drums always share the height.
                 let down = !self.is_drums() && self.down.zoom(higher, y - NUMBERS);
                 if !self.moved(across, down) {
@@ -300,6 +312,7 @@ impl Widget for PianoRoll {
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
         }
+        self.paint_growth(grid, theme, scene);
         scene.pop_clip();
         self.paint_lane(lane, right, theme, scene);
         let [left, top] = [grid.x - LINE, grid.y - LINE];

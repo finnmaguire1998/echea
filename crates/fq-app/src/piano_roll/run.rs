@@ -68,8 +68,8 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         let Some(run) = &mut drag.run else { return };
         let last = self.rows.len() as i64 - 1;
-        // No further than the part, however far away the pointer is.
-        let at = (at.max(0.0) as i64).min(self.length - 1);
+        // No further than the part can be, however far away the pointer is.
+        let at = (at.max(0.0) as i64).min(self.reach() - 1);
         let step = run.step(at, self.grid);
         run.move_to(step, row.clamp(0, last));
         let (placed, now) = self.run_notes(run, drag.free);
@@ -107,7 +107,7 @@ impl PianoRoll {
             let pitch = self.rows.pitch(usize::try_from(row).ok()?)?;
             let pitch = if free { pitch } else { self.kept(pitch) };
             let width = run.start(step + 1, self.grid) - start;
-            let width = width.min(self.length - start);
+            let width = width.min(self.reach() - start);
             let length = if self.is_drums() {
                 width.min(HIT)
             } else {

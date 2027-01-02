@@ -25,7 +25,7 @@ impl PianoRoll {
             if ticks * direction <= 0 {
                 return;
             }
-            note_edits::shift(&group, 0, ticks, self.length)
+            note_edits::shift(&group, 0, ticks, self.reach())
         };
         self.put(&placed, id, stretch);
     }
@@ -167,7 +167,7 @@ impl PianoRoll {
             return;
         };
         let octave = if up { OCTAVE as i16 } else { -(OCTAVE as i16) };
-        let placed = note_edits::shift(&group, octave, 0, self.length);
+        let placed = note_edits::shift(&group, octave, 0, self.reach());
         self.put_and_hear(&placed, id, note.pitch);
     }
 
@@ -264,7 +264,12 @@ impl PianoRoll {
         (self.pasted_to_end, self.key_place) = (false, true);
         match key {
             Key::Left => self.tick = self.grid.before(self.tick - 1).max(0),
-            Key::Right => self.tick = self.grid.after(self.tick).min(self.last_line()),
+            Key::Right => {
+                self.tick = self.grid.after(self.tick).min(self.last_add_line());
+                if self.tick >= self.length {
+                    self.see_past_end();
+                }
+            }
             Key::Home => self.tick = 0,
             Key::End => self.tick = self.last_line(),
             _ => self.move_by_rows(rows_moved(key)),

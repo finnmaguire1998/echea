@@ -78,7 +78,7 @@ impl PianoRoll {
                         note.length = note.length.min(HIT);
                     }
                 }
-                let mut copies = note_edits::paste(&copied, at, self.length, self.new_id);
+                let mut copies = note_edits::paste(&copied, at, self.reach(), self.new_id);
                 copies.left_out += self.copied.len() - copied.len();
                 let end = copies.notes.iter().map(|(_, note)| note.end()).max();
                 let moving = self.copied_moves.clone();
@@ -92,7 +92,7 @@ impl PianoRoll {
                 }
             }
             NoteAction::Duplicate => {
-                let copies = note_edits::duplicate(&self.target_notes(), self.length, self.new_id);
+                let copies = note_edits::duplicate(&self.target_notes(), self.reach(), self.new_id);
                 let first = earliest(&copies.notes);
                 if self.add_copies(copies, &self.target_moves())
                     && let Some((_, first)) = first

@@ -91,7 +91,7 @@ fn escape_adds_nothing() {
 fn a_run_follows_every_grid_with_and_without_snap() {
     for size in GridSize::ALL {
         for snap in [true, false] {
-            let mut t = drawing(&[]);
+            let mut t = drawing(&[]).walled();
             t.studio.roll().set_grid(size);
             t.studio.roll().set_snap(snap);
             t.studio.refresh();

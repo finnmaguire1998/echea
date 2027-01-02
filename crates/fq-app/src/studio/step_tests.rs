@@ -25,7 +25,7 @@ const FIRST_HINT: &str = "Click a step to add a hit, then press Space to play.";
 
 impl Test {
     /// The middle of a sixteenth.
-    fn step(&self, pitch: u8, step: i64) -> [f32; 2] {
+    pub(super) fn step(&self, pitch: u8, step: i64) -> [f32; 2] {
         let cell = self.cell(pitch, step);
         [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0]
     }
@@ -388,7 +388,7 @@ fn a_full_song_takes_as_many_as_fit() {
 
 #[test]
 fn a_drag_past_the_edge_stops_at_the_last_step() {
-    let mut t = Test::with_steps();
+    let mut t = Test::with_steps().walled();
     let from = t.step(CLOSED, 29);
     t.drag(from, [from[0] + 2_000.0, from[1] + 300.0]);
     assert_eq!(t.notes(), [29, 30, 31].map(|step| (CLOSED, step, 1)));

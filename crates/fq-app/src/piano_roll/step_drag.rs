@@ -22,7 +22,7 @@ impl PianoRoll {
         Note {
             pitch,
             start,
-            length: width.min(HIT).min(self.length - start),
+            length: width.min(HIT).min(self.reach() - start),
             velocity: self.last.1,
         }
     }
@@ -32,7 +32,7 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         let pitch = self.rows.pitch(usize::try_from(row).ok()?)?;
         let inside =
-            self.grid(size.area()).contains(point) && (0.0..self.length as f64).contains(&at);
+            self.grid(size.area()).contains(point) && (0.0..self.add_end() as f64).contains(&at);
         inside.then(|| (pitch, self.grid.index(at as i64)))
     }
 
@@ -89,7 +89,7 @@ impl PianoRoll {
         let grid = self.grid(size.area());
         let at = self.across.at(point[0] - grid.x) as i64;
         let grid_size = self.grid;
-        let step = grid_size.index(at.clamp(0, self.length - 1));
+        let step = grid_size.index(at.clamp(0, self.reach() - 1));
         let Some(held) = &mut self.step_drag else {
             return;
         };
@@ -97,11 +97,18 @@ impl PianoRoll {
         if !matches!(held.drag.change(), Change::Louder(_))
             && !(grid.x..grid.x + grid.w).contains(&point[0])
         {
-            let end = grid_size.line(step + 1).min(self.length);
+            let end = grid_size.line(step + 1).min(self.reach());
             let moved = self.across.show(grid_size.line(step) as f64..end as f64);
             self.moved(moved, false);
         }
         self.show_step_drag();
+        let added = self.step_drag.as_ref().map(|held| &held.added);
+        let end = added
+            .into_iter()
+            .flatten()
+            .map(|(_, note)| note.end())
+            .max();
+        self.follow_growth(at as f64, end.unwrap_or(0));
     }
 
     /// Works out what a drag across steps would do now.

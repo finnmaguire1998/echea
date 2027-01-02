@@ -1637,7 +1637,7 @@ impl<O: Output> Studio<O> {
             self.sound.preview(pitch, velocity, self.history.song());
         }
         if let Some(message) = self.roll().take_message().filter(|_| !refused) {
-            self.note_message = Some(message);
+            self.note_message = Some(message).filter(|message| !message.is_empty());
         }
         if let Some(result) = self.roll().take_quantised() {
             let folded = self.folded_tools()[0];
@@ -2842,6 +2842,8 @@ mod feedback_tests;
 pub(crate) mod file_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod grow_tests;
 #[cfg(test)]
 mod height_tests;
 #[cfg(test)]
