@@ -855,7 +855,9 @@ fn steps(value: Values) -> Drawing {
 }
 
 /// A bar for each echo of both sides. The points are on the first two that Time sets.
-fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
+/// The beat and the height of each bar in the picture of an echo, from the note itself at
+/// beat 0. With [`Echo`](Picture::Echo)'s two points.
+fn echo_parts(value: Values) -> ([[f32; 2]; 2], Vec<[f32; 2]>) {
     let beats = |choice: usize| ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
     let left = beats(value(echo::TIME).max(0.0) as usize);
     // The first choice is "Same".
@@ -864,7 +866,6 @@ fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Ve
     let in_turn = value(echo::SIDE_TO_SIDE) >= 0.5;
     let again = value(echo::REPEATS) / 100.0;
     let amount = value(echo::AMOUNT) / 100.0;
-    let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
     // The beat and the height of each echo, when they wait for these times in turn.
     let echoes = |waits: [f32; 2]| {
         let mut echoes = Vec::new();
@@ -880,16 +881,7 @@ fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Ve
         echoes
     };
     let first = echoes(if in_turn { [left, right] } else { [left; 2] });
-    let mut points = vec![Point {
-        at: [at(first[0][0]), first[0][1]],
-        words: words(echo::AMOUNT),
-    }];
-    if amount > 0.0 {
-        points.push(Point {
-            at: [at(first[1][0]), first[1][1]],
-            words: words(echo::REPEATS),
-        });
-    }
+    let points = [first[0], first.get(1).copied().unwrap_or_default()];
     let mut all = first;
     if !in_turn {
         all.extend(echoes([right; 2]));
@@ -897,9 +889,31 @@ fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Ve
     // The louder of two at the same time hides the other.
     all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(b[1].total_cmp(&a[1])));
     all.dedup_by_key(|echo| echo[0]);
-    let echoes = all.into_iter().map(|[beat, level]| [at(beat), level]);
-    let bars = std::iter::once([at(0.0), 1.0]).chain(echoes).collect();
-    (Drawing::Bars(bars), points)
+    (points, std::iter::once([0.0, 1.0]).chain(all).collect())
+}
+
+/// How many beats after a note each bar of an echo's picture is heard.
+pub fn echo_beats(value: Values) -> Vec<f32> {
+    let (_, bars) = echo_parts(value);
+    bars.into_iter().map(|[beat, _]| beat).collect()
+}
+
+fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
+    let amount = value(echo::AMOUNT) / 100.0;
+    let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
+    let ([one, two], bars) = echo_parts(value);
+    let mut points = vec![Point {
+        at: [at(one[0]), one[1]],
+        words: words(echo::AMOUNT),
+    }];
+    if amount > 0.0 {
+        points.push(Point {
+            at: [at(two[0]), two[1]],
+            words: words(echo::REPEATS),
+        });
+    }
+    let bars = bars.into_iter().map(|[beat, level]| [at(beat), level]);
+    (Drawing::Bars(bars.collect()), points)
 }
 
 /// How long the room waits, in seconds.

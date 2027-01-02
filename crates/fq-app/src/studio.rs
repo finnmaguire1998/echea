@@ -726,6 +726,7 @@ impl<O: Output> Studio<O> {
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
+        self.sound_panel.set_echoes_at_once(at_once);
     }
 
     /// The time that the next frame shows.
@@ -1447,7 +1448,9 @@ impl<O: Output> Studio<O> {
     /// Whether notes or clips still fade.
     fn is_fading(&self) -> bool {
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
-        self.tracks.list.timeline_is_fading() || roll.is_some_and(PianoRoll::is_fading)
+        self.tracks.list.timeline_is_fading()
+            || roll.is_some_and(PianoRoll::is_fading)
+            || self.sound_panel.echoes_move()
     }
 
     /// Looks again at which low notes are too close, after something changed. Returns
@@ -2315,6 +2318,7 @@ impl<O: Output> Studio<O> {
             None => position_text(Some(at)),
         };
         changed |= self.position().set(&place);
+        changed |= self.show_echoes(position, self.playing_time());
         self.show_playing(position, self.playing_time()) || changed
     }
 
@@ -2327,6 +2331,21 @@ impl<O: Output> Studio<O> {
         let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
         let position = position.and_then(|at| clip?.times().content_at(at));
         self.roll().set_playhead(position, quiet, now) || changed
+    }
+
+    /// The same for the pictures of the echoes, which follow the song and not the clip that
+    /// shows.
+    fn show_echoes(&mut self, position: Option<i64>, now: Instant) -> bool {
+        let shown = self.shell().panel().map(|panel| panel.id);
+        if shown != Some(self.ids.sound.id) {
+            return self.sound_panel.rest_echoes(&mut self.tree);
+        }
+        let audible = self.is_heard(self.tracks.chosen);
+        let quiet = self.quiet_pitches();
+        let heard = (audible, quiet);
+        let song = self.history.song();
+        self.sound_panel
+            .follow_echoes(&mut self.tree, song, position, heard, now)
     }
 
     /// The pitches of the chosen track's pads that are muted, or left out by a solo.

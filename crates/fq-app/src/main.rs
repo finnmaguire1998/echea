@@ -10,6 +10,7 @@ mod clip_drag;
 mod control;
 mod crowded;
 mod drop;
+mod echo_live;
 mod edge_scroll;
 mod effect_row;
 mod export;

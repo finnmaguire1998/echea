@@ -138,6 +138,8 @@ pub struct Graph {
     upright: bool,
     /// It shows something that is not heard now.
     faint: bool,
+    /// How much of its colour each bar keeps, from 0 to 1. Those past the end keep all.
+    strengths: Vec<f32>,
     /// Which of a synth's waves it has the colour of. 0 is the track's own.
     wave: usize,
     shaped_marks: Vec<TextLayout>,
@@ -160,6 +162,7 @@ impl Graph {
             marks: None,
             upright: false,
             faint: false,
+            strengths: Vec::new(),
             wave: 0,
             shaped_marks: Vec::new(),
             keys: Vec::new(),
@@ -191,6 +194,18 @@ impl Graph {
     /// change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Lets bars step back, as notes do while the song plays. Returns whether that is a
+    /// change.
+    pub fn set_strengths(&mut self, strengths: Vec<f32>) -> bool {
+        let same = self.strengths == strengths;
+        self.strengths = strengths;
+        !same
+    }
+
+    pub fn strengths(&self) -> &[f32] {
+        &self.strengths
     }
 
     /// Gives it the colour of one of a synth's waves, where 0 has the track's own. Returns
@@ -418,13 +433,14 @@ impl Widget for Graph {
                 }
             }
         }
-        draw(
-            scene,
-            &self.drawing,
-            inner(picture),
-            color,
-            back.mix(color, FILL),
-        );
+        let (room, fill) = (inner(picture), back.mix(color, FILL));
+        match &self.drawing {
+            Drawing::Bars(places) => bars(scene, places, room, color, fill, |i| {
+                let strength = self.strengths.get(i);
+                strength.map(|strength| (back, *strength))
+            }),
+            drawing => draw(scene, drawing, room, color, fill),
+        }
         let bottom = picture.y + picture.h;
         if !matches!(self.drawing, Drawing::Wave(_)) {
             let base = Rect::new(picture.x, bottom - 1.0, picture.w, 1.0);
@@ -499,6 +515,41 @@ impl Widget for Graph {
     }
 }
 
+/// Draws bars. `stepped_back` gives, for a bar that has stepped back, the colour behind it
+/// and the part of its own that it keeps.
+fn bars(
+    scene: &mut Scene,
+    bars: &[[f32; 2]],
+    area: Rect,
+    line: Color,
+    fill: Color,
+    stepped_back: impl Fn(usize) -> Option<(Color, f32)>,
+) {
+    let bottom = area.y + area.h;
+    let gap = bars.windows(2).map(|two| two[1][0] - two[0][0]);
+    let width = (gap.fold(1.0, f32::min) * area.w * 0.6).clamp(2.0, 26.0);
+    for (i, [x, height]) in bars.iter().enumerate() {
+        let tall = height * area.h;
+        let bar = Rect::new(
+            area.x + x * area.w - width / 2.0,
+            bottom - tall,
+            width,
+            tall,
+        );
+        let mut color = if i == 0 {
+            line
+        } else {
+            fill.mix(line, 0.25 + 0.6 * height.clamp(0.0, 1.0))
+        };
+        if let Some((back, strength)) = stepped_back(i)
+            && strength < 1.0
+        {
+            color = back.mix(color, strength);
+        }
+        scene.fill(bar, 3.0_f32.min(width / 2.0).min(tall / 2.0), color);
+    }
+}
+
 /// Draws a sound in this area. The fill is solid, or the steps that it is made of would show.
 pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill: Color) {
     let bottom = area.y + area.h;
@@ -562,25 +613,7 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
             join(scene, &top, line);
             join(scene, &low, line);
         }
-        Drawing::Bars(bars) => {
-            let gap = bars.windows(2).map(|two| two[1][0] - two[0][0]);
-            let width = (gap.fold(1.0, f32::min) * area.w * 0.6).clamp(2.0, 26.0);
-            for (i, [x, height]) in bars.iter().enumerate() {
-                let tall = height * area.h;
-                let bar = Rect::new(
-                    area.x + x * area.w - width / 2.0,
-                    bottom - tall,
-                    width,
-                    tall,
-                );
-                let color = if i == 0 {
-                    line
-                } else {
-                    fill.mix(line, 0.25 + 0.6 * height.clamp(0.0, 1.0))
-                };
-                scene.fill(bar, 3.0_f32.min(width / 2.0).min(tall / 2.0), color);
-            }
-        }
+        Drawing::Bars(places) => bars(scene, places, area, line, fill, |_| None),
         Drawing::Notes(notes) => {
             let tall = NOTE.min(area.h);
             for [start, middle, length] in notes {

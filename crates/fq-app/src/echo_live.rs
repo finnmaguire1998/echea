@@ -1,0 +1,298 @@
+//! Which repeats of an echo's picture are heard while the song plays.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    time::Instant,
+};
+
+use fq_model::{DeviceId, PadId, Track, TrackId};
+use fq_time::TICKS_PER_SIXTEENTH;
+
+use crate::playing::{AFTER_JUMP, JUMP, Playing, Reach};
+
+/// The part of its strength that a bar keeps while the song plays and it is not heard.
+const RESTING: f32 = 0.7;
+
+/// The notes that have gone into the echoes, on a count of ticks that only goes on, so that
+/// their repeats still come after the song jumps back to the start of the loop.
+#[derive(Debug, Default)]
+pub struct Sent {
+    /// Where the song was at the last frame.
+    last: Option<i64>,
+    count: i64,
+    /// Where each note starts and ends on that count.
+    notes: Vec<[i64; 2]>,
+}
+
+impl Sent {
+    /// Moves on to `at`, where `None` means that the song is stopped. `loop_range` is the
+    /// loop, if it is on. `starting_in` gives where each note that starts in a stretch of the
+    /// song starts and ends. `longest` is the most ticks from a note to its last repeat.
+    pub fn advance(
+        &mut self,
+        at: Option<i64>,
+        loop_range: Option<Range<i64>>,
+        longest: i64,
+        mut starting_in: impl FnMut(Range<i64>) -> Vec<[i64; 2]>,
+    ) -> Option<Reach> {
+        let last = std::mem::replace(&mut self.last, at);
+        let Some(at) = at else {
+            self.notes.clear();
+            return None;
+        };
+        let since = self.count;
+        // How far the song is from the count, for what starts in each stretch.
+        let mut take = |window: Range<i64>, shift: i64, notes: &mut Vec<[i64; 2]>| {
+            let found = starting_in(window).into_iter();
+            notes.extend(found.map(|[start, end]| [start + shift, end + shift]));
+        };
+        let on = |last: i64| (0..=JUMP).contains(&(at - last));
+        let wrapped = |last: i64| {
+            let range = loop_range.clone()?;
+            let (left, new) = (range.end - last, at - range.start);
+            ((0..=JUMP).contains(&left) && (0..=JUMP).contains(&new)).then_some((range, left, new))
+        };
+        let since = match last {
+            Some(last) if on(last) => {
+                self.count += at - last;
+                take(last + 1..at + 1, self.count - at, &mut self.notes);
+                since
+            }
+            _ => {
+                if let Some((range, left, new)) = last.and_then(wrapped) {
+                    let shift = since - last.unwrap_or_default();
+                    take(last? + 1..range.end, shift, &mut self.notes);
+                    self.count += left + new;
+                    take(range.start..at + 1, self.count - at, &mut self.notes);
+                    since
+                } else {
+                    // Nothing in between was heard.
+                    self.notes.clear();
+                    let from = at - AFTER_JUMP;
+                    take(from..at + 1, self.count - at, &mut self.notes);
+                    self.count - AFTER_JUMP - 1
+                }
+            }
+        };
+        self.notes.retain(|[_, end]| end + longest >= since);
+        Some(Reach::new(since, self.count))
+    }
+
+    /// Which of these repeats, each so many ticks after its note, are heard now.
+    pub fn heard(&self, reach: Reach, delays: &[i64]) -> BTreeSet<usize> {
+        let delays = delays.iter().enumerate();
+        delays
+            .filter(|(_, delay)| {
+                let mut notes = self.notes.iter();
+                notes.any(|[start, end]| reach.hears(start + **delay, end + **delay))
+            })
+            .map(|(bar, _)| bar)
+            .collect()
+    }
+}
+
+/// Where each note of a track that starts in this stretch of the song starts and ends, for
+/// the pitches that are `wanted`. As the clips play them, with their loops and timing.
+pub fn starting_in(
+    track: &Track,
+    window: Range<i64>,
+    wanted: impl Fn(u8) -> bool,
+) -> Vec<[i64; 2]> {
+    let mut found = Vec::new();
+    for (_, clip) in track.clips() {
+        let times = clip.times();
+        if times.end() <= window.start || times.start >= window.end {
+            continue;
+        }
+        let notes = clip.heard_notes();
+        for pass in times.passes() {
+            let end = pass.at + (pass.content.end - pass.content.start);
+            if end <= window.start || pass.at >= window.end {
+                continue;
+            }
+            for (_, note) in notes.iter().filter(|(_, note)| wanted(note.pitch)) {
+                let start = note.start.max(pass.content.start);
+                let length = note.end().min(pass.content.end) - start;
+                // The rest of a note that began before this pass, if it is long enough.
+                let shortest = if note.start < start {
+                    TICKS_PER_SIXTEENTH
+                } else {
+                    1
+                };
+                let at = pass.at + (start - pass.content.start);
+                if length >= shortest && window.contains(&at) {
+                    found.push([at, at + length]);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What the echoes on the cards show.
+#[derive(Debug, Default)]
+pub struct EchoLive {
+    /// Whose notes these are: a track's, or one of its pads'.
+    of: Option<(TrackId, Option<PadId>)>,
+    pub sent: Sent,
+    cards: BTreeMap<DeviceId, Playing<usize>>,
+    /// Changes happen at once.
+    pub at_once: bool,
+}
+
+impl EchoLive {
+    /// Nothing fades until the window says what may move.
+    pub fn still() -> Self {
+        Self {
+            at_once: true,
+            ..Self::default()
+        }
+    }
+
+    /// Forgets what was heard if these are other notes than before.
+    pub fn follow_notes_of(&mut self, of: (TrackId, Option<PadId>)) {
+        if self.of.replace(of) != Some(of) {
+            self.sent = Sent::default();
+            self.cards.clear();
+        }
+    }
+
+    pub fn forget(&mut self) {
+        self.of = None;
+        self.sent = Sent::default();
+        self.cards.clear();
+    }
+
+    /// Fades the bars of one echo. `heard` is `None` while its picture stays still. Returns
+    /// the strength of each of its `bars`.
+    pub fn strengths(
+        &mut self,
+        device: DeviceId,
+        bars: usize,
+        heard: Option<&BTreeSet<usize>>,
+        now: Instant,
+    ) -> Vec<f32> {
+        let playing = self.cards.entry(device).or_default();
+        playing.set_at_once(self.at_once);
+        playing.follow(heard, now);
+        (0..bars)
+            .map(|bar| playing.strength(bar, RESTING))
+            .collect()
+    }
+
+    /// Whether a bar still fades, so that another frame must follow.
+    pub fn is_moving(&self) -> bool {
+        self.cards.values().any(Playing::is_moving)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fq_time::TICKS_PER_QUARTER;
+
+    use super::*;
+
+    const QUARTER: i64 = TICKS_PER_QUARTER;
+    /// A bar of four beats.
+    const LOOP: Range<i64> = 0..4 * QUARTER;
+    /// A test's ticks are 960 to a beat, to keep the numbers short.
+    const UNIT: i64 = QUARTER / 960;
+
+    /// A song with these notes, followed from tick to tick.
+    struct Song {
+        sent: Sent,
+        notes: Vec<[i64; 2]>,
+        looped: bool,
+    }
+
+    impl Song {
+        fn new(notes: &[[i64; 2]]) -> Self {
+            Self {
+                sent: Sent::default(),
+                notes: notes
+                    .iter()
+                    .map(|note| note.map(|tick| tick * UNIT))
+                    .collect(),
+                looped: false,
+            }
+        }
+
+        /// Which of the note and its repeats after 1 and 2 beats are heard here.
+        fn at(&mut self, at: i64) -> Vec<usize> {
+            let at = at * UNIT;
+            let notes = &self.notes;
+            let loop_range = self.looped.then_some(LOOP);
+            let reach = self
+                .sent
+                .advance(Some(at), loop_range, 5 * QUARTER, |window| {
+                    let notes = notes.iter().filter(|[start, _]| window.contains(start));
+                    notes.copied().collect()
+                });
+            let delays = [0, QUARTER, 2 * QUARTER];
+            self.sent
+                .heard(reach.unwrap(), &delays)
+                .into_iter()
+                .collect()
+        }
+
+        /// Plays from one tick to another in steps, and says when each bar began to sound.
+        fn play(&mut self, from: i64, to: i64) -> Vec<(usize, i64)> {
+            let mut was = Vec::new();
+            let mut began = Vec::new();
+            for at in (from..=to).step_by(40) {
+                let heard = self.at(at);
+                let new = heard.iter().filter(|bar| !was.contains(*bar));
+                began.extend(new.map(|bar| (*bar, at)));
+                was = heard;
+            }
+            began
+        }
+    }
+
+    #[test]
+    fn a_note_and_each_repeat_are_heard_when_their_time_comes() {
+        let mut song = Song::new(&[[960, 1_080]]);
+        let began = song.play(0, 3_800);
+        assert_eq!(began, [(0, 960), (1, 1_920), (2, 2_880)]);
+        // As long as the note.
+        assert_eq!(song.play(960, 960), [(0, 960)]);
+        assert_eq!(song.at(1_040), [0]);
+        assert_eq!(song.at(1_120), [0_usize; 0]);
+    }
+
+    #[test]
+    fn repeats_of_the_end_of_a_loop_come_after_the_jump_back() {
+        let mut song = Song::new(&[[3_360, 3_480]]);
+        song.looped = true;
+        assert_eq!(song.play(2_880, 3_800), [(0, 3_360)]);
+        let began = song.play(0, 2_000);
+        assert_eq!(began, [(1, 480), (2, 1_440)]);
+    }
+
+    #[test]
+    fn a_note_just_before_the_end_of_a_loop_is_not_missed() {
+        // It starts and ends between the last frame of one pass and the first of the next.
+        let mut song = Song::new(&[[3_820, 3_830]]);
+        song.looped = true;
+        assert_eq!(song.play(3_000, 3_800), []);
+        assert_eq!(song.at(20), [0]);
+        assert!(song.play(60, 2_000).contains(&(1, 940)));
+    }
+
+    #[test]
+    fn a_jump_forgets_what_was_on_its_way() {
+        let mut song = Song::new(&[[0, 120]]);
+        assert_eq!(song.play(0, 400), [(0, 0)]);
+        // Where the first repeat would still be to come.
+        assert_eq!(song.play(20_000, 23_000), []);
+    }
+
+    #[test]
+    fn stopping_forgets_everything() {
+        let mut song = Song::new(&[[0, 120]]);
+        song.play(0, 400);
+        assert!(song.sent.advance(None, None, 0, |_| Vec::new()).is_none());
+        assert!(song.sent.notes.is_empty());
+    }
+}
