@@ -1,5 +1,5 @@
 //! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Limiter,
-//! Soften S, Cloud, Halo and Smear take for a block of 256 samples at 48 kHz.
+//! Soften S, Cloud, Halo, Smear, Punch, Chop and Shift take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -12,8 +12,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use fq_devices::{
-    cloud, compressor, crush, drive, equaliser, filter, halo, limiter, reverb, smear, soften_s,
-    tone, utility,
+    chop, cloud, compressor, crush, drive, equaliser, filter, halo, limiter, punch, reverb, shift,
+    smear, soften_s, tone, utility,
 };
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
@@ -211,6 +211,46 @@ fn main() {
             &format!("Drive with Growl, {name}"),
             &mut device,
             values,
+            moving,
+        );
+        let mut device = punch::Punch::with_values(&[
+            (punch::DRIVE, 60.0),
+            (punch::CRUNCH, 50.0),
+            (punch::GLUE, 1.0),
+        ]);
+        let punch_values = [
+            (punch::DRIVE, [10.0, 100.0]),
+            (punch::SHAPE, [0.0, 2.0]),
+            (punch::CRUNCH, [10.0, 100.0]),
+            (punch::SNAP, [-100.0, 100.0]),
+            (punch::TAIL, [-100.0, 100.0]),
+            (punch::SOFTEN, [0.0, 100.0]),
+            (punch::THUMP, [10.0, 100.0]),
+            (punch::NOTE, [24.0, 55.0]),
+            (punch::RING, [50.0, 1_500.0]),
+            (punch::MIX, [50.0, 100.0]),
+        ];
+        measure(&format!("Punch, {name}"), &mut device, punch_values, moving);
+        // Every step does something, and the pattern keeps changing while it moves.
+        let steps: Vec<_> = (0..chop::STEPS)
+            .map(|place| (chop::step_id(place), (place % 5 + 1) as f32))
+            .collect();
+        let mut device = chop::Chop::with_values(&steps);
+        let chop_values = [(chop::step_id(0), [1.0, 2.0]), (chop::MIX, [50.0, 100.0])];
+        measure(&format!("Chop, {name}"), &mut device, chop_values, moving);
+        let mut device = shift::Shift::with_values(&[(shift::SPREAD, 50.0), (shift::TONE, 50.0)]);
+        let shift_values = [
+            (shift::SEMITONES, [-24.0, 24.0]),
+            (shift::SPREAD, [10.0, 100.0]),
+            (shift::MIX, [50.0, 100.0]),
+        ];
+        measure(&format!("Shift, {name}"), &mut device, shift_values, moving);
+        // The two ends of its range jump the most often.
+        let mut device = shift::Shift::with_values(&[(shift::SEMITONES, 24.0)]);
+        measure(
+            &format!("Shift two octaves up, {name}"),
+            &mut device,
+            [(shift::MIX, [50.0, 100.0])],
             moving,
         );
         for watched in [false, true] {

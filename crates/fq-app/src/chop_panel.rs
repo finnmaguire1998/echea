@@ -28,7 +28,7 @@ const GAP: f32 = 12.0;
 const BRUSH_HEIGHT: f32 = 24.0;
 const BRUSH_WIDTH: f32 = 76.0;
 const BELOW_BRUSHES: f32 = 8.0;
-const CELL_WIDTH: f32 = 26.0;
+const CELL_WIDTH: f32 = 25.0;
 const CELL_GAP: f32 = 2.0;
 /// Between each four steps, which are a beat.
 const BEAT_GAP: f32 = 6.0;

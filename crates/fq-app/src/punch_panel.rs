@@ -5,16 +5,21 @@ use fq_engine::device::{DeviceDescriptor, ParameterDescriptor};
 use fq_ui::tree::{LayoutCtx, Size, Tree, WidgetId};
 
 use crate::{
-    control::{CELL, CONTROL_GAP, Cell, HEADING, ROW_GAP, drop_in},
+    control::{CELL, Cell, HEADING, ROW_GAP, drop_in},
     label::Label,
     level::{self, Level},
     sound_panel::Shown,
 };
 
-const SIDE: f32 = 16.0;
-const BETWEEN_GROUPS: f32 = 20.0;
+const SIDE: f32 = 12.0;
+const BETWEEN_GROUPS: f32 = 12.0;
 /// The name of the thump's meter, and the room around it.
-const METER_COLUMN: f32 = 44.0;
+const METER_COLUMN: f32 = 40.0;
+/// The columns of each group, from left to right. They are narrower than usual, so that the
+/// whole card fits the smallest window.
+const COLUMNS: [&[f32]; 4] = [&[96.0], &[76.0, 76.0], &[74.0, 118.0], &[74.0]];
+/// How far into the room above it a low card goes, to hold two lines of controls.
+const INTO_ABOVE: f32 = 6.0;
 
 /// The widgets of the card, in the order that Tab follows.
 #[derive(Clone)]
@@ -41,7 +46,10 @@ impl Parts {
                 shown.controls.push(control);
                 cell
             });
-            (name, cells.collect::<Vec<_>>())
+            let mut cells: Vec<_> = cells.collect();
+            // The two lists of Body share the room of one.
+            Cell::pair(&mut cells, 1);
+            (name, cells)
         };
         let mut groups = Vec::new();
         for name in ["Body", "Top", "Low"] {
@@ -60,43 +68,35 @@ impl Parts {
     }
 
     /// Puts everything in place, in a card with this much room below its top line. Returns
-    /// the width of the card. A low card has each group in one line.
+    /// the width of the card.
     pub fn lay_out(&self, ctx: &mut LayoutCtx, top: f32, inside: f32) -> f32 {
-        let rows = if inside >= HEADING + 2.0 * CELL + ROW_GAP {
-            2
+        let spare = inside - (HEADING + 2.0 * CELL);
+        let (top, gap) = if spare < ROW_GAP {
+            (top - INTO_ABOVE, 0.0)
         } else {
-            1
+            (top, ROW_GAP)
         };
         let mut x = SIDE;
-        for (place, (name, cells)) in self.groups.iter().enumerate() {
+        for (place, ((name, cells), widths)) in self.groups.iter().zip(COLUMNS).enumerate() {
             if place + 1 == self.groups.len() {
                 let all = Size::new(f32::INFINITY, HEADING);
                 let words = ctx.layout_child(self.thump_name, all);
                 ctx.place_child(self.thump_name, x + (METER_COLUMN - words.w) / 2.0, top);
-                let high = (inside - HEADING).min(2.0 * CELL);
-                let meter = Size::new(level::WIDTH, high);
+                let meter = Size::new(level::WIDTH, 2.0 * CELL);
                 let across = x + (METER_COLUMN - level::WIDTH) / 2.0;
                 drop_in(ctx, self.thump, meter, across, top + HEADING);
                 x += METER_COLUMN + BETWEEN_GROUPS;
             }
-            let across = cells.len().div_ceil(rows).max(1);
-            let widths: Vec<f32> = (0..across)
-                .map(|column| {
-                    let cells = cells.iter().skip(column).step_by(across);
-                    cells.map(Cell::width).fold(0.0, f32::max)
-                })
-                .collect();
-            let width: f32 =
-                widths.iter().sum::<f32>() + CONTROL_GAP * across.saturating_sub(1) as f32;
+            let width: f32 = widths.iter().sum();
             drop_in(ctx, *name, Size::new(width, HEADING), x, top);
             let mut y = top + HEADING;
-            for line in cells.chunks(across) {
+            for line in cells.chunks(widths.len()) {
                 let mut left = x;
-                for (cell, each) in line.iter().zip(&widths) {
+                for (cell, each) in line.iter().zip(widths) {
                     cell.lay_out(ctx, *each, left, y);
-                    left += each + CONTROL_GAP;
+                    left += each;
                 }
-                y += CELL + ROW_GAP;
+                y += CELL + gap;
             }
             x += width + BETWEEN_GROUPS;
         }

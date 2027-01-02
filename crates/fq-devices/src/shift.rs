@@ -279,7 +279,7 @@ impl Sound {
                 let sample = sample.clamp(-1e15, 1e15);
                 let kept = &mut self.kept[i];
                 kept.write(self.now, sample);
-                dry[i] = kept.before(self.now.wrapping_sub(self.middle) + 1, 1)[0];
+                dry[i] = kept.before(self.now.wrapping_sub(self.middle).wrapping_add(1), 1)[0];
                 wet[i] = self.side(i);
                 let voice = &mut self.voices[i];
                 if tone < 1.0 {
@@ -333,7 +333,14 @@ impl Sound {
         let too_far = drift > 0.0 && voice.behind > middle + half;
         if voice.faded >= 1.0 && (too_close || too_far) {
             let way = if too_close { 1.0 } else { -1.0 };
-            let jump = best_jump(kept, self.now + 1, voice.behind, way, least, rate);
+            let jump = best_jump(
+                kept,
+                self.now.wrapping_add(1),
+                voice.behind,
+                way,
+                least,
+                rate,
+            );
             voice.old = voice.behind;
             voice.behind += way * jump;
             voice.faded = 0.0;

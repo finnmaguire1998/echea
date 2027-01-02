@@ -788,7 +788,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 13] = [
+const OTHERS: [(usize, &[&str], &str, &str); 16] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -828,7 +828,7 @@ const OTHERS: [(usize, &[&str], &str, &str); 13] = [
     ),
     (
         7,
-        &["Add a compressor", "squash", "punch", "glue", "dynamics"],
+        &["Add a compressor", "squash", "dynamics"],
         "Compressor",
         "freequency.compressor",
     ),
@@ -862,6 +862,24 @@ const OTHERS: [(usize, &[&str], &str, &str); 13] = [
         &["Add a smear", "diffusion", "blur"],
         "Smear",
         "freequency.smear",
+    ),
+    (
+        14,
+        &["Add a punch effect", "thump", "transient", "attack"],
+        "Punch",
+        "freequency.punch",
+    ),
+    (
+        15,
+        &["Add a chop effect", "stutter", "tape stop", "glitch"],
+        "Chop",
+        "freequency.chop",
+    ),
+    (
+        16,
+        &["Add a pitch shift", "harmoniser", "detune"],
+        "Shift",
+        "freequency.shift",
     ),
 ];
 
@@ -920,6 +938,10 @@ fn each_control_of_the_other_effects_works() {
                 _ => None,
             };
             let parameters = device.parameters.iter().map(|p| p.id);
+            // A Chop's steps are drawn on its grid, and have no controls. See `chop_tests`.
+            let drawn =
+                |id: &fq_engine::device::ParameterId| kind == fq_devices::chop::ID && id.0 >= 100;
+            let parameters = parameters.filter(|id| !drawn(id));
             let expected: Vec<_> = parameters.filter(|id| Some(*id) != listen).collect();
             assert_eq!(shown, expected);
             for (widget, is_dial) in t.controls() {
@@ -984,6 +1006,10 @@ fn the_other_effects_are_the_same_after_saving_quitting_and_opening() {
             } else {
                 t.pick(widget, 1, Mouse);
             }
+        }
+        // A Chop with every step on Play changes nothing, so it takes a pattern.
+        if name == "Chop" {
+            t.pick(t.studio.sound_panel.settings(0), 4, Mouse);
         }
         let (song, sound) = (t.studio.song().clone(), render(t.studio.song()));
         assert!(sound != plain, "{name} is not heard");
@@ -1527,4 +1553,34 @@ fn a_full_song_takes_no_more_echoes_or_reverbs() {
     t.studio.run(duplicate, false, &mut t.text);
     assert_eq!(t.effects().len(), 1);
     assert_eq!(t.studio.refusal(ActionId::AddEffect(filter::ID)), None);
+}
+
+#[test]
+fn the_steps_of_a_chop_are_drawn_with_the_mouse_and_the_keyboard() {
+    use fq_devices::chop::{Step, step_id};
+    let mut t = Test::with_effects(0);
+    t.add_kind(fq_devices::chop::ID, Mouse);
+    t.resize(crate::SMALLEST_WINDOW);
+    let grid = t.studio.sound_panel.first_in(0);
+    t.reach(grid);
+    let step = |t: &Test, place: usize| {
+        let sound = t.effects()[0].1.sound().clone();
+        sound.control(ControlId(step_id(place).0))
+    };
+    let before = t.studio.song().clone();
+    // The first step is at the left, below the row of brushes, and Repeat is chosen.
+    let area = t.studio.tree.rect(grid);
+    let first = [area.x + 12.0, area.y + 44.0];
+    t.drag(first, first);
+    assert_eq!(step(&t, 0), Some(f32::from(Step::Repeat as u8)));
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+    // From the row of brushes, Right chooses Backwards and Down goes to the first step.
+    t.focus(grid);
+    for key in [Key::Right, Key::Down, Key::Right, Key::Enter] {
+        t.key(key);
+    }
+    assert_eq!(step(&t, 1), Some(f32::from(Step::Backwards as u8)));
+    t.key(Key::Backspace);
+    assert_eq!(step(&t, 1), None);
 }

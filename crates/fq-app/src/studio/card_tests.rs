@@ -481,7 +481,8 @@ impl Test {
 /// Every card that the app can show: each instrument, and each effect on a synth track.
 fn every_device(size: (f32, f32)) -> Vec<Test> {
     let instruments = INSTRUMENTS.map(|(_, kind)| with_instrument(kind, size));
-    let effects = EFFECTS.map(|(_, kind)| {
+    // One at a time, because an array of them all is too large for a test's stack.
+    let effects = EFFECTS.into_iter().map(|(_, kind)| {
         let mut t = with_instrument(Track::SYNTH, size);
         t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
         t.studio.layout(t.size, &mut t.text);

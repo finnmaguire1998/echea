@@ -276,6 +276,9 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Cloud:** scatters the last moments of a sound into many tiny pieces, for soft pads and broken textures. Set how long the pieces are, how far back they come from, how many there are, how many play an octave away or backwards, and how wide they spread. Its picture shows the last two seconds, with the pieces as they play.
 - **Halo:** a long reverb whose tail climbs, or sinks, in octaves. Set how long it lasts, how much of it climbs, how bright it is, and where the bass stays out of it. Its picture shows the tail with a layer for each octave.
 - **Smear:** draws the hard start of every sound out into a short wash, and leaves the pitch alone. Set how far it spreads, how it drifts, how bright and how wide it is. Its picture shows one hit, before and after.
+- **Punch:** gives drums weight and snap. Add body with Drive, grit with Crunch, and a low tone tuned to a note with Thump. Snap makes hits sharper or softer and Tail makes them ring longer or shorter, on any track. Glue evens out loud and quiet.
+- **Chop:** repeats a slice, plays it backwards, drops it to half speed, stops it like a tape or silences it, in time with the song. Draw what each step does over 1, 2 or 4 bars, or pick one of fifteen patterns.
+- **Shift:** moves the pitch of a sound up or down by up to two octaves, for an added octave or harmony, and spreads left and right apart for width.
 - **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.

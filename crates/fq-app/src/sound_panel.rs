@@ -2215,6 +2215,11 @@ impl SoundPanel {
         self.effects[self.row[place]].list.unwrap()
     }
 
+    /// Where the keyboard starts in the card of the effect at this place.
+    pub fn first_in(&self, place: usize) -> WidgetId {
+        self.effects[self.row[place]].first().unwrap()
+    }
+
     /// The meter of the effect at this place, or of the instrument.
     pub fn meter(&self, place: Option<usize>) -> WidgetId {
         place.map_or(self.now().meter, |place| {
@@ -2555,6 +2560,23 @@ mod tests {
                 Body::Soften(parts) => {
                     ids.extend([parts.words, parts.picture, parts.hear]);
                     ids.extend(&parts.dials);
+                }
+                Body::Punch(parts) => {
+                    for (place, (name, cells)) in parts.groups.iter().enumerate() {
+                        if place + 1 == parts.groups.len() {
+                            ids.extend([parts.thump_name, parts.thump]);
+                        }
+                        ids.push(*name);
+                        ids.extend(cells.iter().flat_map(cell));
+                    }
+                }
+                Body::Shift(parts) => {
+                    ids.push(parts.words);
+                    ids.extend(parts.cells.iter().flat_map(cell));
+                }
+                Body::Chop(parts) => {
+                    ids.push(parts.grid);
+                    ids.extend(parts.cells.iter().flat_map(cell));
                 }
                 Body::Core(core) => {
                     let is_low = self.tree.rect(core.waves[0].picture).h == 0.0;
