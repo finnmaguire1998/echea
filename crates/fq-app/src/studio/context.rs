@@ -5,12 +5,16 @@
 use fq_devices::drum_kit;
 use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
 use fq_time::bar_start;
-use fq_ui::menu::{MenuButton, MenuItem};
+use fq_ui::{
+    menu::{MenuButton, MenuItem},
+    tree::WidgetId,
+};
 
 use super::*;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
+    knobs::Target,
     piano_roll::Pointed,
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
 };
@@ -36,6 +40,13 @@ pub(super) enum Subject {
     /// A sound in the Instruments panel.
     Sound(Sound),
     /// Notes, or with `steps` the hits of the step grid.
+    /// A dial or a slider, which a knob can be linked to. `place` is that of its track, if
+    /// it is about one.
+    Knob {
+        widget: WidgetId,
+        target: Target,
+        place: Option<usize>,
+    },
     Notes {
         clip: ClipId,
         ids: Vec<NoteId>,
@@ -68,6 +79,8 @@ enum Does {
     AddAsTrack,
     ForNewTracks,
     UsualForNewTracks,
+    ConnectKnob,
+    DisconnectKnob,
 }
 
 #[derive(Default)]
@@ -76,6 +89,9 @@ pub(super) struct Context {
     pub clicked: Option<Subject>,
     /// What the open menu is about, and what its items do.
     open: Option<(Subject, Vec<Does>)>,
+    /// The dial or slider that was right-clicked, if the open menu is also about what it is
+    /// part of.
+    knob: Option<Subject>,
     /// The menu gets the keyboard once it has been laid out.
     to_menu: bool,
     /// The menu of a sound was opened by key, so the keyboard goes back to the list.
@@ -195,6 +211,7 @@ impl<O: Output> Studio<O> {
         if self.tree.is_dragging() {
             return false;
         }
+        let mut knob = self.clicked_knob(point);
         let subject = self
             .context
             .clicked
@@ -207,11 +224,20 @@ impl<O: Output> Studio<O> {
             })
             .or_else(|| self.clicked_effect(point, used))
             .or_else(|| self.clicked_track(point, used));
-        let Some(subject) = subject else {
+        let Some(subject) = subject.or_else(|| knob.take()) else {
             return false;
         };
         self.choose_for_context(&subject, text);
-        let (items, does) = self.context_items(&subject);
+        let (mut items, mut does) = self.context_items(&subject);
+        if let Some(knob) = &knob {
+            // A volume or a pan is that of its track, which the knob then follows.
+            self.choose_for_context(knob, text);
+            let (mut more, what) = self.context_items(knob);
+            more[0] = more[0].clone().line_above();
+            items.extend(more);
+            does.extend(what);
+        }
+        self.context.knob = knob;
         if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
             shell.context_at = point;
         }
@@ -239,6 +265,17 @@ impl<O: Output> Studio<O> {
         })
     }
 
+    /// The dial or slider under the pointer.
+    fn clicked_knob(&mut self, point: [f32; 2]) -> Option<Subject> {
+        let widget = self.tree.hit_test(point)?;
+        let (target, place) = self.knob_target(widget)?;
+        Some(Subject::Knob {
+            widget,
+            target,
+            place,
+        })
+    }
+
     /// The effect whose card is under the pointer, unless what is there has a menu of its
     /// own.
     fn clicked_effect(&self, point: [f32; 2], used: bool) -> Option<Subject> {
@@ -261,6 +298,13 @@ impl<O: Output> Studio<O> {
 
     /// What was clicked becomes chosen, unless it already is one of several that are.
     fn choose_for_context(&mut self, subject: &Subject, text: &mut TextSystem) {
+        if let Subject::Knob {
+            place: Some(place), ..
+        } = subject
+        {
+            // A volume or a pan is that of the chosen track.
+            self.choose_knob_track(*place);
+        }
         if let Subject::Clips { under, .. } = subject {
             let chosen = self.tracks.list.timeline().selection();
             if !chosen.contains(under) {
@@ -380,6 +424,13 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::Knob { ref target, .. } => {
+                let linked = self.is_knob_linked(target);
+                let action = Some(ActionId::ConnectKnob);
+                menu.add("Connect a knob", Does::ConnectKnob, action, true);
+                let action = Some(ActionId::DisconnectKnob);
+                menu.add("Disconnect knob", Does::DisconnectKnob, action, linked);
+            }
             Subject::Notes { under, steps, .. } => {
                 let roll = self.roll();
                 let can = |action| roll.can(action);
@@ -432,7 +483,14 @@ impl<O: Output> Studio<O> {
             _ if self.tree.focused().is_some_and(|id| id != self.ids.context) => return,
             _ => None,
         };
-        if matches!(subject, Subject::Notes { .. }) {
+        let knob = self.context.knob.take();
+        let subject = match chosen {
+            Some(Does::ConnectKnob | Does::DisconnectKnob) => knob.unwrap_or(subject),
+            _ => subject,
+        };
+        if let Subject::Knob { widget, .. } = subject {
+            self.focus(widget, text);
+        } else if matches!(subject, Subject::Notes { .. }) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
@@ -524,6 +582,11 @@ impl<O: Output> Studio<O> {
                 Does::AddAsTrack => self.use_instruments(AskedOfPanel::Add(item), text),
                 Does::ForNewTracks => self.choose_new_sound(Some(item)),
                 Does::UsualForNewTracks => self.choose_new_sound(None),
+                _ => {}
+            },
+            Subject::Knob { target, .. } => match does {
+                Does::ConnectKnob => self.connect_knob(target),
+                Does::DisconnectKnob => self.disconnect_knob(&target),
                 _ => {}
             },
             Subject::Notes {

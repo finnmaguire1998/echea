@@ -18,6 +18,7 @@ use crate::{
     help::{Help, HelpBox},
     look::Theme,
     motion::Movements,
+    turn::Turn,
 };
 
 /// Identifies a widget within its tree.
@@ -268,6 +269,11 @@ pub trait Widget: Any {
     /// Draws this widget's popup, above every other widget and never cut off.
     /// `ctx.rect()` is the popup's area in the window.
     fn paint_popup(&self, _: &mut PaintCtx, _: &mut Scene) {}
+    /// What can turn this control other than the pointer and the keys, if it is one that
+    /// can be turned.
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        None
+    }
     /// Whether keys type into this widget, so that Space must reach it.
     fn takes_text(&self) -> bool {
         false
@@ -547,6 +553,11 @@ impl Tree {
         (widget as &mut dyn Any).downcast_mut()
     }
 
+    /// This widget as something that can be turned, if it is one.
+    pub fn turn(&mut self, id: WidgetId) -> Option<&mut dyn Turn> {
+        self.nodes.get_mut(&id)?.widget.as_mut()?.turn()
+    }
+
     /// Changes a widget from outside when that may affect more than the widget,
     /// such as an input method. Act on the outcome as after an event.
     ///
@@ -704,8 +715,9 @@ impl Tree {
         }
     }
 
-    /// Whether the last layout reached this widget. False if it was removed.
-    pub(crate) fn is_shown(&self, id: WidgetId) -> bool {
+    /// Whether the last layout reached this widget, so that it shows. False if it was
+    /// removed.
+    pub fn is_shown(&self, id: WidgetId) -> bool {
         self.nodes.get(&id).is_some_and(|node| node.shown)
     }
 
