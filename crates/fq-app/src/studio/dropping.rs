@@ -42,6 +42,20 @@ pub struct Silent {
     what: What,
     sound: String,
     trouble: Trouble,
+    /// The track it is on, and the pad if it is one.
+    pub(super) track: TrackId,
+    pub(super) pad: Option<PadId>,
+}
+
+impl Silent {
+    /// The name of the track or pad, and "is missing" or "is damaged".
+    pub(super) fn said(&self) -> (&str, &'static str) {
+        let word = match self.trouble {
+            Trouble::Missing => "is missing",
+            _ => "is damaged",
+        };
+        (&self.name, word)
+    }
 }
 
 /// What has a sound that cannot be played.
@@ -584,11 +598,13 @@ fn refused_text(batch: &Batch) -> Option<String> {
 }
 
 /// The tracks and pads that would be heard if their sound could be played.
-fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<Silent> {
-    let silent = |name: &str, zone: Option<&Zone>, what| {
+pub(super) fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<Silent> {
+    let silent = |name: &str, zone: Option<&Zone>, what, track, pad| {
         let sound = &zone?.sound;
         Some(Silent {
             name: name.to_owned(),
+            track,
+            pad,
             what,
             sound: sound.name.clone(),
             trouble: trouble(&sound.file)?,
@@ -596,7 +612,7 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
     };
     let is_loud = |muted: bool, volume_db: f32| !muted && volume_db > TrackInfo::SILENT_DB;
     let mut all = Vec::new();
-    for (_, track) in song.tracks() {
+    for (id, track) in song.tracks() {
         let info = track.info();
         if is_loud(info.muted, info.volume_db) {
             let mut seen = BTreeSet::new();
@@ -605,6 +621,8 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
             all.extend(files.filter_map(|sound| {
                 Some(Silent {
                     name: sound.name.clone(),
+                    track: id,
+                    pad: None,
                     what: What::File,
                     sound: sound.name.clone(),
                     trouble: trouble(&sound.file)?,
@@ -619,21 +637,24 @@ fn silent_tracks(song: &Song, trouble: impl Fn(&str) -> Option<Trouble>) -> Vec<
         if played.is_empty() || !is_loud(info.muted, info.volume_db) {
             continue;
         }
-        all.extend(silent(&info.name, track.zone(), What::Track));
+        all.extend(silent(&info.name, track.zone(), What::Track, id, None));
         if let Some(recorded) = track.recorded()
             && let Some(Lost::All(trouble)) = recordings_lost(recorded, &trouble)
         {
             all.push(Silent {
+                track: id,
+                pad: None,
                 name: info.name.clone(),
                 what: What::Track,
                 sound: recorded.name.clone(),
                 trouble,
             });
         }
-        all.extend(track.pads().filter_map(|(_, pad)| {
+        all.extend(track.pads().filter_map(|(pad_id, pad)| {
             let info = pad.info();
             let is_heard = played.contains(&info.note) && is_loud(info.muted, info.volume_db);
-            silent(&info.name, pad.zone().filter(|_| is_heard), What::Pad)
+            let zone = pad.zone().filter(|_| is_heard);
+            silent(&info.name, zone, What::Pad, id, Some(pad_id))
         }));
     }
     all

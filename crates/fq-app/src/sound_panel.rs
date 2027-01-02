@@ -419,7 +419,7 @@ fn paste_item(usable: bool) -> MenuItem {
 }
 
 /// What "+ Effect" has: every effect, then "Paste effect".
-fn add_items(can_paste: bool) -> Vec<MenuItem> {
+pub fn add_items(can_paste: bool) -> Vec<MenuItem> {
     let effects = EFFECTS.map(|(name, _)| MenuItem::new(name));
     effects.into_iter().chain([paste_item(can_paste)]).collect()
 }
