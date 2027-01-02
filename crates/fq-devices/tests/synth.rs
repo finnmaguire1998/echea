@@ -21,7 +21,7 @@ use fq_engine::device::{
 use fq_engine::engine::Engine;
 use fq_engine::plan::{GraphSpec, Node, NodeId, StereoMut, compile};
 use fq_engine::player::{Pattern, PatternNote, Player, Sounding};
-use fq_engine::scope::{KEPT, Scope};
+use fq_engine::scope::{KEPT_AT_FIRST, Scope};
 
 type Values = Vec<(ParameterId, f32)>;
 
@@ -1758,9 +1758,9 @@ fn someone_who_watches_gets_the_sound_before_and_after_the_filters() {
                 if block == 0 { &note } else { &[] },
             );
         }
-        let (mut before, mut after) = (vec![0.0; KEPT], vec![0.0; KEPT]);
+        let (mut before, mut after) = (vec![0.0; KEPT_AT_FIRST], vec![0.0; KEPT_AT_FIRST]);
         assert_eq!(scope.read(&mut before, &mut after), 24_000);
-        (before, after, out[24_000 - KEPT..].to_vec())
+        (before, after, out[24_000 - KEPT_AT_FIRST..].to_vec())
     };
     let size = |sound: &[f32]| sound.iter().map(|s| s * s).sum::<f32>().sqrt();
     let apart = |a: &[f32], b: &[f32]| {

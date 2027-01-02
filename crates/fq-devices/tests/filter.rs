@@ -10,7 +10,6 @@ use fq_devices::filter::{CUTOFF, Filter, ID, RESONANCE, TYPE, response};
 use fq_dsp::filter::{Filter as Plain, FilterMode};
 use fq_dsp::spectrum::Spectrum;
 use fq_engine::device::{Curve, Device, DeviceKind, ParameterId, ParameterKind, Tail};
-use fq_engine::scope::KEPT;
 
 const HIGHS: f32 = 0.0;
 const LOWS: f32 = 1.0;
@@ -275,13 +274,14 @@ fn it_is_safe() {
 fn someone_who_watches_gets_the_sound_before_and_after() {
     let sound = (noise(20_000, 5), noise(20_000, 6));
     let events = [set(7_003, CUTOFF, 400.0), set(9_000, RESONANCE, 12.0)];
+    const LAST: usize = 16_384;
     let play = |watched: bool| {
         let mut filter = Filter::new();
         let scope = filter.scope().unwrap();
         scope.watch(watched);
         prepare(&mut filter, RATE, 1_000);
         let out = run(&mut filter, &sound, &events, &[256, 1, 1_000, 63]);
-        let (mut before, mut after) = (vec![0.0; KEPT], vec![0.0; KEPT]);
+        let (mut before, mut after) = (vec![0.0; LAST], vec![0.0; LAST]);
         let heard = scope.read(&mut before, &mut after);
         (out, before, after, heard)
     };
@@ -296,8 +296,8 @@ fn someone_who_watches_gets_the_sound_before_and_after() {
         let mut both = copy.iter().zip(real);
         both.all(|(copy, real)| (copy - real).abs() <= real.abs() / 4_096.0)
     };
-    assert!(is_copy(&before, &middle(&sound)[20_000 - KEPT..]));
-    assert!(is_copy(&after, &middle(&out)[20_000 - KEPT..]));
+    assert!(is_copy(&before, &middle(&sound)[20_000 - LAST..]));
+    assert!(is_copy(&after, &middle(&out)[20_000 - LAST..]));
     // Watching changes no sample, and nothing is sent while nobody does.
     let unwatched = play(false);
     assert!(unwatched.0 == out);

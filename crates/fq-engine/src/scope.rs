@@ -5,12 +5,12 @@ use std::iter;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-/// How many of the newest samples can be read, which is two turns of the lowest key at 48 kHz.
-pub const KEPT: usize = 16_384;
-/// The same for a device at a fast rate. See [`Scope::keep_more`].
-pub const KEPT_MORE: usize = 65_536;
-/// From this rate on, more is kept.
-pub const FAST_RATE: f64 = 50_000.0;
+/// How many of the newest samples can be read. It is two turns of the lowest key at 192 kHz, and
+/// at 48 kHz also when that is tuned down by two octaves.
+pub const KEPT: usize = 65_536;
+/// How many until a device asks for more with [`Scope::keep_longer`]. Going round in less memory
+/// takes the audio thread less time. Both are powers of 2, so that counting may wrap round.
+pub const KEPT_AT_FIRST: usize = 16_384;
 /// How many numbers a device can send beside its sound.
 pub const NUMBERS: usize = 16;
 
@@ -24,14 +24,16 @@ pub const NUMBERS: usize = 16;
 pub struct Scope {
     watched: AtomicBool,
     /// Three samples in each, as [`pack`] does it: the less memory this takes, the less the
-    /// audio thread waits for it. Made when someone first watches, away from that thread. The
-    /// length is a power of 2.
-    samples: OnceLock<Box<[AtomicU64]>>,
-    more: AtomicBool,
+    /// audio thread waits for it. Made when someone first watches, away from that thread.
+    samples: OnceLock<Box<[AtomicU64; KEPT]>>,
     /// How many samples were ever written. It wraps round after thousands of years.
     written: AtomicU64,
     /// The same when someone last started to watch.
     from: AtomicU64,
+    /// Whether samples go round in the whole of `samples`, and how many had been written when
+    /// that began. Until then they go round in the first part of it.
+    longer: AtomicBool,
+    longer_from: AtomicU64,
     /// What they mean is up to the device.
     numbers: [AtomicU32; NUMBERS],
 }
@@ -41,13 +43,6 @@ impl Scope {
     pub fn is_watched(&self) -> bool {
         // Relaxed: this value stands alone.
         self.watched.load(Ordering::Relaxed)
-    }
-
-    /// Keeps [`KEPT_MORE`] samples, so that a fast rate has as much time of sound as others. Call
-    /// it before anyone watches. Not for the audio thread.
-    pub fn keep_more(&self) {
-        // Relaxed: this value stands alone.
-        self.more.store(true, Ordering::Relaxed);
     }
 
     /// Adds these samples: before, after, and the whole sound of a device that has more than
@@ -67,12 +62,28 @@ impl Scope {
         self.add(count, iter::repeat_n(0, count));
     }
 
+    /// Keeps [`KEPT`] samples from now on, until watching starts again. Before this it is a quarter
+    /// of that. Those that were kept stay. Real-time safe. Only for the thread that writes.
+    pub fn keep_longer(&self) {
+        // Relaxed: see `add`. The other thread may see this with an older or a newer `written`.
+        // At worst it then shows a wrong piece of the sound in one picture.
+        if !self.longer.load(Ordering::Relaxed) {
+            let written = self.written.load(Ordering::Relaxed);
+            self.longer_from.store(written, Ordering::Relaxed);
+            self.longer.store(true, Ordering::Release);
+        }
+    }
+
     fn add(&self, count: usize, samples: impl Iterator<Item = u64>) {
         let Some(ring) = self.samples.get() else {
             return;
         };
         // Relaxed: only this thread changes it.
         let written = self.written.load(Ordering::Relaxed);
+        let ring = match self.longer.load(Ordering::Relaxed) {
+            true => &ring[..],
+            false => &ring[..KEPT_AT_FIRST],
+        };
         let start = written as usize % ring.len();
         // Relaxed: `written` tells the other thread about them.
         if let Some(places) = ring.get(start..start + count) {
@@ -105,15 +116,16 @@ impl Scope {
             // The system hands out memory only once something is written to it, which must not be
             // the audio thread. `black_box` keeps the compiler from leaving these zeros out.
             let empty = || AtomicU64::new(black_box(0));
-            // Relaxed: it was set long before.
-            let more = self.more.load(Ordering::Relaxed);
-            let kept = if more { KEPT_MORE } else { KEPT };
-            self.samples
-                .get_or_init(|| iter::repeat_with(empty).take(kept).collect());
+            self.samples.get_or_init(|| {
+                let ring: Box<[AtomicU64]> = iter::repeat_with(empty).take(KEPT).collect();
+                let ring = ring.try_into();
+                ring.unwrap_or_else(|_| unreachable!("it has as many as were asked for"))
+            });
             if !self.is_watched() {
                 // Relaxed: only this thread uses `from`.
                 let written = self.written.load(Ordering::Relaxed);
                 self.from.store(written, Ordering::Relaxed);
+                self.longer.store(false, Ordering::Relaxed);
                 self.note([0.0; NUMBERS]);
             }
         }
@@ -141,11 +153,6 @@ impl Scope {
         })
     }
 
-    /// How many samples can be read, once someone watches.
-    pub fn kept(&self) -> usize {
-        self.samples.get().map_or(KEPT, |ring| ring.len())
-    }
-
     /// Gives each place a sample, from the newest on.
     fn newest<T>(&self, places: impl Iterator<Item = T>, put: impl Fn(T, [f32; 3])) -> u64 {
         // Acquire: see `add`.
@@ -155,10 +162,20 @@ impl Scope {
         };
         // Relaxed: only this thread changes it.
         let heard = written.wrapping_sub(self.from.load(Ordering::Relaxed));
-        for (back, place) in (1..=heard.min(ring.len() as u64)).zip(places) {
+        // Acquire: see `keep_longer`.
+        let longer = self.longer.load(Ordering::Acquire).then(|| {
+            // Relaxed: it was set before `longer`.
+            written.wrapping_sub(self.longer_from.load(Ordering::Relaxed))
+        });
+        // How many of the newest went round in all of it. Older ones are where they were, and
+        // none of the last `KEPT_AT_FIRST` has been written over.
+        let longer = longer.unwrap_or(0).min(KEPT as u64);
+        let kept = longer.max(KEPT_AT_FIRST as u64);
+        for (back, place) in (1..=heard.min(kept)).zip(places) {
             // Relaxed: see `add`. A writer that laps this reader gives newer samples, which are
             // still whole.
-            let at = written.wrapping_sub(back) as usize % ring.len();
+            let round = if back <= longer { KEPT } else { KEPT_AT_FIRST };
+            let at = written.wrapping_sub(back) as usize % round;
             put(place, unpack(ring[at].load(Ordering::Relaxed)));
         }
         written
@@ -191,7 +208,7 @@ fn unpack(bits: u64) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
+    use std::{array, thread};
 
     use super::*;
     use crate::engine::tests::heap_calls;
@@ -200,6 +217,42 @@ mod tests {
         let (mut before, mut after) = ([9.0; N], [9.0; N]);
         scope.read(&mut before, &mut after);
         (before, after)
+    }
+
+    #[test]
+    fn it_keeps_longer_without_losing_what_it_has() {
+        // Each start is at another place in the memory.
+        for start in [0, 5_000, 16_000, 40_000, 70_000] {
+            let scope = Scope::default();
+            scope.watch(true);
+            let mut next = 1;
+            let mut add = |count: usize| {
+                for _ in 0..count / 100 {
+                    // Whole numbers this small are kept exactly.
+                    let block: [f32; 100] = array::from_fn(|i| ((next + i) % 4_001) as f32);
+                    scope.write(&block, &block, &block);
+                    next += 100;
+                }
+                next
+            };
+            let check = |next: usize, kept: usize| {
+                let mut whole = vec![9.0; KEPT];
+                scope.read_whole(&mut whole);
+                for (back, sample) in (1..).zip(whole.iter().rev()) {
+                    let is_kept = back <= kept && back < next;
+                    let real = if is_kept { (next - back) % 4_001 } else { 0 };
+                    assert_eq!(*sample, real as f32, "{start}, {next}: {back}");
+                }
+            };
+            check(add(start), KEPT_AT_FIRST);
+            scope.keep_longer();
+            check(add(0), KEPT_AT_FIRST);
+            for round in 1..=9 {
+                scope.keep_longer();
+                let next = add(10_000);
+                check(next, (round * 10_000).clamp(KEPT_AT_FIRST, KEPT));
+            }
+        }
     }
 
     #[test]
@@ -219,38 +272,37 @@ mod tests {
         assert_eq!(read::<5>(&scope), expected);
         assert_eq!(scope.numbers(), [5.0; NUMBERS]);
         // More than fits, in odd blocks.
-        let count = 2 * KEPT + 7;
+        let count = 2 * KEPT_AT_FIRST + 7;
         // Whole numbers this small lose nothing.
         let long: Vec<f32> = (0..count).map(|i| (i % 4_001) as f32).collect();
         long.chunks(333)
             .for_each(|part| scope.write(part, part, part));
-        let (mut before, mut after) = (vec![0.0; KEPT], vec![0.0; KEPT]);
+        let (mut before, mut after) = (vec![0.0; KEPT_AT_FIRST], vec![0.0; KEPT_AT_FIRST]);
         scope.read(&mut before, &mut after);
-        assert_eq!(before, long[count - KEPT..]);
-        assert_eq!(after, before);
+        assert!(before == long[count - KEPT_AT_FIRST..]);
+        assert!(after == before);
     }
 
     #[test]
     fn the_whole_sound_goes_beside_the_two() {
         let scope = Scope::default();
-        scope.keep_more();
         scope.watch(true);
-        assert_eq!(scope.kept(), KEPT_MORE);
+        scope.keep_longer();
         scope.write(&[1.0, 1.0], &[2.0, 2.0], &[3.0, -4.0]);
         scope.write_silence(1);
         let mut whole = [9.0; 5];
         assert_eq!(scope.read_whole(&mut whole), 3);
         assert_eq!(whole, [0.0, 0.0, 3.0, -4.0, 0.0]);
         // More than fits, in odd blocks.
-        let count = KEPT_MORE + 999;
+        let count = KEPT + 999;
         let long: Vec<f32> = (0..count).map(|i| (i % 4_001) as f32).collect();
         let none = [0.0; 333];
         for part in long.chunks(333) {
             scope.write(&none, &none, part);
         }
-        let mut whole = vec![0.0; KEPT_MORE];
+        let mut whole = vec![0.0; KEPT];
         scope.read_whole(&mut whole);
-        assert_eq!(whole, long[count - KEPT_MORE..]);
+        assert!(whole == long[count - KEPT..]);
     }
 
     #[test]

@@ -396,6 +396,7 @@ mod tests {
         TimedEvent, Transport,
     };
     use fq_engine::plan::StereoMut;
+    use fq_engine::scope::KEPT;
 
     use super::*;
 
@@ -444,7 +445,7 @@ mod tests {
             });
             let scope = self.synth.scope().unwrap();
             NoteNow::read(&scope).is_some_and(|note| {
-                let from = (self.rate, scope.kept());
+                let from = (self.rate, KEPT);
                 self.wave
                     .follow((note.hertz, note.note), from, 1.0 / 60.0, |whole| {
                         scope.read_whole(whole)
@@ -511,6 +512,24 @@ mod tests {
                     let by = moved(&first, &last);
                     assert!(by < 1.0, "{rate} Hz, wave {shape}, key {key}: {by} in all");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_very_low_note_stands_still_too() {
+        // Two octaves below the lowest key turns about twice a second.
+        for key in [0, 12] {
+            let mut values = one_wave(2.0);
+            values.push((TUNING_1, -24.0));
+            let mut played = Played::new(&values, 48_000.0);
+            played.frame(&[on(0, key, 100)]);
+            (0..90).for_each(|_| _ = played.frame(&[]));
+            let first = played.wave.line();
+            for _ in 0..60 {
+                assert!(played.frame(&[]));
+                let by = moved(&first, &played.wave.line());
+                assert!(by < 1.0, "key {key}: {by}");
             }
         }
     }
@@ -632,7 +651,7 @@ mod tests {
             let mut times: Vec<_> = (0..500)
                 .map(|_| {
                     let start = Instant::now();
-                    let from = (rate, scope.kept());
+                    let from = (rate, KEPT);
                     let wave = &mut played.wave;
                     wave.follow((note.hertz, note.note), from, 1.0 / 60.0, |whole| {
                         scope.read_whole(whole)

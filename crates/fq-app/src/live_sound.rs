@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use fq_devices::{controls::CUTOFF, synth::NoteNow};
 use fq_dsp::spectrum::Spectrum;
-use fq_engine::{device::ParameterId, scope::Scope};
+use fq_engine::{
+    device::ParameterId,
+    scope::{KEPT, Scope},
+};
 use fq_model::DeviceId;
 use fq_ui::{
     dial::Dial,
@@ -265,7 +268,7 @@ impl LiveSound {
             let drawn = drawn.expect("this widget is a wave");
             let scope = followed.scope.as_ref().filter(|_| is_heard);
             let is_sound = scope.zip(followed.note).is_some_and(|(scope, note)| {
-                let from = (rate, scope.kept());
+                let from = (rate, KEPT);
                 wave.follow((note.hertz, note.note), from, gone, |whole| {
                     scope.read_whole(whole)
                 })

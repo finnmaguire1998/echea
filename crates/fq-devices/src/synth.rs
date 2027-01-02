@@ -20,7 +20,7 @@ use fq_engine::device::{
     Tail, TimedEvent,
 };
 
-use fq_engine::scope::{FAST_RATE, NUMBERS, Scope};
+use fq_engine::scope::{KEPT_AT_FIRST, NUMBERS, Scope};
 
 use crate::controls::{self, *};
 use crate::level::{amplitude, from_db};
@@ -295,9 +295,6 @@ impl Device for Synth {
 
     fn prepare(&mut self, config: &ProcessConfig) {
         self.voices.reset();
-        if config.sample_rate > FAST_RATE {
-            self.scope.keep_more();
-        }
         self.sound = Some(Box::new(Sound::new(
             config.sample_rate as f32,
             &self.values,
@@ -326,8 +323,13 @@ impl Device for Synth {
             sound.render(&mut left[done..frames], &mut right[done..frames], scope);
             sound.free_silent(&mut self.voices);
             if let Some(scope) = scope {
-                let now = sound.note_now().map(NoteNow::numbers);
-                scope.note(now.unwrap_or_default());
+                let now = sound.note_now();
+                // The picture of the wave needs two turns of it, and some to spare.
+                let needed = now.map_or(0.0, |now| 2.5 * sound.rate / now.hertz);
+                if needed > KEPT_AT_FIRST as f32 {
+                    scope.keep_longer();
+                }
+                scope.note(now.map(NoteNow::numbers).unwrap_or_default());
             }
         }
     }
