@@ -1,6 +1,6 @@
 //! The way that a synth's sound takes, above its cards: the two waves, each panel and effect,
 //! and the speakers. A panel for only one wave is on the line of that wave, and the two lines
-//! meet after the last of those. A press on a name brings its card into view.
+//! meet after the last of those. What changes the notes is before the waves. A press on a name brings its card into view.
 
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
 use fq_ui::{
@@ -8,7 +8,9 @@ use fq_ui::{
     tree::{Event, EventCtx, Handled, LayoutCtx, PaintCtx, Size, Tree, Widget, WidgetId},
 };
 
-use crate::{card::Name, control::drop_in, shell::MARGIN, song_area::draw_text};
+use crate::{
+    card::Name, control::drop_in, effect_row::ON_NOTES, shell::MARGIN, song_area::draw_text,
+};
 
 pub const HEIGHT: f32 = 56.0;
 /// It leaves when the panel is lower than this.
@@ -36,6 +38,10 @@ pub struct Stop {
 }
 
 pub struct RouteMap {
+    /// What changes the notes, before the waves.
+    notes: WidgetId,
+    /// Whether that is on, or `None` if the track has none.
+    notes_on: Option<bool>,
     /// The names of the two waves, and then as many as have been needed.
     names: Vec<WidgetId>,
     /// How many of them are for the panels and effects of this track.
@@ -50,6 +56,8 @@ pub struct RouteMap {
     only: Vec<Option<usize>>,
     /// The last layout placed these, from the map's own left.
     boxes: Vec<Rect>,
+    /// The same for what changes the notes.
+    notes_box: Option<Rect>,
     /// Where the lines of the waves begin, where they turn to each other, and where they meet.
     meets: [f32; 3],
     /// Where each line after that is.
@@ -70,6 +78,9 @@ impl RouteMap {
         button: impl FnOnce(&mut Tree, WidgetId) -> WidgetId,
     ) -> (WidgetId, WidgetId) {
         let map = Self {
+            notes: parent,
+            notes_on: None,
+            notes_box: None,
             names: Vec::new(),
             count: 0,
             add: parent,
@@ -85,28 +96,36 @@ impl RouteMap {
             more_at: None,
         };
         let id = tree.add(parent, map);
+        let notes = tree.add(id, Name::new(ON_NOTES.0));
         let waves = ["Wave 1", "Wave 2"].map(|name| tree.add(id, Name::new(name)));
         let add = button(tree, id);
         let map = tree.get_mut::<Self>(id).expect("the map was just added");
-        (map.names, map.add) = (waves.into(), add);
+        (map.notes, map.names, map.add) = (notes, waves.into(), add);
         (id, add)
     }
 
-    /// Shows these stops after the waves. Returns whether anything changed.
-    pub fn show(tree: &mut Tree, id: WidgetId, color: u8, wave_2: bool, stops: &[Stop]) -> bool {
-        let map = |tree: &mut Tree| -> Option<(Vec<WidgetId>, WidgetId)> {
-            let map = tree.get_mut::<Self>(id)?;
-            Some((map.names.clone(), map.add))
-        };
-        let Some((mut names, add)) = map(tree) else {
+    /// Shows these stops after the waves. `notes` is whether what changes the notes is on, if
+    /// there is any. Returns whether anything changed.
+    pub fn show(
+        tree: &mut Tree,
+        id: WidgetId,
+        (color, notes): (u8, Option<bool>),
+        wave_2: bool,
+        stops: &[Stop],
+    ) -> bool {
+        let Some(map) = tree.get_mut::<Self>(id) else {
             return false;
         };
+        let (mut names, add, notes_name) = (map.names.clone(), map.add, map.notes);
+        let mut changed = std::mem::replace(&mut map.notes_on, notes) != notes;
         while names.len() < stops.len() + 2 {
             names.push(tree.add(id, Name::new("")));
             // The button stays last for Tab.
-            tree.move_child(add, names.len());
+            tree.move_child(add, names.len() + 1);
         }
-        let mut changed = false;
+        if let Some((name, on)) = tree.get_mut::<Name>(notes_name).zip(notes) {
+            changed |= name.show(ON_NOTES.0, on);
+        }
         let all = [("Wave 1", true, Some(0)), ("Wave 2", wave_2, Some(1))];
         let after = stops.iter();
         let after = after.map(|stop| (stop.name.as_str(), stop.on, stop.wave));
@@ -137,6 +156,11 @@ impl RouteMap {
         names.position(|name| *name == id)
     }
 
+    /// The name of what changes the notes.
+    pub fn notes(&self) -> WidgetId {
+        self.notes
+    }
+
     #[cfg(test)]
     pub fn shown(&self) -> &[WidgetId] {
         &self.names[..self.boxes.len() + 2]
@@ -163,11 +187,19 @@ impl Widget for RouteMap {
         let any = |h| Size::new(f32::INFINITY, h);
         let widths = [waves[0], waves[1]].map(|id| ctx.layout_child(id, any(WAVE)).w);
         let wave = widths[0].max(widths[1]);
+        let mut x = MARGIN;
+        self.notes_box = self.notes_on.map(|_| {
+            let size = Size::new(ctx.layout_child(self.notes, any(STOP)).w, STOP);
+            let y = middle - STOP / 2.0;
+            drop_in(ctx, self.notes, size, x, y);
+            x += size.w + MEET;
+            Rect::new(x - size.w - MEET, y, size.w, STOP)
+        });
         for (id, way) in waves.iter().zip([-1.0, 1.0]) {
             let y = middle + way * APART - WAVE / 2.0;
-            drop_in(ctx, *id, Size::new(wave, WAVE), MARGIN, y);
+            drop_in(ctx, *id, Size::new(wave, WAVE), x, y);
         }
-        let mut x = MARGIN + wave;
+        x += wave;
         let start = x;
 
         let stops = &stops[..self.count];
@@ -242,6 +274,13 @@ impl Widget for RouteMap {
             });
         };
         let strong = theme.track(self.color);
+        if let Some(place) = self.notes_box {
+            let from = place.x + place.w;
+            for way in [-APART, APART] {
+                let to = from + MEET - GAP / 4.0;
+                line([from, 0.0], [to, way], theme.faint_text());
+            }
+        }
         let [start, turn, end] = self.meets;
         let bend = turn + MEET / 3.0;
         for (wave, (way, on)) in [-APART, APART].into_iter().zip(&self.on).enumerate() {
@@ -256,7 +295,7 @@ impl Widget for RouteMap {
         for [from, to] in &self.lines {
             line([*from, 0.0], [*to, 0.0], strong);
         }
-        for place in &self.boxes {
+        for place in self.notes_box.iter().chain(&self.boxes) {
             scene.push(Primitive::Quad {
                 rect: Rect::new(area.x + place.x, area.y + place.y, place.w, place.h),
                 radius: look::RADIUS,
