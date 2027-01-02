@@ -193,6 +193,13 @@ impl PianoRoll {
         });
     }
 
+    /// A note that is switched off, where it ends up.
+    pub(super) fn paint_hollow(&self, grid: Rect, note: Note, color: Color, scene: &mut Scene) {
+        if let Some(area) = self.note_area(grid, note) {
+            paint_hollow(area, color, scene);
+        }
+    }
+
     pub(super) fn paint_note(&self, grid: Rect, note: Note, fill: Color, scene: &mut Scene) {
         if let Some(area) = self.note_area(grid, note) {
             paint_box_of_note(area, fill, scene);

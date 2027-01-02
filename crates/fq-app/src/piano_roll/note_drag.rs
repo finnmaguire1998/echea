@@ -240,6 +240,16 @@ impl PianoRoll {
         }
         self.anchor = None;
         self.key_place = false;
+        let mut row = self.chord_row(grid).into_iter();
+        if let Some((degree, _)) = row.find(|(_, chip)| chip.contains(point)) {
+            return self.try_chord(degree);
+        }
+        if !held.shift
+            && self.places_chords()
+            && let Some(ids) = self.chord_name_at(size.area(), point)
+        {
+            return self.ask_about(ids, point);
+        }
         if self.shows_steps() {
             return self.press_step(size, point, held);
         }
@@ -254,7 +264,8 @@ impl PianoRoll {
         // Two quick clicks can be on different things, which is not a double click.
         let is_double = clicks == 2 && self.pressed_note == on;
         self.pressed_note = on;
-        let adds = self.draws || is_double;
+        // A chord takes one click, with Draw or without.
+        let adds = self.draws || is_double || self.places_chords();
         match old {
             Some(target) if held.shift => {
                 self.pasted_to_end = false;
@@ -269,6 +280,10 @@ impl PianoRoll {
         let Some(Target { id, note, mut kind }) = target else {
             return;
         };
+        if kind == DragKind::Draw && self.places_chords() {
+            self.place_chord(note.pitch, note.start);
+            return;
+        }
         let (row, tick) = self.place(size, point);
         let removes = !self.draws && is_double && on.is_some();
         let before = self.before();

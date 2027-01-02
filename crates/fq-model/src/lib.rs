@@ -9,17 +9,21 @@
 mod arrange;
 mod arrange_sound;
 mod change_key;
+mod chord;
 mod clip;
 mod effect;
+mod find_key;
 mod history;
 mod key;
 mod moves;
 mod note_moves;
 mod pad;
+mod play;
 mod recorded;
 mod sorted;
 mod sound;
 mod sound_clip;
+mod swing;
 mod timing;
 mod track;
 pub mod words;
@@ -35,16 +39,20 @@ use fq_time::{TICKS_PER_QUARTER, Tempo};
 pub use arrange::{Placed, What};
 pub use arrange_sound::{PlacedSound, WhatSound};
 pub use change_key::{OutOfRange, change_key, semitones};
+pub use chord::{Chord, ChordKind, Spread, Voicing};
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
+pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
 pub use key::{Key, Scale, sharp_name};
 pub use moves::MoveKind;
 pub use note_moves::{NoteMoveKind, NoteMoves};
 pub use pad::{Pad, PadId, PadInfo};
+pub use play::{Chords, Play, Player, follows, white_key};
 pub use recorded::{Recorded, Recording};
 pub use sound::{ControlId, DeviceId, PresetId, Sound};
 pub use sound_clip::{SoundClip, SoundTimes};
+pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
 pub use words::WordLine;
@@ -141,6 +149,8 @@ pub enum Command {
     /// where they are. `None` is as played.
     SetTiming(ClipId, Option<Timing>),
     SetTempo(Tempo),
+    /// Changes how late every second step of the song sounds. The notes stay where they are.
+    SetSwing(Swing),
     /// The key of the song, or none.
     SetKey(Option<Key>),
     /// Gives a clip a key of its own, which can be none, or has it follow the song again.
@@ -245,6 +255,8 @@ pub enum EditError {
     TooManyNoteMovesToPlay,
     /// A strength outside 1 to 100.
     BadTiming,
+    /// Another grid, or a time outside 0 to half a step.
+    BadSwing,
     /// A control's value is not a finite number.
     NotANumber,
     /// The sound already has [`Sound::MOST_CONTROLS`].
@@ -303,6 +315,7 @@ impl fmt::Display for EditError {
             Self::TooManyNoteMoves => "the song has no room for more movements in its notes",
             Self::TooManyNoteMovesToPlay => "the clips would repeat too many movements in notes",
             Self::BadTiming => "a clip cannot have that timing",
+            Self::BadSwing => "a song cannot have that swing",
             Self::NotANumber => "a control cannot have that value",
             Self::TooManyControls => "the sound has no room for more controls",
             Self::BadZone => "an instrument cannot play that part of a sound",
@@ -323,6 +336,7 @@ impl std::error::Error for EditError {}
 #[derive(Clone, Debug)]
 pub struct Song {
     tempo: Tempo,
+    swing: Swing,
     key: Option<Key>,
     main_volume_db: f32,
     loop_range: LoopRange,
@@ -345,6 +359,7 @@ pub struct Song {
 impl PartialEq for Song {
     fn eq(&self, other: &Self) -> bool {
         self.tempo == other.tempo
+            && self.swing == other.swing
             && self.key == other.key
             && self.main_volume_db == other.main_volume_db
             && self.loop_range == other.loop_range
@@ -362,6 +377,7 @@ impl Default for Song {
         Self {
             key: None,
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
+            swing: Swing::STRAIGHT,
             main_volume_db: 0.0,
             loop_range: LoopRange {
                 start: 0,
@@ -770,6 +786,7 @@ impl Song {
             Command::SetTempo(tempo) => {
                 Command::SetTempo(std::mem::replace(&mut self.tempo, tempo))
             }
+            Command::SetSwing(swing) => self.set_swing(swing)?,
             Command::SetMainVolume(volume_db) => {
                 let new = track::checked_volume(volume_db).ok_or(EditError::BadVolume)?;
                 Command::SetMainVolume(std::mem::replace(&mut self.main_volume_db, new))
@@ -2150,7 +2167,7 @@ pub(crate) mod tests {
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
         };
-        match below(58) {
+        match below(59) {
             50 | 51 => {
                 let track =
                     Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
@@ -2243,6 +2260,11 @@ pub(crate) mod tests {
                 zone.loop_end -= below(3) * 7_499_999;
                 Command::SetZone(device, (below(3) > 0).then(|| Box::new(zone)))
             }
+            58 => Command::SetSwing(Swing {
+                // Some are refused.
+                grid: GridSize::ALL[2 + below(3) as usize],
+                late: below(4) as i64 * 5_000,
+            }),
             26 => Command::SetMainVolume(below(70) as f32 - 62.0),
             20..=22 => {
                 let new = Box::new(Effect::new("freequency.echo").with_on(below(2) == 0));

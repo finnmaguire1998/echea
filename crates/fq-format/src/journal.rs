@@ -18,7 +18,7 @@ use crate::{
     song_file::{
         ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
         MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
-        TimingData, TrackData, WordData, ZoneData, key_of_text, key_text, pad_ids,
+        SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text, pad_ids,
     },
 };
 
@@ -28,11 +28,11 @@ use crate::{
 /// drum pads, version 10 could not give a track another instrument, version 11 had no
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
-/// instruments made of many recordings, version 17 no notes that were switched off, and version
-/// 18 no clips of sound, and 19 no words. Edits that follow
-/// recovered ones go into the same file, so lines of this version can come after a first line
-/// that says an older one.
-const VERSION: u32 = 20;
+/// instruments made of many recordings, version 17 no notes that were switched off, version 18
+/// no clips of sound, version 19 no swing, and version 20 no words. Edits that follow recovered
+/// ones go into the same file, so lines of this version can come after a first line that says an
+/// older one.
+const VERSION: u32 = 21;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -82,6 +82,7 @@ enum Line {
         on: bool,
     },
     Tempo(f64),
+    Swing(SwingData),
     MainVolume(f32),
     AddTrack {
         at: usize,
@@ -202,6 +203,7 @@ impl Line {
                 Command::ChangeNote(id, note)
             }
             Self::Tempo(bpm) => Command::SetTempo(Tempo::new(bpm)?),
+            Self::Swing(swing) => Command::SetSwing(swing.swing()?),
             Self::MainVolume(volume_db) => Command::SetMainVolume(volume_db),
             Self::AddTrack { at, track } => {
                 let (id, track) = track.parts(new)?;
@@ -381,6 +383,7 @@ fn line(edit: &Command) -> Line {
         },
         Command::ChangeNote(id, note) => Line::Change(NoteData::new(*id, *note)),
         Command::SetTempo(tempo) => Line::Tempo(tempo.bpm()),
+        Command::SetSwing(swing) => Line::Swing(SwingData::new(*swing)),
         Command::SetMainVolume(volume_db) => Line::MainVolume(*volume_db),
         Command::AddTrack(id, at, track) => Line::AddTrack {
             at: *at,

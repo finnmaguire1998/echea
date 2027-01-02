@@ -9,10 +9,12 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
+use crate::swing;
 use fq_devices::{compressor, drum_kit, sampler};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
+use fq_model::Swing;
 use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, History, Song,
     StepId, Timing, Track, TrackId,
@@ -75,6 +77,8 @@ mod arrange;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
+#[cfg(test)]
+mod chord_tests;
 mod context;
 mod share;
 pub use share::Share;
@@ -89,6 +93,9 @@ mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
+mod in_key;
+#[cfg(test)]
+mod in_key_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
@@ -354,6 +361,10 @@ pub struct Studio<O> {
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
+    /// Playing in key, and chords with one key.
+    playing: in_key::KeyPlaying,
+    /// The same, for the thread that listens to keyboards.
+    plays: std::sync::Arc<crate::midi::Shared>,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
     /// Where the pointer is, while it is in the window.
@@ -547,7 +558,7 @@ impl<O: Output> Studio<O> {
             tempo: tree.add(root, tempo_field(song)),
             key: tree.add(root, key_button()),
             click: tree.add(root, click_button(false, &shortcuts)),
-            click_menu: tree.add(root, click_menu(clicks)),
+            click_menu: tree.add(root, click_menu(clicks, song.swing())),
             undo: tree.add(root, undo_button(&shortcuts)),
             redo: tree.add(root, redo_button(&shortcuts)),
             export: tree.add(root, export_button(false, &shortcuts)),
@@ -576,7 +587,7 @@ impl<O: Output> Studio<O> {
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                let mut items = note_items([false; 2], true, (false, false), |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
@@ -646,6 +657,8 @@ impl<O: Output> Studio<O> {
             clipboard_error: None,
             note_message: None,
             moves_with_key: false,
+            playing: in_key::KeyPlaying::default(),
+            plays: Default::default(),
             crowding_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
@@ -873,7 +886,12 @@ impl<O: Output> Studio<O> {
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
         self.tree.layout(size, text);
-        if self.show_note_actions() | self.show_song_menu() | self.show_grid() | self.show_key() {
+        if self.show_note_actions()
+            | self.show_song_menu()
+            | self.show_grid()
+            | self.show_key()
+            | self.show_key_play()
+        {
             // The menus have to shape their new items.
             self.tree.layout(size, text);
         }
@@ -1712,7 +1730,7 @@ impl<O: Output> Studio<O> {
             self.live.song_stops();
         }
         self.live.interrupt_memory();
-        let from = playing.then(|| self.start_place());
+        let from = playing.then(|| self.heard_from(self.start_place()));
         self.sound.set_playing(from, self.history.song());
         if !playing {
             // This is also the cure if one ever sticks.
@@ -1724,7 +1742,7 @@ impl<O: Output> Studio<O> {
     fn play_on(&mut self) {
         let stopped = self.sound.stopped_at();
         let stopped = stopped.filter(|at| self.plays_from(*at));
-        let from = stopped.unwrap_or_else(|| self.start_place());
+        let from = stopped.unwrap_or_else(|| self.heard_from(self.start_place()));
         self.sound.set_playing(Some(from), self.history.song());
     }
 
@@ -1748,7 +1766,20 @@ impl<O: Output> Studio<O> {
     fn change_clicks(&mut self, clicks: Clicks) {
         self.sound.set_clicks(clicks, self.history.song());
         click_file::save(self.folder.as_deref(), clicks);
-        self.set_items(self.ids.click_menu, click_items(clicks));
+        self.show_click_menu();
+    }
+
+    fn show_click_menu(&mut self) {
+        let items = click_items(self.sound.clicks(), self.song().swing());
+        self.set_items(self.ids.click_menu, items);
+    }
+
+    /// As one undo step, which is heard at once if the song plays.
+    fn choose_swing(&mut self, choice: swing::Choice) {
+        self.history.end_step();
+        self.apply(Command::SetSwing(choice.swing()));
+        self.history.end_step();
+        self.note_message = Some(choice.message());
     }
 
     fn apply(&mut self, command: Command) {
@@ -1793,6 +1824,7 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        self.open_chord_menu();
         for (pitch, velocity) in self.roll().take_heard() {
             self.sound.preview(pitch, velocity, self.history.song());
         }
@@ -2085,6 +2117,7 @@ impl<O: Output> Studio<O> {
         let clip = self.tracks.clip;
         self.roll().choose_clip(&song, track, clip);
         self.roll().show(&song);
+        self.show_click_menu();
         self.crowding_stale = true;
         self.show_solo(&song);
         self.tracks.list.timeline().show(&song, track, clip);
@@ -2197,7 +2230,8 @@ impl<O: Output> Studio<O> {
         let roll = roll.expect("this widget is the piano roll");
         let view = (roll.keeps_in_key(), roll.shows_only_key());
         let moves = self.moves_with_key;
-        let items = key_items(key, own, has_clip, view, moves, &self.shortcuts);
+        let playing = &self.playing;
+        let items = key_items(key, own, has_clip, view, moves, playing, &self.shortcuts);
         let changed = self.set_items(self.ids.key, items);
         let menu = self.tree.get_mut::<MenuButton>(self.ids.key);
         let menu = menu.expect("this widget is a menu");
@@ -2332,7 +2366,9 @@ impl<O: Output> Studio<O> {
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
         let marks = roll.marks_crowded();
-        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        let chords = (roll.places_chords(), roll.chord_shape().2);
+        let can = |action| roll.can(action);
+        let mut items = note_items(folded, marks, chords, can, &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
@@ -2375,6 +2411,8 @@ impl<O: Output> Studio<O> {
         let mut changed = self.show_outputs();
         self.drop_stale_try();
         changed |= self.show_phrase();
+        // Another track may have been chosen, or a chord played.
+        changed |= self.show_key_play();
         changed |= self.shows_playing != playing;
         if self.shows_playing != playing {
             self.shows_playing = playing;
@@ -2540,7 +2578,7 @@ impl<O: Output> Studio<O> {
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();
         changed |= self.song_menu().show(name, !saved);
-        let position = self.sound.position();
+        let position = self.playing_at();
         let cursor = self.tracks.list.timeline().cursor();
         let (tempo, end) = (self.song().tempo(), self.song().end());
         let at = position.unwrap_or(cursor);
@@ -2710,8 +2748,8 @@ fn click_button(on: bool, shortcuts: &Shortcuts) -> Button {
 }
 
 /// Beside the metronome's button.
-fn click_menu(clicks: Clicks) -> MenuButton {
-    MenuButton::new("Count-in and click", click_items(clicks))
+fn click_menu(clicks: Clicks, swing: Swing) -> MenuButton {
+    MenuButton::new("Count-in, click and swing", click_items(clicks, swing))
         .level(
             "Click level",
             f64::from(Clicks::MOST_LEVEL),
@@ -2719,17 +2757,25 @@ fn click_menu(clicks: Clicks) -> MenuButton {
         )
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
-        .about("Bars of clicks before a recording, and how loud the clicks are.")
+        .about("Bars of clicks before a recording, how loud the clicks are, and the song's swing.")
 }
 
-fn click_items(clicks: Clicks) -> Vec<MenuItem> {
+fn click_items(clicks: Clicks, swing: Swing) -> Vec<MenuItem> {
     let bars = 0..=Clicks::MOST_BARS;
     let bars = bars
         .map(|bars| MenuItem::new(actions::count_in_name(bars)).ticked(bars == clicks.count_in));
     let only = MenuItem::new("Click only while recording")
         .ticked(clicks.only_recording)
         .line_above();
-    bars.chain([only]).collect()
+    let swings = swing::Choice::all().map(|choice| {
+        let item = MenuItem::new(choice.name()).ticked(choice.is(swing));
+        if choice.starts_group() {
+            item.line_above()
+        } else {
+            item
+        }
+    });
+    bars.chain([only]).chain(swings).collect()
 }
 
 fn undo_button(shortcuts: &Shortcuts) -> Button {
@@ -3153,6 +3199,8 @@ mod starter_tests;
 mod step_tests;
 #[cfg(test)]
 mod stretch_tests;
+#[cfg(test)]
+mod swing_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
