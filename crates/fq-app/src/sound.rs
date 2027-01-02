@@ -472,7 +472,10 @@ impl<O: Output> Sound<O> {
         let stats = self.output.stats();
         let steadiest = steadiness::SIZES.iter().map(|(_, size)| *size).max();
         let size = self.used_frames.unwrap_or(self.frames).max(self.frames);
-        if self.gaps.look(stats, audible, Instant::now()) && Some(size) < steadiest {
+        // With nothing steadier to choose, gaps are not counted, so the message is kept
+        // for when it can help.
+        let counts = audible && Some(size) < steadiest;
+        if self.gaps.look(stats, counts, Instant::now()) {
             self.notice = Some((steadiness::BROKE_UP.into(), Instant::now() + NOTICE_TIME));
         }
     }
@@ -480,6 +483,10 @@ impl<O: Output> Sound<O> {
     /// Plays on this output from now on, or on the Mac's for `None`. Also clears a problem
     /// that another output may solve.
     pub fn choose(&mut self, output: Option<OutputId>) {
+        // Another device may use another size. An open one says which when it moves.
+        if self.link.is_none() && !self.is_opening() {
+            self.used_frames = None;
+        }
         self.output.choose(output);
         self.problem.take_if(|problem| problem != FAULT);
     }

@@ -216,3 +216,46 @@ fn the_choice_is_still_there_after_closing() {
     t.play_steadily();
     assert_eq!(t.asked_sizes(), [1024]);
 }
+
+#[test]
+fn gaps_on_the_steadiest_setting_do_not_use_up_the_message() {
+    let mut t = Test::with_speaker(None);
+    t.choose_setting(STEADIEST);
+    t.play_steadily();
+    for _ in 0..4 {
+        t.gap();
+    }
+    t.choose_setting(QUICKEST);
+    t.studio.update();
+    t.studio.sound.gaps().finish_settling();
+    for _ in 0..3 {
+        t.gap();
+    }
+    assert_eq!(t.status(), BROKE_UP);
+}
+
+#[test]
+fn another_output_chosen_while_closed_forgets_the_size_the_last_one_used() {
+    let mut t = Test::with_speaker(None);
+    t.device.0.borrow_mut().frames = Some(256);
+    t.choose_setting(QUICKEST);
+    t.play_steadily();
+    t.studio.toggle_playing();
+    t.studio.sound.forget_last_use();
+    t.studio.update();
+    // The speaker, by name.
+    t.choose_setting(1);
+    t.studio.update();
+    assert_eq!(t.ticked_size(), "Quickest (128), 2.7 ms delay");
+}
+
+#[test]
+fn a_setting_is_chosen_with_the_pointer() {
+    let mut t = Test::with_speaker(None);
+    t.click_on(t.studio.ids.output);
+    let (_, list) = t.studio.tree.popup().expect("the list is open");
+    // The last row is 26 points high, inside a margin of 4.
+    let row = [list.x + list.w / 2.0, list.y + list.h - 4.0 - 13.0];
+    t.drag(row, row);
+    assert_eq!(t.ticked_size(), "Steadiest (1024), 21.3 ms delay");
+}
