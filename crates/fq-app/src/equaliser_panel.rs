@@ -430,7 +430,7 @@ impl Panel {
         &mut self,
         id: WidgetId,
         action: &Action,
-        (shown, sound): (&Shown, &Sound),
+        (tree, shown, sound): (&Tree, &Shown, &Sound),
         device: DeviceId,
     ) -> Option<Followed> {
         let mut followed = Followed::default();
@@ -446,7 +446,14 @@ impl Panel {
                 self.chosen = Some(point);
                 followed.moves_focus = key.is_none();
             }
-            Action::PointReset(point) if id == self.parts.picture => {
+            Action::PointAddedBeside(point) if key.is_some() => {
+                self.chosen = Some(point);
+                return Some(self.add_beside(tree, (shown, sound), device));
+            }
+            Action::PointReset(point) if id == self.parts.picture || key.is_some() => {
+                // The nearest to this one is chosen next.
+                self.chosen = Some(point);
+                self.at = points_of(shown, sound)[point].map_or(self.at, place_in);
                 let ids = [on, shape, frequency, gain, width].map(|control| control(point));
                 let usual = ids.into_iter().filter_map(|id| {
                     let value = shown.parameter(id)?.default_value();
@@ -464,6 +471,7 @@ impl Panel {
                 followed.edits = hertz.into_iter().chain(db).collect();
             }
             Action::PointStepped(point, way) if key.is_some() => {
+                self.chosen = Some(point);
                 let now = points_of(shown, sound)[point]?;
                 let (id, steps) = match way {
                     [0, up] if type_of(now).has_gain => (gain(point), up),
@@ -506,7 +514,7 @@ impl Panel {
         device: DeviceId,
     ) -> Followed {
         let graph = tree.get::<Graph>(self.parts.picture);
-        let beside = graph.and_then(Graph::beside_chosen);
+        let beside = graph.and_then(|graph| graph.beside(self.chosen?));
         let at = beside.unwrap_or([pictures::across(FIRST_HERTZ), MIDDLE]);
         Followed {
             edits: self.add(at, shown, sound, device),

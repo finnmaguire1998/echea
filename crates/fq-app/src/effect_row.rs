@@ -509,7 +509,7 @@ impl EffectCard {
         if id == self.menu && *action == Action::Chosen(self.presets.len()) {
             return Some(points.add_beside(tree, now, effect));
         }
-        points.follow(id, action, now, effect)
+        points.follow(id, action, (tree, now.0, now.1), effect)
     }
 
     /// Where a setting is in the list, if this version has it. A new effect has the first.

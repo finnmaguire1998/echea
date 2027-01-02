@@ -319,9 +319,7 @@ fn there_is_no_ninth_point_and_a_free_number_is_used_again() {
             Mouse => c.press_at(third, 1),
             Keyboard => {
                 c.t.focus(c.parts().keys[2]);
-                // Only a key that moves the keyboard tells the program.
-                c.t.key(Key::Tab);
-                c.t.studio.tree.get::<Graph>(c.parts().picture).unwrap();
+                c.t.key(Key::Enter);
                 c.look();
             }
         }
@@ -503,6 +501,53 @@ fn an_icon_and_the_dials_change_the_chosen_point() {
             assert!(c.stored(id).unwrap() > value);
             assert_eq!(c.stored(frequency(0)), others);
         }
+    }
+}
+
+#[test]
+fn tab_alone_reaches_every_control_of_a_middle_point() {
+    for back in [false, true] {
+        let mut c = With::new(LARGE);
+        for (place, hertz) in [100.0, 1_000.0, 9_000.0].into_iter().enumerate() {
+            c.put(place, BELL, hertz, 6.0);
+        }
+        c.t.focus(c.parts().keys[1]);
+        c.t.key(Key::Enter);
+        c.look();
+        let parts = c.parts();
+        let mut wanted = vec![parts.side.unwrap()];
+        wanted.extend(&parts.types);
+        wanted.extend(&parts.dials);
+        for _ in 0..200 {
+            let modifiers = Modifiers {
+                shift: back,
+                ..Modifiers::default()
+            };
+            c.t.send(Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+                repeat: false,
+            });
+            c.look();
+            assert_eq!(c.chosen(), Some(1), "passing a point chooses nothing");
+            wanted.retain(|id| c.t.focused() != Some(*id));
+        }
+        assert!(wanted.is_empty(), "{wanted:?}");
+        // What the keys do is about the point that has them, and chooses it.
+        c.t.focus(parts.keys[2]);
+        c.t.key(Key::Left);
+        c.look();
+        assert_eq!(c.chosen(), Some(2));
+        c.t.focus(parts.keys[0]);
+        c.t.key(Key::Backspace);
+        c.look();
+        assert_eq!((c.there(), c.chosen()), (vec![1, 2], Some(1)));
+        c.t.focus(parts.keys[2]);
+        c.t.key(Key::Character('+'));
+        c.look();
+        assert_eq!(c.chosen(), Some(0));
+        let added = c.stored(frequency(0)).unwrap();
+        assert!(added > 2_500.0, "{added}");
     }
 }
 

@@ -510,7 +510,8 @@ impl Widget for Sentence {
             area.x
         } else {
             draw_text(scene, name, area, theme.text());
-            area.x + name.width() + SPACE
+            let space = if name.width() > 0.0 { SPACE } else { 0.0 };
+            area.x + name.width() + space
         };
         let rest = Rect::new(x, area.y, (area.x + area.w - x).max(0.0), area.h);
         draw_text(scene, says, rest, theme.faint_text());

@@ -73,8 +73,8 @@ struct Drag {
 struct PointKeys {
     point: usize,
     label: String,
-    /// The picture has a chosen point, which is this one once it has the keyboard.
-    chooses: bool,
+    /// The picture is of [`many`](Graph::many) points.
+    many: bool,
 }
 
 impl Widget for PointKeys {
@@ -84,10 +84,6 @@ impl Widget for PointKeys {
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
-        if self.chooses && *event == Event::FocusGained {
-            ctx.emit(Action::PointChosen(self.point));
-            return Handled::Yes;
-        }
         let Event::KeyDown { key, modifiers, .. } = *event else {
             return Handled::No;
         };
@@ -97,6 +93,17 @@ impl Widget for PointKeys {
             Key::Right => [1, 0],
             Key::Up => [0, 1],
             Key::Down => [0, -1],
+            // Only getting here chooses nothing, because Tab also passes points on its way to
+            // the controls of the chosen one.
+            _ if self.many => {
+                ctx.emit(match key {
+                    Key::Enter => Action::PointChosen(self.point),
+                    Key::Character('+' | '=') => Action::PointAddedBeside(self.point),
+                    Key::Delete | Key::Backspace => Action::PointReset(self.point),
+                    _ => return Handled::No,
+                });
+                return Handled::Yes;
+            }
             _ => return Handled::No,
         };
         ctx.emit(Action::PointStepped(self.point, way));
@@ -217,10 +224,10 @@ impl Graph {
     /// `heights` from the bottom to the top. `level` is the height at which a point does
     /// nothing. Show it with [`show_many`](Self::show_many).
     ///
-    /// A press on a point sends [`Action::PointChosen`], and so does the keyboard when it gets
-    /// there. A double click on an empty place and + send [`Action::PointAdded`]. A double click
-    /// on a point and ⌫ send [`Action::PointReset`], which takes it away here. Scrolling over
-    /// some points sends [`Action::PointScrolled`].
+    /// A press on a point and Enter send [`Action::PointChosen`]. A double click on an empty
+    /// place sends [`Action::PointAdded`], and + sends [`Action::PointAddedBeside`]. A double
+    /// click on a point and ⌫ send [`Action::PointReset`], which takes it away here. Scrolling
+    /// over some points sends [`Action::PointScrolled`].
     pub fn many(
         mut self,
         marks: &'static [(f32, &'static str)],
@@ -252,17 +259,12 @@ impl Graph {
     /// Returns a widget for each, which sends [`Action::PointStepped`].
     pub fn add_keys(tree: &mut Tree, id: WidgetId, most: usize) -> Vec<WidgetId> {
         let graph = tree.get::<Self>(id);
-        let chooses = graph.is_some_and(|graph| graph.many.is_some());
+        let many = graph.is_some_and(|graph| graph.many.is_some());
         let label = graph.map(|graph| graph.label.clone());
         let label = label.unwrap_or_default();
         let keys = (0..most).map(|point| {
             let label = label.clone();
-            let keys = PointKeys {
-                point,
-                label,
-                chooses,
-            };
-            tree.add(id, keys)
+            tree.add(id, PointKeys { point, label, many })
         });
         keys.collect()
     }
@@ -314,11 +316,11 @@ impl Graph {
         self.many.as_ref()?.chosen
     }
 
-    /// An empty place to the right of the chosen point, or to the left if there is no room.
-    /// `None` without a chosen point.
-    pub fn beside_chosen(&self) -> Option<[f32; 2]> {
+    /// An empty place to the right of this point, or to the left if there is no room. `None`
+    /// if the picture cannot have more points.
+    pub fn beside(&self, point: usize) -> Option<[f32; 2]> {
         let many = self.many.as_ref()?;
-        let from = self.points.get(many.chosen?)?.at[0];
+        let from = self.points.get(point)?.at[0];
         let is_free = |x: &f32| {
             let mut others = (0..self.points.len()).filter(|i| self.is_there(*i));
             (0.0..=1.0).contains(x)
@@ -558,18 +560,6 @@ impl Widget for Graph {
                     return Handled::No;
                 };
                 ctx.emit(Action::PointScrolled(over, delta[1]));
-            }
-            // The widget of a point has the keyboard, and passes on what it does not use.
-            Event::KeyDown { key, modifiers, .. } if !modifiers.command => {
-                let action = match key {
-                    Key::Character('+' | '=') => self.beside_chosen().map(Action::PointAdded),
-                    Key::Delete | Key::Backspace => self.chosen().map(Action::PointReset),
-                    _ => None,
-                };
-                let Some(action) = action else {
-                    return Handled::No;
-                };
-                ctx.emit(action);
             }
             _ => return Handled::No,
         }
@@ -972,10 +962,12 @@ mod tests {
     #[test]
     fn the_keyboard_chooses_moves_adds_and_takes_away() {
         let (mut f, id, keys) = many();
-        assert_eq!(actions(f.key(Key::Tab, NONE)), [Action::PointChosen(0)]);
-        // The missing one is passed over.
-        assert_eq!(actions(f.key(Key::Tab, NONE)), [Action::PointChosen(2)]);
-        assert_eq!(f.tree.focused(), Some(keys[2]));
+        // Passing a point chooses nothing, and the missing one is left out.
+        for place in [0, 2] {
+            assert_eq!(actions(f.key(Key::Tab, NONE)), []);
+            assert_eq!(f.tree.focused(), Some(keys[place]));
+        }
+        assert_eq!(actions(f.key(Key::Enter, NONE)), [Action::PointChosen(2)]);
         let stepped = [Action::PointStepped(2, [0, 1])];
         assert_eq!(actions(f.key(Key::Up, NONE)), stepped);
         for key in [Key::Backspace, Key::Delete] {
@@ -983,15 +975,15 @@ mod tests {
         }
         for (x, to) in [(0.75, 0.85), (0.95, 0.85), (0.25, 0.35)] {
             show_many(&mut f, id, [None, None, Some([x, 0.9])], 2);
-            match actions(f.key(Key::Character('+'), NONE))[..] {
-                [Action::PointAdded(at)] => assert!(near(at, [to, 0.5]), "{at:?}"),
-                ref other => panic!("{other:?}"),
-            }
+            let added = actions(f.key(Key::Character('+'), NONE));
+            assert_eq!(added, [Action::PointAddedBeside(2)]);
+            let graph = f.tree.get::<Graph>(id).unwrap();
+            assert!(near(graph.beside(2).unwrap(), [to, 0.5]));
         }
         // Not where another is.
         show_many(&mut f, id, [Some([0.35, 0.5]), None, Some([0.25, 0.9])], 2);
         let graph = f.tree.get::<Graph>(id).unwrap();
-        assert!(near(graph.beside_chosen().unwrap(), [0.45, 0.5]));
+        assert!(near(graph.beside(2).unwrap(), [0.45, 0.5]));
     }
 
     #[test]

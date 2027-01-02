@@ -210,7 +210,9 @@ pub enum Action {
     PointStepped(usize, [i8; 2]),
     /// A point was asked for here, in a picture whose points can be added and taken away.
     PointAdded([f32; 2]),
-    /// A point of a picture that has a chosen one was pressed, or got the keyboard.
+    /// Another point was asked for beside this one.
+    PointAddedBeside(usize),
+    /// A point of a picture that has a chosen one was pressed, or got Enter.
     PointChosen(usize),
     /// The pointer scrolled this far down over a point of a picture.
     PointScrolled(usize, f32),
