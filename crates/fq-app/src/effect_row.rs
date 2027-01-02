@@ -3,11 +3,11 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    crush, drive, echo,
+    arpeggiator, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
     filter, reverb, tone, utility,
 };
-use fq_engine::device::{Device, DeviceDescriptor, DeviceKind};
+use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
 use fq_ui::{
     icon::Icon,
@@ -17,11 +17,13 @@ use fq_ui::{
 
 use crate::{
     card::{Body, Card, Header, Name, Switch},
+    compressor_panel,
     control::{Cell, Control},
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
     pictures::Picture,
+    sound_history::HistoryPicture,
     sound_panel::Shown,
     synth_panels::Panel,
 };
@@ -34,7 +36,7 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 7] = [
+pub const EFFECTS: [(&str, &str); 8] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -42,6 +44,7 @@ pub const EFFECTS: [(&str, &str); 7] = [
     ("Reverb", reverb::ID),
     ("Crush", crush::ID),
     ("Drive", drive::ID),
+    ("Compressor", compressor::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -99,9 +102,31 @@ pub enum Request {
     RemovePanel(Panel),
 }
 
+/// What changes the notes before the instrument plays them. Its card is the first one.
+pub const ON_NOTES: (&str, &str) = ("Arpeggiator", arpeggiator::ID);
+
+/// Where the effect on notes is in its row, if it has one.
+pub fn on_notes(effects: &Row) -> Option<usize> {
+    let mut effects = effects.iter();
+    effects.position(|(_, effect)| effect.kind() == arpeggiator::ID)
+}
+
+/// Where the effect at this place of the row is among those that can change places with it,
+/// and how many those are. The one on notes is always alone.
+pub fn standing(effects: &Row, place: usize) -> (usize, usize) {
+    match on_notes(effects) {
+        Some(notes) if notes == place => (0, 1),
+        Some(notes) => (place - usize::from(notes < place), effects.len() - 1),
+        None => (place, effects.len()),
+    }
+}
+
 /// An effect of this type, or `None` if this version has none.
 fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
-    fq_devices::create(kind).filter(|device| device.descriptor().kind == DeviceKind::Effect)
+    fq_devices::create(kind).filter(|device| {
+        let kind = device.descriptor().kind;
+        matches!(kind, DeviceKind::Effect | DeviceKind::Notes)
+    })
 }
 
 /// What the Filter effect is called after a synth, which has a Filter of its own.
@@ -177,6 +202,10 @@ pub struct EffectCard {
     pub shown: Shown,
     /// The one large panel of a filter, which has no list of its own.
     pub panel: Option<Parts>,
+    /// A compressor's picture and buttons.
+    pub compressor: Option<compressor_panel::Parts>,
+    /// The effect is on.
+    pub on: bool,
 }
 
 impl EffectCard {
@@ -184,7 +213,11 @@ impl EffectCard {
     fn new(tree: &mut Tree, parent: WidgetId, device: Option<&DeviceDescriptor>) -> Self {
         let card = tree.add(parent, Card::default());
         let switch = tree.add(card, Switch::new(true));
-        let name = tree.add(card, Name::new("").that_moves());
+        // The one on notes stays before the instrument, and makes no sound to measure.
+        let on_notes = device.is_some_and(|device| device.kind == DeviceKind::Notes);
+        let name = Name::new("");
+        let name = if on_notes { name } else { name.that_moves() };
+        let name = tree.add(card, name);
         let presets = device.map_or(&[][..], |device| effect_presets(&device.id));
         let description = device
             .filter(|device| &*device.id == filter::ID)
@@ -199,14 +232,21 @@ impl EffectCard {
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
         let mut panel = None;
+        let mut compressor = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
                 panel = Some(parts.clone());
                 Body::Panel(Box::new(parts))
             }
+            (Some(device), None) if &*device.id == compressor::ID => {
+                let parts = compressor_panel::Parts::new(tree, card, device, &mut shown);
+                compressor = Some(parts.clone());
+                Body::Compressor(Box::new(parts))
+            }
             (Some(device), None) => {
                 let picture = match &*device.id {
+                    arpeggiator::ID => Some(Picture::Steps),
                     echo::ID => Some(Picture::Echo),
                     tone::ID => Some(Picture::Bands),
                     reverb::ID => Some(Picture::Room),
@@ -245,7 +285,7 @@ impl EffectCard {
                 ..Header::default()
             },
             body,
-            meter: Some(meter),
+            meter: (!on_notes).then_some(meter),
             ..Card::default()
         };
         Self {
@@ -260,6 +300,8 @@ impl EffectCard {
             meter,
             shown,
             panel,
+            compressor,
+            on: true,
         }
     }
 
@@ -292,6 +334,7 @@ impl EffectCard {
                 // What another effect sounded like says nothing about this one.
                 let meter = tree.get_mut::<Level>(cards[place].meter);
                 meter.expect("this widget is a meter").clear();
+                cards[place].forget_picture(tree);
             }
             cards[place].effect = Some(id);
             places.push(place);
@@ -312,6 +355,7 @@ impl EffectCard {
         room: bool,
     ) -> bool {
         let on = effect.is_on();
+        self.on = on;
         let widget = tree.get_mut::<Name>(self.name);
         let mut changed = widget.expect("this widget is a name").show(name, on);
         let switch = tree.get_mut::<Switch>(self.switch);
@@ -349,7 +393,20 @@ impl EffectCard {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
         }
+        if let Some(parts) = &self.compressor {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
         changed
+    }
+
+    /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
+    pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
+        let Some(parts) = &mut self.compressor else {
+            return false;
+        };
+        let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+        let had = picture.expect("this widget is the picture").clear();
+        parts.follow_picture(tree) || had
     }
 
     /// How many items of the menu come before [`Choice::ALL`].
@@ -359,6 +416,9 @@ impl EffectCard {
 
     /// Where the keyboard starts in this card.
     pub fn first(&self) -> Option<WidgetId> {
+        if let Some(parts) = &self.compressor {
+            return Some(parts.picture);
+        }
         match &self.panel {
             Some(panel) => panel.first(),
             None => self.controls().first().map(|control| control.id),
@@ -406,11 +466,23 @@ impl EffectCard {
         }
         let preset = self.place_of(sound.preset());
         let preset = preset.and_then(|place| self.presets.get(place));
-        self.shown.respond(id, action, sound, effect, |control| {
-            let parameter = &control.parameter;
+        let usual = |parameter: &ParameterDescriptor| {
             let mut values = preset.into_iter().flat_map(|preset| preset.values);
             let value = values.find(|(id, _)| *id == parameter.id);
             value.map_or(parameter.default_value(), |(_, value)| *value)
+        };
+        if let Some(parts) = &self.compressor {
+            let shown = (&self.shown, sound);
+            let edit = parts.respond(id, action, shown, effect, |id| {
+                self.shown.parameter(id).map(usual)
+            });
+            if let Some(edit) = edit {
+                return vec![edit];
+            }
+        }
+        let shown = &self.shown;
+        shown.respond(id, action, sound, effect, |control| {
+            usual(&control.parameter)
         })
     }
 

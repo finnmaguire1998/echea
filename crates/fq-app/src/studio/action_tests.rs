@@ -311,8 +311,13 @@ fn check_every_button(t: &mut Test) {
     if row.is_synth() {
         let synth = row.synth();
         left_out.extend(synth.panels.iter().map(|panel| panel.menu));
-        // The two titles in this list do nothing.
-        titles.extend(row.add_panel().iter().flat_map(|id| [(*id, 0), (*id, 5)]));
+        // The three titles in this list do nothing.
+        let buttons = row.add_panel();
+        titles.extend(
+            buttons
+                .iter()
+                .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
+        );
     }
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
@@ -371,8 +376,9 @@ fn everything_is_listed_once_and_has_a_short_name_and_reason() {
     for mut t in [t, Test::new(), with_drums(), busy(0), with_effects()] {
         let entries = t.studio.entries();
         let effects = t.studio.effect_ids().len();
-        // Without a starting song, there is none to give up.
-        assert_eq!(entries.len(), all().len() + t.names().len() + effects - 1);
+        // Without a starting song, there is none to give up, and without an address there is
+        // nowhere to send feedback.
+        assert_eq!(entries.len(), all().len() + t.names().len() + effects - 2);
         for (i, Entry { name, action, .. }) in entries.iter().enumerate() {
             assert!((1..=40).contains(&name.chars().count()), "{name}");
             assert!(entries[..i].iter().all(|other| other.action != *action));

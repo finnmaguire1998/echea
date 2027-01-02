@@ -9,12 +9,13 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
-use fq_devices::{drum_kit, sampler};
+use fq_devices::{compressor, drum_kit, sampler};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, EditError, History, Song, StepId, Timing, Track, TrackId,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, History, Song, StepId,
+    Timing, Track, TrackId,
 };
 use fq_platform::audio::StreamStats;
 use fq_platform::outputs::OutputList;
@@ -37,8 +38,9 @@ use crate::{
     actions::{ActionId, Shortcuts},
     choose_panel,
     click_file::{self, Clicks},
+    compressor_panel::Press,
     crowded::{self, Crowding},
-    export::{Ended, Export},
+    export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
     instruments::Instruments,
     keys::Keys,
@@ -59,7 +61,7 @@ use crate::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
-    sound::{Output, Sound, known_instrument},
+    sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
     track_list::{self, TrackList},
@@ -451,6 +453,8 @@ pub struct Studio<O> {
     settings_message: Option<&'static str>,
     /// Had the keyboard before the box of Send feedback opened.
     feedback_back: Option<WidgetId>,
+    /// Whether Send feedback is offered. Tests of it turn this on.
+    has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
 }
@@ -669,6 +673,7 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            has_address: crate::feedback::has_address(),
             mail: None,
         };
         if files_tab {
@@ -1056,6 +1061,14 @@ impl<O: Output> Studio<O> {
                 // Nothing is left to press, so the keyboard goes back.
                 self.free_space(event, text);
                 redraw = true;
+                continue;
+            }
+            let compressor = self.sound_panel.compressor_press(&self.tree, id, &action);
+            if let Some((effect, press)) = compressor {
+                self.press_compressor(effect, press);
+                redraw = true;
+                // The keyboard stays where it is. Giving it back would bring the
+                // instrument's card into view, and take this one away.
                 continue;
             }
             match action {
@@ -1446,9 +1459,41 @@ impl<O: Output> Studio<O> {
         if !is_shown {
             return self.sound_panel.rest_levels(&mut self.tree) || mixed;
         }
-        let sound = &mut self.sound;
-        let take = |device| sound.take_device_peak(device);
-        self.sound_panel.follow_levels(&mut self.tree, now, take) || mixed
+        let playing = self.is_playing();
+        let listens = self.sound_panel.set_listening(
+            &mut self.tree,
+            self.sound.listening().map(|listen| listen.effect),
+        );
+        // Each closure needs the sound in turn.
+        let sound = std::cell::RefCell::new(&mut self.sound);
+        let take = |device| sound.borrow_mut().take_device_peak(device);
+        let read = |effect| sound.borrow_mut().take_device_reading(effect);
+        let heard = self
+            .sound_panel
+            .follow_levels(&mut self.tree, (now, playing), take, read);
+        heard || listens || mixed
+    }
+
+    /// Does what a button of a compressor's card asks for.
+    fn press_compressor(&mut self, effect: DeviceId, press: Press) {
+        match press {
+            Press::Listen => {
+                let listen = Listen {
+                    effect,
+                    control: ControlId(compressor::LISTEN.0),
+                    value: 1.0,
+                };
+                // Pressed again, it stops.
+                let next = (self.sound.listening() != Some(listen)).then_some(listen);
+                self.sound.listen_to(next, self.history.song());
+                self.show_sound();
+            }
+            Press::Match(level) => {
+                self.history.end_step();
+                self.change_sound(vec![level]);
+                self.history.end_step();
+            }
+        }
     }
 
     fn song(&self) -> &Song {
@@ -1702,6 +1747,10 @@ impl<O: Output> Studio<O> {
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
         self.sound_panel.show(&mut self.tree, song, track, heard);
+        self.sound_panel.set_listening(
+            &mut self.tree,
+            self.sound.listening().map(|listen| listen.effect),
+        );
         self.show_pad_keys();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {
@@ -1754,12 +1803,18 @@ impl<O: Output> Studio<O> {
             export.cancel();
         } else if self.files.is_asking() {
             // One question at a time.
-        } else if self.song().notes().next().is_none() {
+        } else if !self.has_something_to_export() {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
         } else {
             self.files.ask_where_to_export();
         }
+    }
+
+    /// Whether the song has notes, or sound files on its timeline.
+    fn has_something_to_export(&self) -> bool {
+        let song = self.song();
+        song.notes().next().is_some() || song.timeline_files().next().is_some()
     }
 
     /// Whether an export runs, or waits for sounds.
@@ -1780,9 +1835,9 @@ impl<O: Output> Studio<O> {
             return;
         }
         match self.export_ended.take() {
-            Some(Ended::Done(length)) => {
+            Some(Ended::Done { length, level }) => {
                 let silent = dropping::exported_text(&self.export_silent);
-                let text = silent.unwrap_or_else(|| exported_text(length));
+                let text = silent.unwrap_or_else(|| exported_text(length, level));
                 self.exported = Some((text, Instant::now() + EXPORTED_TIME));
             }
             Some(Ended::Silent) => {
@@ -1817,8 +1872,9 @@ impl<O: Output> Studio<O> {
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
         self.sound.start_another_song();
-        // It may have an effect with the same id.
+        // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
+        self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);
@@ -2740,7 +2796,8 @@ fn export_button(exporting: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Export, shortcuts).about(if exporting {
         ""
     } else {
-        "Saves the song as a sound file that you can share."
+        "Saves the song as a sound file that you can share, and says how loud it is. LUFS is \
+         the usual unit of loudness. It is close to a dB, and 0 is as loud as a file can be."
     })
 }
 
@@ -2754,6 +2811,7 @@ fn unknown_text(song: &Song) -> Option<String> {
             Track::RACK,
             sampler::ID,
             Track::RECORDED,
+            Track::SOUND,
         ]
         .contains(&kind)
             || known_instrument(kind).is_some()
@@ -2778,10 +2836,23 @@ fn hidden_text(count: usize) -> Option<String> {
     })
 }
 
-fn exported_text(length: Duration) -> String {
+fn exported_text(length: Duration, level: Option<Level>) -> String {
     let seconds = length.as_secs_f64().round();
     let plural = if seconds == 1.0 { "" } else { "s" };
-    format!("Exported. The sound lasts {seconds} second{plural}.")
+    let mut text = format!("Exported. The sound lasts {seconds} second{plural}.");
+    if let Some(Level { loudness, peak }) = level {
+        let (loudness, peak) = (tenths(loudness), tenths(peak));
+        let above = if peak > 0.0 { "+" } else { "" };
+        let said = |number: f32| format!("{number:.1}").replace('-', "−");
+        let (loudness, peak) = (said(loudness), said(peak));
+        text += &format!(" Loudness {loudness} LUFS, highest peak {above}{peak} dB.");
+    }
+    text
+}
+
+/// To one decimal place, without a zero that has a minus sign.
+fn tenths(number: f32) -> f32 {
+    (number * 10.0).round() / 10.0 + 0.0
 }
 
 /// The tempo as the top bar shows it, which is always a whole number.
@@ -2820,6 +2891,8 @@ mod change_key_tests;
 mod choose_tests;
 #[cfg(test)]
 mod clip_tests;
+#[cfg(test)]
+mod compressor_tests;
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
@@ -2922,6 +2995,8 @@ mod stretch_tests;
 mod tests;
 #[cfg(test)]
 mod theme_tests;
+#[cfg(test)]
+mod timeline_sound_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]

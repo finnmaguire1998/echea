@@ -12,17 +12,19 @@ pub struct Only {
 }
 
 impl Only {
-    /// A copy of the song with no other notes, and no loop: going round would keep it from
+    /// A copy of the song with no other notes, no recordings, and no loop: going round would keep it from
     /// ever reaching the last of them. The song itself does not change.
     pub fn of(&self, song: &Song) -> Song {
         let others = song.notes().filter(|(id, _)| !self.notes.contains(id));
         let mut others: Vec<_> = others.map(|(id, _)| Command::RemoveNote(id)).collect();
+        let recordings = song.tracks().flat_map(|(_, track)| track.sound_clips());
+        others.extend(recordings.map(|(id, _)| Command::RemoveClip(id)));
         others.push(Command::SetLoop(LoopRange {
             on: false,
             ..song.loop_range()
         }));
         let mut copy = History::new(song.clone());
-        // Taking notes away and switching the loop off are always allowed.
+        // Taking notes and clips away and switching the loop off are always allowed.
         let _ = copy.apply_to(None, &others);
         copy.song().clone()
     }
@@ -86,5 +88,37 @@ impl<O: Output> Studio<O> {
         if !self.sound.is_playing() {
             self.end_chosen();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fq_model::{ClipId, SoundClip, SoundFile, SoundTimes, Track};
+
+    use super::*;
+
+    #[test]
+    fn recordings_are_not_heard_with_the_chosen_notes() {
+        let sound = SoundFile {
+            file: "0123456789abcdef.wav".into(),
+            name: "Take.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        };
+        let mut song = Song::default();
+        let clip = SoundClip {
+            times: SoundTimes::whole(0, &sound),
+            sound,
+        };
+        let track = Track::new(song.new_track_info(), song.new_device_id())
+            .with_kind(Track::SOUND)
+            .with_sound_clip(ClipId::new(9), clip);
+        let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+        song.apply(add).unwrap();
+        let only = Only {
+            notes: BTreeSet::new(),
+        };
+        assert!(only.of(&song).sound_clip(ClipId::new(9)).is_none());
+        assert!(song.sound_clip(ClipId::new(9)).is_some());
     }
 }
