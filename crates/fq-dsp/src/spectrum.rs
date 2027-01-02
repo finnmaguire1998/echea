@@ -1,4 +1,4 @@
-//! How strong each frequency in a sound is.
+//! How strong each frequency in a sound is. Not for the audio thread.
 
 use std::f64::consts::TAU;
 
@@ -10,9 +10,10 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
-    /// The sides must be equally long. Looks at windows of `length` samples, each half a window after the one before, and adds
-    /// them up. It looks at `2^padding` times as many frequencies as the window alone tells
-    /// apart. The sides add their strengths, so that two opposite sides do not cancel out.
+    /// The sides must be equally long. Looks at windows of `length` samples, each half a window
+    /// after the one before, and adds them up. It looks at `2^padding` times as many
+    /// frequencies as the window alone tells apart. The sides add their strengths, so that two
+    /// opposite sides do not cancel out. A sample that is not finite counts as silence.
     pub fn new([left, right]: [&[f32]; 2], rate: f64, length: usize, padding: u32) -> Self {
         let length = length.max(4);
         let size = length.next_power_of_two() << padding;
@@ -30,6 +31,7 @@ impl Spectrum {
             // One side is the real part and the other the imaginary one, so both take one go.
             let sides = left[start..].iter().zip(&right[start..]);
             for ((place, (&l, &r)), window) in space.iter_mut().zip(sides).zip(&window) {
+                let [l, r] = [l, r].map(|sample| if sample.is_finite() { sample } else { 0.0 });
                 *place = (f64::from(l) * window, f64::from(r) * window);
             }
             transform(&mut space, &turns);
@@ -124,6 +126,19 @@ mod tests {
             assert!((second - 1_000.0).abs() < 0.1, "{second}");
             assert!((strong / weak - 4.0).abs() < 0.2, "{strong} {weak}");
             assert!(spectrum.size_at(700.0) < 0.01 * spectrum.size_at(1_000.0));
+        }
+    }
+
+    #[test]
+    fn a_sample_that_is_not_finite_counts_as_silence() {
+        let mut sound = vec![0.5; 1_000];
+        sound[300] = 0.0;
+        let expected = Spectrum::new([&sound, &sound], 8_000.0, 500, 0).power;
+        for odd in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut damaged = sound.clone();
+            damaged[300] = odd;
+            let found = Spectrum::new([&damaged, &damaged], 8_000.0, 500, 0).power;
+            assert_eq!(found, expected);
         }
     }
 
