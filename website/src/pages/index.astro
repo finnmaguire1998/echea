@@ -19,7 +19,7 @@ import { download, version } from '../release.js';
 <p class="lead">Make beats, write melodies, shape sounds and mix a whole song. Free and open source, written in Rust, with no account to create.</p>
 {version ? <>
 <div class="row get"><a class="btn main" href={download}>Download for Mac</a><a class="more" href={`${base}help/install/`}>How to open it the first time</a></div>
-<p class="small">Version {version}, for Macs with Apple silicon (M1 or newer).</p>
+<p class="small">Version {version}, for Macs with Apple silicon (M1 or newer). Only tested on macOS 26.</p>
 </> : <p class="small">Coming soon. There is no download yet.</p>}
 <div class="transport"><button type="button" class="main" id="play" aria-pressed="false"><svg class="p" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg><svg class="s" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></svg><span>Play this song</span></button>
 <div class="strips" id="tracks" role="group" aria-label="Tracks in the song">{tracks.map((name, i) => (

@@ -2,9 +2,13 @@
 
 What changed in each version of Echea, newest first. [How versions are numbered](CONTRIBUTING.md#versions).
 
-## 0.1.0 (not yet released)
+## 0.1.0 (2 January 2027)
 
-The first version. It runs on macOS.
+The first version. It runs on a Mac with Apple silicon (an M1 chip or newer). It has only been tested on macOS 26.
+
+Echea isn't registered with Apple, so your Mac will stop it the first time you open it. The [install page](https://finnmaguire1998.github.io/echea/help/install/) says how to open it.
+
+Echea is at an early stage, so keep a copy of anything you would hate to lose.
 
 ### Songs
 
@@ -85,10 +89,10 @@ The first version. It runs on macOS.
 
 ### Instrument maker
 
-- A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, play them, put right what was found and add the instrument to Echea. Its name is a working one.
+- A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, play them, put right what was found and add the instrument to Echea. Its name is a working one. It is not in the download yet: build it from the code.
 
 ### Mastering app
 
-- A second app beside Echea finishes songs. Drop them on it, see each one before and after, and switch between the original and the finished sound while it plays. It cannot export yet. Its name is a working one.
+- A second app beside Echea finishes songs. Drop them on it, see each one before and after, and switch between the original and the finished sound while it plays. It cannot export yet. Its name is a working one. It is not in the download yet: build it from the code.
 
 [What you can do today](docs/implemented-features.md) has the whole list.
