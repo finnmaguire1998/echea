@@ -12,6 +12,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Make a new song (⌘N), open one (⌘O), save it (⌘S) or save it under another name (⇧⌘S).
 - File, then "Open Recent", or typing a song's name in Find, opens one of the last ten songs you opened or saved. "Clear this list" empties the list and touches no song.
 - A song is saved as a folder ending in `.echea`.
+- "Use this song for new songs", in the song menu, the File menu or Find, keeps a copy of the song and its sounds. New then starts from that copy, until you choose "Start new songs blank again".
 - Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
 - The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
 - Each save that changes something keeps the song as it was before, up to 10 times. "Earlier saves", in the song menu or in Find, lists them by date and time. The one you choose opens as an unsaved song, with its sounds.
@@ -24,6 +25,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+
+## MIDI files
+
+- Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.
+- "Save clip as MIDI file…" and "Save song as MIDI file…" write the notes as they are heard. Pedal and wheel movements are left out.
+- A file that cannot be used, or would need more than 16 tracks, leaves the song as it was, and the app says why.
 
 ## Export
 
