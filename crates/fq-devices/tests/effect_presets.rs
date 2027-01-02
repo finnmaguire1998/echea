@@ -29,10 +29,15 @@ const EFFECTS: [&str; 12] = [
 ];
 
 #[test]
-fn every_effect_has_four_to_six_and_the_first_is_how_it_starts() {
+fn every_effect_has_five_or_six_and_the_first_is_how_it_starts() {
     for kind in EFFECTS {
         let presets = effect_presets(kind);
-        assert!((4..=6).contains(&presets.len()), "{kind}");
+        // The designs of these three name exactly four.
+        let many = match kind {
+            cloud::ID | halo::ID | smear::ID => 4..=4,
+            _ => 5..=6,
+        };
+        assert!(many.contains(&presets.len()), "{kind}");
         assert!(presets[0].values.is_empty(), "{kind}");
         for (i, preset) in presets.iter().enumerate() {
             assert!(!preset.name.is_empty());

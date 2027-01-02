@@ -138,47 +138,67 @@ fn every_frequency_of_a_steady_sound_stays_as_loud() {
     }
 }
 
-/// How far a tone is from its pitch, in cents, in each tenth of a second.
-fn cents(sound: &[f32], hertz: f64) -> Vec<f64> {
+/// How far a held tone is from its pitch at most, in cents, over any tenth of a second and on
+/// either side. `values` are the controls. It plays the tone twice, a quarter of a turn apart.
+/// Each instant of the two together says how far round the tone is, with nothing to average.
+fn cents(values: &[(ParameterId, f32)], hertz: f64) -> f64 {
+    // A tenth of a second, and how long it takes until all of the tone has come through.
+    let (part, settled) = (RATE as usize / 10, 8 * RATE as usize);
     let turn = hertz / RATE * TAU;
-    let mut low = [[0.0_f64; 2]; 2];
-    let moved = sound.iter().enumerate().map(|(i, sample)| {
-        let (sin, cos) = (i as f64 * turn).sin_cos();
-        let mut now = [f64::from(*sample) * cos, -f64::from(*sample) * sin];
-        for stage in &mut low {
-            for (kept, now) in stage.iter_mut().zip(&mut now) {
-                *kept += (*now - *kept) * 0.005;
-                *now = *kept;
-            }
-        }
-        now
+    let [cos, sin] = [0.25, 0.0].map(|ahead| {
+        let tone =
+            (0..27 * RATE as usize).map(|i| (0.5 * (i as f64 * turn + ahead * TAU).sin()) as f32);
+        wet(values, &both(tone.collect()))
     });
-    let all: Vec<_> = moved.collect();
-    let parts = all.as_chunks::<4_800>().0.iter().map(|part| {
-        let turns = part.windows(2).fold([0.0; 2], |sum, two| {
-            let ([a, b], [c, d]) = (two[0], two[1]);
-            [sum[0] + a * c + b * d, sum[1] + a * d - b * c]
+    let most = |cos: &[f32], sin: &[f32]| {
+        let round: Vec<_> = (cos.iter().zip(sin).enumerate().skip(settled))
+            .map(|(i, (cos, sin))| {
+                let (s, c) = (i as f64 * turn).sin_cos();
+                let (cos, sin) = (f64::from(*cos), f64::from(*sin));
+                [cos * c + sin * s, sin * c - cos * s]
+            })
+            .collect();
+        let parts = round.chunks_exact(part).map(|part| {
+            let moved = part.windows(2).fold([0.0; 2], |sum, two| {
+                let ([a, b], [c, d]) = (two[0], two[1]);
+                [sum[0] + a * c + b * d, sum[1] + a * d - b * c]
+            });
+            let hertz_more = moved[1].atan2(moved[0]) / TAU * RATE;
+            (1_200.0 * (1.0 + hertz_more / hertz).log2()).abs()
         });
-        1_200.0 * (1.0 + turns[1].atan2(turns[0]) / TAU * RATE / hertz).log2()
-    });
-    parts.collect()
+        parts.fold(0.0, f64::max)
+    };
+    most(&cos.0, &sin.0).max(most(&cos.1, &sin.1))
 }
 
 #[test]
 fn a_held_tone_stays_at_its_pitch() {
-    for spread in [20.0, 400.0, 1_500.0] {
-        for hertz in [110.0, 440.0, 1_000.0, 3_000.0] {
-            let tone = both(sine(24 * RATE as usize, hertz, RATE));
-            let out = wet(&[(SPREAD, spread), (MOVEMENT, 100.0), (WIDTH, 0.0)], &tone);
-            // Once all of it has come through.
-            let most = (cents(&out.0[8 * RATE as usize..], hertz)
-                .into_iter()
-                .skip(5))
-            .fold(0.0, |most: f64, cents| most.max(cents.abs()));
-            println!("{spread} ms, {hertz} Hz: at most {most:.2} cents");
-            assert!(most < 5.0, "{spread} {hertz}: {most}");
-        }
-    }
+    // At the first five, the two chains nearly cancel at one Spread or another.
+    const TONES: [f64; 10] = [
+        80.0, 307.0, 382.0, 419.0, 495.0, 110.0, 440.0, 1_000.0, 2_088.0, 3_000.0,
+    ];
+    let settings = [20.0, 400.0, 1_500.0]
+        .into_iter()
+        .flat_map(|spread| [0.0, 100.0].map(|width| (spread, width)));
+    thread::scope(|scope| {
+        let all: Vec<_> = settings
+            .map(|(spread, width)| {
+                scope.spawn(move || {
+                    let values = [(SPREAD, spread), (MOVEMENT, 100.0), (WIDTH, width)];
+                    let all = TONES
+                        .map(|hertz| (cents(&values, hertz), hertz))
+                        .into_iter();
+                    let (most, hertz) = all.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+                    println!(
+                        "{spread} ms, Width {width}%: at most {most:.2} cents, at {hertz:.0} Hz"
+                    );
+                    most
+                })
+            })
+            .collect();
+        let most = (all.into_iter().map(|it| it.join().unwrap())).fold(0.0, f64::max);
+        assert!(most < 5.0, "{most}");
+    });
 }
 
 #[test]

@@ -349,6 +349,44 @@ fn after_stop_only_the_pieces_that_have_started_are_heard() {
 }
 
 #[test]
+fn a_note_that_dies_away_after_stop_is_not_scattered() {
+    // Blocks of 10 ms.
+    let loud = |gain: f32| {
+        let quieter = |seed| noise(480, seed).iter().map(|s| s * gain).collect();
+        (quieter(1), quieter(2))
+    };
+    // How long it takes to get 60 dB quieter, in blocks.
+    for fade in [50, 100, 300] {
+        let mut device = cloud(&[(MIX, 100.0), (SIZE, 400.0), (REACH, 2.0)]);
+        (0..300).for_each(|_| drop(block(&mut device, &loud(1.0), true)));
+        let after: Vec<_> = (0..fade + 300)
+            .map(|i| {
+                let gain = if i < fade {
+                    0.001_f32.powf(i as f32 / fade as f32)
+                } else {
+                    0.0
+                };
+                energy(&block(&mut device, &loud(gain), false).0)
+            })
+            .collect();
+        assert!(after[0] > 0.0);
+        assert!(after[41..].iter().all(|energy| *energy == 0.0), "{fade}");
+        // Somebody who plays now is heard.
+        let live: Vec<_> = (0..50)
+            .map(|_| energy(&block(&mut device, &loud(0.3), false).0))
+            .collect();
+        assert!(live.iter().sum::<f64>() > 0.0, "{fade}");
+    }
+    // And somebody who never paused is heard again soon.
+    let mut device = cloud(&[(MIX, 100.0), (SIZE, 100.0), (REACH, 2.0)]);
+    (0..300).for_each(|_| drop(block(&mut device, &loud(1.0), true)));
+    let after: Vec<_> = (0..150)
+        .map(|_| energy(&block(&mut device, &loud(1.0), false).0))
+        .collect();
+    assert!(after[120..].iter().sum::<f64>() > 0.0);
+}
+
+#[test]
 fn a_song_sounds_the_same_each_time_it_plays() {
     let sound = (noise(480, 1), noise(480, 2));
     let silence = both(vec![0.0; 480]);

@@ -187,6 +187,77 @@ struct Grain {
     gains: [[f32; 2]; 2],
 }
 
+/// Tells a sound that dies away after Stop, which is to end, from somebody who plays on.
+///
+/// It compares the loudest moment of each half second with that of the one before. A sound
+/// that dies away only gets quieter.
+struct AfterStop {
+    /// Everything since Stop has been dying away.
+    waits: bool,
+    /// This is the half second right after Stop. It starts as loud as the song was, so it says
+    /// nothing about what follows.
+    first: bool,
+    before: f32,
+    now: f32,
+    /// How many samples of this half second are over, and how many it has.
+    done: usize,
+    length: usize,
+}
+
+impl AfterStop {
+    /// A moment this many times as loud as the half second before is a new note.
+    const NEW: f32 = 1.5;
+    /// A half second that is at least this loud, next to the one before, does not die away.
+    const STEADY: f32 = 0.9;
+
+    fn new(rate: f32) -> Self {
+        Self {
+            waits: false,
+            first: false,
+            before: 0.0,
+            now: 0.0,
+            done: 0,
+            length: ((rate / 2.0) as usize).max(1),
+        }
+    }
+
+    fn stop(&mut self) {
+        self.waits = true;
+        self.first = true;
+        // So that the last moments of the song do not count as a new note.
+        self.before = self.before.max(self.now);
+        self.now = 0.0;
+        self.done = 0;
+    }
+
+    fn forget(&mut self) {
+        self.waits = false;
+        self.before = 0.0;
+        self.now = 0.0;
+        self.done = 0;
+    }
+
+    /// Takes the next sample.
+    #[inline]
+    fn only_dies_away(&mut self, [left, right]: [f32; 2]) -> bool {
+        self.now = self.now.max(left.abs()).max(right.abs());
+        if self.now > self.before * Self::NEW {
+            self.waits = false;
+        }
+        self.done += 1;
+        if self.done == self.length {
+            if !self.first && self.now >= self.before * Self::STEADY {
+                self.waits = false;
+            }
+            self.first = false;
+            self.before = self.now;
+            self.now = 0.0;
+            self.done = 0;
+        }
+        self.waits
+    }
+}
+
 /// Everything that `prepare` makes.
 struct Sound {
     rate: f32,
@@ -195,6 +266,7 @@ struct Sound {
     /// How many of the latest samples new pieces may use. Stop starts it again from 0, so that
     /// only the pieces that have started are still heard.
     usable: usize,
+    after_stop: AfterStop,
     grains: [Grain; MOST_PIECES],
     random: Noise,
     /// How many samples there are until the next piece starts.
@@ -224,6 +296,7 @@ impl Sound {
             values,
             memory: Memory::new((memory * rate) as usize + PART + 4 * AROUND),
             usable: 0,
+            after_stop: AfterStop::new(rate),
             grains: [over; MOST_PIECES],
             random: Noise::new(SEED),
             wait: 0,
@@ -244,9 +317,10 @@ impl Sound {
         }
     }
 
-    /// New pieces only use what is heard from now on.
+    /// New pieces only use what somebody plays from now on.
     fn stop(&mut self) {
         self.usable = 0;
+        self.after_stop.stop();
     }
 
     /// Starts again with no sound to take from and the first random number, so that a song
@@ -254,6 +328,7 @@ impl Sound {
     fn restart(&mut self) {
         // What is in the memory can stay, because nothing may use it.
         self.usable = 0;
+        self.after_stop.forget();
         self.random.reset();
         self.wait = 0;
     }
@@ -368,10 +443,15 @@ impl Sound {
             let right = &mut right[done..done + count];
             for (left, right) in left.iter().zip(right.iter()) {
                 let sample = [*left, *right].map(|it| if it.is_finite() { it } else { 0.0 });
-                self.memory
-                    .write(sample.map(|it| it.clamp(-LOUDEST, LOUDEST)));
+                let sample = sample.map(|it| it.clamp(-LOUDEST, LOUDEST));
+                self.memory.write(sample);
+                self.usable = if self.after_stop.only_dies_away(sample) {
+                    0
+                } else {
+                    self.usable + 1
+                };
             }
-            self.usable = (self.usable + count).min(self.memory.most());
+            self.usable = self.usable.min(self.memory.most());
             if starts {
                 self.start_piece(readings);
             }

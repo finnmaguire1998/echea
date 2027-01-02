@@ -46,8 +46,13 @@ const UNEVEN: [[f64; 4]; CHAINS] = [[1.0, 1.05, 0.96, 1.02], [1.06, 0.95, 1.03, 
 /// lost when both speakers are added together.
 const WIDEST: f32 = 0.55;
 /// How many of the longest delays drift, and how far at most.
+///
+/// One delay bends a tone by at most half of this, times `TAU`, times how often it goes round
+/// each second, times `(1 + GAIN) / (1 - GAIN)`. Where the two chains nearly cancel, at the
+/// full Width, that counts up to three times for the first and twice for the second. With
+/// these numbers, all of it together is 4.7 cents.
 const DRIFTING: usize = 2;
-const DRIFT_MS: f32 = 0.35;
+const DRIFT_MS: f32 = 0.3;
 /// How long Movement takes to get to a new value. Any faster would bend the pitch.
 const DRIFT_SECONDS: f32 = 2.0;
 /// Whatever moves slowly is worked out once for this many samples.
@@ -302,8 +307,8 @@ impl Sound {
             change: 0,
             change_parts: ((CHANGE_SECONDS * parts) as usize).max(1),
             turns: [[0.0; DRIFTING]; CHAINS],
-            // Each takes from 5 to 10 seconds.
-            turn_step: [[0.11, 0.17], [0.19, 0.13]]
+            // Each takes from 10 to 18 seconds.
+            turn_step: [[0.055, 0.085], [0.095, 0.065]]
                 .map(|all| all.map(|hertz| hertz * EVERY as f64 / exact)),
             drift: Default::default(),
             // These two move once for each part.
