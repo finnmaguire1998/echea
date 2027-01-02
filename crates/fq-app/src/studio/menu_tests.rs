@@ -228,7 +228,7 @@ fn faint_items_follow_what_can_be_done() {
     t.choose_menu(COPY);
     assert!(t.can(PASTE));
     t.show_sound_tab();
-    assert_eq!(t.choosable(), with(&notes[..5]), "the grid is hidden");
+    assert_eq!(t.choosable(), with(&notes[..6]), "the grid is hidden");
 
     t.click_on(t.studio.ids.tempo);
     assert!(!t.can(COPY) && !t.can(PASTE), "a tempo cannot be copied");

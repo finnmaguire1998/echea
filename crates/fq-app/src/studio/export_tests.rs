@@ -15,7 +15,7 @@ use super::{
 const HINT: &str = "Arrows move the chosen notes.";
 /// How many times to press Down for Export in the song's menu, which passes over the faint
 /// "Earlier saves".
-const EXPORT: usize = 7;
+const EXPORT: usize = 9;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {
