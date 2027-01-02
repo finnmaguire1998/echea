@@ -1066,7 +1066,10 @@ impl ActionId {
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
-            Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
+            Self::Preset(id) if let Some(item) = crate::packs::seen(id) => match item.category {
+                Category::Texture => item.also,
+                _ => "recorded instrument preset",
+            },
             Self::Preset(id) => {
                 let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
                 match preset.map(|preset| preset.category) {
@@ -1083,6 +1086,7 @@ impl ActionId {
                     Some(Category::Effects) => "effects preset",
                     Some(Category::Guitar) => "guitar preset",
                     Some(Category::Woodwind) => "woodwind preset",
+                    Some(Category::Texture) => "textures preset",
                     None => "preset",
                 }
             }

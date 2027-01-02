@@ -194,7 +194,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Recorded instruments
 
-- "More instruments…", at the end of the Instruments list and in Find, opens a window with packs: an orchestra, pianos and organs, guitars and basses, and sounds in the character of classic synthesisers.
+- "More instruments…", at the end of the Instruments list and in Find, opens a window with packs: an orchestra, pianos and organs, guitars and basses, sounds in the character of classic synthesisers, and textures.
+- A Textures pack has breathy and grainy sounds and layers without a clear note, such as rain and crackle, in a Textures group of their own. Its moving pads are in Pad. "texture", "ambient" and "rain" find the group.
 - "Open a pack…", or dropping a pack file on the window, adds its instruments at once. "Remove" asks first.
 - "Get" downloads a pack inside the app and can be cancelled. It does not work yet, because the packs are not public.
 - The instruments join the groups of the list, and Find. A song keeps its own copy of what it uses, so it sounds the same without the pack.

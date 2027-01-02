@@ -278,7 +278,7 @@ fn phrase(category: Category) -> &'static Phrase {
         | Category::Drums
         | Category::Guitar
         | Category::Woodwind => &KEYS,
-        Category::Pad => &PAD,
+        Category::Pad | Category::Texture => &PAD,
         Category::Strings => &STRINGS,
         Category::Brass => &BRASS,
         Category::Bells => &BELLS,

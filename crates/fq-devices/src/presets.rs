@@ -25,9 +25,11 @@ pub enum Category {
     Brass,
     Bells,
     Effects,
-    /// These two only have recorded instruments.
+    /// These three only have recorded instruments.
     Guitar,
     Woodwind,
+    /// Layers without a clear note, such as rain and crackle, and breathy sounds.
+    Texture,
 }
 
 impl Category {
@@ -46,6 +48,7 @@ impl Category {
             Self::Effects => "Effects",
             Self::Guitar => "Guitar",
             Self::Woodwind => "Woodwind",
+            Self::Texture => "Textures",
         }
     }
 }
