@@ -55,7 +55,7 @@ use crate::{
     panel_file, part_length,
     piano_roll::{NoteAction, PianoRoll},
     rail::Rail,
-    reshape_panel,
+    record_file, reshape_panel,
     shell::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
         START_EMPTY_WIDTH, Shell, SongMenu,
@@ -104,6 +104,7 @@ mod packs;
 mod pads;
 mod panel;
 mod reshaping;
+mod rubbing;
 mod shortcuts;
 #[cfg(test)]
 mod start_tests;
@@ -179,6 +180,10 @@ struct Ids {
     song_menu: WidgetId,
     play: WidgetId,
     record: WidgetId,
+    /// How long Record goes on.
+    record_menu: WidgetId,
+    /// Turns rubbing out on and off.
+    rub: WidgetId,
     keep: WidgetId,
     position: WidgetId,
     position_field: WidgetId,
@@ -249,9 +254,12 @@ impl Ids {
             rail: self.rail,
             instruments: self.instruments,
             song_menu: self.song_menu,
+            bar_gives_way: self.rub,
             middle: vec![
                 item(self.play, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.record, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.record_menu, CLICK_MENU_WIDTH, ICON_GAP),
+                item(self.rub, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.keep, ICON_BUTTON_WIDTH, KEEP_GAP),
                 item(self.position, POSITION_WIDTH, KEEP_GAP),
                 item(self.tempo, TEMPO_WIDTH, GAP),
@@ -409,6 +417,10 @@ pub struct Studio<O> {
     shows_playing: bool,
     /// Whether the button is red.
     shows_recording: bool,
+    /// Whether the Rub out button is lit, and whether it can be pressed.
+    shows_rubbing: (bool, bool),
+    /// How many bars Record goes on for, or 0 for until it is pressed again.
+    record_bars: u8,
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -457,6 +469,7 @@ impl<O: Output> Studio<O> {
         }
         let shortcuts = Shortcuts::with(&chosen.shortcuts);
         let clicks = click_file::load(folder);
+        let record_bars = record_file::load(folder);
         let mut tree = Tree::new(Shell::new());
         let theme = theme_file::load(folder);
         tree.set_theme(theme);
@@ -489,6 +502,8 @@ impl<O: Output> Studio<O> {
             song_menu: tree.add(root, SongMenu::new()),
             play: tree.add(root, play_button(false, &shortcuts)),
             record: tree.add(root, record_button(false, &shortcuts)),
+            record_menu: tree.add(root, record_menu(record_bars)),
+            rub: tree.add(root, rub_button(false, false, &shortcuts)),
             keep: tree.add(root, keep_button(false, &shortcuts)),
             position: {
                 position_slot = tree.add(root, Position::new(position_text(None)));
@@ -632,6 +647,8 @@ impl<O: Output> Studio<O> {
             pretend_time: None,
             shows_playing: false,
             shows_recording: false,
+            shows_rubbing: (false, false),
+            record_bars,
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -1012,7 +1029,9 @@ impl<O: Output> Studio<O> {
                 } else {
                     self.keys().velocity()
                 };
-                self.sound.preview(pitch, velocity, self.history.song());
+                if !self.live.rub.is_on() {
+                    self.sound.preview(pitch, velocity, self.history.song());
+                }
                 // A pad also shows its drum's controls.
                 self.show_sound();
                 redraw = true;
@@ -1093,6 +1112,9 @@ impl<O: Output> Studio<O> {
             }
         }
         self.play_presses();
+        for (pitch, down) in self.sound_panel.take_pad_holds(&mut self.tree) {
+            self.hold_pad(down.then_some(pitch));
+        }
         if tempo_changed && matches!(event, Event::PointerDown { .. }) {
             // A click elsewhere applied a typed tempo. What the click itself
             // does, such as dragging a note, is another step.
@@ -1558,6 +1580,7 @@ impl<O: Output> Studio<O> {
             self.take_back_output();
         } else {
             self.stop_recording();
+            self.stop_rubbing();
             self.live.song_stops();
         }
         self.live.interrupt_memory();
@@ -1582,6 +1605,15 @@ impl<O: Output> Studio<O> {
         self.sound.set_metronome(on, self.history.song());
         let button = self.tree.get_mut(self.ids.click);
         *button.expect("this widget is a button") = click_button(on, &self.shortcuts);
+    }
+
+    /// Chooses how long Record goes on, and remembers that.
+    fn choose_record_length(&mut self, bars: u8) {
+        self.record_bars = bars;
+        record_file::save(self.folder.as_deref(), bars);
+        let folded = self.shell().is_bar_folded();
+        let rub = folded.then_some(self.shows_rubbing);
+        self.set_items(self.ids.record_menu, record_items(bars, rub));
     }
 
     /// Changes the count-in or the clicks, and remembers that. The song stays the same.
@@ -2227,6 +2259,18 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") = record_button(recording, &self.shortcuts);
             changed = true;
         }
+        let rubbing = self.live.rub.is_on();
+        let can_rub = rubbing || playing && self.sound.count_left().is_none();
+        let folded = self.shell().is_bar_folded();
+        let items = record_items(self.record_bars, folded.then_some((rubbing, can_rub)));
+        changed |= self.set_items(self.ids.record_menu, items);
+        if self.shows_rubbing != (rubbing, can_rub) {
+            self.shows_rubbing = (rubbing, can_rub);
+            let button = self.tree.get_mut(self.ids.rub);
+            *button.expect("this widget is a button") =
+                rub_button(rubbing, can_rub, &self.shortcuts);
+            changed = true;
+        }
         let can_keep = !recording && self.live.can_keep();
         if self.shows_keep != can_keep {
             self.shows_keep = can_keep;
@@ -2368,7 +2412,10 @@ impl<O: Output> Studio<O> {
             Some(left) => (left.max(1) as u64)
                 .div_ceil(TICKS_PER_QUARTER as u64)
                 .to_string(),
-            None => position_text(Some(at)),
+            None => self
+                .live
+                .bars_left()
+                .unwrap_or_else(|| position_text(Some(at))),
         };
         changed |= self.position().set(&place);
         self.show_playing(position, self.playing_time()) || changed
@@ -2459,6 +2506,37 @@ fn keep_button(can: bool, shortcuts: &Shortcuts) -> Button {
     let button = icon_button(Icon::Keep, name, ActionId::Keep, shortcuts)
         .about("Adds what you played while Record was off.");
     if can { button } else { button.disabled() }
+}
+
+/// Beside Record.
+fn record_menu(bars: u8) -> MenuButton {
+    MenuButton::new("Record for", record_items(bars, None))
+        .arrow_only()
+        .width(CLICK_MENU_WIDTH)
+        .about("How long a recording goes on. After a set number of bars, they loop.")
+}
+
+/// `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
+/// for its button.
+fn record_items(chosen: u8, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
+    let items = record_file::BARS
+        .map(|bars| MenuItem::new(actions::record_for_name(bars)).ticked(bars == chosen));
+    let rub = rub.map(|(on, can)| {
+        let item = MenuItem::new("Rub out").ticked(on).line_above();
+        if can { item } else { item.disabled() }
+    });
+    items.into_iter().chain(rub).collect()
+}
+
+/// Lit while rubbing out, and faint while the song is stopped.
+fn rub_button(on: bool, can: bool, shortcuts: &Shortcuts) -> Button {
+    let name = if on { "Stop rubbing out" } else { "Rub out" };
+    let button = icon_button(Icon::Rub, name, ActionId::RubOut, shortcuts)
+        .about("Hold a key or pad to remove its notes as the song passes them.");
+    match can {
+        true => lit_if(on, button),
+        false => button.disabled(),
+    }
 }
 
 /// Red while recording.
@@ -2900,6 +2978,10 @@ mod recorded_tests;
 mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod rub_tests;
+#[cfg(test)]
+mod set_take_tests;
 #[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]

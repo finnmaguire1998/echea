@@ -281,6 +281,15 @@ fn with_keys(item: MenuItem, action: ActionId, shortcuts: &Shortcuts) -> MenuIte
 }
 
 /// What a menu calls a count-in of this many bars.
+/// For the list of the menu beside Record, and the box that finds actions.
+pub(super) fn record_for_name(bars: u8) -> String {
+    match bars {
+        0 => "Record until I stop".into(),
+        1 => "Record 1 bar".into(),
+        bars => format!("Record {bars} bars"),
+    }
+}
+
 pub(super) fn count_in_name(bars: u8) -> String {
     match bars {
         0 => "No count-in".into(),
@@ -368,6 +377,10 @@ impl<O: Output> Studio<O> {
             ActionId::PlayOn => "Play from where it stopped",
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
+            }
+            ActionId::RecordFor(bars) => return record_for_name(bars),
+            ActionId::RubOut => {
+                return either(self.live.rub.is_on(), "Stop rubbing out", "Rub out");
             }
             ActionId::Keep => "Keep what you just played",
             ActionId::Undo => "Undo",
@@ -620,6 +633,10 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::RubOut => (
+                self.live.rub.is_on() || self.sound.is_playing(),
+                "Play the song first.",
+            ),
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::Export => {
@@ -912,6 +929,7 @@ impl<O: Output> Studio<O> {
                 let buttons = [
                     (ids.play, ActionId::Play),
                     (ids.record, ActionId::Record),
+                    (ids.rub, ActionId::RubOut),
                     (ids.keep, ActionId::Keep),
                     (ids.click, ActionId::Metronome),
                     (ids.undo, ActionId::Undo),
@@ -955,6 +973,14 @@ impl<O: Output> Studio<O> {
                 let size = GridSize::ALL.get(item).copied().map(ActionId::Grid);
                 let auto = || Auto::ALL.get(item - GridSize::ALL.len()).copied();
                 size.or_else(|| auto().map(ActionId::AutoGrid))
+            }
+            Action::Chosen(item) if id == ids.record_menu => {
+                let bars = record_file::BARS
+                    .get(item)
+                    .copied()
+                    .map(ActionId::RecordFor);
+                // The menu has Rub out after the lengths, where the bar has no room for it.
+                Some(bars.unwrap_or(ActionId::RubOut))
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
@@ -1154,6 +1180,8 @@ impl<O: Output> Studio<O> {
                 self.toggle_recording();
                 return false;
             }
+            ActionId::RecordFor(bars) => self.choose_record_length(bars),
+            ActionId::RubOut => self.toggle_rubbing(),
             ActionId::Keep => return self.keep(text),
             ActionId::Undo => return self.undo(text),
             ActionId::Redo => return self.redo(text),

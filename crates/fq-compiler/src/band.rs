@@ -156,6 +156,7 @@ pub(crate) fn playback_with(
         samples_per_tick: None,
         part: None,
         open_ended: false,
+        rubbing: false,
         least_end: 0,
         old_news: VecDeque::new(),
         failed: Vec::new(),
@@ -227,6 +228,8 @@ pub struct Band {
     part: Option<Part>,
     /// See [`set_open_ended`](Self::set_open_ended).
     open_ended: bool,
+    /// See [`set_rubbing`](Self::set_rubbing).
+    rubbing: bool,
     /// The song does not end before this, so that it can stop at a bar line after being
     /// open-ended.
     least_end: i64,
@@ -1172,6 +1175,16 @@ impl Band {
         }
     }
 
+    /// While this is on, live notes make no sound and rub the pattern out instead, on every
+    /// track, also one added later. See [`PlayerControls::set_rubbing`].
+    pub fn set_rubbing(&mut self, on: bool) -> Result<(), PlayerBusy> {
+        for member in &mut self.members {
+            member.player.set_rubbing(on)?;
+        }
+        self.rubbing = on;
+        Ok(())
+    }
+
     /// Also plays the live notes from this queue on this track. If this fails, the queue goes
     /// back to its keeper. It also goes back once the engine lets go of the track.
     pub fn listen(&mut self, track: TrackId, notes: LiveReceiver) -> Result<(), PlayerBusy> {
@@ -1430,12 +1443,16 @@ impl Band {
     ) -> Member {
         let rate = self.sample_rate.into();
         let (most, conductor) = (self.max_frames, &self.conductor);
-        let (player, player_controls) = if track.is_some() && kind != Track::RACK {
+        let (player, mut player_controls) = if track.is_some() && kind != Track::RACK {
             let notes = Box::new(Arpeggiator::new());
             Player::with_note_device(rate, most, device, notes, conductor)
         } else {
             Player::with_conductor(rate, most, device, conductor)
         };
+        if self.rubbing {
+            // Its queue is new, so there is room.
+            let _ = player_controls.set_rubbing(true);
+        }
         let note_device = player_controls.note_descriptor();
         let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
