@@ -1483,6 +1483,7 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
     edit(&mut song, Command::SetTempo(to.tempo()));
     edit(&mut song, Command::SetSwing(to.swing()));
     edit(&mut song, Command::SetKey(to.key()));
+    edit(&mut song, Command::SetTuning(to.tuning()));
     edit(&mut song, Command::SetMainVolume(to.main_volume_db()));
     edit(&mut song, Command::SetLoop(to.loop_range()));
     if song.words() != to.words() {
@@ -2027,6 +2028,8 @@ mod tests {
         song.apply(Command::SetSwing(Swing { grid, late })).unwrap();
         let key = (below(3) > 0).then(|| Key::new(below(2) as u8, Scale::Major));
         song.apply(Command::SetKey(key)).unwrap();
+        let tuning = [Song::USUAL_TUNING, 442.0][below(2) as usize];
+        song.apply(Command::SetTuning(tuning)).unwrap();
         let range = LoopRange {
             start: below(2) as i64 * bar_start(1),
             length: bar_start(1 + below(2) as i64),

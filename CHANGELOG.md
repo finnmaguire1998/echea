@@ -36,6 +36,7 @@ The first version. It runs on macOS.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
+- A deep bass that slides from note to note, with eight sounds.
 
 ### Writing and recording
 
@@ -45,6 +46,7 @@ The first version. It runs on macOS.
 - Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
+- Tune the whole song up or down, from A = 415 Hz to 466 Hz.
 - Place a whole chord with one click, and change its type, inversion or spread.
 - Play only the notes of the song's key, or a whole chord from one key.
 - Find the song's key from the notes already there.
