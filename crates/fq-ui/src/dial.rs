@@ -146,6 +146,8 @@ pub struct Dial {
     travels: bool,
     /// How far along the range the hand was drawn last.
     drawn: Cell<f32>,
+    /// It was drawn on the way, and not yet at the value.
+    on_the_way: Cell<bool>,
 }
 
 impl Dial {
@@ -189,6 +191,7 @@ impl Dial {
             shaped_value: None,
             travels: false,
             drawn: Cell::new(0.0),
+            on_the_way: Cell::new(false),
         };
         dial.set_value(value);
         dial
@@ -216,6 +219,11 @@ impl Dial {
         self.value
     }
 
+    /// How far along its range the hand was drawn last, from 0 to 1.
+    pub fn hand(&self) -> f32 {
+        self.drawn.get()
+    }
+
     /// Changes the value without reporting it. Returns whether it changed.
     ///
     /// Moves to the nearest value in range, and ignores one that is not a
@@ -230,6 +238,7 @@ impl Dial {
             self.value = value;
             self.shaped_value = None;
             self.travels = false;
+            self.on_the_way.set(false);
         }
         changed
     }
@@ -244,7 +253,8 @@ impl Dial {
 
     /// The value where the hand is drawn, which a turn starts from.
     fn seen(&self) -> f64 {
-        if self.travels {
+        // Only then: a dial that was never drawn on the way is where its value says.
+        if self.on_the_way.get() {
             self.range.at(f64::from(self.drawn.get()))
         } else {
             self.value
@@ -398,7 +408,9 @@ impl Widget for Dial {
         } else {
             motion::AT_ONCE
         };
+        let value_along = along;
         let along = ctx.slide(0, along, time);
+        self.on_the_way.set(along != value_along);
         self.drawn.set(along);
         // What is used is counted from 0 if it is possible to go either way.
         let zero = if self.range.min < 0.0 && self.range.max > 0.0 {

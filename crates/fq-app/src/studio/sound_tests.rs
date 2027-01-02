@@ -5,6 +5,8 @@ use fq_engine::device::ParameterKind;
 use fq_model::{ControlId, PresetId, Sound};
 use fq_ui::{dial::Dial, tree::Modifiers};
 
+use fq_ui::tree::Motion;
+
 use super::{tests::Test, *};
 
 const SOUND: usize = 1;
@@ -608,4 +610,83 @@ fn the_metronome_is_no_part_of_the_song() {
     assert_eq!(t.studio.title(), ("Untitled".into(), true));
     assert!(!t.undo(), "there is nothing to undo");
     assert!(t.studio.sound.has_metronome());
+}
+
+/// The hand of every dial that has one of these controls, after a frame at this time.
+fn hands(t: &mut Test, now: std::time::Instant) -> Vec<f32> {
+    t.studio.set_time(now);
+    t.studio.layout(t.size, &mut t.text);
+    t.studio.paint(&mut Scene::default());
+    let dials = t.controls().into_iter();
+    // A dial that is out of sight keeps what it drew last.
+    let dials = dials
+        .filter(|(id, _)| t.is_visible(*id))
+        .collect::<Vec<_>>();
+    let dials = dials.into_iter();
+    let hands = dials.filter_map(|(id, _)| Some(t.studio.tree.get::<Dial>(id)?.hand()));
+    hands.collect()
+}
+
+/// The sound tab where things may move, drawn once at a time from which to count.
+fn moving_dials() -> (Test, std::time::Instant, Vec<f32>) {
+    let mut t = Test::with_sound_tab((1280.0, 800.0));
+    let start = std::time::Instant::now();
+    t.studio.set_motion(Motion::Full);
+    let before = hands(&mut t, start);
+    (t, start, before)
+}
+
+const AFTER_TRAVEL: std::time::Duration = std::time::Duration::from_millis(250);
+
+#[test]
+fn dials_travel_to_another_sound_and_to_put_back() {
+    let (mut t, start, before) = moving_dials();
+    t.choose_preset(3);
+    assert_eq!(
+        hands(&mut t, start),
+        before,
+        "they set out from where they were"
+    );
+    let after = hands(&mut t, start + AFTER_TRAVEL);
+    assert_ne!(after, before);
+    t.undo();
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL), after);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 2), before);
+}
+
+#[test]
+fn a_turned_dial_and_another_track_are_there_at_once() {
+    let (mut t, start, before) = moving_dials();
+    t.turn(t.dial(SOFTNESS), 20.0);
+    let turned = hands(&mut t, start);
+    assert_ne!(turned, before);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL), turned);
+    t.choose_preset(20);
+    hands(&mut t, start + AFTER_TRAVEL * 2);
+    let other = hands(&mut t, start + AFTER_TRAVEL * 3);
+    t.add_track();
+    let new = hands(&mut t, start + AFTER_TRAVEL * 3);
+    assert_ne!(new, other);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 4), new);
+}
+
+#[test]
+fn put_back_turns_even_one_dial_bit_by_bit() {
+    let (mut t, start, _) = moving_dials();
+    t.turn(t.dial(SOFTNESS), 20.0);
+    let turned = hands(&mut t, start);
+    let put_back = t.studio.sound_panel.put_back();
+    t.press_tool(put_back, true);
+    assert_eq!(hands(&mut t, start), turned);
+    assert_ne!(hands(&mut t, start + AFTER_TRAVEL), turned);
+}
+
+#[test]
+fn reduced_motion_turns_no_dial_bit_by_bit() {
+    let (mut t, start, before) = moving_dials();
+    t.studio.set_motion(Motion::FadesOnly);
+    t.choose_preset(3);
+    let there = hands(&mut t, start);
+    assert_ne!(there, before);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL), there);
 }
