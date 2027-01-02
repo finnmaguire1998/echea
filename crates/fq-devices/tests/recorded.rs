@@ -660,8 +660,9 @@ fn a_pressed_key_leaves_the_other_notes_alone() {
 
 #[test]
 fn pressure_does_not_click_and_stays_while_a_note_fades() {
-    // At the key of the recording itself, samples are copied until it is pressed.
-    for key in [60, 62] {
+    // At the key of the recording itself, samples are copied until it is pressed. An octave
+    // above, those of its smaller copy are.
+    for key in [60, 62, 72, 84] {
         let note = [(0, tone(true)), (0, On(1, key, 127))];
         // Without a jump, the line through three samples bends no more than that of a pure tone.
         let sharpest = |heard: &[f32]| {

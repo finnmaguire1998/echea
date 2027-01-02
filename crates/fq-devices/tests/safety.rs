@@ -218,20 +218,22 @@ fn playing_many_recordings_never_uses_the_heap() {
         recorded::prepare(rate, side(1.0), stereo.then(|| side(-1.0)), repeat).unwrap()
     };
     // Kept until the end, so that only the device's own copies come and go.
-    let sounds: [SmallSound; 5] = [
+    let sounds: [SmallSound; 6] = [
         sound(44_100, 20_000, true, Some((3_000, 17_001))),
         sound(48_000, 3_000, false, None),
         sound(192_000, 5_000, true, Some((0, 64))),
         sound(1, 1, false, None),
         sound(u32::MAX, 70, true, Some((3, 68))),
+        // Its samples are copied at its own key, until that is pressed.
+        sound(48_000, 3_000, true, Some((1_000, 2_999))),
     ];
-    let lists: [Recordings; 6] = std::array::from_fn(|first| {
-        let list = (first..5).map(|i| Recording {
+    let lists: [Recordings; 7] = std::array::from_fn(|first| {
+        let list = (first..6).map(|i| Recording {
             sound: sounds[i].clone(),
-            key: 20 + 25 * i as u8,
+            key: if i == 5 { 60 } else { 20 + 25 * i as u8 },
             keys: if i == 3 { (90, 10) } else { (0, 120) },
             soft: i % 2 == 1,
-            cents: if i == 4 { f32::MAX } else { 12.0 },
+            cents: [12.0, 12.0, 12.0, 12.0, f32::MAX, 0.0][i],
             gain: 1.0,
             plays_on: i == 1,
         });
@@ -239,7 +241,7 @@ fn playing_many_recordings_never_uses_the_heap() {
     });
     let change = |device: &mut dyn Device, random: &mut dyn FnMut() -> u32| {
         if random().is_multiple_of(3) {
-            let list = lists[random() as usize % 6].clone();
+            let list = lists[random() as usize % 7].clone();
             device.set_recordings((!random().is_multiple_of(10)).then_some(list));
         }
     };

@@ -533,6 +533,11 @@ impl<'a> Copied<'a> {
         walk.place * self.scale + more
     }
 
+    /// At this speed and place, samples are copied and nothing is read between them.
+    fn is_exact(&self, speed: f64, walk: &Walk) -> bool {
+        speed * self.scale == 1.0 && self.place(walk).fract() == 0.0
+    }
+
     /// Copies what lies from `first` on. Before and after the sound, there is silence or the
     /// rest of its loop.
     fn copy(&self, side: &[i16], first: i64, went_round: bool, to: &mut [f32]) {
@@ -658,9 +663,9 @@ struct Note {
     level: usize,
     /// The copy that it read before, and how many samples it can still be heard.
     before: Option<(usize, u32)>,
-    /// Where that goes on as if the note had not been bent, if it copied samples. What is read
-    /// between samples is slightly louder or softer, so a vibrato must not begin with that at once.
-    straight: Option<Walk>,
+    /// Where and how fast that goes on as if the note had not been bent, if it copied samples.
+    /// What is read between samples is slightly louder or softer, so a vibrato must not begin with that at once.
+    straight: Option<(Walk, f64)>,
     /// How long it takes to move to another copy.
     moving: u32,
     /// From the velocity and the recording.
@@ -821,15 +826,18 @@ impl Note {
 
     /// Bends it as far as the wheel and the pressure say for the next step.
     fn follow(&mut self, wheel: f32, keyboard: f32, now: u64) {
-        let copied = self.reading_speed == 1.0 && self.walk.place.fract() == 0.0;
-        let (level, was_moving) = (self.level, self.before.is_some());
+        let (level, speed) = (self.level, self.reading_speed);
+        let was_moving = self.before.is_some();
         let vibrato = self.vibrato(keyboard, now);
         self.wheel = wheel + vibrato;
         self.follow_bend(now);
-        let begins = vibrato != 0.0 && copied && self.speed != 1.0;
-        if begins && !self.is_new && !was_moving {
+        if vibrato == 0.0 || self.speed == speed || self.is_new || was_moving {
+            return;
+        }
+        let copied = Copied::new(&self.sound, level);
+        if copied.is_some_and(|copied| copied.is_exact(speed, &self.walk)) {
             self.before = Some((level, self.moving));
-            self.straight = Some(self.walk);
+            self.straight = Some((self.walk, speed));
         }
     }
 
@@ -887,7 +895,7 @@ impl Note {
         // Moving to another copy begins only between two calls.
         let old = self.before.map(|(level, _)| level);
         let mut walks = [self.walk; STEP];
-        let is_straight = self.straight.is_some();
+        let straight_speed = self.straight.map(|(_, speed)| speed);
         let mut straight = [self.walk; STEP];
         let mut gains = [[0.0_f32; 2]; STEP];
         let mut count = 0;
@@ -900,9 +908,9 @@ impl Note {
             }
             count += 1;
             *walk = self.walk;
-            if let Some(on) = &mut self.straight {
+            if let Some((on, speed)) = &mut self.straight {
                 *straight = *on;
-                on.step(1.0, self.repeat);
+                on.step(*speed, self.repeat);
             }
             if self.has_moved {
                 let to = self.lines.loudness.at(now);
@@ -941,9 +949,9 @@ impl Note {
             }
         }
         let new = (Some(self.level), reading_speed, &walks);
-        let old = match is_straight {
-            true => (old, 1.0, &straight),
-            false => (old, reading_speed, &walks),
+        let old = match straight_speed {
+            Some(speed) => (old, speed, &straight),
+            None => (old, reading_speed, &walks),
         };
         for (which, (level, speed, walks)) in [new, old].into_iter().enumerate() {
             let copied = level.and_then(|level| Copied::new(&self.sound, level));
