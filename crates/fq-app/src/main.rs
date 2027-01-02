@@ -188,6 +188,8 @@ struct App {
     panes: Vec<Pane>,
     /// The window that the pointer was last in.
     pointer_in: Place,
+    /// The window that sets when every window draws next.
+    leader: Place,
     pointer: PointerShape,
     #[cfg(target_os = "macos")]
     menu_bar: Option<fq_platform::menu::MenuBar>,
@@ -423,8 +425,11 @@ impl App {
     /// other notes of a chord, wait for the display.
     fn show_change(&mut self) {
         self.changed = true;
-        for pane in self.panes.iter().filter(|pane| pane.next_draw.is_none()) {
-            pane.window.request_redraw();
+        // The leader draws the others with it.
+        if self.panes.iter().all(|pane| pane.next_draw.is_none())
+            && let Some(leader) = self.leader()
+        {
+            leader.window.request_redraw();
         }
     }
 
@@ -602,25 +607,53 @@ impl App {
         }
     }
 
-    /// Draws one of the windows, which may have closed meanwhile.
+    /// The window that sets when every window draws next. It is the main one, unless that
+    /// one could not be drawn the last time.
+    fn leader(&self) -> Option<&Pane> {
+        self.pane(self.leader).or(self.panes.first())
+    }
+
+    /// Draws the window that asked to be drawn. The leader draws the others straight after
+    /// itself, so that they all keep to the screen's beat, and only one of them waits for
+    /// the screen.
     fn draw(&mut self, event_loop: &ActiveEventLoop, place: Place) {
-        let Some(index) = self.panes.iter().position(|pane| pane.place == place) else {
+        if self.leader().is_none_or(|leader| leader.place != place) {
+            self.draw_one(event_loop, place, false, false);
             return;
+        }
+        let places: Vec<Place> = self.panes.iter().map(|pane| pane.place).collect();
+        let mut paced = false;
+        for place in places {
+            if self.draw_one(event_loop, place, true, !paced) && !paced {
+                (paced, self.leader) = (true, place);
+            }
+        }
+    }
+
+    /// Draws one of the windows, which may have closed meanwhile. `together` is whether
+    /// every window is being drawn, and `paces` whether this one is to set when they are
+    /// drawn next. Says whether it was drawn.
+    fn draw_one(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        place: Place,
+        together: bool,
+        paces: bool,
+    ) -> bool {
+        let Some(index) = self.panes.iter().position(|pane| pane.place == place) else {
+            return false;
         };
         let began = Instant::now();
         self.panes[index].next_draw = None;
         // The scene has every window, and another one may just have painted it.
         let painted = self.painted.filter(|painted| {
             let age = began.saturating_duration_since(*painted);
-            self.panes.len() > 1 && !self.changed && windows::is_fresh(age)
+            self.panes.len() > 1 && !self.changed && (together && !paces || windows::is_fresh(age))
         });
         if painted.is_none() {
-            if self.studio.update() {
-                for other in self.panes.iter().filter(|pane| pane.place != place) {
-                    if other.next_draw.is_none() {
-                        other.window.request_redraw();
-                    }
-                }
+            // Drawing them all together shows the change in the others too.
+            if self.studio.update() && !together {
+                self.show_change();
             }
             if self.studio.has_files_over() {
                 self.studio.move_files(self.files_at());
@@ -645,7 +678,7 @@ impl App {
         }
         let background = self.theme.window();
         let Some(drawn) = pane.draw(&self.scene, place.corner(), background) else {
-            return;
+            return false;
         };
         match drawn {
             Ok(Frame::Drawn(_)) if self.smoke_test => {
@@ -659,14 +692,18 @@ impl App {
             Ok(Frame::Drawn(_)) => {
                 // By the time of this frame, so that one always follows with everything
                 // where it ends up.
-                pane.pace(began, self.studio.wake_at(shown) == Wake::NextFrame);
+                if paces {
+                    pane.pace(began, self.studio.wake_at(shown) == Wake::NextFrame);
+                }
                 self.start_midi();
                 self.watch_outputs();
+                return true;
             }
             Ok(Frame::Retry) => pane.window.request_redraw(),
             Ok(Frame::Hidden) => {}
             Err(error) => self.fail(event_loop, error),
         }
+        false
     }
 
     /// Starts to hear which speakers and headphones there are, the first time that this
@@ -1162,6 +1199,7 @@ fn run() -> Result<(), String> {
         changed: true,
         panes: Vec::new(),
         pointer_in: Place::Main,
+        leader: Place::Main,
         pointer: PointerShape::Usual,
         files_in: Place::Main,
         dropped: Drops::default(),
