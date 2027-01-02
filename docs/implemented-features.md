@@ -74,7 +74,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Keep a search you use often. It becomes a row above the list, which you can rename, move and remove. Kept searches are remembered on this Mac.
 - Choose instruments or your files on the rail at the left edge. Click the lit button, or the arrow in the panel, to put the panel away, and drag the panel's edge to make it wider or thinner, or right out of the way.
 - Give a track another instrument, and keep its notes, effects and volume. An empty track can also change to drums, or back. One with notes stays a drum track, or stays another instrument.
-- Add the folders where you keep sounds to the panel's Files section, and find a file by typing a few letters (⌘F). Use it with Return, ＋ or by dragging it onto the song.
+- Add the folders where you keep sounds to the panel's Files section, and find a file by typing a few letters (⌘F). Return puts it in the song at the cursor, ＋ puts it on a new track, and you can drag it onto the timeline. Right-click it for "Play it with notes".
 - Click a file in the Files section, or move to it with the arrows, to hear it before you use it, at a volume of its own.
 - A strip below the list shows the chosen file's name, length, a picture of its sound and what Return will do. Click the picture or ▸ to hear it, or ■ to stop.
 - With "Start in time with the song" on in the strip's menu, files start on the next bar, and a loop with its tempo in its name follows the song's tempo. The strip says how its pitch changes. The same menu plays files through the chosen track's effects.
@@ -90,6 +90,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Timeline
 
+- Put a sound file on the timeline: drag it there, or choose "Sound file…" from "+ Add track". A label says where it will land before you let go.
+- A clip of sound shows its waveform. Move it, also to another sound track, copy it and delete it. The Wave tab shows it in full.
+- If a clip's file is missing or damaged, the clip keeps its place, and "Find file…" brings it back.
 - See the whole song at a glance, with bar numbers, clips and a moving playhead.
 - Click to place the cursor. Click a clip to choose it, and double-click it to open its notes.
 - Drag the loop, or either of its ends. Hold ⌘ to ignore the grid.
@@ -212,7 +215,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 ## Your own sounds
 
-- Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.
+- Drag a sound file onto the track names, or choose "Sound file played by notes…" from "+ Add track", and play it from the keyboard.
 - The sound is saved with the song and included in an export. Its card has Replace and eight controls.
 
 ## Drum kit

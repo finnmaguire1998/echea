@@ -4,7 +4,10 @@ use fq_devices::drum_kit;
 use fq_format::SongId;
 
 use crate::muted_file;
-use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Placed, Track, TrackId, TrackInfo, What};
+use fq_model::{
+    Clip, ClipId, ClipTimes, LoopRange, Placed, PlacedSound, SoundTimes, Track, TrackId, TrackInfo,
+    What, WhatSound,
+};
 use fq_time::{bar_at, bar_start};
 
 use super::*;
@@ -108,21 +111,42 @@ pub(super) fn free_name(song: &Song, name: &str) -> String {
 
 /// The clip of a track that plays at this tick.
 fn clip_at(song: &Song, track: TrackId, tick: i64) -> Option<ClipId> {
-    let mut clips = song.track(track)?.clips();
+    let mut clips = places(song, track).into_iter();
     let plays = |times: ClipTimes| (times.start..times.end()).contains(&tick);
-    clips
-        .find(|(_, clip)| plays(clip.times()))
-        .map(|(id, _)| id)
+    clips.find(|(_, times)| plays(*times)).map(|(id, _)| id)
+}
+
+/// Each clip of a track, of notes or of sound, and where it is.
+pub(super) fn places(song: &Song, track: TrackId) -> Vec<(ClipId, ClipTimes)> {
+    let Some(track) = song.track(track) else {
+        return Vec::new();
+    };
+    let notes = track.clips().map(|(id, clip)| (id, clip.times()));
+    let sounds = track.sound_places(song.tempo());
+    let sounds = sounds.map(|(id, _, place)| {
+        let times = ClipTimes::new(place.start, place.end - place.start);
+        (id, times)
+    });
+    notes.chain(sounds).collect()
+}
+
+/// Where a clip of either kind is.
+pub(super) fn place_of_clip(song: &Song, id: ClipId) -> Option<ClipTimes> {
+    let mut all = places(song, song.track_of(id)?).into_iter();
+    all.find(|(other, _)| *other == id).map(|(_, times)| times)
+}
+
+/// Whether a clip is not what it was.
+fn has_changed(before: &Song, song: &Song, id: ClipId) -> bool {
+    before.clip(id) != song.clip(id) || before.sound_clip(id) != song.sound_clip(id)
 }
 
 /// The clip of a track that is nearest to these times.
 fn nearest_clip(song: &Song, track: TrackId, times: ClipTimes) -> Option<ClipId> {
     let away = |other: ClipTimes| (other.start - times.end()).max(times.start - other.end());
-    let clips = song.track(track)?.clips();
-    let nearest = clips.min_by_key(|(_, clip)| {
-        let other = clip.times();
-        (away(other).max(0), (other.start - times.start).abs())
-    });
+    let clips = places(song, track).into_iter();
+    let nearest =
+        clips.min_by_key(|(_, other)| (away(*other).max(0), (other.start - times.start).abs()));
     nearest.map(|(id, _)| id)
 }
 
@@ -245,8 +269,12 @@ impl<O: Output> Studio<O> {
             Asked::ResetVolume(place) => self.set_volume(place, 0.0),
             Asked::Menu(place, choice) => self.do_choice(place, choice, event, text),
             Asked::Add(kind) => self.add_track(kind, text),
-            Asked::AddSound => {
-                self.files.ask_for_sounds(None, true);
+            Asked::AddSound | Asked::AddPlayed => {
+                if matches!(asked, Asked::AddSound) {
+                    self.put_chosen_files();
+                } else {
+                    self.files.ask_for_sounds(None, true);
+                }
                 if let Some(event) = event {
                     self.free_space(event, text);
                 }
@@ -315,9 +343,11 @@ impl<O: Output> Studio<O> {
             && let Some(copy) = self.track_at(place + 1)
         {
             // With the part that plays where the original's chosen one is.
-            let parts = |id| self.song().track(id).into_iter().flat_map(Track::clips);
-            let at = parts(id).position(|(clip, _)| Some(clip) == self.tracks.clip);
-            let clip = at.and_then(|at| parts(copy).nth(at)).map(|(clip, _)| clip);
+            let parts = |id| places(self.song(), id);
+            let at = parts(id)
+                .into_iter()
+                .position(|(clip, _)| Some(clip) == self.tracks.clip);
+            let clip = at.and_then(|at| parts(copy).get(at).map(|(clip, _)| *clip));
             self.set_chosen(copy);
             self.tracks.clip = clip.or(self.tracks.clip);
             self.tracks.reveal = true;
@@ -470,12 +500,9 @@ impl<O: Output> Studio<O> {
         let changed = |id| {
             let clips = |song: &Song| {
                 let track = song.track(id)?;
-                Some(
-                    track
-                        .clips()
-                        .map(|(id, c)| (id, c.clone()))
-                        .collect::<Vec<_>>(),
-                )
+                let notes = track.clips().map(|(id, c)| (id, c.clone()));
+                let sounds = track.sound_clips().map(|(id, c)| (id, c.clone()));
+                Some((notes.collect::<Vec<_>>(), sounds.collect::<Vec<_>>()))
             };
             clips(before) != clips(song)
         };
@@ -507,18 +534,20 @@ impl<O: Output> Studio<O> {
     /// The same for a clip of the chosen track.
     fn choose_clip_after(&mut self, before: &Song) {
         let (song, track, chosen) = (self.history.song(), self.tracks.chosen, self.tracks.clip);
-        let changed = |id| before.clip(id) != song.clip(id);
+        let changed = |id| has_changed(before, song, id);
         let is_here = chosen.is_some_and(|id| song.track_of(id) == Some(track));
         if is_here && chosen.is_some_and(changed) {
             return;
         }
-        let clips = song.track(track).into_iter().flat_map(Track::clips);
+        let clips = places(song, track).into_iter();
         let next = clips.map(|(id, _)| id).find(|id| changed(*id));
         if next.is_some() {
             self.tracks.clip = next;
         } else if !is_here {
             let old = chosen.and_then(|id| before.clip(id));
-            self.tracks.clip = old.and_then(|clip| nearest_clip(song, track, clip.times()));
+            let old = old.map(Clip::times);
+            let old = old.or_else(|| chosen.and_then(|id| place_of_clip(before, id)));
+            self.tracks.clip = old.and_then(|times| nearest_clip(song, track, times));
         }
     }
 
@@ -579,6 +608,9 @@ impl<O: Output> Studio<O> {
     /// there, the song carries on where it is. A count-in starts again, wherever that is.
     pub(super) fn move_cursor(&mut self, at: i64) {
         self.tracks.list.timeline().set_cursor(at);
+        if self.holds_sound() {
+            self.show_wave();
+        }
         let counts = self.sound.count_left().is_some();
         if self.is_playing() && (counts || self.plays_from(at)) {
             // A take of set length cannot count its bars over a jump.
@@ -660,8 +692,24 @@ impl<O: Output> Studio<O> {
     pub(super) fn place_clip(&mut self, id: Option<ClipId>, track: TrackId, times: ClipTimes) {
         let song = self.history.song();
         let new = id.unwrap_or_else(|| song.new_clip_id());
-        let what = id.map_or_else(|| What::Add(Vec::new()), What::Move);
-        let commands = song.place(&[Placed { track, times, what }]);
+        let moved = id.and_then(|id| Some((id, song.sound_clip(id)?.times)));
+        let commands = match moved {
+            Some((id, old)) => song.place_all(
+                &[],
+                &[PlacedSound {
+                    track,
+                    times: SoundTimes {
+                        start: times.start,
+                        ..old
+                    },
+                    what: WhatSound::Move(id),
+                }],
+            ),
+            None => {
+                let what = id.map_or_else(|| What::Add(Vec::new()), What::Move);
+                song.place(&[Placed { track, times, what }])
+            }
+        };
         let done = commands.and_then(|commands| {
             if commands.is_empty() {
                 return Ok(false);
@@ -711,7 +759,7 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn loop_around(&mut self, id: ClipId) {
-        if let Some(ClipTimes { start, length, .. }) = self.song().clip(id).map(Clip::times) {
+        if let Some(ClipTimes { start, length, .. }) = place_of_clip(self.song(), id) {
             self.set_loop(LoopRange {
                 start,
                 length,

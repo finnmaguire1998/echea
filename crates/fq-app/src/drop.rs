@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use fq_devices::sampler;
 use fq_gfx::{Primitive, Rect, Scene, TextLayout, TextSystem};
-use fq_model::{PadId, Song, SoundFile, Track, TrackId, TrackInfo};
+use fq_model::{ClipId, PadId, Song, SoundFile, Track, TrackId, TrackInfo};
+use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 use fq_ui::look::{self, Theme};
 
 use crate::{
@@ -30,7 +31,7 @@ const WIDTH_BESIDE_SHARE: i32 = 120;
 const NO_NAME: &str = "Sound";
 
 /// The height of the box, and the room beside its words.
-const HEIGHT: f32 = 36.0;
+pub const HEIGHT: f32 = 36.0;
 const PADDING: f32 = 14.0;
 /// The line around the box and around what would change.
 const EDGE: f32 = 1.5;
@@ -77,6 +78,10 @@ pub enum Over {
     Track(TrackId),
     /// The pad of this drum rack that plays this note. It may be empty.
     Pad(TrackId, u8),
+    /// This place on the timeline: on the row of that track, or on none of them.
+    Time(Option<TrackId>, i64),
+    /// The file of this clip of sound, which is to be found again.
+    Find(ClipId),
 }
 
 /// What a drop would do.
@@ -88,8 +93,15 @@ pub enum Plan {
     ReplacePad(PadId),
     /// Make a pad for each file, on the empty ones of this track from this note on.
     AddPads(TrackId, u8),
-    /// Make a track for each file.
+    /// Make a track for each file, which notes play.
     Add,
+    /// Put the only file on this sound track, from this tick.
+    Clip(TrackId, i64),
+    /// Make a sound track for each file, all starting at this tick, just below that track
+    /// or after all of them.
+    SoundTracks(Option<TrackId>, i64),
+    /// Play the only file wherever the timeline plays the file with this name in `media/`.
+    Find(String),
     /// Nothing. The label says why.
     Nothing,
 }
@@ -115,10 +127,22 @@ pub fn plan(song: &Song, files: &Files, over: Option<Over>, can_keep: bool) -> (
         return nothing(NOWHERE);
     }
     let is_one = files.paths.len() + files.folders == 1;
+    if let Some(Over::Time(track, at)) = over {
+        return on_timeline(song, files, track, at, is_one);
+    }
+    if let Some(Over::Find(clip)) = over {
+        return match (song.sound_clip(clip), is_one) {
+            (Some(clip), true) => (
+                Plan::Find(clip.sound.file.clone()),
+                format!("Find “{}”", short(&clip.sound.name)),
+            ),
+            _ => nothing("Choose one file."),
+        };
+    }
     let (id, note) = match over {
         Some(Over::Track(id)) => (Some(id), None),
         Some(Over::Pad(id, note)) => (Some(id), Some(note)),
-        None => (None, None),
+        Some(Over::Time(..) | Over::Find(_)) | None => (None, None),
     };
     let track = id.and_then(|id| Some((id, song.track(id)?)));
     if let Some((id, track)) = track.filter(|(_, track)| track.kind() == Track::RACK) {
@@ -157,6 +181,47 @@ pub fn plan(song: &Song, files: &Files, over: Option<Over>, can_keep: bool) -> (
         count => format!("{count} new tracks"),
     };
     (Plan::Add, label)
+}
+
+/// [`plan`] for a place on the timeline.
+fn on_timeline(
+    song: &Song,
+    files: &Files,
+    track: Option<TrackId>,
+    at: i64,
+    is_one: bool,
+) -> (Plan, String) {
+    let found = track.and_then(|id| Some((id, song.track(id)?)));
+    let place = place_words(at);
+    let name = short(&track_name(&files.paths[0]));
+    if let Some((id, track)) = found.filter(|(_, track)| is_one && track.is_sound()) {
+        let on = short(&track.info().name);
+        return (Plan::Clip(id, at), format!("“{name}” on {on} at {place}"));
+    }
+    let count = files.paths.len();
+    if song.tracks().count() + count > Song::MOST_TRACKS {
+        return (Plan::Nothing, FULL.to_owned());
+    }
+    let label = match count {
+        1 => format!("New track: “{name}” at {place}"),
+        count => format!("{count} new tracks at {place}"),
+    };
+    (Plan::SoundTracks(found.map(|(id, _)| id), at), label)
+}
+
+/// A place in words: "bar 5", or "bar 5.3" between two bar lines.
+fn place_words(at: i64) -> String {
+    let bar = bar_at(at);
+    let past = at - bar_start(bar);
+    if past == 0 {
+        return format!("bar {}", bar + 1);
+    }
+    let beat = past / TICKS_PER_QUARTER + 1;
+    let sixteenth = past % TICKS_PER_QUARTER / TICKS_PER_SIXTEENTH;
+    match sixteenth {
+        0 => format!("bar {}.{beat}", bar + 1),
+        _ => format!("bar {}.{beat}.{}", bar + 1, sixteenth + 1),
+    }
 }
 
 /// A name in a sentence, which ends in "…" if some was left out.
@@ -220,6 +285,8 @@ pub struct Sign {
     pub place: Rect,
     /// More places that would change, which each get a line around them.
     pub also: Vec<Rect>,
+    /// The box is only as wide as its words, and stays inside this.
+    within: Option<Rect>,
     /// The width that the words were made for.
     shaped: Option<(TextLayout, f32)>,
 }
@@ -230,6 +297,7 @@ impl Sign {
             label,
             place,
             also: Vec::new(),
+            within: None,
             shaped: None,
         }
     }
@@ -245,6 +313,14 @@ impl Sign {
         sign
     }
 
+    /// A box that starts at `place` but is moved to stay inside `within`.
+    pub fn beside(label: String, place: Rect, within: Rect) -> Self {
+        Self {
+            within: Some(within),
+            ..Self::new(label, place)
+        }
+    }
+
     /// Call this before painting, and after the window changes.
     pub fn shape(&mut self, text: &mut TextSystem) {
         let width = (self.place.w - 2.0 * PADDING).max(0.0);
@@ -257,6 +333,13 @@ impl Sign {
     /// Where the box is.
     pub fn area(&self) -> Rect {
         let Rect { x, y, w, h } = self.place;
+        if let Some(within) = self.within {
+            let words = self.shaped.as_ref().map_or(0.0, |(text, _)| text.width());
+            let wide = (words + 2.0 * PADDING).min(within.w);
+            let x = x.min(within.x + within.w - wide).max(within.x);
+            let y = y.min(within.y + within.h - h).max(within.y);
+            return Rect::new(x, y, wide, h);
+        }
         if !self.is_inside() {
             return self.place;
         }

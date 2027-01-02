@@ -243,10 +243,14 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Choose the file of a clip of sound that is missing or damaged.
+    FindSound,
     /// With this type of instrument.
     AddTrack(&'static str),
-    /// Choose sound files, and make a track for each.
+    /// Choose sound files, and put each in the song on a sound track.
     AddSound,
+    /// Choose sound files, and make a track for each, which notes play.
+    AddPlayed,
     /// Choose another file for the sampler on the chosen track, or for the chosen pad.
     ReplaceSound,
     MuteTrack,
@@ -347,6 +351,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        FindSound,
         Export,
         ShareLast,
         CheckSong,
@@ -431,6 +436,7 @@ pub fn all() -> Vec<ActionId> {
         AddTrack(SongTrack::SYNTH),
         AddTrack(drum_kit::ID),
         AddSound,
+        AddPlayed,
         ReplaceSound,
         Track(Choice::Rename),
         MuteTrack,
@@ -521,6 +527,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::CheckSong => "song.check",
@@ -599,6 +606,7 @@ impl ActionId {
             // It needs a permanent id of its own here.
             Self::AddTrack(_) => return None,
             Self::AddSound => "track.add_sound",
+            Self::AddPlayed => "track.add_played_sound",
             Self::ReplaceSound => "track.replace_sound",
             Self::MuteTrack => "track.mute",
             Self::Solo => "track.solo",
@@ -713,6 +721,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::FindSound
             | Self::Export
             | Self::ShareLast
             | Self::CheckSong
@@ -760,6 +769,7 @@ impl ActionId {
             Self::AddDrum(_) | Self::Pad(_) | Self::MovePad(_) => "Drum pads",
             Self::AddTrack(_)
             | Self::AddSound
+            | Self::AddPlayed
             | Self::ReplaceSound
             | Self::MuteTrack
             | Self::Solo
@@ -829,6 +839,7 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::CheckSong => "export problems mistakes muted solo missing",
@@ -910,7 +921,8 @@ impl ActionId {
             }
             Self::DoublePart => "copy repeat twice bars longer part",
             Self::AddTrack(_) => "new instrument",
-            Self::AddSound => "import sample audio wav load new track",
+            Self::AddSound => "import sample audio wav load new track timeline",
+            Self::AddPlayed => "import sample audio wav load new sampler keys",
             Self::ReplaceSound => "change swap sample audio wav load",
             Self::MuteTrack => "silence quiet",
             Self::Solo => "hear only alone",
@@ -1530,6 +1542,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.find_file",
             "song.export",
             "song.share_last",
             "song.check",
@@ -1687,6 +1700,7 @@ mod tests {
             "track.add_synth",
             "track.add_drums",
             "track.add_sound",
+            "track.add_played_sound",
             "track.replace_sound",
             "track.rename",
             "track.mute",
