@@ -141,6 +141,12 @@ fn the_mixer_has_the_same_order() {
 #[test]
 fn a_part_dragged_below_the_last_track_makes_a_track() {
     let mut t = Test::with_three();
+    let first = t.ids()[0];
+    let effect = fq_model::Effect::new("freequency.echo");
+    let id = t.studio.song().new_device_id();
+    let chain = fq_model::Chain::Track(first);
+    t.studio
+        .apply(Command::AddEffect(chain, id, 0, Box::new(effect)));
     let before = t.studio.song().clone();
     let part = clips(&t, 0)[0];
     let from = part_point(&t, 0);
@@ -158,6 +164,12 @@ fn a_part_dragged_below_the_last_track_makes_a_track() {
     let (_, new) = t.studio.song().tracks().nth(3).unwrap();
     assert_eq!(new.kind(), first.kind());
     assert_eq!(new.instrument().1, first.instrument().1);
+    let effects = |track: &Track| {
+        let all = track.effects().map(|(_, effect)| effect.clone());
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(effects(new).len(), 1);
+    assert_eq!(effects(new), effects(first));
     assert!(t.undo());
     assert_eq!(*t.studio.song(), before);
 }
@@ -204,8 +216,14 @@ fn parts_that_play_together_cannot_share_a_track() {
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
     let to = below(&t, bar_start(1) / 2);
-    t.drag(from, to);
+    t.down(from);
+    t.send(Event::PointerMove { point: to });
+    t.send(Event::PointerUp { point: to });
     assert_eq!(*t.studio.song(), before);
+    assert_eq!(
+        t.studio.note_message.as_deref(),
+        Some("Parts that play at the same time cannot go to one track.")
+    );
 }
 
 #[test]
@@ -352,4 +370,46 @@ fn a_change_of_order_while_playing_changes_nothing_that_is_heard() {
     );
     // Only the order in which the tracks are added up differs.
     assert!(apart < 1e-5, "{apart}");
+}
+
+#[test]
+fn a_line_shows_where_a_dragged_track_will_land() {
+    let mut t = Test::with_three();
+    let from = name_point(&t, 2, 0.5);
+    t.down(from);
+    for (place, down, gap) in [(0, 0.2, 0), (0, 0.8, 1), (1, 0.8, 2), (2, 0.8, 3)] {
+        let point = name_point(&t, place, down);
+        t.send(Event::PointerMove { point });
+        assert_eq!(t.studio.tracks.list.gap(&t.studio.tree), Some(gap));
+    }
+    t.key(Key::Escape);
+    assert_eq!(t.studio.tracks.list.gap(&t.studio.tree), None);
+}
+
+#[test]
+fn the_list_scrolls_under_a_track_dragged_to_its_edge() {
+    let mut t = Test::new();
+    while t.studio.song().tracks().count() < Song::MOST_TRACKS {
+        t.studio.add_track(Track::SYNTH, &mut t.text);
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+    }
+    t.studio.choose_place(0, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    let top = |t: &Test| t.studio.tree.rect(t.row(0)[0]).y;
+    let view = t.studio.tracks.list.viewport(&t.studio.tree);
+    let from = name_point(&t, 0, 0.5);
+    let before = top(&t);
+    t.down(from);
+    t.send(Event::PointerMove {
+        point: [from[0], view.y + view.h - 2.0],
+    });
+    assert_eq!(t.studio.wake(), Wake::NextFrame);
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        t.studio.update();
+        t.studio.layout(t.size, &mut t.text);
+    }
+    assert!(top(&t) < before, "it has scrolled down");
 }

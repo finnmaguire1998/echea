@@ -244,3 +244,27 @@ fn a_jump_while_playing_does_not_click_and_no_note_hangs() {
     let end = &after[after.len() - 4_800..];
     assert!(end.iter().all(|sample| sample.abs() < 1e-3), "a note hangs");
 }
+
+#[test]
+fn letting_go_does_not_jump_again_too_soon() {
+    let mut t = playing();
+    let from = down(&mut t, NONE);
+    pull(&mut t, from, 8.0 * 4.0);
+    pull(&mut t, from, 8.0 * 10.0);
+    release(&mut t, from, 8.0 * 10.0);
+    assert!(heard_at(&mut t) < bar_start(6), "too soon for another");
+    std::thread::sleep(Duration::from_millis(110));
+    t.studio.update();
+    assert!(heard_at(&mut t) >= bar_start(10), "where it was let go");
+}
+
+#[test]
+fn it_drags_in_the_smallest_window() {
+    let mut t = Test::new();
+    t.resize(super::layout_tests::SMALLEST);
+    assert!(t.is_visible(t.studio.ids.position));
+    let from = down(&mut t, NONE);
+    pull(&mut t, from, 16.0);
+    release(&mut t, from, 16.0);
+    assert_eq!(t.cursor(), bar_start(2));
+}

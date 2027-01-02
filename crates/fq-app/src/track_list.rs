@@ -1266,6 +1266,11 @@ impl Widget for Rename {
 
 #[cfg(test)]
 impl TrackList {
+    /// The gap that the landing line shows in.
+    pub fn gap(&self, tree: &Tree) -> Option<usize> {
+        tree.get::<Rows>(self.rows_area).and_then(|rows| rows.gap)
+    }
+
     pub fn arrow(&self, place: usize) -> WidgetId {
         self.rows[place].arrow
     }

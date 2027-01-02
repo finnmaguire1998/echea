@@ -344,11 +344,12 @@ impl<O: Output> Studio<O> {
     /// Moves through the song as the position is dragged this far up.
     fn scrub_to(&mut self, points: f32) {
         let by_beats = self.shift_held;
-        let (at, cursor) = (self.shown_place(), self.tracks.list.timeline().cursor());
-        let scrub = self
-            .scrub
-            .get_or_insert_with(|| Scrub::new(at, cursor, by_beats));
-        scrub.lifted = true;
+        if self.scrub.as_ref().is_none_or(|scrub| !scrub.lifted) {
+            self.start_scrub(by_beats);
+        }
+        let Some(scrub) = &mut self.scrub else {
+            return;
+        };
         if scrub.by_beats != by_beats {
             scrub.by_beats = by_beats;
             scrub.anchor = (scrub.points, scrub.to);
@@ -357,7 +358,20 @@ impl<O: Output> Studio<O> {
         let (from_points, from) = scrub.anchor;
         let steps = ((points - from_points) / POINTS_A_STEP) as i64;
         scrub.to = stepped(from, steps, by_beats);
-        self.send_scrub(false);
+        self.send_scrub();
+    }
+
+    /// Starts a drag, which counts from any jump that is still waiting.
+    fn start_scrub(&mut self, by_beats: bool) {
+        let cursor = self.tracks.list.timeline().cursor();
+        let last = self.scrub.take();
+        let waits = last.as_ref().filter(|last| last.to != last.sent);
+        let at = waits.map_or_else(|| self.shown_place(), |last| last.to);
+        let mut scrub = Scrub::new(at, cursor, by_beats);
+        scrub.sent = waits.map_or(at, |last| last.sent);
+        scrub.sent_at = last.and_then(|last| last.sent_at);
+        scrub.lifted = true;
+        self.scrub = Some(scrub);
     }
 
     /// Moves a bar, or a beat with Shift, for an arrow.
@@ -368,17 +382,17 @@ impl<O: Output> Studio<O> {
             .scrub
             .get_or_insert_with(|| Scrub::new(at, cursor, by_beats));
         scrub.to = stepped(scrub.to, by, by_beats);
-        self.send_scrub(false);
+        self.send_scrub();
     }
 
     /// Sends the song where the position was moved, unless it was sent elsewhere too short
-    /// a while ago and `now` is false. A stopped song only has its cursor moved.
-    fn send_scrub(&mut self, now: bool) {
+    /// a while ago. A stopped song only has its cursor moved.
+    fn send_scrub(&mut self) {
         let playing = self.is_playing();
         let Some(scrub) = &mut self.scrub else {
             return;
         };
-        if scrub.to != scrub.sent && (now || !playing || !scrub.is_recent()) {
+        if scrub.to != scrub.sent && (!playing || !scrub.is_recent()) {
             scrub.sent = scrub.to;
             scrub.sent_at = Some(Instant::now());
             let to = scrub.to;
@@ -391,7 +405,7 @@ impl<O: Output> Studio<O> {
     /// whether the song moved.
     pub(super) fn follow_scrub(&mut self) -> bool {
         let before = self.scrub.as_ref().map(|scrub| scrub.sent);
-        self.send_scrub(false);
+        self.send_scrub();
         let after = self.scrub.as_ref().map(|scrub| scrub.sent);
         self.scrub
             .take_if(|scrub| !scrub.lifted && scrub.to == scrub.sent && !scrub.is_recent());
@@ -405,15 +419,15 @@ impl<O: Output> Studio<O> {
             .is_some_and(|scrub| scrub.to != scrub.sent)
     }
 
-    /// Ends a drag of the position. Without `keep`, it goes back to where it was.
+    /// Ends a drag of the position. Without `keep`, it goes back to where it was. With
+    /// it, a jump that has to wait still does.
     fn end_scrub(&mut self, keep: bool) {
         if keep {
-            self.send_scrub(true);
-        }
-        let Some(scrub) = self.scrub.take() else {
-            return;
-        };
-        if !keep {
+            if let Some(scrub) = &mut self.scrub {
+                scrub.lifted = false;
+            }
+            self.follow_scrub();
+        } else if let Some(scrub) = self.scrub.take() {
             if self.is_playing() && scrub.sent != scrub.from {
                 self.move_cursor(scrub.from);
             }

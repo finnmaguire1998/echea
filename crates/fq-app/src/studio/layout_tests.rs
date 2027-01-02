@@ -8,7 +8,7 @@ use fq_ui::tree::Widget;
 
 use super::{file_tests::Folder, tests::Test, *};
 
-const SMALLEST: (f32, f32) = crate::SMALLEST_WINDOW;
+pub const SMALLEST: (f32, f32) = crate::SMALLEST_WINDOW;
 /// Places in the menu behind the song's name.
 pub const NEW: usize = 0;
 pub const OPEN: usize = 1;
