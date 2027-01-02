@@ -497,8 +497,8 @@ fn peak_text(peak: f32) -> String {
 /// Lit while the track is soloed.
 fn solo_button(on: bool) -> Button {
     let button = Button::new("S").width(BUTTON).quiet();
-    let button =
-        button.about("Solo: hear only the tracks that have it on. Press it again to stop.");
+    let button = button
+        .about("Solo: hear only the tracks that have it on. Option-click hears this one alone.");
     if on {
         button.named("Stop soloing").primary()
     } else {

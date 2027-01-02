@@ -658,7 +658,9 @@ pub fn shorten(
 /// Lit while the track is muted.
 pub fn mute_button(muted: bool) -> Button {
     let button = Button::new("M").width(SQUARE).quiet();
-    let button = button.about("Silences this track. Press it again to hear it.");
+    let button = button.about(
+        "Silences this track. Press it again to hear it. Option-click mutes all the others.",
+    );
     if muted {
         button.named("Unmute").primary()
     } else {
