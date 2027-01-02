@@ -404,6 +404,27 @@ mod tests {
         assert!(export(&melody()).0[..frames] != expected.0);
     }
 
+    #[test]
+    fn a_tuned_song_exports_tuned_and_its_drums_do_not_change() {
+        let export = |song: &Song, kind: &str| {
+            let kind = kind.to_owned();
+            let device = move |_, _: &Track| fq_devices::create(&kind).unwrap();
+            let sound = render_to_end(song, &Sounds::default(), device, 48_000, &mut |_| true);
+            sound.unwrap().unwrap()
+        };
+        let mut tuned = melody();
+        tuned.apply(Command::SetTuning(415.0)).unwrap();
+        for kind in [fq_devices::synth::ID, fq_devices::deep_bass::ID] {
+            assert!(export(&tuned, kind) != export(&melody(), kind), "{kind}");
+        }
+        let kit = fq_devices::drum_kit::ID;
+        assert!(export(&tuned, kit) == export(&melody(), kit));
+        // Back at 440 Hz, it is the same sample for sample.
+        tuned.apply(Command::SetTuning(440.0)).unwrap();
+        let synth = fq_devices::synth::ID;
+        assert!(export(&tuned, synth) == export(&melody(), synth));
+    }
+
     /// Plays the sum of its controls all the time.
     struct Sum(Vec<f32>);
 

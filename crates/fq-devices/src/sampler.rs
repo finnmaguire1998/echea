@@ -137,6 +137,8 @@ pub struct Sampler {
     values: Values,
     /// Where the pitch wheel is, from -1 to 1.
     bend: f32,
+    /// How far the song is tuned from A = 440 Hz, in semitones.
+    tuning: f32,
     voices: Voices,
     part: Option<Part>,
     /// Made by `prepare`.
@@ -173,6 +175,7 @@ impl Sampler {
             descriptor: Arc::new(descriptor),
             values,
             bend: 0.0,
+            tuning: 0.0,
             voices: Voices::new(),
             part: None,
             playing: None,
@@ -196,7 +199,7 @@ impl Sampler {
 
     /// How far notes are bent, in semitones.
     fn semitones(&self) -> f32 {
-        self.bend * self.values.bend_range.round()
+        self.bend * self.values.bend_range.round() + self.tuning
     }
 
     /// Starts gliding to where the pitch wheel is now.
@@ -287,6 +290,13 @@ impl Sampler {
 impl Device for Sampler {
     fn descriptor(&self) -> Arc<DeviceDescriptor> {
         Arc::clone(&self.descriptor)
+    }
+
+    fn set_tuning(&mut self, semitones: f32) {
+        if semitones.is_finite() {
+            self.tuning = semitones;
+            self.follow_wheel();
+        }
     }
 
     fn prepare(&mut self, config: &ProcessConfig) {

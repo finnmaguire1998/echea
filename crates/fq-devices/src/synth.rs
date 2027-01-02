@@ -62,12 +62,14 @@ struct Wheels {
     bend: f32,
     /// From 0 to 1.
     modulation: f32,
+    /// How far the song is tuned from A = 440 Hz, in semitones.
+    tuning: f32,
 }
 
 impl Wheels {
     /// How far notes are bent, in semitones.
     fn semitones(&self, values: &Values) -> f32 {
-        self.bend * values.get(BEND_RANGE).round()
+        self.bend * values.get(BEND_RANGE).round() + self.tuning
     }
 
     /// The vibrato that is added, in semitones.
@@ -201,6 +203,13 @@ impl Synth {
 impl Device for Synth {
     fn descriptor(&self) -> Arc<DeviceDescriptor> {
         Arc::clone(&self.descriptor)
+    }
+
+    fn set_tuning(&mut self, semitones: f32) {
+        if semitones.is_finite() {
+            self.wheels.tuning = semitones;
+            self.move_wheels();
+        }
     }
 
     fn prepare(&mut self, config: &ProcessConfig) {

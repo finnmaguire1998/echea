@@ -302,6 +302,8 @@ struct Member {
     wait: u32,
     /// Those of the instrument.
     controls: Controls,
+    /// How far the instrument was last told to tune, in semitones.
+    tuning: f32,
     /// The part of a sound that the instrument has.
     sample: Option<Sample>,
     /// The recordings that the instrument has, if it is made of them.
@@ -693,12 +695,23 @@ impl Band {
         let mut controlled = true;
         let silent = song.silent_effects();
         let samples_per_step = samples_per_tick * TICKS_PER_SIXTEENTH as f64;
+        // Exactly 0 at 440 Hz, so that nothing is sent and nothing changes.
+        let tuning = (song.tuning() / Song::USUAL_TUNING).log2() * 12.0;
         let tracks = self.members.iter_mut();
         for member in tracks.filter(|member| !member.leaving) {
             let player = &mut member.player;
             controlled &= player.set_phrase_speed(samples_per_step).is_ok();
             member.stops_phrase = member.stops_phrase && player.stop_phrase().is_err();
             controlled &= !member.stops_phrase;
+            // Before any note of a sound that is tried. Drums on pads have their own players,
+            // which are not told.
+            if member.tuning != tuning {
+                let sent = player.set_tuning(tuning).is_ok();
+                controlled &= sent;
+                if sent {
+                    member.tuning = tuning;
+                }
+            }
             let mut notes = if let Some(id) = member.track {
                 let Some(track) = song.track(id) else {
                     continue;
@@ -1520,6 +1533,7 @@ impl Band {
                 (align_id, Box::new(align)),
             ],
             controls: new_controls(&player_controls.descriptor().parameters),
+            tuning: 0.0,
             sample: None,
             recordings: None,
             rack: None,

@@ -216,6 +216,8 @@ pub struct Recorded {
     values: Values,
     /// Where the pitch wheel is, from -1 to 1.
     bend: f32,
+    /// How far the song is tuned from A = 440 Hz, in semitones.
+    tuning: f32,
     voices: Voices,
     recordings: Option<Recordings>,
     /// Made by `prepare`.
@@ -242,6 +244,7 @@ impl Recorded {
             descriptor: Arc::new(descriptor),
             values,
             bend: 0.0,
+            tuning: 0.0,
             voices: Voices::new(),
             recordings: None,
             playing: None,
@@ -261,14 +264,25 @@ impl Recorded {
         }
     }
 
+    /// How far notes are bent, in semitones.
+    fn semitones(&self) -> f32 {
+        self.bend * BEND_RANGE + self.tuning
+    }
+
+    /// Starts gliding to where the pitch wheel and the tuning are now.
+    fn follow_wheel(&mut self) {
+        let semitones = self.semitones();
+        if let Some(playing) = &mut self.playing {
+            playing.set_bend(semitones);
+        }
+    }
+
     fn handle(&mut self, event: DeviceEvent) {
         match event {
             DeviceEvent::SetParameter { id, value } => self.set(id, value),
             DeviceEvent::Bend { amount } if amount.is_finite() => {
                 self.bend = amount.clamp(-1.0, 1.0);
-                if let Some(playing) = &mut self.playing {
-                    playing.set_bend(self.bend * BEND_RANGE);
-                }
+                self.follow_wheel();
             }
             // There is no vibrato for the modulation wheel to add to.
             DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
@@ -313,6 +327,7 @@ impl Recorded {
     }
 
     fn start(&mut self, key: NoteKey, pitch: u8, velocity: u8) {
+        let bend = self.semitones();
         let (Some(playing), Some(recordings)) = (&mut self.playing, &self.recordings) else {
             return;
         };
@@ -320,7 +335,7 @@ impl Recorded {
             return;
         };
         playing.free_silent(&mut self.voices);
-        let (values, bend) = (&self.values, self.bend * BEND_RANGE);
+        let values = &self.values;
         let loudness = playing.loudness();
         self.voices
             .note_on(key, pitch, velocity, &loudness, |change| match change {
@@ -390,9 +405,16 @@ impl Device for Recorded {
         Arc::clone(&self.descriptor)
     }
 
+    fn set_tuning(&mut self, semitones: f32) {
+        if semitones.is_finite() {
+            self.tuning = semitones;
+            self.follow_wheel();
+        }
+    }
+
     fn prepare(&mut self, config: &ProcessConfig) {
         self.voices.reset();
-        let bend = self.bend * BEND_RANGE;
+        let bend = self.semitones();
         let playing = Playing::new(config.sample_rate, &self.values, bend);
         self.playing = Some(Box::new(playing));
     }
