@@ -141,6 +141,8 @@ pub enum ActionId {
     Export,
     StartEmpty,
     Find,
+    /// Show the card of what is new in this version.
+    WhatsNew,
     SendFeedback,
     ShowNotes,
     ShowSound,
@@ -282,6 +284,7 @@ pub fn all() -> Vec<ActionId> {
         Export,
         StartEmpty,
         Find,
+        WhatsNew,
         SendFeedback,
         ShowNotes,
         ShowSound,
@@ -436,6 +439,7 @@ impl ActionId {
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
+            Self::WhatsNew => "help.whats_new",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -624,7 +628,7 @@ impl ActionId {
             | Self::WindowZoomReset
             | Self::Theme(_)
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback => "Help",
+            Self::SendFeedback | Self::WhatsNew => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -710,6 +714,7 @@ impl ActionId {
             Self::Export => "wav bounce render mixdown",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::WhatsNew => "help new version changes update release",
             Self::SendFeedback => "help bug report broken idea question contact email",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
@@ -1377,6 +1382,7 @@ mod tests {
             "song.export",
             "song.start_empty",
             "view.find",
+            "help.whats_new",
             "help.feedback",
             "view.notes",
             "view.sound",

@@ -253,6 +253,7 @@ A second app beside Echea. Its name is a working one.
 - Three themes: Charcoal, Black and Light, chosen from View in the Mac's menu bar or from Find.
 - The usual File, Edit, View, Window and Help menus in the Mac's menu bar, with their shortcuts.
 - "About Echea", in the Echea menu, says which version and build you have, what the app is and its licence, with links to the website, the source code and the licences of the libraries inside it.
+- The first time you open a new version, a small card names up to three things that are new, each with a button that shows it. Help, then "What's new", or Find, brings it back with a link to every change.
 - Drag the line above the Notes and Sound tabs to share out the height.
 - Open the Mixer in a window of its own, beside the song or on another screen. Close it, or press ⌘W there, to put the Mixer back in its tab.
 - The app follows your Mac's setting for less movement.

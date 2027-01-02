@@ -79,6 +79,7 @@ mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
+mod whats_new;
 mod windows;
 
 use std::{
@@ -718,6 +719,23 @@ impl App {
     }
 }
 
+/// Opens one of the app's own web pages in the browser.
+#[cfg(target_os = "macos")]
+fn open_page(address: &'static str) {
+    // On its own thread, which waits for the program so that it does not stay behind.
+    let open = move || {
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg(address)
+            .status();
+    };
+    // If no thread can start, nothing opens.
+    let _ = thread::Builder::new().name("fq-open-page".into()).spawn(open);
+}
+
+/// Other systems cannot open a page yet.
+#[cfg(not(target_os = "macos"))]
+fn open_page(_: &'static str) {}
+
 /// What having more than one window adds.
 impl App {
     /// Passes on input from one of the windows.
@@ -924,6 +942,9 @@ impl ApplicationHandler<Message> for App {
             self.studio.mail_opened(opened);
             self.show_change();
         }
+        if let Some(address) = self.studio.take_link() {
+            open_page(address);
+        }
         self.show_title();
         #[cfg(target_os = "macos")]
         self.show_menus();
@@ -967,6 +988,10 @@ fn run() -> Result<(), String> {
         WindowClipboard::default(),
         options.folder.as_deref(),
     );
+    // The smoke test's window is gone before anyone could read it.
+    if !options.smoke_test {
+        studio.open_version(env!("CARGO_PKG_VERSION"));
+    }
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));

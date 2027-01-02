@@ -125,6 +125,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The card of what is new, in the bottom right corner.
+    pub news: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -149,6 +151,7 @@ pub struct Shell {
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
+    news_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The width the user chose for it. What is shown can be less.
@@ -180,6 +183,7 @@ impl Shell {
             finder_open: false,
             packs_open: false,
             feedback_open: false,
+            news_open: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
@@ -229,6 +233,15 @@ impl Shell {
 
     pub fn set_feedback_open(&mut self, open: bool) {
         self.feedback_open = open;
+    }
+
+    /// Whether `Parts::news` shows.
+    pub fn is_news_open(&self) -> bool {
+        self.news_open
+    }
+
+    pub fn set_news_open(&mut self, open: bool) {
+        self.news_open = open;
     }
 
     /// Which panel to show.
@@ -544,6 +557,13 @@ impl Widget for Shell {
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
             ctx.place_child(parts.context, x, y);
+            if self.news_open {
+                let room = Size::new(max.w - 2.0 * MARGIN, height - MARGIN);
+                let size = ctx.layout_child(parts.news, room);
+                let x = max.w - MARGIN - size.w;
+                let y = max.h - STATUS_HEIGHT - MARGIN - size.h;
+                ctx.place_child(parts.news, x, y);
+            }
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);
                 ctx.place_child(parts.finder, 0.0, 0.0);

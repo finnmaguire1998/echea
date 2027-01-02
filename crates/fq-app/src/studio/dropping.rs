@@ -82,6 +82,7 @@ impl<O: Output> Studio<O> {
         if self.waits_for_answer() {
             return;
         }
+        self.dismiss_news();
         let over = self.over(point);
         // A pack is added to the instruments, wherever it is dropped.
         let is_pack = |path: &PathBuf| {

@@ -111,6 +111,9 @@ mod tracks;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;
+mod whats_new;
+#[cfg(test)]
+mod whats_new_tests;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items};
 use go_to::{Going, Position};
@@ -232,6 +235,8 @@ struct Ids {
     start_empty: WidgetId,
     /// Chooses the sound output.
     output: WidgetId,
+    /// The card of what is new.
+    news: WidgetId,
     /// Opens the box that finds actions.
     find: WidgetId,
     finder: WidgetId,
@@ -300,6 +305,7 @@ impl Ids {
             context: self.context,
             start_empty: self.start_empty,
             output: self.output,
+            news: self.news,
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
@@ -439,6 +445,7 @@ pub struct Studio<O> {
     has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    news: whats_new::WhatsNew,
 }
 
 impl<O: Output> Studio<O> {
@@ -468,6 +475,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut news = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -556,6 +564,7 @@ impl<O: Output> Studio<O> {
             status: tree.add(root, Label::new("")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
+            news: news.insert(crate::whats_new::Card::add(&mut tree, root)).id,
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
@@ -647,6 +656,7 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            news: whats_new::WhatsNew::new(news.expect("the card was just added")),
             has_address: crate::feedback::has_address(),
             mail: None,
         };
@@ -853,6 +863,9 @@ impl<O: Output> Studio<O> {
             self.silence();
             return true;
         }
+        if self.leaves_news(event) {
+            return true;
+        }
         // A held key carries on with the same undo step. So does a drag,
         // whatever else arrives before it ends, such as scrolling.
         let continues = matches!(
@@ -937,6 +950,10 @@ impl<O: Output> Studio<O> {
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
+            if self.answer_news(id, &action, text) {
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.reshape.asked(id, &action, self.reshaping.tool) {
                 self.follow_reshape(asked);
                 // So that Space still plays.
@@ -2253,6 +2270,7 @@ impl<O: Output> Studio<O> {
             let button = self.tree.get_mut(self.ids.export);
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
+        changed |= self.follow_news();
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
