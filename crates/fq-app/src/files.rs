@@ -33,6 +33,8 @@ const NOT_KEPT: &str = "Saved, but the earlier save of this song could not be ke
 /// Holds the path of the last song that was saved or opened. It is empty if there
 /// is none, and missing if nobody has made or opened anything here yet.
 const LAST_SONG: &str = "last-song.txt";
+/// The folder, among the app's own files, of the song that New copies.
+const START_SONG: &str = "Starting song.echea";
 /// How songs ended when the app was called Freequency. They are left as they are.
 const OLD_EXTENSION: &str = "freeq";
 const FROM_BEFORE: &str = "This song was saved before the app was renamed, and songs ending in \
@@ -40,6 +42,7 @@ const FROM_BEFORE: &str = "This song was saved before the app was renamed, and s
 
 /// The ending of a sound file's name.
 const SOUND: &str = "wav";
+const MIDI: &str = "mid";
 /// What to say if exporting would replace a file that the user was not asked about.
 pub const NAME_TAKEN: [&str; 2] = [
     "A file with this name already exists",
@@ -64,6 +67,8 @@ pub enum Request {
     ChooseSoundFolder,
     /// Let the user choose a file of recorded instruments. Reply with its path.
     ChoosePack,
+    /// Let the user choose a MIDI file. Reply with its path.
+    ChooseMidi,
     /// Ask a question. Reply with the number of a button.
     Ask {
         title: String,
@@ -108,6 +113,9 @@ enum Waiting {
     Sounds(Option<Over>),
     SoundFolder,
     Pack,
+    Midi,
+    /// Where to save this MIDI file.
+    MidiPlace(Vec<u8>),
     /// Whether to save first.
     Save(Next),
     /// Whether to restore unsaved edits.
@@ -166,6 +174,9 @@ pub struct Files {
     recent: Vec<PathBuf>,
     /// The recent song to open.
     chosen_recent: Option<PathBuf>,
+    /// Whether a starting song is kept. Kept here so that the menus do not look on the disk
+    /// each time.
+    has_start: bool,
     /// The last song, until the questions from the start have been answered.
     reopen: Option<PathBuf>,
     /// There is no [`LAST_SONG`], so the starter loop is the song to show.
@@ -178,6 +189,10 @@ pub struct Files {
     chosen_sounds: Option<(Vec<PathBuf>, Option<Over>)>,
     sound_folder: Option<PathBuf>,
     pack: Option<PathBuf>,
+    /// The MIDI file that the user chose, until it is taken.
+    midi: Option<PathBuf>,
+    /// The name of the MIDI file that was just saved, until that has been said.
+    midi_saved: Option<String>,
     waiting: Option<Waiting>,
     requests: VecDeque<Request>,
     disk: Disk,
@@ -210,6 +225,7 @@ impl Files {
             own_folder: folder.map(Path::to_owned),
             recent: recent_file::load(folder),
             chosen_recent: None,
+            has_start: folder.is_some_and(|folder| is_there(&folder.join(START_SONG))),
             reopen: None,
             first_time: false,
             is_starter: false,
@@ -217,6 +233,8 @@ impl Files {
             chosen_sounds: None,
             sound_folder: None,
             pack: None,
+            midi: None,
+            midi_saved: None,
             waiting: None,
             requests: VecDeque::new(),
             disk: Disk::new(),
@@ -303,6 +321,97 @@ impl Files {
     /// Reads the list again, because another window may have changed it.
     pub fn look_for_recent(&mut self) {
         self.recent = recent_file::load(self.own_folder.as_deref());
+        let start = self.start_place();
+        self.has_start = start.is_some_and(|place| is_there(&place));
+    }
+
+    /// Whether New copies a song that the user chose.
+    pub fn has_start(&self) -> bool {
+        self.has_start
+    }
+
+    fn start_place(&self) -> Option<PathBuf> {
+        Some(self.own_folder.as_ref()?.join(START_SONG))
+    }
+
+    /// Keeps a copy of this song and its sounds, for New to copy from now on. Returns what to
+    /// say, if it worked. If not, the user has been told.
+    pub fn use_for_new(&mut self, song: &Song) -> Option<&'static str> {
+        if self.waiting.is_some() {
+            return None;
+        }
+        let Some(place) = self.start_place() else {
+            self.tell(
+                "The starting song could not be kept",
+                "Echea has nowhere to keep its own files.",
+            );
+            return None;
+        };
+        if let Err(error) = keep_copy(&place, song, self.media().as_ref()) {
+            self.tell("The starting song could not be kept", &error.to_string());
+            return None;
+        }
+        self.has_start = true;
+        Some("New songs will start from this one.")
+    }
+
+    /// Gives up the starting song. Returns what to say, if it worked. If not, the user has
+    /// been told.
+    pub fn start_blank(&mut self) -> Option<&'static str> {
+        if self.waiting.is_some() {
+            return None;
+        }
+        match fs::remove_dir_all(self.start_place()?) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                self.tell("The starting song could not be removed", &error.to_string());
+                None
+            }
+            _ => {
+                self.has_start = false;
+                Some("New songs will start blank.")
+            }
+        }
+    }
+
+    /// Shows a new song: a copy of the starting one, if there is one that can be used.
+    fn begin_new(&mut self) -> Song {
+        self.end_first_time();
+        self.forget_current();
+        self.identity = Identity::new(SystemTime::now());
+        let kept = self.start_place().filter(|place| is_there(place));
+        self.has_start = kept.is_some();
+        match kept.as_deref().map(Project::read_saved) {
+            Some(Ok(opened)) if opened.problems.is_empty() => {
+                // As if it had just been saved, so there is nothing to lose until someone
+                // changes it.
+                let song = opened.song;
+                if self.make_untitled(song.clone())
+                    && let Some(project) = &mut self.project
+                {
+                    // If this fails, recording the edits tries again, and says why.
+                    let _ = project.take_sounds(&song, &opened.media);
+                } else {
+                    self.sounds = Some(opened.media);
+                }
+                song
+            }
+            other => {
+                let song = Song::default();
+                self.start_untitled(&song, None);
+                let why = match other {
+                    Some(Ok(opened)) => Some(opened.problems.join("\n")),
+                    Some(Err(error)) => Some(error.to_string()),
+                    None => None,
+                };
+                if let Some(why) = why {
+                    self.tell(
+                        "Your starting song could not be used",
+                        &format!("This new song is empty instead.\n\n{why}"),
+                    );
+                }
+                song
+            }
+        }
     }
 
     /// Empties the list of recent songs. No song is touched.
@@ -521,13 +630,63 @@ impl Files {
         self.chosen_sounds.take()
     }
 
+    /// Asks for a MIDI file. Does nothing if something else is being asked.
+    pub fn ask_for_midi(&mut self) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::Midi);
+            self.requests.push_back(Request::ChooseMidi);
+        }
+    }
+
+    /// The MIDI file that was chosen, once.
+    pub fn take_midi(&mut self) -> Option<PathBuf> {
+        self.midi.take()
+    }
+
+    /// Asks where to save this MIDI file. Does nothing if something else is being asked.
+    pub fn ask_where_to_save_midi(&mut self, name: &str, file: Vec<u8>) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::MidiPlace(file));
+            // These two have a meaning of their own in a file's name.
+            let name = name.replace(['/', ':'], "-");
+            self.requests.push_back(Request::ChoosePlace {
+                name: format!("{name}.{MIDI}"),
+                extension: MIDI,
+            });
+        }
+    }
+
+    /// The name of the MIDI file that was just saved, once.
+    pub fn take_midi_saved(&mut self) -> Option<String> {
+        self.midi_saved.take()
+    }
+
+    fn save_midi(&mut self, chosen: PathBuf, file: &[u8]) {
+        let Some(place) = self.checked_place(chosen, MIDI) else {
+            return;
+        };
+        match export::write_whole(&place, file) {
+            Ok(()) => {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                self.midi_saved = Some(name.into_owned());
+            }
+            Err(error) => self.tell("The MIDI file could not be saved", &format!("{error}.")),
+        }
+    }
+
     /// Whether the user has something to answer or read first.
     pub fn is_asking(&self) -> bool {
         self.waiting.is_some()
     }
 
     fn export_to(&mut self, chosen: PathBuf) {
-        let place = with_extension(chosen.clone(), SOUND);
+        self.export_place = self.checked_place(chosen, SOUND);
+    }
+
+    /// Where a new file with this ending can go. If it cannot go where the user chose, they
+    /// have been told.
+    fn checked_place(&mut self, chosen: PathBuf, ending: &str) -> Option<PathBuf> {
+        let place = with_extension(chosen.clone(), ending);
         if is_in_project(&place) {
             self.tell(
                 "Choose another place",
@@ -538,8 +697,9 @@ impl Files {
             let [title, detail] = NAME_TAKEN;
             self.tell(title, detail);
         } else {
-            self.export_place = Some(place);
+            return Some(place);
         }
+        None
     }
 
     /// Records edits, in the order they were made. `song` already has them.
@@ -628,6 +788,8 @@ impl Files {
                 }
             }
             (Waiting::ExportPlace, Reply::Path(Some(path))) => self.export_to(path),
+            (Waiting::MidiPlace(file), Reply::Path(Some(path))) => self.save_midi(path, &file),
+            (Waiting::Midi, Reply::Paths(paths)) => self.midi = paths.into_iter().next(),
             (Waiting::SoundFolder, Reply::Path(Some(path))) => self.sound_folder = Some(path),
             (Waiting::Pack, Reply::Path(Some(path))) => self.pack = Some(path),
             (Waiting::Sounds(over), Reply::Paths(paths)) if !paths.is_empty() => {
@@ -683,14 +845,7 @@ impl Files {
 
     fn go_on(&mut self, next: Next) -> Option<Song> {
         match next {
-            Next::New => {
-                self.end_first_time();
-                self.forget_current();
-                self.identity = Identity::new(SystemTime::now());
-                let song = Song::default();
-                self.start_untitled(&song, None);
-                Some(song)
-            }
+            Next::New => Some(self.begin_new()),
             Next::Open => {
                 // The current song stays until another one has been opened.
                 self.waiting = Some(Waiting::Project);
@@ -1122,6 +1277,42 @@ impl Files {
             "Changes are not safe from a crash until you save: {error}."
         ));
     }
+}
+
+/// Whether anything has this name.
+fn is_there(place: &Path) -> bool {
+    place.symlink_metadata().is_ok()
+}
+
+/// Puts a copy of the song and its sounds at `place`. A copy that is there already is only
+/// replaced once the new one is whole.
+fn keep_copy(place: &Path, song: &Song, sounds: Option<&Media>) -> Result<(), OpenError> {
+    // Each window makes its own, so that two never write the same files.
+    let beside = |ending: &str| {
+        let mut name = place.as_os_str().to_owned();
+        name.push(format!(".{ending}-{}", std::process::id()));
+        PathBuf::from(name)
+    };
+    let (new, old) = (beside("new"), beside("old"));
+    let _ = fs::remove_dir_all(&new);
+    let _ = fs::remove_dir_all(&old);
+    let identity = Identity::new(SystemTime::now());
+    if let Err(error) = Project::create(&new, song, &identity, sounds) {
+        let _ = fs::remove_dir_all(&new);
+        return Err(error);
+    }
+    let had = is_there(place);
+    if had {
+        fs::rename(place, &old)?;
+    }
+    if let Err(error) = fs::rename(&new, place) {
+        if had {
+            let _ = fs::rename(&old, place);
+        }
+        return Err(error.into());
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
 }
 
 /// The name of the disk that a path is on, if that disk is not connected. The Mac puts

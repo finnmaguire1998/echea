@@ -20,6 +20,7 @@ use crate::{
 
 mod boxes;
 pub mod curves;
+pub mod intervals;
 pub mod melody;
 pub mod movements;
 pub mod ornaments;
@@ -80,6 +81,7 @@ pub struct Widgets {
     pub movements: movements::Controls,
     pub melody: melody::Controls,
     pub rhythms: rhythms::Controls,
+    pub intervals: intervals::Controls,
     pub dice: WidgetId,
     pub reset: WidgetId,
     pub cancel: WidgetId,
@@ -103,6 +105,8 @@ pub struct Fits {
     pub brightens: bool,
     /// Whether the part has a key.
     pub keyed: bool,
+    /// How many steps of Add notes make an octave.
+    pub octave: i32,
 }
 
 impl Fits {
@@ -114,7 +118,7 @@ impl Fits {
             _ if self.notes == 0 => false,
             ToolKind::Strum => !self.drums && self.chords,
             ToolKind::Slide => !self.drums && self.apart,
-            ToolKind::Vary => self.drums,
+            ToolKind::Vary | ToolKind::DrumFill => self.drums,
             _ => !self.drums || kind.works_on_drums(),
         }
     }
@@ -133,6 +137,7 @@ impl Widgets {
                 apart: true,
                 brightens: true,
                 keyed: true,
+                octave: 12,
             }),
         );
         let scroll = tree.add(panel, ScrollArea::new("Tool settings"));
@@ -157,6 +162,7 @@ impl Widgets {
             movements: movements::Controls::new(tree, controls),
             melody: melody::Controls::new(tree, controls),
             rhythms: rhythms::Controls::new(tree, controls),
+            intervals: intervals::Controls::new(tree, controls),
             dice: tree.add(controls, dice_button()),
             reset: tree.add(panel, button("Reset", false)),
             cancel: tree.add(panel, button("Cancel", true)),
@@ -182,6 +188,7 @@ impl Widgets {
             || self.movements.is_control(id)
             || self.melody.is_control(id)
             || self.rhythms.is_control(id)
+            || self.intervals.is_control(id)
     }
 
     /// The drums that Spread can be given, as pitch and name.
@@ -243,8 +250,11 @@ impl Widgets {
             Some(Tool::Melody(melody)) => {
                 ids.extend(self.melody.show(tree, melody, fits));
             }
-            Some(tool @ (Tool::Spread(_) | Tool::Vary(_))) => {
+            Some(tool @ (Tool::Spread(_) | Tool::Vary(_) | Tool::DrumFill(_))) => {
                 ids.extend(self.rhythms.show(tree, tool));
+            }
+            Some(tool @ Tool::AddNotes(_)) => {
+                ids.extend(self.intervals.show(tree, tool, fits));
             }
             Some(Tool::Backwards | Tool::UpsideDown) | None => {}
         }
@@ -269,7 +279,8 @@ impl Widgets {
             let ornaments = patterns.or_else(|| self.ornaments.set(id, action, tool));
             let movements = ornaments.or_else(|| self.movements.set(id, action, tool));
             let melody = movements.or_else(|| self.melody.set(id, action, tool));
-            melody.or_else(|| self.rhythms.set(id, action, tool))
+            let rhythms = melody.or_else(|| self.rhythms.set(id, action, tool));
+            rhythms.or_else(|| self.intervals.set(id, action, tool))
         };
         if let Some(tool) = tool.and_then(set) {
             return Some(Asked::Set(tool));

@@ -12,6 +12,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Make a new song (⌘N), open one (⌘O), save it (⌘S) or save it under another name (⇧⌘S).
 - File, then "Open Recent", or typing a song's name in Find, opens one of the last ten songs you opened or saved. "Clear this list" empties the list and touches no song.
 - A song is saved as a folder ending in `.echea`.
+- "Use this song for new songs", in the song menu, the File menu or Find, keeps a copy of the song and its sounds. New then starts from that copy, until you choose "Start new songs blank again".
 - Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
 - The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
 - Each save that changes something keeps the song as it was before, up to 10 times. "Earlier saves", in the song menu or in Find, lists them by date and time. The one you choose opens as an unsaved song, with its sounds.
@@ -24,6 +25,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+
+## MIDI files
+
+- Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.
+- "Save clip as MIDI file…" and "Save song as MIDI file…" write the notes as they are heard. Pedal and wheel movements are left out.
+- A file that cannot be used, or would need more than 16 tracks, leaves the song as it was, and the app says why.
 
 ## Export
 
@@ -118,6 +125,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Write a new melody in the part's key, on an empty part or over the chosen notes. Set how high and low, how short and long, how loud and how full it is, and press Dice for another.
 - On a drum track, Spread writes one drum's hits as evenly as the grid allows (1 to 32 hits over 2 to 32 steps, which you can turn), even on an empty clip.
 - Vary makes another version of a beat. Hits on the main beats stay where they are, How much goes from a little to a lot, and Dice gives another.
+- Fill makes the last beat or bar of a drum part busier, with new hits that grow louder. Dice gives another fill, and with hits chosen only their drums are filled.
+- Add a second note above or below each one, up to two octaves away, at a loudness of its own. In a part with a key, it counts in steps of the key.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
 - Hear a note as you add or move it.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
@@ -178,8 +187,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - A new drum track has sixteen pads, with a drum on six of them. Add more drums to the empty ones, and use the arrows to reach further pads.
 - Give each pad its own effects, volume and pan. Mute it, or hear it alone.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
-- Drag a pad to move it, or to swap it with another. Its notes go with it.
-- Right-click a pad to rename it, change its colour or remove it.
+- Drag a pad to move it, or to swap it with another. Its notes go with it. From the keyboard, hold ⌥ and press an arrow, or find "Move the pad".
+- Right-click a pad to rename it, change its colour or remove it. Find also changes the colour of the chosen pad.
 - Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.

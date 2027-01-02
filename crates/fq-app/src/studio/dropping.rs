@@ -80,10 +80,18 @@ impl<O: Output> Studio<O> {
             ending.is_some_and(|ending| ending.eq_ignore_ascii_case("zip"))
         };
         let (packs, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_pack);
-        let only_packs = paths.is_empty() && !packs.is_empty();
+        let (midi, paths): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|path| drop::is_midi(path));
+        let only_others = paths.is_empty() && !(packs.is_empty() && midi.is_empty());
         packs.into_iter().for_each(|pack| self.packs.add(pack));
-        if !only_packs {
+        if !only_others {
             self.use_files(&drop::Files::new(paths), over);
+        }
+        let track = over.map(|over| match over {
+            Over::Track(id) | Over::Pad(id, _) => id,
+        });
+        for path in midi {
+            self.import_midi(&path, track);
         }
         self.refresh();
     }

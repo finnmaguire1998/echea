@@ -478,6 +478,7 @@ fn every_action_but_the_fixed_ones_can_have_other_keys() {
     ];
     let mut expected = vec![ActionId::Play, ActionId::PlayOn];
     expected.extend(notes.map(ActionId::Note));
+    expected.extend(crate::pads::Way::ALL.map(ActionId::MovePad));
     assert_eq!(fixed, expected);
 }
 
