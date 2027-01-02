@@ -241,6 +241,11 @@ impl Recorder {
         self.takes.last().is_some_and(|take| take.stop.is_none())
     }
 
+    /// Whether a key is still down whose note began before this time round.
+    pub fn holds_before(&self, pass: i64) -> bool {
+        self.held.iter().any(|held| held.note.pass < pass)
+    }
+
     /// Whether a recorded note or movement has not finished yet.
     pub fn is_holding(&self) -> bool {
         !(self.held.is_empty() && self.early.is_empty())

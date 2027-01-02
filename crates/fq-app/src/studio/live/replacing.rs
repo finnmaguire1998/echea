@@ -158,7 +158,7 @@ impl<O: Output> Studio<O> {
                 commands.extend(self.old_removals(passing.track, std::slice::from_ref(&just)));
                 changed |= self.replace_with(passing.pass, &commands);
             }
-            let total = total.unwrap_or_else(|| {
+            let end = total.unwrap_or_else(|| {
                 let ahead = place.map_or(0, |place| forward(passing.tick, place, repeat));
                 // Far ahead means that the playhead is in fact a little behind.
                 let is_behind = repeat.on && ahead > repeat.length / 2;
@@ -166,27 +166,38 @@ impl<O: Output> Studio<O> {
             });
             // Once round the loop, only new notes are left.
             let once = repeat.on.then(|| passing.from + repeat.length);
-            let limit = passing.end.or(once).unwrap_or(i64::MAX);
-            let ticks = total.min(limit) - passing.total;
-            if ticks <= 0 {
-                continue;
-            }
-            let (places, tick) = passed(passing.tick, ticks, repeat);
-            for range in places {
-                let round = repeat.on && range.end == repeat.start + repeat.length;
-                let commands = self.old_removals(passing.track, std::slice::from_ref(&range));
+            let end = end.min(passing.end.or(once).unwrap_or(i64::MAX));
+            // The next time round is a new undo step, so it waits until every note of the one
+            // before is in the song. At the end, nothing waits.
+            while end > passing.total && (total.is_some() || !self.waits_for_notes(passing.pass)) {
+                // One time round at a go.
+                let loop_end = repeat.start + repeat.length;
+                let mut ticks = end - passing.total;
+                if repeat.on && passing.tick < loop_end {
+                    ticks = ticks.min(loop_end - passing.tick);
+                }
+                let (places, tick) = passed(passing.tick, ticks, repeat);
+                let round = repeat.on && passing.tick + ticks == loop_end;
+                let commands = self.old_removals(passing.track, &places);
                 changed |= self.replace_with(passing.pass, &commands);
                 if round && passing.end.is_none() {
                     passing.pass.pass += 1;
                 }
+                (passing.tick, passing.total) = (tick, passing.total + ticks);
             }
-            (passing.tick, passing.total) = (tick, passing.total + ticks);
         }
         self.live.replacing.tracks = tracks;
         if changed {
             self.show_notes();
         }
         changed
+    }
+
+    /// Whether a note from before this time round is still to be added.
+    fn waits_for_notes(&self, pass: Pass) -> bool {
+        let finished = self.live.finished.iter();
+        let earlier = |other: Pass| other.run == pass.run && other.pass < pass.pass;
+        finished.map(|(other, _)| *other).any(earlier) || self.live.recorder.holds_before(pass.pass)
     }
 
     fn old_removals(&self, track: TrackId, places: &[Range<i64>]) -> Vec<Command> {

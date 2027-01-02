@@ -4485,6 +4485,8 @@ mod tests {
             }
             // Some of the time the keys rub out, and are silent.
             controls.set_rubbing(i % 7 < 3).unwrap();
+            // And some of the time they replace the song.
+            controls.set_replacing(i % 5 < 3).unwrap();
             // This checks that the heap is not used.
             run(&mut player, 240, 240);
         }

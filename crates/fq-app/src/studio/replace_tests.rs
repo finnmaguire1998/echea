@@ -169,3 +169,23 @@ fn the_menu_beside_record_chooses_what_happens_to_old_notes() {
     t.choose(menu, lengths);
     assert!(!t.studio.record_replaces);
 }
+
+#[test]
+fn a_note_held_across_the_loop_end_still_leaves_one_undo_for_each_time_round() {
+    let mut t = replacing(&[2, 8, 29]);
+    let before: Vec<_> = t.studio.song().notes().collect();
+    t.shortcut('r');
+    t.wait(6 * STEP);
+    t.tap('a');
+    t.wait(22 * STEP);
+    // Down at step 30, and up again 4 steps later, in the second time round.
+    t.play('s');
+    t.wait(4 * STEP);
+    t.lift('s');
+    t.wait(4 * STEP);
+    t.shortcut('r');
+    t.wait(STEP);
+    assert!(t.undo());
+    assert!(t.undo());
+    assert_eq!(t.studio.song().notes().collect::<Vec<_>>(), before);
+}
