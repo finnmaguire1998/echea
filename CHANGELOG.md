@@ -48,6 +48,9 @@ The first version. It runs on macOS.
 - Click low on an on-screen key or drum pad to play loudly, and high to play softly. Choose **Loudness from where I click** in Find to switch this off.
 - Connect a knob that turns without end, and connect a keyboard's buttons to Play, Record and Loop. **Connected knobs and buttons** lists every link and sets how far each knob goes.
 - Play more softly or harder from the computer's keys.
+- Press Record and let the song wait, so that your first note starts it.
+- Play the song at 90%, 75% or half speed without changing its tempo.
+- Have the metronome click between the beats, and choose which beats are strong.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
 - Add a second note above or below each one, for octaves, fifths and thirds.
