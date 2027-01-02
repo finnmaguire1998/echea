@@ -587,7 +587,8 @@ impl<O: Output> Studio<O> {
             }
             self.let_go_of_rubbing();
             self.live.song_stops();
-            self.sound.set_playing(Some(at), self.history.song());
+            let from = self.heard_from(at);
+            self.sound.set_playing(Some(from), self.history.song());
         }
     }
 
@@ -595,6 +596,29 @@ impl<O: Output> Studio<O> {
     pub(super) fn start_place(&self) -> i64 {
         let cursor = self.tracks.list.timeline().cursor();
         if self.plays_from(cursor) { cursor } else { 0 }
+    }
+
+    /// Where the song starts to play, so that what is written at this tick comes first. Swing
+    /// never takes it out of the loop, or past the start of a clip of sound, which has no swing.
+    pub(super) fn heard_from(&self, at: i64) -> i64 {
+        let LoopRange { start, length, on } = self.song().loop_range();
+        let repeats = |at: i64| on && (start..start + length).contains(&at);
+        let heard = self.song().swing().heard(at);
+        let sounds = self.song().tracks().flat_map(|(_, t)| t.sound_clips());
+        let starts = sounds.map(|(_, clip)| clip.times.start);
+        let first = starts.filter(|start| (at..heard).contains(start)).min();
+        let heard = first.unwrap_or(heard);
+        if repeats(at) == repeats(heard) {
+            heard
+        } else {
+            at
+        }
+    }
+
+    /// Where the song is, while it plays: the place in the timeline of what is heard now.
+    pub(super) fn playing_at(&self) -> Option<i64> {
+        let swing = self.song().swing();
+        self.sound.position().map(|heard| swing.written(heard))
     }
 
     /// Whether this is before the end of the song, or inside the loop.
