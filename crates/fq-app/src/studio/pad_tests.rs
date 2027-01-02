@@ -1,6 +1,6 @@
 //! Uses the pads of a drum rack as a person would.
 
-use fq_devices::{drum_kit, echo};
+use fq_devices::{drum_kit, echo, one_drum};
 use fq_model::{Chain, Command, ControlId, Effect, PadInfo, Track};
 use fq_ui::{menu::MenuButton, text_field::TextField, tree::Modifiers};
 
@@ -75,10 +75,14 @@ impl Test {
         self.pick_pad_item(item.unwrap());
     }
 
-    /// Puts the drum at this place of the kit on an empty pad.
+    /// Puts the drum at this place in the list on an empty pad. It opens on the first, and
+    /// the arrow keys skip the names of the groups.
     fn fill(&mut self, note: u8, drum: usize) {
         self.tap_pad(note);
-        self.pick_pad_item(drum);
+        for _ in 0..drum {
+            self.key(Key::Down);
+        }
+        self.key(Key::Enter);
     }
 
     /// Whether anything is heard, and then waits until nothing is.
@@ -146,6 +150,86 @@ fn an_empty_pad_offers_the_drums_and_plays_the_one_chosen() {
     assert_eq!(t.chosen_note(), Some(37));
     assert!(t.heard());
     t.is_one_step(&before);
+}
+
+#[test]
+fn an_empty_pad_offers_twelve_drums_in_two_groups() {
+    let t = rack();
+    let pad = t.studio.tree.get::<DrumPad>(t.pad(37)).unwrap();
+    let rows: Vec<_> = pad
+        .listed()
+        .iter()
+        .map(|item| (item.label(), item.is_disabled(), item.has_line_above()))
+        .collect();
+    let drum = |name| (name, false, false);
+    assert_eq!(
+        rows,
+        [
+            ("Main drums", true, false),
+            drum("Kick"),
+            drum("Snare"),
+            drum("Clap"),
+            drum("Closed hat"),
+            drum("Open hat"),
+            drum("Tom"),
+            ("Cymbals and percussion", true, true),
+            drum("Rim"),
+            drum("Shaker"),
+            drum("Cowbell"),
+            drum("Crash"),
+            drum("Ride"),
+            drum("Hand drum"),
+            ("Sound file…", false, true),
+        ]
+    );
+}
+
+#[test]
+fn each_new_drum_goes_on_a_pad_and_plays() {
+    for (i, drum) in one_drum::DRUMS.iter().enumerate().skip(6) {
+        let mut t = rack();
+        let before = t.studio.song().clone();
+        t.fill(37, i);
+        assert_eq!(t.info(37).unwrap().name, drum.name);
+        assert!(t.heard(), "{}", drum.name);
+        t.is_one_step(&before);
+        // From Find it goes to its own note, which is free and among the pads that show.
+        let mut t = rack();
+        t.studio.run(ActionId::AddDrum(i as u8), false, &mut t.text);
+        t.studio.refresh();
+        assert_eq!(t.info(drum.pitch).unwrap().name, drum.name);
+        assert_eq!(t.chosen_note(), Some(drum.pitch));
+    }
+}
+
+#[test]
+fn a_click_on_the_name_of_a_group_adds_nothing() {
+    let mut t = rack();
+    let before = t.studio.song().clone();
+    t.tap_pad(37);
+    let (_, popup) = t.studio.tree.popup().unwrap();
+    let point = [popup.x + 30.0, popup.y + 10.0];
+    t.drag(point, point);
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn the_list_of_drums_is_whole_in_the_smallest_window() {
+    let mut t = rack();
+    t.resize(crate::SMALLEST_WINDOW);
+    t.show_sound_tab();
+    let pad = t.pad(37);
+    t.reach(pad);
+    t.click_on(pad);
+    let (_, popup) = t.studio.tree.popup().expect("the menu is open");
+    assert!(popup.x >= 0.0 && popup.x + popup.w <= t.size.w);
+    assert!(popup.y >= 0.0 && popup.y + popup.h <= t.size.h);
+    // The last ones can be reached by scrolling, as the keyboard does.
+    for _ in 0..11 {
+        t.key(Key::Down);
+    }
+    t.key(Key::Enter);
+    assert_eq!(t.info(37).unwrap().name, "Hand drum");
 }
 
 #[test]

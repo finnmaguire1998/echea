@@ -2,6 +2,7 @@
 //!
 //! These widgets only say what someone asked for. The studio does it.
 
+use fq_devices::{drum_kit::PLACES, one_drum::DRUMS};
 use fq_gfx::{Rect, Scene, TextLayout};
 use fq_ui::{
     accesskit,
@@ -37,6 +38,36 @@ const ALL: &str = "All drums";
 
 /// What the menu of an empty pad has after the drums.
 const SOUND_FILE: &str = "Sound file…";
+
+/// What can go on an empty pad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    /// The one at this place in [`DRUMS`].
+    Drum(usize),
+    SoundFile,
+}
+
+/// The rows of the menu of an empty pad. The names of the two groups choose nothing.
+fn fills() -> impl Iterator<Item = (MenuItem, Option<Fill>)> {
+    let drums = |from: usize, to: usize| {
+        (from..to).map(|i| (MenuItem::new(DRUMS[i].name), Some(Fill::Drum(i))))
+    };
+    let group = |name: &str| MenuItem::new(name).disabled();
+    let (kit, all) = (PLACES.len(), DRUMS.len());
+    std::iter::once((group("Main drums"), None))
+        .chain(drums(0, kit))
+        .chain([(group("Cymbals and percussion").line_above(), None)])
+        .chain(drums(kit, all))
+        .chain([(
+            MenuItem::new(SOUND_FILE).line_above(),
+            Some(Fill::SoundFile),
+        )])
+}
+
+/// What this row of the menu of an empty pad puts there.
+pub fn fill_at(row: usize) -> Option<Fill> {
+    fills().nth(row)?.1
+}
 
 /// The keys that play the pads, from the bottom left, to the right and up.
 pub const LETTERS: [&str; BANK as usize] = [
@@ -148,10 +179,9 @@ pub struct DrumPad {
     letter: Option<TextLayout>,
 }
 
-fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
+fn menu_items(face: &PadFace) -> Vec<MenuItem> {
     if face.name.is_none() {
-        let items = drums.iter().chain([&SOUND_FILE]);
-        return items.map(|name| MenuItem::new(*name)).collect();
+        return fills().map(|(item, _)| item).collect();
     }
     Choice::ALL
         .iter()
@@ -179,14 +209,10 @@ fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
         .collect()
 }
 
-fn drum_names() -> [&'static str; fq_devices::drum_kit::PLACES.len()] {
-    fq_devices::drum_kit::PLACES.map(|place| place.name)
-}
-
 impl DrumPad {
     fn new(place: usize) -> Self {
         let face = PadFace::default();
-        let menu = MenuButton::new("Choose a sound", menu_items(&face, &drum_names()));
+        let menu = MenuButton::new("Choose a sound", menu_items(&face));
         Self {
             place,
             face,
@@ -227,7 +253,7 @@ impl DrumPad {
         if face == self.face {
             return false;
         }
-        let items = menu_items(&face, &drum_names());
+        let items = menu_items(&face);
         if items != self.menu.items() {
             self.menu.set_items(items);
         }

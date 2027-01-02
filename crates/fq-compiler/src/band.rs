@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
 
+use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
@@ -33,7 +34,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Sample};
-use fq_model::{DeviceId, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
@@ -284,6 +285,11 @@ struct Member {
     /// Only for a drum rack.
     rack: Option<Rack>,
     row: Row,
+    /// Those of the arpeggiator, which every track has but a drum rack. It is before the
+    /// instrument, and switched off unless the song has one.
+    note_controls: Controls,
+    /// Whether it was last told to play.
+    note_on: bool,
     /// What the player plays.
     notes: Option<Notes>,
     /// The last wish that the player was told of.
@@ -292,6 +298,11 @@ struct Member {
     leaving: bool,
     /// It belongs to a song that is not open any more, so it never comes back.
     replaced: bool,
+}
+
+/// Whether this is an effect on notes, which goes before the instrument.
+fn is_arpeggiator(effect: &Effect) -> bool {
+    effect.kind() == arpeggiator::ID
 }
 
 /// The part of a song that is played.
@@ -469,6 +480,27 @@ impl Notes {
 }
 
 impl Member {
+    /// Makes the arpeggiator agree with the track's, if it has one. Returns whether there was
+    /// room for all of it.
+    fn show_arpeggiator(&mut self, effect: Option<&Effect>) -> bool {
+        let player = &mut self.player;
+        // The controls go first, so that its first note is right.
+        if let Some(effect) = effect {
+            let send = |id, value| player.set_note_parameter(id, value).is_ok();
+            if !send_controls(&mut self.note_controls, effect.sound(), send) {
+                return false;
+            }
+        }
+        let on = effect.is_some_and(Effect::is_on);
+        if on != self.note_on {
+            if player.switch_notes(on).is_err() {
+                return false;
+            }
+            self.note_on = on;
+        }
+        true
+    }
+
     /// Whether a fault has silenced it. A failed effect lets nothing through, so it counts too.
     fn has_failed(&self, controller: &Controller) -> bool {
         let nodes = [self.player_id, self.channel_id, self.align_id].into_iter();
@@ -658,7 +690,11 @@ impl Band {
                     self.plan_unsent |= pads.changed;
                 }
                 let is_new = !member.nodes.is_empty();
-                let effects: Vec<_> = track.effects().collect();
+                let (arpeggiators, effects): (Vec<_>, Vec<_>) = track
+                    .effects()
+                    .partition(|(_, effect)| member.rack.is_none() && is_arpeggiator(effect));
+                let arpeggiator = arpeggiators.first().map(|(_, effect)| *effect);
+                controlled &= member.show_arpeggiator(arpeggiator);
                 let row = member.row.update(&effects, &mut tools, is_new);
                 controlled &= row.controlled;
                 rows_done &= row.done;
@@ -1388,12 +1424,19 @@ impl Band {
         (gain, pan): (f32, f32),
     ) -> Member {
         let rate = self.sample_rate.into();
-        let (player, mut player_controls) =
-            Player::with_conductor(rate, self.max_frames, device, &self.conductor);
+        let (most, conductor) = (self.max_frames, &self.conductor);
+        let (player, mut player_controls) = if track.is_some() && kind != Track::RACK {
+            let notes = Box::new(Arpeggiator::new());
+            Player::with_note_device(rate, most, device, notes, conductor)
+        } else {
+            Player::with_conductor(rate, most, device, conductor)
+        };
         if self.rubbing {
             // Its queue is new, so there is room.
             let _ = player_controls.set_rubbing(true);
         }
+        let note_device = player_controls.note_descriptor();
+        let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
         let (channel, channel_controls) = Channel::new(rate, gain, pan);
         // Never used again, because the engine keeps the old nodes of a track for a while.
@@ -1417,6 +1460,8 @@ impl Band {
             recordings: None,
             rack: None,
             row: Row::new(time),
+            note_controls: note_controls.unwrap_or_default(),
+            note_on: false,
             player: player_controls,
             stops_phrase: false,
             channel: channel_controls,
@@ -4988,5 +5033,159 @@ mod tests {
         playback.band.start_another_song();
         follow(&mut playback, &song);
         assert_eq!(playback.band.fault(), Some(Fault::Metronome));
+    }
+
+    /// A held chord of a bar on the first track, and the same bar with the steps written out.
+    fn chord_and_steps() -> (Song, Song) {
+        let mut plain = Song::default();
+        let tempo = Tempo::new(173.0).unwrap();
+        plain.apply(Command::SetTempo(tempo)).unwrap();
+        let range = LoopRange {
+            start: 0,
+            length: bar_start(1),
+            on: true,
+        };
+        plain.apply(Command::SetLoop(range)).unwrap();
+        let track = first(&plain);
+        let (mut chord, mut steps) = (plain.clone(), plain);
+        for pitch in [60, 64, 67] {
+            add_note(&mut chord, track, pitch, 0, 16);
+        }
+        for (step, pitch) in [60, 64, 67].into_iter().cycle().take(16).enumerate() {
+            add_note(&mut steps, track, pitch, step as i64, 1);
+        }
+        add_effect(&mut chord, track, arpeggiator::ID);
+        (chord, steps)
+    }
+
+    fn log_of(logs: &Logs, track: TrackId) -> Arc<Mutex<Log>> {
+        Arc::clone(&logs.lock().unwrap()[&track])
+    }
+
+    #[test]
+    fn an_arpeggio_starts_on_the_same_samples_as_notes_on_the_grid() {
+        let (chord, steps) = chord_and_steps();
+        let starts = |song: &Song, size: usize| {
+            let (mut playback, logs) = recording(1_024);
+            playback.band.play_from(0);
+            playback.band.update(song, &Sounds::default()).unwrap();
+            // Three times round the loop.
+            let mut left = 200_000;
+            while left > 0 {
+                let frames = size.min(left);
+                block(&mut playback, frames);
+                left -= frames;
+            }
+            let log = log_of(&logs, first(song));
+            let log = log.lock().unwrap();
+            log.starts.clone()
+        };
+        let expected = starts(&steps, 256);
+        assert!(expected.len() > 40, "{}", expected.len());
+        for size in [1, 37, 256, 1_024] {
+            assert_eq!(starts(&chord, size), expected, "blocks of {size}");
+        }
+    }
+
+    #[test]
+    fn a_song_with_an_arpeggio_exports_the_same_each_time_and_ends() {
+        let (mut song, _) = chord_and_steps();
+        let track = first(&song);
+        let effect = song.track(track).unwrap().effects().next().unwrap().0;
+        let synth = |_, _: &Track| Box::new(fq_devices::synth::Synth::new()) as Box<dyn Device>;
+        let export = |song: &Song| {
+            let sounds = Sounds::default();
+            crate::render_to_end(song, &sounds, synth, RATE, &mut |_| true)
+                .unwrap()
+                .unwrap()
+        };
+        let once = export(&song);
+        assert!(export(&song) == once);
+        // Keep going does not hold the end up.
+        let keep = ControlId(arpeggiator::KEEP_GOING.0);
+        song.apply(Command::SetControl(effect, keep, Some(1.0)))
+            .unwrap();
+        let kept = export(&song);
+        assert!(kept.0.len() < once.0.len() + RATE as usize / 2);
+        song.apply(Command::SwitchEffect(effect, false)).unwrap();
+        assert!(export(&song) != once, "it is heard");
+    }
+
+    /// Whether keys are held or in the song, and the arpeggiator keeps going or not.
+    #[test]
+    fn nothing_sounds_once_an_arpeggio_is_stopped_or_removed() {
+        for by in ["stop", "remove", "switch off", "undo"] {
+            for (playing, keep) in [(true, 0.0), (true, 1.0), (false, 0.0), (false, 1.0)] {
+                let what = format!("{by}, playing: {playing}, keeps going: {keep}");
+                let (mut song, _) = chord_and_steps();
+                let track = first(&song);
+                let id = song.track(track).unwrap().effects().next().unwrap().0;
+                song.apply(Command::RemoveEffect(id)).unwrap();
+                let add = Command::AddEffect(
+                    Chain::Track(track),
+                    id,
+                    0,
+                    Box::new(Effect::new(arpeggiator::ID)),
+                );
+                let undo = song.apply(add).unwrap();
+                let set = ControlId(arpeggiator::KEEP_GOING.0);
+                song.apply(Command::SetControl(id, set, Some(keep)))
+                    .unwrap();
+                // A note fills its step, so that one is always down.
+                let length = ControlId(arpeggiator::LENGTH.0);
+                song.apply(Command::SetControl(id, length, Some(100.0)))
+                    .unwrap();
+                let (mut playback, logs) = recording(256);
+                if playing {
+                    playback.band.play_from(0);
+                }
+                settle(&mut playback, &song);
+                let start = |pitch| LiveAction::Start {
+                    pitch,
+                    velocity: 100,
+                };
+                for (key, pitch) in [(1, 72), (2, 76)] {
+                    let note = live(key, start(pitch));
+                    playback.band.play_live(track, note).unwrap();
+                }
+                for _ in 0..30 {
+                    block(&mut playback, 256);
+                }
+                let log = log_of(&logs, track);
+                assert_eq!(log.lock().unwrap().down.len(), 1, "{what}");
+                match by {
+                    // Playing has to have started for there to be a stop.
+                    "stop" if !playing => {
+                        for key in [1, 2] {
+                            let end = live(key, LiveAction::End);
+                            playback.band.play_live(track, end).unwrap();
+                        }
+                        playback.band.play_from(0);
+                        settle(&mut playback, &song);
+                        block(&mut playback, 256);
+                        playback.band.stop();
+                    }
+                    "stop" => playback.band.stop(),
+                    "remove" => drop(song.apply(Command::RemoveEffect(id)).unwrap()),
+                    "switch off" => drop(song.apply(Command::SwitchEffect(id, false)).unwrap()),
+                    _ => {
+                        song.apply(undo).unwrap();
+                    }
+                }
+                if playing && by != "stop" {
+                    // The chord in the song would play on without it.
+                    playback.band.stop();
+                }
+                settle(&mut playback, &song);
+                block(&mut playback, 256);
+                let count = log.lock().unwrap().starts.len();
+                for _ in 0..200 {
+                    block(&mut playback, 256);
+                }
+                let log = log.lock().unwrap();
+                assert!(log.down.is_empty(), "{what}");
+                assert_eq!(log.starts.len(), count, "{what}");
+            }
+        }
     }
 }

@@ -17,6 +17,7 @@ use crate::device::{
 use crate::live::{LIVE_QUEUE, LiveReceiver};
 use crate::meter::{Peak, Tap};
 use crate::nodes::check_sample_rate;
+use crate::note_stage::{NoteStage, StageFull};
 use crate::phrase::{self, Phrase, PhrasePlace, Phrasing};
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::sample::{Recordings, Sample, free_unused};
@@ -646,6 +647,11 @@ enum Message {
         id: ParameterId,
         value: f32,
     },
+    SwitchNotes(bool),
+    NoteParameter {
+        id: ParameterId,
+        value: f32,
+    },
     Sample(Option<Sample>),
     Recordings(Option<Recordings>),
 }
@@ -677,6 +683,8 @@ pub struct PlayerControls {
     played: Consumer<Played>,
     position: Arc<AtomicI64>,
     descriptor: Arc<DeviceDescriptor>,
+    /// Of the note device.
+    note_descriptor: Option<Arc<DeviceDescriptor>>,
     latency: u32,
     /// The sound of the device.
     level: Arc<Tap>,
@@ -921,6 +929,28 @@ impl PlayerControls {
         }
     }
 
+    /// The description of the [note device](crate::note_stage), if there is one.
+    pub fn note_descriptor(&self) -> Option<&DeviceDescriptor> {
+        self.note_descriptor.as_deref()
+    }
+
+    /// Switches the note device, from the start of the next block. Once it is on, it also plays
+    /// the keys that are down. When it goes off, every note that it plays ends.
+    pub fn switch_notes(&mut self, on: bool) -> Result<(), PlayerBusy> {
+        self.send_now(Message::SwitchNotes(on))
+    }
+
+    /// As [`set_parameter`](Self::set_parameter), for the note device.
+    pub fn set_note_parameter(&mut self, id: ParameterId, value: f32) -> Result<(), PlayerBusy> {
+        let descriptor = self.note_descriptor.iter();
+        let mut parameters = descriptor.flat_map(|device| &device.parameters);
+        let parameter = parameters.find(|parameter| parameter.id == id);
+        match parameter.and_then(|parameter| parameter.limit(value)) {
+            Some(value) => self.send_now(Message::NoteParameter { id, value }),
+            None => Ok(()),
+        }
+    }
+
     /// Gives the device a sound to play, or takes it away. Takes effect as
     /// [`set_parameter`](Self::set_parameter) does.
     pub fn set_sample(&mut self, sample: Option<Sample>) -> Result<(), PlayerBusy> {
@@ -974,8 +1004,10 @@ pub struct Player {
     device: Box<dyn Device>,
     /// What happens in the samples that the device has not rendered yet.
     events: EventBuffer,
-    /// Notes from the device itself. Nothing receives them yet.
+    /// Notes from the instrument itself. Nothing receives them.
     sent: EventBuffer,
+    /// Changes notes before the device gets them. Previews, phrases, cues and clicks go past it.
+    notes: Option<NoteStage>,
     sample_rate: f64,
     messages: Consumer<(u64, Message)>,
     /// A message that belongs to a later commit.
@@ -1125,7 +1157,7 @@ impl Player {
         max_frames: usize,
         device: Box<dyn Device>,
     ) -> (Player, PlayerControls) {
-        Self::create(sample_rate, max_frames, device, None)
+        Self::create(sample_rate, max_frames, device, None, None)
     }
 
     /// Creates a player that keeps time with others. In the graph, it must read from the
@@ -1142,20 +1174,41 @@ impl Player {
         conductor: &ConductorControls,
     ) -> (Player, PlayerControls) {
         let beat = Arc::clone(conductor.beat());
-        Self::create(sample_rate, max_frames, device, Some(beat))
+        Self::create(sample_rate, max_frames, device, None, Some(beat))
+    }
+
+    /// The same, with a [note device](crate::note_stage) before the instrument. It is switched
+    /// off until [`PlayerControls::switch_notes`].
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the sample rate is a positive number.
+    pub fn with_note_device(
+        sample_rate: f64,
+        max_frames: usize,
+        device: Box<dyn Device>,
+        notes: Box<dyn Device>,
+        conductor: &ConductorControls,
+    ) -> (Player, PlayerControls) {
+        let beat = Arc::clone(conductor.beat());
+        Self::create(sample_rate, max_frames, device, Some(notes), Some(beat))
     }
 
     fn create(
         sample_rate: f64,
         max_frames: usize,
         mut device: Box<dyn Device>,
+        notes: Option<Box<dyn Device>>,
         beat: Option<Arc<Beat>>,
     ) -> (Player, PlayerControls) {
         check_sample_rate(sample_rate);
-        device.prepare(&ProcessConfig {
+        let config = ProcessConfig {
             sample_rate,
             max_frames,
-        });
+        };
+        device.prepare(&config);
+        let note_descriptor = notes.as_ref().map(|device| device.descriptor());
+        let notes = notes.map(|device| NoteStage::new(device, &config, EVENTS));
         let (messages_in, messages_out) = channel(MESSAGE_QUEUE);
         let (old_in, old_out) = channel(MESSAGE_QUEUE);
         let (queues_in, queues_out) = channel(1);
@@ -1172,6 +1225,7 @@ impl Player {
             played: played_out,
             position: Arc::clone(&position),
             descriptor: device.descriptor(),
+            note_descriptor,
             latency: device.latency_samples(),
             level: Arc::clone(&level),
             cue_started: Arc::clone(&cue_started),
@@ -1187,6 +1241,7 @@ impl Player {
             device,
             events: EventBuffer::new(EVENTS),
             sent: EventBuffer::new(EVENTS),
+            notes,
             sample_rate,
             messages: messages_out,
             waiting: None,
@@ -1305,6 +1360,10 @@ impl Player {
                 Message::Parameter { id, value } => {
                     self.add(DeviceEvent::SetParameter { id, value }, rest);
                 }
+                Message::SwitchNotes(on) => self.switch_notes(on, rest),
+                Message::NoteParameter { id, value } => {
+                    self.tell_notes(DeviceEvent::SetParameter { id, value }, rest);
+                }
                 Message::Sample(sample) => {
                     // What was sent before it goes first.
                     self.render(rest.done, rest);
@@ -1343,6 +1402,7 @@ impl Player {
     /// Stops the pattern, on this sample.
     fn stop(&mut self, rest: &mut Rest<'_>) {
         self.release(self.held, rest);
+        self.cut_notes(rest);
         self.report_stopped();
         self.clock = None;
         self.count = None;
@@ -1358,6 +1418,10 @@ impl Player {
         rest: &mut Rest<'_>,
     ) {
         self.release(self.held, rest);
+        if self.clock.is_some() {
+            // To play from somewhere else is to stop first.
+            self.cut_notes(rest);
+        }
         self.report_stopped();
         self.clock = self.new_clock(from, count, self.pattern.as_deref());
         self.find_count(sounding, clicks);
@@ -1438,7 +1502,7 @@ impl Player {
                 let key = match rubs {
                     // No device hears of this one, so its note key ends nothing.
                     Some(_) => NoteKey(self.next_key),
-                    None => self.start_note(pitch, velocity, rest),
+                    None => self.start_key(pitch, velocity, rest),
                 };
                 if let Some(slot) = self.live.get_mut(free) {
                     *slot = Some(LiveSlot {
@@ -1507,7 +1571,7 @@ impl Player {
             .max_by_key(|(_, live)| age(live))?;
         let live = self.live.get_mut(place)?.take()?;
         if live.rubs.is_none() {
-            self.add(DeviceEvent::NoteOff { key: live.note }, rest);
+            self.add_key(DeviceEvent::NoteOff { key: live.note }, rest);
         }
         Some(place)
     }
@@ -1695,12 +1759,26 @@ impl Player {
         // This never uses the heap.
         ends.sort_unstable_by_key(|(order, _)| *order);
         for (_, key) in ends {
-            self.add(DeviceEvent::NoteOff { key: *key }, rest);
+            self.add_key(DeviceEvent::NoteOff { key: *key }, rest);
         }
     }
 
-    /// Starts a note, and returns the key that ends it.
+    /// Starts a note that goes straight to the instrument, and returns the key that ends it.
     fn start_note(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) -> NoteKey {
+        let (key, event) = self.new_note(pitch, velocity);
+        self.add(event, rest);
+        key
+    }
+
+    /// Starts a note of the pattern or a live one, which the note device can change. Returns
+    /// the key that ends it, with [`add_key`](Self::add_key).
+    fn start_key(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) -> NoteKey {
+        let (key, event) = self.new_note(pitch, velocity);
+        self.add_key(event, rest);
+        key
+    }
+
+    fn new_note(&mut self, pitch: u8, velocity: u8) -> (NoteKey, DeviceEvent) {
         let key = NoteKey(self.next_key);
         self.next_key = self.next_key.wrapping_add(1);
         let event = DeviceEvent::NoteOn {
@@ -1708,8 +1786,73 @@ impl Player {
             pitch,
             velocity,
         };
-        self.add(event, rest);
-        key
+        (key, event)
+    }
+
+    /// Gives the start or the end of a note to the note device if that is on, and otherwise to
+    /// the instrument.
+    fn add_key(&mut self, event: DeviceEvent, rest: &mut Rest<'_>) {
+        if !self.try_notes(rest, |notes, frame| notes.take(TimedEvent { frame, event })) {
+            self.add(event, rest);
+        }
+    }
+
+    /// Gives the note device something that is not a note.
+    fn tell_notes(&mut self, event: DeviceEvent, rest: &mut Rest<'_>) {
+        self.try_notes(rest, |notes, frame| {
+            notes.tell(TimedEvent { frame, event }).map(|()| true)
+        });
+    }
+
+    /// Does this with the note device on this sample. If that has no room, everything so far is
+    /// rendered first. Returns false without a note device.
+    fn try_notes(
+        &mut self,
+        rest: &mut Rest<'_>,
+        mut give: impl FnMut(&mut NoteStage, usize) -> Result<bool, StageFull>,
+    ) -> bool {
+        let Some(notes) = &mut self.notes else {
+            return false;
+        };
+        if let Ok(taken) = give(notes, rest.done) {
+            return taken;
+        }
+        self.render(rest.done, rest);
+        // Its list is empty now, so there is room.
+        let notes = self.notes.as_mut();
+        notes.is_some_and(|notes| give(notes, rest.done).unwrap_or(false))
+    }
+
+    /// Ends every note that the note device plays. It forgets the keys that are down.
+    fn cut_notes(&mut self, rest: &mut Rest<'_>) {
+        if self.notes.as_ref().is_some_and(NoteStage::is_on) {
+            self.tell_notes(DeviceEvent::Cut, rest);
+        }
+    }
+
+    /// Switches the note device. Once it is on, it plays the keys that are down. Once it is off,
+    /// they are silent until they are pressed again.
+    fn switch_notes(&mut self, on: bool, rest: &mut Rest<'_>) {
+        let Some(notes) = self.notes.as_mut().filter(|notes| notes.is_on() != on) else {
+            return;
+        };
+        if !on {
+            self.cut_notes(rest);
+            if let Some(notes) = &mut self.notes {
+                notes.set_on(false);
+            }
+            return;
+        }
+        notes.set_on(true);
+        for place in 0..NoteStage::PLACES {
+            let down = self.notes.as_mut().and_then(|notes| notes.take_down(place));
+            if let Some((event @ DeviceEvent::NoteOn { key, .. }, was_direct)) = down {
+                if was_direct {
+                    self.add(DeviceEvent::NoteOff { key }, rest);
+                }
+                self.tell_notes(event, rest);
+            }
+        }
     }
 
     /// The pitches that live notes are rubbing out, one bit each.
@@ -1728,7 +1871,7 @@ impl Player {
         if self.rubbed() & bit(pitch) != 0 {
             return;
         }
-        let key = self.start_note(pitch, velocity, rest);
+        let key = self.start_key(pitch, velocity, rest);
         self.held |= bit(pitch);
         for slid in &mut self.slid {
             *slid &= !bit(pitch);
@@ -2033,7 +2176,10 @@ impl Player {
         let frame = rest.done;
         if self.events.push(TimedEvent { frame, event }).is_err() {
             let last = self.events.events().last();
-            self.render(last.map_or(0, |event| event.frame), rest);
+            let last = last.map_or(0, |event| event.frame);
+            // The note device may have a later one.
+            let last = if self.notes.is_some() { frame } else { last };
+            self.render(last, rest);
             // The list is empty now, so there is room.
             let frame = rest.done;
             let _ = self.events.push(TimedEvent { frame, event });
@@ -2045,11 +2191,21 @@ impl Player {
     fn render(&mut self, frames: usize, rest: &mut Rest<'_>) {
         self.sent.clear();
         let transport = self.transport(rest.done);
+        let exact = self.exact_position(rest.done);
         let mut part = rest.output.take(frames);
+        let mut events = self.events.events();
+        if let Some(notes) = &mut self.notes {
+            let exact = exact.filter(|_| transport.playing);
+            let transport = Transport {
+                position: exact.unwrap_or(transport.position),
+                ..transport
+            };
+            events = notes.run(events, part.reborrow(), transport);
+        }
         self.device.process(ProcessContext {
             inputs: &[],
             output: part.reborrow(),
-            events: self.events.events(),
+            events,
             sent: &mut self.sent,
             transport,
         });
@@ -2079,6 +2235,14 @@ impl Player {
             bpm,
             position: position.unwrap_or(0.0),
         }
+    }
+
+    /// The position this many samples ago, for the note device. Just after a jump, it can be a
+    /// little before the start of the part that repeats. Otherwise, notes would depend on where
+    /// the blocks begin.
+    fn exact_position(&self, ago: usize) -> Option<f64> {
+        let (clock, pattern) = (self.clock.as_ref()?, self.pattern.as_ref()?);
+        Some(clock.course.tick_ago(ago) / pattern.ticks_per_quarter as f64)
     }
 
     fn publish_position(&self) {
@@ -2163,6 +2327,7 @@ mod tests {
     };
     use crate::engine::tests::heap_calls;
     use crate::nodes::Synth;
+    use crate::note_stage::own_key;
 
     const RATE: f64 = 48_000.0;
     /// Makes one sample 100 ticks, so tests can count in samples.
@@ -3414,6 +3579,208 @@ mod tests {
                 .collect();
             assert_eq!(actions, [(start(60), playing), (LiveAction::End, playing)]);
         }
+    }
+
+    /// A note device that plays every note an octave higher.
+    #[derive(Default)]
+    struct Higher {
+        /// Each key that is down, and the number of its note.
+        down: Vec<(NoteKey, u32)>,
+        next: u32,
+    }
+
+    impl Device for Higher {
+        fn descriptor(&self) -> Arc<DeviceDescriptor> {
+            Arc::new(DeviceDescriptor {
+                id: "higher".into(),
+                name: "Higher".into(),
+                kind: DeviceKind::Notes,
+                parameters: Vec::new(),
+            })
+        }
+
+        fn prepare(&mut self, _: &ProcessConfig) {
+            self.down.reserve(1_000);
+        }
+
+        fn process(&mut self, context: ProcessContext<'_>) {
+            for TimedEvent { frame, event } in context.events {
+                let mut send = |event| {
+                    let frame = *frame;
+                    context.sent.push(TimedEvent { frame, event }).unwrap();
+                };
+                match *event {
+                    DeviceEvent::NoteOn {
+                        key,
+                        pitch,
+                        velocity,
+                    } => {
+                        self.down.push((key, self.next));
+                        send(DeviceEvent::NoteOn {
+                            key: own_key(self.next),
+                            pitch: pitch + 12,
+                            velocity,
+                        });
+                        self.next += 1;
+                    }
+                    DeviceEvent::NoteOff { key } => {
+                        if let Some(at) = self.down.iter().position(|(other, _)| *other == key) {
+                            let key = own_key(self.down.remove(at).1);
+                            send(DeviceEvent::NoteOff { key });
+                        }
+                    }
+                    DeviceEvent::Cut => {
+                        for (_, number) in self.down.drain(..) {
+                            let key = own_key(number);
+                            send(DeviceEvent::NoteOff { key });
+                        }
+                    }
+                    other => panic!("{other:?} is not for notes"),
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+
+        fn latency_samples(&self) -> u32 {
+            0
+        }
+
+        fn tail(&self) -> Tail {
+            Tail::Samples(0)
+        }
+    }
+
+    /// Plays this pattern with a [`Higher`] before the recorder, if there is one.
+    fn with_higher(pattern: Option<Pattern>, on: bool) -> Recording {
+        let calls = Arc::<Mutex<Vec<Call>>>::default();
+        let recorder = Recorder {
+            calls: calls.clone(),
+            parameters: Vec::new(),
+            config: None,
+        };
+        let higher: Box<dyn Device> = Box::new(Higher::default());
+        let (player, mut controls) =
+            Player::create(RATE, MAX_FRAMES, Box::new(recorder), Some(higher), None);
+        assert_eq!(controls.note_descriptor().unwrap().id, "higher");
+        controls.switch_notes(on).unwrap();
+        if let Some(pattern) = pattern {
+            controls.set_pattern(pattern).unwrap();
+            controls.play_from(0, Sounding::default()).unwrap();
+        }
+        Recording {
+            player,
+            controls,
+            calls,
+        }
+    }
+
+    #[test]
+    fn a_note_device_changes_the_notes_on_their_exact_samples() {
+        let notes = [note(60, 5, 100), note(64, 105, 300), note(60, 105, 20)];
+        for block in [1, 7, 64, 500] {
+            let play = |on| {
+                let mut recording = with_higher(Some(pattern(&notes, 450)), on);
+                (0..1_000_usize.div_ceil(block)).for_each(|_| drop(recording.block(block)));
+                recording.notes()
+            };
+            let (plain, mut higher) = (play(false), play(true));
+            assert_eq!(plain[0], (60, 5, Some(105)));
+            assert!(plain.len() > 3);
+            for (pitch, ..) in &mut higher {
+                *pitch -= 12;
+            }
+            assert_eq!(higher, plain);
+        }
+    }
+
+    #[test]
+    fn previews_go_past_the_note_device() {
+        let mut recording = with_higher(None, true);
+        recording.controls.preview(60, 100).unwrap();
+        let moved = LiveAction::Move(Movement::Wheel(5));
+        recording.controls.play_live(live(2, 0, moved)).unwrap();
+        recording.controls.play_live(live(1, 0, start(60))).unwrap();
+        recording.block(64);
+        let notes = recording.notes();
+        assert_eq!(notes, [(60, 0, None), (72, 0, None)]);
+        let wheel = |(_, event): &(_, _)| matches!(event, DeviceEvent::Wheel { .. });
+        assert!(recording.events().iter().any(wheel));
+    }
+
+    #[test]
+    fn switching_the_note_device_moves_the_keys_that_are_down() {
+        let mut recording = with_higher(Some(pattern(&[note(60, 0, 900)], 1_000)), false);
+        recording.controls.play_live(live(1, 0, start(70))).unwrap();
+        recording.block(100);
+        recording.controls.switch_notes(true).unwrap();
+        recording.block(100);
+        // Once more changes nothing.
+        recording.controls.switch_notes(true).unwrap();
+        recording.block(100);
+        recording.controls.switch_notes(false).unwrap();
+        recording.block(100);
+        let mut heard = vec![
+            (70, 0, Some(100)),
+            (60, 0, Some(100)),
+            (82, 100, Some(300)),
+            (72, 100, Some(300)),
+        ];
+        assert_eq!(recording.notes(), heard);
+        // On again, it has the same keys, and then they come up.
+        recording.controls.switch_notes(true).unwrap();
+        recording.block(100);
+        let up = live(1, 0, LiveAction::End);
+        recording.controls.play_live(up).unwrap();
+        recording.block(450);
+        heard.extend([(82, 400, Some(500)), (72, 400, Some(900))]);
+        assert_eq!(recording.notes(), heard);
+    }
+
+    #[test]
+    fn stopping_ends_every_note_of_the_note_device() {
+        for play_again in [false, true] {
+            let mut recording = with_higher(Some(pattern(&[note(60, 0, 900)], 1_000)), true);
+            recording.controls.play_live(live(1, 0, start(70))).unwrap();
+            recording.block(100);
+            if play_again {
+                let controls = &mut recording.controls;
+                controls.play_from(95_000, Sounding::default()).unwrap();
+            } else {
+                recording.controls.stop().unwrap();
+            }
+            recording.block(40);
+            let up = live(1, 0, LiveAction::End);
+            recording.controls.play_live(up).unwrap();
+            recording.controls.switch_notes(false).unwrap();
+            recording.block(10);
+            let ended = [(82, 0, Some(100)), (72, 0, Some(100))];
+            assert_eq!(recording.notes(), ended);
+        }
+    }
+
+    #[test]
+    fn any_number_of_notes_goes_through_the_note_device_without_the_heap() {
+        // 1,280 events on two samples, which is more than any list holds.
+        let notes: Vec<_> = (0..115)
+            .flat_map(|pitch| (0..6).map(move |i| note(pitch, 10 + i, 1)))
+            .collect();
+        let mut recording = with_higher(Some(pattern(&notes, 100)), true);
+        recording.block(100);
+        let heard = recording.notes();
+        assert_eq!(heard.len(), notes.len());
+        let whole = |(_, start, end): &Heard| *end == Some(start + 1);
+        assert!(heard.iter().all(whole));
+
+        let synth = Box::new(Synth::new(RATE).0);
+        let higher: Box<dyn Device> = Box::new(Higher::default());
+        let (mut player, mut controls) =
+            Player::create(RATE, MAX_FRAMES, synth, Some(higher), None);
+        controls.set_pattern(pattern(&notes, 100)).unwrap();
+        controls.switch_notes(true).unwrap();
+        controls.play_from(0, Sounding::default()).unwrap();
+        // This checks the heap.
+        assert!(peak(&run(&mut player, 1_000, 64)) > 0.0);
     }
 
     #[test]

@@ -120,7 +120,7 @@ fn each_drum_describes_its_own_controls() {
     }
     let ids = IDS.map(|(_, id)| id);
     assert_eq!(
-        ids,
+        ids[..PLACES.len()],
         [
             "freequency.kick",
             "freequency.snare",
