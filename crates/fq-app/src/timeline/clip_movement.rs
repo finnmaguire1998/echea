@@ -183,8 +183,13 @@ impl Timeline {
             looks.marks = faded(looks.marks);
             looks.repeats = faded(looks.repeats);
             looks.edge = looks.edge.map(|(width, color)| (width, faded(color)));
+            // Its loudness shape comes with it.
+            let shade = self.shade(theme, row, id, hush).map(|mut shade| {
+                shade.color = faded(shade.color);
+                shade
+            });
             row.lane
-                .paint_moved(at, lane_times(times), &view, looks, None, scene);
+                .paint_moved(at, lane_times(times), &view, looks, shade, scene);
         }
     }
 }
