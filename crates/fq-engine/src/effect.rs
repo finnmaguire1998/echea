@@ -389,8 +389,9 @@ impl EffectNode {
     }
 
     /// Runs the device, once for each part of the block. `input` and `output` have the same
-    /// length, which may be 0.
-    fn run(&mut self, input: Stereo<'_>, mut output: StereoMut<'_>) {
+    /// length, which may be 0. `second` is another sound for the device to listen to, if the
+    /// node reads one.
+    fn run(&mut self, input: Stereo<'_>, second: Option<Stereo<'_>>, mut output: StereoMut<'_>) {
         let frames = output.len();
         let mut parts = self.time.parts().peekable();
         let mut done = 0;
@@ -403,13 +404,15 @@ impl EffectNode {
             if end == done && events.is_empty() {
                 continue;
             }
-            let input = Stereo {
-                left: input.left.get(done..end).unwrap_or(&[]),
-                right: input.right.get(done..end).unwrap_or(&[]),
-            };
+            let first = between(input, done, end);
+            let both = [
+                first,
+                second.map_or(first, |sound| between(sound, done, end)),
+            ];
+            let inputs = &both[..1 + usize::from(second.is_some())];
             self.sent.clear();
             self.device.process(ProcessContext {
-                inputs: &[input],
+                inputs,
                 output: output.take(end - done),
                 events,
                 sent: &mut self.sent,
@@ -418,6 +421,14 @@ impl EffectNode {
             events = &[];
             done = end;
         }
+    }
+}
+
+/// This much of a sound, or nothing if it is not that long.
+fn between(sound: Stereo<'_>, from: usize, to: usize) -> Stereo<'_> {
+    Stereo {
+        left: sound.left.get(from..to).unwrap_or(&[]),
+        right: sound.right.get(from..to).unwrap_or(&[]),
     }
 }
 
@@ -447,6 +458,7 @@ impl Node for EffectNode {
             right: &[],
         };
         let input = inputs.first().copied().unwrap_or(silence);
+        let second = inputs.get(1).copied();
         let samples = || {
             // Missing sound is silence.
             let left = input.left.iter().copied().chain(iter::repeat(0.0));
@@ -462,7 +474,7 @@ impl Node for EffectNode {
             };
             if on && whole && self.fade.is_done(state) {
                 // The device can read the input where it is.
-                self.run(input, output);
+                self.run(input, second, output);
             } else {
                 let mut fade = self.fade;
                 let [to_left, to_right] = &mut self.input;
@@ -484,7 +496,7 @@ impl Node for EffectNode {
                     left: input[0].get(..frames).unwrap_or(&[]),
                     right: input[1].get(..frames).unwrap_or(&[]),
                 };
-                self.run(faded, output);
+                self.run(faded, second, output);
                 self.input = input;
             }
         } else if !self.events.events().is_empty() {
@@ -493,7 +505,7 @@ impl Node for EffectNode {
                 left: &mut [],
                 right: &mut [],
             };
-            self.run(silence, nothing);
+            self.run(silence, None, nothing);
         }
 
         if !(on && self.fade.is_done(state) && self.past.sound.is_empty()) {
@@ -674,6 +686,71 @@ mod tests {
             match self.below(4) {
                 0 => EffectState::Straight,
                 _ => self.state(),
+            }
+        }
+    }
+
+    /// Plays the second sound that it is given, or silence.
+    struct Second;
+
+    impl Device for Second {
+        fn descriptor(&self) -> Arc<DeviceDescriptor> {
+            Test::wire(0).descriptor()
+        }
+
+        fn prepare(&mut self, _: &ProcessConfig) {}
+
+        fn process(&mut self, context: ProcessContext<'_>) {
+            let second = context.inputs.get(1);
+            let StereoMut { left, right } = context.output;
+            left.fill(0.0);
+            right.fill(0.0);
+            if let Some(second) = second {
+                left.copy_from_slice(second.left);
+                right.copy_from_slice(second.right);
+            }
+        }
+
+        fn reset(&mut self) {}
+
+        fn latency_samples(&self) -> u32 {
+            0
+        }
+
+        fn tail(&self) -> Tail {
+            Tail::Samples(0)
+        }
+    }
+
+    #[test]
+    fn a_second_input_reaches_the_device_while_it_is_on_or_fading() {
+        let time = Arc::new(SongTime::new());
+        let (mut node, mut controls) =
+            EffectNode::new(RATE, MAX_FRAMES, Box::new(Second), time, EffectState::On);
+        let main = vec![0.25; MAX_FRAMES];
+        let key: Vec<_> = (0..MAX_FRAMES).map(|i| i as f32).collect();
+        for state in [EffectState::On, EffectState::Aside, EffectState::On] {
+            controls.set_state(state);
+            let (mut left, mut right) = (vec![9.0; MAX_FRAMES], vec![9.0; MAX_FRAMES]);
+            let calls = heap_calls(|| {
+                let inputs = [&main, &key].map(|side| Stereo {
+                    left: side,
+                    right: side,
+                });
+                let output = StereoMut {
+                    left: &mut left,
+                    right: &mut right,
+                };
+                node.process(&inputs, output);
+            });
+            assert_eq!(calls, 0);
+            // Aside, its sound is not heard, and the sound that goes past is the first.
+            let expected = match state {
+                EffectState::On => 999.0,
+                _ => 0.25,
+            };
+            if state != EffectState::On || controls.is_settled() {
+                assert_eq!(left[999], expected, "{state:?}");
             }
         }
     }
