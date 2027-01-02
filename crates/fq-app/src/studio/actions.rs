@@ -145,7 +145,6 @@ const ROW_ACTIONS: [ActionId; 4] = [
 const DRUM_ROWS: &str = "Drum tracks show every drum.";
 
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
-
 pub fn note_items(
     folded: [bool; 2],
     marks: bool,
