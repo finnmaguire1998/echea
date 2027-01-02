@@ -1680,12 +1680,13 @@ impl<O: Output> Studio<O> {
         changed
     }
 
-    /// Why the note under the pointer is marked.
+    /// How loud the held click plays, if the loudness goes by the place of the click.
     fn click_words(&mut self) -> Option<String> {
         let heard = self.keys().heard()?;
         Some(format!("Loudness {heard}"))
     }
 
+    /// Why the note under the pointer is marked.
     fn crowded_text(&self) -> Option<String> {
         let point = self.pointer_at?;
         if self.tree.hit_test(point) != Some(self.ids.roll) {

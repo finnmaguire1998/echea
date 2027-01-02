@@ -1,12 +1,13 @@
 //! Playing tracks from keyboards of their own.
 
-use fq_model::TrackId;
+use fq_devices::{drum_kit, sampler};
+use fq_model::{Command, Track, TrackId};
 use fq_platform::midi::MidiSourceId;
 use fq_time::TICKS_PER_SIXTEENTH;
 
 use super::{
     context_tests::names,
-    file_tests::Folder,
+    file_tests::{Folder, two_bars},
     midi_tests::{Midi, PIANO, notes_by_track},
     tests::Test,
 };
@@ -239,7 +240,12 @@ fn the_menu_of_a_track_lists_the_keyboards_and_their_channels() {
     assert_eq!(items.len(), 1 + 2 * (2 + 17));
     midi.t.choose_context("Channel 3");
     let (items, _) = midi.t.studio.played_by_items(ids[0]);
-    assert!(items[4 + 1].label() == "Channel 3" || items.iter().any(|i| i.is_ticked()));
+    let ticked: Vec<&str> = items
+        .iter()
+        .filter(|item| item.is_ticked())
+        .map(|item| item.label())
+        .collect();
+    assert_eq!(ticked, ["Channel 3"]);
     // The keyboard is unplugged, and the track keeps the choice.
     midi.disconnect(PIANO);
     midi.t.act_on_track(TrackChoice::PlayedBy);
@@ -288,4 +294,27 @@ fn two_tracks_with_one_keyboard_each_end_their_note_in_a_take_of_set_length() {
     assert_eq!(lengths[0], lengths[1]);
     // Neither went on to the end of the take.
     assert!(lengths[0][0] < 2 * TICKS_PER_SIXTEENTH * 2, "{lengths:?}");
+}
+
+#[test]
+fn samplers_recorded_instruments_and_drums_take_a_keyboard_of_their_own() {
+    for kind in [sampler::ID, Track::RECORDED, drum_kit::ID] {
+        let mut song = Test::new().studio.song().clone();
+        let id = song.new_track_id();
+        let track = Track::new(song.new_track_info(), song.new_device_id())
+            .with_clip(song.new_clip_id(), two_bars());
+        song.apply(Command::AddTrack(id, 1, Box::new(track.with_kind(kind))))
+            .unwrap();
+        let mut t = Test::new();
+        t.studio.replace_song(Some(song), &mut t.text);
+        t.studio.refresh();
+        let mut midi = Midi::start(t);
+        midi.connect(PIANO, "Stage piano");
+        midi.connect(ORGAN, "Organ");
+        midi.t.studio.choose_place(0, &mut midi.t.text);
+        midi.t.studio.refresh();
+        pick(&mut midi, id, ORGAN, None);
+        let notes = record(&mut midi, |midi| both(midi, 0, [60, 36]));
+        assert_eq!(notes, [vec![60], vec![36]], "{kind}");
+    }
 }
