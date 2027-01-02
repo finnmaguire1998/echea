@@ -425,7 +425,9 @@ mod tests {
                 let expected = [sized(0, line * step, 77)];
                 assert_eq!(quantised(&played, size, end), expected, "{size:?} {away}");
             }
-            let on_lines = [sized(0, 0, 5), sized(1, step, 7), sized(2, 3 * step, 9)];
+            // Dotted lines start again at every bar, so ask where they are.
+            let on_lines = [(0, 0, 5), (1, 1, 7), (2, 3, 9)];
+            let on_lines = on_lines.map(|(id, line, length)| sized(id, size.line(line), length));
             assert_eq!(quantised(&on_lines, size, end), []);
         }
     }
