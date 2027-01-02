@@ -18,6 +18,7 @@ The project owner approved this look on 29 December 2026. Open [approved-look.ht
 - **Mute, solo and the loop fade.** A silenced track sinks back over 0.2 s, and the rows outside the loop dim to half over 0.22 s. The playhead fades away over 0.25 s on Stop. While recording, the record light swells once every 2 s and never goes out.
 - **Reduce motion** (the Mac's setting): nothing slides, grows, rises or swells, and fades stay.
 - **Notes and clips may fade while the song plays.** Notes that are not heard dim by 30% and clips by 20%, over 0.25 s. What is heard returns to its normal colour over 0.15 s and dims again over 0.5 s, and everything is back within 0.4 s of Stop. Nothing gets brighter than it is when stopped, and chosen or dragged notes never change.
+- **The compressor's picture moves with the sound,** as [compressor.png](compressor.png) shows. It holds the last four seconds, which drift to the left while the song plays or while the card's level is up, and otherwise stand still. It is information, so it also moves with Reduce motion. Soft tints of the track's colour, and no glow or flashing.
 - **Levels move with the sound.** The coloured line beside a track rises at once with its loudness and sinks from full to nothing in 0.3 s, over a faint line of full height. Behind the notes of a clip, a soft shape in the track's colour (15% on Charcoal and Black, 25% on Light) keeps how loud each part was. A shape that no longer fits fades away in 0.16 s. Nothing glows or flashes.
 
 ## Sizes

@@ -8,8 +8,11 @@ const SAMPLE_BITS: u16 = 24;
 /// The bytes of one sample for the left and one for the right.
 const FRAME: u16 = CHANNELS * SAMPLE_BITS / 8;
 const HEADER: usize = 44;
+/// What a sample of 1 is stored as, if it fits. Sound files that are read count in the same way,
+/// so what came from one is stored exactly as it was.
+const FULL_LEVEL: f32 = 8_388_608.0;
 /// The largest number that 24 bits can hold.
-const FULL_LEVEL: f32 = 8_388_607.0;
+const LARGEST: i32 = 8_388_607;
 
 /// Writes a 24-bit stereo WAV. Samples beyond full level are limited to it, and one that is
 /// not a number becomes silence. Fails if the sides differ in length, or if the sound is too
@@ -29,7 +32,8 @@ pub fn write_stereo(
     for (left, right) in left.iter().zip(right) {
         for sample in [left, right] {
             // The cast turns what is not a number into 0.
-            let stored = (sample.clamp(-1.0, 1.0) * FULL_LEVEL).round() as i32;
+            let stored = (sample * FULL_LEVEL).round() as i32;
+            let stored = stored.clamp(-LARGEST - 1, LARGEST);
             out.write_all(&stored.to_le_bytes()[..3])?;
         }
     }
@@ -104,7 +108,18 @@ mod tests {
             .chunks(6)
             .map(|f| i32::from_le_bytes([0, f[0], f[1], f[2]]) >> 8)
             .collect();
-        assert_eq!(stored, [0, 8_388_607, -8_388_607, 8_388_607, 0]);
+        assert_eq!(stored, [0, 8_388_607, -8_388_608, 8_388_607, 0]);
+    }
+
+    #[test]
+    fn what_came_from_a_file_is_stored_as_it_was() {
+        let numbers = [1, -1, 4_194_305, 8_388_606, -8_388_607, 32_767 * 256];
+        let left = numbers.map(|number| number as f32 / 8_388_608.0);
+        let mut file = Vec::new();
+        write_stereo(&mut file, 48_000, &left, &[0.0; 6]).unwrap();
+        let stored = file[44..].chunks(6);
+        let stored = stored.map(|f| i32::from_le_bytes([0, f[0], f[1], f[2]]) >> 8);
+        assert!(stored.eq(numbers));
     }
 
     #[test]
