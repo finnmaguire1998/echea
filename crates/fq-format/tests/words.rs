@@ -42,7 +42,7 @@ fn the_words_come_back_from_the_file() {
 fn a_song_without_words_says_nothing_of_them() {
     let text = text_of(&Song::default());
     assert!(!text.contains("\"words\""), "{text}");
-    let older = text.replacen("\"version\": 18", "\"version\": 17", 1);
+    let older = text.replacen("\"version\": 19", "\"version\": 18", 1);
     assert_ne!(older, text);
     let opened = open_text(&older).unwrap();
     assert_eq!(opened.problems, [""; 0]);

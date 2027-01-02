@@ -13,6 +13,8 @@ use fq_model::{Timing, Track};
 use fq_time::bar_start;
 use fq_ui::finder::{Finder, Row};
 
+use crate::effect_row::ON_NOTES;
+
 use super::*;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
@@ -338,6 +340,9 @@ impl<O: Output> Studio<O> {
         if !self.files.has_start() {
             actions.retain(|action| *action != ActionId::StartBlank);
         }
+        if !self.has_address {
+            actions.retain(|action| *action != ActionId::SendFeedback);
+        }
         // Each after the others of its group.
         for (next, more) in [("Sounds", effects.collect()), ("Effects", tracks)] {
             let place = actions.iter().position(|action| action.group() == next);
@@ -545,6 +550,8 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
             ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
             ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::compressor::ID => "Add a compressor",
+            ActionId::AddEffect(kind) if kind == ON_NOTES.1 => "Add an arpeggiator",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
                 effect_row::Choice::Switch => {
@@ -620,7 +627,7 @@ impl<O: Output> Studio<O> {
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::Export => {
-                let can = self.is_exporting() || self.song().notes().next().is_some();
+                let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
             }
             ActionId::FinerGrid => {
@@ -816,6 +823,12 @@ impl<O: Output> Studio<O> {
                     Choice::Delete => (count > 1, "A song needs at least one track."),
                 }
             }
+            ActionId::AddEffect(kind) if kind == ON_NOTES.1 && !self.sound_panel.is_synth() => {
+                (false, "Only the synth can have an arpeggiator.")
+            }
+            ActionId::AddEffect(kind) if kind == ON_NOTES.1 && self.effect_on_notes().is_some() => {
+                (false, "It is already added.")
+            }
             ActionId::AddEffect(kind) => {
                 if self.effect_ids().len() >= Track::MOST_EFFECTS {
                     (false, effect_row::FULL)
@@ -827,6 +840,16 @@ impl<O: Output> Studio<O> {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
                     (None, _) => (false, "Show an effect first."),
+                    (Some(place), effect_row::Choice::Duplicate)
+                        if self.effect_on_notes() == Some(place) =>
+                    {
+                        (false, "A track can have one arpeggiator.")
+                    }
+                    (Some(place), effect_row::Choice::Earlier | effect_row::Choice::Later)
+                        if self.effect_on_notes() == Some(place) =>
+                    {
+                        (false, "It is always before the instrument.")
+                    }
                     (Some(place), effect_row::Choice::Duplicate) => {
                         if count >= Track::MOST_EFFECTS {
                             (false, effect_row::FULL)
@@ -836,9 +859,10 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     (Some(place), effect_row::Choice::Earlier) => {
-                        (place > 0, "This is the first effect.")
+                        (self.standing(place).0 > 0, "This is the first effect.")
                     }
                     (Some(place), effect_row::Choice::Later) => {
+                        let (place, count) = self.standing(place);
                         (place + 1 < count, "This is the last effect.")
                     }
                     _ => return None,
