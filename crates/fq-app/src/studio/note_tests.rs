@@ -1983,7 +1983,10 @@ fn more_shows_what_can_be_used() {
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
-    assert_eq!(t.usable(), [ChooseAll, Paste, PitchFromKeys, MarkCrowded, Fit]);
+    assert_eq!(
+        t.usable(),
+        [ChooseAll, Paste, PitchFromKeys, MarkCrowded, Fit]
+    );
     t.click(0, 4);
     assert!(t.usable().contains(&OctaveUp) && !t.usable().contains(&OctaveDown));
     t.shortcut('a');

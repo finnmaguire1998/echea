@@ -839,7 +839,9 @@ fn steps(value: Values) -> Drawing {
     let highest = CHORD[2] + OCTAVE * (octaves - 1.0);
     let many = (LAST_BEAT / beats).round() as usize;
     let notes = (0..many).map(|step| {
-        let place = order.place(step, count);
+        let start = value(arpeggiator::START).max(0.0) as usize;
+        let repeats = value(arpeggiator::REPEATS).max(0.0) as usize + 1;
+        let place = order.place(step / repeats + start, count);
         let octave = (place / chord.len()) as f32;
         let pitch = chord[place % chord.len()] + OCTAVE * octave;
         let start = step as f32 * beats / LAST_BEAT;

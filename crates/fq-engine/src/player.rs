@@ -464,6 +464,13 @@ impl Pattern {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LiveKey(pub u64);
 
+impl LiveKey {
+    /// Set in the key of a note that was played with Shift, which joins or leaves the chord
+    /// that a note device keeps going, instead of starting a new one. The pedal does the
+    /// same for every note.
+    pub const JOINS: u64 = 1 << 62;
+}
+
 /// Something done on a keyboard. The time is when it happened, in nanoseconds on the
 /// clock that [`BlockClock::set`] uses.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1491,7 +1498,12 @@ impl Player {
                 let Some(free) = free else {
                     return;
                 };
-                let key = self.start_key(pitch, velocity, rest);
+                let joins = note.key.0 & LiveKey::JOINS != 0 || self.pedal.is_some();
+                let (key, event) = self.new_note(pitch, velocity);
+                if joins && self.notes.as_ref().is_some_and(NoteStage::is_on) {
+                    self.tell_notes(DeviceEvent::Join { key }, rest);
+                }
+                self.add_key(event, rest);
                 if let Some(slot) = self.live.get_mut(free) {
                     *slot = Some(LiveSlot {
                         key: note.key,
@@ -1658,6 +1670,10 @@ impl Player {
         let lifts = moved(&self.pedal);
         let ends = |live: &LiveSlot| keys.contains(&live.key.0) || lifts && live.sustained;
         while self.end_oldest(ends, rest).is_some() {}
+        // Nothing may play on that only an unplugged keyboard could take away.
+        if self.notes.as_ref().is_some_and(NoteStage::is_on) {
+            self.tell_notes(DeviceEvent::LetGoKept, rest);
+        }
         for (from, rests) in [
             (self.pedal, Movement::Pedal(false)),
             (self.bend, Movement::Bend(0)),
@@ -3069,6 +3085,8 @@ mod tests {
                     }
                     DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::MoveNote { .. } => {}
                 }
             }

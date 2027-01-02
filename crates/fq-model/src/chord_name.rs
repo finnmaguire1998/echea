@@ -76,12 +76,16 @@ pub fn played_name(pitches: impl IntoIterator<Item = u8>, key: Option<Key>) -> O
         let other = notes.last().copied().unwrap_or(bass);
         return Some(INTERVALS[usize::from(above(other, bass))].into());
     }
-    let classes = notes.iter().fold(0_u16, |bits, pitch| bits | 1 << (pitch % 12));
+    let classes = notes
+        .iter()
+        .fold(0_u16, |bits, pitch| bits | 1 << (pitch % 12));
     let fits = |root: u8, intervals: &[u8]| {
         let wanted = intervals.iter();
         classes == wanted.fold(0, |bits, step| bits | 1 << ((root + step) % 12))
     };
-    let from_bass = KINDS.iter().find(|(intervals, ..)| fits(bass % 12, intervals));
+    let from_bass = KINDS
+        .iter()
+        .find(|(intervals, ..)| fits(bass % 12, intervals));
     let found = from_bass.map(|kind| (bass % 12, kind)).or_else(|| {
         let mut kinds = KINDS.iter();
         kinds.find_map(|kind| {
@@ -90,7 +94,10 @@ pub fn played_name(pitches: impl IntoIterator<Item = u8>, key: Option<Key>) -> O
         })
     });
     let Some((root, (_, words, short))) = found else {
-        let names: Vec<_> = notes.iter().map(|pitch| spoken(&note(key, *pitch))).collect();
+        let names: Vec<_> = notes
+            .iter()
+            .map(|pitch| spoken(&note(key, *pitch)))
+            .collect();
         return Some(names.join(", "));
     };
     let (root_name, bass_name) = (note(key, root), note(key, bass));

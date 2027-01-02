@@ -28,7 +28,9 @@ impl Test {
 
     /// Notes as pitch, first step and the step after it.
     fn with_steps_of(notes: &[(u8, i64, i64)]) -> Self {
-        let ticks = notes.iter().map(|&(pitch, start, end)| (pitch, start * S, end * S));
+        let ticks = notes
+            .iter()
+            .map(|&(pitch, start, end)| (pitch, start * S, end * S));
         Self::with_notes(&ticks.collect::<Vec<_>>())
     }
 
@@ -151,7 +153,12 @@ fn with_keep_in_key_the_notes_land_on_the_key() {
     t.strike('s');
     let pitches = t.tune();
     assert_eq!(pitches[0], 50);
-    assert!(pitches.iter().all(|p| SongKey::new(0, Scale::Major).contains(*p)), "{pitches:?}");
+    assert!(
+        pitches
+            .iter()
+            .all(|p| SongKey::new(0, Scale::Major).contains(*p)),
+        "{pitches:?}"
+    );
 }
 
 #[test]

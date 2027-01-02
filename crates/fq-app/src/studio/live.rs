@@ -340,7 +340,11 @@ impl<O: Output> Studio<O> {
     fn start_live(&mut self, source: Source, pitch: u8) {
         // Its last release may have been lost.
         self.end_live(source, self.live.input_time);
-        let key = LiveKey(self.live.next_key);
+        // With Shift, the note joins or leaves an arpeggio that keeps going. While keys give
+        // pitches to notes, Shift is for that.
+        let joins = self.shift && !self.roll().takes_pitches();
+        let mark = if joins { LiveKey::JOINS } else { 0 };
+        let key = LiveKey(self.live.next_key | mark);
         self.live.next_key = self.live.next_key.wrapping_add(1);
         let velocity = self.keys().velocity();
         let action = LiveAction::Start { pitch, velocity };

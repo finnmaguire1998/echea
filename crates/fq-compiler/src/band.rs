@@ -2152,6 +2152,8 @@ mod tests {
                         assert!(log.down.remove(&key).is_some());
                     }
                     DeviceEvent::SetParameter { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
                     | DeviceEvent::MoveNote { .. }

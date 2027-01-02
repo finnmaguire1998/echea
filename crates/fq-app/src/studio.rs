@@ -2909,13 +2909,13 @@ mod pad_tests;
 #[cfg(test)]
 mod pad_track_tests;
 #[cfg(test)]
-mod played_name_tests;
-#[cfg(test)]
-mod pitch_key_tests;
-#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod phrase_tests;
+#[cfg(test)]
+mod pitch_key_tests;
+#[cfg(test)]
+mod played_name_tests;
 #[cfg(test)]
 mod playing_tests;
 #[cfg(test)]
