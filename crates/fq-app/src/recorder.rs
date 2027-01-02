@@ -112,6 +112,40 @@ struct Held {
     pressed: u64,
 }
 
+/// Adds to the pressure of one note, at `tick` from its start. `pressed` is when its last
+/// point was added, and `window` is [`Recorder::pressure_window`].
+pub fn add_pressure(
+    points: &mut Vec<(i64, i16)>,
+    pressed: &mut u64,
+    pressure: u8,
+    tick: i64,
+    window: i64,
+    nanos: u64,
+) {
+    let (last, before) = points.last().copied().unwrap_or((0, 0));
+    if before == i16::from(pressure) {
+        return;
+    }
+    if points.is_empty() {
+        points.push((0, 0));
+    }
+    // The song goes in a straight line from point to point, and this stayed where it was
+    // until just now.
+    if tick - last > window && points.len() < NoteMoves::MOST {
+        points.push((tick - window, before));
+    }
+    // At most one point in each window, apart from the first, and no more than fit.
+    let is_soon = nanos.saturating_sub(*pressed) < WINDOW && points.len() > 1;
+    let is_soon = is_soon || points.len() >= NoteMoves::MOST;
+    match points.last_mut() {
+        Some(last) if is_soon || last.0 >= tick => last.1 = pressure.into(),
+        _ => {
+            points.push((tick, pressure.into()));
+            *pressed = nanos;
+        }
+    }
+}
+
 /// A note that ended before the first beat of the song.
 struct Early {
     note: RecordedNote,
@@ -522,36 +556,19 @@ impl Recorder {
 
     /// The key of a note that is down is pressed this hard from here on.
     fn pressed(&mut self, key: LiveKey, pressure: u8, place: Place, nanos: u64) {
-        let window = self
-            .ticks_between(nanos.saturating_sub(WINDOW), nanos)
-            .max(1);
+        let window = self.pressure_window(nanos);
         let Some(held) = self.held.iter_mut().find(|held| held.key == key) else {
             return;
         };
         let tick = (place.total - held.total).max(0);
         let points = &mut held.note.pressure;
-        let (last, before) = points.last().copied().unwrap_or((0, 0));
-        if before == i16::from(pressure) {
-            return;
-        }
-        if points.is_empty() {
-            points.push((0, 0));
-        }
-        // The song goes in a straight line from point to point, and this stayed where it was
-        // until just now.
-        if tick - last > window && points.len() < NoteMoves::MOST {
-            points.push((tick - window, before));
-        }
-        // At most one point in each window, apart from the first, and no more than fit.
-        let is_soon = nanos.saturating_sub(held.pressed) < WINDOW && points.len() > 1;
-        let is_soon = is_soon || points.len() >= NoteMoves::MOST;
-        match points.last_mut() {
-            Some(last) if is_soon || last.0 >= tick => last.1 = pressure.into(),
-            _ => {
-                points.push((tick, pressure.into()));
-                held.pressed = nanos;
-            }
-        }
+        add_pressure(points, &mut held.pressed, pressure, tick, window, nanos);
+    }
+
+    /// How many ticks there are in one [`WINDOW`] before this time.
+    pub fn pressure_window(&self, nanos: u64) -> i64 {
+        self.ticks_between(nanos.saturating_sub(WINDOW), nanos)
+            .max(1)
     }
 
     /// Finishes the notes that ended before the song began, once it must have begun. Also ends

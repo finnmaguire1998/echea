@@ -10,6 +10,7 @@ use fq_platform::clock::now_nanos;
 use fq_time::{TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use super::*;
+use crate::recorder::add_pressure;
 
 /// A key that is down and whose note is being recorded.
 struct Key {
@@ -22,6 +23,10 @@ struct Key {
     /// Where it went down, in ticks since Play. How long it is held is counted from here, so
     /// that the loop going round under it changes nothing.
     down: i64,
+    /// How hard it has been pressed, as a [`RecordedNote`] has it.
+    pressure: Vec<(i64, i16)>,
+    /// When its pressure last changed, in nanoseconds.
+    pressed: u64,
 }
 
 pub(super) struct SetTake {
@@ -83,7 +88,7 @@ impl SetTake {
             velocity: key.velocity,
             start: self.start + start,
             length,
-            pressure: Vec::new(),
+            pressure: key.pressure.clone(),
         }
     }
 
@@ -236,6 +241,7 @@ impl<O: Output> Studio<O> {
         note: LiveNote,
         place: Option<Place>,
     ) {
+        let window = self.live.recorder.pressure_window(note.time_nanos);
         let Some(take) = &mut self.live.set else {
             return;
         };
@@ -250,6 +256,8 @@ impl<O: Output> Studio<O> {
                         velocity,
                         from,
                         down,
+                        pressure: Vec::new(),
+                        pressed: note.time_nanos,
                     });
                 }
             }
@@ -269,7 +277,23 @@ impl<O: Output> Studio<O> {
                     .finished
                     .push_back((pass, Recorded::Note(recorded)));
             }
-            LiveAction::Press(_) | LiveAction::Move(_) => {}
+            LiveAction::Press(pressure) => {
+                let mut held = take.held.iter_mut();
+                let held = held.find(|held| held.key == note.key);
+                if let (Some(held), Some(place)) = (held, place) {
+                    // From the start of its note, which an early one has on the first beat.
+                    let tick = (place.total - held.down + held.from.min(0)).max(0);
+                    add_pressure(
+                        &mut held.pressure,
+                        &mut held.pressed,
+                        pressure,
+                        tick,
+                        window,
+                        note.time_nanos,
+                    );
+                }
+            }
+            LiveAction::Move(_) => {}
         }
     }
 
