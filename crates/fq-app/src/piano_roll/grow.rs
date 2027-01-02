@@ -115,9 +115,51 @@ impl PianoRoll {
         })
     }
 
+    /// Sets how fast the view scrolls under a dragged note or hit, from how near a side the
+    /// pointer is. Only towards where it is being taken, from the tick `from`.
+    pub(super) fn follow_side(&mut self, size: Size, x: f32, at: f64, from: f64) {
+        let grid = self.grid(size.area());
+        let [left, right] = edge_scroll::speeds(x - grid.x, grid.w);
+        self.side_speed = if left > 0.0 && at < from && self.across.visible().start > 0.0 {
+            -left
+        } else if right > 0.0 && at > from {
+            right
+        } else {
+            0.0
+        };
+    }
+
+    /// Scrolls for a note or a hit that is held near a side. Returns whether the view moved.
+    pub(super) fn scroll_side(&mut self, size: Size, now: Instant) -> bool {
+        let speed = self.side_speed;
+        if speed == 0.0 {
+            self.side_scrolled_at = None;
+            return false;
+        }
+        let points = speed * edge_scroll::step(&mut self.side_scrolled_at, now);
+        if !self.across.scroll_by(points) {
+            // At the end of the part, there can be more to see past it.
+            if points <= 0.0 {
+                return points == 0.0;
+            }
+            self.see_past_end();
+            if !self.across.scroll_by(points) {
+                return false;
+            }
+        }
+        // Or the next frame would take the view back to the playhead.
+        self.following = false;
+        match &self.drag {
+            Some(drag) => self.drag_to(size, drag.point),
+            None => self.drag_steps(size, self.pointer),
+        }
+        true
+    }
+
     /// A drag is over, so the next one says what it does afresh. One that was given up takes
     /// its words away.
     pub(super) fn end_growth(&mut self, given_up: bool) {
+        self.side_speed = 0.0;
         if self.growth_label.take().is_some() && given_up {
             self.message = Some(String::new());
         }
@@ -127,10 +169,11 @@ impl PianoRoll {
     /// makes room to see where it is going.
     pub(super) fn follow_growth(&mut self, at: f64, end: i64) {
         let past = at >= self.length as f64;
+        let next = self.growth.is_some_and(|growth| growth.next);
         let label = match self.growing_to() {
+            _ if past && next && at >= self.reach() as f64 => Some(NEXT_PART.into()),
             Some(length) => Some(format!("Part grows to {}.", part_length::words(length))),
             None if past && self.repeats => Some(REPEATS.into()),
-            None if past && self.growth.is_some_and(|growth| growth.next) => Some(NEXT_PART.into()),
             None => None,
         };
         if label != self.growth_label {

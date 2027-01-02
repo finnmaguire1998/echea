@@ -90,6 +90,11 @@ impl PianoRoll {
         let at = self.across.at(point[0] - grid.x) as i64;
         let grid_size = self.grid;
         let step = grid_size.index(at.clamp(0, self.reach() - 1));
+        let from = self.step_drag.as_ref().map(|held| held.drag.step());
+        let Some(from) = from.map(|step| grid_size.line(step)) else {
+            return;
+        };
+        self.follow_side(size, point[0], at as f64, from as f64);
         let Some(held) = &mut self.step_drag else {
             return;
         };

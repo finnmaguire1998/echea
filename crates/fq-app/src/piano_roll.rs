@@ -387,6 +387,10 @@ pub struct PianoRoll {
     sees_past_end: bool,
     /// What was last said about a drag and the part's length.
     growth_label: Option<String>,
+    /// How fast the view scrolls under a note or a hit that is held near a side, in points a
+    /// second.
+    side_speed: f32,
+    side_scrolled_at: Option<Instant>,
     /// The numbers of the bars in sight, with each bar counted from 0.
     numbers: Vec<(i64, TextLayout)>,
     /// Whether to show a lane below the grid, if there is room.
@@ -610,6 +614,8 @@ impl PianoRoll {
             growth: None,
             repeats: false,
             growth_label: None,
+            side_speed: 0.0,
+            side_scrolled_at: None,
             sees_past_end: false,
             numbers: Vec::new(),
             shows_lane: false,
@@ -862,7 +868,13 @@ impl PianoRoll {
         let Some(clip) = self.clip else {
             return Vec::new();
         };
-        let end = placed.iter().map(|(_, note)| note.end()).max();
+        // Only a note that is new there makes the part longer. One that already ran past
+        // the end can change in other ways.
+        let end = placed.iter().filter(|(id, note)| {
+            let old = self.notes.iter().find(|(other, _)| other == id);
+            old.is_none_or(|(_, old)| note.end() > old.end())
+        });
+        let end = end.map(|(_, note)| note.end()).max();
         let length = self.grown(end.unwrap_or(0));
         let mut commands = self.growth_to(length);
         commands.extend(note_edits::place(clip, &self.notes, length, placed));

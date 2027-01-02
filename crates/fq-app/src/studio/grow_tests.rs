@@ -1,5 +1,7 @@
 //! A part grows when a note is put past its end.
 
+use std::time::{Duration, Instant};
+
 use fq_model::{Clip, ClipTimes, Command};
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, bar_start};
 use fq_ui::tree::Key;
@@ -172,19 +174,44 @@ fn a_stretched_note_and_a_paste_make_the_part_longer_too() {
 }
 
 #[test]
-fn the_view_follows_a_note_held_past_the_side() {
+fn the_view_follows_a_note_held_still_near_the_side() {
     let mut t = ending_note();
     t.down(t.at(60, 29 * STEP));
     let grid = t.grid();
-    let outside = [grid.x + grid.w + 30.0, t.at(60, 29 * STEP)[1]];
-    for _ in 0..100 {
-        t.to(outside);
+    let near = [grid.x + grid.w - 2.0, t.at(60, 29 * STEP)[1]];
+    t.to(near);
+    let id = t.studio.ids.roll;
+    let size = t.studio.tree.rect(id);
+    let size = Size::new(size.w, size.h);
+    let mut now = Instant::now();
+    // The pointer does not move again.
+    for _ in 0..200 {
+        now += Duration::from_millis(16);
+        let roll = t.studio.tree.get_mut::<PianoRoll>(id).unwrap();
+        roll.auto_scroll(size, now);
     }
     let end = t.on_screen()[0].2;
     assert!(end > 4 * BAR, "{end}");
-    t.up(outside);
+    t.up(near);
     assert_eq!(t.ticks()[0].2, end);
     assert!(part(&t).length >= end);
+}
+
+#[test]
+fn a_note_past_the_end_can_change_pitch_without_making_the_part_longer() {
+    let mut t = Test::with_notes(&[(60, 30 * STEP, 34 * STEP)]);
+    t.shortcut('a');
+    t.key(Key::Up);
+    assert_eq!(t.ticks(), [(61, 30 * STEP, 34 * STEP)]);
+    assert_eq!(part(&t).length, 2 * BAR);
+}
+
+#[test]
+fn the_next_part_is_named_across_a_gap_too() {
+    let mut t = followed(1);
+    t.down(t.at(60, 29 * STEP));
+    t.to(t.at(60, 55 * STEP));
+    assert_eq!(t.status(), NEXT);
 }
 
 #[test]

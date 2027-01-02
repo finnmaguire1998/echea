@@ -681,6 +681,17 @@ fn notes_line_up_with_dotted_grids_on_both_sides_of_a_bar() {
 }
 
 #[test]
+fn a_double_click_on_a_short_dotted_step_adds_a_note_that_long() {
+    let mut t = Test::new();
+    t.choose_grid(GridSize::QuarterDotted);
+    let end = 32 * STEP;
+    t.double_click_at(t.at(60, end - 3 * STEP));
+    assert_eq!(t.ticks()[0].2, end);
+    let (_, track) = t.studio.song().tracks().next().unwrap();
+    assert_eq!(track.clips().next().unwrap().1.times().length, end);
+}
+
+#[test]
 fn the_arrow_keys_stop_on_the_bar_line_of_a_dotted_grid() {
     for size in GridSize::ALL.into_iter().filter(|size| is_dotted(*size)) {
         let mut t = Test::new();

@@ -346,7 +346,13 @@ pub fn grid_lines(across: &Axis, finest: i64, least_gap: f64, theme: Theme) -> V
     let step = if shortest as f64 >= gap {
         Some(finest)
     } else {
-        Some(TICKS_PER_QUARTER.max(finest)).filter(|ticks| *ticks as f64 >= gap)
+        // Dotted lines do not fall on the beats, so the beats are drawn in their place.
+        let beats = if bar_start(1) % finest == 0 {
+            TICKS_PER_QUARTER.max(finest)
+        } else {
+            TICKS_PER_QUARTER
+        };
+        Some(beats).filter(|ticks| *ticks as f64 >= gap)
     };
     let every = spread(1, gap, 4);
     let first = bar_at(seen.start as i64).div_euclid(every) * every;
@@ -377,4 +383,30 @@ pub(super) fn spread(mut count: i64, ticks: f64, by: i64) -> i64 {
         count *= by;
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dotted_lines_are_never_closer_than_asked() {
+        let sizes = [
+            GridSize::QuarterDotted,
+            GridSize::EighthDotted,
+            GridSize::SixteenthDotted,
+        ];
+        for size in sizes {
+            for bar in 4..200 {
+                let scale = f64::from(bar) / bar_start(1) as f64;
+                let mut across = Axis::new(bar_start(4) as f64, scale..=scale);
+                across.set_view(4.0 * bar as f32);
+                let lines = grid_lines(&across, size.ticks(), 6.0, Theme::Charcoal);
+                for pair in lines.windows(2) {
+                    let gap = (pair[1].0 - pair[0].0) as f64 * scale;
+                    assert!(gap > 5.99, "{size:?} at {bar} points a bar: {gap}");
+                }
+            }
+        }
+    }
 }

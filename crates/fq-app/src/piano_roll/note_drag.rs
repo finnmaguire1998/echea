@@ -146,6 +146,13 @@ impl PianoRoll {
             // One that was played late in the step before can cover the line. It is shortened.
             (line, (self.grid.after(line) - line).min(HIT))
         } else {
+            // One step of a dotted grid at the end of a bar is shorter than the others.
+            let on_line = self.snap && self.grid.line(self.grid.index(line)) == line;
+            let length = if on_line && length == self.grid.ticks() {
+                self.grid.after(line) - line
+            } else {
+                length
+            };
             // A shorter note can cover the line.
             (line.max(room.start), length)
         };
@@ -409,6 +416,7 @@ impl PianoRoll {
         drag.outside = !self.grid(size.area()).contains(point);
         if drag.kind == DragKind::Paint {
             self.paint_run(&mut drag, size, point);
+            self.follow_side(size, point[0], at, drag.tick);
             let end = drag.placed.iter().map(|(_, note)| note.end()).max();
             self.drag = Some(drag);
             self.follow_growth(at, end.unwrap_or(0));
@@ -422,6 +430,7 @@ impl PianoRoll {
             self.drag = Some(drag);
             return self.follow_drag();
         }
+        self.follow_side(size, point[0], at, drag.tick);
         let by = at - drag.tick;
         let far = (by * self.across.scale()).abs() >= SLACK;
         drag.moved |= far;
