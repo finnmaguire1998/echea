@@ -1985,7 +1985,7 @@ fn more_shows_what_can_be_used() {
     assert_eq!(t.usable(), expected);
     t.shortcut('c');
     t.key(Key::Escape);
-    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Fit]);
+    assert_eq!(t.usable(), [ChooseAll, Paste, MarkCrowded, Tidy, Fit]);
     t.click(0, 4);
     assert!(t.usable().contains(&OctaveUp) && !t.usable().contains(&OctaveDown));
     t.shortcut('a');
@@ -2003,7 +2003,8 @@ fn every_item_in_more_works_like_its_keys() {
             NoteAction::Duplicate => 'd',
             NoteAction::Fit => '9',
             NoteAction::Quantise => 'u',
-            NoteAction::Reshape => unreachable!("it has no keys of its own"),
+            NoteAction::Reshape | NoteAction::Row(_) => unreachable!("it has no keys of its own"),
+            NoteAction::Tidy => unreachable!("it is passed over below"),
             NoteAction::Join
             | NoteAction::ToKey
             | NoteAction::ClearMoves
@@ -2032,6 +2033,7 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::ClearMoves
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
+                | NoteAction::Tidy
         ) {
             continue;
         }
@@ -2515,6 +2517,8 @@ fn random_gestures_keep_the_screen_and_the_song_together() {
         (seed % limit as u64) as usize
     };
     let mut t = Test::new();
+    // The grid keeps the height that these gestures were written for.
+    t.resize((1000.0, 732.0));
     let grid = t.studio.tree.rect(t.studio.ids.roll);
     for turn in 0..400 {
         if turn % 40 == 0 {
@@ -2841,6 +2845,8 @@ fn a_double_click_beside_a_note_leaves_it() {
 #[test]
 fn a_quick_second_press_can_still_move_a_note() {
     let mut t = Test::opened_with(&[(60, 0, 4 * STEP)]);
+    // High enough for the pitches that it drags to, below the line over the grid.
+    t.resize((1000.0, 732.0));
     let [from, to] = [(60, 2), (62, 6)].map(|(pitch, step)| t.at(pitch, step * STEP));
     t.drag(from, from);
     t.down_again(from, 2);

@@ -11,7 +11,10 @@ impl PianoRoll {
             _ if self.clip.is_none() => false,
             NoteAction::Fit => true,
             _ if self.is_dragging() => false,
-            NoteAction::ChooseAll | NoteAction::Quantise => self.reachable().next().is_some(),
+            NoteAction::Row(choice) => self.can_change_row(self.pitch, choice),
+            NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Tidy => {
+                self.reachable().next().is_some()
+            }
             // A part with no notes can be given a melody, or a rhythm if it has drums.
             NoteAction::Reshape => !self.is_drums() || !self.drums().is_empty(),
             NoteAction::Paste => !self.copied.is_empty(),
@@ -45,7 +48,7 @@ impl PianoRoll {
         }
         if !matches!(
             action,
-            NoteAction::Fit | NoteAction::Reshape | NoteAction::MarkCrowded
+            NoteAction::Fit | NoteAction::Reshape | NoteAction::MarkCrowded | NoteAction::Tidy
         ) {
             self.anchor = None;
         }
@@ -136,9 +139,10 @@ impl PianoRoll {
             NoteAction::StretchShorter => self.stretch_by_step(false),
             NoteAction::Quantise => self.quantise(),
             NoteAction::OpenUp => self.open_up(),
+            NoteAction::Row(choice) => self.change_row(self.pitch, choice),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
             // The studio does this.
-            NoteAction::Reshape => {}
+            NoteAction::Reshape | NoteAction::Tidy => {}
         }
     }
 

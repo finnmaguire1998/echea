@@ -937,8 +937,8 @@ fn the_song_and_the_panel_share_the_height() {
     let mut t = Test::new();
     let Ids { song, roll, .. } = t.studio.ids;
     for (size, expanded, heights) in [
-        ((1280.0, 800.0), false, (184.0, 488.0)),
-        ((1280.0, 800.0), true, (28.0, 644.0)),
+        ((1280.0, 800.0), false, (184.0, 456.0)),
+        ((1280.0, 800.0), true, (28.0, 612.0)),
         (SMALLEST, false, (28.0, 264.0)),
         (SMALLEST, true, (28.0, 264.0)),
     ] {
@@ -1287,6 +1287,9 @@ fn tab_visits_everything_in_order() {
     let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
     let length = t.studio.ids.length;
+    // The note is chosen, so the line above the grid has its values.
+    let [start, long, pitch, loudness] = t.studio.info.boxes;
+    let values = t.studio.info.values_button();
     let search = t.studio.instruments.field();
     let [instruments, files] = [0, 1].map(|tab| t.studio.rail.button(tab));
     let sounds = t.studio.instruments.list();
@@ -1329,6 +1332,10 @@ fn tab_visits_everything_in_order() {
         note_menu,
         expand,
         roll,
+        start,
+        long,
+        pitch,
+        loudness,
         show_keys,
         output,
     ];
@@ -1355,6 +1362,7 @@ fn tab_visits_everything_in_order() {
         quantise,
         note_menu,
         roll,
+        values,
         show_keys,
         output,
     ];
@@ -1364,7 +1372,12 @@ fn tab_visits_everything_in_order() {
         t.focus(output);
         for id in &order {
             t.key(Key::Tab);
-            assert_eq!(t.focused(), Some(*id));
+            assert_eq!(
+                t.focused(),
+                Some(*id),
+                "{size:?} at {:?} of {order:?}",
+                order.iter().position(|o| o == id)
+            );
             // The list of sounds is longer than its view, so its middle is out of sight.
             if *id == sounds {
                 let view = t.studio.tree.rect(t.studio.instruments.sounds_scroll());
@@ -1716,7 +1729,7 @@ fn loudness_shows_below_the_grid_when_there_is_room() {
     t.click(60, 0);
     // The height of the grid with the panel shared or expanded, without and with the keys.
     for (size, heights) in [
-        ((1280.0, 800.0), [[460.0, 356.0], [544.0, 440.0]]),
+        ((1280.0, 800.0), [[428.0, 324.0], [512.0, 408.0]]),
         // Below four rows, the bars give way.
         (SMALLEST, [[236.0, 132.0], [164.0, 132.0]]),
     ] {

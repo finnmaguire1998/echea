@@ -44,6 +44,7 @@ mod mixer;
 mod move_lane;
 mod new_sound_file;
 mod note_edits;
+mod note_values;
 mod options;
 mod outputs;
 mod pack_window;
