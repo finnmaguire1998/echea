@@ -9,6 +9,7 @@ use std::{
     cell::Cell as Flag,
     collections::BTreeSet,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,6 +25,7 @@ use fq_devices::{
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
     meter::{Peak, Reading},
+    scope::Scope,
 };
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
 use fq_model::{Effect, Pad as ModelPad, PadId, Recorded};
@@ -40,14 +42,17 @@ use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
     compressor_panel::Press,
-    control::{Block, Cell, Control, dial_range},
+    control::{Block, Cell, Control, dial_range, shown},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
+    filter_panel::Sentence,
     label::Label,
     level::Level,
+    live_sound::{InSight, LiveSound},
     loader::{Trouble, recordings},
     pad::Pad,
     pad_card::PadCard,
     pads::{Asked, PadBoard, PadFace},
+    piano_roll,
     pictures::{Picture, Shape},
     rack::{self, BANK},
     route_map::{self, Place, RouteMap, Stop},
@@ -184,6 +189,13 @@ struct Lift {
     x: f32,
     /// When the cards last scrolled.
     last: Instant,
+}
+
+/// A frequency with the note closest to it, such as "A2, 110 Hz".
+fn named_hertz(hertz: f32) -> String {
+    let pitch = 69.0 + 12.0 * (hertz / 440.0).log2();
+    let note = piano_roll::name(pitch.round() as u8);
+    format!("{note}, {}", shown(hertz.into(), "Hz", false))
 }
 
 /// The controls and pictures of one device.
@@ -1085,6 +1097,97 @@ impl SoundPanel {
             let (parts, effect) = (card.compressor.as_ref()?, card.effect?);
             let press = parts.press(tree, id, action, &card.shown, effect)?;
             Some((effect, press))
+        })
+    }
+
+    /// Moves `live`, the sound on the pictures of the filters that are in sight. `rate` is its
+    /// sample rate, and `scope` gives what a device sends, where `None` is the track's instrument.
+    /// Returns whether anything changed.
+    pub fn follow_sound(
+        &self,
+        live: &mut LiveSound,
+        tree: &mut Tree,
+        now: Instant,
+        rate: f32,
+        song: &Song,
+        scope: impl FnMut(Option<DeviceId>) -> Option<Arc<Scope>>,
+    ) -> bool {
+        let view = self.synth_sound(song).map(|sound| {
+            let state = synth_panels::state(synth_panels::Panel::Filter, sound);
+            (synth_panels::view(sound), state == State::On)
+        });
+        let synth = view.as_ref().and_then(|(view, is_on)| {
+            let now = self.now();
+            let graph = now.synth.as_ref()?.filter_page().picture;
+            Some((self.pad_device, graph, &now.shown, view, *is_on))
+        });
+        let row = self.row(song);
+        let effects = self.row.iter().filter_map(|place| {
+            let card = &self.effects[*place];
+            let graph = card.panel.as_ref()?.picture;
+            let (_, effect) = row.iter().find(|(id, _)| Some(*id) == card.effect)?;
+            let (sound, is_on) = (effect.sound(), effect.is_on());
+            Some((card.effect, graph, &card.shown, sound, is_on))
+        });
+        let all = synth.into_iter().chain(effects);
+        let all = all.filter(|(_, graph, ..)| !tree.seen(*graph).is_empty());
+        let all: Vec<_> = all
+            .filter_map(|(device, graph, shown, sound, is_on)| {
+                let value = move |id| shown.value(sound, id);
+                let picture = shown.picture(graph)?;
+                Some((device, graph, picture, is_on, value))
+            })
+            .collect();
+        let in_sight = all
+            .iter()
+            .map(|(device, graph, picture, is_on, value)| InSight {
+                device: *device,
+                graph: *graph,
+                picture: *picture,
+                is_on: *is_on,
+                value,
+            });
+        let in_sight: Vec<_> = in_sight.collect();
+        live.follow(tree, now, rate, &in_sight, scope)
+    }
+
+    /// The sound of the instrument that shows, if it is a synth.
+    fn synth_sound<'a>(&self, song: &'a Song) -> Option<&'a Sound> {
+        let track = song.track(self.track).filter(|_| self.is_synth())?;
+        let pad = self.pad.and_then(|id| pad_of(track, id));
+        Some(pad.map_or(track.instrument().1, |pad| pad.instrument().1))
+    }
+
+    /// Writes the note above a picture of a sound, where the pointer is or else at the point
+    /// that the keyboard has chosen. Returns whether anything changed.
+    pub fn name_places(&self, tree: &mut Tree, pointer: Option<[f32; 2]>) -> bool {
+        let of_synth = self.now().synth.as_ref().map(|synth| synth.filter_page());
+        let of_effects = self.row.iter().map(|place| &self.effects[*place].panel);
+        let all = of_synth.into_iter().chain(of_effects.flatten());
+        let under = pointer.and_then(|point| Some((tree.hit_test(point)?, point)));
+        let keyed = tree.focused().filter(|_| tree.shows_ring());
+        let named = all.filter_map(|parts| {
+            let graph = tree.get::<Graph>(parts.picture)?;
+            let rect = tree.rect(parts.picture);
+            let pointed = under.filter(|(id, _)| *id == parts.picture);
+            let pointed =
+                pointed.map(|(_, [x, _])| graph.along(Size::new(rect.w, rect.h), x - rect.x));
+            let keyed = || {
+                let place = parts.keys.iter().position(|key| Some(*key) == keyed)?;
+                Some(graph.points().get(place)?.at[0])
+            };
+            let mut shown = std::iter::once(&self.now().shown)
+                .chain(self.row.iter().map(|place| &self.effects[*place].shown));
+            let picture = shown.find_map(|shown| shown.picture(parts.picture))?;
+            let x = pointed.or_else(keyed);
+            let name = x.and_then(|x| picture.hertz(x)).map(named_hertz);
+            Some((parts.sentence, name))
+        });
+        let named: Vec<_> = named.collect();
+        named.into_iter().fold(false, |changed, (id, name)| {
+            let sentence = tree.get_mut::<Sentence>(id);
+            let sentence = sentence.expect("this widget is the sentence");
+            changed | sentence.name_place(name)
         })
     }
 
@@ -2038,6 +2141,17 @@ impl SoundPanel {
         let card = self.now().card;
         let controls = controls.iter().filter(move |c| c.id != card);
         controls.map(|c| (c.id, &c.parameter))
+    }
+
+    /// The tabs of the synth's filter.
+    pub fn filter_tabs(&self) -> WidgetId {
+        self.now()
+            .synth
+            .as_ref()
+            .unwrap()
+            .filter_page()
+            .tabs
+            .unwrap()
     }
 
     /// The widget of a picture of the instrument.

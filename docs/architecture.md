@@ -37,7 +37,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `time` | Ticks, tempo, the grid, and how long a tick lasts in samples. Planned: tempo changes | yes, checked |
 | `model` | Document, commands, undo | yes, checked |
 | `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files. Planned: DAWproject | yes, checked |
-| `dsp` | Filters, oscillators, envelopes, noise, resampling. Planned: FFT, oversampling and SIMD | yes, checked |
+| `dsp` | Filters, oscillators, envelopes, noise, resampling. Which frequencies a sound has, for pictures. Planned: oversampling and SIMD | yes, checked |
 | `devices` | Built-in instruments and effects | yes, checked |
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
@@ -120,6 +120,7 @@ pub trait Device: Send {
     fn set_recordings(&mut self, all: Option<Recordings>) {} // the same, for devices that play many
     fn set_runs(&mut self, runs: Option<Runs>) {} // the same, for a track of sound
     fn readings(&self) -> Option<Arc<Readings>> { None } // what it does to the sound, for the screen; never on the audio thread
+    fn scope(&self) -> Option<Arc<Scope>> { None }       // the sound itself, for a picture of it; the same
 }
 ```
 

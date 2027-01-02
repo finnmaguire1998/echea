@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ use fq_engine::{
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
+    scope::Scope,
 };
 use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
 use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, StreamStats};
@@ -71,6 +73,7 @@ pub mod fragile {
 
     use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
     use fq_engine::sample::{Recordings, Runs, Sample};
+    use fq_engine::scope::Scope;
     use fq_model::{Track, TrackId};
 
     thread_local! {
@@ -117,6 +120,10 @@ pub mod fragile {
 
         fn set_runs(&mut self, runs: Option<Runs>) {
             self.1.set_runs(runs);
+        }
+
+        fn scope(&self) -> Option<Arc<Scope>> {
+            self.1.scope()
         }
     }
 
@@ -183,6 +190,8 @@ pub struct Listen {
 
 pub struct Sound<O> {
     output: O,
+    /// How many samples a second has, or had when it was last open.
+    rate: u32,
     /// Present while the sound device is open.
     link: Option<Link>,
     /// Present while the sound device is being opened.
@@ -340,6 +349,7 @@ impl<O: Output> Sound<O> {
         let (midi_sender, midi) = live_queue();
         Self {
             output,
+            rate: CONFIG.sample_rate,
             link: None,
             opening: None,
             quitting: false,
@@ -776,6 +786,16 @@ impl<O: Output> Sound<O> {
         // A song with no room for another value plays as it is.
         let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
         Some(heard)
+    }
+
+    /// Where a device of the watched track sends its sound for a picture. See [`Band::scope`].
+    pub fn scope(&self, device: Option<DeviceId>) -> Option<Arc<Scope>> {
+        self.link.as_ref()?.band.scope(device)
+    }
+
+    /// How many samples of it there are in a second.
+    pub fn rate(&self) -> f32 {
+        self.rate as f32
     }
 
     /// Plays one short note.
@@ -1530,6 +1550,7 @@ impl<O: Output> Sound<O> {
     fn start(&mut self, sample_rate: u32, place: i64, song: &Song) {
         // What was played while nobody listened must not be heard late.
         self.midi.discard();
+        self.rate = sample_rate;
         let (sender, bands) = channel();
         self.opening = Some(Opening {
             since: Instant::now(),

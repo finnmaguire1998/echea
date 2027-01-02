@@ -30,6 +30,7 @@ mod kept_list;
 mod keys;
 mod label;
 mod level;
+mod live_sound;
 mod loader;
 mod loop_name;
 mod loudness;

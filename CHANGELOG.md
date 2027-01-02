@@ -28,6 +28,7 @@ The first version. It runs on macOS.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
+- See the sound move behind a filter's curve while it plays, before and after the filter.
 
 ### Writing and recording
 

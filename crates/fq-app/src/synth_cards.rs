@@ -651,6 +651,11 @@ impl SynthCards {
         (cards, body)
     }
 
+    /// The page of the Filter that shows.
+    pub fn filter_page(&self) -> &Parts {
+        &self.pages[self.page]
+    }
+
     /// The card of a panel.
     pub fn panel(&self, panel: Panel) -> &PanelCard {
         &self.panels[panel as usize]

@@ -4,7 +4,7 @@ use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 
 use crate::{
     help::Help,
-    look,
+    look::{self, Theme},
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Tree, Widget, WidgetId,
@@ -28,6 +28,16 @@ const FINE: f32 = 10.0;
 const FILL: f32 = 0.26;
 /// How thick a mark for a note is.
 const NOTE: f32 = 5.0;
+/// The same for the sound behind the line, before and after what the device does to it.
+const BEFORE: f32 = 0.13;
+const AFTER: f32 = 0.34;
+/// Of the thin line, and of the edge of the sound, against what is behind them.
+const NOW: f32 = 0.7;
+const EDGE: f32 = 0.55;
+/// Across the mark that moves.
+const MARK: f32 = 7.0;
+/// Lower than this, a sound is not drawn.
+const LOWEST: f32 = 0.002;
 
 /// What a picture shows. Places go from 0 to 1, from the bottom left.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,6 +65,23 @@ pub struct Point {
     pub at: [f32; 2],
     /// Its value, for people to read while they hold it.
     pub words: String,
+}
+
+/// What moves on a picture while there is sound. Places are as in [`Drawing`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Live {
+    /// The sound before and after what the device does to it: heights at even steps from left
+    /// to right, as many in both.
+    pub before: Vec<f32>,
+    pub after: Vec<f32>,
+    /// How far the colour below the line has made way for them, from 0 to 1.
+    pub shown: f32,
+    /// A thin line: the picture's own line as it is at this moment.
+    pub now: Vec<[f32; 2]>,
+    /// A small mark that travels along the picture.
+    pub mark: Option<[f32; 2]>,
+    /// How much of the thin line and the mark shows, from 0 to 1.
+    pub strength: f32,
 }
 
 struct Drag {
@@ -124,6 +151,7 @@ pub struct Graph {
     track: u8,
     drawing: Drawing,
     points: Vec<Point>,
+    live: Live,
     /// Below the picture, at the left and the right.
     ends: [String; 2],
     shaped: [Option<TextLayout>; 2],
@@ -152,6 +180,7 @@ impl Graph {
             track: 0,
             drawing: Drawing::Empty,
             points: Vec::new(),
+            live: Live::default(),
             ends: ends.map(Into::into),
             shaped: [None, None],
             shaped_points: Vec::new(),
@@ -222,6 +251,17 @@ impl Graph {
         !same
     }
 
+    /// Shows what moves on it now. Returns whether anything changed.
+    pub fn show_live(&mut self, live: Live) -> bool {
+        let changed = self.live != live;
+        self.live = live;
+        changed
+    }
+
+    pub fn live(&self) -> &Live {
+        &self.live
+    }
+
     pub fn drawing(&self) -> &Drawing {
         &self.drawing
     }
@@ -257,10 +297,104 @@ impl Graph {
         }
     }
 
+    /// How far from left to right a place on the widget is, from 0 to 1.
+    pub fn along(&self, size: Size, x: f32) -> f32 {
+        let room = inner(self.picture(size.area()));
+        ((x - room.x) / room.w.max(1.0)).clamp(0.0, 1.0)
+    }
+
     /// The point whose words show.
     fn active(&self) -> Option<usize> {
         self.drag.as_ref().map(|drag| drag.point).or(self.over)
     }
+}
+
+impl Graph {
+    /// The lines of the scale.
+    fn draw_scale(&self, scene: &mut Scene, theme: Theme, picture: Rect) {
+        let room = inner(picture);
+        for (at, _) in self.marks.unwrap_or_default() {
+            let line = if self.upright {
+                let y = room.y + (1.0 - at) * room.h;
+                Rect::new(picture.x, y, picture.w, 1.0)
+            } else {
+                Rect::new(room.x + at * room.w, picture.y, 1.0, picture.h)
+            };
+            scene.fill(line, 0.0, theme.bar_line());
+        }
+    }
+
+    fn draw_words_of_scale(&self, scene: &mut Scene, theme: Theme, picture: Rect) {
+        let room = inner(picture);
+        let marks = self.marks.unwrap_or_default();
+        for ((at, _), word) in marks.iter().zip(&self.shaped_marks) {
+            let origin = if self.upright {
+                let y = room.y + (1.0 - at) * room.h;
+                [picture.x + MARK_GAP, y - word.height()]
+            } else {
+                [room.x + at * room.w + MARK_GAP, picture.y + MARK_GAP]
+            };
+            // Only where the word has room.
+            let lines = if self.upright { marks.len() } else { 1 };
+            let fits = origin[0] + word.width() <= picture.x + picture.w
+                && origin[1] >= picture.y
+                && picture.h >= 2.0 * lines as f32 * word.height();
+            if fits {
+                scene.push(Primitive::Text {
+                    layout: word.clone(),
+                    origin,
+                    color: theme.faint_text(),
+                });
+            }
+        }
+    }
+}
+
+impl Live {
+    /// Draws both shapes of the sound: the one before, the one after on top of it, and the edge
+    /// of that one. Every colour is solid, because parts that overlap would show otherwise.
+    fn draw_sound(&self, scene: &mut Scene, area: Rect, [before, after, edge]: [Color; 3]) {
+        let last = self.after.len().saturating_sub(1).max(1) as f32;
+        let bottom = area.y + area.h;
+        let heights = self.before.iter().zip(&self.after);
+        let places = heights.enumerate().map(|(i, (before, after))| {
+            let x = i as f32 / last;
+            [before, after].map(|height| on(area, [x, *height]))
+        });
+        let places: Vec<_> = places.collect();
+        let least = LOWEST * area.h;
+        let is_there = |from: [f32; 2], to: [f32; 2]| bottom - from[1].min(to[1]) > least;
+        // All of one before any of the next, which would otherwise cover a part of it.
+        for ends in places.windows(2) {
+            let ([from, hides], [to, hides_too]) = (ends[0], ends[1]);
+            let is_hidden = from[1] >= hides[1] && to[1] >= hides_too[1];
+            if is_there(from, to) && !is_hidden {
+                fill_below(scene, from, to, bottom, before);
+            }
+        }
+        for ends in places.windows(2) {
+            let (from, to) = (ends[0][1], ends[1][1]);
+            if is_there(from, to) {
+                fill_below(scene, from, to, bottom, after);
+            }
+        }
+        for ends in places.windows(2) {
+            let (from, to) = (ends[0][1], ends[1][1]);
+            if is_there(from, to) {
+                scene.push(Primitive::Line {
+                    from,
+                    to,
+                    width: 1.0,
+                    color: edge,
+                });
+            }
+        }
+    }
+}
+
+/// Where a place from 0 to 1 is in this area. It counts from the bottom left.
+fn on(area: Rect, [x, y]: [f32; 2]) -> [f32; 2] {
+    [area.x + x * area.w, area.y + (1.0 - y) * area.h]
 }
 
 /// Which of these points is closest to a place, if any is within reach.
@@ -386,45 +520,47 @@ impl Widget for Graph {
         } else {
             theme.card()
         };
-        if let Some(marks) = self.marks {
+        let room = inner(picture);
+        let fill = back.mix(color, FILL * (1.0 - self.live.shown));
+        if self.marks.is_some() {
             scene.fill(picture, look::RADIUS, back);
-            let room = inner(picture);
-            for ((at, _), word) in marks.iter().zip(&self.shaped_marks) {
-                let (line, origin) = if self.upright {
-                    let y = room.y + (1.0 - at) * room.h;
-                    (
-                        Rect::new(picture.x, y, picture.w, 1.0),
-                        [picture.x + MARK_GAP, y - word.height()],
-                    )
-                } else {
-                    let x = room.x + at * room.w;
-                    (
-                        Rect::new(x, picture.y, 1.0, picture.h),
-                        [x + MARK_GAP, picture.y + MARK_GAP],
-                    )
-                };
-                scene.fill(line, 0.0, theme.bar_line());
-                // Only where the word has room.
-                let lines = if self.upright { marks.len() } else { 1 };
-                let fits = origin[0] + word.width() <= picture.x + picture.w
-                    && origin[1] >= picture.y
-                    && picture.h >= 2.0 * lines as f32 * word.height();
-                if fits {
-                    scene.push(Primitive::Text {
-                        layout: word.clone(),
-                        origin,
-                        color: theme.faint_text(),
-                    });
-                }
+            self.draw_scale(scene, theme, picture);
+        }
+        if let (true, Drawing::Line(line) | Drawing::Two(line, _)) =
+            (self.live.shown > 0.0, &self.drawing)
+        {
+            let line: Vec<_> = line.iter().map(|place| on(room, *place)).collect();
+            for ends in line.windows(2) {
+                fill_below(scene, ends[0], ends[1], room.y + room.h, fill);
+            }
+            let before = back.blend(theme.text(), BEFORE);
+            let after = back.blend(color, AFTER);
+            let edge = back.blend(color, EDGE);
+            self.live.draw_sound(scene, room, [before, after, edge]);
+            // The sound must not hide them.
+            self.draw_words_of_scale(scene, theme, picture);
+            join(scene, &line, color);
+            if let Drawing::Two(_, dashed) = &self.drawing {
+                let dashed: Vec<_> = dashed.iter().map(|place| on(room, *place)).collect();
+                dash(scene, &dashed, color);
+            }
+        } else {
+            self.draw_words_of_scale(scene, theme, picture);
+            draw(scene, &self.drawing, room, color, fill);
+        }
+        if self.live.strength > 0.0 {
+            let color = color.with_opacity(NOW * self.live.strength);
+            let places = self.live.now.iter().map(|place| on(room, *place));
+            let places: Vec<_> = places.collect();
+            for ends in places.windows(2) {
+                scene.push(Primitive::Line {
+                    from: ends[0],
+                    to: ends[1],
+                    width: 1.0,
+                    color,
+                });
             }
         }
-        draw(
-            scene,
-            &self.drawing,
-            inner(picture),
-            color,
-            back.mix(color, FILL),
-        );
         let bottom = picture.y + picture.h;
         if !matches!(self.drawing, Drawing::Wave(_)) {
             let base = Rect::new(picture.x, bottom - 1.0, picture.w, 1.0);
@@ -435,6 +571,12 @@ impl Widget for Graph {
             .active()
             .filter(|_| self.drag.is_some() || ctx.hovered())
             .or(keyed);
+        if let Some(place) = self.live.mark.filter(|_| self.live.strength > 0.0) {
+            let [x, y] = on(room, place);
+            let mark = Rect::new(x - MARK / 2.0, y - MARK / 2.0, MARK, MARK);
+            let color = color.with_opacity(self.live.strength);
+            scene.fill(mark, MARK / 2.0, color);
+        }
         for (i, point) in self.points.iter().enumerate() {
             let [x, y] = self.on_screen(area, point.at);
             let across = if active == Some(i) {
@@ -699,6 +841,51 @@ mod tests {
         f.layout();
         let id = f.tree.root();
         (f, id)
+    }
+
+    #[test]
+    fn the_sound_is_behind_the_line_and_leaves_nothing_when_it_has_gone() {
+        let (mut f, id) = graph();
+        let drawn = |f: &Fixture| {
+            let mut scene = Scene::default();
+            f.tree.paint(&mut scene);
+            let items = scene.items().map(|(item, _)| item.clone());
+            items.collect::<Vec<_>>()
+        };
+        let still = drawn(&f);
+        let live = Live {
+            before: vec![0.5; 5],
+            after: vec![0.5, 0.5, 0.25, 0.0, 0.0],
+            shown: 1.0,
+            now: vec![[0.0, 0.5], [1.0, 0.5]],
+            mark: Some([0.5, 0.5]),
+            strength: 1.0,
+        };
+        let graph = f.tree.get_mut::<Graph>(id).unwrap();
+        assert!(graph.show_live(live.clone()));
+        assert!(!graph.show_live(live));
+        let moving = drawn(&f);
+        let theme = Theme::default();
+        let (color, back) = (theme.wave(4, 0), theme.card());
+        let places = |wanted: Color| -> Vec<usize> {
+            let all = moving.iter().enumerate();
+            let all = all.filter(|(_, item)| match item {
+                Primitive::Quad { fill, .. } => *fill == wanted,
+                Primitive::Line { color, .. } => *color == wanted,
+                _ => false,
+            });
+            all.map(|(place, _)| place).collect()
+        };
+        let before = places(back.blend(theme.text(), BEFORE));
+        let after = places(back.blend(color, AFTER));
+        let line = places(color);
+        // The first part is the same in both, so the grey one is not drawn there.
+        assert_eq!((before.len(), after.len()), (3, 3));
+        assert!(before.last() < after.first() && after.last() < line.first());
+
+        let graph = f.tree.get_mut::<Graph>(id).unwrap();
+        assert!(graph.show_live(Live::default()));
+        assert_eq!(format!("{:?}", drawn(&f)), format!("{still:?}"));
     }
 
     fn place(f: &Fixture, id: WidgetId, at: [f32; 2]) -> [f32; 2] {
