@@ -14,7 +14,7 @@ use std::{
 };
 
 use fq_maker::Named;
-use fq_media::{EXTENSIONS, MOST_BYTES, Refused};
+use fq_media::{Audio, EXTENSIONS, MOST_BYTES, Refused};
 
 use crate::{instrument::Item, project, project::Kept};
 
@@ -156,7 +156,7 @@ fn work(job: Job, id: &mut u64, mut tell: impl FnMut(News)) {
             for one in kept {
                 *id = (*id).max(one.id + 1);
                 let path = sounds.join(&one.file);
-                let news = match attempt(&path, one.id) {
+                let news = match attempt(&path, one.id, fq_media::read_saved) {
                     Ok((mut item, _)) => {
                         item.name.clone_from(&one.name);
                         item.named = Named::read(&one.name);
@@ -191,10 +191,10 @@ fn add(
         }
         let this = *id;
         *id += 1;
-        let news = match attempt(&path, this) {
-            Ok((mut item, bytes)) if item.frames <= frames => {
+        let news = match attempt(&path, this, fq_media::read) {
+            Ok((mut item, bytes)) if item.counted() <= frames => {
                 count -= 1;
-                frames -= item.frames;
+                frames -= item.counted();
                 if let Some(keep) = keep {
                     item.stored = copy(keep, this, &path, &bytes);
                     if item.stored.is_none() {
@@ -215,8 +215,8 @@ fn add(
 
 /// Reads one file. A fault in what reads the files counts as a damaged one, and must not
 /// close the app.
-fn attempt(path: &Path, id: u64) -> Result<(Item, Vec<u8>), String> {
-    let read = catch_unwind(AssertUnwindSafe(|| read(path, id)));
+fn attempt(path: &Path, id: u64, decode: Decode) -> Result<(Item, Vec<u8>), String> {
+    let read = catch_unwind(AssertUnwindSafe(|| read(path, id, decode)));
     read.unwrap_or_else(|_| Err(Refused::Damaged.to_string()))
 }
 
@@ -309,10 +309,13 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// How a file is read: as a new one, or as one that a project already has.
+type Decode = fn(&[u8]) -> Result<Audio, Refused>;
+
 /// Reads one recording, listens to it, and gets it ready to play as Echea does.
-fn read(path: &Path, id: u64) -> Result<(Item, Vec<u8>), String> {
+fn read(path: &Path, id: u64, decode: Decode) -> Result<(Item, Vec<u8>), String> {
     let bytes = read_file(path)?;
-    let audio = fq_media::read(&bytes).map_err(|why| why.to_string())?;
+    let audio = decode(&bytes).map_err(|why| why.to_string())?;
     let heard = fq_maker::hear(&audio).map_err(|why| why.to_string())?;
     let name = name_of(path);
     let picture = picture(&audio.left, audio.right.as_deref());

@@ -62,6 +62,13 @@ pub struct Item {
     pub stored: Option<String>,
 }
 
+impl Item {
+    /// How much of an instrument's room it takes: see [`SoundFile::counted`].
+    pub fn counted(&self) -> u64 {
+        SoundFile::count_at(self.sample_rate, self.frames)
+    }
+}
+
 /// The part of a recording that is played, ready for the engine.
 pub struct Cut {
     /// Tells it apart from every other cut, so that the engine never takes one for another.
@@ -322,7 +329,7 @@ impl Instrument {
 
     /// How many more recordings and samples there is room for.
     pub fn room(&self) -> (usize, u64) {
-        let used: u64 = self.items.iter().map(|entry| entry.item.frames).sum();
+        let used: u64 = self.items.iter().map(|entry| entry.item.counted()).sum();
         (
             MOST_RECORDINGS.saturating_sub(self.items.len()),
             MOST_FRAMES.saturating_sub(used),
@@ -336,9 +343,9 @@ impl Instrument {
         let mut fits = Vec::new();
         let mut left_out = Vec::new();
         for item in new {
-            if count > 0 && item.frames <= frames {
+            if count > 0 && item.counted() <= frames {
                 count -= 1;
-                frames -= item.frames;
+                frames -= item.counted();
                 fits.push(item);
             } else {
                 left_out.push(item.name.clone());

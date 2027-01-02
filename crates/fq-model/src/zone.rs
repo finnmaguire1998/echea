@@ -19,6 +19,39 @@ impl SoundFile {
     /// The most characters in a [`name`](Self::name).
     pub const MOST_NAME: usize = 255;
 
+    /// The highest sample rate of a file that can be read.
+    const HIGHEST_RATE: u32 = 192_000;
+
+    /// How much of the limits on sound in a song this file takes: the samples that it would
+    /// have at 48,000 a second, so that the limits are in minutes. Below that rate it is its own
+    /// samples, as songs from before have more minutes of those than a song can be given now.
+    pub fn counted(&self) -> u64 {
+        self.count(self.frames)
+    }
+
+    /// How long it lasts.
+    pub fn seconds(&self) -> f64 {
+        self.time(self.frames)
+    }
+
+    /// How long this many samples of it last.
+    fn time(&self, frames: u64) -> f64 {
+        frames as f64 / f64::from(self.sample_rate.clamp(1, Self::HIGHEST_RATE))
+    }
+
+    /// The same for this many samples of it.
+    pub fn count(&self, frames: u64) -> u64 {
+        Self::count_at(self.sample_rate, frames)
+    }
+
+    /// The same at this sample rate.
+    pub fn count_at(sample_rate: u32, frames: u64) -> u64 {
+        // A damaged song must not be able to say that a huge file is short.
+        let rate = u64::from(sample_rate.clamp(48_000, Self::HIGHEST_RATE));
+        let counted = (u128::from(frames) * 48_000).div_ceil(u128::from(rate));
+        u64::try_from(counted).unwrap_or(u64::MAX)
+    }
+
     /// Whether a file in `media/` can have this name: 16 digits from 0 to 9 and a to f, a dot,
     /// and an ending of 1 to 5 lower-case letters or digits. So a name never leads out of the
     /// folder.
@@ -91,6 +124,25 @@ impl Zone {
     }
 }
 
+impl Song {
+    /// How many seconds of sound the instruments hold, counting each file once. A recording
+    /// counts as half, because it takes less than half the memory.
+    pub fn instrument_seconds(&self) -> f64 {
+        let mut files = BTreeMap::new();
+        for sound in self.zone_files() {
+            files.insert(sound.file.as_str(), sound.seconds());
+        }
+        let mut small = BTreeMap::new();
+        let recorded = self.tracks().filter_map(|(_, track)| track.recorded());
+        for recording in recorded.flat_map(|recorded| &recorded.recordings) {
+            let sound = &recording.sound;
+            let loops = (sound.file.as_str(), recording.repeat);
+            small.insert(loops, sound.time(recording.frames()));
+        }
+        files.values().sum::<f64>() + small.values().sum::<f64>() / 2.0
+    }
+}
+
 /// Whether a song can have all of these sounds together: those of zones, and recordings. Those
 /// on the timeline only count as files, because they have room of their own.
 pub(crate) fn check_total<'a>(
@@ -102,14 +154,14 @@ pub(crate) fn check_total<'a>(
     for sound in sounds {
         // A damaged song can say two things about one file.
         let frames = files.entry(sound.file.as_str()).or_insert(0);
-        *frames = sound.frames.max(*frames);
+        *frames = sound.counted().max(*frames);
     }
     // Each loop of a recording is another sound in memory.
     let mut small = BTreeMap::new();
     for recording in recordings {
         let sound = (recording.sound.file.as_str(), recording.repeat);
         let frames = small.entry(sound).or_insert(0);
-        *frames = recording.frames().max(*frames);
+        *frames = recording.sound.count(recording.frames()).max(*frames);
     }
     // A recording takes less than half the memory, because it stays in 16 bits.
     let total = total_of(files.values()).saturating_add(total_of(small.values()).div_ceil(2));
@@ -398,5 +450,48 @@ pub mod tests {
         }
         let add = Command::AddTrack(empty.new_track_id(), 1, Box::new(rack));
         assert_eq!(empty.apply(add), Err(EditError::TooMuchSound));
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::*;
+
+    fn at(rate: u32, seconds: u64) -> SoundFile {
+        SoundFile {
+            sample_rate: rate,
+            ..super::tests::sound(1, u64::from(rate) * seconds)
+        }
+    }
+
+    #[test]
+    fn a_high_rate_takes_no_more_of_the_limits_than_48_000() {
+        for rate in [48_000, 96_000, 192_000] {
+            assert_eq!(at(rate, 300).counted(), 300 * 48_000, "{rate}");
+        }
+        // Rounded up, so that nothing is ever counted as shorter than it is.
+        let file = SoundFile {
+            frames: 96_001,
+            ..at(96_000, 1)
+        };
+        assert_eq!(file.counted(), 48_001);
+    }
+
+    /// Songs from before have these, and they must still open. The app counts the minutes of
+    /// what is added now.
+    #[test]
+    fn a_low_rate_still_counts_its_samples() {
+        assert_eq!(at(44_100, 10).counted(), 441_000);
+        assert_eq!(at(8_000, 10).counted(), 80_000);
+    }
+
+    /// A damaged song must not be able to say that a huge file is short.
+    #[test]
+    fn a_rate_above_192_000_counts_as_192_000() {
+        let file = SoundFile {
+            sample_rate: u32::MAX,
+            ..at(192_000, 10)
+        };
+        assert_eq!(file.counted(), 10 * 48_000);
     }
 }

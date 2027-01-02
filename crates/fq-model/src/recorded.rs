@@ -57,7 +57,7 @@ impl Recording {
                 && end <= self.sound.frames
                 && length.is_some_and(|length| length >= Self::SHORTEST_LOOP)
         });
-        (1..=Song::MOST_SOUND).contains(&self.sound.frames)
+        (1..=Song::MOST_SOUND).contains(&self.sound.counted())
             && self.sound.is_good()
             && self.key <= MIDI_MAX
             && low <= high

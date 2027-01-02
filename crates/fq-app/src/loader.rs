@@ -268,12 +268,6 @@ impl Loader {
         found.as_ref().ok().map(|found| found.print.as_str())
     }
 
-    /// How many samples the file that has been measured has.
-    pub fn frames(&self, path: &Path) -> Option<u64> {
-        let found = self.lengths.get(path)?.as_ref()?;
-        found.as_ref().ok().map(|found| found.frames)
-    }
-
     /// Why this file would be refused on the timeline, once [`length`](Self::length) has
     /// asked and the answer has come.
     pub fn why_not(&self, path: &Path) -> Option<&str> {
@@ -851,13 +845,13 @@ fn load((file, form): &Key, frames: u64, media: &Media) -> Result<Ready, Trouble
 /// say little and fill the memory. This has to be found out before there is a [`SoundData`],
 /// because that stays in memory until [`free_unused`], even if nobody ever had it.
 fn read_at_most(bytes: &[u8], frames: u64) -> Option<Audio> {
-    let audio = fq_media::read(bytes).ok()?;
+    let audio = fq_media::read_saved(bytes).ok()?;
     is_as_long(audio.left.len(), frames).then_some(audio)
 }
 
 /// As [`read_at_most`], for the timeline.
 fn read_long(bytes: &[u8], frames: u64) -> Option<Ready> {
-    let audio = fq_media::read_long(bytes).ok()?;
+    let audio = fq_media::read_saved_long(bytes).ok()?;
     if !is_as_long(audio.left.len(), frames) {
         return None;
     }
@@ -894,10 +888,6 @@ fn decode(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
     Ok((sample_rate, Ready::Sampler(data)))
 }
 
-/// The longest a file on the timeline can be, at whatever rate it was recorded. One at a
-/// higher rate than 48,000 reaches the limit on its samples first.
-pub const LONGEST_SECONDS: u32 = 600;
-
 /// A file's size and when it was last written, to see whether it has changed.
 type Stamp = Option<(u64, SystemTime)>;
 
@@ -909,33 +899,12 @@ fn stamp(path: &Path) -> Stamp {
 /// What measuring a file found.
 pub struct Length {
     seconds: f64,
-    frames: u64,
     print: String,
-}
-
-fn read_timeline(bytes: &[u8]) -> Result<LongAudio, Refused> {
-    // Below 48,000 a second, its count of samples is longer than ten minutes.
-    let audio = fq_media::read_long(bytes).map_err(|why| match why {
-        Refused::TooLong { seconds, most } => Refused::TooLong {
-            seconds,
-            most: most.min(LONGEST_SECONDS),
-        },
-        why => why,
-    })?;
-    let seconds = audio.left.len().div_ceil(audio.sample_rate.max(1) as usize);
-    let over = audio.left.len() > LONGEST_SECONDS as usize * audio.sample_rate as usize;
-    if over {
-        return Err(Refused::TooLong {
-            seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
-            most: LONGEST_SECONDS,
-        });
-    }
-    Ok(audio)
 }
 
 /// As [`decode`], for the timeline.
 fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
-    let audio = read_timeline(bytes)?;
+    let audio = fq_media::read_long(bytes)?;
     let sample_rate = audio.sample_rate;
     Ok((sample_rate, ready_long(audio).ok_or(Refused::Empty)?))
 }
@@ -943,10 +912,9 @@ fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
 /// How many seconds a file lasts.
 fn measure(path: &Path) -> Result<Length, String> {
     let bytes = read_file(path)?;
-    let audio = read_timeline(&bytes).map_err(|why| why.to_string())?;
+    let audio = fq_media::read_long(&bytes).map_err(|why| why.to_string())?;
     Ok(Length {
         seconds: audio.left.len() as f64 / f64::from(audio.sample_rate.max(1)),
-        frames: audio.left.len() as u64,
         print: fq_format::fingerprint(&bytes),
     })
 }

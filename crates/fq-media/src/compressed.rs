@@ -19,7 +19,7 @@ use symphonia::core::packet::Packet;
 use symphonia::core::units::{Duration, TimeBase};
 use symphonia::default::formats::{FlacReader, IsoMp4Reader, MpaReader, OggReader};
 
-use crate::{LongAudio, Refused, long::Samples, samples::SAMPLE_RATES};
+use crate::{LongAudio, Most, Refused, long::Samples, samples::SAMPLE_RATES};
 
 /// Every piece of AAC that this reads has this many frames.
 const AAC_FRAMES: u64 = 1_024;
@@ -63,7 +63,7 @@ enum Kind {
 }
 
 /// Each side can have `most` frames.
-pub fn read(file: &[u8], most: usize) -> Result<LongAudio, Refused> {
+pub(crate) fn read(file: &[u8], most: Most) -> Result<LongAudio, Refused> {
     let (kind, file) = kind(file).ok_or(Refused::Unknown)?;
     // `unpack` changes nothing outside itself, so a panic leaves nothing half done.
     catch_unwind(AssertUnwindSafe(|| unpack(kind, file, most))).unwrap_or(Err(Refused::Damaged))
@@ -100,7 +100,7 @@ fn kind(file: &[u8]) -> Option<(Kind, &[u8])> {
     }
 }
 
-fn unpack(kind: Kind, file: &[u8], most: usize) -> Result<LongAudio, Refused> {
+fn unpack(kind: Kind, file: &[u8], most: Most) -> Result<LongAudio, Refused> {
     if kind == Kind::Ogg && !ogg_starts_fit(file) {
         return Err(Refused::Damaged);
     }
@@ -108,6 +108,7 @@ fn unpack(kind: Kind, file: &[u8], most: usize) -> Result<LongAudio, Refused> {
     let mut pieces = Pieces::new(kind, file, most)?;
     pieces.keep = first.keep;
     let (sample_rate, channels) = (pieces.rate, pieces.channels);
+    let most = pieces.most;
     let mut sound: Vec<Vec<f32>> = Vec::new();
     sound.resize_with(channels, || Vec::with_capacity(first.frames));
 
@@ -213,11 +214,12 @@ struct Count {
 }
 
 impl<'a> Pieces<'a> {
-    fn new(kind: Kind, file: &'a [u8], most: usize) -> Result<Self, Refused> {
+    fn new(kind: Kind, file: &'a [u8], most: Most) -> Result<Self, Refused> {
         let reader = open(kind, file).map_err(|_| Refused::Damaged)?;
         let (at, track, sound) = find_sound(kind, &*reader)?;
         let in_tables = check_tables(kind, sound, 0)?;
         let (decoder, rate, channels) = make_decoder(kind, sound)?;
+        let most = most.at(rate);
         let mut claimed = claimed(track);
         let keep = match kind {
             Kind::Mp3 => {

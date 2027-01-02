@@ -3,9 +3,9 @@
 
 use crate::parts::Parts;
 use crate::samples::{Format, Numbers};
-use crate::{LongAudio, Refused};
+use crate::{LongAudio, Most, Refused};
 
-pub fn read(file: &[u8], names_its_kind: bool, most: usize) -> Result<LongAudio, Refused> {
+pub(crate) fn read(file: &[u8], names_its_kind: bool, most: Most) -> Result<LongAudio, Refused> {
     let mut format = None;
     let mut sound = None;
     for part in Parts::new(file, u32::from_be_bytes).ok_or(Refused::Damaged)? {

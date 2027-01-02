@@ -75,3 +75,17 @@ fn what_does_not_fit_is_refused() {
     let (_, items, refused) = all(vec![folder.path()], (256, 30_000));
     assert_eq!((items.len(), refused.len()), (1, 2));
 }
+
+/// The room is in minutes, so a second at a high rate takes no more than one at 48,000.
+#[test]
+fn a_recording_at_a_high_rate_takes_no_more_room() {
+    let folder = Folder::new("high rate");
+    let mut bytes = wav(&sine(69, 1.0));
+    bytes[24..28].copy_from_slice(&96_000_u32.to_le_bytes());
+    bytes[28..32].copy_from_slice(&192_000_u32.to_le_bytes());
+    let path = folder.write("tone.wav", &bytes);
+    // Half a second of room at 48,000, which its 48,000 samples just fit.
+    let (_, items, refused) = all(vec![path], (256, 24_000));
+    assert_eq!((items.len(), refused.len()), (1, 0), "{refused:?}");
+    assert_eq!((items[0].frames, items[0].counted()), (48_000, 24_000));
+}

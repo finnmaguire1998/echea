@@ -19,10 +19,11 @@ use crate::{
 };
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
-pub const TOO_MUCH_ON_TIMELINE: &str =
-    "A song can have 30 minutes of sound on its timeline, and files above 48 kHz count for more.";
+pub const TOO_MUCH_ON_TIMELINE: &str = "A song can have 30 minutes of sound on its timeline.";
 /// The 30 minutes, whatever the rates of the files.
 const MOST_SECONDS: f64 = 1_800.0;
+/// The same for instruments, which [`TOO_MUCH`] says.
+const MOST_INSTRUMENT_SECONDS: f64 = 900.0;
 const TOO_MANY: &str = "A song can have 128 sound files.";
 
 /// A sound of up to this many seconds plays to its end. A longer one stops with its key.
@@ -312,7 +313,7 @@ impl<O: Output> Studio<O> {
             .timeline_files()
             .filter_map(|sound| sound.file.split('.').next().map(str::to_owned))
             .collect();
-        let (mut seconds, mut samples) = self.timeline_size(None);
+        let mut seconds = self.timeline_size(None);
         for path in paths {
             let length = self.loader.length(path);
             if let Some(why) = self.loader.why_not(path) {
@@ -321,18 +322,17 @@ impl<O: Output> Studio<O> {
             let new = self.loader.print(path);
             if new.is_none_or(|print| counted.insert(print.to_owned())) {
                 seconds += length.unwrap_or(0.0);
-                samples += self.loader.frames(path).unwrap_or(0);
             }
         }
-        over_limit(seconds, samples).then(|| TOO_MUCH_ON_TIMELINE.into())
+        (seconds > MOST_SECONDS).then(|| TOO_MUCH_ON_TIMELINE.into())
     }
 
-    /// How many seconds and samples of sound the timeline holds, counting each file once,
-    /// and not the one that is going.
-    fn timeline_size(&self, without: Option<&str>) -> (f64, u64) {
+    /// How many seconds of sound the timeline holds, counting each file once, and not the
+    /// one that is going.
+    fn timeline_size(&self, without: Option<&str>) -> f64 {
         let files = self.song().timeline_files();
         let files = files.filter(|sound| Some(sound.file.as_str()) != without);
-        size_of(files)
+        seconds_of(files)
     }
 
     /// Fails if these files, in the place of `without`, would take the timeline past 30
@@ -348,13 +348,24 @@ impl<O: Output> Studio<O> {
             .map(|sound| sound.file.as_str())
             .filter(|file| Some(*file) != without)
             .collect();
-        let (seconds, samples) = size_of(new.filter(|sound| !has.contains(sound.file.as_str())));
+        let seconds = seconds_of(new.filter(|sound| !has.contains(sound.file.as_str())));
         // Moving what is there adds nothing, even to a song that is over already.
-        if samples == 0 {
+        if seconds == 0.0 {
             return Ok(());
         }
-        let (held, held_samples) = self.timeline_size(without);
-        let over = over_limit(held + seconds, held_samples + samples);
+        let over = self.timeline_size(without) + seconds > MOST_SECONDS;
+        (!over).then_some(()).ok_or(EditError::TooMuchSound)
+    }
+
+    /// Fails if these edits would give instruments more than 15 minutes of sound. The song
+    /// itself counts samples, which allows more of them below 48,000 a second.
+    fn check_minutes(&self, edits: &[Command]) -> Result<(), EditError> {
+        let mut song = self.song().clone();
+        for edit in edits {
+            song.apply(edit.clone())?;
+        }
+        let after = song.instrument_seconds();
+        let over = after > MOST_INSTRUMENT_SECONDS && after > self.song().instrument_seconds();
         (!over).then_some(()).ok_or(EditError::TooMuchSound)
     }
 
@@ -541,6 +552,7 @@ impl<O: Output> Studio<O> {
         let set = Command::SetZone(track.instrument().0, Some(zone));
         let edits = if is_back { Vec::new() } else { vec![set] };
         self.keep_typed_names();
+        self.check_minutes(&edits)?;
         self.history.apply_to(None, &edits)?;
         self.loader.insert(file, new.data);
         self.play_new(id);
@@ -567,6 +579,7 @@ impl<O: Output> Studio<O> {
         let Some((id, clip)) = first else {
             return Ok(());
         };
+        self.check_minutes(&edits)?;
         self.history.apply_to(None, &edits)?;
         for Added { sound, data, .. } in added {
             self.loader.insert(sound.file, data);
@@ -764,6 +777,7 @@ impl<O: Output> Studio<O> {
         let Some(first) = pads.first() else {
             return Ok(None);
         };
+        self.check_minutes(&edits)?;
         self.history.apply_to(None, &edits)?;
         for Added { sound, data, .. } in added {
             self.loader.insert(sound.file, data);
@@ -800,6 +814,7 @@ impl<O: Output> Studio<O> {
         } else {
             rack::replace_sound(song, id, new.sound.clone(), &new.name)
         };
+        self.check_minutes(&edits)?;
         self.history.apply_to(None, &edits)?;
         self.loader.insert(new.sound.file, new.data);
         self.play_new_pad(track, id);
@@ -1136,17 +1151,8 @@ fn is_pack(path: &Path) -> bool {
     ending.is_some_and(|ending| ending.eq_ignore_ascii_case("zip"))
 }
 
-/// The seconds and samples of these files, counting each file once.
-fn size_of<'a>(sounds: impl Iterator<Item = &'a SoundFile>) -> (f64, u64) {
+/// How many seconds these files last, counting each file once.
+fn seconds_of<'a>(sounds: impl Iterator<Item = &'a SoundFile>) -> f64 {
     let files: BTreeMap<_, _> = sounds.map(|sound| (&sound.file, sound)).collect();
-    files.values().fold((0.0, 0), |(seconds, samples), sound| {
-        let long = sound.frames as f64 / f64::from(sound.sample_rate.max(1));
-        (seconds + long, samples + sound.frames)
-    })
-}
-
-/// Whether this is more than a timeline can have. The song file counts samples, so files
-/// above 48,000 a second reach its limit before 30 minutes.
-fn over_limit(seconds: f64, samples: u64) -> bool {
-    seconds > MOST_SECONDS || samples > Song::MOST_TIMELINE_SOUND
+    files.values().map(|sound| sound.seconds()).sum()
 }

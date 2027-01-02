@@ -224,11 +224,11 @@ fn a_sound_that_is_too_long_says_how_long() {
         too_long(301, 300),
         "This sound is 5 minutes and 1 second long. The longest that fits is 5 minutes.",
     );
+    // The limit is in minutes, whatever the rate.
     check(
-        &file(192_000, MOST_FRAMES + 1),
-        too_long(76, 75),
-        "This sound is 1 minute and 16 seconds long. \
-         The longest that fits is 1 minute and 15 seconds.",
+        &file(192_000, 300 * 192_000 + 1),
+        too_long(301, 300),
+        "This sound is 5 minutes and 1 second long. The longest that fits is 5 minutes.",
     );
     // What the file says does not count, only what is there.
     let mut short = wav(48_000, 1, 16, &[0]);

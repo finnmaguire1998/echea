@@ -415,9 +415,11 @@ impl Song {
     pub const MOST_NOTE_MOVES_HEARD: usize = 262_144;
     /// More tracks than this could be too many to play in time.
     pub const MOST_TRACKS: usize = 16;
-    /// 15 minutes at 48,000 samples a second, counting each file once.
+    /// 15 minutes at 48,000 samples a second, counting each file once, as
+    /// [`SoundFile::counted`] does.
     pub const MOST_SOUND: u64 = 43_200_000;
-    /// The most samples in a file on the timeline: 10 minutes at 48,000 a second.
+    /// The most samples in a file on the timeline, as [`SoundFile::counted`] counts them:
+    /// 10 minutes.
     pub const LONGEST_SOUND: u64 = 28_800_000;
     /// The most samples on the timeline: 30 minutes at 48,000 a second, counting each file
     /// once. What instruments play has room of its own: see [`MOST_SOUND`](Self::MOST_SOUND).

@@ -6,5 +6,6 @@ mod compressed;
 mod damage;
 mod files;
 mod long;
+mod minutes;
 mod refused;
 mod wav;

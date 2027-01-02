@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use crate::{LongAudio, Refused, long::Samples};
+use crate::{LongAudio, Most, Refused, long::Samples};
 
 pub(crate) const SAMPLE_RATES: RangeInclusive<u32> = 8_000..=192_000;
 
@@ -65,13 +65,14 @@ impl Format {
 
     /// Reads all the samples, of which each side can have `most`. Leaves out what is not a whole
     /// frame at the end.
-    pub fn read(&self, sound: &[u8], most: usize) -> Result<LongAudio, Refused> {
+    pub(crate) fn read(&self, sound: &[u8], most: Most) -> Result<LongAudio, Refused> {
         if self.channels > 2 {
             return Err(Refused::TooManyChannels(self.channels));
         }
         if self.channels == 0 || !SAMPLE_RATES.contains(&self.sample_rate) {
             return Err(Refused::Damaged);
         }
+        let most = most.at(self.sample_rate);
         let frames = sound.len() / self.frame();
         if frames == 0 {
             return Err(Refused::Empty);

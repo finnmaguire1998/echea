@@ -106,7 +106,7 @@ impl Publication {
             &self.group,
             zones,
             |bytes| {
-                let audio = fq_media::read(bytes).ok()?;
+                let audio = fq_media::read_saved(bytes).ok()?;
                 Some((audio.sample_rate, audio.left.len() as u64))
             },
         );

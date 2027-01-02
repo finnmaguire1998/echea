@@ -66,7 +66,7 @@ impl SoundClip {
 
     /// Whether the song may have a clip like this.
     pub(crate) fn check(&self) -> Result<(), EditError> {
-        if self.sound.frames > Song::LONGEST_SOUND {
+        if self.sound.counted() > Song::LONGEST_SOUND {
             return Err(EditError::SoundTooLong);
         }
         // A sound without samples would pass as whole.
@@ -252,7 +252,7 @@ impl Song {
         for (_, clip) in self.all_sound_clips().chain(clips) {
             // A damaged song can say two things about one file.
             let frames = files.entry(clip.sound.file.as_str()).or_insert(0);
-            *frames = clip.sound.frames.max(*frames);
+            *frames = clip.sound.counted().max(*frames);
         }
         if files.values().sum::<u64>() > Self::MOST_TIMELINE_SOUND {
             return Err(EditError::TooMuchSound);
@@ -613,5 +613,50 @@ pub mod tests {
         let (old, copy) = (clips(track), clips(new));
         assert_eq!(old.1, copy.1);
         assert!(copy.0.iter().all(|id| !old.0.contains(id)));
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::tests::sound_track;
+    use super::*;
+    use crate::zone::tests::sound;
+
+    fn clip(number: u64, rate: u32, seconds: u64) -> SoundClip {
+        let sound = SoundFile {
+            sample_rate: rate,
+            ..sound(number, u64::from(rate) * seconds)
+        };
+        let times = SoundTimes::whole(number as i64 * 960, &sound);
+        SoundClip { sound, times }
+    }
+
+    fn add(song: &mut Song, track: TrackId, clip: SoundClip) -> Result<(), EditError> {
+        let id = song.new_clip_id();
+        song.apply(Command::AddSoundClip(track, id, Box::new(clip)))
+            .map(drop)
+    }
+
+    #[test]
+    fn every_rate_has_ten_minutes_for_a_file_and_thirty_in_all() {
+        for rate in [48_000, 96_000, 192_000] {
+            let mut song = Song::default();
+            let track = sound_track(&mut song);
+            for number in 1..=3 {
+                assert_eq!(add(&mut song, track, clip(number, rate, 600)), Ok(()));
+            }
+            let more = add(&mut song, track, clip(4, rate, 1));
+            assert_eq!(more, Err(EditError::TooMuchSound), "{rate}");
+        }
+    }
+
+    #[test]
+    fn a_file_over_ten_minutes_is_refused_at_any_rate() {
+        for rate in [48_000, 96_000, 192_000] {
+            let mut song = Song::default();
+            let track = sound_track(&mut song);
+            let long = add(&mut song, track, clip(1, rate, 601));
+            assert_eq!(long, Err(EditError::SoundTooLong), "{rate}");
+        }
     }
 }

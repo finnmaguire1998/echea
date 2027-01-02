@@ -18,6 +18,7 @@ use super::{
     tests::Test,
     *,
 };
+use crate::studio::dropping::TOO_MUCH_ON_TIMELINE;
 use crate::{loader::Trouble, timeline::FileState, wave_view};
 
 const BAR: i64 = 4 * TICKS_PER_QUARTER;
@@ -685,6 +686,26 @@ fn silence(frames: u32) -> Vec<u8> {
     file
 }
 
+/// [`silence`] at another sample rate.
+fn silence_at(rate: u32, frames: u32) -> Vec<u8> {
+    let mut file = silence(frames);
+    file[24..28].copy_from_slice(&rate.to_le_bytes());
+    file[28..32].copy_from_slice(&rate.to_le_bytes());
+    file
+}
+
+#[test]
+fn a_ten_minute_file_at_a_high_rate_goes_in() {
+    for rate in [96_000, 192_000] {
+        let (folder, mut t) = start();
+        let file = folder.join("Concert.wav");
+        fs::write(&file, silence_at(rate, 600 * rate)).unwrap();
+        let point = t.under_all(0);
+        t.drop_sound(&file, point);
+        assert_eq!(t.sound_clip_count(), 1, "{rate}: {}", t.status());
+    }
+}
+
 #[test]
 fn a_file_over_ten_minutes_is_refused_with_the_limit() {
     let (folder, mut t) = start();
@@ -1284,10 +1305,9 @@ fn a_long_name_leaves_room_for_the_rest_of_the_wave_tab() {
 }
 
 #[test]
-fn files_above_48_khz_are_refused_when_their_samples_fill_the_timeline() {
+fn files_above_48_khz_fill_the_timeline_in_the_same_thirty_minutes() {
     let folder = Folder::new();
-    // Under 15 minutes, which at 96,000 a second is nearly all the samples there are.
-    let (project, _) = saved_parts_at(&folder.join(""), 96_000, &[290, 290, 290]);
+    let (project, _) = saved_parts_at(&folder.join(""), 96_000, &[590, 590, 590]);
     let mut t = folder.start();
     t.open(project);
     t.wait_for_sounds();
@@ -1297,10 +1317,7 @@ fn files_above_48_khz_are_refused_when_their_samples_fill_the_timeline() {
     t.wait_for_sounds();
     let point = t.under_all(0);
     let label = t.sign_at(from_ref(&file), point);
-    assert!(
-        label.contains("files above 48 kHz count for more"),
-        "{label}"
-    );
+    assert_eq!(label, TOO_MUCH_ON_TIMELINE);
     t.drop_sound(&file, point);
     assert_eq!(t.sound_clip_count(), 3);
     assert!(t.status().contains("30 minutes"), "{}", t.status());

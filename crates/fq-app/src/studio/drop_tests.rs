@@ -556,6 +556,41 @@ fn nothing_is_added_past_a_limit() {
 }
 
 #[test]
+fn a_five_minute_file_at_a_high_rate_plays_as_notes() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let file = folder.join("Concert.wav");
+    let rate = 96_000;
+    fs::write(&file, wav(rate, &vec![0.0; 300 * rate as usize])).unwrap();
+    t.drop_and_wait(&[file]);
+    let zone = t.last_track().zone().expect("a sampler").clone();
+    assert_eq!(zone.sound.frames, u64::from(300 * rate));
+}
+
+#[test]
+fn instruments_have_fifteen_minutes_at_44_100_too() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.drop_and_wait(&[write(&folder.join("Kick.wav"), &snare())]);
+    // Fifteen minutes less a moment, at 44,100 a second. Counted in samples it would leave
+    // room for more than a minute.
+    let device = t.last_track().instrument().0;
+    let sound = SoundFile {
+        file: "0000000000000001.wav".into(),
+        name: "Long.wav".into(),
+        sample_rate: 44_100,
+        frames: 900 * 44_100 - 100,
+    };
+    let zone = Box::new(Zone::whole(sound));
+    t.studio.apply(Command::SetZone(device, Some(zone)));
+    t.studio.history.end_step();
+    let before = t.studio.song().clone();
+    t.drop_and_wait(&[write(&folder.join("Snare.wav"), &tone(0.25, 9_000, 0.5))]);
+    assert_eq!(t.status(), TOO_MUCH);
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
 fn everything_else_carries_on_while_a_sound_loads() {
     let folder = Folder::new();
     let mut t = folder.start();
