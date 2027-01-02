@@ -504,7 +504,7 @@ impl EffectCard {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
         if let Some(points) = &mut self.points {
-            changed |= points.show(tree, &self.shown, effect.sound(), color);
+            changed |= points.show(tree, &self.shown, effect.sound(), color, travel);
             let card = tree.get_mut::<Card>(self.card);
             card.expect("this widget is a card").body = Body::Panel(Box::new(points.parts.clone()));
         }

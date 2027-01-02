@@ -96,8 +96,31 @@ fn between(from: &Drawing, to: &Drawing, part: f32) -> Drawing {
         }
         (Drawing::Bars(a), Drawing::Bars(b)) => Drawing::Bars(mix(a, b, part)),
         (Drawing::Notes(a), Drawing::Notes(b)) => Drawing::Notes(mix(a, b, part)),
+        // A curve has a sample more for each of its points, so the two may not match one to
+        // one. The old one is read where the new one has its samples.
+        (Drawing::Level(a, c), Drawing::Level(b, d)) => {
+            let line = b.iter().map(|&[x, y]| {
+                let from = height_at(a, x).unwrap_or(y);
+                [x, from + (y - from) * part]
+            });
+            Drawing::Level(line.collect(), level(*c, *d))
+        }
         _ => to.clone(),
     }
+}
+
+/// How high a line from left to right is at this place.
+fn height_at(line: &[[f32; 2]], x: f32) -> Option<f32> {
+    let after = line.partition_point(|point| point[0] < x);
+    let right = line.get(after).or(line.last())?;
+    let left = line.get(after.wrapping_sub(1)).unwrap_or(right);
+    let across = right[0] - left[0];
+    let part = if across > 0.0 {
+        ((x - left[0]) / across).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    Some(left[1] + (right[1] - left[1]) * part)
 }
 
 /// A point to drag.
@@ -418,6 +441,33 @@ impl Graph {
         self.over = self.over.filter(|over| self.is_there(*over));
         if self.drag.as_ref().is_some_and(|d| !self.is_there(d.point)) {
             self.drag = None;
+        }
+        changed
+    }
+
+    /// The same, but the picture bends to the new one as in [`travel_to`](Self::travel_to).
+    /// A point that was not there is at its place at once.
+    pub fn travel_many(
+        &mut self,
+        track: u8,
+        drawing: Drawing,
+        points: Vec<Option<Point>>,
+        chosen: Option<usize>,
+        wide: Vec<usize>,
+        time: Duration,
+    ) -> bool {
+        let (from, mut places) = self.drawn.borrow().clone();
+        let was: Vec<_> = (0..points.len()).map(|i| self.is_there(i)).collect();
+        let old = (self.drawing.clone(), self.points.clone());
+        let changed = self.show_many(track, drawing, points, chosen, wide);
+        if (&old.0, &old.1) != (&self.drawing, &self.points) {
+            for (i, place) in places.iter_mut().enumerate() {
+                if let Some(point) = self.points.get(i).filter(|_| was.get(i) != Some(&true)) {
+                    *place = point.at;
+                }
+            }
+            self.travel = self.travel.wrapping_add(1);
+            self.from = Some((from, places, time));
         }
         changed
     }
