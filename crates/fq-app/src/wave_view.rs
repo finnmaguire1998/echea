@@ -27,6 +27,8 @@ const MARGIN: f32 = 12.0;
 /// The row with the name, and the room below it.
 const INFO: f32 = 28.0;
 const GAP: f32 = 16.0;
+/// A long name is cut off, but not to less than this.
+const LEAST_NAME: f32 = 60.0;
 /// Between the button and the shape below it.
 const ROOM_UNDER: f32 = 4.0;
 const CURSOR: f32 = 1.0;
@@ -87,6 +89,8 @@ struct Shaped {
 }
 
 pub struct WaveView {
+    /// How wide the button is, or nothing when there is none.
+    button: f32,
     shown: Option<Shown>,
     shaped: Option<Shaped>,
     /// Where the shape was last laid out, from the widget's own corner.
@@ -98,6 +102,7 @@ impl Default for WaveView {
         Self {
             shown: None,
             shaped: None,
+            button: 0.0,
             shape_area: Rect::new(0.0, 0.0, 0.0, 0.0),
         }
     }
@@ -151,9 +156,11 @@ impl Widget for WaveView {
         let [find] = ctx.children()[..] else {
             return max;
         };
+        self.button = 0.0;
         if self.shown.as_ref().is_some_and(Shown::can_find) {
             let size = ctx.layout_child(find, Size::new(max.w, INFO - ROOM_UNDER));
             ctx.place_child(find, (max.w - MARGIN - size.w).max(0.0), 0.0);
+            self.button = size.w;
         }
         self.shape_area = Rect::new(
             MARGIN,
@@ -192,15 +199,24 @@ impl Widget for WaveView {
         let area = self.shape_area;
         let area = Rect::new(whole.x + area.x, whole.y + area.y, area.w, area.h);
         scene.push_clip(whole);
-        let mut x = area.x;
-        let words = std::iter::once((&shaped.name, theme.text()));
-        let about = shaped.about.iter();
-        let words = words.chain(about.map(|words| (words, theme.faint_text())));
-        for (words, color) in words {
+        // The name takes what the words after it and the button leave, and is cut off there.
+        let about: f32 = shaped.about.iter().map(|words| words.width() + GAP).sum();
+        let room = (area.w - about - self.button - GAP).max(LEAST_NAME);
+        let name = shaped.name.width().min(room);
+        let line = |words: &TextLayout| whole.y + (INFO - words.height()) / 2.0;
+        scene.push_clip(Rect::new(area.x, whole.y, name, INFO));
+        scene.push(Primitive::Text {
+            layout: shaped.name.clone(),
+            origin: [area.x, line(&shaped.name)],
+            color: theme.text(),
+        });
+        scene.pop_clip();
+        let mut x = area.x + name + GAP;
+        for words in &shaped.about {
             scene.push(Primitive::Text {
                 layout: words.clone(),
-                origin: [x, whole.y + (INFO - words.height()) / 2.0],
-                color,
+                origin: [x, line(words)],
+                color: theme.faint_text(),
             });
             x += words.width() + GAP;
         }

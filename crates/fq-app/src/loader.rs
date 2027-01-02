@@ -156,7 +156,7 @@ enum Job {
 enum Done {
     Brought(u64, Result<Vec<String>, String>),
     Added(Result<Added, String>),
-    Measured(PathBuf, Result<f64, String>),
+    Measured(PathBuf, Result<Length, String>),
     Kept(Result<(), String>),
     Loaded(Key, Result<Ready, Trouble>),
 }
@@ -188,7 +188,7 @@ pub struct Loader {
     overviews: BTreeMap<String, Arc<Overview>>,
     /// How many seconds each file that was measured lasts, or `None` while it is read or if
     /// it cannot be.
-    lengths: BTreeMap<PathBuf, Option<Result<f64, String>>>,
+    lengths: BTreeMap<PathBuf, Option<Result<Length, String>>>,
     measuring: usize,
     /// Every sound in `sounds` and its length, from the oldest.
     known: Vec<(Key, u64)>,
@@ -245,12 +245,18 @@ impl Loader {
             return found
                 .as_ref()
                 .and_then(|found| found.as_ref().ok())
-                .copied();
+                .map(|found| found.seconds);
         }
         self.lengths.insert(path.to_owned(), None);
         self.measuring += 1;
         self.send(Job::Measure(path.to_owned()));
         None
+    }
+
+    /// What the file that has been measured holds, as a sound kept with a song is named.
+    pub fn print(&self, path: &Path) -> Option<&str> {
+        let found = self.lengths.get(path)?.as_ref()?;
+        found.as_ref().ok().map(|found| found.print.as_str())
     }
 
     /// Why this file would be refused on the timeline, once [`length`](Self::length) has
@@ -863,6 +869,12 @@ fn decode(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
 /// higher rate than 48,000 reaches the limit on its samples first.
 pub const LONGEST_SECONDS: u32 = 600;
 
+/// What measuring a file found.
+pub struct Length {
+    seconds: f64,
+    print: String,
+}
+
 fn read_timeline(bytes: &[u8]) -> Result<LongAudio, Refused> {
     let audio = fq_media::read_long(bytes)?;
     let seconds = audio.left.len() / (audio.sample_rate.max(1) as usize);
@@ -883,9 +895,13 @@ fn decode_long(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
 }
 
 /// How many seconds a file lasts.
-fn measure(path: &Path) -> Result<f64, String> {
-    let audio = read_timeline(&read_file(path)?).map_err(|why| why.to_string())?;
-    Ok(audio.left.len() as f64 / f64::from(audio.sample_rate.max(1)))
+fn measure(path: &Path) -> Result<Length, String> {
+    let bytes = read_file(path)?;
+    let audio = read_timeline(&bytes).map_err(|why| why.to_string())?;
+    Ok(Length {
+        seconds: audio.left.len() as f64 / f64::from(audio.sample_rate.max(1)),
+        print: fq_format::fingerprint(&bytes),
+    })
 }
 
 fn prepare(audio: Audio) -> Option<SoundData> {

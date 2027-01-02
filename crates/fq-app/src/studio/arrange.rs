@@ -7,6 +7,7 @@ use fq_model::{
 
 use std::{path::Path, sync::Arc};
 
+use super::dropping::TOO_MUCH_ON_TIMELINE;
 use super::{tracks::places, *};
 
 /// A clip that was cut or copied.
@@ -222,6 +223,15 @@ impl<O: Output> Studio<O> {
         let on = |track: TrackId| self.song().track(track).is_some_and(Track::is_sound);
         if notes.iter().any(|note| on(note.track)) || sounds.iter().any(|sound| !on(sound.track)) {
             self.note_message = Some(WRONG_KIND.into());
+            return;
+        }
+        // Only a paste brings files that the song does not have.
+        let new = sounds.iter().filter_map(|sound| match &sound.what {
+            WhatSound::Add(file) => Some(file),
+            _ => None,
+        });
+        if self.check_timeline(new, None).is_err() {
+            self.note_message = Some(TOO_MUCH_ON_TIMELINE.into());
             return;
         }
         let commands = self.song().place_all(&notes, &sounds);

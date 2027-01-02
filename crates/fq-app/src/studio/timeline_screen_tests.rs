@@ -1020,3 +1020,214 @@ fn a_missing_clip_has_a_dashed_edge_and_no_waveform() {
     assert_eq!(shape, 0);
     assert!(dashes > 20, "{dashes}");
 }
+
+/// A saved song with a sound track for each part, which is a file of this many seconds.
+fn saved_parts(folder: &Path, parts: &[usize]) -> (PathBuf, Vec<String>) {
+    let rate = 8_000;
+    let other = create(&folder.join("Parts.echea"), &Song::default()).unwrap();
+    let mut song = Song::default();
+    let mut files = Vec::new();
+    for (part, seconds) in parts.iter().enumerate() {
+        let bytes = part_file(part, *seconds);
+        let file = other.media().add(&bytes, "wav").unwrap();
+        files.push(file.clone());
+        let sound = SoundFile {
+            file,
+            name: format!("Part {part}.wav"),
+            sample_rate: rate,
+            frames: u64::try_from(seconds * rate as usize).unwrap(),
+        };
+        let info = song.new_track_info();
+        let clip = SoundClip {
+            times: SoundTimes::whole(0, &sound),
+            sound,
+        };
+        let track = Track::new(info, song.new_device_id())
+            .with_kind(Track::SOUND)
+            .with_sound_clip(song.new_clip_id(), clip);
+        let add = Command::AddTrack(song.new_track_id(), usize::MAX, Box::new(track));
+        song.apply(add).unwrap();
+    }
+    other.close().unwrap();
+    let project = folder.join("Long.echea");
+    create(&project, &song).unwrap().close().unwrap();
+    let media = project.join("media");
+    fs::create_dir_all(&media).unwrap();
+    for file in &files {
+        fs::copy(
+            folder.join("Parts.echea/media").join(file),
+            media.join(file),
+        )
+        .unwrap();
+    }
+    (project, files)
+}
+
+/// What [`saved_parts`] keeps for a part. Each is different.
+fn part_file(part: usize, seconds: usize) -> Vec<u8> {
+    wav(8_000, &vec![(part + 1) as f32 / 10.0; seconds * 8_000])
+}
+
+#[test]
+fn a_file_the_song_has_already_is_not_said_to_be_too_much() {
+    let folder = Folder::new();
+    let (project, _) = saved_parts(&folder.join(""), &[540, 540, 540]);
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    let again = folder.join("Again.wav");
+    fs::write(&again, part_file(0, 540)).unwrap();
+    t.studio.loader.length(&again);
+    t.wait_for_sounds();
+    let point = t.over(1, 0);
+    let label = t.sign_at(from_ref(&again), point);
+    assert!(label.starts_with("“Again” on "), "{label}");
+    t.drop_sound(&again, point);
+    assert!(t.undo(), "it was put in: {}", t.status());
+}
+
+#[test]
+fn a_longer_file_found_for_a_missing_one_cannot_pass_thirty_minutes() {
+    let folder = Folder::new();
+    let (project, files) = saved_parts(&folder.join(""), &[540, 540, 540, 1]);
+    fs::remove_file(project.join("media").join(&files[3])).unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    let longer = folder.join("Longer.wav");
+    fs::write(&longer, part_file(8, 500)).unwrap();
+    // The fifth track, after the synth and three others, has the missing file.
+    t.studio.choose_place(4, &mut t.text);
+    t.studio.refresh();
+    t.find_the_file(longer);
+    assert!(t.status().contains("30 minutes"), "{}", t.status());
+    assert_eq!(t.studio.loader.trouble(&files[3]), Some(Trouble::Missing));
+}
+
+#[test]
+fn a_paste_cannot_pass_thirty_minutes() {
+    let folder = Folder::new();
+    let first = Folder::new();
+    let (other, _) = saved_parts(&first.join(""), &[200]);
+    let (full, _) = saved_parts(&folder.join(""), &[540, 540, 540]);
+    let mut t = folder.start();
+    t.open(other);
+    t.wait_for_sounds();
+    t.studio.choose_place(1, &mut t.text);
+    t.studio.refresh();
+    let point = t.over(1, 0);
+    t.click_at(point);
+    t.do_it(ActionId::Note(NoteAction::Copy));
+    t.command('o', false);
+    t.choose_project(Some(full));
+    t.wait_for_sounds();
+    assert_eq!(t.sound_clip_count(), 3);
+    t.studio.choose_place(1, &mut t.text);
+    t.studio.refresh();
+    t.do_it(ActionId::Note(NoteAction::Paste));
+    t.wait_for_sounds();
+    assert_eq!(t.sound_clip_count(), 3);
+    assert!(t.status().contains("30 minutes"), "{}", t.status());
+}
+
+#[test]
+fn the_outline_is_where_the_clip_is_drawn_once_it_is_dropped() {
+    let (folder, mut t) = start();
+    let file = write(&folder.join("Vocal.wav"), &long(4));
+    t.studio.loader.length(&file);
+    t.wait_for_sounds();
+    let point = t.under_all(4 * BAR);
+    t.studio.hover_file(file.clone());
+    t.studio.move_files(Some(point));
+    t.studio.layout(t.size, &mut t.text);
+    let outline = t.studio.sign().expect("a file is over it").also.clone();
+    assert_eq!(outline.len(), 1);
+    t.drop_sound(&file, point);
+    let ticks = t.sounds()[0].1[0];
+    let list = &t.studio.tracks.list;
+    let drawn = list.clip_area(&t.studio.tree, 1, ticks.0..ticks.1).unwrap();
+    assert!(
+        (outline[0].x - drawn.x).abs() <= 1.0,
+        "{outline:?} {drawn:?}"
+    );
+    assert!(
+        (outline[0].w - drawn.w).abs() <= 1.0,
+        "{outline:?} {drawn:?}"
+    );
+}
+
+#[test]
+fn a_sound_track_in_a_list_too_short_for_a_timeline_takes_a_file_at_the_cursor() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 1);
+    t.studio.set_expanded(true);
+    t.studio.layout(t.size, &mut t.text);
+    assert!(!t.studio.tracks.list.is_shown(&t.studio.tree));
+    t.studio.tracks.list.timeline().set_cursor(4 * BAR);
+    let file = write(&folder.join("Other.wav"), &long(1));
+    let strip = t.middle(t.studio.tracks.list.id());
+    let label = t.sign_at(from_ref(&file), strip);
+    assert!(label.contains("at bar 5"), "{label}");
+    t.drop_sound(&file, strip);
+    assert_eq!(t.clip_starts(), named(&[("Vocal", &[0, 4 * BAR])]));
+}
+
+#[test]
+fn find_file_works_from_the_wave_tab_and_from_the_menu_of_a_clip() {
+    let folder = Folder::new();
+    let bytes = wav(48_000, &long(2));
+    let (project, file) = saved(&folder, &bytes);
+    fs::remove_file(project.join("media").join(&file)).unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    t.wave();
+    t.click_on(t.studio.ids.find_file);
+    assert!(t.studio.next_request().is_some(), "the button asks");
+    t.reply(Reply::Paths(Vec::new()));
+    let point = t.over(1, 0);
+    t.secondary(point);
+    t.choose_context("Find file…");
+    assert!(t.studio.next_request().is_some(), "the menu asks");
+}
+
+#[test]
+fn the_wave_tab_draws_the_waveform() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let file = write(&folder.join("Vocal.wav"), &uneven(4));
+    let point = t.under_all(0);
+    t.drop_sound(&file, point);
+    t.wave();
+    let area = t.studio.tree.rect(t.studio.ids.wave);
+    let shape = quads_in(&t, area)
+        .into_iter()
+        .filter(|r| r.w <= 4.0 && r.w > 1.0);
+    assert!(shape.count() > 20);
+}
+
+#[test]
+fn a_long_name_leaves_room_for_the_rest_of_the_wave_tab() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let name = "A very long name for a loop that was taken in the spring of that year.wav";
+    let file = write(&folder.join(name), &long(1));
+    let point = t.under_all(0);
+    t.drop_sound(&file, point);
+    t.resize(crate::SMALLEST_WINDOW);
+    t.wave();
+    let area = t.studio.tree.rect(t.studio.ids.wave);
+    let mut scene = Scene::default();
+    t.studio.paint(&mut scene);
+    let mut texts = 0;
+    for (item, clip) in scene.items() {
+        if let Primitive::Text { layout, origin, .. } = item
+            && area.contains([origin[0], origin[1]])
+        {
+            let right = (origin[0] + layout.width()).min(clip.x + clip.w);
+            assert!(right <= area.x + area.w, "{origin:?} {}", layout.width());
+            texts += 1;
+        }
+    }
+    assert!(texts >= 3, "{texts}");
+}
