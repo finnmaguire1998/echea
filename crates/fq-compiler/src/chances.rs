@@ -7,8 +7,8 @@ use fq_engine::player::Place;
 use fq_model::{Clip, ClipId, NoteId, Song};
 
 /// The chance of a note of this clip, on this repeat of what is in the clip, counted from 0.
-pub(crate) fn chance_of(song: &Song, clip: &Clip, id: NoteId, repeat: usize) -> Chance {
-    let (seed, repeat) = (song.chance_seed(), repeat as u64);
+pub(crate) fn chance_of(song: &Song, clip: &Clip, id: NoteId, repeat: u64) -> Chance {
+    let seed = song.chance_seed();
     Chance::new(clip.chance(id), seed, id.number(), repeat)
 }
 
@@ -39,7 +39,7 @@ pub fn silent_notes(song: &Song, clip: ClipId, place: Place) -> BTreeSet<NoteId>
         return BTreeSet::new();
     };
     uncertain
-        .filter(|id| !chance_of(song, clip, *id, repeat).plays(place.pass))
+        .filter(|id| !chance_of(song, clip, *id, repeat as u64).plays(place.pass))
         .collect()
 }
 

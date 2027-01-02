@@ -415,8 +415,27 @@ fn notes_by_chance(
             timed.retain(|(id, _)| clip.chance(*id) > 0);
         }
         let notes = held_notes(track, clip, &timed);
+        // Where rows have their own length, each pass has its own notes.
+        let each: Vec<_> = (timed.iter().zip(&notes))
+            .map(|((id, _), note)| (*id, *note))
+            .collect();
         for (repeat, pass) in clip.times().passes().enumerate() {
-            for (note, (id, own)) in notes.iter().zip(&timed) {
+            let round = (!clip.row_lengths().is_empty()).then(|| clip.round(each.clone(), repeat));
+            let round = round.iter().flatten().map(|heard| {
+                let own = timed.iter().find(|(id, _)| *id == heard.id);
+                let own = own.map_or(heard.note.length, |(_, note)| note.length);
+                // A repeat of a row has its own chance.
+                let key = repeat as u64 | u64::from(heard.repeat) << 32;
+                (heard.note, heard.id, own, key)
+            });
+            let plain = notes.iter().zip(&timed);
+            let plain = plain.take(if clip.row_lengths().is_empty() {
+                notes.len()
+            } else {
+                0
+            });
+            let plain = plain.map(|(note, (id, own))| (*note, *id, own.length, repeat as u64));
+            for (note, id, own_length, key) in plain.chain(round) {
                 let start = note.start.max(pass.content.start);
                 let length = note.end().min(pass.content.end) - start;
                 let shortest = if note.start < start {
@@ -430,7 +449,7 @@ fn notes_by_chance(
                 if length >= shortest && !swung.is_empty() {
                     let place = heard.len() as u32;
                     if has_chances {
-                        chances.push(chance_of(song, clip, *id, repeat));
+                        chances.push(chance_of(song, clip, id, key));
                     }
                     heard.push(PatternNote {
                         pitch: note.pitch,
@@ -438,12 +457,12 @@ fn notes_by_chance(
                         start: swung.start,
                         length: swung.end - swung.start,
                     });
-                    if let Some(moves) = clip.note_moves(*id) {
+                    if let Some(moves) = clip.note_moves(id) {
                         let heard = Heard {
                             pitch: note.pitch,
                             at,
                             part: start - note.start..start - note.start + length,
-                            length: own.length,
+                            length: own_length,
                         };
                         let first = slides.len();
                         add_slides(&heard, moves, &mut slides);
