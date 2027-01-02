@@ -11,6 +11,7 @@ use super::{
     *,
 };
 use crate::piano_roll::{FULL, NONE_CAN_MOVE, ON_GRID};
+use crate::touch::Touch;
 
 const LOOP: i64 = 32 * STEP;
 const NONE: Modifiers = Modifiers {
@@ -114,8 +115,10 @@ impl Test {
         );
         let (notes, rest) = menu.unwrap().items().split_at(expected.len());
         assert_eq!(notes, expected);
-        // A small window has Steps and the rows here too, before the timing.
-        assert!([4, 9].contains(&rest.len()), "{rest:?}");
+        // A small window has Steps and the rows here too, before the four for Timing and
+        // the four for a MIDI keyboard's touch.
+        let always = 4 + Touch::ALL.len();
+        assert!([always, always + 5].contains(&rest.len()), "{rest:?}");
         let mut actions = note_actions(folded);
         actions.retain(|action| self.roll().can(*action));
         actions
@@ -3254,12 +3257,14 @@ impl Test {
     fn timing_menu(&self) -> Vec<MenuItem> {
         let menu = self.studio.ids.note_menu;
         let items = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
-        items[items.len() - TIMINGS.len()..].to_vec()
+        // The four for a MIDI keyboard's touch come after them.
+        let end = items.len() - Touch::ALL.len();
+        items[end - TIMINGS.len()..end].to_vec()
     }
 
     fn choose_timing(&mut self, strength: Option<u8>, by: By) {
         let up = TIMINGS.iter().rev().position(|other| *other == strength);
-        let up = up.unwrap();
+        let up = up.unwrap() + Touch::ALL.len();
         match by {
             By::Mouse => {
                 self.click_on(self.studio.ids.note_menu);

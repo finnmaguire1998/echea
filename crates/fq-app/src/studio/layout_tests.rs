@@ -664,8 +664,8 @@ fn the_tools_sit_beside_expand() {
         // Steps and the four about rows go there before either.
         let items = items + usize::from(!t.is_visible(t.studio.ids.steps));
         let items = items + 4 * usize::from(!t.is_visible(t.studio.ids.rows));
-        // And the four for Timing.
-        assert_eq!(menu.items().len(), items + 4, "{width}");
+        // And the four for Timing and the four for a MIDI keyboard's touch.
+        assert_eq!(menu.items().len(), items + 8, "{width}");
     }
 }
 
