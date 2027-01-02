@@ -818,6 +818,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fq-browser"
+version = "0.1.0"
+dependencies = [
+ "fq-devices",
+ "fq-engine",
+]
+
+[[package]]
 name = "fq-compiler"
 version = "0.1.0"
 dependencies = [

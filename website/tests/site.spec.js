@@ -102,10 +102,105 @@ test('the song plays, and each track turns off and on', async ({ page }) => {
   await expect(play).toHaveAttribute('aria-pressed', 'false');
 });
 
+const unit = (page, name) => page.locator('.unit').filter({ has: page.getByRole('button', { name }) });
+
+test('an effect starts the song, and turns off while the song goes on', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const echo = page.getByRole('button', { name: 'Echo' }), filter = page.getByRole('button', { name: 'Filter' });
+  const play = page.locator('#play');
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+  await started(page).toBe(6);
+  // It starts where every track plays, a quarter of the way along.
+  await expect.poll(() => page.locator('#head').evaluate((line) => new DOMMatrix(getComputedStyle(line).transform).e / line.parentNode.offsetWidth)).toBeGreaterThan(0.15);
+  // More than one can be on.
+  await echo.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  for (const effect of [echo, filter]) {
+    await effect.click();
+    await expect(effect).toHaveAttribute('aria-pressed', 'false');
+  }
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('dragging the picture of an effect turns it on and changes its picture and number', async ({ page }) => {
+  for (const name of ['Echo', 'Reverb', 'Distortion', 'Bitcrusher', 'Filter']) {
+    const one = unit(page, name), button = one.getByRole('button'), slider = one.getByRole('slider');
+    const seen = () => one.evaluate((e) => [e.querySelector('path').getAttribute('d'), e.querySelector('output').textContent]);
+    const [picture, number] = await seen();
+    expect(picture.length, name).toBeGreaterThan(20);
+    await slider.scrollIntoViewIfNeeded();
+    const { x, y, width } = await slider.boundingBox();
+    await page.mouse.move(x + width * 0.3, y + 20);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.95, y + 20, { steps: 3 });
+    await page.mouse.up();
+    const after = await seen();
+    expect(after[0], name).not.toBe(picture);
+    expect(after[1], name).not.toBe(number);
+    await expect(slider).toHaveAttribute('aria-valuetext', after[1]);
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await slider.press('PageDown');
+    expect((await seen())[0], name).not.toBe(after[0]);
+  }
+  await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('no name in the tracks and effects is cut off', async ({ page }) => {
+  for (const width of [320, 390, 600, 700, 768, 901, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const cut = await page.locator('.transport').evaluate((box) => [...box.querySelectorAll('button, .unit p')].filter((e) => e.scrollWidth > e.clientWidth + 1 || [...e.children].some((c) => c.getBoundingClientRect().right > e.getBoundingClientRect().right + 1)).map((e) => e.textContent));
+    expect(cut, `${width} wide`).toEqual([]);
+  }
+});
+
+test('the song plays even where the effects cannot be loaded', async ({ page }) => {
+  await page.route('**/effects.wasm', (route) => route.fulfill({ body: 'not an effect' }));
+  await page.locator('#play').click();
+  await started(page).toBe(6);
+  await expect(page.locator('#hint')).toContainText('could not be loaded');
+});
+
+test('every effect runs in the browser and changes the sound', async ({ page }) => {
+  for (const path of ['./', './features/']) {
+    await page.goto(path);
+    const effects = await page.locator('[data-effect]').evaluateAll((all) => all.map((one) => JSON.parse(one.dataset.effect)));
+    expect(effects.length).toBeGreaterThan(3);
+    for (const effect of effects) {
+      const { loudest, changed } = await page.evaluate(async ({ kind, values, control, value }) => {
+        const base = document.documentElement.dataset.base;
+        const context = new OfflineAudioContext(2, 44100, 44100);
+        await context.audioWorklet.addModule(`${base}effects.js`);
+        const code = await (await fetch(`${base}effects.wasm`)).arrayBuffer();
+        const node = new AudioWorkletNode(context, 'effect', { outputChannelCount: [2], processorOptions: { code, kind, bpm: 158, values: [...values, [control, value]] } });
+        node.port.postMessage({ on: true, at: 0 });
+        // A tenth of a second of a bright, low note.
+        const note = context.createBuffer(2, 4410, 44100);
+        for (const side of [0, 1]) note.getChannelData(side).forEach((_, i, all) => { all[i] = ((i / 400) % 1) - 0.5; });
+        const source = context.createBufferSource();
+        source.buffer = note;
+        source.connect(node).connect(context.destination);
+        source.start();
+        await new Promise((done) => { setTimeout(done, 100); });
+        const made = (await context.startRendering()).getChannelData(0);
+        const played = note.getChannelData(0);
+        return {
+          loudest: made.reduce((most, v) => Math.max(most, Math.abs(v)), 0),
+          changed: made.reduce((most, v, i) => Math.max(most, Math.abs(v - (played[i] ?? 0))), 0),
+        };
+      }, effect);
+      expect(loudest, effect.name).toBeGreaterThan(0.05);
+      expect(loudest, effect.name).toBeLessThan(2);
+      expect(changed, effect.name).toBeGreaterThan(0.03);
+    }
+  }
+});
+
 test('each effect button plays and stops', async ({ page }) => {
   await page.goto('./features/');
   const buttons = await page.locator('[data-clip]').all();
-  expect(buttons.length).toBeGreaterThan(0);
+  expect(buttons.length).toBe(5);
   for (const [played, button] of buttons.entries()) {
     await button.click();
     // A sound that is missing or cannot be decoded is never started.

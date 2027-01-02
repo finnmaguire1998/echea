@@ -33,27 +33,54 @@ const redraw=()=>{if(!stopNow)trace()};
 new MutationObserver(redraw).observe(document.documentElement,{attributeFilter:['data-theme']});
 matchMedia('(prefers-color-scheme: light)').addEventListener('change',redraw);
 const load=f=>files[f]??=fetch(`${document.documentElement.dataset.base}audio/${f}.mp3`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).catch(e=>{delete files[f];throw e});
+// The effects are Echea's own, built for the browser. They run on the song as it plays. If
+// they cannot be loaded, the song plays without them.
+const fx=[...document.querySelectorAll('[data-effect]')].map(b=>({b,...JSON.parse(b.dataset.effect),on:!!b.dataset.clip}));
+let rack,wires=[];
+const say=(e,m)=>e.node?.port.postMessage(m);
+const prepare=()=>rack??=(async()=>{
+  const base=document.documentElement.dataset.base;
+  const [code]=await Promise.all([fetch(`${base}effects.wasm`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}),ctx.audioWorklet.addModule(`${base}effects.js`)]);
+  await WebAssembly.compile(code);
+  for(const e of fx)e.node=new AudioWorkletNode(ctx,'effect',{outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{code,kind:e.kind,bpm:158,values:[...e.values,[e.control,e.value]]}});
+})().catch(()=>{rack=undefined;fx.forEach(e=>delete e.node);const note=document.getElementById('hint');if(note){note.textContent='The effects could not be loaded, so the song plays without them.';note.hidden=false}});
+// Puts the effects for one track between its sound and where it goes next. Each has a way
+// round it, so that it can be turned on and off without a click.
+const through=(from,where)=>fx.filter(e=>e.node&&where(e)).reduce((sound,e)=>{
+  const dry=e.dry=ctx.createGain(),wet=e.wet=ctx.createGain(),both=ctx.createGain();
+  dry.gain.value=e.on?0:1;wet.gain.value=e.on?1:0;
+  sound.connect(dry).connect(both);sound.connect(e.node).connect(wet).connect(both);
+  wires.push(()=>{sound.disconnect();e.node.disconnect();say(e,{on:false});e.wet=e.dry=null});
+  return both},from);
+const flip=e=>{
+  if(!e.wet)return;
+  clearTimeout(e.rest);
+  if(e.on)say(e,{on:true});else e.rest=setTimeout(()=>{if(!e.on)say(e,{on:false})},200);
+  e.dry.gain.setTargetAtTime(e.on?0:1,ctx.currentTime,.02);e.wet.gain.setTargetAtTime(e.on?1:0,ctx.currentTime,.02)};
 const wake=()=>{ctx??=new AudioContext();return ctx.resume()};
 const stop=()=>{token++;stopNow?.();stopNow=null};
-async function start(button,names,{many=false,ended=()=>{}}={}){
+async function start(button,names,{many=false,from=0,ended=()=>{}}={}){
   const was=button.getAttribute('aria-pressed')==='true';
   stop(); if(was)return null;
   const mine=token;
   button.setAttribute('aria-pressed','true');
   let nodes=[];
-  stopNow=()=>{nodes.forEach(n=>{try{n.onended=null;n.stop()}catch{}});button.setAttribute('aria-pressed','false');ended()};
+  stopNow=()=>{nodes.forEach(n=>{try{n.onended=null;n.stop()}catch{}});wires.forEach(cut=>cut());wires=[];button.setAttribute('aria-pressed','false');ended()};
   try{
-    const ready=wake(),bufs=await Promise.all(names.map(load)); await ready;
+    const ready=wake(),[bufs]=await Promise.all([Promise.all(names.map(load)),fx.length&&prepare()]); await ready;
     if(mine!==token)return null;
+    const all=ctx.createGain();
+    through(all,e=>many&&e.track==='all').connect(ctx.destination);
     const at=ctx.currentTime+.06;
     const ears=[];
     nodes=bufs.map((b,i)=>{const s=ctx.createBufferSource(),g=ctx.createGain(),ear=ctx.createAnalyser();s.buffer=b;ear.fftSize=1024;ears[i]=ear;
       if(many){gains[i]=g;g.gain.value=on[i]?1:0}
-      s.connect(g).connect(ear).connect(ctx.destination);s.start(at);return s});
+      s.connect(g);through(g,e=>many?e.track===names[i]:e.b===button).connect(ear).connect(all);s.start(at,from);return s});
+    fx.forEach(e=>{if(e.wet)say(e,{at:at-from,on:e.on})});
     watch(ears,many,mine);
     const last=nodes[bufs.reduce((m,b,i)=>b.duration>bufs[m].duration?i:m,0)];
     last.onended=()=>{if(mine===token)stop()};
-    return at;
+    return at-from;
   }catch{ if(mine===token){stop();button.title='The sound could not be loaded. Please try again.'} return null }
 }
 document.querySelectorAll('[data-clip]').forEach(b=>b.addEventListener('click',async()=>{
@@ -65,12 +92,14 @@ tracks.forEach((b,i)=>b.addEventListener('click',()=>{
 
 // The line follows the song across the picture: 32 bars at 158 beats a minute.
 const LENGTH=32*4*60/158,FROM=536/1440,TO=1428/1440,head=$('head'),app=$('app'),play=$('play');
+// An effect starts it at bar 9, where every track is playing.
+let from=0;
 play?.addEventListener('click',async()=>{
   const label=play.querySelector('span');
   label.textContent='Stop';
   // Back to the tracks, in case the last play left the picture scrolled along.
   if(app.scrollWidth>app.clientWidth)app.scrollLeft=app.scrollWidth*.2;
-  const at=await start(play,tracks.map(b=>b.dataset.track),{many:true,ended(){label.textContent='Play this song';head.style.opacity=0;gains.length=0}});
+  const at=await start(play,tracks.map(b=>b.dataset.track),{many:true,from,ended(){label.textContent='Play this song';head.style.opacity=0;gains.length=0}});
   if(at===null||still.matches)return;
   const mine=token,wide=head.parentNode;
   const move=()=>{
@@ -80,6 +109,31 @@ play?.addEventListener('click',async()=>{
     if(part<1&&wide.offsetWidth>app.clientWidth+4)app.scrollLeft=Math.max(app.scrollLeft,FROM*w+x-app.clientWidth*.7);
     requestAnimationFrame(move)};
   move()});
+// Each effect in the song has a switch and a picture of what it does. Dragging the picture
+// changes the effect, and also turns it on. Turning one on starts the song.
+const shape=(e,part)=>e.even?e.min+(e.max-e.min)*part:e.min*(e.max/e.min)**part;
+const place=e=>e.even?(e.value-e.min)/(e.max-e.min):Math.log(e.value/e.min)/Math.log(e.max/e.min);
+const read=(e,part)=>!e.hertz?`${Math.round(part*100)}%`:e.value<1000?`${Math.round(e.value/10)*10} Hz`:`${(e.value/1000).toFixed(1)} kHz`;
+// The pictures are 200 wide and 64 high, with the middle at 32.
+const bar=(x,h)=>`M${x} ${32-h}V${32+h}`,each=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
+const pictures={
+  Echo:p=>each(8,i=>bar(4+i*27,Math.max(1,i?26*p*.74**(i-1):28))),
+  Reverb:p=>each(41,i=>bar(i*5,Math.max(.8,i<2?28:30*Math.sqrt(p)*Math.exp(-i/(4+p*16))*(.62+.38*Math.abs(Math.sin(i*2.4)))))),
+  Distortion:p=>{const push=1+p*p*14;return each(101,i=>`${i?'L':'M'}${i*2} ${(32-25*Math.tanh(push*Math.sin(i*.1885))/Math.tanh(push)).toFixed(1)}`)},
+  Bitcrusher:p=>{const n=Math.round(56*.14**p);return each(n,i=>`${i?'V':`M0 `}${(32-25*Math.sin((i+.5)/n*12.566)).toFixed(1)}H${((i+1)/n*200).toFixed(1)}`)},
+  Filter:p=>each(101,i=>{const over=(i/100-p)*7.64;return `${i?'L':'M'}${i*2} ${Math.min(62,20-7*Math.exp(-((over+.15)**2)*6)+Math.log2(1+4**over)*6).toFixed(1)}`}),
+};
+if(play)fx.forEach(e=>{
+  const unit=e.b.parentNode,slide=unit.querySelector('input'),line=unit.querySelector('path'),value=unit.querySelector('output');
+  const draw=()=>{const part=slide.value/100,text=read(e,part);line.setAttribute('d',pictures[e.name](part));value.textContent=text;slide.setAttribute('aria-valuetext',text)};
+  const turn=on=>{e.on=on;e.b.setAttribute('aria-pressed',on);unit.classList.toggle('on',on);flip(e)};
+  const begin=()=>{if(e.on&&!stopNow){from=LENGTH/4;play.click();from=0}};
+  e.b.addEventListener('click',()=>{turn(!e.on);begin()});
+  slide.addEventListener('input',()=>{e.value=shape(e,slide.value/100);say(e,{set:[e.control,e.value]});draw();if(!e.on)turn(true)});
+  // A browser lets a page start its sound only once a finger is lifted.
+  slide.addEventListener('change',begin);
+  slide.value=place(e)*100;draw();
+});
 // The wide pictures take the keyboard's focus only where they can be scrolled.
 const narrow=matchMedia('(max-width: 640px)');
 const focusable=()=>document.querySelectorAll('.crop').forEach(c=>narrow.matches?c.tabIndex=0:c.removeAttribute('tabindex'));

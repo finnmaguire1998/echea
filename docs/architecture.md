@@ -154,7 +154,7 @@ All of this is planned.
 
 ## Web (M8)
 
-All of this is planned. So far, a small test in `spikes/web` plays the engine in a browser. `gfx` cannot run in one yet: it turns on no web graphics, and it reads the clock and waits for the GPU in ways that browsers do not allow.
+All of this is planned. So far, `fq-browser` lets the website run the built-in effects on its demo song, and a small test in `spikes/web` plays the engine in a browser. `gfx` cannot run in one yet: it turns on no web graphics, and it reads the clock and waits for the GPU in ways that browsers do not allow.
 
 - Same document, engine, devices and UI, compiled to WebAssembly. The engine runs in an AudioWorklet and the UI on WebGPU.
 - Shared-memory threading needs cross-origin isolation headers, so we must control the hosting.
