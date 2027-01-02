@@ -16,7 +16,7 @@ use fq_ui::{
 };
 
 use crate::{
-    control::{CELL, CONTROL_GAP, Cell, Control, dial_range, drop_in, shown},
+    control::{CELL, Cell, Control, dial_range, drop_in, shown},
     label::Label,
     sound_history::{FLOOR_DB, HistoryPicture},
     sound_panel::Shown,
@@ -32,6 +32,8 @@ const SIDE: f32 = 16.0;
 const WORDS: f32 = 20.0;
 const BUTTONS: f32 = 28.0;
 const GAP: f32 = 8.0;
+/// Between one button and the one below it.
+const CLOSE: f32 = 4.0;
 /// The lowest picture that is still worth having above everything else.
 const LEAST_PICTURE: f32 = 76.0;
 const DIALS_ACROSS: usize = 5;
@@ -382,7 +384,7 @@ impl Parts {
     /// Puts everything in place, in a card with this much room below its top line. Returns
     /// the width of the card.
     pub fn lay_out(&self, ctx: &mut LayoutCtx, top: f32, inside: f32) -> f32 {
-        const ROWS: f32 = 2.0 * BUTTONS + GAP;
+        const ROWS: f32 = 3.0 * BUTTONS + 2.0 * CLOSE;
         let stacked = inside - (WORDS + GAP + GAP + ROWS + GAP + DIALS);
         let is_low = stacked < LEAST_PICTURE;
         let (width, column, picture) = if is_low {
@@ -396,17 +398,17 @@ impl Parts {
         y += WORDS + GAP;
         drop_in(ctx, self.picture, Size::new(column, picture), SIDE, y);
         y += picture + GAP;
-        drop_in(ctx, self.listen, Size::new(column, BUTTONS), SIDE, y);
-        y += BUTTONS + GAP;
-        let button = (column - GAP) / 2.0;
-        let size = Size::new(button, BUTTONS);
-        drop_in(ctx, self.source, size, SIDE, y);
-        drop_in(ctx, self.matching, size, SIDE + button + GAP, y);
+        // Each has a line to itself, so that a long name shows.
+        for button in [self.listen, self.source, self.matching] {
+            drop_in(ctx, button, Size::new(column, BUTTONS), SIDE, y);
+            y += BUTTONS + CLOSE;
+        }
         let (left, room, mut y) = if is_low {
-            let left = SIDE + LOW_COLUMN + SIDE;
-            (left, LOW_WIDTH - left - SIDE, top)
+            // Half the usual space on each side, so that the names of five dials show.
+            let left = SIDE + LOW_COLUMN + SIDE / 2.0;
+            (left, LOW_WIDTH - left - SIDE / 2.0, top)
         } else {
-            (SIDE, column, y + BUTTONS + GAP)
+            (SIDE, column, y + GAP - CLOSE)
         };
         let each = room / DIALS_ACROSS as f32;
         for line in self.cells.chunks(DIALS_ACROSS) {
@@ -416,7 +418,8 @@ impl Parts {
                     Some(name) => Cell::Menu { name, id: *id },
                     None => Cell::Dial(*id),
                 };
-                let inset = CONTROL_GAP / 4.0;
+                // Close together, so that the longest name shows with five across.
+                let inset = 0.5;
                 cell.lay_out(ctx, each - 2.0 * inset, x + inset, y);
             }
             y += CELL + GAP;

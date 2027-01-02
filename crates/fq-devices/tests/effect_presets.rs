@@ -28,7 +28,9 @@ const EFFECTS: [&str; 9] = [
 fn every_effect_has_about_five_and_the_first_is_how_it_starts() {
     for kind in EFFECTS {
         let presets = effect_presets(kind);
-        assert!((5..=6).contains(&presets.len()), "{kind}");
+        // The compressor has one more, which is for listening to a kick.
+        let most = if kind == compressor::ID { 7 } else { 6 };
+        assert!((5..=most).contains(&presets.len()), "{kind}");
         assert!(presets[0].values.is_empty(), "{kind}");
         for (i, preset) in presets.iter().enumerate() {
             assert!(!preset.name.is_empty());

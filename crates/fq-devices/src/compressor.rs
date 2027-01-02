@@ -42,7 +42,7 @@ const CONTROLS: usize = 10;
 const BEND_DB: f32 = 3.0;
 /// At this setting, Keep bass out is off.
 const ALL_BASS_HERTZ: f32 = 20.0;
-/// At this setting, Keep highs out is off.
+/// At this setting, Keep top out is off.
 const ALL_HIGHS_HERTZ: f32 = 20_000.0;
 /// Flat, so that the filter does not ring.
 const FLAT_Q: f32 = 0.707;
@@ -309,7 +309,7 @@ fn energy([left, right]: [f64; 2]) -> f64 {
 }
 
 /// Hears the sound that sets the effect off, which has less bass if Keep bass out is on,
-/// and fewer highs if Keep highs out is on.
+/// and fewer highs if Keep top out is on.
 struct Ear {
     bass: Cut,
     highs: Cut,
@@ -570,7 +570,7 @@ fn descriptor() -> DeviceDescriptor {
             ),
             control(
                 KEEP_HIGHS_OUT,
-                "Keep highs out",
+                "Keep top out",
                 false,
                 by_ratio("Hz", [100.0, ALL_HIGHS_HERTZ], ALL_HIGHS_HERTZ),
                 "Stops sound above this from setting it off. At 20,000 Hz it is off.",
