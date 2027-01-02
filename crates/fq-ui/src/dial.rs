@@ -419,7 +419,9 @@ impl Widget for Dial {
             self.shaped_value = Some(ctx.text.layout(&value, style, None));
         }
         let size = self.shape.size;
-        Size::new(size.w.min(max.w), size.h.min(max.h))
+        // A long name has more room where there is any.
+        let name = self.shaped_label.as_ref().map_or(0.0, TextLayout::width);
+        Size::new(size.w.max(name.ceil()).min(max.w), size.h.min(max.h))
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {

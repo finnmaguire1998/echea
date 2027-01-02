@@ -3,13 +3,13 @@
 //! so that renaming one, or its group, changes nothing here.
 
 use fq_devices::{
-    arpeggiator, compressor,
+    arpeggiator, cloud, compressor,
     controls::{
         FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, FOLLOW_PITCH, GLIDE,
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
         VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
     },
-    drum_kit, echo, filter, reverb, sampler, synth,
+    drive, drum_kit, echo, filter, halo, reverb, sampler, synth,
 };
 use fq_engine::device::ParameterId;
 
@@ -20,6 +20,7 @@ pub const LANE: &str = "Also called velocity, for loudness.";
 
 const DIRT: &str = "Also called drive or saturation.";
 const MIX: &str = "Also called mix, or wet and dry.";
+const DUCKING: &str = "Also called ducking.";
 /// A drum's controls are Pitch, Length, Attack, Tone, Dirt and its own, counted from 1. A kit
 /// numbers them from ten times the drum's place.
 const DIRT_CONTROL: u32 = 5;
@@ -28,7 +29,7 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 21] = [
+const NAMES: [(&str, &[ParameterId], &str); 27] = [
     (arpeggiator::ID, &[arpeggiator::LENGTH], "Also called gate."),
     (
         arpeggiator::ID,
@@ -66,9 +67,15 @@ const NAMES: [(&str, &[ParameterId], &str); 21] = [
     (echo::ID, &[echo::REPEATS], "Also called feedback."),
     (echo::ID, &[echo::SIDE_TO_SIDE], "Also called ping-pong."),
     (echo::ID, &[echo::AMOUNT], MIX),
+    (echo::ID, &[echo::MAKE_WAY], DUCKING),
     (reverb::ID, &[reverb::AMOUNT], MIX),
     (reverb::ID, &[reverb::LENGTH], "Also called decay."),
     (reverb::ID, &[reverb::WAIT], "Also called pre-delay."),
+    (cloud::ID, &[cloud::SIZE], "Also called grain size."),
+    (cloud::ID, &[cloud::AMOUNT], "Also called density."),
+    (halo::ID, &[halo::LENGTH], "Also called decay."),
+    (reverb::ID, &[reverb::MAKE_WAY], DUCKING),
+    (drive::ID, &[drive::GROWL], "Also called feedback."),
     (
         compressor::ID,
         &[compressor::STARTS_AT],
@@ -114,7 +121,9 @@ pub fn also_called(device: &str, control: ParameterId) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{compressor, drum_kit, echo, filter, one_drum, reverb, sampler, synth};
+    use fq_devices::{
+        cloud, compressor, drive, drum_kit, echo, filter, halo, one_drum, reverb, sampler, synth,
+    };
 
     use super::*;
     use crate::{effect_row::EFFECTS, track_list::INSTRUMENTS};
@@ -172,9 +181,15 @@ mod tests {
             (echo::ID, "", "Repeats", "Also called feedback."),
             (echo::ID, "", "Side to side", "Also called ping-pong."),
             (echo::ID, "", "Amount", MIX),
+            (echo::ID, "", "Make way", "Also called ducking."),
             (reverb::ID, "", "Amount", MIX),
             (reverb::ID, "", "Length", "Also called decay."),
             (reverb::ID, "", "Wait", "Also called pre-delay."),
+            (cloud::ID, "", "Size", "Also called grain size."),
+            (cloud::ID, "", "Amount", "Also called density."),
+            (halo::ID, "", "Length", "Also called decay."),
+            (reverb::ID, "", "Make way", "Also called ducking."),
+            (drive::ID, "", "Growl", "Also called feedback."),
             (compressor::ID, "", "Starts at", "Also called threshold."),
             (compressor::ID, "", "Strength", "Also called ratio."),
             (

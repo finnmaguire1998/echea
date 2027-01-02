@@ -23,7 +23,7 @@ use crate::device::{
     Device, DeviceDescriptor, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext,
     TimedEvent,
 };
-use crate::meter::{Peak, Reading, Readings, Tap};
+use crate::meter::{Peak, Piece, Reading, Readings, Tap};
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::scope::Scope;
@@ -172,6 +172,13 @@ impl EffectControls {
     /// while it is off, because it does not run then.
     pub fn scope(&self) -> Option<&Arc<Scope>> {
         self.scope.as_ref()
+    }
+
+    /// The pieces that the device started since the last call, while watched. None if it never
+    /// plays any. Never busy.
+    pub fn take_pieces(&self) -> Vec<Piece> {
+        let readings = self.readings.as_ref();
+        readings.map_or_else(Vec::new, |readings| readings.take_pieces())
     }
 
     /// The device's description, for drawing its controls.

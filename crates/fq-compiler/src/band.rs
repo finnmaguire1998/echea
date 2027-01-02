@@ -27,7 +27,7 @@ use fq_engine::dealer::Dealer;
 use fq_engine::device::{Device, DeviceKind};
 use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
 use fq_engine::live::LiveReceiver;
-use fq_engine::meter::{Peak, Reading};
+use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
 use fq_engine::plan::{GraphSpec, Node, NodeId, compile};
 use fq_engine::player::{
@@ -36,6 +36,7 @@ use fq_engine::player::{
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_engine::scope::Scope;
+use fq_engine::workers::WorkerHandle;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -103,9 +104,20 @@ pub fn playback(
     max_frames: usize,
     make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
 ) -> Playback {
+    playback_with_workers(sample_rate, max_frames, make_device, Vec::new())
+}
+
+/// As [`playback`], with threads that share the work. The sound is the same.
+pub fn playback_with_workers(
+    sample_rate: u32,
+    max_frames: usize,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    workers: Vec<WorkerHandle>,
+) -> Playback {
     // A damaged song could have an instrument here.
     let make_effect = |kind: &str| create(kind, DeviceKind::Effect);
-    playback_with(sample_rate, max_frames, make_device, Box::new(make_effect))
+    let make_effect = Box::new(make_effect);
+    build(sample_rate, max_frames, make_device, make_effect, workers)
 }
 
 /// A built-in device of this type, if it is of this kind.
@@ -114,13 +126,24 @@ fn create(id: &str, kind: DeviceKind) -> Option<Box<dyn Device>> {
 }
 
 /// As [`playback`], with any effects.
+#[cfg(test)]
 pub(crate) fn playback_with(
     sample_rate: u32,
     max_frames: usize,
     make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
     make_effect: MakeEffect,
 ) -> Playback {
-    let (engine, controller) = Engine::new(max_frames);
+    build(sample_rate, max_frames, make_device, make_effect, vec![])
+}
+
+fn build(
+    sample_rate: u32,
+    max_frames: usize,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    make_effect: MakeEffect,
+    workers: Vec<WorkerHandle>,
+) -> Playback {
+    let (engine, controller) = Engine::with_workers(max_frames, workers);
     let (node, conductor) = Conductor::new(sample_rate.into());
     let clock = conductor.block_clock();
     let (main_node, main) = MainOutput::new(sample_rate.into(), 1.0);
@@ -1039,6 +1062,17 @@ impl Band {
             }
         });
         scopes.last().cloned()
+    }
+
+    /// The pieces that this effect of the watched track, or of one of its pads, started since
+    /// the last call. Most effects never play any.
+    pub fn take_device_pieces(&mut self, device: DeviceId) -> Vec<Piece> {
+        let pieces = self.watched_members().flat_map(|member| {
+            let pads = member.rack.iter();
+            let pads = pads.flat_map(move |rack| rack.take_pieces(device));
+            member.row.take_pieces(device).chain(pads)
+        });
+        pieces.collect()
     }
 
     /// The members that play the track that someone watches.

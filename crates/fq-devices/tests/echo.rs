@@ -6,7 +6,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use fq_devices::echo::{
-    AMOUNT, Echo, HOLD, ID, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
+    AMOUNT, Echo, HOLD, ID, MAKE_WAY, NUDGE, REPEATS, RETURN, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE,
+    WOW,
 };
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
@@ -205,14 +206,16 @@ fn the_controls_are_permanent() {
         .collect();
     let expected = [
         (1, "Time", [0.0, 5.0], 2.0),
+        (7, "Right time", [0.0, 6.0], 0.0),
         (2, "Repeats", [0.0, 80.0], 40.0),
         (3, "Amount", [0.0, 100.0], 30.0),
-        (7, "Right time", [0.0, 6.0], 0.0),
         (4, "Tone", [500.0, 18_000.0], 5_000.0),
         (5, "Side to side", [0.0, 1.0], 0.0),
+        (6, "Hold", [0.0, 1.0], 0.0),
         (8, "Wow", [0.0, 100.0], 0.0),
         (9, "Nudge", [-30.0, 30.0], 0.0),
-        (6, "Hold", [0.0, 1.0], 0.0),
+        (11, "Make way", [0.0, 24.0], 0.0),
+        (12, "Return", [50.0, 1_000.0], 300.0),
     ];
     assert_eq!(found, expected);
 
@@ -222,7 +225,7 @@ fn the_controls_are_permanent() {
     };
     let times = ["1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2"];
     assert_eq!(*names, times);
-    let ParameterKind::Choice { names, .. } = &descriptor.parameters[3].kind else {
+    let ParameterKind::Choice { names, .. } = &descriptor.parameters[1].kind else {
         panic!("Right time is not a choice");
     };
     assert_eq!(names[0], "Same");
@@ -239,6 +242,8 @@ fn the_controls_are_permanent() {
         ("Hz", Curve::Exponential),
         ("%", Curve::Linear),
         ("ms", Curve::Linear),
+        ("dB", Curve::Linear),
+        ("ms", Curve::Exponential),
     ];
     assert_eq!(numbers, expected);
 }
@@ -360,7 +365,7 @@ fn random_changes(
     let mut events = Vec::new();
     let mut frame = 0;
     while frame < frames {
-        events.push(match random.below(9) {
+        events.push(match random.below(11) {
             0 => set(frame, TIME, random.below(6) as f32),
             1 => set(frame, REPEATS, random.part() * repeats),
             2 => set(frame, AMOUNT, random.part() * 100.0),
@@ -369,6 +374,8 @@ fn random_changes(
             5 => set(frame, RIGHT_TIME, random.below(7) as f32),
             6 => set(frame, WOW, random.below(3) as f32 * 50.0),
             7 => set(frame, NUDGE, random.part() * 60.0 - 30.0),
+            8 => set(frame, MAKE_WAY, random.part() * 24.0),
+            9 => set(frame, RETURN, 50.0 * 20_f32.powf(random.part())),
             _ => set(frame, SIDE_TO_SIDE, random.below(2) as f32),
         });
         frame += random.below(most);
@@ -584,7 +591,7 @@ fn playing_never_uses_the_heap() {
                     0 => f32::from_bits(random.next()),
                     _ => random.part() * 100.0,
                 };
-                set(i * 85, ParameterId(random.below(11) as u32), value)
+                set(i * 85, ParameterId(random.below(13) as u32), value)
             });
             let bpm = match random.below(4) {
                 0 => f64::from(f32::from_bits(random.next())),
