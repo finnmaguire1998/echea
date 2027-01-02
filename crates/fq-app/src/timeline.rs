@@ -1979,7 +1979,7 @@ impl Widget for RowView {
         timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
         // A clip on its way can be partly outside its row.
-        timeline.paint_moving(place, inside, theme, hush, scene);
+        timeline.paint_moving(place, inside, theme, [hush, on], scene);
         if ctx.shows_ring() {
             let reach = look::RING_REACH;
             scene.push_clip(Rect::new(

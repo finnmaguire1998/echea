@@ -162,7 +162,7 @@ impl Timeline {
         place: usize,
         area: Rect,
         theme: Theme,
-        hush: f32,
+        [hush, loop_on]: [f32; 2],
         scene: &mut Scene,
     ) {
         let Some(row) = self.rows.get(place) else {
@@ -190,6 +190,12 @@ impl Timeline {
             });
             row.lane
                 .paint_moved(at, lane_times(times), &view, looks, shade, scene);
+            // Outside the loop it is as dim as it will be when it arrives.
+            let shown = Lane::area_of(lane_times(times), &view);
+            scene.push_clip(shown);
+            let across = Rect::new(area.x, shown.y, area.w, shown.h);
+            self.paint_outside_loop(across, theme, loop_on, scene);
+            scene.pop_clip();
         }
     }
 }

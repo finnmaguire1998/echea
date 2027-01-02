@@ -444,6 +444,12 @@ fn a_duplicate_clip_slides_out_of_its_original() {
     let [_, between] = clips(&scene, original)[..] else {
         panic!("two clips");
     };
+    // The loop ends with the original, so the copy is dim while it is still on its way.
+    let shaded = shades(&m, &scene);
+    let dim = shaded
+        .iter()
+        .any(|(rect, _)| (rect.y - between.y).abs() < 0.5);
+    assert!(dim, "{shaded:?}");
     let scene = m.settle();
     let [_, there] = clips(&scene, original)[..] else {
         panic!("two clips");
