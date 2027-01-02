@@ -1137,8 +1137,8 @@ impl SoundPanel {
             }
             if card.motion.is_some() {
                 // It stays where it was while nothing plays.
-                if let Some(reading) = read(effect).filter(|_| is_heard) {
-                    changed |= card.show_sweep(tree, reading.level);
+                if let Some(sweep) = sweep_in(read(effect).filter(|_| is_heard)) {
+                    changed |= card.show_sweep(tree, sweep);
                 }
             }
             let Some(picture) = card.heard_picture() else {
@@ -3376,5 +3376,29 @@ mod tests {
         let (shown, words) = after(&test);
         assert_eq!(words, "2 4");
         assert!(test.tree.rect(shown[3]).w > before);
+    }
+}
+
+/// Where Motion's sweep is, if it was noted. A reading of 0 means that no block has played
+/// since the last one was taken, and the picture stays as it is.
+fn sweep_in(reading: Option<Reading>) -> Option<f32> {
+    reading
+        .map(|reading| reading.level)
+        .filter(|level| *level > 0.0)
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    #[test]
+    fn the_sweep_stays_where_it_was_when_nothing_was_noted() {
+        let noted = |level| Reading {
+            level,
+            ..Reading::default()
+        };
+        assert_eq!(sweep_in(Some(noted(0.5))), Some(0.5));
+        assert_eq!(sweep_in(Some(noted(0.0))), None);
+        assert_eq!(sweep_in(None), None);
     }
 }
