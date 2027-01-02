@@ -2750,6 +2750,7 @@ impl Reader {
                         self.add_moves(new, moves_of(value));
                         self.set_timing(new, timing);
                         self.set_part_key(new, own_key);
+                        self.set_rows(new, value);
                         return;
                     }
                     Err(EditError::ClipOverlap) => "was in the way of another",
@@ -2819,6 +2820,36 @@ impl Reader {
     }
 
     /// Gives a new clip the key that the file has for it, or says that it could not be read.
+    /// Gives a clip the rows that have their own length, as far as they can be read.
+    fn set_rows(&mut self, clip: ClipId, value: &Value) {
+        let mut commands = Vec::new();
+        let mut unread = false;
+        if let Some(rows) = value.get("rows") {
+            match Vec::<(u8, i64)>::deserialize(rows) {
+                Ok(rows) => {
+                    let row = |(pitch, length)| Command::SetRowLength(clip, pitch, Some(length));
+                    commands.extend(rows.into_iter().map(row));
+                }
+                Err(_) => unread = true,
+            }
+        }
+        if let Some(keep_going) = value.get("keep_going") {
+            match keep_going.as_i64() {
+                Some(before) => commands.push(Command::SetKeepGoing(clip, Some(before))),
+                None => unread = true,
+            }
+        }
+        if let Some(song) = &mut self.song {
+            for command in commands {
+                unread |= song.apply(command).is_err();
+            }
+        }
+        if unread {
+            let problem = "The lengths of some drum rows could not be read, so they were left out.";
+            self.problems.push(problem.into());
+        }
+    }
+
     fn set_part_key(&mut self, clip: ClipId, key: ReadKey) {
         let Some(song) = &mut self.song else { return };
         if let Ok(key) = key {
