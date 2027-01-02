@@ -27,13 +27,13 @@ impl<O: Output> Studio<O> {
     }
 
     /// Whether choosing this from the menu bar would do anything.
-    fn can_choose(&mut self, action: ActionId) -> bool {
+    pub(super) fn can_choose(&mut self, action: ActionId) -> bool {
         // Only what changes the message.
         if self.shell().is_feedback_open() {
             return edits_text(action);
         }
         let edits = self.is_in_text() && edits_text(action);
-        if !edits && !self.tour_allows(action) {
+        if !self.words_allow(action) || (!edits && !self.tour_allows(action)) {
             return false;
         }
         if self.is_in_text() && action.is_for_grid() {
@@ -67,7 +67,8 @@ impl<O: Output> Studio<O> {
             let press = usual.filter(|_| edits_text(action));
             return press.is_some_and(|press| self.event(&press, text));
         }
-        if !(self.is_in_text() && edits_text(action)) && !self.tour_allows(action) {
+        let edits = self.is_in_text() && edits_text(action);
+        if !self.words_allow(action) || (!edits && !self.tour_allows(action)) {
             return false;
         }
         let closed = self.tree.popup().is_some() && self.event(&close, text);

@@ -9,6 +9,7 @@ use std::{path::Path, sync::Arc};
 
 use super::dropping::TOO_MUCH_ON_TIMELINE;
 use super::{tracks::places, *};
+use crate::timeline::Origin;
 
 /// A clip that was cut or copied.
 #[derive(Clone)]
@@ -189,7 +190,7 @@ impl<O: Output> Studio<O> {
         let shown = moves
             .iter()
             .position(|(id, ..)| Some(*id) == self.tracks.clip);
-        self.place_contents(items, shown.unwrap_or(0));
+        self.place_contents(items, shown.unwrap_or(0), Vec::new());
     }
 
     /// Puts these on their tracks, each moved or new, and cuts what is beneath, as one undo
@@ -198,6 +199,7 @@ impl<O: Output> Studio<O> {
         &mut self,
         items: Vec<(TrackId, ClipTimes, Content, Option<ClipId>)>,
         shown: usize,
+        from: Vec<Origin>,
     ) {
         let places: Vec<_> = items
             .iter()
@@ -245,6 +247,9 @@ impl<O: Output> Studio<O> {
                         .map(|(id, _)| id)
                 })
                 .collect();
+            // Copies come out from their originals when the song is next shown.
+            let coming = new.iter().copied().zip(from).collect();
+            self.tracks.list.timeline().expect_copies(coming);
             if shown < new.len() {
                 new.swap(0, shown);
             }
@@ -298,17 +303,23 @@ impl<O: Output> Studio<O> {
     }
 
     /// Puts copies here, each as far below the top track and after the first start as given.
-    fn put(&mut self, copies: Vec<(usize, ClipTimes, Content)>) {
+    fn put(&mut self, copies: Vec<(usize, ClipTimes, Content)>, from: Vec<Origin>) {
         let tracks: Vec<TrackId> = self.song().tracks().map(|(id, _)| id).collect();
         if copies.iter().any(|(place, ..)| *place >= tracks.len()) {
             self.note_message = Some(NO_ROOM_BELOW.into());
             return;
         }
+        // A copy comes from another row only if that is on screen. Otherwise it fades in.
+        let list = &self.tracks.list;
+        let from = copies.iter().zip(from).map(|((to, ..), from)| {
+            from.filter(|(place, _)| place == to || list.shows_row(&self.tree, *place))
+        });
+        let from: Vec<Origin> = from.collect();
         let items = copies
             .into_iter()
             .map(|(place, times, content)| (tracks[place], times, content, None))
             .collect();
-        self.place_contents(items, 0);
+        self.place_contents(items, 0, from);
     }
 
     /// Puts the first copied clip at the cursor, and the top one on the chosen track.
@@ -333,7 +344,22 @@ impl<O: Output> Studio<O> {
             (top + copied.down, times, copied.content.clone())
         });
         let copies = copies.collect();
-        self.put(copies);
+        // Where each one is that was copied, if it is still as it was.
+        let song = self.song();
+        let from = self.copied.iter().map(|copied| {
+            let mut tracks = song.tracks().enumerate();
+            tracks.find_map(|(place, (_, track))| {
+                let found = match &copied.content {
+                    Content::Notes(original) => track.clips().any(|(_, clip)| *clip == **original),
+                    Content::Sound(original) => {
+                        track.sound_clips().any(|(_, clip)| clip == original)
+                    }
+                };
+                found.then_some((place, copied.times.start))
+            })
+        });
+        let from = from.collect();
+        self.put(copies, from);
     }
 
     /// Gives the song each file that the copied clips need and it does not have, as when
@@ -375,8 +401,12 @@ impl<O: Output> Studio<O> {
             let start = times.start + by;
             (place, ClipTimes { start, ..times }, content)
         });
-        let copies = copies.collect();
-        self.put(copies);
+        let copies: Vec<(usize, ClipTimes, Content)> = copies.collect();
+        let from = copies
+            .iter()
+            .map(|(place, times, _)| Some((*place, times.start - by)));
+        let from = from.collect();
+        self.put(copies, from);
     }
 
     /// Cuts each of these in two at the cursor. Both halves keep all of the notes and movements.

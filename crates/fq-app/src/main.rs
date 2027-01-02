@@ -29,6 +29,7 @@ mod file_strip;
 mod files;
 mod filter_panel;
 mod folders_file;
+mod glides;
 mod go_to;
 mod guide;
 mod instruments;
@@ -47,6 +48,7 @@ mod menu_bar;
 mod midi;
 mod mixer;
 mod move_lane;
+mod movement;
 mod new_sound_file;
 mod note_edits;
 mod options;
@@ -95,6 +97,7 @@ mod wave_view;
 mod waveform;
 mod window_file;
 mod windows;
+mod words;
 
 use std::{
     path::PathBuf,
