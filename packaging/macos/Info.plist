@@ -45,5 +45,7 @@
 	<string>Echea opens and saves your songs and sounds here.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Echea opens and saves your songs and sounds here.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Echea records your voice and instruments onto your tracks.</string>
 </dict>
 </plist>

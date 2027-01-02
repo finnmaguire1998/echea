@@ -11,12 +11,14 @@ pub mod clock;
 pub mod control;
 pub mod date;
 pub mod dialogs;
+pub mod disk_space;
 pub mod download;
 #[cfg(target_os = "macos")]
 pub mod drag;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod menu;
+pub mod microphone;
 pub mod midi;
 mod motion;
 pub mod outputs;
