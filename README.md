@@ -16,7 +16,7 @@ Free and open source, written in Rust, with no account to create.
 
 </div>
 
-> **Coming soon. There is no download yet.** Echea is being built in the open, and you can [build it yourself](#build-it-yourself) today. Expect rough edges.
+> **Coming soon. There is no download yet.** Echea is being built in the open, and you can [build it yourself](#build-it-yourself) today. Expect rough edges. It has only been tested on macOS 26.
 
 ## What you can do today
 
@@ -35,21 +35,21 @@ The synth and its effects draw what they do. Drag the points, and hear the chang
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="website/public/img/sound-light.webp">
-  <img src="website/public/img/sound-dark.webp" alt="The Sound tab: a synth with pictures of its tone and of each note, six simple dials, then an echo and a reverb.">
+  <img src="website/public/img/sound-dark.webp" alt="The Sound tab: a synth with pictures of its two waves and of each note, beside the curve of a filter, under a row of the track's effects.">
 </picture>
 
 ### And the rest of the song
 
 | | |
 |---|---|
-| **Write** | A piano roll with keys and scales, quantise (snapping notes to the beat), and tools that strum, reverse and fill |
-| **Play and record** | Your computer's keys or a MIDI keyboard, with the sustain pedal and both wheels |
+| **Write** | A piano roll with keys and scales, writing by clicking steps, quantise (snapping notes to the beat), and tools that strum, reverse and fill |
+| **Play and record** | Your computer's keys or a MIDI keyboard, or two at once, with pedals and wheels. Recording can wait for your first note |
 | **Drums** | Sixteen ready-made kits and sixteen pads, each with its own effects |
-| **Sounds** | 121 ready-made synth sounds, and your own sound files |
-| **Effects** | Echo, filter, tone, reverb and utility, up to eight on a track |
-| **Arrange and mix** | Up to 16 tracks on a timeline, a mixer, and 24-bit WAV export |
+| **Sounds** | 124 ready-made synth sounds, and your own sound files |
+| **Effects** | Echo, reverb, filters, an equaliser, a limiter and more, up to eight on a track |
+| **Arrange and mix** | Up to 16 tracks on a timeline, a mixer, and 24-bit WAV export of the song, a part of it or single tracks |
 | **Keep your work safe** | Every edit is written to disk at once, and earlier saves are kept |
-| **Make it yours** | Three themes, window zoom, your own shortcuts, and ⌘K to find anything |
+| **Make it yours** | Three themes or one that matches your Mac, window zoom, your own shortcuts, and ⌘K to find anything |
 
 The [full list](docs/implemented-features.md) has every feature in the app now.
 
