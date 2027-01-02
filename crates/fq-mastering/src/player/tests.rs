@@ -117,18 +117,20 @@ fn original_is_the_song_as_it_came() {
 
 #[test]
 fn switching_is_done_within_20_ms_at_the_same_place_without_a_click() {
-    let made = made(220.0, 0.3, Aim::Loud);
+    // Quiet, so that the finished sound is far louder than the original.
+    let made = made(220.0, 0.05, Aim::Loud);
     let mut rig = Rig::new();
     rig.send(Command::Load(made.spec.deck(), 0));
     rig.send(Command::Play);
-    rig.play(4_800, 256);
+    // A quarter of the way through a wave, where the two sounds are furthest apart.
+    rig.play(4_855, 256);
     rig.send(Command::Listen(Listen {
         finished: false,
         ..Listen::default()
     }));
     rig.play(4_800, 256);
-    let after = 4_800 + 960;
-    assert!(rig.left[after..] == made.spec.sound.left[after..9_600]);
+    let after = 4_855 + 960;
+    assert!(rig.left[after..] == made.spec.sound.left[after..9_655]);
     // No larger than the steps of the two sounds themselves, and a little for the switch.
     let most = step(&made.rendered[0]).max(step(&made.spec.sound.left));
     assert!(step(&rig.left) < most * 1.1, "{} {most}", step(&rig.left));

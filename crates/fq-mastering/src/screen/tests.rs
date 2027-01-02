@@ -323,6 +323,20 @@ fn another_aim_works_every_song_out_again() {
 }
 
 #[test]
+fn a_new_aim_stops_the_work_for_the_old_one_and_starts_with_the_chosen_song() {
+    let folder = Folder::new("new-aim");
+    let mut app = App::new(None);
+    app.screen.drop_files(&three(&folder));
+    app.screen.layout(app.size, &mut app.text);
+    assert!(app.screen.running.is_some(), "still working");
+    let tabs = app.screen.tree.rect(app.screen.ids.aim);
+    app.click([tabs.x + 10.0, tabs.y + tabs.h / 2.0]);
+    let running = app.screen.running.as_ref().unwrap();
+    assert_eq!(running.aim, Some(Aim::Gentle));
+    assert_eq!(Some(running.id), app.screen.chosen);
+}
+
+#[test]
 fn a_song_that_is_held_back_hard_or_cannot_get_loud_says_so() {
     let folder = Folder::new("warnings");
     // Quiet all through but for one loud click, which has to be held back to get there.
