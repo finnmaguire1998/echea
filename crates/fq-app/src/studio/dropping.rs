@@ -238,7 +238,7 @@ impl<O: Output> Studio<O> {
 
     /// Takes in the sounds that are ready now. Returns whether anything changed.
     pub(super) fn follow_loader(&mut self) -> bool {
-        let wait = self.export_wait.as_mut().map(|(wait, _)| wait);
+        let wait = self.export_wait.as_mut().map(|(wait, ..)| wait);
         let changed = self.loader.poll(wait);
         if changed {
             let sounds = self.loader.sounds().clone();
@@ -252,8 +252,10 @@ impl<O: Output> Studio<O> {
 
     /// Starts the export that waited, once every sound is ready, missing or damaged.
     pub(super) fn start_export(&mut self) {
-        let ready = self.export_wait.take_if(|(wait, _)| wait.is_over());
-        let Some((wait, place)) = ready else { return };
+        let ready = self.export_wait.take_if(|(wait, ..)| wait.is_over());
+        let Some((wait, place, part)) = ready else {
+            return;
+        };
         self.loader.end_wait(None);
         self.export_silent = silent_tracks(&wait.song, |file| wait.trouble(file));
         let cover = wait.song.details().cover.as_ref().map(|cover| {
@@ -265,7 +267,7 @@ impl<O: Output> Studio<O> {
             self.export_ended = Some(Ended::Failed(crate::export::BAD_COVER.into()));
             return;
         }
-        match Export::start_with(wait.song, wait.sounds, place, cover.flatten()) {
+        match Export::start_part(wait.song, wait.sounds, place, cover.flatten(), part) {
             Ok(export) => self.export = Some(export),
             Err(error) => self.export_ended = Some(Ended::Failed(format!("{error}."))),
         }

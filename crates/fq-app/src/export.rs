@@ -13,10 +13,11 @@ use std::{
     time::Duration,
 };
 
-use fq_compiler::{Sounds, render_to_end};
+use fq_compiler::{Sounds, render_from_to_end, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
 use fq_format::{Tags, wav};
 use fq_model::Song;
+use fq_platform::drag_out::Promise;
 
 use crate::{cover::Codec, sound::instrument};
 
@@ -40,6 +41,15 @@ thread_local! {
     /// While a test sets this, an export that it starts waits until it is released or
     /// cancelled, so that it cannot end before the test has looked at it.
     pub static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What is written besides the whole song.
+#[derive(Default)]
+pub struct Stretch {
+    /// Where the file starts, if not at the first part.
+    pub from: Option<i64>,
+    /// Told whether the file was written.
+    pub promise: Option<Promise>,
 }
 
 /// How an export ended.
@@ -91,15 +101,17 @@ impl Export {
     /// is not in `sounds` is silent.
     #[cfg(test)]
     pub fn start(song: Song, sounds: Sounds, place: PathBuf) -> io::Result<Self> {
-        Self::start_with(song, sounds, place, None)
+        Self::start_part(song, sounds, place, None, Stretch::default())
     }
 
     /// As [`start`], with the song's cover picture as it is kept, and what can cut it.
-    pub fn start_with(
+    /// `part` says where to start, and who to tell once the file is there.
+    pub fn start_part(
         song: Song,
         sounds: Sounds,
         place: PathBuf,
         cover: Option<(Vec<u8>, Codec)>,
+        part: Stretch,
     ) -> io::Result<Self> {
         let replace = exists(&place);
         Self::run(move |shared| {
@@ -114,7 +126,13 @@ impl Export {
                 _ => None,
             };
             let tags = Tags::new(song.details(), picture);
-            export_tagged(&song, &sounds, &place, replace, &mut carry_on, &tags)
+            let (from, carry_on) = (part.from, &mut carry_on);
+            let ended = export_tagged(&song, &sounds, &place, from, replace, carry_on, &tags);
+            // Dropping the promise says that there is no file.
+            if let (Ended::Done { .. }, Some(promise)) = (&ended, part.promise) {
+                promise.kept();
+            }
+            ended
         })
     }
 
@@ -187,18 +205,23 @@ fn export(
     carry_on: &mut dyn FnMut(f32) -> bool,
 ) -> Ended {
     let tags = Tags::new(song.details(), None);
-    export_tagged(song, sounds, place, replace, carry_on, &tags)
+    export_tagged(song, sounds, place, None, replace, carry_on, &tags)
 }
 
 fn export_tagged(
     song: &Song,
     sounds: &Sounds,
     place: &Path,
+    from: Option<i64>,
     replace: bool,
     carry_on: &mut dyn FnMut(f32) -> bool,
     tags: &Tags,
 ) -> Ended {
-    let (left, right) = match render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on) {
+    let sound = match from {
+        Some(from) => render_from_to_end(song, sounds, from, instrument, SAMPLE_RATE, carry_on),
+        None => render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on),
+    };
+    let (left, right) = match sound {
         Ok(Some(sound)) => sound,
         Ok(None) => return Ended::Cancelled,
         Err(error) => return Ended::Failed(format!("It could not be played: {error}.")),

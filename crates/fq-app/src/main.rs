@@ -51,6 +51,7 @@ mod pad;
 mod pad_card;
 mod pads;
 mod panel_file;
+mod part_export;
 mod part_length;
 mod piano_roll;
 mod pictures;
@@ -82,7 +83,9 @@ mod wave_button;
 mod windows;
 
 use std::{
+    ffi::c_void,
     process::ExitCode,
+    ptr::NonNull,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -94,6 +97,7 @@ use fq_platform::{
     clock,
     control::OutputControl,
     dialogs,
+    drag_out::{self, News},
     midi::{MidiError, MidiInput, SystemMidi},
     outputs::{OutputList, OutputWatch, watch_outputs},
 };
@@ -122,6 +126,7 @@ use files::{Reply, Request};
 use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
+use part_export::Held;
 use studio::{KeyChange, Studio, Wake};
 use windows::{Pane, Place};
 
@@ -146,6 +151,8 @@ enum Message {
     /// Someone chose this from the menu bar.
     #[cfg(target_os = "macos")]
     Menu(usize),
+    /// What has happened to a file of this that is being dragged out.
+    DragOut(Held, News),
     /// There is news of the sound device.
     Sound,
     /// The speakers and headphones that are there.
@@ -157,6 +164,17 @@ enum Message {
     Close,
     /// Listening to MIDI keyboards has started, or could not.
     Midi(Result<Box<dyn MidiInput + Send>, MidiError>),
+}
+
+/// The system's view of a window, which only a Mac can drag out of so far.
+fn native_view(window: &Window) -> Option<NonNull<c_void>> {
+    #[cfg(target_os = "macos")]
+    return fq_window::view(window);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        None
+    }
 }
 
 struct App {
@@ -583,10 +601,56 @@ impl App {
         }
     }
 
+    /// Starts to drag a sound file out of the window that has the pointer. Where that
+    /// cannot be done, the drag inside the window carries on as it was.
+    fn start_drag_out(&mut self, name: &str, colour: [u8; 3], held: Held) {
+        let window = self.pane(self.pointer_in).map(|pane| &pane.window);
+        let Some(view) = window.and_then(|window| native_view(window)) else {
+            return;
+        };
+        let messages = self.messages.clone();
+        let news = move |news| {
+            // This only fails when the app is closing, which drops the promise.
+            drop(messages.send_event(Message::DragOut(held.clone(), news)));
+        };
+        // SAFETY: The view was just taken from a live `winit` window.
+        unsafe { drag_out::start(view, name, colour, news) };
+        self.files_in = self.pointer_in;
+    }
+
+    /// Acts on what has happened to a file that is being dragged out. Until it is let go,
+    /// the drag inside the window follows it, because the window hears nothing else.
+    fn follow_drag_out(&mut self, held: &Held, news: News) {
+        let at = self.files_at();
+        match news {
+            News::Moved => {
+                if let Some(point) = at {
+                    self.send(&Event::PointerMove { point });
+                }
+            }
+            News::LetGo => match at {
+                Some(point) => {
+                    self.send(&Event::PointerMove { point });
+                    self.send(&Event::PointerUp { point });
+                }
+                None => self.send(&Event::PointerCancel),
+            },
+            News::Gone => self.send(&Event::PointerCancel),
+            News::Wanted(place, promise) => {
+                let redraw = self.studio.write_dragged(held, place, promise);
+                self.follow(redraw);
+            }
+        }
+    }
+
     /// Does what the studio asked the window for.
     fn handle(&mut self, request: Request, event_loop: &ActiveEventLoop) {
         if request == Request::Quit {
             return event_loop.exit();
+        }
+        // The pointer is still down, so no window comes forward.
+        if let Request::DragOut { name, colour, held } = request {
+            return self.start_drag_out(&name, colour, held);
         }
         // It is asked on the main window, which may be behind the Mixer's or in the Dock.
         let another = self.pane(Place::Mixer).is_some();
@@ -646,7 +710,7 @@ impl App {
                     } => dialogs::ask(view, &title, &detail, buttons, move |button| {
                         reply(Reply::Button(button));
                     }),
-                    Request::Quit => {}
+                    Request::Quit | Request::DragOut { .. } => {}
                 }
             }
             return;
@@ -865,6 +929,7 @@ impl ApplicationHandler<Message> for App {
         self.insert_waiting();
         let redraw = match message {
             Message::Reply(reply) => self.studio.reply(reply, &mut self.text),
+            Message::DragOut(held, news) => return self.follow_drag_out(&held, news),
             #[cfg(target_os = "macos")]
             Message::Text => return,
             #[cfg(target_os = "macos")]

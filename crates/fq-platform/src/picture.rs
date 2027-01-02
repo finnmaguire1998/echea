@@ -48,6 +48,8 @@ pub fn encode_jpeg(_: &Picture) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use macos::bitmap;
+#[cfg(target_os = "macos")]
 pub use macos::{decode, encode_jpeg};
 
 #[cfg(target_os = "macos")]
@@ -64,7 +66,7 @@ mod macos {
     use super::{Picture, fitted};
 
     /// An empty bitmap of four bytes a dot, which AppKit keeps.
-    fn bitmap(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep>> {
+    pub(crate) fn bitmap(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep>> {
         // SAFETY: A null list of planes asks AppKit to allocate them, and the other
         // arguments describe 8 bits of red, green, blue and alpha in one plane.
         unsafe {

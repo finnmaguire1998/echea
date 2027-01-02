@@ -106,6 +106,8 @@ pub enum Choice {
 pub enum Request {
     /// The name was clicked.
     Open(usize),
+    /// The name is being dragged with Command and Option.
+    DragOut(usize),
     /// The strip's menu.
     Choose(usize),
     /// Choose the track above or below.
@@ -392,6 +394,7 @@ impl TrackList {
         let (place, row) = self.row_of(id)?;
         match action {
             Action::Selected(_) if id == row.name => Some(Request::Open(place)),
+            Action::Lifted(_) if id == row.name => Some(Request::DragOut(place)),
             Action::Submitted if id == row.name => Some(Request::Rename(place)),
             Action::Pressed if id == row.mute => Some(Request::Mute(place)),
             Action::Pressed if id == row.arrow => Some(Request::NextHeight(place)),
@@ -848,11 +851,17 @@ impl Widget for Rows {
     }
 }
 
+/// How far the pointer moves before a press on a name is a drag.
+const DRAG_SLACK: f32 = 4.0;
+
 /// A track's name, with what the track plays below it.
 ///
 /// A click sends [`Action::Selected`]. A double click or Enter sends [`Action::Submitted`].
+/// Dragging it with Command and Option held sends [`Action::Lifted`] once.
 #[derive(Default)]
 struct Name {
+    /// Where it was pressed with Command and Option, until it has been dragged.
+    pressed: Option<[f32; 2]>,
     name: String,
     /// It is not heard.
     faint: bool,
@@ -905,14 +914,41 @@ impl Widget for Name {
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
-            Event::PointerDown { clicks, .. } => {
+            Event::PointerDown {
+                point,
+                clicks,
+                modifiers,
+            } => {
                 ctx.request_focus();
-                ctx.emit(if clicks == 2 {
-                    Action::Submitted
+                if clicks == 1 && modifiers.command && modifiers.word {
+                    // Choosing another track would put a stop to the drag, so it waits
+                    // until the button is let go.
+                    self.pressed = Some(point);
                 } else {
-                    Action::Selected(0)
-                });
+                    ctx.emit(if clicks == 2 {
+                        Action::Submitted
+                    } else {
+                        Action::Selected(0)
+                    });
+                }
             }
+            Event::PointerMove { point } => {
+                let far = |from: [f32; 2]| {
+                    let [dx, dy] = [point[0] - from[0], point[1] - from[1]];
+                    dx.abs().max(dy.abs()) >= DRAG_SLACK
+                };
+                if self.pressed.is_some_and(far) {
+                    self.pressed = None;
+                    ctx.emit(Action::Lifted(0.0));
+                }
+            }
+            Event::PointerUp { .. } => {
+                // Without a drag, it was a click.
+                if self.pressed.take().is_some() {
+                    ctx.emit(Action::Selected(0));
+                }
+            }
+            Event::PointerCancel => self.pressed = None,
             Event::KeyDown {
                 key: Key::Enter,
                 modifiers,

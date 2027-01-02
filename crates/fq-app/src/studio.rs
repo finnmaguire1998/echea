@@ -106,6 +106,9 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+#[cfg(test)]
+mod part_tests;
+mod parts;
 mod reshaping;
 mod shortcuts;
 #[cfg(test)]
@@ -399,7 +402,9 @@ pub struct Studio<O> {
     /// The files that are over the window.
     hovering: Option<dropping::Hovering>,
     /// A song to export once its sounds are ready, and where to.
-    export_wait: Option<(Wait, PathBuf)>,
+    export_wait: Option<(Wait, PathBuf, crate::export::Stretch)>,
+    /// The name of the file, if the export that waits or runs is of a track or parts.
+    making: Option<String>,
     /// What cannot be heard in the export that runs or ended last.
     export_silent: Vec<dropping::Silent>,
     /// Present while an export runs.
@@ -633,6 +638,7 @@ impl<O: Output> Studio<O> {
             loader: Loader::new(),
             hovering: None,
             export_wait: None,
+            making: None,
             export_silent: Vec::new(),
             export: None,
             export_ended: None,
@@ -1231,7 +1237,9 @@ impl<O: Output> Studio<O> {
         self.keep_heights();
         if let Some(place) = self.files.take_export_place() {
             self.exported = None;
-            self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
+            self.making = None;
+            let wait = self.loader.wait_for(self.song().clone());
+            self.export_wait = Some((wait, place, crate::export::Stretch::default()));
             self.start_export();
         }
         if let Some(folder) = self.files.take_sound_folder() {
@@ -1239,6 +1247,9 @@ impl<O: Output> Studio<O> {
         }
         if let Some(path) = self.files.take_midi() {
             self.import_midi(&path, Some(self.tracks.chosen));
+        }
+        if let Some((held, place)) = self.files.take_part_place() {
+            self.make_part(&held, place, None);
         }
         if let Some(path) = self.files.take_picture() {
             self.use_picture(&path);
@@ -1812,7 +1823,10 @@ impl<O: Output> Studio<O> {
             }
             Some(Ended::Silent) => {
                 let silent = dropping::silent_text(&self.export_silent);
-                let detail = silent.unwrap_or_else(|| "The song makes no sound.".into());
+                let detail = silent.unwrap_or_else(|| match &self.making {
+                    Some(name) => format!("“{name}” makes no sound."),
+                    None => "The song makes no sound.".into(),
+                });
                 self.files.tell("There is nothing to export", &detail);
             }
             Some(Ended::NameTaken) => {
@@ -1837,7 +1851,7 @@ impl<O: Output> Studio<O> {
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
-            .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
+            .restart(self.export_wait.as_ref().map(|(wait, ..)| wait));
         self.forget_preview();
         self.sound.start_another_song();
         // It may have an effect with the same id, whose picture is of the old song.
@@ -2288,12 +2302,9 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") =
                 quantise_button(can_quantise, &self.shortcuts);
         }
-        let progress = self.export.as_ref().map(Export::percent);
-        let progress = progress.map(|percent| format!("Exporting: {percent}%"));
+        let progress = self.export_progress();
         let exported = self.exported.as_ref().map(|(text, _)| text.clone());
-        let waiting = self.export_wait.is_some();
-        let waiting = waiting.then(|| "Exporting: waiting for the sounds…".to_owned());
-        let export = progress.or(waiting).or(exported);
+        let export = progress.or(exported);
         let reading = self.loader.reading();
         let reading = reading.map(|name| format!("Reading “{}”…", crate::drop::short(&name)));
         let roll = self.roll();

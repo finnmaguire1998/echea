@@ -12,6 +12,7 @@ pub mod dialogs;
 pub mod download;
 #[cfg(target_os = "macos")]
 pub mod drag;
+pub mod drag_out;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod menu;

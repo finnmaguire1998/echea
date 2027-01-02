@@ -6,6 +6,7 @@
 //! Every edit goes into a journal at once. A song that has not been saved
 //! anywhere yet has its own project in a private folder, so it is just as safe.
 
+use crate::part_export::Held;
 use std::{
     collections::VecDeque,
     fs::{self, File},
@@ -52,6 +53,12 @@ pub const NAME_TAKEN: [&str; 2] = [
 /// Something the window should do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Drag a sound file of this out of the window. It needs no reply.
+    DragOut {
+        name: String,
+        colour: [u8; 3],
+        held: Held,
+    },
     /// Let the user choose a project. Reply with its path.
     ChooseProject,
     /// Let the user choose where to put something new. Reply with a path.
@@ -110,6 +117,8 @@ enum Waiting {
     /// Where to save, and what to do after that.
     Place(Option<Next>),
     /// Where to put the sound.
+    /// Where to put a file of a track or parts.
+    PartPlace(Held),
     ExportPlace,
     /// Which sound files to use, and the track whose sound to replace, if any.
     Sounds(Option<Over>),
@@ -188,6 +197,8 @@ pub struct Files {
     is_starter: bool,
     /// Where the user wants the sound, until that is taken.
     export_place: Option<PathBuf>,
+    /// What to write, and where the user wants it, until it is taken.
+    part_place: Option<(Held, PathBuf)>,
     /// The picture that was chosen.
     picture: Option<PathBuf>,
     /// The sound files that the user chose, until they are taken.
@@ -235,6 +246,7 @@ impl Files {
             first_time: false,
             is_starter: false,
             export_place: None,
+            part_place: None,
             picture: None,
             chosen_sounds: None,
             sound_folder: None,
@@ -580,6 +592,29 @@ impl Files {
         }
     }
 
+    /// Asks for a file of `held`, called `name`, to be dragged out of the window.
+    pub fn ask_to_drag(&mut self, name: String, colour: [u8; 3], held: Held) {
+        if self.waiting.is_none() {
+            let request = Request::DragOut { name, colour, held };
+            self.requests.push_back(request);
+        }
+    }
+
+    /// As [`ask_where_to_export`](Self::ask_where_to_export), for a track or parts.
+    pub fn ask_where_to_export_part(&mut self, name: String, held: Held) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::PartPlace(held));
+            self.requests.push_back(Request::ChoosePlace {
+                name,
+                extension: SOUND,
+            });
+        }
+    }
+
+    pub fn take_part_place(&mut self) -> Option<(Held, PathBuf)> {
+        self.part_place.take()
+    }
+
     /// Asks where to put the sound. Does nothing if something else is being asked.
     pub fn ask_where_to_export(&mut self) {
         if self.waiting.is_none() {
@@ -812,6 +847,10 @@ impl Files {
                 }
             }
             (Waiting::ExportPlace, Reply::Path(Some(path))) => self.export_to(path),
+            (Waiting::PartPlace(held), Reply::Path(Some(path))) => {
+                let place = self.checked_place(path, SOUND);
+                self.part_place = place.map(|place| (held, place));
+            }
             (Waiting::MidiPlace(file), Reply::Path(Some(path))) => self.save_midi(path, &file),
             (Waiting::Midi, Reply::Paths(paths)) => self.midi = paths.into_iter().next(),
             (Waiting::Picture, Reply::Paths(paths)) => self.picture = paths.into_iter().next(),

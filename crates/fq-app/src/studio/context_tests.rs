@@ -164,6 +164,8 @@ fn the_menu_of_a_clip() {
             "Split here",
             "Loop this clip",
             "-",
+            "Export as a sound file…",
+            "-",
             "Delete"
         ]
     );
@@ -362,6 +364,7 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
         [
             "Rename",
             "Duplicate track",
+            "Export as a sound file…",
             "-",
             "Mute",
             "-",
