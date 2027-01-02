@@ -149,6 +149,27 @@ pub fn render_to_end(
     export(song, sounds, playback, sample_rate, carry_on)
 }
 
+/// As [`render_to_end`], but without the safety net at the end, so that a mix that is too
+/// loud comes out whole. For a mix that something else finishes.
+///
+/// # Panics
+///
+/// Panics if an instrument does.
+pub fn render_mix_to_end(
+    song: &Song,
+    sounds: &Sounds,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    sample_rate: u32,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+) -> Result<Option<Sides>, PatternError> {
+    if sample_rate == 0 {
+        return Err(PatternError::BadTiming);
+    }
+    let mut playback = playback(sample_rate, BLOCK, make_device);
+    playback.band.leave_out_safety_net();
+    export(song, sounds, playback, sample_rate, carry_on)
+}
+
 /// Does the rest of [`render_to_end`]. The engine must be new, and take blocks of [`BLOCK`].
 fn export(
     song: &Song,
@@ -718,6 +739,46 @@ mod tests {
     fn end(song: &Song) -> usize {
         let ticks = song.end() as f64;
         (ticks * song.tempo().samples_per_tick(RATE.into())).round() as usize
+    }
+
+    #[test]
+    fn a_mix_is_the_export_but_for_the_safety_net() {
+        let at = |volume| {
+            let mut song = melody();
+            // A thick chord, so that the loud one goes past full level.
+            for pitch in [36, 43, 52, 55, 62, 65, 69, 79, 81, 84] {
+                let note = Note {
+                    pitch,
+                    start: 0,
+                    length: 16 * TICKS_PER_SIXTEENTH,
+                    velocity: 127,
+                };
+                let id = song.new_note_id();
+                song.apply(Command::AddNote(first_clip(&song), id, note))
+                    .unwrap();
+            }
+            song.apply(Command::SetMainVolume(volume)).unwrap();
+            let none = Sounds::default();
+            let mix = render_mix_to_end(&song, &none, synth, RATE, &mut |_| true);
+            let export = render_to_end(&song, &none, synth, RATE, &mut |_| true);
+            (mix.unwrap().unwrap(), export.unwrap().unwrap())
+        };
+
+        let (quiet_mix, quiet) = at(-24.0);
+        assert!(quiet_mix == quiet);
+
+        let (loud_mix, loud) = at(6.0);
+        let highest = |side: &[f32]| side.iter().fold(0.0_f32, |high, s| high.max(s.abs()));
+        assert!(highest(&loud.0) <= 1.0);
+        let quiet_high = highest(&quiet.0) * 10.0_f32.powf(30.0 / 20.0);
+        assert!(
+            (highest(&loud_mix.0) - quiet_high).abs() < 1e-3,
+            "{quiet_high}"
+        );
+        assert!(
+            highest(&loud_mix.0) > 1.0,
+            "the melody is too quiet for this test"
+        );
     }
 
     #[test]

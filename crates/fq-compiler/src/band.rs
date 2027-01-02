@@ -156,6 +156,7 @@ fn build(
         fixed: vec![(CONDUCTOR, Box::new(node)), (MAIN, Box::new(main_node))],
         main,
         main_gain: 1.0,
+        safety_net: true,
         solo: BTreeSet::new(),
         solo_pads: BTreeSet::new(),
         plan_unsent: true,
@@ -207,6 +208,8 @@ pub struct Band {
     main: MainControls,
     /// The volume that `main` was last given.
     main_gain: f32,
+    /// Whether the main output keeps peaks within full level.
+    safety_net: bool,
     /// The tracks to hear instead of all, if any of them is in the song.
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
@@ -1072,6 +1075,26 @@ impl Band {
         self.main.take_peak()
     }
 
+    fn main_output(&self, gain: f32) -> (MainOutput, MainControls) {
+        let (node, controls) = MainOutput::new(self.sample_rate.into(), gain);
+        let node = match self.safety_net {
+            true => node,
+            false => node.without_safety_net(),
+        };
+        (node, controls)
+    }
+
+    /// For a mix that is to be turned down later. Only before anything is sent to the
+    /// engine.
+    pub(crate) fn leave_out_safety_net(&mut self) {
+        debug_assert_eq!(self.sent_plans, 0);
+        self.safety_net = false;
+        let (node, controls) = self.main_output(self.main_gain);
+        if let Some((_, main)) = self.fixed.iter_mut().find(|(id, _)| *id == MAIN) {
+            (*main, self.main) = (Box::new(node), controls);
+        }
+    }
+
     fn set_main_gain(&mut self, gain: f32) {
         if gain == self.main_gain {
             return;
@@ -1080,7 +1103,7 @@ impl Band {
         self.main.set_gain(gain);
         if self.sent_plans == 0 {
             // Nothing was heard yet, so the song starts at its volume and does not glide there.
-            let (node, controls) = MainOutput::new(self.sample_rate.into(), gain);
+            let (node, controls) = self.main_output(gain);
             if let Some((_, main)) = self.fixed.iter_mut().find(|(id, _)| *id == MAIN) {
                 (*main, self.main) = (Box::new(node), controls);
             }
