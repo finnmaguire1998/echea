@@ -1081,7 +1081,6 @@ impl Widget for MenuButton {
                     if ctx.popup().is_some_and(|popup| popup.contains(point)) {
                         self.point_at(point, ctx);
                         let on_level = self.is_on_level(ctx.popup(), point);
-                        self.click_box(point, ctx);
                         if let (Some(level), true) = (&mut self.level, on_level) {
                             level.dragging = true;
                             self.drag_level(point, ctx);
@@ -1125,6 +1124,7 @@ impl Widget for MenuButton {
                 let dragged = level.is_some_and(|level| std::mem::take(&mut level.dragging));
                 if self.open && !dragged {
                     if ctx.popup().is_some_and(|popup| popup.contains(point)) {
+                        self.click_box(point, ctx);
                         let item = self.item_at(ctx.popup(), point);
                         if let (Some(index), false) = (item, self.replaced) {
                             self.choose(index, ctx);
