@@ -53,7 +53,7 @@ impl Test {
         self.wait_for_files();
     }
 
-    fn hear_name(&mut self, name: &str) {
+    pub(super) fn hear_name(&mut self, name: &str) {
         self.click_name(name);
         self.settle_preview();
     }
@@ -81,7 +81,7 @@ impl Test {
     }
 
     /// Lets what Return and ＋ used go in, and its short note end.
-    fn finish_dropping(&mut self) {
+    pub(super) fn finish_dropping(&mut self) {
         let started = Instant::now();
         while self.studio.loader.is_busy() {
             assert!(started.elapsed().as_secs() < 60, "it never ends");
@@ -368,7 +368,7 @@ fn reading_five_minutes_takes() {
 
 impl Test {
     /// Opens the "⋯" menu and chooses the item at this place.
-    fn choose_in_menu(&mut self, place: usize) {
+    pub(super) fn choose_in_menu(&mut self, place: usize) {
         self.click_on(self.studio.instruments.strip.menu());
         for _ in 0..=place {
             self.key(Key::Down);
@@ -378,7 +378,7 @@ impl Test {
         self.settle_preview();
     }
 
-    fn set_tempo(&mut self, bpm: f64) {
+    pub(super) fn set_tempo(&mut self, bpm: f64) {
         let tempo = Tempo::new(bpm).unwrap();
         let set = self.studio.history.apply(Command::SetTempo(tempo));
         assert!(set.is_ok());
@@ -618,7 +618,7 @@ fn strip_height(t: &Test) -> f32 {
 }
 
 impl Test {
-    fn strip_says(&self) -> file_strip::Heard {
+    pub(super) fn strip_says(&self) -> file_strip::Heard {
         self.studio.instruments.heard_words(&self.studio.tree)
     }
 
@@ -637,12 +637,12 @@ fn there_is_no_strip_until_a_file_is_chosen_and_then_it_is_always_as_high() {
     assert!(!t.is_visible(t.studio.instruments.strip.id()));
     for name in ["Kick 2.wav", "Broken.wav", "Kick 10.wav"] {
         t.hear_name(name);
-        assert_eq!(strip_height(&t), 132.0, "{name}");
+        assert_eq!(strip_height(&t), 164.0, "{name}");
     }
     t.choose_in_menu(ON_TRACK);
     t.studio.run(ActionId::MuteTrack, false, &mut t.text);
     t.studio.layout(t.size, &mut t.text);
-    assert_eq!(strip_height(&t), 132.0);
+    assert_eq!(strip_height(&t), 164.0);
     assert!(t.strip_says().muted.is_some());
 }
 
@@ -710,10 +710,13 @@ fn the_menu_has_a_tick_for_each_thing_that_is_on() {
         .name
         .clone();
     let through = format!("Through “{name}”");
-    assert_eq!(items(&t), [item(start, true), item(&through, false)]);
+    let fit = "Fit the song’s key";
+    let all = [item(start, true), item(&through, false), item(fit, false)];
+    assert_eq!(items(&t), all);
     t.choose_in_menu(IN_TIME);
     t.choose_in_menu(ON_TRACK);
-    assert_eq!(items(&t), [item(start, false), item(&through, true)]);
+    let all = [item(start, false), item(&through, true), item(fit, false)];
+    assert_eq!(items(&t), all);
 }
 
 #[test]

@@ -14,6 +14,7 @@ const CLOSED: &str = "closed";
 const FILES: &str = "files";
 const NOT_IN_TIME: &str = "own-time";
 const ON_TRACK: &str = "on-track";
+const FIT_KEY: &str = "fit-key";
 const FOLDED: &str = "folded=";
 
 /// How the panel was left.
@@ -29,6 +30,8 @@ pub struct Left {
     pub in_time: bool,
     /// Files are heard through the chosen track.
     pub on_track: bool,
+    /// Loops are moved to the song's key.
+    pub fit_key: bool,
     /// Which groups of sounds are folded, with a bit for each.
     pub folded: u16,
 }
@@ -45,6 +48,7 @@ pub fn load(folder: Option<&Path>) -> Left {
         volume: None,
         in_time: true,
         on_track: false,
+        fit_key: false,
         folded: 0,
     })
 }
@@ -62,13 +66,15 @@ fn parse(text: &str) -> Option<Left> {
         None => WIDTH,
     };
     let files = words.next_if_eq(&FILES).is_some();
-    let is_word = |word: &&str| [NOT_IN_TIME, ON_TRACK].contains(word) || word.starts_with(FOLDED);
+    let is_word =
+        |word: &&str| [NOT_IN_TIME, ON_TRACK, FIT_KEY].contains(word) || word.starts_with(FOLDED);
     let volume = match words.next_if(|word| !is_word(word)) {
         Some(word) => Some(number(word)?),
         None => None,
     };
     let in_time = words.next_if_eq(&NOT_IN_TIME).is_none();
     let on_track = words.next_if_eq(&ON_TRACK).is_some();
+    let fit_key = words.next_if_eq(&FIT_KEY).is_some();
     let names = words.next_if(|word| word.starts_with(FOLDED));
     let names = names.and_then(|word| word.strip_prefix(FOLDED));
     let mut folded = 0;
@@ -86,6 +92,7 @@ fn parse(text: &str) -> Option<Left> {
         volume,
         in_time,
         on_track,
+        fit_key,
         folded,
     })
 }
@@ -110,6 +117,7 @@ pub fn save(folder: Option<&Path>, left: Left) {
             };
             let own_time = word_if(!left.in_time, NOT_IN_TIME);
             let on_track = word_if(left.on_track, ON_TRACK);
+            let fit_key = word_if(left.fit_key, FIT_KEY);
             let folded = GROUPS
                 .iter()
                 .filter(|group| left.folded & bit(**group) != 0)
@@ -121,7 +129,7 @@ pub fn save(folder: Option<&Path>, left: Left) {
                 names => format!(" {FOLDED}{names}"),
             };
             let text = format!(
-                "{word} {}{tab}{volume}{own_time}{on_track}{folded}",
+                "{word} {}{tab}{volume}{own_time}{on_track}{fit_key}{folded}",
                 left.width
             );
             fs::write(&new, text)
@@ -153,6 +161,7 @@ mod tests {
             volume: None,
             in_time: true,
             on_track: false,
+            fit_key: false,
             folded: 0,
         }
     }
