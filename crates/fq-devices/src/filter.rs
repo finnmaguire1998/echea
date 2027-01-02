@@ -3,11 +3,14 @@
 use fq_dsp::filter::{Filter as Side, FilterMode};
 use fq_dsp::smoother::Smoother;
 use fq_engine::device::{
-    Curve, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
+    Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
+    ProcessConfig, ProcessContext, Tail,
 };
+use fq_engine::scope::Scope;
 use std::f32::consts::PI;
+use std::sync::Arc;
 
-use crate::effect::{Controls, GLIDE_MS, effect_device};
+use crate::effect::{Controls, GLIDE_MS, Step, go_through};
 use crate::level::from_db;
 
 /// Permanent, because songs store it.
@@ -45,9 +48,104 @@ pub struct Filter {
     controls: Controls<3>,
     /// Made by `prepare`.
     sound: Option<Sound>,
+    /// Gets the sound before and after.
+    scope: Arc<Scope>,
 }
 
-effect_device!(Filter);
+impl Filter {
+    /// Every control at its default.
+    pub fn new() -> Self {
+        Self::with_values(&[])
+    }
+
+    /// Starts with these values instead. Limits them to what each control allows, and ignores
+    /// controls it does not have.
+    pub fn with_values(values: &[(ParameterId, f32)]) -> Self {
+        Self {
+            controls: Controls::new(descriptor(), values),
+            sound: None,
+            scope: Arc::default(),
+        }
+    }
+}
+
+impl Default for Filter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Device for Filter {
+    fn descriptor(&self) -> Arc<DeviceDescriptor> {
+        Arc::clone(&self.controls.descriptor)
+    }
+
+    fn prepare(&mut self, config: &ProcessConfig) {
+        self.sound = Some(Sound::new(config.sample_rate as f32, self.controls.values));
+    }
+
+    fn process(&mut self, context: ProcessContext<'_>) {
+        let Self {
+            controls,
+            sound,
+            scope,
+        } = self;
+        let scope = scope.is_watched().then_some(&**scope);
+        go_through(context, |step| match step {
+            Step::Sound(left, right) => {
+                if let Some(sound) = sound {
+                    match scope {
+                        Some(scope) => render_seen(sound, left, right, scope),
+                        None => sound.render(left, right),
+                    }
+                }
+            }
+            Step::Set(id, value) => {
+                controls.set(id, value);
+                if let Some(sound) = sound {
+                    sound.follow(controls.values);
+                }
+            }
+        });
+    }
+
+    fn reset(&mut self) {
+        if let Some(sound) = &mut self.sound {
+            sound.reset(self.controls.values);
+        }
+    }
+
+    fn latency_samples(&self) -> u32 {
+        0
+    }
+
+    fn tail(&self) -> Tail {
+        Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
+    }
+
+    fn scope(&self) -> Option<Arc<Scope>> {
+        Some(Arc::clone(&self.scope))
+    }
+}
+
+/// Renders the sound, and sends the middle of its two sides to `scope`.
+fn render_seen(sound: &mut Sound, left: &mut [f32], right: &mut [f32], scope: &Scope) {
+    const PART: usize = 64;
+    let middle = |left: &[f32], right: &[f32]| {
+        let mut middle = [0.0; PART];
+        for (middle, (left, right)) in middle.iter_mut().zip(left.iter().zip(right)) {
+            *middle = 0.5 * (left + right);
+        }
+        middle
+    };
+    for (left, right) in left.chunks_mut(PART).zip(right.chunks_mut(PART)) {
+        let before = middle(left, right);
+        sound.render(left, right);
+        let after = &middle(left, right)[..left.len()];
+        // It is all that there is to hear.
+        scope.write(&before[..left.len()], after, after);
+    }
+}
 
 /// Everything that `prepare` makes.
 struct Sound {

@@ -43,19 +43,29 @@ impl Rect {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color(pub [f32; 4]);
 
+/// From a part of a colour as screens count it, where equal steps look alike.
+fn to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn to_screen(c: f32) -> f32 {
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 impl Color {
     pub const TRANSPARENT: Self = Self([0.0; 4]);
 
     /// Converts an ordinary `0xRRGGBB` colour, as used in design tools.
     pub fn hex(rgb: u32) -> Self {
-        let channel = |shift: u32| {
-            let c = ((rgb >> shift) & 0xff) as f32 / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
+        let channel = |shift: u32| to_linear(((rgb >> shift) & 0xff) as f32 / 255.0);
         Self([channel(16), channel(8), channel(0), 1.0])
     }
 
@@ -71,6 +81,14 @@ impl Color {
         Self(std::array::from_fn(|i| {
             from[i] * (1.0 - part) + to[i] * part
         }))
+    }
+
+    /// The same, but by how light it looks, as design tools do it. A faint colour then looks as
+    /// faint on a light background as on a dark one.
+    pub fn blend(self, other: Self, part: f32) -> Self {
+        let screen = |Self([r, g, b, a])| Self([to_screen(r), to_screen(g), to_screen(b), a]);
+        let Self([r, g, b, a]) = screen(self).mix(screen(other), part);
+        Self([to_linear(r), to_linear(g), to_linear(b), a])
     }
 }
 

@@ -6,6 +6,7 @@
 
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use fq_devices::{
     arpeggiator::{self, Order},
@@ -17,7 +18,7 @@ use fq_devices::{
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
     echo, filter, halo, reverb, smear,
-    synth::{self, EnvelopeSettings, Heard, heard},
+    synth::{self, EnvelopeSettings, Heard, NoteNow, heard},
     tone,
 };
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterId, ParameterKind};
@@ -169,6 +170,14 @@ pub type Values<'a> = &'a dyn Fn(ParameterId) -> f32;
 pub type Find<'a> = &'a dyn Fn(ParameterId) -> Option<&'a ParameterDescriptor>;
 
 impl Picture {
+    /// How long it takes to travel to another sound. A wave bends more slowly.
+    pub fn travel_time(self) -> Duration {
+        match self {
+            Self::Wave(_) => fq_ui::BEND,
+            _ => fq_ui::TRAVEL,
+        }
+    }
+
     /// Words for people who cannot see it, and what is written below it.
     pub fn words(self) -> (&'static str, [&'static str; 2]) {
         match self {
@@ -469,6 +478,73 @@ impl Picture {
     }
 }
 
+/// What moves on the pictures of a filter while it sounds.
+impl Picture {
+    /// Whether the sound can show behind it.
+    pub fn shows_sound(self) -> bool {
+        matches!(self, Self::Filter | Self::Kept)
+    }
+
+    /// The frequency at this place from left to right, if that is what its width stands for.
+    pub fn hertz(self, x: f32) -> Option<f32> {
+        self.shows_sound().then(|| hertz_at(x))
+    }
+
+    /// The line as it is for this note now. Empty if nothing opens and closes the filter.
+    pub fn now(self, value: Values, note: NoteNow) -> Vec<[f32; 2]> {
+        let moves = value(SHAPE_AMOUNT) != 0.0 || value(WOBBLE) != 0.0;
+        if self != Self::Kept || !moves {
+            return Vec::new();
+        }
+        kept_line(Heard {
+            cutoff_hertz: note.cutoff_hertz,
+            q: note.q,
+            ..heard(|id| Some(value(id)))
+        })
+    }
+
+    /// Where this note is from left to right.
+    pub fn place_of(self, value: Values, note: NoteNow) -> Option<f32> {
+        match self {
+            Self::NoteFilter => {
+                let times = heard(|id| Some(value(id))).filter;
+                Some(along_shape(times, note.filter_place))
+            }
+            Self::Note => {
+                let times = heard(|id| Some(value(id))).volume;
+                Some(along_shape(times, note.volume_place))
+            }
+            Self::Sweep => {
+                // A slow sweep does not fit, and waits at the end for its next turn.
+                let speed = value(SWEEP_SPEED);
+                let turns = note.sweep_turns % speed.floor().max(1.0);
+                Some((turns / speed).min(1.0))
+            }
+            _ => None,
+        }
+    }
+
+    /// The height of the mark that is at this place from left to right.
+    pub fn height_of(self, value: Values, note: NoteNow, x: f32, drawing: &Drawing) -> f32 {
+        match (self, drawing) {
+            // It stays on the line, even while it glides to the next part.
+            (Self::NoteFilter, Drawing::Around(line, _)) => height_at(line, x),
+            (Self::Note, _) => note.volume_level,
+            _ => sweep_height(value(CUTOFF), value(WOBBLE) * note.sweep),
+        }
+    }
+}
+
+/// The height of a line at this place from left to right.
+fn height_at(line: &[[f32; 2]], x: f32) -> f32 {
+    let next = line.partition_point(|place| place[0] < x);
+    match (line.get(next.wrapping_sub(1)), line.get(next)) {
+        (Some([from, low]), Some([to, high])) => low + (high - low) * (x - from) / (to - from),
+        (Some(end), None) | (None, Some(end)) => end[1],
+        (None, None) => 0.0,
+    }
+}
+
 /// A control's name and value, such as "Attack 5 ms".
 fn words(parameter: &ParameterDescriptor, value: f32) -> String {
     let ParameterKind::Number { unit, min, .. } = &parameter.kind else {
@@ -693,16 +769,22 @@ fn sweep_height(cutoff: f32, octaves: f32) -> f32 {
     across(cutoff * octaves.exp2()).clamp(0.0, 1.0)
 }
 
+/// What a filter of the synth lets through.
+fn kept_line(heard: Heard) -> Vec<[f32; 2]> {
+    let height = |db: f32| ((db - FLOOR_DB) / (TOP_DB - FLOOR_DB)).clamp(0.0, 1.0);
+    let near = -PEAK_STEPS..=PEAK_STEPS;
+    let near = near.map(|i| heard.cutoff_hertz * (i as f32 / 64.0).exp2());
+    curve(LINE_STEPS, near, |hertz| height(heard.filter_db(hertz)))
+}
+
 fn kept(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
     let height = |db: f32| ((db - FLOOR_DB) / (TOP_DB - FLOOR_DB)).clamp(0.0, 1.0);
     let line = |cutoff: f32| {
         // What the widgets show as the cutoff has Softness in it already.
-        let heard = Heard {
+        kept_line(Heard {
             cutoff_hertz: cutoff,
             ..heard(|id| Some(value(id)))
-        };
-        let near = (-PEAK_STEPS..=PEAK_STEPS).map(|i| cutoff * (i as f32 / 64.0).exp2());
-        curve(LINE_STEPS, near, |hertz| height(heard.filter_db(hertz)))
+        })
     };
     let (cutoff, amount) = (value(CUTOFF), value(SHAPE_AMOUNT));
     let point = Point {
@@ -780,10 +862,7 @@ fn shape_line(
     times: EnvelopeSettings,
     height: impl Fn(f32) -> f32,
 ) -> (Vec<[f32; 2]>, [[f32; 2]; 3]) {
-    let attack = SHARE * along(times.attack);
-    let decay = attack + SHARE * along(times.decay);
-    let held = decay + HELD;
-    let end = held + SHARE * along(times.release);
+    let [attack, decay, held, end] = parts_of(times);
     let sustain = times.sustain.clamp(0.0, 1.0);
     let mut line = vec![[0.0, height(0.0)]];
     let mut fall = |from: f32, to: f32, high: f32, low: f32| {
@@ -801,6 +880,29 @@ fn shape_line(
         [end, height(0.0)],
     ];
     (line, points)
+}
+
+/// Where the attack, the decay, the held part and the release end.
+fn parts_of(times: EnvelopeSettings) -> [f32; 4] {
+    let attack = SHARE * along(times.attack);
+    let decay = attack + SHARE * along(times.decay);
+    let held = decay + HELD;
+    [attack, decay, held, held + SHARE * along(times.release)]
+}
+
+/// Where a note is from left to right in the picture of its shape. `place` is as
+/// [`Envelope::place`](fq_dsp::envelope::Envelope::place).
+fn along_shape(times: EnvelopeSettings, place: f32) -> f32 {
+    let [attack, decay, held, end] = parts_of(times);
+    let part = place.fract();
+    match place {
+        place if place < 1.0 => attack * part,
+        place if place < 2.0 => attack + (decay - attack) * part,
+        // It waits for the key to come up.
+        place if place < 3.0 => held,
+        place if place < 4.0 => held + (end - held) * part,
+        _ => end,
+    }
 }
 
 /// How far along its share a time is, from 0 to 1.

@@ -369,3 +369,16 @@ fn mute_of_several_pads_forgets_what_option_had_silenced() {
     t.click_on(mute);
     assert!(t.studio.before.is_none());
 }
+
+#[test]
+fn a_shared_dial_of_several_pads_copies_and_pastes_its_value() {
+    let mut t = rack();
+    t.several(&[KICK, SNARE]);
+    let length = t.shared_dial("Length");
+    t.focus_by_key(length);
+    t.shortcut('c');
+    assert!(t.status().ends_with(" copied."), "{}", t.status());
+    t.studio.clipboard.write("50").unwrap();
+    t.shortcut('v');
+    assert_eq!((t.length_of(KICK), t.length_of(SNARE)), (50.0, 50.0));
+}

@@ -504,6 +504,14 @@ impl<O: Output> Studio<O> {
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
+            ActionId::HeldShortcuts => {
+                let hides = self.hides_held_shortcuts;
+                return either(
+                    hides,
+                    "Show shortcuts while I hold ⌘",
+                    "Stop showing shortcuts while I hold ⌘",
+                );
+            }
             ActionId::ShowTour => "Show me around",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
@@ -516,6 +524,7 @@ impl<O: Output> Studio<O> {
                 let out = self.has_window(Place::Sound);
                 return either(out, "Put Sound back", "Open Sound in its own window");
             }
+            ActionId::ShowScore => "Show Score",
             ActionId::ShowWords => "Show Words",
             ActionId::WordsFull => "Show words in the full window",
             ActionId::MarkLine => "Start this line of the words here",
@@ -587,6 +596,8 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => touch.name(),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
+            ActionId::UsualValue => "Back to the usual value",
+            ActionId::ScrollTurnsDials => "Scrolling turns dials",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -835,6 +846,11 @@ impl<O: Output> Studio<O> {
             }
             ActionId::ConnectKnob => return self.knob_refusal(false),
             ActionId::DisconnectKnob => return self.knob_refusal(true),
+            ActionId::UsualValue => return self.usual_refusal(),
+            // The clipboard is only read when Paste is asked for, so nothing is refused here.
+            ActionId::Note(NoteAction::Copy | NoteAction::Paste) if self.acts_on_dial(action) => {
+                return None;
+            }
             ActionId::AddWave if !self.sound_panel.is_synth() => {
                 (false, "Only the synth has waves.")
             }
@@ -1248,6 +1264,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(SCORE) if id == ids.tabs => Some(ActionId::ShowScore),
             Action::Selected(WORDS) if id == ids.tabs => Some(ActionId::ShowWords),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
@@ -1347,7 +1364,7 @@ impl<O: Output> Studio<O> {
         }
         let tab = matches!(
             action,
-            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer
+            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer | ActionId::ShowScore
         );
         // It would cut the drag into two steps to undo. A click on the button is not a key.
         if action == ActionId::Keep && self.tree.is_dragging() {
@@ -1403,6 +1420,7 @@ impl<O: Output> Studio<O> {
                 || self.acts_on_clips(action)
                 || self.effect_with_keys(action).is_some()
                 || self.pad_with_keys(action).is_some())
+            || self.acts_on_dial(action)
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1429,6 +1447,17 @@ impl<O: Output> Studio<O> {
         );
         if !explains && self.refusal(action).is_some() {
             return false;
+        }
+        if let ActionId::Note(note @ (NoteAction::Copy | NoteAction::Paste)) = action
+            && self.acts_on_dial(action)
+            && let Some(dial) = self.dial_at_focus()
+        {
+            if note == NoteAction::Copy {
+                self.copy_value(&dial);
+            } else {
+                self.paste_value(&dial);
+            }
+            return true;
         }
         if let ActionId::Note(note) = action
             && self.acts_on_clips(action)
@@ -1559,6 +1588,7 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::SendFeedback => return self.open_feedback(text),
+            ActionId::HeldShortcuts => self.toggle_held_shortcuts(),
             ActionId::ShowTour => return self.start_tour(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
@@ -1582,6 +1612,7 @@ impl<O: Output> Studio<O> {
             ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
             ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
+            ActionId::ShowScore => self.reveal_panel(SCORE, false),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::AllEffects => {
@@ -1667,6 +1698,12 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => self.choose_touch(touch),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
+            ActionId::UsualValue => {
+                if let Some(dial) = self.dial_at_focus() {
+                    self.back_to_usual(&dial);
+                }
+            }
+            ActionId::ScrollTurnsDials => self.toggle_scroll_turns(),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);

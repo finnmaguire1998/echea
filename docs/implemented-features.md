@@ -68,6 +68,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Lock a track or a clip, from its right-click menu or from Find. It still plays, but cannot be moved, edited, deleted or recorded over until it is unlocked.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
+- See tracks and cards slide to their places when you add, move or remove one, and watch the Instruments panel slide in and out.
+- When you choose another sound or setting, watch the dials turn and the pictures bend to it, so you see what makes it different.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
 - A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.
 - Each sound says in two words what it is like, such as "Warm, mellow", and search understands those words and a few more, such as "piano" or "kick".
@@ -95,6 +97,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Clear every solo or mute at once, with the buttons above the strips and above the tracks.
 - See every effect in the song on one page with All effects. Switch them off, open them, search them, group them by kind, drag them into another order, or choose several and delete them.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
+
+## Score
+
+- Watch the song's notes drift by as thin lines in their tracks' colours, in a calm view to leave open while you listen. Each line firms up as its note sounds, then fades slowly.
+- The width is always 10 seconds of music, so a fast song does not rush past.
+- It rests where it is when you stop. Drums and sound files are not drawn.
 
 ## Timeline
 
@@ -175,6 +183,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
 - Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.
 - Move a dial or slider with a knob on your keyboard: right-click it, choose **Connect a knob**, then turn a knob. A small dot marks it. The dial moves once the knob passes its value, so it never jumps, and one turn is one step to undo. A knob on a synth's control follows the synth track you choose. **Disconnect knob** removes the link. Links are remembered on this computer. The pedal and the modulation wheel cannot be connected.
+- Rest the pointer on a dial, slider, fader or the tempo and scroll to turn it. Fingers or a wheel moving up turn it up, Shift makes the steps finer, and scrolling again within a second is the same step to undo. A panel that was already scrolling carries on past the dials. **Scrolling turns dials** in the View menu switches it off.
+- Right-click a dial or slider to **Copy** its exact value, **Paste** it on another, or put it **Back to the usual value**. ⌘C and ⌘V do the same for the dial you last used. A value from another app can be pasted, with or without its unit.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Choose beside Record to record 1, 2, 4 or 8 bars. It starts on the next bar line or after the count-in, counts down the bars, stops by itself and loops them. One undo takes it back.
 - While the song plays, press Rub out and hold a key or pad to remove its notes as the playhead passes them. In a narrow window it is in the menu beside Record.
@@ -189,6 +199,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
 - Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where. With three or four waves, choose any of them.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
+- While it plays, the Filter's picture shows the sound behind the curve: grey for what goes in, and the track's colour for what comes out. A thin line and a small dot show where the newest note is.
+- See what moves a sound. A faint second hand on Cutoff, Tuning and Fine tuning shows where each is now, and a dot goes along the picture of the note as it starts, holds and ends.
+- See the wave that the synth makes now, in the top line of its card. It changes shape as you turn a dial.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from two waves alone.
 - Play many notes at once, or one note at a time with glide (add Slide).
@@ -277,7 +290,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
 - Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
 - Turn up **Make way** on an Echo or a Reverb, and it steps back by up to 24 dB while the sound plays, then rises in the gaps. Return sets how quickly, from 50 ms to 1 second. The picture dims while the effect is held down.
-- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
+- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu. While sound plays, it shows behind the curve, before and after the filter. Point at the picture to read the note there, such as "A2, 110 Hz".
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
@@ -303,12 +316,13 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - The same box gives the name that producers usually use where ours is plainer, such as "Also called feedback". Find knows "envelope", "ADSR", "LFO", "oscillator" and "portamento" too.
 - Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.
 - See what you can do before you press: the pointer becomes a hand, a drag arrow, a text cursor or a crosshair over what takes it.
-- Switch between Notes, Sound and Mixer with ⌘1, ⌘2 and ⌘3.
+- Switch between Notes, Sound, Mixer and Score with ⌘1, ⌘2, ⌘3 and ⌘4.
 
 ## Finding things and shortcuts
 
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
+- Hold ⌘ for a second to see the shortcuts for where you are. Turn this off in the Help menu or from Find.
 - Send feedback is built but hidden until there is an address to send it to. Then Help and Find offer it: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
 - The first time the app opens, it offers a tour of about three minutes that outlines the window one part at a time. Choose "Show me around" in Help or Find to see it again.
 

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use fq_engine::{
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
+    scope::Scope,
     workers::Alone,
 };
 use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
@@ -84,6 +86,7 @@ pub mod fragile {
 
     use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
     use fq_engine::sample::{Recordings, Runs, Sample};
+    use fq_engine::scope::Scope;
     use fq_model::{Track, TrackId};
 
     thread_local! {
@@ -130,6 +133,10 @@ pub mod fragile {
 
         fn set_runs(&mut self, runs: Option<Runs>) {
             self.1.set_runs(runs);
+        }
+
+        fn scope(&self) -> Option<Arc<Scope>> {
+            self.1.scope()
         }
     }
 
@@ -978,6 +985,16 @@ impl<O: Output> Sound<O> {
         Some(heard)
     }
 
+    /// Where a device of the watched track sends its sound for a picture. See [`Band::scope`].
+    pub fn scope(&self, device: Option<DeviceId>) -> Option<Arc<Scope>> {
+        self.link.as_ref()?.band.scope(device)
+    }
+
+    /// How many samples of it there are in a second.
+    pub fn rate(&self) -> f32 {
+        self.rate as f32
+    }
+
     /// Plays one short note.
     pub fn preview(&mut self, pitch: u8, velocity: u8, song: &Song) {
         let Some(track) = self.chosen_track(song) else {
@@ -1760,6 +1777,7 @@ impl<O: Output> Sound<O> {
     fn start(&mut self, sample_rate: u32, place: i64, song: &Song) {
         // What was played while nobody listened must not be heard late.
         self.midi.discard();
+        self.rate = sample_rate;
         let (sender, bands) = channel();
         self.opening = Some(Opening {
             since: Instant::now(),

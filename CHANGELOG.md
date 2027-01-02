@@ -40,6 +40,9 @@ The first version. It runs on macOS.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
+- See the sound move behind a filter's curve while it plays, before and after the filter.
+- See where a synth's dials and the shape of its note are while it plays.
+- See the wave that a synth is making now.
 
 ### Writing and recording
 
@@ -58,6 +61,7 @@ The first version. It runs on macOS.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
 - Stop all sound with one key, from held notes to long echoes.
 - Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
+- Turn dials and sliders by scrolling on them, and copy the value of one to another.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
@@ -72,6 +76,8 @@ The first version. It runs on macOS.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
+- Watch a slow drawing of the song's notes while it plays, in the Score tab.
+- See rows and cards slide to make room, and dials and pictures travel to another sound.
 - What an edit changed glides or fades into place, so you can follow it.
 
 ### The app
@@ -82,6 +88,7 @@ The first version. It runs on macOS.
 - Take a short tour of the window the first time the app opens, or from Help.
 - Large songs share their work between several processor cores. Small ones stay on one, which saves energy.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
+- Hold ⌘ for a second to see the shortcuts for where you are.
 
 ### Instrument maker
 

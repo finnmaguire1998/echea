@@ -189,11 +189,15 @@ pub enum ActionId {
     StartEmpty,
     Find,
     SendFeedback,
+    /// Whether shortcuts show while Command is held.
+    HeldShortcuts,
     /// The tour of the window.
     ShowTour,
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// The slow drawing of the song.
+    ShowScore,
     /// Show the words of the song, with the keyboard in them.
     ShowWords,
     /// Show the words over the whole window.
@@ -292,6 +296,10 @@ pub enum ActionId {
     /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
     ConnectKnob,
     DisconnectKnob,
+    /// Put the dial or slider that has the keyboard back to its usual value.
+    UsualValue,
+    /// Whether scrolling over a dial or a slider turns it.
+    ScrollTurnsDials,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -377,10 +385,12 @@ pub fn all() -> Vec<ActionId> {
         StartEmpty,
         Find,
         SendFeedback,
+        HeldShortcuts,
         ShowTour,
         ShowNotes,
         ShowSound,
         ShowMixer,
+        ShowScore,
         ShowWords,
         WordsFull,
         MarkLine,
@@ -501,6 +511,7 @@ pub fn all() -> Vec<ActionId> {
     ]);
     all.extend(crate::touch::Touch::ALL.map(Touch));
     all.extend([ConnectKnob, DisconnectKnob]);
+    all.extend([UsualValue, ScrollTurnsDials]);
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
@@ -572,10 +583,12 @@ impl ActionId {
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
+            Self::HeldShortcuts => "help.held_shortcuts",
             Self::ShowTour => "help.tour",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::ShowScore => "view.score",
             Self::ShowWords => "view.words",
             Self::WordsFull => "view.words_full",
             Self::MarkLine => "words.mark_line",
@@ -645,6 +658,8 @@ impl ActionId {
             Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
             Self::ConnectKnob => "keyboard.connect_knob",
             Self::DisconnectKnob => "keyboard.disconnect_knob",
+            Self::UsualValue => "dial.usual_value",
+            Self::ScrollTurnsDials => "view.scroll_turns_dials",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -790,6 +805,7 @@ impl ActionId {
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::ShowScore
             | Self::ShowWords
             | Self::WordsFull
             | Self::MarkLine
@@ -812,8 +828,10 @@ impl ActionId {
             | Self::WindowZoomReset
             | Self::Theme(_)
             | Self::MatchMac
+            | Self::ScrollTurnsDials
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback | Self::ShowTour => "Help",
+            Self::UsualValue => "Dials",
+            Self::SendFeedback | Self::HeldShortcuts | Self::ShowTour => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -915,9 +933,11 @@ impl ActionId {
             Self::Find => "search help shortcuts",
             Self::ShowTour => "tour guide walk through getting started onboarding help new",
             Self::SendFeedback => "help bug report broken idea question contact email",
+            Self::HeldShortcuts => "help command key panel hint cheat sheet",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::ShowScore => "watch listen drawing picture lines visual calm",
             Self::ShowWords => "lyrics sing text type",
             Self::WordsFull => "lyrics sing large big screen karaoke",
             Self::MarkLine => "lyrics tap time bar",
@@ -978,6 +998,8 @@ impl ActionId {
             Self::Timing(_) => "quantize quantise loose tight groove",
             Self::Touch(_) => "velocity sensitivity curve loudness",
             Self::ConnectKnob => "midi learn map controller link",
+            Self::UsualValue => "default reset dial slider",
+            Self::ScrollTurnsDials => "mouse wheel trackpad slider knob",
             Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
             Self::Grid(_) => "snap step",
@@ -1138,6 +1160,7 @@ impl ActionId {
             Self::ShowNotes => letter('1'),
             Self::ShowSound => letter('2'),
             Self::ShowMixer => letter('3'),
+            Self::ShowScore => letter('4'),
             Self::MarkLine => command(Key::Enter),
             Self::ShowKeys => shifted('k'),
             Self::ZoomIn => letter(']'),
@@ -1648,10 +1671,12 @@ mod tests {
             "song.start_empty",
             "view.find",
             "help.feedback",
+            "help.held_shortcuts",
             "help.tour",
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.score",
             "view.words",
             "view.words_full",
             "words.mark_line",
@@ -1848,6 +1873,8 @@ mod tests {
             "keyboard.same",
             "keyboard.connect_knob",
             "keyboard.disconnect_knob",
+            "dial.usual_value",
+            "view.scroll_turns_dials",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",

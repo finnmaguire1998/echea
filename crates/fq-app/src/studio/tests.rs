@@ -160,14 +160,16 @@ impl FakeMidi {
     }
 }
 
-struct FakeClipboard;
+#[derive(Default)]
+struct FakeClipboard(Option<String>);
 
 impl Clipboard for FakeClipboard {
     fn read(&mut self) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok(self.0.clone())
     }
 
-    fn write(&mut self, _: &str) -> Result<(), String> {
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        self.0 = Some(text.to_owned());
         Ok(())
     }
 }
@@ -198,7 +200,11 @@ impl Test {
     pub fn as_opened(folder: Option<&Path>) -> Self {
         let device = FakeOutput::default();
         let mut text = TextSystem::default();
-        let mut studio = Studio::new(ByHand::new(device.clone()), FakeClipboard, folder);
+        let mut studio = Studio::new(
+            ByHand::new(device.clone()),
+            FakeClipboard::default(),
+            folder,
+        );
         // So that Record begins at once. The tests of the count-in turn it on.
         let clicks = Clicks {
             count_in: 0,

@@ -123,6 +123,26 @@ fn playing_never_uses_the_heap() {
     );
 }
 
+/// The picture of its sound opens and closes again and again.
+#[test]
+fn watching_a_synth_never_uses_the_heap() {
+    let mut synth = Synth::new();
+    let scope = synth.scope().unwrap();
+    // This makes the memory, which the audio thread has no part in.
+    scope.watch(true);
+    let open_and_close = |_: &mut dyn Device, random: &mut dyn FnMut() -> u32| {
+        scope.watch(random().is_multiple_of(2));
+    };
+    play_at_random(
+        &mut synth,
+        5_000,
+        1.0,
+        |random| random as u8,
+        open_and_close,
+    );
+    assert!(scope.read(&mut [], &mut []) > 0);
+}
+
 /// Waves 3 and 4 come, go silent and leave during a held chord, in every order.
 #[test]
 fn adding_and_removing_waves_never_uses_the_heap() {

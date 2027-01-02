@@ -15,9 +15,9 @@ use fq_ui::{
     tree::WidgetId,
 };
 
-use super::in_key::PlayMode;
-use super::*;
+use super::{dials::Dial, in_key::PlayMode, *};
 use crate::{
+    dial_value,
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
     knobs::Target,
@@ -99,6 +99,9 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    CopyValue,
+    PasteValue,
+    UsualValue,
 }
 
 #[derive(Default)]
@@ -547,7 +550,36 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
-            Subject::Knob { ref target, .. } => {
+            Subject::Knob {
+                widget,
+                ref target,
+                place,
+            } => {
+                let dial = Dial {
+                    widget,
+                    target: target.clone(),
+                    place,
+                };
+                let copy = Some(ActionId::Note(NoteAction::Copy));
+                menu.add("Copy", Does::CopyValue, copy, true);
+                let paste = self.value_to_paste(&dial);
+                let action = Some(ActionId::Note(NoteAction::Paste));
+                menu.add("Paste", Does::PasteValue, action, paste.is_ok());
+                // Says why Paste is faint, if there is something that could have gone.
+                if let Err(why) = paste
+                    && why != dial_value::NOTHING
+                {
+                    menu.add(why, Does::PasteValue, None, false);
+                }
+                let usual = self.tree.turn(widget).and_then(|turn| turn.usual());
+                let action = Some(ActionId::UsualValue);
+                menu.add(
+                    "Back to the usual value",
+                    Does::UsualValue,
+                    action,
+                    usual.is_some(),
+                );
+                menu.line();
                 let linked = self.is_knob_linked(target);
                 let action = Some(ActionId::ConnectKnob);
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
@@ -740,11 +772,25 @@ impl<O: Output> Studio<O> {
                 Does::UsualForNewTracks => self.choose_new_sound(None),
                 _ => {}
             },
-            Subject::Knob { target, .. } => match does {
-                Does::ConnectKnob => self.connect_knob(target),
-                Does::DisconnectKnob => self.disconnect_knob(&target),
-                _ => {}
-            },
+            Subject::Knob {
+                widget,
+                target,
+                place,
+            } => {
+                let dial = Dial {
+                    widget,
+                    target,
+                    place,
+                };
+                match does {
+                    Does::ConnectKnob => self.connect_knob(dial.target),
+                    Does::DisconnectKnob => self.disconnect_knob(&dial.target),
+                    Does::CopyValue => self.copy_value(&dial),
+                    Does::PasteValue => self.paste_value(&dial),
+                    Does::UsualValue => self.back_to_usual(&dial),
+                    _ => {}
+                }
+            }
             Subject::Notes {
                 clip,
                 ids,

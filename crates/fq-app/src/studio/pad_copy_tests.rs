@@ -137,6 +137,16 @@ fn command_c_still_copies_the_pad_after_a_dial_of_its_card_is_turned() {
 }
 
 #[test]
+fn command_c_on_a_pad_dial_reached_by_keyboard_copies_its_value() {
+    let mut t = rack();
+    t.tap_pad(SNARE);
+    let volume = t.studio.sound_panel.pad_card().volume;
+    t.focus_by_key(volume);
+    t.shortcut('c');
+    assert_eq!(t.status(), "0.0 dB copied.");
+}
+
+#[test]
 fn option_and_a_drag_copies_the_pad_in_one_movement() {
     let mut t = rack();
     let before = t.studio.song().clone();

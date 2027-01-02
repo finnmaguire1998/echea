@@ -44,6 +44,10 @@ impl<O: Output> Studio<O> {
         if self.is_in_text() || (note == NoteAction::Copy && self.on_pad()) {
             return None;
         }
+        // On a dial of the card, they mean its value.
+        if self.acts_on_dial(action) {
+            return None;
+        }
         // While the box that finds actions is open, what counts is where the keyboard was.
         let focused = if self.shell().is_finder_open() {
             self.finding.back

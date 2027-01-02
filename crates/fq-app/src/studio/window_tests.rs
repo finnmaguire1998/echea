@@ -61,7 +61,8 @@ impl Test {
 
     fn mixer_tab(&self) -> [f32; 2] {
         let tabs = self.studio.tree.rect(self.studio.ids.tabs);
-        [tabs.x + tabs.w - 14.0, tabs.y + tabs.h / 2.0]
+        // The third of four.
+        [tabs.x + tabs.w * 0.62, tabs.y + tabs.h / 2.0]
     }
 }
 
@@ -103,6 +104,8 @@ fn the_button_opens_the_mixer_in_a_window_and_the_panel_shows_what_it_did_before
 #[test]
 fn the_tab_stays_with_a_mark_and_choosing_it_brings_the_window_forward() {
     let mut t = Test::with_mixer_window();
+    // Wide enough for the tabs to have all of their space.
+    t.resize((1280.0, 800.0));
     let wide = t.studio.tree.rect(t.studio.ids.tabs).w;
     let ways: [fn(&mut Test); 3] = [
         |t| {
@@ -807,6 +810,22 @@ fn the_sections_that_had_windows_get_them_again_and_the_main_window_has_the_keyb
     let mut t = Test::with_three();
     t.studio.restore_windows([false; 3], &mut t.text);
     assert_eq!(t.studio.take_to_front(), None);
+}
+
+#[test]
+fn score_shows_below_the_song_and_has_no_window_of_its_own() {
+    for out in [1, 3] {
+        let mut t = Test::new();
+        for place in &Place::OWN[..out] {
+            t.studio.toggle_window(*place, &mut t.text);
+        }
+        t.studio.set_front(Place::Main, &mut t.text);
+        t.shortcut('4');
+        t.studio.layout(t.size, &mut t.text);
+        assert_eq!(t.shown_tab(), SCORE);
+        assert!(t.is_visible(t.studio.ids.score), "{out} in windows");
+        assert!(!t.is_visible(t.studio.ids.own_window), "{out} in windows");
+    }
 }
 
 #[test]

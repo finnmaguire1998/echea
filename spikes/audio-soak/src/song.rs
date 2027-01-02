@@ -45,7 +45,7 @@ enum Keys {
     /// These only have to stay, because the chord never ends.
     Full {
         _player: PlayerControls,
-        _effects: [EffectControls; 2],
+        _effects: Box<[EffectControls; 2]>,
     },
 }
 
@@ -206,7 +206,7 @@ impl Song {
         self.add(ids[2], evening, added);
         let keys = Keys::Full {
             _player: keys,
-            _effects: [shaping_control, evening_control],
+            _effects: Box::new([shaping_control, evening_control]),
         };
         (ids.to_vec(), keys)
     }

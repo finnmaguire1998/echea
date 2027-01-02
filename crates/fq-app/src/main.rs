@@ -16,6 +16,7 @@ mod compressor_panel;
 mod control;
 mod crew;
 mod crowded;
+mod dial_value;
 mod dimming;
 mod drop;
 mod edge_scroll;
@@ -43,6 +44,7 @@ mod knobs;
 mod label;
 mod level;
 mod limiter_panel;
+mod live_sound;
 mod loader;
 mod loop_name;
 mod loudness;
@@ -74,11 +76,15 @@ mod rail;
 mod recent_file;
 mod record_file;
 mod recorder;
+mod reflow;
 mod reshape;
 mod reshape_panel;
 mod route_map;
 mod row_height;
+mod score;
+mod scroll_file;
 mod shell;
+mod shortcut_panel;
 mod soften_panel;
 mod song_area;
 mod song_check;
@@ -100,6 +106,7 @@ mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
+mod wave_now;
 mod wave_view;
 mod waveform;
 mod window_file;
@@ -289,6 +296,8 @@ impl App {
                 bar
             });
         }
+        #[cfg(target_os = "macos")]
+        fq_platform::scroll::watch();
         window.set_visible(true);
         self.studio.set_motion(motion());
         window.request_redraw();
@@ -557,6 +566,18 @@ impl App {
     fn share(&mut self, share: &Share) {
         if matches!(share, Share::Upload(_)) {
             self.studio.upload_opened(false);
+        }
+    }
+
+    /// Tells the studio that Command went down. Only the window that has the keyboard hears
+    /// of it, so a press that began in another app is not heard of.
+    fn follow_command(&mut self, event: &KeyEvent) {
+        let command = match event.physical_key {
+            PhysicalKey::Code(code) => fq_window::is_command_key(code),
+            PhysicalKey::Unidentified(_) => false,
+        };
+        if command && event.state == ElementState::Pressed && !event.repeat {
+            self.studio.command_pressed();
         }
     }
 
@@ -1093,11 +1114,21 @@ impl ApplicationHandler<Message> for App {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
                 let events = pane.input.translate(event, scale, Instant::now());
                 let held = pane.input.held();
+                self.studio.set_scroll_source(pane.input.scroll_source());
                 for event in events {
                     self.take_input(place, event);
                 }
                 match event {
-                    WindowEvent::KeyboardInput { event, .. } => self.play_key(event, held),
+                    WindowEvent::KeyboardInput {
+                        event,
+                        is_synthetic,
+                        ..
+                    } => {
+                        if !is_synthetic {
+                            self.follow_command(event);
+                        }
+                        self.play_key(event, held);
+                    }
                     // macOS does not report keys that come up while Command is down.
                     WindowEvent::ModifiersChanged(held) if held.state().super_key() => {
                         if self.studio.release_keys() {
