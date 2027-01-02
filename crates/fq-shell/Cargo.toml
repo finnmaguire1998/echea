@@ -1,0 +1,20 @@
+[package]
+name = "fq-shell"
+description = "Opens and draws the windows of Echea and the apps beside it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fq-engine = { workspace = true }
+fq-gfx = { workspace = true }
+fq-platform = { workspace = true }
+fq-ui = { workspace = true }
+fq-window = { workspace = true }
+winit = { workspace = true }
+
+[lints]
+workspace = true

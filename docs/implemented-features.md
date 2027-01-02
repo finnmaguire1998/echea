@@ -12,6 +12,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Make a new song (⌘N), open one (⌘O), save it (⌘S) or save it under another name (⇧⌘S).
 - File, then "Open Recent", or typing a song's name in Find, opens one of the last ten songs you opened or saved. "Clear this list" empties the list and touches no song.
 - A song is saved as a folder ending in `.echea`.
+- "Use this song for new songs", in the song menu, the File menu or Find, keeps a copy of the song and its sounds. New then starts from that copy, until you choose "Start new songs blank again".
 - Every edit is written to disk at once, even in a song you have never saved. After a crash, the app offers to restore your changes.
 - The app asks before you lose unsaved changes, whether you close the window, quit or open another song.
 - Each save that changes something keeps the song as it was before, up to 10 times. "Earlier saves", in the song menu or in Find, lists them by date and time. The one you choose opens as an unsaved song, with its sounds.
@@ -24,6 +25,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - See which speakers or headphones the sound plays on, at the right of the status line, and choose others, also while the song plays.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
+
+## MIDI files
+
+- Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.
+- "Save clip as MIDI file…" and "Save song as MIDI file…" write the notes as they are heard. Pedal and wheel movements are left out.
+- A file that cannot be used, or would need more than 16 tracks, leaves the song as it was, and the app says why.
 
 ## Export
 
@@ -38,7 +45,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
-- See the current bar, beat and step in the top bar.
+- See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
+- Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
 - Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
@@ -97,6 +105,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Hold ⌥ while dragging to move copies.
 - Switch notes off (⇧⌘D) to leave them out of what you hear and export, without deleting them. They show faint and hollow, and the same again switches them back on. A click on the hollow box of a drum step does that too.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
+- Choose two or more notes that start at different times and a thin bar shows above them. Drag a handle at either end to make the phrase longer or shorter, with the spacing kept, by grid steps or freely with ⌘. The status line says the new size, such as 150%. "Stretch longer" and "Stretch shorter" in Find and the menu do it a grid step at a time.
 - Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
 - Double a clip from the same menu, which copies its notes into the new half.
 - A long clip stays wholly in view after its length changes.
@@ -111,12 +120,15 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
 - Change how loud notes are with the bars under the grid, or with ⌘↑ and ⌘↓.
 - See and draw what the pedal and the wheels do under the grid. While the notes have nearly all the window, a menu chooses loudness, pedal, bend or wheel.
+- With the pedal or a wheel showing, choose "Edit the lane with keys" from Find or the menu. ← and → move the chosen stretch, ⇧ with them changes where it ends and ⌥⇧ where it starts. ⌥ with ← or → goes to the empty place beside it and then to the next one, and on an empty place ← and → move along. Enter adds one there. ↑ and ↓ change a wheel's value a little and Page Up and Page Down a lot. On the pedal Enter removes one. On a wheel it goes inside the movement, where ← and → pick one step of it to change. Delete removes it, and Escape goes back.
 - Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
 - Also strum chords, bend time, shape loudness, turn a chord into a pattern, split and join notes, add grace notes, fill gaps and swap notes round.
 - Write a new melody in the part's key, on an empty part or over the chosen notes. Set how high and low, how short and long, how loud and how full it is, and press Dice for another.
 - On a drum track, Spread writes one drum's hits as evenly as the grid allows (1 to 32 hits over 2 to 32 steps, which you can turn), even on an empty clip.
 - Vary makes another version of a beat. Hits on the main beats stay where they are, How much goes from a little to a lot, and Dice gives another.
+- Fill makes the last beat or bar of a drum part busier, with new hits that grow louder. Dice gives another fill, and with hits chosen only their drums are filled.
+- Add a second note above or below each one, up to two octaves away, at a loudness of its own. In a part with a key, it counts in steps of the key.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
 - Hear a note as you add or move it.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
@@ -159,6 +171,14 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - The instruments join the groups of the list, and Find. A song keeps its own copy of what it uses, so it sounds the same without the pack.
 - Nothing is fetched until the window is opened.
 
+## Instrument maker
+
+A second app beside Echea. Its name is a working one.
+
+- Drop recordings or folders on its window, and each is placed on the key that it was played at, as loud or soft.
+- See them in a list and on a map above a piano, and play them with the mouse, the computer's letters or a MIDI keyboard.
+- Add and remove recordings, with undo and redo.
+
 ## Your own sounds
 
 - Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.
@@ -177,8 +197,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - A new drum track has sixteen pads, with a drum on six of them. Add more drums to the empty ones, and use the arrows to reach further pads.
 - Give each pad its own effects, volume and pan. Mute it, or hear it alone.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
-- Drag a pad to move it, or to swap it with another. Its notes go with it.
-- Right-click a pad to rename it, change its colour or remove it.
+- Drag a pad to move it, or to swap it with another. Its notes go with it. From the keyboard, hold ⌥ and press an arrow, or find "Move the pad".
+- Right-click a pad to rename it, change its colour or remove it. Find also changes the colour of the chosen pad.
 - Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.
