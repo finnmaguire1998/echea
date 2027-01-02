@@ -5,7 +5,7 @@ import Soon from '../components/Soon.astro';
 import Player from '../components/Player.astro';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const tracks = ['Drums','Bass','Keys','Melody','Air'];
+const tracks = ['Drums','Bass','Keys','Melody','Air','Sky'];
 import { download, version } from '../release.js';
 ---
 
@@ -29,20 +29,20 @@ import { download, version } from '../release.js';
 <div class="stage">
 <div class="glow" aria-hidden="true">{tracks.map((name, i) => <i data-glow={i} style={`--c:var(--t${i});--x:${i}`}></i>)}</div>
 <div class="win app" id="app" tabindex="0" role="group" aria-label="Picture of the app"><div class="wide">
-<Shot name="app" width="2880" height="1800" alt="The app with a five-track song. Coloured clips run along the timeline, and the melody's notes are open below." />
+<Shot name="app" width="2880" height="1800" alt="The app with a six-track song. Coloured clips run along the timeline, and the melody's notes are open below." />
 {tracks.map((name, i) => <div class="muted" data-row={name.toLowerCase()} style={`--row:${i}`}></div>)}
 <div id="head"></div></div></div></div>
 <p class="in small caption">Everything you hear was made in the app. Turn a track off to hear the song without it.</p>
 </div>
 
 <section class="chapter"><div class="in"><div class="mid"><h2>Build the beat</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it to change how loud it is.</p><a class="more" href={`${base}features/#beats`}>Drums and notes</a></div></div>
-<div class="bleed"><div class="win crop" role="group" aria-label="Picture of the drum steps"><Shot name="steps" width="2304" height="660" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom." /></div></div></section>
+<div class="bleed"><div class="win crop" role="group" aria-label="Picture of the drum steps"><Shot name="steps" width="2304" height="934" alt="Two bars of drum steps, with a row for each of nine drums, from the kick up to the ride." /></div></div></section>
 
 <section class="chapter"><div class="in"><div class="mid"><h2>Shape the sound</h2><p class="lead">The synth and its effects draw what they do. Drag the points, and hear the change.</p><a class="more" href={`${base}features/#sound`}>Synths and effects</a></div></div>
 <div class="bleed"><div class="win crop" role="group" aria-label="Picture of a sound being shaped"><Shot name="sound" width="2304" height="1100" alt="The Sound tab: a synth showing its two waves and the shape of each note, beside its filter panel." /></div></div></section>
 
 <section class="chapter"><div class="in"><div class="mid"><h2>Play it, then mix it</h2><p class="lead">Sixteen drum pads, your computer's keys or a MIDI keyboard, then a mixer for the balance.</p><a class="more" href={`${base}features/#playing`}>Playing and mixing</a></div>
-<div class="pair"><div class="win crop"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="896" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div></div></section>
+<div class="pair"><div class="win crop"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="1076" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div></div></section>
 
 <section class="chapter"><div class="in doors">
 <a href={`${base}performance/`}><h2>2.1 ms</h2><p>The slowest it took to make 5.3 ms of sound, over three hours of a busy song on a MacBook Air M3.</p><span class="more">How fast it is</span></a>

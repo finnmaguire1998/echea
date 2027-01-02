@@ -237,7 +237,7 @@ test('play and the tracks sit together, above the picture they change', async ({
 });
 
 test('turning a track off dims it in the picture', async ({ page }) => {
-  for (const name of ['drums', 'bass', 'keys', 'melody', 'air']) {
+  for (const name of ['drums', 'bass', 'keys', 'melody', 'air', 'sky']) {
     const row = page.locator(`.muted[data-row="${name}"]`);
     await expect(row).toHaveCSS('opacity', '0');
     await page.locator(`[data-track="${name}"]`).click();
@@ -285,17 +285,17 @@ for (const path of ['features/#beats', 'features/#sound', 'features/#playing', '
   });
 }
 
-test('an effect button starts where the melody does', async ({ page }) => {
-  await page.addInitScript(() => {
-    const start = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (when, offset) {
-      window.startedFrom = offset;
-      return start.call(this, when, offset);
-    };
-  });
+test('each effect clip opens with the melody, not with silence', async ({ page }) => {
   await page.goto('features/');
-  await page.locator('[data-clip="fx-echo"]').click();
-  await expect.poll(() => page.evaluate(() => window.startedFrom)).toBeCloseTo(11.43, 1);
+  const clips = await page.locator('[data-clip]').evaluateAll((all) => all.map((one) => one.dataset.clip));
+  for (const clip of clips) {
+    const loudest = await page.evaluate(async (name) => {
+      const file = await fetch(`${document.documentElement.dataset.base}audio/${name}.mp3`);
+      const sound = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await file.arrayBuffer());
+      return sound.getChannelData(0).subarray(0, sound.sampleRate / 2).reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+    }, clip);
+    expect(loudest, clip).toBeGreaterThan(0.05);
+  }
 });
 
 test('with less movement asked for, playing the song moves nothing', async ({ page }) => {
@@ -365,11 +365,14 @@ test('on a phone the menu keeps the keyboard with it, and shuts when the keyboar
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('on a phone the five tracks sit in one row, under Play', async ({ page }) => {
+test('on a phone the six tracks sit in two rows of three, under Play', async ({ page }) => {
   test.skip(!phone(page), 'a wide screen has them beside Play');
   await page.goto('./');
   const tops = await page.locator('[data-track]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
-  expect(new Set(tops).size).toBe(1);
+  expect(tops).toHaveLength(6);
+  expect(new Set(tops.slice(0, 3)).size).toBe(1);
+  expect(new Set(tops.slice(3)).size).toBe(1);
+  expect(tops[3]).toBeGreaterThan(tops[0]);
 });
 
 test('on a phone the full list of features is folded away by kind', async ({ page }) => {
