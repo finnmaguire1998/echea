@@ -339,7 +339,17 @@ impl Project {
     /// Reads an earlier save of the project in a folder. This changes nothing. The result
     /// has no [`Opened::project`], so that saving it asks where.
     pub fn open_version(folder: &Path, version: Version) -> Result<Opened, OpenError> {
-        let path = versions::path(folder, version)?;
+        Self::read_copy(folder, &versions::path(folder, version)?)
+    }
+
+    /// Reads a project's saved song. This changes nothing and locks nothing. The result has no
+    /// [`Opened::project`], so that saving it asks where.
+    pub fn read_saved(folder: &Path) -> Result<Opened, OpenError> {
+        Self::read_copy(folder, &folder.join(SONG))
+    }
+
+    fn read_copy(folder: &Path, path: &Path) -> Result<Opened, OpenError> {
+        let path = path.to_owned();
         let mut file = safe_file::open(OpenOptions::new().read(true), &path)?;
         let bytes = safe_file::read(&mut file, MOST_SONG, &path)?;
         let loaded = load(&bytes)?;

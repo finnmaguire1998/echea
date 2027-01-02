@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub const ADDS_PACK: &str = "Let go to add these instruments.";
+pub const ADDS_MIDI: &str = "Let go to add these notes.";
 pub const FOLDER: &str = "Drop sound files, not a folder.";
 pub const NOWHERE: &str = "There is nowhere to keep this sound. Save the song first.";
 pub const FULL_RACK: &str = "A drum track can have 64 pads.";
@@ -60,6 +61,13 @@ impl Files {
     }
 }
 
+/// Whether the name says that this is a MIDI file.
+pub fn is_midi(path: &Path) -> bool {
+    path.extension().is_some_and(|ending| {
+        ending.eq_ignore_ascii_case("mid") || ending.eq_ignore_ascii_case("midi")
+    })
+}
+
 /// What files are held over or were chosen for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Over {
@@ -97,6 +105,9 @@ pub fn plan(song: &Song, files: &Files, over: Option<Over>, can_keep: bool) -> (
     };
     if files.paths.iter().all(is_pack) {
         return nothing(ADDS_PACK);
+    }
+    if files.paths.iter().all(|path| is_midi(path)) {
+        return nothing(ADDS_MIDI);
     }
     if !can_keep {
         return nothing(NOWHERE);

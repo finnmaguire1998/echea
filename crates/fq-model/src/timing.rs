@@ -46,7 +46,9 @@ impl Clip {
     /// lost or passes another of its pitch. Those that start after the end of the content are
     /// left as they are.
     pub fn heard_notes(&self) -> Vec<(NoteId, Note)> {
-        let mut notes: Vec<_> = self.notes().collect();
+        // One that is off is not heard, and moves no other.
+        let on = self.notes().filter(|(id, _)| self.is_on(*id));
+        let mut notes: Vec<_> = on.collect();
         let Some(Timing { grid, strength }) = self.timing else {
             return notes;
         };
