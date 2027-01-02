@@ -297,3 +297,17 @@ fn a_window_of_the_first_size_shows_the_button() {
         assert!(t.is_visible(id));
     }
 }
+
+#[test]
+fn the_hint_under_a_melody_speaks_of_notes() {
+    let mut t = Test::new();
+    t.steps_on();
+    assert_eq!(
+        t.status(),
+        "Click a step to add a note, then press Space to play."
+    );
+    t.add_notes(&[(E3, 0, 1)]);
+    t.perform(ActionId::Rows(true));
+    t.tap_box(E3, 2);
+    assert!(t.status().contains("add or remove notes"), "{}", t.status());
+}

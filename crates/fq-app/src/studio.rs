@@ -137,7 +137,7 @@ const LENGTH_WIDTH: f32 = 92.0;
 const QUANTISE_WIDTH: f32 = 70.0;
 const RESHAPE_WIDTH: f32 = 72.0;
 const STEPS_WIDTH: f32 = 56.0;
-const ROWS_WIDTH: f32 = 88.0;
+const ROWS_WIDTH: f32 = 112.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
 const TABS: [&str; 3] = ["Notes", "Sound", "Mixer"];
 const NOTES: usize = 0;
@@ -2306,14 +2306,20 @@ impl<O: Output> Studio<O> {
                 "Arrows move the chosen notes. Hold Shift to change their length or octave."
             }
             None if self.song().tracks().count() == Song::MOST_TRACKS => track_list::FULL,
-            None if self.song().notes().next().is_none() && steps => {
+            None if self.song().notes().next().is_none() && steps && drums => {
                 "Click a step to add a hit, then press Space to play."
+            }
+            None if self.song().notes().next().is_none() && steps => {
+                "Click a step to add a note, then press Space to play."
             }
             None if self.song().notes().next().is_none() && !draws => {
                 "Double-click the grid to add a note, then press Space to play."
             }
             None if self.song().notes().next().is_none() => {
                 "Click the grid to add a note, then press Space to play."
+            }
+            None if steps && !drums => {
+                "Click or drag to add or remove notes. Drag a note up or down to change how loud it is."
             }
             None if steps => {
                 "Click or drag to add or remove hits. Drag a hit up or down to change how loud it is."
