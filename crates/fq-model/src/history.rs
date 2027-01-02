@@ -318,6 +318,10 @@ impl History {
                 let at = self.song.tracks().nth(*to.min(&last));
                 at.is_some_and(|(at, _)| at == *id)
             }
+            Command::SetListens(id, to) => {
+                let effect = self.song.effect(*id);
+                effect.is_some_and(|effect| effect.listens() == *to)
+            }
             Command::SwitchEffect(id, on) => {
                 let effect = self.song.effect(*id);
                 effect.is_some_and(|effect| effect.is_on() == *on)

@@ -3,7 +3,7 @@
 use crate::track::is_good_kind;
 use std::collections::BTreeSet;
 
-use crate::{DeviceId, EditError, Song, Sound, Track};
+use crate::{Chain, DeviceId, EditError, Song, Sound, Track};
 
 /// One effect in a track's row.
 #[derive(Clone, Debug, PartialEq)]
@@ -11,6 +11,7 @@ pub struct Effect {
     pub(crate) kind: String,
     pub(crate) sound: Sound,
     pub(crate) on: bool,
+    pub(crate) listens: Option<Chain>,
 }
 
 impl Effect {
@@ -20,6 +21,7 @@ impl Effect {
             kind: kind.into(),
             sound: Sound::default(),
             on: true,
+            listens: None,
         }
     }
 
@@ -33,6 +35,18 @@ impl Effect {
     pub fn with_on(mut self, on: bool) -> Self {
         self.on = on;
         self
+    }
+
+    /// Has the effect listen to this track or pad. For reading a saved song.
+    pub fn with_listens(mut self, listens: Option<Chain>) -> Self {
+        self.listens = listens;
+        self
+    }
+
+    /// The track or pad that it was told to listen to, which may be gone. What it does
+    /// listen to is in [`Song::links`].
+    pub fn listens(&self) -> Option<Chain> {
+        self.listens
     }
 
     /// The permanent ID of the device, which this version may not have.

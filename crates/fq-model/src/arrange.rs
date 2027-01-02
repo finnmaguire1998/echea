@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::{
-    Clip, ClipId, ClipTimes, Command, DeviceId, EditError, Note, NoteId, PadId, PlacedSound, Song,
-    TrackId,
+    Chain, Clip, ClipId, ClipTimes, Command, DeviceId, EditError, Note, NoteId, PadId, PlacedSound,
+    Song, TrackId,
 };
 
 /// Something to put in the song with [`Song::place`].
@@ -237,6 +237,15 @@ impl Song {
                 *effect = next_device()?;
             }
         }
+        // It listens to its own pads, and not to those of the track it came from.
+        let pads = new.pads.iter_mut().flat_map(|(_, pad)| &mut pad.effects);
+        for (_, effect) in new.effects.iter_mut().chain(pads) {
+            if let Some(Chain::Pad(old)) = effect.listens
+                && let Some(new) = pad_ids.get(&old)
+            {
+                effect.listens = Some(Chain::Pad(*new));
+            }
+        }
         let mut ids = NewIds {
             clip: self.new_clip_id(),
             note: self.new_note_id(),
@@ -309,6 +318,12 @@ impl Song {
             commands.push(Command::RemovePad(id));
             id
         };
+        // A copy listens to the new pad where the old one listened to the old.
+        for (_, effect) in new.effects.iter_mut().chain(&mut pad.effects) {
+            if effect.listens == Some(Chain::Pad(id)) {
+                effect.listens = Some(Chain::Pad(new_pad_id));
+            }
+        }
         new.pads = vec![(new_pad_id, pad)];
 
         let mut ids = NewIds {

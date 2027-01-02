@@ -13,6 +13,7 @@ mod clip;
 mod effect;
 mod history;
 mod key;
+mod listens;
 mod moves;
 mod note_moves;
 mod pad;
@@ -85,7 +86,7 @@ impl Note {
 }
 
 /// A row of effects: that of a whole track, or of one pad.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Chain {
     Track(TrackId),
     Pad(PadId),
@@ -154,6 +155,9 @@ pub enum Command {
     MoveEffect(DeviceId, usize),
     /// Switches an effect on or off.
     SwitchEffect(DeviceId, bool),
+    /// Says which track or pad an effect listens to, or its own track. See
+    /// [`Song::links`], which leaves out what it cannot listen to.
+    SetListens(DeviceId, Option<Chain>),
     /// Sets a control of an instrument or effect, in its real unit. `None` goes back
     /// to the default.
     SetControl(DeviceId, ControlId, Option<f32>),
@@ -793,6 +797,11 @@ impl Song {
                 let (chain, place) = self.find_effect(id)?;
                 let effect = &mut self.row_mut(chain)?[place].1;
                 Command::SwitchEffect(id, std::mem::replace(&mut effect.on, on))
+            }
+            Command::SetListens(id, to) => {
+                let (chain, place) = self.find_effect(id)?;
+                let effect = &mut self.row_mut(chain)?[place].1;
+                Command::SetListens(id, std::mem::replace(&mut effect.listens, to))
             }
             Command::SetControl(device, id, value) => {
                 let old = self.sound_mut(device)?.set_control(id, value)?;
