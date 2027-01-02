@@ -21,53 +21,101 @@ const STANDS_OUT: (f64, f64) = (0.5, 0.01);
 /// The loudness is followed in steps of this long, to find where a hit begins.
 const STEP_SECONDS: f64 = 0.001;
 
-/// The places where something is struck, as samples from the start, in order.
-/// `sensitivity` goes from 0, which finds only the clearest hits, to 1, which finds the
-/// faintest too.
+/// A sound that has been listened to. Listening takes the most time, so this is kept while
+/// the sensitivity is tried.
+pub struct Hits<'a> {
+    sound: &'a [f32],
+    listened: &'a Listened,
+}
+
+/// What listening to a sound found out.
+pub struct Listened {
+    rate: f64,
+    hop: usize,
+    window: usize,
+    change: Vec<f64>,
+}
+
+impl Listened {
+    pub fn new(sound: &[f32], rate: u32) -> Self {
+        let rate = f64::from(rate.max(1));
+        let window = ((WINDOW_SECONDS * rate) as usize)
+            .next_power_of_two()
+            .max(64);
+        let hop = window / 4;
+        let change = change(sound, rate, window, hop);
+        Self {
+            rate,
+            hop,
+            window,
+            change,
+        }
+    }
+
+    /// The places where something is struck, as samples from the start, in order. `sound` is
+    /// the one that was listened to. `sensitivity` goes from 0, which finds only the clearest
+    /// hits, to 1, which finds the faintest too.
+    pub fn hits(&self, sound: &[f32], sensitivity: f32) -> Vec<usize> {
+        Hits {
+            sound,
+            listened: self,
+        }
+        .pick(sensitivity)
+    }
+}
+
+/// Listens to a sound and picks its hits in one go. See [`Listened::hits`].
 pub fn find(sound: &[f32], rate: u32, sensitivity: f32) -> Vec<usize> {
-    let rate = f64::from(rate.max(1));
-    let window = ((WINDOW_SECONDS * rate) as usize)
-        .next_power_of_two()
-        .max(64);
-    let hop = window / 4;
-    let change = change(sound, rate, window, hop);
-    let strongest = change.iter().copied().fold(0.0, f64::max);
-    if strongest <= 0.0 {
-        return Vec::new();
+    Listened::new(sound, rate).hits(sound, sensitivity)
+}
+
+impl Hits<'_> {
+    fn pick(&self, sensitivity: f32) -> Vec<usize> {
+        let sound = self.sound;
+        let Listened {
+            rate,
+            hop,
+            window,
+            ref change,
+        } = *self.listened;
+        let strongest = change.iter().copied().fold(0.0, f64::max);
+        if strongest <= 0.0 {
+            return Vec::new();
+        }
+        let sensitivity = f64::from(if sensitivity.is_finite() {
+            sensitivity.clamp(0.0, 1.0)
+        } else {
+            0.5
+        });
+        let (least, most) = STANDS_OUT;
+        // Evenly as a ratio, so that every part of the slider does as much.
+        let over = strongest * least * (most / least).powf(sensitivity);
+        let windows = |seconds: f64| ((seconds * rate / hop as f64).round() as usize).max(1);
+        let (apart, around) = (windows(APART_SECONDS), windows(AROUND_SECONDS));
+        let mut hits: Vec<usize> = Vec::new();
+        for (i, &here) in change.iter().enumerate() {
+            let near = &change[i.saturating_sub(apart)..(i + apart + 1).min(change.len())];
+            if near.iter().any(|&other| other > here) {
+                continue;
+            }
+            let mut usual =
+                change[i.saturating_sub(around)..(i + around + 1).min(change.len())].to_vec();
+            usual.sort_by(f64::total_cmp);
+            if here - usual[usual.len() / 2] < over {
+                continue;
+            }
+            // The window begins before the sound does, by all but what is new in it.
+            let end = ((i + 1) * hop).min(sound.len());
+            let place = begins(sound, rate, end.saturating_sub(window), end);
+            if hits
+                .last()
+                .is_none_or(|&last| place >= last + (APART_SECONDS * rate) as usize)
+            {
+                hits.push(place);
+            }
+        }
+        hits
     }
-    let sensitivity = f64::from(if sensitivity.is_finite() {
-        sensitivity.clamp(0.0, 1.0)
-    } else {
-        0.5
-    });
-    let (least, most) = STANDS_OUT;
-    // Evenly as a ratio, so that every part of the slider does as much.
-    let over = strongest * least * (most / least).powf(sensitivity);
-    let windows = |seconds: f64| ((seconds * rate / hop as f64).round() as usize).max(1);
-    let (apart, around) = (windows(APART_SECONDS), windows(AROUND_SECONDS));
-    let mut hits: Vec<usize> = Vec::new();
-    for (i, &here) in change.iter().enumerate() {
-        let near = &change[i.saturating_sub(apart)..(i + apart + 1).min(change.len())];
-        if near.iter().any(|&other| other > here) {
-            continue;
-        }
-        let mut usual =
-            change[i.saturating_sub(around)..(i + around + 1).min(change.len())].to_vec();
-        usual.sort_by(f64::total_cmp);
-        if here - usual[usual.len() / 2] < over {
-            continue;
-        }
-        // The window begins before the sound does, by all but what is new in it.
-        let end = ((i + 1) * hop).min(sound.len());
-        let place = begins(sound, rate, end.saturating_sub(window), end);
-        if hits
-            .last()
-            .is_none_or(|&last| place >= last + (APART_SECONDS * rate) as usize)
-        {
-            hits.push(place);
-        }
-    }
-    hits
 }
 
 /// How much stronger each window is than the one before it, added up over the frequencies.

@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use fq_devices::sampler;
+use fq_dsp::hits::Listened;
 use fq_model::{ClipId, ControlId, TrackId, Zone};
 
 use super::*;
@@ -35,6 +36,8 @@ pub struct Slicing {
     sound: Vec<f32>,
     method: Method,
     sensitivity: f32,
+    /// What listening for hits found, once they have been asked for.
+    listened: Option<Listened>,
     play_on: bool,
     /// The cuts that the method gives, before what was done by hand.
     worked_out: Vec<u64>,
@@ -53,7 +56,11 @@ impl Slicing {
         self.worked_out = match self.method {
             Method::Hits => {
                 let rate = self.source.sound.sample_rate;
-                let found = fq_dsp::hits::find(&self.sound, rate, self.sensitivity);
+                let sound = &self.sound;
+                let listened = self
+                    .listened
+                    .get_or_insert_with(|| Listened::new(sound, rate));
+                let found = listened.hits(sound, self.sensitivity);
                 let start = self.source.region.start;
                 found.into_iter().map(|at| start + at as u64).collect()
             }
@@ -208,6 +215,7 @@ impl<O: Output> Studio<O> {
             sound,
             method: Method::Hits,
             sensitivity: 0.5,
+            listened: None,
             play_on: false,
             worked_out: Vec::new(),
             marks: Marks::default(),
