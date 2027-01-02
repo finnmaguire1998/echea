@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use fq_devices::effect_presets::effect_presets;
+use fq_devices::{arpeggiator, effect_presets::effect_presets};
 use fq_gfx::{Primitive, Rect, Scene, TextLayout};
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId};
 use fq_ui::{
@@ -48,6 +48,8 @@ pub struct Entry {
     /// Its ready-made setting, or in a list by kind, where it is.
     pub detail: String,
     pub on: bool,
+    /// The effect on notes, which stays first, as on its card.
+    pub fixed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +92,7 @@ fn entries<'a>(
                 name: if known { name } else { NOT_AVAILABLE.into() },
                 detail: setting(effect).into(),
                 on: effect.is_on(),
+                fixed: effect.kind() == arpeggiator::ID,
             };
             (entry, effect.kind())
         })
@@ -380,7 +383,8 @@ impl EffectsList {
             return None;
         };
         let same = (to.track, to.pad) == (from.track, from.pad);
-        (same && to.id != dragged).then_some(to.id)
+        let movable = !from.fixed && !to.fixed;
+        (same && movable && to.id != dragged).then_some(to.id)
     }
 
     fn key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> Handled {

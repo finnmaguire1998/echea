@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use fq_devices::{echo, reverb};
+use fq_devices::{arpeggiator, echo, reverb};
 use fq_model::{Chain, Command, DeviceId, Effect};
 use fq_ui::tree::Modifiers;
 
@@ -347,4 +347,33 @@ fn an_effect_that_plays_but_is_not_offered_keeps_its_name() {
     let by_kind = words(&rows(song, "", true));
     let expected = ["COMPRESSOR (1)", "Compressor", "EQUALISER (1)", "Equaliser"];
     assert_eq!(by_kind, expected);
+}
+
+#[test]
+fn the_arpeggiator_stays_first_as_its_card_does() {
+    let mut t = Test::with_three();
+    let arp = t.add_effect(0, arpeggiator::ID);
+    let echo = t.add_effect(0, echo::ID);
+    t.open_effects();
+    assert_eq!(&t.on_list()[..3], ["A", "Arpeggiator", "Echo"]);
+
+    t.drag(t.in_list(echo, NAME), t.in_list(arp, EMPTY));
+    assert_eq!(t.effects_of(0), [arp, echo], "nothing goes before it");
+    t.drag(t.in_list(arp, NAME), t.in_list(echo, EMPTY));
+    assert_eq!(t.effects_of(0), [arp, echo], "and it is not moved");
+
+    // A filtered list need not show it for the keys to respect it.
+    t.click_on(t.studio.mixer.page().search);
+    t.type_text("echo");
+    t.press_row(echo, EMPTY, Modifiers::default());
+    let modifiers = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    t.send(Event::KeyDown {
+        key: Key::Up,
+        modifiers,
+        repeat: false,
+    });
+    assert_eq!(t.effects_of(0), [arp, echo]);
 }

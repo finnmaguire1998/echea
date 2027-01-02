@@ -3,7 +3,7 @@
 use fq_model::DeviceId;
 
 use super::*;
-use crate::effects_list::Asked;
+use crate::{effect_row::on_notes, effects_list::Asked};
 
 impl<O: Output> Studio<O> {
     /// Shows the list in the Mixer, or its strips again.
@@ -31,7 +31,9 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Move(id, to) => {
-                self.one_step(vec![Command::MoveEffect(id, to)]);
+                if self.may_move(id, to) {
+                    self.one_step(vec![Command::MoveEffect(id, to)]);
+                }
             }
             Asked::Remove(ids) => {
                 let commands = ids.into_iter().map(Command::RemoveEffect).collect();
@@ -43,6 +45,18 @@ impl<O: Output> Studio<O> {
                 self.tracks.to_focus = Some(self.mixer.panel().focus);
             }
         }
+    }
+
+    /// Whether this effect may change places with the one at `to`. The one on notes stays
+    /// where it is, as on its card.
+    fn may_move(&self, id: DeviceId, to: usize) -> bool {
+        // Only the row of a track can have one.
+        self.song().tracks().all(|(_, track)| {
+            let row: Vec<_> = track.effects().collect();
+            let moves = row.iter().any(|(other, _)| *other == id);
+            let notes = on_notes(&row);
+            !moves || notes.is_none_or(|place| row[place].0 != id && place != to)
+        })
     }
 
     /// Shows the Sound tab at the card of this effect.
