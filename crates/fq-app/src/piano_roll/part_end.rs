@@ -93,11 +93,18 @@ impl PianoRoll {
 
     /// Whether the view is scrolling under a drag, so another frame must follow.
     pub fn is_auto_scrolling(&self) -> bool {
-        self.end_speed() != 0.0
+        self.end_speed() != 0.0 || self.holds_near_side()
     }
 
-    /// Scrolls for a drag of the end near a side. Returns whether the view moved.
+    fn holds_near_side(&self) -> bool {
+        (self.drag.is_some() || self.step_drag.is_some()) && self.side_speed != 0.0
+    }
+
+    /// Scrolls for a drag near a side. Returns whether the view moved.
     pub fn auto_scroll(&mut self, size: Size, now: Instant) -> bool {
+        if self.holds_near_side() {
+            return self.scroll_side(size, now);
+        }
         let speed = self.end_speed();
         let Some(drag) = &mut self.end_drag else {
             return false;

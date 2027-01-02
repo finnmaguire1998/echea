@@ -9,8 +9,7 @@ impl PianoRoll {
         pitch: u8,
         step: i64,
     ) -> impl Iterator<Item = (NoteId, Note)> + '_ {
-        let ticks = self.grid.ticks();
-        let time = step * ticks..(step + 1) * ticks;
+        let time = self.grid.line(step)..self.grid.line(step + 1);
         let hits = self.reachable();
         let hits = hits.filter(move |(_, note)| note.pitch == pitch && time.contains(&note.start));
         hits.copied()
@@ -24,8 +23,7 @@ impl PianoRoll {
 
     /// The long note that sounds anywhere in a step.
     pub(super) fn covering(&self, pitch: u8, step: i64) -> Option<(NoteId, Note)> {
-        let ticks = self.grid.ticks();
-        let (from, to) = (step * ticks, (step + 1) * ticks);
+        let (from, to) = (self.grid.line(step), self.grid.line(step + 1));
         let mut notes = self.reachable();
         let covers = notes.find(|(_, note)| {
             note.pitch == pitch && self.is_long(note) && note.start < to && note.end() > from
@@ -78,13 +76,18 @@ impl PianoRoll {
 
     /// The hit to add to an empty step.
     pub(super) fn new_hit(&self, pitch: u8, step: i64) -> Note {
-        let start = step * self.grid.ticks();
-        let step = self.grid.ticks();
-        let length = if self.is_drums() { step.min(HIT) } else { step };
+        let start = self.grid.line(step);
+        let width = self.grid.line(step + 1) - start;
+        // A hit is short. A melody's note lasts the whole step.
+        let length = if self.is_drums() {
+            width.min(HIT)
+        } else {
+            width
+        };
         Note {
             pitch,
             start,
-            length: length.min(self.length - start),
+            length: length.min(self.reach() - start),
             velocity: self.last.1,
         }
     }
@@ -94,8 +97,8 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         let pitch = self.rows.pitch(usize::try_from(row).ok()?)?;
         let inside =
-            self.grid(size.area()).contains(point) && (0.0..self.length as f64).contains(&at);
-        inside.then(|| (pitch, at as i64 / self.grid.ticks()))
+            self.grid(size.area()).contains(point) && (0.0..self.add_end() as f64).contains(&at);
+        inside.then(|| (pitch, self.grid.index(at as i64)))
     }
 
     pub(super) fn press_step(&mut self, size: Size, point: [f32; 2], held: Modifiers) {
@@ -128,14 +131,14 @@ impl PianoRoll {
             return;
         }
         if !hits.is_empty() && self.is_longer_at(pitch, step) {
-            (self.pitch, self.tick) = (pitch, step * self.grid.ticks());
+            (self.pitch, self.tick) = (pitch, self.grid.line(step));
             self.message = Some(LONGER.into());
             return;
         }
         if hits.is_empty() {
             pitch = self.kept(pitch);
             if self.covering(pitch, step).is_some() {
-                (self.pitch, self.tick) = (pitch, step * self.grid.ticks());
+                (self.pitch, self.tick) = (pitch, self.grid.line(step));
                 self.message = Some(LONGER.into());
                 return;
             }
@@ -161,8 +164,13 @@ impl PianoRoll {
     pub(super) fn drag_steps(&mut self, size: Size, point: [f32; 2]) {
         let grid = self.grid(size.area());
         let at = self.across.at(point[0] - grid.x) as i64;
-        let ticks = self.grid.ticks();
-        let step = at.clamp(0, self.length - 1) / ticks;
+        let grid_size = self.grid;
+        let step = grid_size.index(at.clamp(0, self.reach() - 1));
+        let from = self.step_drag.as_ref().map(|held| held.drag.step());
+        let Some(from) = from.map(|step| grid_size.line(step)) else {
+            return;
+        };
+        self.follow_side(size, point[0], at as f64, from as f64);
         let Some(held) = &mut self.step_drag else {
             return;
         };
@@ -170,11 +178,18 @@ impl PianoRoll {
         if !matches!(held.drag.change(), Change::Louder(_))
             && !(grid.x..grid.x + grid.w).contains(&point[0])
         {
-            let end = ((step + 1) * ticks).min(self.length);
-            let moved = self.across.show((step * ticks) as f64..end as f64);
+            let end = grid_size.line(step + 1).min(self.reach());
+            let moved = self.across.show(grid_size.line(step) as f64..end as f64);
             self.moved(moved, false);
         }
         self.show_step_drag();
+        let added = self.step_drag.as_ref().map(|held| &held.added);
+        let end = added
+            .into_iter()
+            .flatten()
+            .map(|(_, note)| note.end())
+            .max();
+        self.follow_growth(at as f64, end.unwrap_or(0));
     }
 
     /// Works out what a drag across steps would do now.
@@ -183,7 +198,7 @@ impl PianoRoll {
             return;
         };
         let pitch = held.pitch;
-        (self.pitch, self.tick) = (pitch, held.drag.step() * self.grid.ticks());
+        (self.pitch, self.tick) = (pitch, self.grid.line(held.drag.step()));
         held.added.clear();
         held.velocities.clear();
         held.commands.clear();
@@ -274,7 +289,7 @@ impl PianoRoll {
         theme: Theme,
         scene: &mut Scene,
     ) {
-        let ticks = self.grid.ticks();
+        let size = self.grid;
         let seen = self.across.visible();
         let first = self.grid.before(seen.start as i64);
         let end = seen.end.min(self.length as f64).ceil() as i64;
@@ -302,12 +317,13 @@ impl PianoRoll {
         let lit = steps::lit(hits, self.grid);
         let step = |row: usize, start: i64| {
             let x = self.x(grid, start);
-            let end = self.x(grid, (start + ticks).min(self.length));
+            let end = self.x(grid, size.after(start).min(self.length));
             Rect::new(x, self.y(grid, row), end - x, self.down.scale() as f32)
         };
-        let width = (ticks as f64 * self.across.scale()) as f32;
+        let width = (size.ticks() as f64 * self.across.scale()) as f32;
         if width >= steps::LEAST_WIDTH {
-            for start in (first..end).step_by(ticks as usize) {
+            let lines = std::iter::successors(Some(first), |line| Some(size.after(*line)));
+            for start in lines.take_while(|line| *line < end) {
                 let is_between = steps::is_between(start, self.grid);
                 for row in self.rows_seen() {
                     let pitch = self.rows.pitch(row);

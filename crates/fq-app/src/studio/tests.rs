@@ -450,7 +450,7 @@ fn dragging_while_adding_makes_a_longer_note() {
 
 #[test]
 fn dragging_a_note_moves_it() {
-    let mut t = Test::new();
+    let mut t = Test::new().walled();
     t.drag(t.point(60, 4, 0.5), t.point(60, 7, 0.5));
     // Held by its third step, so it moves without jumping.
     t.drag(t.point(60, 6, 0.5), t.point(64, 8, 0.5));
@@ -464,7 +464,7 @@ fn dragging_a_note_moves_it() {
 
 #[test]
 fn dragging_the_right_edge_changes_the_length() {
-    let mut t = Test::new();
+    let mut t = Test::new().walled();
     t.click(60, 4);
     t.drag(t.point(60, 4, 0.95), t.point(60, 9, 0.5));
     assert_eq!(t.notes(), [(60, 4, 6)]);
@@ -527,7 +527,7 @@ fn the_keyboard_follows_a_dragged_note() {
 
 #[test]
 fn the_keyboard_stays_with_a_note_that_cannot_move() {
-    let mut t = Test::new();
+    let mut t = Test::new().walled();
     t.click(60, 31);
     t.drag(t.point(60, 31, 0.5), [5000.0, t.point(60, 31, 0.5)[1]]);
     assert_eq!(t.notes(), [(60, 31, 1)]);
@@ -816,7 +816,7 @@ fn holding_enter_adds_only_one_note() {
 
 #[test]
 fn the_keyboard_stays_in_the_grid() {
-    let mut t = Test::new();
+    let mut t = Test::new().walled();
     for key in [Key::Left, Key::Down] {
         (0..200).for_each(|_| t.key(key));
     }
@@ -1572,6 +1572,8 @@ fn two_fingers_scroll_both_ways_at_once() {
     assert!((new_x - x - 2.0).abs() < 0.01 && (new_y - y - 3.0).abs() < 0.01);
     assert!(t.scroll([f32::INFINITY, f32::INFINITY]));
     assert!(in_sight(&t, 0, 31));
+    // One more swipe goes on past the end, where the part can grow.
+    assert!(t.scroll([f32::INFINITY, f32::INFINITY]));
     assert!(
         !t.scroll([10.0, 10.0]),
         "nothing moved, so nothing is drawn"
@@ -1681,7 +1683,7 @@ fn a_note_added_out_of_sight_is_shown() {
 
 #[test]
 fn dragging_past_an_edge_scrolls_to_show_the_note() {
-    let mut t = zoomed();
+    let mut t = zoomed().walled();
     t.click(60, 4);
     t.down(t.point(60, 4, 0.5));
     let grid = t.grid();
@@ -1713,7 +1715,7 @@ fn dragging_past_an_edge_scrolls_to_show_the_note() {
 
 #[test]
 fn a_long_note_dragged_to_either_end_is_shown_whole() {
-    let mut t = zoomed();
+    let mut t = zoomed().walled();
     t.drag(t.point(60, 1, 0.5), t.point(60, 4, 0.5));
     assert_eq!(t.notes(), [(60, 1, 4)]);
     let grid = t.grid();

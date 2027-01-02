@@ -107,9 +107,9 @@ impl PianoRoll {
         if !self.can_change_row(pitch, choice) {
             return;
         }
-        let step = self.grid.ticks();
-        // The last step can be a short one.
-        let steps = (self.length + step - 1) / step;
+        // The last step can be a short one, as can the last of a bar on a dotted grid.
+        let size = self.grid;
+        let steps = size.index(self.length - 1) + 1;
         let hits = self.row_hits(pitch);
         let mut switched_on = Vec::new();
         let new = match choice {
@@ -117,8 +117,8 @@ impl PianoRoll {
             RowChoice::Earlier | RowChoice::Later => {
                 let by = if choice == RowChoice::Later { 1 } else { -1 };
                 let turn = |(id, note): (NoteId, Note)| {
-                    let line = self.grid.before(note.start);
-                    let to = (line / step + by).rem_euclid(steps) * step;
+                    let line = size.before(note.start);
+                    let to = size.line((size.index(line) + by).rem_euclid(steps));
                     let start = to + note.start - line;
                     // Too far along a short last step.
                     let start = if start < self.length { start } else { to };

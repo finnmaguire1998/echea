@@ -35,6 +35,9 @@ The first version. It runs on macOS.
 - Up to 16 synth and drum tracks, with clips on a timeline and a loop.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
 - Stretch a phrase by its ends, keeping the spacing of its notes.
+- Paint a run of notes with Option and a drag.
+- Set the grid to 1/64, to dotted lengths, or to five or seven steps in a beat.
+- Put a note past the end of a part, and the part grows to hold it.
 - Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Write a melody by clicking steps, and show only the note rows a part uses.

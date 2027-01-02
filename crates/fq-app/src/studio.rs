@@ -1781,7 +1781,7 @@ impl<O: Output> Studio<O> {
             self.sound.preview(pitch, velocity, self.history.song());
         }
         if let Some(message) = self.roll().take_message().filter(|_| !refused) {
-            self.note_message = Some(message);
+            self.note_message = Some(message).filter(|message| !message.is_empty());
         }
         if let Some(result) = self.roll().take_quantised() {
             let folded = self.folded_tools()[0];
@@ -2832,10 +2832,14 @@ fn length_items(usable: bool, can_double: bool) -> Vec<MenuItem> {
 fn grid_button(chosen: GridSize) -> MenuButton {
     let sizes = GridSize::ALL.iter().map(|size| {
         let item = MenuItem::new(size.name());
-        if *size == GridSize::QuarterTriplet {
-            item.line_above()
-        } else {
-            item
+        match size {
+            GridSize::QuarterTriplet => item.line_above().under("Triplets"),
+            GridSize::EighthTriplet | GridSize::SixteenthTriplet => item.under("Triplets"),
+            GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted => {
+                item.under("Dotted")
+            }
+            GridSize::Five | GridSize::Seven => item.under("Five or seven"),
+            _ => item,
         }
     });
     let automatic = Auto::ALL.iter().map(|auto| {
@@ -3110,6 +3114,8 @@ pub(crate) mod file_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]
+mod grow_tests;
+#[cfg(test)]
 mod height_tests;
 #[cfg(test)]
 mod info_tests;
@@ -3179,6 +3185,8 @@ mod reshape_tests;
 mod row_tests;
 #[cfg(test)]
 mod rub_tests;
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 mod set_take_tests;
 #[cfg(test)]

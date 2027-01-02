@@ -59,11 +59,15 @@ impl Auto {
         let mut size = now;
         let apart = |size: GridSize| size.ticks() as f64 * scale;
         while apart(size) > FINER_PAST {
-            let Some(next) = finer(size) else { break };
+            let Some(next) = next_in(self.sizes(), size, 1) else {
+                break;
+            };
             size = next;
         }
         while apart(size) < COARSER_UNDER {
-            let Some(next) = coarser(size) else { break };
+            let Some(next) = next_in(self.sizes(), size, -1) else {
+                break;
+            };
             size = next;
         }
         size
@@ -85,12 +89,26 @@ const TRIPLETS: [GridSize; 3] = [
     GridSize::SixteenthTriplet,
 ];
 
-/// The next size along from this one among its own kind, straight or triplet.
-fn along(size: GridSize, by: isize) -> Option<GridSize> {
-    let mut kinds = Auto::ALL.iter().map(|auto| auto.sizes());
-    let sizes = kinds.find(|sizes| sizes.contains(&size))?;
+/// The plain sizes that a finer or coarser grid steps through. The automatic grid stops
+/// before the last.
+const PLAIN: [GridSize; 7] = [
+    GridSize::Bar,
+    GridSize::Half,
+    GridSize::Quarter,
+    GridSize::Eighth,
+    GridSize::Sixteenth,
+    GridSize::ThirtySecond,
+    GridSize::SixtyFourth,
+];
+
+fn next_in(sizes: &[GridSize], size: GridSize, by: isize) -> Option<GridSize> {
     let at = sizes.iter().position(|other| *other == size)?;
     sizes.get(at.checked_add_signed(by)?).copied()
+}
+
+/// The next size along from this one among its own kind, straight or triplet.
+fn along(size: GridSize, by: isize) -> Option<GridSize> {
+    next_in(&PLAIN, size, by).or_else(|| next_in(&TRIPLETS, size, by))
 }
 
 pub fn finer(size: GridSize) -> Option<GridSize> {
@@ -157,7 +175,14 @@ mod tests {
     #[test]
     fn finer_and_coarser_keep_to_one_kind() {
         assert_eq!(finer(Sixteenth), Some(ThirtySecond));
-        assert_eq!(finer(ThirtySecond), None);
+        assert_eq!(finer(ThirtySecond), Some(SixtyFourth));
+        assert_eq!(finer(SixtyFourth), None);
+        assert_eq!(coarser(SixtyFourth), Some(ThirtySecond));
+        for size in [QuarterDotted, EighthDotted, SixteenthDotted, Five, Seven] {
+            assert_eq!((finer(size), coarser(size)), (None, None));
+        }
+        let closest = apart(Bar, 900.0);
+        assert_eq!(Auto::Straight.follow(Sixteenth, closest), ThirtySecond);
         assert_eq!(coarser(Bar), None);
         assert_eq!(coarser(QuarterTriplet), None);
         assert_eq!(finer(EighthTriplet), Some(SixteenthTriplet));

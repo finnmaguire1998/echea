@@ -2168,7 +2168,7 @@ pub(crate) mod tests {
                 Command::AddMovingNote(clip, song.new_note_id(), new, Box::new(moves))
             }
             48 | 49 => {
-                let grid = GridSize::ALL[below(9) as usize];
+                let grid = GridSize::ALL[below(GridSize::ALL.len() as u64) as usize];
                 // Some are refused.
                 let strength = [0, 50, 75, 100][below(4) as usize];
                 let timing = (below(4) > 0).then_some(Timing { grid, strength });

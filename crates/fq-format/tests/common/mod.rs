@@ -42,7 +42,7 @@ impl Random {
     /// As played, now and then.
     pub fn timing(&mut self) -> Option<Timing> {
         (self.below(4) > 0).then(|| Timing {
-            grid: GridSize::ALL[self.below(9) as usize],
+            grid: GridSize::ALL[self.below(GridSize::ALL.len() as u64) as usize],
             strength: 1 + self.below(100) as u8,
         })
     }
