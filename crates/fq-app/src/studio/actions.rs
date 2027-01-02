@@ -453,8 +453,16 @@ impl<O: Output> Studio<O> {
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
+            ActionId::NotesWindow => {
+                let out = self.has_window(Place::Notes);
+                return either(out, "Put Notes back", "Open Notes in its own window");
+            }
+            ActionId::SoundWindow => {
+                let out = self.has_window(Place::Sound);
+                return either(out, "Put Sound back", "Open Sound in its own window");
+            }
             ActionId::MixerWindow => {
-                let out = self.has_mixer_window();
+                let out = self.has_window(Place::Mixer);
                 return either(
                     out,
                     "Put the Mixer back",
@@ -487,6 +495,7 @@ impl<O: Output> Studio<O> {
             ActionId::WindowZoomOut => "Zoom the window out",
             ActionId::WindowZoomReset => "Window at actual size",
             ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
+            ActionId::MatchMac => "Theme: Match the Mac",
             ActionId::RestoreShortcuts => "Restore all shortcuts",
             ActionId::Louder => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Louder",
@@ -1024,7 +1033,10 @@ impl<O: Output> Studio<O> {
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
                     (ids.expand, ActionId::Expand),
-                    (ids.mixer_window, ActionId::MixerWindow),
+                    (
+                        ids.own_window,
+                        window_action(self.shell_ref().shown_panel()),
+                    ),
                     (ids.show_keys, ActionId::ShowKeys),
                     (self.instruments.close(), ActionId::Instruments),
                 ];
@@ -1109,6 +1121,7 @@ impl<O: Output> Studio<O> {
             quantise,
             reshape,
             note_menu,
+            own_window,
             ..
         } = self.ids;
         // Whether it opens a box that takes the keyboard.
@@ -1129,6 +1142,7 @@ impl<O: Output> Studio<O> {
             draw,
             quantise,
             reshape,
+            own_window,
         ];
         if !finds && from_button.contains(&id) {
             self.free_space(event, text);
@@ -1198,7 +1212,7 @@ impl<O: Output> Studio<O> {
         self.run(action, repeat, text);
         if self.windows.to_front.is_some() {
             // The panel of the window that comes to the front takes it then.
-            self.windows.back = None;
+            self.windows.back = [None; 4];
         } else {
             self.to_panel = true;
         }
@@ -1359,13 +1373,12 @@ impl<O: Output> Studio<O> {
                 }
                 self.ask_to_restore();
             }
-            ActionId::ShowNotes | ActionId::ShowSound => {
-                let notes = action == ActionId::ShowNotes;
-                self.show_panel(if notes { NOTES } else { SOUND }, false);
-                self.bring_main();
-            }
+            ActionId::ShowNotes => self.reveal_panel(NOTES, false),
+            ActionId::ShowSound => self.reveal_panel(SOUND, false),
             ActionId::ShowMixer => self.show_mixer(),
-            ActionId::MixerWindow => self.toggle_mixer_window(text),
+            ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
+            ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
+            ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::Expand => {
@@ -1382,6 +1395,7 @@ impl<O: Output> Studio<O> {
                 self.zoom_window(action);
             }
             ActionId::Theme(theme) => self.choose_theme(theme),
+            ActionId::MatchMac => self.match_mac(),
             ActionId::Louder | ActionId::Quieter => {
                 let louder = action == ActionId::Louder;
                 self.roll().change_lane(louder, !repeat);
@@ -1403,18 +1417,18 @@ impl<O: Output> Studio<O> {
                 self.show_tools();
             }
             ActionId::ShowLane(lane) => {
-                self.show_panel(NOTES, false);
-                if !self.shell().is_expanded() {
+                self.reveal_panel(NOTES, false);
+                if !self.has_window(Place::Notes) && !self.shell().is_expanded() {
                     self.set_expanded(true);
                 }
                 self.roll().choose_lane(lane);
             }
             ActionId::Note(NoteAction::Reshape) => {
-                self.show_panel(NOTES, false);
+                self.reveal_panel(NOTES, false);
                 self.toggle_reshape();
             }
             ActionId::Reshape(kind) => {
-                self.show_panel(NOTES, false);
+                self.reveal_panel(NOTES, false);
                 self.choose_tool(kind);
             }
             ActionId::Note(action) => {
@@ -1614,7 +1628,7 @@ impl<O: Output> Studio<O> {
         // If it no longer shows, the panel gets the keyboard.
         let back = self.finding.back.take();
         // It may have been opened from the Mixer's own window, which is behind now.
-        self.tracks.to_focus = back.filter(|id| !self.tree.is_in_second(*id));
+        self.tracks.to_focus = back.filter(|id| self.tree.window_of_widget(*id) == 0.0);
         self.move_keyboard(text);
     }
 
@@ -1760,11 +1774,15 @@ impl<O: Output> Studio<O> {
             _ if action.is_for_grid() || action.group() == "Notes" => Some(NOTES),
             _ => None,
         };
-        if let Some(panel) = panel.filter(|panel| *panel != self.shell().shown_panel()) {
+        if let Some(panel) = panel.filter(|panel| !self.shows(*panel)) {
             self.show_panel(panel, false);
             // What scrolls or zooms must know its size.
             let Rect { w, h, .. } = self.tree.rect(self.tree.root());
             self.tree.layout(Size::new(w, h), text);
+        }
+        // Its own window comes to the front, so that the change is seen.
+        if let Some(panel) = panel.filter(|panel| self.windows.is_out(*panel)) {
+            self.reveal_panel(panel, false);
         }
         self.run(action, false, text);
     }

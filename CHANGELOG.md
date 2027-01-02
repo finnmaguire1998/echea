@@ -52,12 +52,12 @@ The first version. It runs on macOS.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
-- Open the Mixer in a window of its own, beside the notes or on another screen.
+- Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
 
 ### The app
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
-- Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
