@@ -32,23 +32,6 @@ impl PianoRoll {
         self.keeping().map_or(pitch, |key| key.nearest(pitch))
     }
 
-    /// Puts notes that were moved up or down from `from` on the key, if notes are kept in
-    /// it. Where there is no room for them, they stay where they were.
-    pub(super) fn put_in_key(
-        &self,
-        placed: &mut Vec<(NoteId, Note)>,
-        from: &[(NoteId, Note)],
-        up: bool,
-    ) {
-        let Some(key) = self.keeping() else { return };
-        for (_, note) in placed.iter_mut() {
-            note.pitch = key.nearest(note.pitch);
-        }
-        if !note_drag::keep_apart(placed, from, key, up) {
-            from.clone_into(placed);
-        }
-    }
-
     /// The notes outside the key among those chosen, or all if none are.
     pub(super) fn outside_key(&self) -> impl Iterator<Item = &(NoteId, Note)> {
         let key = self.scale_key.filter(|_| !self.is_drums());

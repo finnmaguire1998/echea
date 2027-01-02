@@ -64,6 +64,10 @@ impl PianoRoll {
             self.message = Some(LONGER.into());
             return;
         }
+        // Nor may a short note that is there already be written over.
+        if self.hits_in(pitch, step).next().is_some() {
+            return;
+        }
         let note = self.new_hit(pitch, step);
         self.pitch = note.pitch;
         let commands = self.place_notes(&[(self.new_id, note)]);

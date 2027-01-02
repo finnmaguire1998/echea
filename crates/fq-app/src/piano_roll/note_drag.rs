@@ -435,7 +435,15 @@ impl PianoRoll {
                 };
                 let mut placed = self.shift(&drag.group, note.pitch, rows, ticks);
                 if rows != 0 && !drag.free {
-                    self.put_in_key(&mut placed, &drag.group, rows < 0);
+                    for (_, note) in &mut placed {
+                        note.pitch = self.kept(note.pitch);
+                    }
+                    if let Some(key) = self.keeping()
+                        && !keep_apart(&mut placed, &drag.group, key, rows < 0)
+                    {
+                        // There is no room, so it stays where it was.
+                        placed.clone_from(&drag.group);
+                    }
                 }
                 placed
             }

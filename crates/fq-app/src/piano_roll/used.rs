@@ -80,6 +80,18 @@ impl PianoRoll {
         self.show_pitch(pitch);
     }
 
+    /// The pitch of the first row past this one, up or down, that is in the key.
+    pub(super) fn next_row_in_key(&self, pitch: u8, rows: isize, key: SongKey) -> Option<u8> {
+        let mut row = self.rows.row(pitch)?;
+        loop {
+            row = row.checked_add_signed(rows)?;
+            let next = self.rows.pitch(row)?;
+            if key.contains(next) {
+                return Some(next);
+            }
+        }
+    }
+
     /// Says what a note that was moved up or down is now, as its row alone may not show how
     /// far it went.
     pub(super) fn say_moved(&mut self, old: u8, new: u8) {

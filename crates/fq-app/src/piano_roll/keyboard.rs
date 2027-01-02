@@ -140,10 +140,14 @@ impl PianoRoll {
         };
         let placed = match self.keeping() {
             // One step of the key, for every note or for none. Where only the rows in use
-            // show, the arrows go from row to row instead.
-            Some(key) if rows.abs() == 1 && !self.shows_used() => {
+            // show, that is the next row in sight that is in the key.
+            Some(key) if rows.abs() == 1 => {
                 let step = |(id, note): &(NoteId, Note)| {
-                    let pitch = key.step(note.pitch, rows < 0)?;
+                    let pitch = if self.shows_used() {
+                        self.next_row_in_key(note.pitch, rows, key)
+                    } else {
+                        key.step(note.pitch, rows < 0)
+                    }?;
                     Some((*id, Note { pitch, ..*note }))
                 };
                 let stepped: Option<Vec<_>> = group.iter().map(step).collect();
@@ -155,13 +159,7 @@ impl PianoRoll {
                 }
                 placed
             }
-            _ => {
-                let mut placed = self.shift(&group, note.pitch, rows, 0);
-                if self.shows_used() {
-                    self.put_in_key(&mut placed, &group, rows < 0);
-                }
-                placed
-            }
+            _ => self.shift(&group, note.pitch, rows, 0),
         };
         let placed: Vec<(NoteId, Note)> = placed;
         self.put_and_hear(&placed, id, note.pitch);
@@ -247,8 +245,11 @@ impl PianoRoll {
                     let on = hits.into_iter().map(|id| Command::SwitchNote(id, true));
                     self.commands.extend(on);
                 } else if !hits.is_empty() {
-                    self.commands
-                        .extend(hits.into_iter().map(Command::RemoveNote));
+                    // A longer note that only passes through the step stays.
+                    let short = self.hits_in(self.pitch, step);
+                    let short = short.filter(|(_, note)| !self.is_long(note));
+                    let short: Vec<_> = short.map(|(id, _)| Command::RemoveNote(id)).collect();
+                    self.commands.extend(short);
                 } else if self.shows_steps() && !self.is_drums() {
                     self.add_step(step);
                 } else if let Some((id, _)) = self.note_here() {

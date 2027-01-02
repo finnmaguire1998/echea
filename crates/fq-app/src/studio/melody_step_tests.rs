@@ -35,6 +35,33 @@ impl Test {
         self.settle_all();
     }
 
+    fn add_ticks(&mut self, notes: &[(u8, i64, i64)]) {
+        for (pitch, start, length) in notes.iter().copied() {
+            let song = self.studio.song();
+            let clip = song.first_clip(self.studio.tracks.chosen).unwrap().0;
+            let note = Note {
+                pitch,
+                start,
+                length,
+                velocity: 100,
+            };
+            let add = Command::AddNote(clip, song.new_note_id(), note);
+            self.studio.apply(add);
+        }
+        self.settle_all();
+    }
+
+    fn note_ticks(&self) -> Vec<(u8, i64, i64)> {
+        let notes = self.note_ids().into_iter();
+        notes.map(|(_, n)| (n.pitch, n.start, n.length)).collect()
+    }
+
+    fn note_ids(&self) -> Vec<(fq_model::NoteId, Note)> {
+        let song = self.studio.song();
+        let (_, clip) = song.first_clip(self.studio.tracks.chosen).unwrap();
+        clip.notes().collect()
+    }
+
     fn settle_all(&mut self) {
         self.studio.refresh();
         self.studio.layout(self.size, &mut self.text);
@@ -83,6 +110,14 @@ impl Test {
     fn command_up(&mut self) {
         self.send(Event::KeyDown {
             key: Key::Up,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        });
+    }
+
+    fn command_down(&mut self) {
+        self.send(Event::KeyDown {
+            key: Key::Down,
             modifiers: Modifiers::default(),
             repeat: false,
         });
@@ -414,4 +449,61 @@ fn a_click_on_a_row_outside_the_key_cuts_no_long_note() {
     before.sort_unstable();
     assert_eq!(now, before);
     assert!(t.status().contains("longer than a step"), "{}", t.status());
+}
+
+#[test]
+fn enter_on_a_short_note_leaves_the_longer_note_that_ends_in_its_step() {
+    let mut t = Test::melody(&[]);
+    let step = STEP;
+    t.add_ticks(&[
+        (C3, 0, 2 * step + step / 2),
+        (C3, 2 * step + step / 2, step / 2),
+    ]);
+    t.perform(ActionId::Rows(true));
+    t.steps_on();
+    for key in [Key::Home, Key::Right, Key::Right, Key::Enter] {
+        t.key(key);
+    }
+    assert_eq!(t.note_ticks(), [(C3, 0, 2 * step + step / 2)]);
+}
+
+#[test]
+fn up_passes_a_row_outside_the_key() {
+    let mut t = Test::melody(&[(C3, 0, 1), (C3 + 1, 8, 1), (G3, 4, 1)]);
+    t.choose_c_major_and_keep();
+    t.perform(ActionId::Rows(true));
+    t.tap_box(C3, 0);
+    t.command_up();
+    assert!(
+        t.melody_notes().contains(&(G3, 0, 1)),
+        "{:?}",
+        t.melody_notes()
+    );
+    t.command_down();
+    assert!(
+        t.melody_notes().contains(&(C3, 0, 1)),
+        "{:?}",
+        t.melody_notes()
+    );
+}
+
+#[test]
+fn enter_on_a_row_outside_the_key_replaces_no_note() {
+    let notes = [(C3, 1, 1), (C3 + 2, 1, 1), (C3 + 1, 8, 1)];
+    let mut t = Test::melody(&notes);
+    t.choose_c_major_and_keep();
+    t.perform(ActionId::Rows(true));
+    t.steps_on();
+    let before = t.note_ids();
+    for key in [
+        Key::Home,
+        Key::Right,
+        Key::Down,
+        Key::Down,
+        Key::Up,
+        Key::Enter,
+    ] {
+        t.key(key);
+    }
+    assert_eq!(t.note_ids(), before);
 }
