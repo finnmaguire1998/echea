@@ -1,4 +1,5 @@
-//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive and Compressor take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor and
+//! Limiter take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +11,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{compressor, crush, drive, equaliser, filter, reverb, tone, utility};
+use fq_devices::{compressor, crush, drive, equaliser, filter, limiter, reverb, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -87,6 +88,12 @@ fn main() {
         (compressor::LEVEL, [-24.0, 24.0]),
         (compressor::LISTEN, [0.0, 1.0]),
     ];
+    let limiter_values = [
+        (limiter::LOUDER, [6.0, 24.0]),
+        (limiter::CEILING, [-12.0, 0.0]),
+        (limiter::RECOVER, [10.0, 1_000.0]),
+        (limiter::AUTO_RECOVER, [0.0, 1.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -139,11 +146,21 @@ fn main() {
             if let Some(readings) = device.readings() {
                 readings.watch(watched);
             }
-            let watched = if watched { "watched" } else { "not watched" };
+            let words = if watched { "watched" } else { "not watched" };
             measure(
-                &format!("Compressor, {name}, {watched}"),
+                &format!("Compressor, {name}, {words}"),
                 &mut device,
                 compressor_values,
+                moving,
+            );
+            let mut device = limiter::Limiter::with_values(&[(limiter::LOUDER, 12.0)]);
+            if let Some(readings) = device.readings() {
+                readings.watch(watched);
+            }
+            measure(
+                &format!("Limiter, {name}, {words}"),
+                &mut device,
+                limiter_values,
                 moving,
             );
         }
