@@ -15,6 +15,8 @@ pub enum Icon {
     Pause,
     Stop,
     Record,
+    /// An eraser over the line that it has cleared.
+    Rub,
     /// An arrow pointing down into an open box.
     Keep,
     /// A metronome.
@@ -62,11 +64,12 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Play,
         Self::Pause,
         Self::Stop,
         Self::Record,
+        Self::Rub,
         Self::Keep,
         Self::Click,
         Self::Draw,
@@ -189,6 +192,19 @@ impl Icon {
                 ]);
                 pen.join(&[[0.0, 2.75], [0.0, -6.25]]);
                 pen.join(&[[-2.75, -3.5], [0.0, -6.25], [2.75, -3.5]]);
+            }
+            Self::Rub => {
+                // An eraser on its corner, with its rubber end below the band.
+                pen.join(&[
+                    [-1.5, 5.0],
+                    [-6.0, 0.5],
+                    [0.5, -6.0],
+                    [6.0, -0.5],
+                    [0.5, 5.0],
+                    [-1.5, 5.0],
+                ]);
+                pen.join(&[[-3.0, -2.5], [2.5, 3.0]]);
+                pen.join(&[[-1.5, 6.25], [6.25, 6.25]]);
             }
             Self::Keep => {
                 pen.join(&[

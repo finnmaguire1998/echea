@@ -6,7 +6,8 @@
 //!
 //! The limit is 25 ms for the fastest run, on this one thread. Everything moves: the
 //! spread, the LFO and both envelopes. Then it does so again while both wheels move too,
-//! and both again with the filter on one wave and the vibrato on the other.
+//! and both again with the filter on one wave and the vibrato on the other. Last, it does all that
+//! with four waves, where the filter has three of them and the vibrato has one.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -14,7 +15,8 @@ use std::time::Instant;
 use fq_devices::controls::*;
 use fq_devices::synth::Synth;
 use fq_engine::device::{
-    Device, DeviceEvent, EventBuffer, NoteKey, ProcessConfig, ProcessContext, TimedEvent, Transport,
+    Device, DeviceEvent, EventBuffer, NoteKey, ParameterId, ProcessConfig, ProcessContext,
+    TimedEvent, Transport,
 };
 use fq_engine::plan::StereoMut;
 
@@ -55,18 +57,28 @@ fn main() {
         })
         .collect();
     for (name, wheels) in [("wheels at rest", false), ("both wheels moving", true)] {
-        measure(name, &notes, wheels, [BOTH_WAVES; 2]);
-        let name = format!("{name}, one wave each");
-        measure(&name, &notes, wheels, [ONLY_WAVE_1, ONLY_WAVE_2]);
+        measure(name, &notes, wheels, [EVERY_WAVE; 2], &[]);
+        let one = format!("{name}, one wave each");
+        measure(&one, &notes, wheels, [ONLY_WAVE_1, ONLY_WAVE_2], &[]);
+        let four = format!("{name}, four waves");
+        // The filter has Waves 2, 3 and 4.
+        let added = [(WAVE_3_STATE, WAVE_ON), (WAVE_4_STATE, WAVE_ON)];
+        measure(&four, &notes, wheels, [14.0, ONLY_WAVE_1], &added);
     }
 }
 
 /// `waves` are those of the filter and of Movement.
-fn measure(name: &str, notes: &[TimedEvent], wheels: bool, waves: [f32; 2]) {
+fn measure(
+    name: &str,
+    notes: &[TimedEvent],
+    wheels: bool,
+    waves: [f32; 2],
+    added: &[(ParameterId, f32)],
+) {
     let mut sent = EventBuffer::new(16);
     let mut times: Vec<f64> = (0..RUNS)
         .map(|_| {
-            let mut synth = Synth::with_values(&[
+            let values = [
                 (SPREAD, 50.0),
                 (VIBRATO, 20.0),
                 (WOBBLE, 1.0),
@@ -75,7 +87,8 @@ fn measure(name: &str, notes: &[TimedEvent], wheels: bool, waves: [f32; 2]) {
                 // Longer than the measurement, so that both keep moving.
                 (FILTER_DECAY, 5_000.0),
                 (VOLUME_DECAY, 5_000.0),
-            ]);
+            ];
+            let mut synth = Synth::with_values(&[&values, added].concat());
             synth.prepare(&ProcessConfig {
                 sample_rate: RATE as f64,
                 max_frames: BLOCK,

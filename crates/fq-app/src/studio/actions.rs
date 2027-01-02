@@ -16,6 +16,7 @@ use fq_ui::finder::{Finder, Row};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
     drop::Over,
@@ -27,8 +28,8 @@ use crate::{
     track_list::{Choice, Request as Asked, short_name},
 };
 use crate::{
-    effect_row::EFFECTS,
     pads::{Choice as PadChoice, Way},
+    sound_panel::added_from_menu,
 };
 
 /// The box that finds actions, and what it found.
@@ -269,6 +270,17 @@ pub fn timing_items(
     items.into()
 }
 
+/// What "More" beside the notes has after the timings, one for each touch of a MIDI
+/// keyboard. The chosen one has a tick.
+pub fn touch_items(chosen: Touch, shortcuts: &Shortcuts) -> Vec<MenuItem> {
+    let mut items = Touch::ALL.map(|touch| {
+        let item = MenuItem::new(touch.name()).ticked(touch == chosen);
+        with_keys(item, ActionId::Touch(touch), shortcuts)
+    });
+    items[0] = items[0].clone().line_above();
+    items.into()
+}
+
 fn timing_name(strength: Option<u8>) -> String {
     match strength {
         None => "Timing: as played".into(),
@@ -284,6 +296,15 @@ fn with_keys(item: MenuItem, action: ActionId, shortcuts: &Shortcuts) -> MenuIte
 }
 
 /// What a menu calls a count-in of this many bars.
+/// For the list of the menu beside Record, and the box that finds actions.
+pub(super) fn record_for_name(bars: u8) -> String {
+    match bars {
+        0 => "Record until I stop".into(),
+        1 => "Record 1 bar".into(),
+        bars => format!("Record {bars} bars"),
+    }
+}
+
 pub(super) fn count_in_name(bars: u8) -> String {
     match bars {
         0 => "No count-in".into(),
@@ -378,6 +399,10 @@ impl<O: Output> Studio<O> {
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
+            ActionId::RecordFor(bars) => return record_for_name(bars),
+            ActionId::RubOut => {
+                return either(self.live.rub.is_on(), "Stop rubbing out", "Rub out");
+            }
             ActionId::Keep => "Keep what you just played",
             ActionId::Undo => "Undo",
             ActionId::Redo => "Redo",
@@ -429,6 +454,7 @@ impl<O: Output> Studio<O> {
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
+            ActionId::ShareLast => "Share last export",
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
@@ -495,6 +521,9 @@ impl<O: Output> Studio<O> {
             ActionId::Note(NoteAction::Fit) if self.zooms_song(action) => "Show the whole song",
             ActionId::Note(action) => note_name(action),
             ActionId::Timing(strength) => return timing_name(strength),
+            ActionId::Touch(touch) => touch.name(),
+            ActionId::ConnectKnob => "Connect a knob",
+            ActionId::DisconnectKnob => "Disconnect knob",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -550,6 +579,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 return format!("Add panel: {}", panel.name());
             }
+            ActionId::AddWave => "Add wave",
             ActionId::AddEffect(kind) if kind == fq_devices::utility::ID => "Add a utility effect",
             ActionId::AddEffect(kind) if kind == fq_devices::tone::ID => "Add a tone effect",
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
@@ -566,10 +596,13 @@ impl<O: Output> Studio<O> {
                     return either(off, "Turn the effect on", "Turn the effect off");
                 }
                 effect_row::Choice::Duplicate => "Duplicate effect",
+                effect_row::Choice::Copy => "Copy the effect",
+                effect_row::Choice::CopyAll => "Copy all effects",
                 effect_row::Choice::Earlier => "Move the effect earlier",
                 effect_row::Choice::Later => "Move the effect later",
                 effect_row::Choice::Remove => "Remove the effect",
             },
+            ActionId::PasteEffect => "Paste effect",
             ActionId::ShowInstrument => "Show the instrument",
             ActionId::MoreInstruments => "More instruments…",
             ActionId::ShowEffect(id) => return format!("Effect: {}", self.effect_name(id)),
@@ -629,8 +662,13 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::RubOut => (
+                self.live.rub.is_on() || self.sound.is_playing(),
+                "Play the song first.",
+            ),
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
+            ActionId::ShareLast => (self.can_share(), "Export the song first."),
             ActionId::Export => {
                 let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
@@ -683,6 +721,15 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 (!self.sound_panel.has_panel(panel), "It is already added.")
             }
+            ActionId::ConnectKnob => return self.knob_refusal(false),
+            ActionId::DisconnectKnob => return self.knob_refusal(true),
+            ActionId::AddWave if !self.sound_panel.is_synth() => {
+                (false, "Only the synth has waves.")
+            }
+            ActionId::AddWave => (
+                self.sound_panel.next_wave().is_some(),
+                "A sound can have four waves.",
+            ),
             ActionId::RestoreShortcuts => {
                 (!self.shortcuts.are_default(), "None have been changed.")
             }
@@ -730,6 +777,13 @@ impl<O: Output> Studio<O> {
                 } else {
                     (self.shell().can_expand(), "The window is too small.")
                 }
+            }
+            ActionId::Note(note) if self.effect_with_keys(action).is_some() => {
+                // Copy is only the effect's where it can be done.
+                let reason = (note == NoteAction::Paste)
+                    .then(|| self.paste_refusal())
+                    .flatten();
+                (reason.is_none(), reason.unwrap_or_default())
             }
             ActionId::Note(note) if self.acts_on_clips(action) => self.can_arrange(note),
             ActionId::Note(action) => {
@@ -848,6 +902,13 @@ impl<O: Output> Studio<O> {
                     (self.room_for(kind), effect_row::SONG_FULL)
                 }
             }
+            ActionId::PasteEffect => (false, self.paste_refusal()?),
+            ActionId::Effect(effect_row::Choice::CopyAll) if self.on_pad() => {
+                (false, "Effects on a drum pad cannot be copied.")
+            }
+            ActionId::Effect(effect_row::Choice::CopyAll) => {
+                (!self.effect_ids().is_empty(), "This track has no effects.")
+            }
             ActionId::Effect(choice) => {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
@@ -869,6 +930,9 @@ impl<O: Output> Studio<O> {
                             let id = self.effect_ids()[place];
                             (self.room_for_another(id), effect_row::SONG_FULL)
                         }
+                    }
+                    (Some(_), effect_row::Choice::Copy) => {
+                        (!self.on_pad(), "Effects on a drum pad cannot be copied.")
                     }
                     (Some(place), effect_row::Choice::Earlier) => {
                         (self.standing(place).0 > 0, "This is the first effect.")
@@ -905,17 +969,25 @@ impl<O: Output> Studio<O> {
                 // Only a drag asks for this, and it has no button.
                 AskedOfRow::Move(..) => return None,
                 AskedOfRow::AddPanel(panel) => ActionId::AddPanel(panel),
+                AskedOfRow::AddWave => ActionId::AddWave,
                 AskedOfRow::ShowPanel(_)
+                | AskedOfRow::ShowWave(_)
+                | AskedOfRow::SwitchWave(_)
+                | AskedOfRow::RemoveWave(_)
                 | AskedOfRow::SwitchPanel(_)
                 | AskedOfRow::RemovePanel(_) => return None,
                 AskedOfRow::Add(kind) => ActionId::AddEffect(kind),
+                AskedOfRow::Paste => ActionId::PasteEffect,
             });
         }
         // "+ Effect" above the pads adds to the whole track.
         if id == self.sound_panel.board.add
             && let Action::Chosen(item) = *action
         {
-            return EFFECTS.get(item).map(|(_, kind)| ActionId::AddEffect(kind));
+            return Some(match added_from_menu(item) {
+                AskedOfRow::Add(kind) => ActionId::AddEffect(kind),
+                _ => ActionId::PasteEffect,
+            });
         }
         match self.mixer.respond(id, action) {
             Some(Request::Mute(_)) => return Some(ActionId::MuteTrack),
@@ -928,11 +1000,13 @@ impl<O: Output> Studio<O> {
                 let buttons = [
                     (ids.play, ActionId::Play),
                     (ids.record, ActionId::Record),
+                    (ids.rub, ActionId::RubOut),
                     (ids.keep, ActionId::Keep),
                     (ids.click, ActionId::Metronome),
                     (ids.undo, ActionId::Undo),
                     (ids.redo, ActionId::Redo),
                     (ids.export, ActionId::Export),
+                    (ids.share, ActionId::ShareLast),
                     (ids.find, ActionId::Find),
                     (ids.start_empty, ActionId::StartEmpty),
                     (ids.steps, ActionId::Steps),
@@ -974,6 +1048,14 @@ impl<O: Output> Studio<O> {
                 let auto = || Auto::ALL.get(item - GridSize::ALL.len()).copied();
                 size.or_else(|| auto().map(ActionId::AutoGrid))
             }
+            Action::Chosen(item) if id == ids.record_menu => {
+                let bars = record_file::BARS
+                    .get(item)
+                    .copied()
+                    .map(ActionId::RecordFor);
+                // The menu has Rub out after the lengths, where the bar has no room for it.
+                Some(bars.unwrap_or(ActionId::RubOut))
+            }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
                 _ => Some(ActionId::ClickOnlyRecording),
@@ -984,7 +1066,10 @@ impl<O: Output> Studio<O> {
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
-                actions.chain(TIMINGS.map(ActionId::Timing)).nth(item)
+                let mut actions = actions
+                    .chain(TIMINGS.map(ActionId::Timing))
+                    .chain(Touch::ALL.map(ActionId::Touch));
+                actions.nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
                 ToolKind::ALL.get(item).copied().map(ActionId::Reshape)
@@ -1134,7 +1219,10 @@ impl<O: Output> Studio<O> {
     pub(super) fn grid_has_keys(&mut self, action: ActionId) -> bool {
         let is_typing = self.is_in_text() || self.tree.focused() == Some(self.ids.tempo);
         !is_typing
-            && (self.notes_have_keys() || self.zooms_song(action) || self.acts_on_clips(action))
+            && (self.notes_have_keys()
+                || self.zooms_song(action)
+                || self.acts_on_clips(action)
+                || self.effect_with_keys(action).is_some())
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1142,6 +1230,15 @@ impl<O: Output> Studio<O> {
     pub(super) fn run(&mut self, action: ActionId, repeat: bool, text: &mut TextSystem) -> bool {
         if repeat && !action.repeats() {
             return false;
+        }
+        // Copy and Paste mean the effect while its card has the keyboard.
+        if let Some((place, note)) = self.effect_with_keys(action) {
+            let asked = match note {
+                NoteAction::Copy => AskedOfRow::Do(place, effect_row::Choice::Copy),
+                _ => AskedOfRow::Paste,
+            };
+            self.change_effects(asked, None, text);
+            return true;
         }
         let explains = matches!(
             action,
@@ -1176,6 +1273,8 @@ impl<O: Output> Studio<O> {
                 self.toggle_recording();
                 return false;
             }
+            ActionId::RecordFor(bars) => self.choose_record_length(bars),
+            ActionId::RubOut => self.toggle_rubbing(),
             ActionId::Keep => return self.keep(text),
             ActionId::Undo => return self.undo(text),
             ActionId::Redo => return self.redo(text),
@@ -1216,6 +1315,7 @@ impl<O: Output> Studio<O> {
                 self.export_or_cancel();
                 return false;
             }
+            ActionId::ShareLast => self.open_share_menu(),
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
@@ -1349,6 +1449,9 @@ impl<O: Output> Studio<O> {
                     self.double_part(clip);
                 }
             }
+            ActionId::Touch(touch) => self.choose_touch(touch),
+            ActionId::ConnectKnob => self.knob_action(false),
+            ActionId::DisconnectKnob => self.knob_action(true),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);
@@ -1402,6 +1505,11 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) => self.change_effects(AskedOfRow::Add(kind), None, text),
             ActionId::AddPanel(panel) => {
                 self.change_effects(AskedOfRow::AddPanel(panel), None, text);
+            }
+            ActionId::AddWave => self.change_effects(AskedOfRow::AddWave, None, text),
+            ActionId::PasteEffect => self.change_effects(AskedOfRow::Paste, None, text),
+            ActionId::Effect(effect_row::Choice::CopyAll) => {
+                self.change_effects(AskedOfRow::Do(0, effect_row::Choice::CopyAll), None, text);
             }
             ActionId::Effect(choice) => {
                 if let Some(place) = self.chosen_effect() {
@@ -1644,7 +1752,7 @@ impl<O: Output> Studio<O> {
         }
         // People should see what changes.
         let panel = match action {
-            ActionId::Preset(_) | ActionId::AddPanel(_) => Some(SOUND),
+            ActionId::Preset(_) | ActionId::AddPanel(_) | ActionId::AddWave => Some(SOUND),
             _ if self.zooms_song(action) => None,
             _ if action.group() == "Effects" || action.group() == "Drum pads" => Some(SOUND),
             _ if action.is_for_grid() || action.group() == "Notes" => Some(NOTES),
