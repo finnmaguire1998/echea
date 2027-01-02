@@ -23,7 +23,7 @@ use fq_engine::device::{
 use fq_engine::sample::{Recording, Recordings, SmallLevel, SmallSound};
 
 use crate::level::{SILENT_DB, amplitude, from_db};
-use crate::lines::{self, Line, Lines, towards};
+use crate::lines::{self, Line, Lines, Pressed, towards};
 use crate::synth::{STEP, WHEEL_SECONDS};
 use crate::voices::{Change, PLACES, Voices};
 
@@ -160,6 +160,10 @@ const MOST_MATCH_DB: f32 = 15.0;
 const TOO_FAR: u8 = 6;
 /// How far the pitch wheel bends, in semitones. It is what the sampler starts with.
 const BEND_RANGE: f32 = 2.0;
+/// The vibrato of pressing a key as hard as possible, in semitones, and its speed in hertz. That
+/// is as much as the modulation wheel of a new synth gives.
+const PRESSURE_VIBRATO: f32 = 0.5;
+const VIBRATO_HERTZ: f64 = 5.0;
 /// For a new volume, another copy of a sound, and instruments that go away.
 const FADE_SECONDS: f64 = 0.005;
 const TONE_SECONDS: f32 = 0.02;
@@ -216,6 +220,8 @@ pub struct Recorded {
     values: Values,
     /// Where the pitch wheel is, from -1 to 1.
     bend: f32,
+    /// How hard the whole keyboard is pressed, from 0 to 1.
+    pressure: f32,
     voices: Voices,
     recordings: Option<Recordings>,
     /// Made by `prepare`.
@@ -242,6 +248,7 @@ impl Recorded {
             descriptor: Arc::new(descriptor),
             values,
             bend: 0.0,
+            pressure: 0.0,
             voices: Voices::new(),
             recordings: None,
             playing: None,
@@ -270,8 +277,15 @@ impl Recorded {
                     playing.set_bend(self.bend * BEND_RANGE);
                 }
             }
+            DeviceEvent::Pressure { amount } if amount.is_finite() => {
+                self.pressure = amount.clamp(0.0, 1.0);
+                if let Some(playing) = &mut self.playing {
+                    playing.pressure = self.pressure;
+                }
+            }
             // There is no vibrato for the modulation wheel to add to.
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::Pressure { .. } => {
+            }
             DeviceEvent::MoveNote {
                 key,
                 control,
@@ -393,7 +407,8 @@ impl Device for Recorded {
     fn prepare(&mut self, config: &ProcessConfig) {
         self.voices.reset();
         let bend = self.bend * BEND_RANGE;
-        let playing = Playing::new(config.sample_rate, &self.values, bend);
+        let mut playing = Playing::new(config.sample_rate, &self.values, bend);
+        playing.pressure = self.pressure;
         self.playing = Some(Box::new(playing));
     }
 
@@ -638,8 +653,13 @@ struct Note {
     lines: Lines,
     /// Whether it ever did.
     has_moved: bool,
-    /// How far the wheel bends it, in semitones.
+    /// How far the wheel bends it, in semitones, with the vibrato of its pressure.
     wheel: f32,
+    /// The vibrato that pressing its key harder gives it now, in semitones.
+    pressed: Pressed<1>,
+    /// Where the vibrato is in its cycle, from 0 to 1, and how far it goes in each step.
+    cycle: f64,
+    cycle_step: f64,
     /// How loud it is by itself, as in `NoteControl`.
     loudness: f32,
     /// How far that may go in one sample.
@@ -693,6 +713,9 @@ impl Note {
             lines: Lines::default(),
             has_moved: false,
             wheel: 0.0,
+            pressed: Pressed::new(rate as f32 / STEP as f32),
+            cycle: 0.0,
+            cycle_step: VIBRATO_HERTZ * STEP as f64 / rate,
             loudness: 0.0,
             most_move: 1.0 / (lines::LEAST_SECONDS * rate as f32),
             is_new: true,
@@ -750,9 +773,35 @@ impl Note {
         }
     }
 
+    /// The vibrato for the next step, in semitones. `keyboard` is how hard all of it is pressed.
+    /// Once the key is up, the note keeps what it had.
+    fn vibrato(&mut self, keyboard: f32, now: u64) -> f32 {
+        // What was struck or plucked rings by itself, so its player could not do this either.
+        if self.repeat.is_none() {
+            return 0.0;
+        }
+        if self.release.is_none() {
+            let pressure = keyboard.max(self.lines.pressure.at(now));
+            let to = [pressure * PRESSURE_VIBRATO];
+            if self.is_new {
+                self.pressed.jump(to);
+            } else {
+                self.pressed.go_to(to);
+            }
+        }
+        let [most] = self.pressed.next_step();
+        let now = (self.cycle * std::f64::consts::TAU).sin() as f32;
+        self.cycle = (self.cycle + self.cycle_step).fract();
+        most * now
+    }
+
     /// Moves along a line from now on.
     fn move_along(&mut self, control: NoteControl, line: Line, now: u64) {
         self.lines.set(control, line);
+        if control == NoteControl::Pressure {
+            // The next step follows it.
+            return;
+        }
         self.has_moved = true;
         if self.is_new {
             self.loudness = self.lines.loudness.at(now);
@@ -915,6 +964,8 @@ struct Playing {
     bend: Smoother,
     /// Where that is now.
     bend_now: f32,
+    /// How hard the whole keyboard is pressed, from 0 to 1.
+    pressure: f32,
     /// The sample within the current step.
     sample: usize,
     /// How many samples there have been, for `Line`.
@@ -934,6 +985,7 @@ impl Playing {
             toned: [0.0; 2],
             bend: Smoother::new(step_rate, WHEEL_SECONDS, bend),
             bend_now: bend,
+            pressure: 0.0,
             sample: 0,
             clock: 0,
             voices: (0..PLACES).map(|_| Voice::default()).collect(),
@@ -997,7 +1049,7 @@ impl Playing {
             self.bend.jump(bend);
             self.bend_now = bend;
         }
-        note.wheel = self.bend_now;
+        note.wheel = self.bend_now + note.vibrato(self.pressure, self.clock);
         note.follow_bend(self.clock);
         if let Some(voice) = self.voices.get_mut(place) {
             voice.note = Some(note);
@@ -1083,9 +1135,9 @@ impl Playing {
     /// Bends every note as far as it should be in the next 16 samples.
     fn next_step(&mut self) {
         self.bend_now = self.bend.next_sample();
-        let (bend, now) = (self.bend_now, self.clock);
+        let (bend, pressure, now) = (self.bend_now, self.pressure, self.clock);
         for note in self.notes() {
-            note.wheel = bend;
+            note.wheel = bend + note.vibrato(pressure, now);
             note.follow_bend(now);
         }
     }

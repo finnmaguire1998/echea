@@ -46,8 +46,10 @@ pub fn keys_of(source: MidiSourceId) -> RangeInclusive<u64> {
     live_key(source, 0, 0).0..=live_key(source, 15, 127).0
 }
 
-/// The controller numbers that MIDI gives to the modulation wheel and the sustain pedal.
+/// The controller numbers that MIDI gives to the modulation wheel and the pedals.
 const MODULATION: u8 = 1;
+const VOLUME: u8 = 7;
+const EXPRESSION: u8 = 11;
 const SUSTAIN: u8 = 64;
 /// A pedal is down from here on.
 const DOWN: u8 = 64;
@@ -67,6 +69,14 @@ pub fn live_note(event: MidiEvent) -> Option<LiveNote> {
         MidiMessage::PitchBend { channel, value } => {
             (channel, 0, LiveAction::Move(Movement::Bend(value)))
         }
+        MidiMessage::ChannelPressure { channel, value } => {
+            (channel, 0, LiveAction::Move(Movement::Pressure(value)))
+        }
+        MidiMessage::KeyPressure {
+            channel,
+            note,
+            value,
+        } => (channel, note, LiveAction::Press(value)),
         MidiMessage::ControlChange {
             channel,
             controller,
@@ -74,6 +84,8 @@ pub fn live_note(event: MidiEvent) -> Option<LiveNote> {
         } => {
             let movement = match controller {
                 MODULATION => Movement::Wheel(value),
+                VOLUME => Movement::Volume(value),
+                EXPRESSION => Movement::Expression(value),
                 SUSTAIN => Movement::Pedal(value >= DOWN),
                 _ => return None,
             };

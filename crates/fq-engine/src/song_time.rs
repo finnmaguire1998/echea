@@ -2,10 +2,13 @@
 //!
 //! Only a track's player knows this. It is the first node of its track, so it writes the
 //! time at the start of each block, and the effects that run after it read the same time.
+//!
+//! It also carries the [`swell`](crate::swell) of the track, for the pads of a drum rack.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::device::Transport;
+use crate::swell::SwellPath;
 
 /// The time before a player has written any.
 const START: Transport = Transport {
@@ -22,6 +25,8 @@ pub struct SongTime {
     /// How many of the parts are in use.
     count: AtomicUsize,
     parts: [Part; Self::MOST_PARTS],
+    /// Where the volume and expression pedals take the sound in this block.
+    pub(crate) swell: SwellPath,
 }
 
 struct Part {
@@ -55,6 +60,7 @@ impl SongTime {
         Self {
             count: AtomicUsize::new(1),
             parts: std::array::from_fn(|_| Part::new()),
+            swell: SwellPath::new(),
         }
     }
 

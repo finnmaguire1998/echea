@@ -25,12 +25,13 @@ enum Do {
     Set(u32, f32),
     Bend(f32),
     Wheel(f32),
+    Pressure(f32),
     /// Moves one note along a line of this many samples.
     Slide(u32, NoteControl, (f32, f32), f32),
     Cut,
     Use(Option<Recordings>),
 }
-use Do::{Bend, Cut, Off, On, Set, Slide, Use, Wheel};
+use Do::{Bend, Cut, Off, On, Pressure, Set, Slide, Use, Wheel};
 
 type Sides = (Vec<f32>, Vec<f32>);
 
@@ -71,6 +72,7 @@ fn run(device: &mut Recorded, block: usize, events: &[(usize, Do)], frames: usiz
                 },
                 Bend(amount) => DeviceEvent::Bend { amount },
                 Wheel(amount) => DeviceEvent::Wheel { amount },
+                Pressure(amount) => DeviceEvent::Pressure { amount },
                 Slide(key, control, (from, to), samples) => DeviceEvent::MoveNote {
                     key: NoteKey(key),
                     control,
@@ -596,6 +598,91 @@ fn a_note_moves_by_itself() {
     assert!((found - 700.0).abs() < 0.1, "{found}");
     assert!((peak(&heard(NoteControl::Loudness, 1.0)) - 0.5).abs() < 1e-3);
     assert!(is_silent(&heard(NoteControl::Loudness, -1.0)));
+}
+
+/// A steady tone of 1,000 Hz at its own key, and the same without a loop.
+fn tone(loops: bool) -> Do {
+    let sound = sine(1.0 / 48.0, 0.5, 48_000);
+    let repeat = loops.then_some((24_000, 48_000));
+    all([recording(
+        recorded::prepare(48_000, sound, None, repeat).unwrap(),
+        60,
+    )])
+}
+
+/// How hard the whole keyboard is pressed, and how hard only key 1.
+const PRESSES: [fn(f32) -> Do; 2] = [Pressure, |amount| {
+    Slide(1, NoteControl::Pressure, (amount, amount), 0.0)
+}];
+
+#[test]
+fn pressing_harder_gives_a_sound_that_goes_on_a_vibrato() {
+    let note = [(0, tone(true)), (0, On(1, 60, 127))];
+    let still = hear(&note, 40_000);
+    for press in PRESSES {
+        for (amount, most) in [(1.0, 50.0), (0.5, 25.0)] {
+            let heard = hear(&[&note[..], &[(0, press(amount))]].concat(), 40_000);
+            // It goes round once in 9,600 samples.
+            for (middle, sign) in [(21_600, 1.0), (26_400, -1.0)] {
+                let part = &heard[middle - 500..middle + 500];
+                let found = cents(pitch_of(part, 48_000.0), 1_000.0);
+                assert!((found - sign * most).abs() < 2.0, "{amount}: {found}");
+            }
+        }
+        // Without any, it is exactly as it was.
+        let none = [&note[..], &[(0, press(0.0)), (9_000, press(0.0))]].concat();
+        assert!(hear(&none, 40_000) == still);
+    }
+}
+
+#[test]
+fn pressing_harder_leaves_a_struck_sound_alone() {
+    let note = [(0, tone(false)), (0, On(1, 60, 127))];
+    let still = hear(&note, 40_000);
+    for press in PRESSES {
+        let pressed = [&note[..], &[(500, press(1.0))]].concat();
+        assert!(hear(&pressed, 40_000) == still);
+    }
+}
+
+#[test]
+fn a_pressed_key_leaves_the_other_notes_alone() {
+    let others = [(0, tone(true)), (0, On(2, 64, 100))];
+    let alone = hear(&others, 20_000);
+    // The pressed note is silent, so that only the other is heard.
+    let pressed = [
+        (0, On(1, 60, 100)),
+        (0, Slide(1, NoteControl::Loudness, (-1.0, -1.0), 0.0)),
+        (0, PRESSES[1](1.0)),
+    ];
+    assert!(hear(&[&others[..], &pressed].concat(), 20_000) == alone);
+}
+
+#[test]
+fn pressure_does_not_click_and_stays_while_a_note_fades() {
+    // Not the key of the recording itself: leaving that, each bend begins with a change of
+    // level of about 0.2 dB, as one of the pitch wheel does too.
+    let note = [(0, tone(true)), (0, On(1, 62, 127))];
+    // Without a jump, the line through three samples bends no more than that of a pure tone.
+    let sharpest = |heard: &[f32]| {
+        let bends = heard[1_000..].windows(3);
+        let bends = bends.map(|w| f64::from(w[0] - 2.0 * w[1] + w[2]).abs());
+        bends.fold(0.0, f64::max)
+    };
+    let usual = sharpest(&hear(&note, 20_000));
+    for press in PRESSES {
+        let places = (2_000..20_000).step_by(701).enumerate();
+        let presses = places.map(|(i, at)| (at, press([1.0, 0.0][i % 2])));
+        let events: Vec<_> = note.iter().cloned().chain(presses).collect();
+        let most = sharpest(&hear(&events, 20_000));
+        assert!(most < usual * 1.15, "{most} {usual}");
+
+        let fades = [(100, press(1.0)), (9_000, Off(1))];
+        let fades = [&note[..], &[(0, Set(RELEASE, 2_000.0))], &fades].concat();
+        let kept = hear(&fades, 20_000);
+        let let_go = [&fades[..], &[(9_000, press(0.0))]].concat();
+        assert!(hear(&let_go, 20_000) == kept);
+    }
 }
 
 #[test]

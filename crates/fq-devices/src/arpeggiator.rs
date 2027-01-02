@@ -321,8 +321,10 @@ impl Arpeggiator {
                 }
             }
             // These go straight to the instrument.
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::MoveNote { .. } => {
-            }
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Pressure { .. }
+            | DeviceEvent::MoveNote { .. } => {}
         }
     }
 

@@ -13,9 +13,10 @@
 //! The metronome is one more player and channel, while it is on or counts in. A file that is
 //! being heard before it is used has some nodes of its own. See [`file`](crate::file).
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
@@ -34,6 +35,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
+use fq_engine::swell::Pedals;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -160,6 +162,7 @@ pub(crate) fn playback_with(
         old_news: VecDeque::new(),
         failed: Vec::new(),
         watched: None,
+        pedals: TrackPedals::new(),
     };
     Playback {
         engine,
@@ -236,7 +239,13 @@ pub struct Band {
     failed: Vec<(Option<TrackId>, String)>,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// Where the volume and expression pedals of each track were left.
+    pedals: TrackPedals,
 }
+
+/// Where the volume and expression pedals of each track were left. A new band can carry on from
+/// those of the last one.
+pub type TrackPedals = BTreeMap<TrackId, Arc<Pedals>>;
 
 /// A sound that is being tried, and what still has to be played.
 struct Audition {
@@ -924,8 +933,20 @@ impl Band {
         // The metronome belongs to no song.
         let tracks = self.members.iter_mut().filter(|m| m.track.is_some());
         tracks.for_each(|member| member.replaced = true);
+        // Each song starts at full level.
+        self.pedals.clear();
         // The new tracks have nothing to do with a fault in the old ones.
         self.failed.retain(|(track, _)| track.is_none());
+    }
+
+    /// Where the pedals of each track were left.
+    pub fn pedals(&self) -> &TrackPedals {
+        &self.pedals
+    }
+
+    /// Carries on from there. Only for a new band, before its first update.
+    pub fn set_pedals(&mut self, pedals: TrackPedals) {
+        self.pedals = pedals;
     }
 
     /// Turns the metronome on or off. The next [`update`](Self::update) sends it. It is no
@@ -1430,12 +1451,15 @@ impl Band {
     ) -> Member {
         let rate = self.sample_rate.into();
         let (most, conductor) = (self.max_frames, &self.conductor);
-        let (player, player_controls) = if track.is_some() && kind != Track::RACK {
+        let (mut player, player_controls) = if track.is_some() && kind != Track::RACK {
             let notes = Box::new(Arpeggiator::new());
             Player::with_note_device(rate, most, device, notes, conductor)
         } else {
             Player::with_conductor(rate, most, device, conductor)
         };
+        if let Some(track) = track {
+            player.follow_pedals(Arc::clone(self.pedals.entry(track).or_default()));
+        }
         let note_device = player_controls.note_descriptor();
         let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
@@ -2154,6 +2178,7 @@ mod tests {
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. }
                     | DeviceEvent::Cut => {}
                 }
