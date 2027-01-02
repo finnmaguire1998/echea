@@ -110,6 +110,7 @@ impl<O: Output> Studio<O> {
         self.instruments
             .set_words(&mut self.tree, &kept.words, &mut services);
         self.search_files();
+        self.show_parts();
         self.show_rail();
     }
 

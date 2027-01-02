@@ -511,7 +511,6 @@ impl Instruments {
             .show(searches, tab);
     }
 
-    /// Replaces the words in the search box, and shows what matches them.
     pub fn part_list(&self) -> WidgetId {
         self.parts
     }
@@ -535,6 +534,7 @@ impl Instruments {
         panel.expect("this widget is the panel").parts = count;
     }
 
+    /// Replaces the words in the search box, and shows what matches them.
     pub fn set_words(&mut self, tree: &mut Tree, words: &str, services: &mut Services) {
         tree.change::<TextField>(self.field, services, |field, ctx| {
             field.set_text(words, ctx);

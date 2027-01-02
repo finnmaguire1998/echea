@@ -98,6 +98,7 @@ impl<O: Output> Studio<O> {
                     self.tree.clear_focus(&mut services);
                     self.to_panel = true;
                 }
+                self.show_parts();
                 self.search_files();
                 self.show_rail();
             }
@@ -385,6 +386,8 @@ impl<O: Output> Studio<O> {
             PhraseOn::Sound(Box::new(tried(song, item)))
         };
         let phrase = phrases::phrase(item.category);
+        self.stop_part();
+        let song = self.history.song();
         self.sound.play_phrase(item.id, phrase, on, song);
     }
 

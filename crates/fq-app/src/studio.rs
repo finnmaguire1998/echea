@@ -1251,7 +1251,7 @@ impl<O: Output> Studio<O> {
             return self.cancel_drag(text);
         }
         if escape && !outcome.used && !self.pressed {
-            if self.is_previewing() {
+            if self.is_previewing() || self.hears_part() {
                 self.silence();
                 return true;
             }
@@ -2027,6 +2027,7 @@ impl<O: Output> Studio<O> {
         // The list is told, but what it answers is not heard here.
         self.dragged = None;
         self.cancel_file_drag();
+        self.cancel_part_drag();
         self.effect_drag = None;
         self.tracks.list.show_drop(&mut self.tree, None);
         let mut services = Services {

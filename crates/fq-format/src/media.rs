@@ -117,6 +117,8 @@ impl Media {
     pub(crate) fn look_in(&mut self, other: &Media) {
         let mut earlier = vec![other.clone()];
         earlier.extend(other.earlier.iter().cloned());
+        // Undo may still need the ones from before.
+        earlier.append(&mut self.earlier);
         self.earlier = earlier;
     }
 

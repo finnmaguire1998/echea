@@ -543,3 +543,19 @@ fn saving_never_puts_a_sound_back_through_a_link() {
     assert!(fs::symlink_metadata(&media).unwrap().is_symlink());
     assert_eq!(contents(&outside), []);
 }
+
+#[test]
+fn taking_sounds_from_another_project_keeps_the_earlier_folders() {
+    let folder = Folder::new();
+    let one = create(&folder.join("One.echea"), &Song::default()).unwrap();
+    let kick = one.media().add(b"kick", "wav").unwrap();
+    let other = create(&folder.join("Other.echea"), &Song::default()).unwrap();
+    let snare = other.media().add(b"snare", "wav").unwrap();
+    let mut two = create_from(&folder.join("Two.echea"), &Song::default(), Some(&one)).unwrap();
+    drop(one);
+    two.take_sounds(&song_with_sound(&snare), &other.media())
+        .unwrap();
+    // Undo can still bring back the one from before the Save As.
+    two.follow_sounds(&song_with_sound(&kick)).unwrap();
+    assert_eq!(two.media().read(&kick).unwrap(), b"kick");
+}

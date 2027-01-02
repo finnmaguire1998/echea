@@ -99,16 +99,33 @@ pub fn read(folder: &Path) -> Result<(Song, Media), &'static str> {
     Ok((opened.song, opened.media))
 }
 
+/// The small picture never needs more notes than this.
+const MOST_SHOWN: usize = 2_000;
+
 fn look(part: &Song) -> Look {
     let (_, clip, times) = part.part_of().expect("`read` checked this");
     let clip = part.clip(clip).expect("this is its clip");
-    let notes: Vec<_> = clip.notes().map(|(_, note)| note).collect();
+    // The notes as the clip plays them, with its loop and its trimmed ends.
+    let heard = clip.heard_notes();
+    let notes: Vec<_> = (times.passes())
+        .flat_map(|pass| {
+            heard.iter().filter_map(move |(_, note)| {
+                let start = note.start.max(pass.content.start);
+                let end = (note.start + note.length).min(pass.content.end);
+                (end > start).then(|| fq_model::Note {
+                    start: pass.at + (start - pass.content.start),
+                    length: end - start,
+                    ..*note
+                })
+            })
+        })
+        .take(MOST_SHOWN)
+        .collect();
     let low = notes.iter().map(|note| note.pitch).min().unwrap_or(0);
     let high = notes.iter().map(|note| note.pitch).max().unwrap_or(0);
     let length = times.length.max(1);
     let share = |ticks: i64| (ticks as f64 / length as f64) as f32;
-    let shown = notes.iter().filter(|note| note.start < length);
-    let shown = shown.map(|note| {
+    let shown = notes.iter().map(|note| {
         let above = f32::from(note.pitch - low) / f32::from((high - low).max(1));
         [share(note.start), share(note.length), above]
     });
@@ -142,10 +159,24 @@ pub fn rename(folder: &Path, name: &str) -> Result<PathBuf, String> {
         return Ok(folder.to_owned());
     }
     let parts = folder.parent().unwrap_or(Path::new("."));
-    let new = free_folder(parts, name);
+    let new = match only_the_capitals_change(parts, folder, name) {
+        true => parts.join(format!("{name}.{EXTENSION}")),
+        false => free_folder(parts, name),
+    };
     let renamed = fs::rename(folder, &new);
     renamed.map_err(|error| format!("The part could not be renamed. {error}."))?;
     Ok(new)
+}
+
+/// Whether the new name is the part's own in other capitals. A Mac sees one name there, so the
+/// part must not count as being in its own way.
+fn only_the_capitals_change(parts: &Path, folder: &Path, name: &str) -> bool {
+    let wanted = format!("{name}.{EXTENSION}");
+    let taken = fs::read_dir(parts).into_iter().flatten().flatten();
+    name_of(folder).to_lowercase() == name.to_lowercase()
+        && !taken
+            .map(|entry| entry.file_name())
+            .any(|found| found == wanted.as_str())
 }
 
 /// The sound of a part at this tempo, with its own instrument and effects, and its end
@@ -265,6 +296,10 @@ mod tests {
         for _ in 0..2_000 {
             let mut bytes = whole.clone();
             for _ in 0..1 + below(4) {
+                // One cut short and then shortened again can be empty.
+                if bytes.is_empty() {
+                    break;
+                }
                 let at = below(bytes.len());
                 match below(4) {
                     0 => bytes[at] = below(256) as u8,
@@ -280,6 +315,25 @@ mod tests {
                 read(&kept).unwrap();
             }
         }
+        fs::remove_dir_all(&parts).unwrap();
+    }
+
+    #[test]
+    fn the_picture_shows_the_notes_as_the_part_plays_them() {
+        let parts = folder("looped");
+        let mut looped = part();
+        let (_, clip, times) = looped.part_of().unwrap();
+        let longer = fq_model::ClipTimes {
+            length: times.length * 2,
+            ..times
+        };
+        let track = looped.tracks().next().unwrap().0;
+        let placed = fq_model::Command::ChangeClip(clip, track, longer);
+        looped.apply(placed).unwrap();
+        let kept = keep(&parts, "Beat", &looped, &nowhere()).unwrap();
+        let look = list(&parts).remove(0).look.unwrap();
+        assert_eq!(look.notes.len(), 4, "{kept:?}");
+        assert!(look.notes[2][0] >= 0.5);
         fs::remove_dir_all(&parts).unwrap();
     }
 

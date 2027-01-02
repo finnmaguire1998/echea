@@ -550,6 +550,8 @@ impl<O: Output> Studio<O> {
 
     /// Stops the file that is heard, and any that is still to be.
     pub(super) fn silence(&mut self) {
+        // A kept part too, also one that is not ready yet.
+        self.stop_part();
         self.browser.preview.stop();
         self.sound.stop_file(self.history.song());
     }

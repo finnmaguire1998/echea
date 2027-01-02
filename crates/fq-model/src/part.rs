@@ -10,7 +10,9 @@ impl Song {
         let track = self.track(self.track_of(clip)?)?;
         let mut kept = self.clip(clip)?.clone();
         kept.times.start = 0;
-        let kept = kept.with_key(Some(self.key_of(clip)));
+        // With no key anywhere, it goes on following the song it is in.
+        let key = self.key_of(clip).map(Some).or(kept.own_key());
+        let kept = kept.with_key(key);
         let mut track = track.clone();
         track.clips = vec![(clip, kept)];
         track.info.muted = false;
@@ -116,5 +118,12 @@ mod tests {
         assert_eq!(notes.len(), 4);
         song.apply(undo).unwrap();
         assert_eq!(song, before);
+    }
+
+    #[test]
+    fn a_part_from_a_song_with_no_key_follows_the_key_of_the_next_one() {
+        let part = kept_song().part(CLIP).unwrap();
+        let (_, clip, _) = part.part_of().unwrap();
+        assert_eq!(part.clip(clip).unwrap().own_key(), None);
     }
 }

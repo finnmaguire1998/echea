@@ -477,3 +477,52 @@ fn a_part_uses_the_tempo_of_the_song_it_goes_into() {
     t.redraw();
     assert_eq!(t.studio.song().tempo(), Tempo::new(90.0).unwrap());
 }
+
+#[test]
+fn a_part_on_its_way_never_plays_after_escape_or_in_another_song() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.a_synth_beat();
+    t.choose_clip(t.a_clip());
+    t.keep_as("Beat");
+    let play = t.part_point(0, Part::Play);
+    t.click_point(play);
+    assert!(t.studio.part_is_coming());
+    t.key(Key::Escape);
+    assert_eq!(t.studio.part_heard(), None::<&Path>);
+    assert!(!t.studio.part_is_coming());
+
+    let play = t.part_point(0, Part::Play);
+    t.click_point(play);
+    t.empty_song();
+    assert_eq!(t.studio.part_heard(), None::<&Path>);
+    assert!(!t.studio.part_is_coming());
+}
+
+#[test]
+fn hiding_the_panel_stops_a_part() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.a_synth_beat();
+    t.choose_clip(t.a_clip());
+    t.keep_as("Beat");
+    let play = t.part_point(0, Part::Play);
+    t.click_point(play);
+    t.do_it(ActionId::Instruments);
+    t.redraw();
+    assert_eq!(t.studio.part_heard(), None::<&Path>);
+}
+
+#[test]
+fn emptying_the_search_box_brings_every_part_back() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.a_synth_beat();
+    t.choose_clip(t.a_clip());
+    t.keep_as("Beat");
+    t.look_for("zzz");
+    assert_eq!(t.part_names(), Vec::<String>::new());
+    t.key(Key::Escape);
+    t.redraw();
+    assert_eq!(t.part_names(), ["Beat"]);
+}

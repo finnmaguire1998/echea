@@ -170,6 +170,8 @@ impl<O: Output> Studio<O> {
             return false;
         }
         self.finish_renaming(true);
+        // The box is in the main window.
+        self.bring_main();
         self.parts.back = self.tree.focused();
         let (purpose, words) = match naming {
             Naming::Keep(..) => (Purpose::Keep, "Keep"),
@@ -431,6 +433,13 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Forgets a part that was being dragged, and takes down what it said.
+    pub(super) fn cancel_part_drag(&mut self) {
+        if self.parts.dragged.take().is_some() {
+            self.note_message = None;
+        }
+    }
+
     /// Puts a kept part in the song as one step to undo: only its notes on a track of its
     /// kind, and otherwise a new track with everything. With no `land`, that is a new track
     /// at the start.
@@ -598,8 +607,10 @@ impl<O: Output> Studio<O> {
         } else if !self.sound.is_playing_file() {
             self.parts.heard = None;
         }
-        // Only while its tab can be seen.
-        if self.parts.heard.is_some() && self.instruments.tab(&self.tree) != INSTRUMENTS_TAB {
+        // Only while its button can be seen.
+        let shows =
+            self.shell().instruments_open() && self.instruments.tab(&self.tree) == INSTRUMENTS_TAB;
+        if self.parts.heard.is_some() && !shows {
             self.stop_part();
         }
         self.show_part_playing()
