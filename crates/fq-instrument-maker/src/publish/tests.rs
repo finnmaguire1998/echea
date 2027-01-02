@@ -7,7 +7,7 @@ use fq_model::{Command, Instrument as Played, Recorded, Recording, Song};
 use super::*;
 use crate::{
     instrument::{Change, Instrument},
-    testing::{Folder, item},
+    testing::{Folder, item, tone},
 };
 
 fn instrument() -> Instrument {
@@ -134,4 +134,43 @@ fn a_second_add_updates_it_and_a_name_in_use_is_refused() {
     assert_eq!(files(&folder.path()), before);
     assert!(add(&folder.path(), "my-3", "  ", &instrument).is_err());
     assert!(add(&folder.path(), "my-3", "Empty", &Instrument::default()).is_err());
+}
+
+#[test]
+fn a_two_sided_recording_with_decimals_cut_inside_the_sound_is_the_same_in_both() {
+    let folder = Folder::new("publish-decimals");
+    let side = |level: f32| -> Vec<f32> {
+        let one = tone(60, 0.5, level);
+        // Too fine for 16 bits.
+        one.iter().map(|sample| sample * 0.999_999).collect()
+    };
+    let audio = fq_media::Audio {
+        sample_rate: crate::testing::RATE,
+        left: side(0.5),
+        right: Some(side(0.25)),
+    };
+    let heard = fq_maker::hear(&audio).unwrap();
+    let named = fq_maker::Named::read("C4.wav");
+    let item = crate::instrument::Item::read(1, "C4.wav".into(), heard, named, audio, vec![0.5]);
+    let mut instrument = Instrument::default();
+    instrument.add(vec![std::sync::Arc::new(item.unwrap())]);
+    // Both ends in the middle of the sound, where a plain cut would click.
+    instrument.change(1, Change::Trim(5_000, 15_000));
+    add(&folder.path(), "my-1", "Cut", &instrument).unwrap();
+
+    let bytes = std::fs::read(folder.path().join("my-1/instrument/000.wav")).unwrap();
+    let audio = fq_media::read(&bytes).unwrap();
+    for side in [&audio.left, audio.right.as_ref().unwrap()] {
+        assert!(side[0].abs() < 0.001, "{}", side[0]);
+        assert!(
+            side[side.len() - 1].abs() < 0.001,
+            "{}",
+            side[side.len() - 1]
+        );
+        let step = side.windows(2).map(|two| (two[1] - two[0]).abs());
+        assert!(step.fold(0.0, f32::max) < 0.05);
+    }
+    let here = rendered(instrument.song(), instrument.sounds());
+    let (song, sounds) = as_echea_has_it(&folder.path(), "my-1");
+    assert!(here == rendered(song, sounds), "they differ");
 }

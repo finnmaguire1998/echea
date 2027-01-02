@@ -12,7 +12,7 @@ use fq_format::pack::{self, OwnZone, PackError};
 use fq_media::{LongAudio, Samples};
 use fq_model::{Recording, SoundFile};
 
-use crate::instrument::Row;
+use crate::instrument::{Row, part_of};
 
 #[cfg(test)]
 mod tests;
@@ -149,26 +149,25 @@ impl Part {
         (self.range.1 - self.range.0) as u64 * sample * channels
     }
 
-    /// Its samples as they are, so that Echea plays exactly what is played here.
+    /// The same samples as are played here, so that Echea plays exactly what is played here.
     fn zone(&self) -> io::Result<OwnZone> {
-        let (start, end) = self.range;
         let rate = self.audio.sample_rate;
         let mut sound = Vec::new();
-        match (&self.audio.left, &self.audio.right) {
+        match part_of(&self.audio, self.range) {
             (Samples::Whole(left), right) => {
-                let right = match right {
-                    Some(Samples::Whole(right)) => Some(&right[start..end]),
-                    // Both sides are always stored in the same way.
+                // Both sides are always stored in the same way.
+                let right = match &right {
+                    Some(Samples::Whole(right)) => Some(&right[..]),
                     _ => None,
                 };
-                fq_format::wav::write_16_bits(&mut sound, rate, &left[start..end], right)?;
+                fq_format::wav::write_16_bits(&mut sound, rate, &left, right)?;
             }
             (Samples::Decimal(left), right) => {
-                let right = match right {
-                    Some(Samples::Decimal(right)) => Some(&right[start..end]),
+                let right = match &right {
+                    Some(Samples::Decimal(right)) => Some(&right[..]),
                     _ => None,
                 };
-                fq_format::wav::write_decimals(&mut sound, rate, &left[start..end], right)?;
+                fq_format::wav::write_decimals(&mut sound, rate, &left, right)?;
             }
         }
         Ok(OwnZone {

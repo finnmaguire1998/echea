@@ -1305,7 +1305,8 @@ impl Screen {
     fn refresh(&mut self) {
         let rows = self.instrument.rows();
         let range = Range::with(rows.iter().map(|row| row.placed.key));
-        let loudest = rows.iter().map(Row::loudness_db);
+        // As found, so that every line moves with its own loudness, the loudest one too.
+        let loudest = rows.iter().map(|row| row.cut.loudness_db);
         let loudest = loudest.fold(f32::NEG_INFINITY, f32::max);
         let lines: Vec<_> = rows
             .iter()
@@ -1327,7 +1328,7 @@ impl Screen {
                 share: span.share,
                 soft: span.soft,
                 ask: !row.placed.sure,
-                level: (1.0 + (row.loudness_db() - loudest) / 30.0).clamp(0.0, 1.0),
+                level: (0.6 + (row.loudness_db() - loudest) / 30.0).clamp(0.0, 1.0),
                 lit: false,
             })
         });

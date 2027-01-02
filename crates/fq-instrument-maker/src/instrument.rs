@@ -80,16 +80,9 @@ impl Cut {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let frames = audio.left.len() as u64;
         let (start, end) = inside(start, end, frames);
-        let range = start as usize..end as usize;
-        let part = |side: &Samples| -> Vec<f32> {
-            match side {
-                Samples::Whole(samples) => Samples::Whole(samples[range.clone()].to_vec()),
-                Samples::Decimal(samples) => Samples::Decimal(samples[range.clone()].to_vec()),
-            }
-            .into_decimals()
-        };
-        let left = part(&audio.left);
-        let right = audio.right.as_ref().map(part);
+        let (left, right) = part_of(audio, (start as usize, end as usize));
+        let left = left.into_decimals();
+        let right = right.map(Samples::into_decimals);
         let loudness = fq_maker::loudness_db(&left, right.as_deref(), audio.sample_rate);
         let sound = recorded::prepare(audio.sample_rate, left, right, None)?;
         Some(Self {
@@ -110,6 +103,42 @@ impl Cut {
     fn file(&self) -> String {
         format!("{:016x}.wav", self.number)
     }
+}
+
+/// How long it takes to fade in or out at an end that was cut.
+const FADE_SECONDS: f64 = 0.002;
+
+/// The samples from `start` up to `end`, as the app plays them and as it gives them to Echea.
+/// An end that is inside the sound fades, so that it does not click.
+pub fn part_of(audio: &LongAudio, (start, end): (usize, usize)) -> (Samples, Option<Samples>) {
+    let fade = (f64::from(audio.sample_rate) * FADE_SECONDS) as usize;
+    let fade = fade.min((end - start) / 2);
+    let level = |place: usize| (place as f32 + 0.5) / fade as f32;
+    let part = |side: &Samples| {
+        let mut part = match side {
+            Samples::Whole(samples) => Samples::Whole(samples[start..end].to_vec()),
+            Samples::Decimal(samples) => Samples::Decimal(samples[start..end].to_vec()),
+        };
+        // The places to fade, each with how far it is from its end.
+        let first = (0..fade).filter(|_| start > 0).map(|i| (i, i));
+        let frames = match side {
+            Samples::Whole(samples) => samples.len(),
+            Samples::Decimal(samples) => samples.len(),
+        };
+        let last = (0..fade).filter(|_| end < frames);
+        let last = last.map(|i| (end - start - 1 - i, i));
+        for (place, from_end) in first.chain(last) {
+            let level = level(from_end);
+            match &mut part {
+                Samples::Whole(samples) => {
+                    samples[place] = (f32::from(samples[place]) * level).round() as i16;
+                }
+                Samples::Decimal(samples) => samples[place] *= level,
+            }
+        }
+        part
+    };
+    (part(&audio.left), audio.right.as_ref().map(part))
 }
 
 fn inside(start: u64, end: u64, frames: u64) -> (u64, u64) {

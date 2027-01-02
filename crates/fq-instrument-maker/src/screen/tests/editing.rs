@@ -238,3 +238,23 @@ fn changing_a_note_that_sounds_makes_no_click() {
         .fold(0.0, f32::max);
     assert!(most < 0.1, "a step of {most}");
 }
+
+#[test]
+fn the_line_of_the_loudest_recording_moves_too() {
+    // Only one, so it is the loudest.
+    let (mut shown, _device, _folder) = with(&four()[..1], "line", FIRST);
+    let id = shown.screen.chosen.unwrap();
+    let line = |shown: &Shown| {
+        let map = shown.screen.tree.get::<Map>(shown.screen.ids.map);
+        map.unwrap().level(id).unwrap()
+    };
+    let found = line(&shown);
+    shown.screen.change(Change::Gain(6.0));
+    let up = line(&shown);
+    shown.screen.change(Change::Gain(-6.0));
+    assert!(
+        up > found && line(&shown) < found,
+        "{found} {up} {}",
+        line(&shown)
+    );
+}

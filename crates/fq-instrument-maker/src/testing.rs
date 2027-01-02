@@ -49,7 +49,7 @@ impl Output for Pretend {
     fn shutdown(&mut self) {}
 }
 
-const RATE: u32 = 48_000;
+pub const RATE: u32 = 48_000;
 
 /// A tone at this key, this many seconds long.
 pub fn sine(key: u8, seconds: f32) -> Vec<f32> {
