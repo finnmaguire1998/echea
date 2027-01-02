@@ -17,6 +17,7 @@ The first version. It runs on macOS.
 - Before an export, see a short list of what may be wrong, such as a forgotten solo or a muted track.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
+- Keep a song's words with it, tap each line in as it plays, and read them large as it goes.
 - Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 
 ### Instruments and sounds
@@ -64,6 +65,7 @@ The first version. It runs on macOS.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
+- What an edit changed glides or fades into place, so you can follow it.
 
 ### The app
 

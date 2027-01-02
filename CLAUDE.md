@@ -76,6 +76,8 @@ Which rules apply depends on one setting that only the project owner can change:
 
 Under both, an agent that did not write a pull request reviews it. Use the `pr-reviewer` agent, and post its verdict on the pull request, because a hook refuses the merge without it. Changes to audio crates also need the `realtime-audio-reviewer` agent. The session that wrote a pull request merges it. Merge one at a time. Squash-merge every pull request. Name each issue in the message and keep the sign-off and co-author lines. Write the message yourself, following "Writing in public". A changed hook takes effect only once the main checkout has been updated, even for sessions in other worktrees.
 
+**Ticks and gaps.** Before merging, check each acceptance criterion of the ticket. If one is not met, write `Part of #N` instead of `Closes #N`, in the pull request and in the squash message, and draft the gap as a sub-issue for the project owner to approve. After merging, tick the criteria that were met. "Tracking acceptance criteria" in `CONTRIBUTING.md` has the rule.
+
 ### Once GitHub requires the `App` check
 
 A pull request merges when `App` has passed for its latest commit and its reviews have passed. It needs no run on a Mac, no permission prompt and no separate yes from the project owner.
