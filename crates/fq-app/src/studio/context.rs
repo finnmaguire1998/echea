@@ -325,7 +325,9 @@ impl<O: Output> Studio<O> {
                     menu.add(name, Does::Change(choice), track(choice), can(choice));
                 };
                 let rename = track(Choice::Rename);
-                menu.add("Rename", Does::Rename, rename, true);
+                // There is nowhere to type without the list.
+                let listed = self.tracks.list.is_shown(&self.tree);
+                menu.add("Rename", Does::Rename, rename, listed);
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
                 let empty = "Duplicate without clips";
                 item(&mut menu, Choice::DuplicateEmpty, empty);

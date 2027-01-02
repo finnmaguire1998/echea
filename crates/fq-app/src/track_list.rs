@@ -370,7 +370,12 @@ impl TrackList {
         let names = self.infos.iter().map(|info| info.name.clone()).collect();
         let menu = tree.get_mut::<TrackMenu>(self.strip_menu);
         let menu = menu.expect("this widget is a menu");
-        menu.show(names, self.chosen);
+        let chosen = song.tracks().nth(self.chosen);
+        menu.show(
+            names,
+            self.chosen,
+            chosen.is_some_and(|(_, t)| t.is_locked()),
+        );
         let rows = tree.get_mut::<Rows>(self.rows_area);
         let rows = rows.expect("this widget holds the rows");
         rows.colors = self.infos.iter().map(|info| info.color).collect();
@@ -422,6 +427,10 @@ impl TrackList {
         let mut rows = self.rows.iter().enumerate().take(self.infos.len());
         if let Some((place, _)) = rows.find(|(_, row)| row.name == hit) {
             return Some(TrackPointed::Track(place));
+        }
+        // The name of the chosen track, where there is no room for the list.
+        if hit == self.strip_menu {
+            return Some(TrackPointed::Track(self.chosen));
         }
         if hit != self.rows_area || !self.is_shown(tree) {
             return None;

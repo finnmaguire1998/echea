@@ -247,3 +247,24 @@ fn the_mouse_cannot_move_a_locked_clip_or_change_its_notes() {
     t.drag(from, to);
     assert_eq!(*t.studio.song(), before);
 }
+
+#[test]
+fn the_smallest_window_has_the_menu_of_the_track_on_its_name() {
+    let mut t = two_tracks();
+    let (w, h) = crate::SMALLEST_WINDOW;
+    t.size = Size::new(w, h);
+    t.studio.layout(t.size, &mut t.text);
+    let [strip, _] = t.studio.tracks.list.strip();
+    let name = t.studio.tree.rect(strip);
+    let point = [name.x + name.w / 2.0, name.y + name.h / 2.0];
+    t.secondary(point);
+    assert!(
+        names(&t).contains(&"(Rename)".to_owned()),
+        "no list to type in"
+    );
+    t.choose_context("Lock");
+    assert!(t.studio.song().track(first(&t)).unwrap().is_locked());
+    t.secondary(point);
+    t.choose_context("Unlock");
+    assert!(!t.studio.song().track(first(&t)).unwrap().is_locked());
+}
