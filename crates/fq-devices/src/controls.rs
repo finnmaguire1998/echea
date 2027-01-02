@@ -30,7 +30,8 @@ pub const FOLLOW_PITCH: ParameterId = ParameterId(32);
 pub const SHAPE_AMOUNT: ParameterId = ParameterId(33);
 /// One of [`PANEL_CHOICES`], as for each of the other three panels.
 pub const FILTER_PANEL: ParameterId = ParameterId(34);
-/// Which waves go through the filter. One of [`WAVE_CHOICES`]. While Wave 2 is off, both count.
+/// Which waves go through the filter. One of [`WAVE_CHOICES`]. While Waves 3 and 4 are not
+/// added and Wave 2 is off, every wave counts.
 pub const FILTER_WAVES: ParameterId = ParameterId(35);
 pub const FILTER_ATTACK: ParameterId = ParameterId(40);
 pub const FILTER_DECAY: ParameterId = ParameterId(41);
@@ -62,6 +63,17 @@ pub const TOUCH_BRIGHTNESS: ParameterId = ParameterId(81);
 pub const SPREAD: ParameterId = ParameterId(90);
 pub const OUTPUT_LEVEL: ParameterId = ParameterId(91);
 pub const SPREAD_PANEL: ParameterId = ParameterId(92);
+pub const WAVE_3: ParameterId = ParameterId(100);
+pub const TUNING_3: ParameterId = ParameterId(101);
+pub const FINE_3: ParameterId = ParameterId(102);
+pub const LEVEL_3: ParameterId = ParameterId(103);
+/// Whether Wave 3 is there, and sounds. One of [`WAVE_STATES`].
+pub const WAVE_3_STATE: ParameterId = ParameterId(104);
+pub const WAVE_4: ParameterId = ParameterId(110);
+pub const TUNING_4: ParameterId = ParameterId(111);
+pub const FINE_4: ParameterId = ParameterId(112);
+pub const LEVEL_4: ParameterId = ParameterId(113);
+pub const WAVE_4_STATE: ParameterId = ParameterId(114);
 
 /// Values of the choice of each panel. With the first two, the panel's controls play. With the
 /// others, the synth sounds as if the panel were not there.
@@ -70,10 +82,19 @@ pub const PANEL_ON: f32 = 1.0;
 pub const PANEL_OFF: f32 = 2.0;
 pub const PANEL_REMOVED: f32 = 3.0;
 
-/// Values of which waves a panel changes.
-pub const BOTH_WAVES: f32 = 0.0;
+/// The most waves that a sound can have.
+pub const MOST_WAVES: usize = 4;
+
+/// Values of which waves a panel changes. Any other is a sum: 1 for Wave 1, 2 for Wave 2,
+/// 4 for Wave 3 and 8 for Wave 4.
+pub const EVERY_WAVE: f32 = 0.0;
 pub const ONLY_WAVE_1: f32 = 1.0;
 pub const ONLY_WAVE_2: f32 = 2.0;
+
+/// Values of whether Wave 3 or 4 is there.
+pub const WAVE_NOT_ADDED: f32 = 0.0;
+pub const WAVE_ON: f32 = 1.0;
+pub const WAVE_OFF: f32 = 2.0;
 
 const WAVES: [&str; 4] = ["Sine", "Triangle", "Saw", "Square"];
 const LFO_WAVES: [&str; 4] = ["Sine", "Triangle", "Falling", "Square"];
@@ -82,8 +103,28 @@ const SWEEP_WAVES: [&str; 5] = ["As Movement", "Sine", "Triangle", "Falling", "S
 /// Permanent.
 const PANEL_CHOICES: [&str; 4] = ["As the controls say", "On", "Off", "Removed"];
 
+/// Permanent. Each place is the sum of its waves, where 0 is every wave.
+const WAVE_CHOICES: [&str; 16] = [
+    "Every wave",
+    "Wave 1",
+    "Wave 2",
+    "Waves 1 and 2",
+    "Wave 3",
+    "Waves 1 and 3",
+    "Waves 2 and 3",
+    "Waves 1, 2 and 3",
+    "Wave 4",
+    "Waves 1 and 4",
+    "Waves 2 and 4",
+    "Waves 1, 2 and 4",
+    "Waves 3 and 4",
+    "Waves 1, 3 and 4",
+    "Waves 2, 3 and 4",
+    "Waves 1, 2, 3 and 4",
+];
+
 /// Permanent.
-const WAVE_CHOICES: [&str; 3] = ["Both waves", "Wave 1", "Wave 2"];
+const WAVE_STATES: [&str; 3] = ["Not added", "On", "Off"];
 
 const PANEL_HELP: &str = "Whether this part of the synth shapes the sound.";
 
@@ -91,7 +132,7 @@ const PANEL_HELP: &str = "Whether this part of the synth shapes the sound.";
 pub(crate) const BEND_RANGE_HELP: &str = "How far the pitch wheel bends notes, up and down.";
 
 /// How many controls there are.
-pub(crate) const COUNT: usize = 47;
+pub(crate) const COUNT: usize = 57;
 
 pub(crate) struct Control {
     pub(crate) id: ParameterId,
@@ -161,7 +202,7 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
     control(MOVEMENT, "Simple", "Movement", number("%", -100.0, 100.0, 0.0, Linear, 20.0),
         "Still, to wobbling and alive."),
     control(THICKNESS, "Simple", "Thickness", number("%", -100.0, 100.0, 0.0, Linear, 20.0),
-        "One thin wave, to two rich ones."),
+        "One thin wave, to two rich ones. It changes Wave 2."),
     control(WIDTH, "Simple", "Width", number("%", -100.0, 100.0, 0.0, Linear, 20.0),
         "In the middle, to spread between the speakers."),
     control(WAVE_1, "Wave 1", "Wave", Kind::Choice(&WAVES, 2),
@@ -182,6 +223,26 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "How loud this wave is. The lowest setting is silent."),
     control(WAVE_2_ON, "Wave 2", "On", Kind::Switch(true),
         "Whether this wave sounds."),
+    control(WAVE_3, "Wave 3", "Wave", Kind::Choice(&WAVES, 0),
+        "The basic character of this wave. Sine is the plainest, and saw the brightest."),
+    control(TUNING_3, "Wave 3", "Tuning", number("semitones", -24.0, 24.0, -12.0, Linear, 20.0),
+        "Moves this wave up or down in semitones. 12 is an octave."),
+    control(FINE_3, "Wave 3", "Fine tuning", number("cents", -100.0, 100.0, 0.0, Linear, 20.0),
+        "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
+    control(LEVEL_3, "Wave 3", "Level", number("dB", -60.0, 0.0, -6.0, Linear, 20.0),
+        "How loud this wave is. The lowest setting is silent."),
+    control(WAVE_3_STATE, "Wave 3", "State", Kind::Choice(&WAVE_STATES, 0),
+        "Whether this wave is part of the sound, and whether it sounds."),
+    control(WAVE_4, "Wave 4", "Wave", Kind::Choice(&WAVES, 2),
+        "The basic character of this wave. Sine is the plainest, and saw the brightest."),
+    control(TUNING_4, "Wave 4", "Tuning", number("semitones", -24.0, 24.0, 12.0, Linear, 20.0),
+        "Moves this wave up or down in semitones. 12 is an octave."),
+    control(FINE_4, "Wave 4", "Fine tuning", number("cents", -100.0, 100.0, 0.0, Linear, 20.0),
+        "Moves this wave by a small part of a semitone. A slight difference between the waves sounds richer."),
+    control(LEVEL_4, "Wave 4", "Level", number("dB", -60.0, 0.0, -12.0, Linear, 20.0),
+        "How loud this wave is. The lowest setting is silent."),
+    control(WAVE_4_STATE, "Wave 4", "State", Kind::Choice(&WAVE_STATES, 0),
+        "Whether this wave is part of the sound, and whether it sounds."),
     control(CUTOFF, "Filter", "Cutoff", number("Hz", 20.0, 20000.0, 2500.0, Exponential, 20.0),
         "The filter takes away what is higher than this. Lower is darker."),
     control(RESONANCE, "Filter", "Resonance", number("dB", 0.0, 24.0, 2.0, Linear, 20.0),
@@ -192,7 +253,7 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "How far the filter shape moves the cutoff during each note."),
     control(FILTER_PANEL, "Filter", "Filter panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
     control(FILTER_WAVES, "Filter", "Waves", Kind::Choice(&WAVE_CHOICES, 0),
-        "Which waves go through the filter. The other goes past it."),
+        "Which waves go through the filter. The others go past it."),
     control(FILTER_ATTACK, "Filter shape", "Attack", number("ms", 1.0, 10000.0, 2.0, Exponential, 0.0),
         "How long the filter takes to rise when a note starts."),
     control(FILTER_DECAY, "Filter shape", "Decay", number("ms", 5.0, 10000.0, 400.0, Exponential, 0.0),
@@ -238,15 +299,15 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
     control(TOUCH_BRIGHTNESS, "Touch", "Brightness", number("octaves", 0.0, 4.0, 1.0, Linear, 20.0),
         "How much darker the softest notes are."),
     control(SPREAD, "Output", "Stereo spread", number("%", 0.0, 100.0, 0.0, Linear, 20.0),
-        "Moves the two waves apart, towards the left and right speakers."),
+        "Moves the waves of each pair apart, towards the left and right speakers."),
     control(OUTPUT_LEVEL, "Output", "Level", number("dB", -60.0, 6.0, 0.0, Linear, 20.0),
         "How loud the whole synth is. The lowest setting is silent."),
     control(SPREAD_PANEL, "Output", "Spread panel", Kind::Choice(&PANEL_CHOICES, 0), PANEL_HELP),
 ];
 
 /// For each id, its place in [`CONTROLS`]. Others have a place past the end.
-static PLACES: [u8; 93] = {
-    let mut places = [u8::MAX; 93];
+static PLACES: [u8; 115] = {
+    let mut places = [u8::MAX; 115];
     let mut i = 0;
     while i < COUNT {
         places[CONTROLS[i].id.0 as usize] = i as u8;
@@ -342,6 +403,11 @@ mod tests {
     /// Written out again on purpose. Changing one of these changes saved songs.
     #[test]
     fn ids_ranges_and_defaults_are_permanent() {
+        // Each place is a sum of 1, 2, 4 and 8, for Waves 1 to 4.
+        let waves = "Every wave, Wave 1, Wave 2, Waves 1 and 2, Wave 3, Waves 1 and 3, \
+            Waves 2 and 3, Waves 1, 2 and 3, Wave 4, Waves 1 and 4, Waves 2 and 4, \
+            Waves 1, 2 and 4, Waves 3 and 4, Waves 1, 3 and 4, Waves 2, 3 and 4, \
+            Waves 1, 2, 3 and 4, 0";
         let expected = [
             (
                 1,
@@ -390,6 +456,32 @@ mod tests {
             ),
             (23, "Wave 2: Level", "-60.0 to 0.0 dB, -6.0, Linear, 20.0"),
             (24, "Wave 2: On", "switch, on"),
+            (100, "Wave 3: Wave", "Sine Triangle Saw Square, 0"),
+            (
+                101,
+                "Wave 3: Tuning",
+                "-24.0 to 24.0 semitones, -12.0, Linear, 20.0",
+            ),
+            (
+                102,
+                "Wave 3: Fine tuning",
+                "-100.0 to 100.0 cents, 0.0, Linear, 20.0",
+            ),
+            (103, "Wave 3: Level", "-60.0 to 0.0 dB, -6.0, Linear, 20.0"),
+            (104, "Wave 3: State", "Not added On Off, 0"),
+            (110, "Wave 4: Wave", "Sine Triangle Saw Square, 2"),
+            (
+                111,
+                "Wave 4: Tuning",
+                "-24.0 to 24.0 semitones, 12.0, Linear, 20.0",
+            ),
+            (
+                112,
+                "Wave 4: Fine tuning",
+                "-100.0 to 100.0 cents, 0.0, Linear, 20.0",
+            ),
+            (113, "Wave 4: Level", "-60.0 to 0.0 dB, -12.0, Linear, 20.0"),
+            (114, "Wave 4: State", "Not added On Off, 0"),
             (
                 30,
                 "Filter: Cutoff",
@@ -411,7 +503,7 @@ mod tests {
                 "Filter: Filter panel",
                 "As the controls say On Off Removed, 0",
             ),
-            (35, "Filter: Waves", "Both waves Wave 1 Wave 2, 0"),
+            (35, "Filter: Waves", waves),
             (
                 40,
                 "Filter shape: Attack",
@@ -483,7 +575,7 @@ mod tests {
                 "Movement: Movement panel",
                 "As the controls say On Off Removed, 0",
             ),
-            (65, "Movement: Waves", "Both waves Wave 1 Wave 2, 0"),
+            (65, "Movement: Waves", waves),
             (70, "Playing: One note at a time", "switch, off"),
             (71, "Playing: Glide", "0.0 to 1000.0 ms, 60.0, Linear, 0.0"),
             (72, "Playing: Always glide", "switch, off"),
@@ -532,7 +624,8 @@ mod tests {
                 ParameterKind::Switch { default: false } => "switch, off".into(),
                 ParameterKind::Switch { default: true } => "switch, on".into(),
                 ParameterKind::Choice { names, default } => {
-                    format!("{}, {default}", names.join(" "))
+                    let between = if names.len() > 5 { ", " } else { " " };
+                    format!("{}, {default}", names.join(between))
                 }
             };
             assert_eq!(text, range, "{name}");
@@ -557,7 +650,7 @@ mod tests {
                 assert_eq!(CONTROLS[i].limit(value), parameter.limit(value));
             }
         }
-        for id in [0, 7, 93, u32::MAX] {
+        for id in [0, 7, 93, 99, 105, 115, u32::MAX] {
             assert_eq!(place(ParameterId(id)), None);
         }
     }

@@ -19,7 +19,7 @@ The first version. It runs on macOS.
 
 ### Instruments and sounds
 
-- 122 synth sounds, and a synth with two waves and panels you can add.
+- 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
@@ -54,6 +54,7 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
 

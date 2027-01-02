@@ -28,6 +28,8 @@ pub enum Face {
 pub struct Tool {
     face: Face,
     label: String,
+    /// Why it does nothing now, if so.
+    refusal: Option<&'static str>,
     /// Knows when it is pressed.
     button: Button,
     shaped: Option<TextLayout>,
@@ -40,8 +42,15 @@ impl Tool {
             face,
             button: Button::new(label.as_str()),
             label,
+            refusal: None,
             shaped: None,
         }
+    }
+
+    /// Makes it faint and say why it does nothing now, or puts it back. Returns whether that is a
+    /// change.
+    pub fn refuse(&mut self, why: Option<&'static str>) -> bool {
+        std::mem::replace(&mut self.refusal, why) != why
     }
 
     fn has_words(&self) -> bool {
@@ -69,15 +78,15 @@ impl Widget for Tool {
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
         let area = ctx.rect();
-        let hovered = ctx.hovered();
+        let hovered = ctx.hovered() && self.refusal.is_none();
         let pressed = self.button.pressed(ctx);
-        if hovered || pressed > 0.0 {
+        if hovered || pressed > 0.0 && self.refusal.is_none() {
             let fill = theme
                 .control_hovered()
                 .mix(theme.control_pressed(), pressed);
             scene.fill(area, look::RADIUS, fill);
         }
-        let bright = hovered || self.face == Face::Word;
+        let bright = hovered || self.face == Face::Word && self.refusal.is_none();
         let color = if bright {
             theme.text()
         } else {
@@ -120,9 +129,13 @@ impl Widget for Tool {
     }
 
     fn help(&self) -> Option<Help> {
-        (!self.has_words()).then(|| Help {
-            name: self.label.clone(),
-            shortcut: String::new(),
+        let name = match self.refusal {
+            Some(why) => why.to_owned(),
+            None if self.has_words() => return None,
+            None => self.label.clone(),
+        };
+        Some(Help {
+            name,
             ..Help::default()
         })
     }
