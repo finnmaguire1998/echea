@@ -732,7 +732,7 @@ fn time_of_sixteen_ten_minute_sound_tracks_beside_as_many_notes() {
     let mut t = folder.start();
     t.open(project);
     t.wait_for_sounds();
-    t.resize((1_728.0, 1_700.0));
+    show_all_sixteen(&mut t);
     let (middle, worst) = drawing(&mut t);
     println!("sound: median {middle:.3} ms, worst {worst:.3} ms");
 
@@ -744,8 +744,22 @@ fn time_of_sixteen_ten_minute_sound_tracks_beside_as_many_notes() {
         t.studio
             .replace_song(Some(most_notes(repeats)), &mut t.text);
         t.studio.layout(t.size, &mut t.text);
+        show_all_sixteen(&mut t);
         let (middle, worst) = drawing(&mut t);
         println!("notes played {repeats} times: median {middle:.3} ms, worst {worst:.3} ms");
+    }
+}
+
+/// Makes the window and the timeline tall enough that every track is drawn, whole.
+fn show_all_sixteen(t: &mut Test) {
+    t.resize((1_728.0, 1_700.0));
+    t.studio.shell().move_divider(2_000.0);
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(t.studio.song().tracks().count(), Song::MOST_TRACKS);
+    for place in 0..Song::MOST_TRACKS {
+        let list = &t.studio.tracks.list;
+        let row = list.clip_area(&t.studio.tree, place, 0..BAR);
+        assert!(row.is_some_and(|row| row.h >= 40.0), "row {place}: {row:?}");
     }
 }
 
@@ -1023,7 +1037,10 @@ fn a_missing_clip_has_a_dashed_edge_and_no_waveform() {
 
 /// A saved song with a sound track for each part, which is a file of this many seconds.
 fn saved_parts(folder: &Path, parts: &[usize]) -> (PathBuf, Vec<String>) {
-    let rate = 8_000;
+    saved_parts_at(folder, 8_000, parts)
+}
+
+fn saved_parts_at(folder: &Path, rate: u32, parts: &[usize]) -> (PathBuf, Vec<String>) {
     let other = create(&folder.join("Parts.echea"), &Song::default()).unwrap();
     let mut song = Song::default();
     let mut files = Vec::new();
@@ -1236,4 +1253,27 @@ fn a_long_name_leaves_room_for_the_rest_of_the_wave_tab() {
     for (x, _, width) in after {
         assert!(x + width <= area.x + area.w, "{row:?}");
     }
+}
+
+#[test]
+fn files_above_48_khz_are_refused_when_their_samples_fill_the_timeline() {
+    let folder = Folder::new();
+    // Under 15 minutes, which at 96,000 a second is nearly all the samples there are.
+    let (project, _) = saved_parts_at(&folder.join(""), 96_000, &[290, 290, 290]);
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    let file = folder.join("High.wav");
+    fs::write(&file, wav(96_000, &vec![0.0; 40 * 96_000])).unwrap();
+    t.studio.loader.length(&file);
+    t.wait_for_sounds();
+    let point = t.under_all(0);
+    let label = t.sign_at(from_ref(&file), point);
+    assert!(
+        label.contains("files above 48 kHz count for more"),
+        "{label}"
+    );
+    t.drop_sound(&file, point);
+    assert_eq!(t.sound_clip_count(), 3);
+    assert!(t.status().contains("30 minutes"), "{}", t.status());
 }

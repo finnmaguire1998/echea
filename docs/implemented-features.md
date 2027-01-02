@@ -89,7 +89,6 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Put a sound file on the timeline: drag it there, or choose "Sound file…" from "+ Add track". A label says where it will land before you let go.
 - A clip of sound shows its waveform. Move it, also to another sound track, copy it and delete it. The Wave tab shows it in full.
 - If a clip's file is missing or damaged, the clip keeps its place, and "Find file…" brings it back.
-
 - See the whole song at a glance, with bar numbers, clips and a moving playhead.
 - Click to place the cursor. Click a clip to choose it, and double-click it to open its notes.
 - Drag the loop, or either of its ends. Hold ⌘ to ignore the grid.

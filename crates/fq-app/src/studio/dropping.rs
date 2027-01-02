@@ -19,7 +19,8 @@ use crate::{
 };
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
-pub const TOO_MUCH_ON_TIMELINE: &str = "A song can have 30 minutes of sound on its timeline.";
+pub const TOO_MUCH_ON_TIMELINE: &str =
+    "A song can have 30 minutes of sound on its timeline, and files above 48 kHz count for more.";
 /// The 30 minutes, whatever the rates of the files.
 const MOST_SECONDS: f64 = 1_800.0;
 const TOO_MANY: &str = "A song can have 128 sound files.";
@@ -279,7 +280,7 @@ impl<O: Output> Studio<O> {
             .timeline_files()
             .filter_map(|sound| sound.file.split('.').next().map(str::to_owned))
             .collect();
-        let mut seconds = 0.0;
+        let (mut seconds, mut samples) = self.timeline_size(None);
         for path in paths {
             let length = self.loader.length(path);
             if let Some(why) = self.loader.why_not(path) {
@@ -288,18 +289,18 @@ impl<O: Output> Studio<O> {
             let new = self.loader.print(path);
             if new.is_none_or(|print| counted.insert(print.to_owned())) {
                 seconds += length.unwrap_or(0.0);
+                samples += self.loader.frames(path).unwrap_or(0);
             }
         }
-        let over = self.timeline_seconds(None) + seconds > MOST_SECONDS;
-        over.then(|| TOO_MUCH_ON_TIMELINE.into())
+        over_limit(seconds, samples).then(|| TOO_MUCH_ON_TIMELINE.into())
     }
 
-    /// How much sound the timeline holds, counting each file once, and not the one that is
-    /// going.
-    fn timeline_seconds(&self, without: Option<&str>) -> f64 {
+    /// How many seconds and samples of sound the timeline holds, counting each file once,
+    /// and not the one that is going.
+    fn timeline_size(&self, without: Option<&str>) -> (f64, u64) {
         let files = self.song().timeline_files();
         let files = files.filter(|sound| Some(sound.file.as_str()) != without);
-        seconds_of(files).values().sum()
+        size_of(files)
     }
 
     /// Fails if these files, in the place of `without`, would take the timeline past 30
@@ -315,12 +316,13 @@ impl<O: Output> Studio<O> {
             .map(|sound| sound.file.as_str())
             .filter(|file| Some(*file) != without)
             .collect();
-        let new = seconds_of(new.filter(|sound| !has.contains(sound.file.as_str())));
+        let (seconds, samples) = size_of(new.filter(|sound| !has.contains(sound.file.as_str())));
         // Moving what is there adds nothing, even to a song that is over already.
-        if new.is_empty() {
+        if samples == 0 {
             return Ok(());
         }
-        let over = self.timeline_seconds(without) + new.values().sum::<f64>() > MOST_SECONDS;
+        let (held, held_samples) = self.timeline_size(without);
+        let over = over_limit(held + seconds, held_samples + samples);
         (!over).then_some(()).ok_or(EditError::TooMuchSound)
     }
 
@@ -1055,12 +1057,17 @@ pub fn silent_text(silent: &[Silent]) -> Option<String> {
     })
 }
 
-/// How long each of these files is, once for each file.
-fn seconds_of<'a>(sounds: impl Iterator<Item = &'a SoundFile>) -> BTreeMap<&'a str, f64> {
-    sounds
-        .map(|sound| {
-            let seconds = sound.frames as f64 / f64::from(sound.sample_rate.max(1));
-            (sound.file.as_str(), seconds)
-        })
-        .collect()
+/// The seconds and samples of these files, counting each file once.
+fn size_of<'a>(sounds: impl Iterator<Item = &'a SoundFile>) -> (f64, u64) {
+    let files: BTreeMap<_, _> = sounds.map(|sound| (&sound.file, sound)).collect();
+    files.values().fold((0.0, 0), |(seconds, samples), sound| {
+        let long = sound.frames as f64 / f64::from(sound.sample_rate.max(1));
+        (seconds + long, samples + sound.frames)
+    })
+}
+
+/// Whether this is more than a timeline can have. The song file counts samples, so files
+/// above 48,000 a second reach its limit before 30 minutes.
+fn over_limit(seconds: f64, samples: u64) -> bool {
+    seconds > MOST_SECONDS || samples > Song::MOST_TIMELINE_SOUND
 }

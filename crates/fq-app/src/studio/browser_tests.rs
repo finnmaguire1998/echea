@@ -394,6 +394,44 @@ fn a_file_is_dragged_onto_the_song_with_the_words_of_a_drop() {
 }
 
 #[test]
+fn a_file_is_dragged_from_the_list_onto_the_timeline() {
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    let from = t.file_row_point(t.place("loop.wav"), false);
+    let list = &t.studio.tracks.list;
+    let below = list.landing_area(&t.studio.tree, crate::track_list::Landing::New);
+    let to = [below.x + 400.0, below.y + below.h / 2.0];
+    t.down(from);
+    t.move_to(to);
+    let label = t
+        .studio
+        .sign()
+        .expect("it says what would happen")
+        .label
+        .clone();
+    assert!(label.starts_with("New track: “loop” at bar "), "{label}");
+    t.send(Event::PointerUp { point: to });
+    t.wait_for_sounds();
+    assert_eq!(t.kind_of_chosen(), Track::SOUND);
+    assert!(t.undo());
+    assert!(!t.undo());
+}
+
+#[test]
+fn a_right_click_on_a_file_offers_both_ways_to_use_it() {
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    let point = t.file_row_point(t.place("loop.wav"), false);
+    t.secondary(point);
+    for key in [Key::Down, Key::Down, Key::Enter] {
+        t.press_key_and_wait(key);
+    }
+    t.wait_for_sounds();
+    assert_eq!(t.track_count(), 2);
+    assert_ne!(t.kind_of_chosen(), Track::SOUND);
+}
+
+#[test]
 fn escape_gives_up_a_drag() {
     let sounds = Sounds::new();
     let mut t = sounds.with_folder();
