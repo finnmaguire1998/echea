@@ -26,6 +26,7 @@ mod sound_clip;
 mod swing;
 mod timing;
 mod track;
+mod tuning;
 pub mod words;
 mod zone;
 
@@ -151,6 +152,8 @@ pub enum Command {
     SetTempo(Tempo),
     /// Changes how late every second step of the song sounds. The notes stay where they are.
     SetSwing(Swing),
+    /// Changes the frequency of A, in hertz.
+    SetTuning(f32),
     /// The key of the song, or none.
     SetKey(Option<Key>),
     /// Gives a clip a key of its own, which can be none, or has it follow the song again.
@@ -257,6 +260,7 @@ pub enum EditError {
     BadTiming,
     /// Another grid, or a time outside 0 to half a step.
     BadSwing,
+    BadTuning,
     /// A control's value is not a finite number.
     NotANumber,
     /// The sound already has [`Sound::MOST_CONTROLS`].
@@ -316,6 +320,7 @@ impl fmt::Display for EditError {
             Self::TooManyNoteMovesToPlay => "the clips would repeat too many movements in notes",
             Self::BadTiming => "a clip cannot have that timing",
             Self::BadSwing => "a song cannot have that swing",
+            Self::BadTuning => "a song cannot be tuned that far",
             Self::NotANumber => "a control cannot have that value",
             Self::TooManyControls => "the sound has no room for more controls",
             Self::BadZone => "an instrument cannot play that part of a sound",
@@ -337,6 +342,7 @@ impl std::error::Error for EditError {}
 pub struct Song {
     tempo: Tempo,
     swing: Swing,
+    tuning: f32,
     key: Option<Key>,
     main_volume_db: f32,
     loop_range: LoopRange,
@@ -360,6 +366,7 @@ impl PartialEq for Song {
     fn eq(&self, other: &Self) -> bool {
         self.tempo == other.tempo
             && self.swing == other.swing
+            && self.tuning == other.tuning
             && self.key == other.key
             && self.main_volume_db == other.main_volume_db
             && self.loop_range == other.loop_range
@@ -378,6 +385,7 @@ impl Default for Song {
             key: None,
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
             swing: Swing::STRAIGHT,
+            tuning: Song::USUAL_TUNING,
             main_volume_db: 0.0,
             loop_range: LoopRange {
                 start: 0,
@@ -788,6 +796,7 @@ impl Song {
                 Command::SetTempo(std::mem::replace(&mut self.tempo, tempo))
             }
             Command::SetSwing(swing) => self.set_swing(swing)?,
+            Command::SetTuning(hertz) => self.set_tuning(hertz)?,
             Command::SetMainVolume(volume_db) => {
                 let new = track::checked_volume(volume_db).ok_or(EditError::BadVolume)?;
                 Command::SetMainVolume(std::mem::replace(&mut self.main_volume_db, new))

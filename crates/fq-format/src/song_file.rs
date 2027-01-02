@@ -33,8 +33,8 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, version 19 no words, and version 20 no tuning.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -74,6 +74,9 @@ struct SongData {
     keys: Vec<String>,
     /// It is there from version 19 on. One that is straight is written too.
     swing: SwingData,
+    /// The frequency of A, left out at 440 Hz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tuning: Option<f32>,
     /// The words of the song. Left out while it has none. They are there from version 20 on,
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1031,6 +1034,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .collect(),
         words: song.words().iter().map(WordData::new).collect(),
         swing: SwingData::new(song.swing()),
+        tuning: (song.tuning() != Song::USUAL_TUNING).then(|| song.tuning()),
         scenes: [],
         tracks: song
             .tracks()
@@ -1076,6 +1080,7 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
         None => {}
     }
     reader.swing = value.get("swing").map(SwingData::deserialize);
+    reader.tuning = value.get("tuning").map(Value::as_f64);
     let list = |name| value.get(name).and_then(Value::as_array);
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
@@ -1313,6 +1318,9 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
         let end = swing.find('}').map_or(0, |end| end + 1);
         serde_json::from_str(&swing[..end])
     });
+    if text.contains("\"tuning\":") {
+        reader.tuning = Some(number("\"tuning\""));
+    }
     let volume = number("\"main_volume_db\"");
     Ok(reader.finish(identity, number("\"tempo\""), volume))
 }
@@ -1478,6 +1486,7 @@ pub fn with_low_ids(song: &Song) -> Song {
     let whole = [
         Command::SetTempo(song.tempo()),
         Command::SetSwing(song.swing()),
+        Command::SetTuning(song.tuning()),
         Command::SetMainVolume(song.main_volume_db()),
         Command::SetLoop(song.loop_range()),
         Command::SetKey(song.key()),
@@ -1821,6 +1830,8 @@ struct Reader {
     swing: Option<serde_json::Result<SwingData>>,
     /// The file is new enough to have a swing.
     has_swing: bool,
+    /// What the file says about the tuning, if it is there. `None` inside if it is no number.
+    tuning: Option<Option<f64>>,
     /// The file is new enough to have one.
     has_loop: bool,
     /// A track that is not in the song yet, because its instrument comes later.
@@ -3007,6 +3018,13 @@ impl Reader {
         if !good {
             let problem = "The swing could not be read, so the song now plays straight.";
             loaded.problems.push(problem.into());
+        }
+        if let Some(hertz) = self.tuning {
+            let set = hertz.map(|hertz| song.apply(Command::SetTuning(hertz as f32)));
+            if !matches!(set, Some(Ok(_))) {
+                let problem = "The tuning could not be read, so it is now A = 440 Hz.";
+                loaded.problems.push(problem.into());
+            }
         }
         let range = match self.loop_range {
             Some(Ok(range)) => song.apply(Command::SetLoop(range.range())).is_ok(),

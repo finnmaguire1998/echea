@@ -664,6 +664,7 @@ enum Message {
     },
     Sample(Option<Sample>),
     Recordings(Option<Recordings>),
+    Tuning(f32),
 }
 
 /// The player has not kept up, or is not running. Try again later.
@@ -972,6 +973,12 @@ impl PlayerControls {
     pub fn set_recordings(&mut self, recordings: Option<Recordings>) -> Result<(), PlayerBusy> {
         self.collect_garbage();
         self.send_now(Message::Recordings(recordings))
+    }
+
+    /// Moves every pitch of the device by this many semitones. Takes effect as
+    /// [`set_parameter`](Self::set_parameter) does.
+    pub fn set_tuning(&mut self, semitones: f32) -> Result<(), PlayerBusy> {
+        self.send_now(Message::Tuning(semitones))
     }
 
     /// Where the song is, in ticks from its start, or `None` while stopped.
@@ -1384,6 +1391,10 @@ impl Player {
                     self.render(rest.done, rest);
                     // As with a sample, dropping the old ones frees nothing.
                     self.device.set_recordings(recordings);
+                }
+                Message::Tuning(semitones) => {
+                    self.render(rest.done, rest);
+                    self.device.set_tuning(semitones);
                 }
             }
         }
