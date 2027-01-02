@@ -36,6 +36,7 @@ use fq_ui::{
 
 use crate::{
     actions::{ActionId, Shortcuts},
+    awake::{self, Keeper},
     click_file::{self, Clicks},
     compressor_panel::Press,
     crowded::{self, Crowding},
@@ -83,6 +84,7 @@ pub use share::Share;
 mod dropping;
 mod effect_drag;
 mod effects;
+mod export_options;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
@@ -200,6 +202,7 @@ struct Ids {
     undo: WidgetId,
     redo: WidgetId,
     export: WidgetId,
+    export_menu: WidgetId,
     tempo: WidgetId,
     /// The menu of the key.
     key: WidgetId,
@@ -252,6 +255,8 @@ struct Ids {
     /// Opens the box that finds actions.
     find: WidgetId,
     finder: WidgetId,
+    bars_box: WidgetId,
+    bars_fields: [WidgetId; 2],
     /// The box of Send feedback.
     feedback: WidgetId,
     /// The window of the sounds in the song.
@@ -287,6 +292,7 @@ impl Ids {
                 item(self.undo, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.redo, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.export, ICON_BUTTON_WIDTH, ICON_GAP),
+                item(self.export_menu, CLICK_MENU_WIDTH, ICON_GAP),
                 item(self.find, ICON_BUTTON_WIDTH, ICON_GAP),
             ],
             song: self.song,
@@ -322,6 +328,8 @@ impl Ids {
             share_menu: self.share_menu,
             start_empty: self.start_empty,
             output: self.output,
+            export_menu: self.export_menu,
+            bars_box: self.bars_box,
             finder: self.finder,
             feedback: self.feedback,
             sounds: self.sounds,
@@ -435,7 +443,8 @@ pub struct Studio<O> {
     /// The files that are over the window.
     hovering: Option<dropping::Hovering>,
     /// A song to export once its sounds are ready, and where to.
-    export_wait: Option<(Wait, PathBuf)>,
+    export_wait: Option<(Wait, export_options::Job)>,
+    export_options: export_options::Options,
     /// What cannot be heard in the export that runs or ended last.
     export_silent: Vec<dropping::Silent>,
     /// Present while an export runs.
@@ -455,6 +464,8 @@ pub struct Studio<O> {
     shows_rubbing: (bool, bool),
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     record_bars: u8,
+    /// Keeps the Mac awake while recording.
+    recording_awake: Option<awake::Hold>,
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -533,6 +544,7 @@ impl<O: Output> Studio<O> {
         // This is the order for the Tab key.
         let length_slot;
         let position_slot;
+        let bars;
         let ids = Ids {
             rail: { rail.insert(Rail::add(&mut tree, root)).id() },
             song_menu: tree.add(root, SongMenu::new()),
@@ -554,6 +566,7 @@ impl<O: Output> Studio<O> {
             undo: tree.add(root, undo_button(&shortcuts)),
             redo: tree.add(root, redo_button(&shortcuts)),
             export: tree.add(root, export_button(false, &shortcuts)),
+            export_menu: tree.add(root, export_menu()),
             find: tree.add(root, find_button(&shortcuts)),
             instruments: { instruments.insert(Instruments::new(&mut tree, root)).id() },
             song: {
@@ -610,6 +623,11 @@ impl<O: Output> Studio<O> {
             share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
+            bars_box: {
+                bars = export_options::BarsBox::add(&mut tree, root);
+                bars.0
+            },
+            bars_fields: bars.1,
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
@@ -691,6 +709,7 @@ impl<O: Output> Studio<O> {
             loader: Loader::new(),
             hovering: None,
             export_wait: None,
+            export_options: Default::default(),
             export_silent: Vec::new(),
             export: None,
             export_ended: None,
@@ -701,6 +720,7 @@ impl<O: Output> Studio<O> {
             shows_recording: false,
             shows_rubbing: (false, false),
             record_bars,
+            recording_awake: None,
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -998,6 +1018,7 @@ impl<O: Output> Studio<O> {
             // It is about the drag that this ends.
             self.note_message = None;
         }
+        self.leave_bars_box(event);
         if self.leaves_search(event, text) {
             return true;
         }
@@ -1047,6 +1068,7 @@ impl<O: Output> Studio<O> {
         self.follow_renaming(event);
         self.follow_typing_length(event);
         self.follow_going();
+        self.follow_bars_box();
         self.follow_naming_search(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
@@ -1094,6 +1116,10 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if self.answer_going(id, &action, text) {
+                redraw = true;
+                continue;
+            }
+            if self.answer_bars_box(id, &action, text) {
                 redraw = true;
                 continue;
             }
@@ -1348,9 +1374,8 @@ impl<O: Output> Studio<O> {
         let changed = self.replace_song(song, text);
         self.keep_heights();
         if let Some(place) = self.files.take_export_place() {
-            self.exported = None;
-            self.export_wait = Some((self.loader.wait_for(self.song().clone()), place));
-            self.start_export();
+            let job = self.chosen_job(place);
+            self.export(job);
         }
         if let Some(folder) = self.files.take_sound_folder() {
             self.add_folder(folder);
@@ -1905,6 +1930,13 @@ impl<O: Output> Studio<O> {
         self.replace_song(song, text)
     }
 
+    /// Starts this export once the song's sounds are ready.
+    fn export(&mut self, job: export_options::Job) {
+        self.exported = None;
+        self.export_wait = Some((self.loader.wait_for(self.song().clone()), job));
+        self.start_export();
+    }
+
     /// Asks where to put the sound, or cancels the export that is running.
     fn export_or_cancel(&mut self) {
         if self.export_wait.take().is_some() {
@@ -1917,7 +1949,7 @@ impl<O: Output> Studio<O> {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
         } else {
-            self.files.ask_where_to_export();
+            self.ask_where_to_export();
         }
     }
 
@@ -1949,6 +1981,7 @@ impl<O: Output> Studio<O> {
         }
         match self.export_ended.take() {
             Some(Ended::Done { length, level }) => {
+                self.remember_export();
                 let silent = dropping::exported_text(&self.export_silent);
                 let text = silent.unwrap_or_else(|| exported_text(length, level));
                 self.offer_share(&text);
@@ -1956,7 +1989,14 @@ impl<O: Output> Studio<O> {
             }
             Some(Ended::Silent) => {
                 let silent = dropping::silent_text(&self.export_silent);
-                let detail = silent.unwrap_or_else(|| "The song makes no sound.".into());
+                let running = self.export_options.running.as_ref();
+                let in_bars = running.is_some_and(|job| job.stretch.is_some());
+                let quiet = if in_bars {
+                    export_options::NOTHING_IN_BARS
+                } else {
+                    "The song makes no sound."
+                };
+                let detail = silent.unwrap_or_else(|| quiet.into());
                 self.files.tell("There is nothing to export", &detail);
             }
             Some(Ended::NameTaken) => {
@@ -1984,6 +2024,8 @@ impl<O: Output> Studio<O> {
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
         self.sound.start_another_song();
+        self.close_bars_box(false);
+        self.export_options.choice = Default::default();
         // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
         self.copied_effects.clear();
@@ -2337,13 +2379,17 @@ impl<O: Output> Studio<O> {
     fn show_song_menu(&mut self) -> bool {
         let no_earlier = self.files.why_no_earlier();
         let start = self.files.has_start();
-        let items = song_items(
+        let folded = self.shell().is_export_menu_folded();
+        let mut items = song_items(
             self.shows_exporting,
             no_earlier,
             start,
             self.has_notes(),
             &self.shortcuts,
         );
+        if folded {
+            items.extend(export_options::song_menu_items(self.export_options.choice));
+        }
         replace_items(&mut self.song_menu().menu, items)
     }
 
@@ -2383,6 +2429,9 @@ impl<O: Output> Studio<O> {
             }
         }
         let recording = self.live.is_recording();
+        if recording != self.recording_awake.is_some() {
+            self.recording_awake = recording.then(|| Keeper::current().hold(awake::Work::Record));
+        }
         if self.shows_recording != recording {
             self.shows_recording = recording;
             let button = self.tree.get_mut(self.ids.record);
@@ -2428,6 +2477,12 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
         changed |= self.show_knob_marks();
+        let items = export_options::export_items(self.export_options.choice);
+        let menu = self.tree.get::<MenuButton>(self.ids.export_menu);
+        if menu.is_some_and(|menu| menu.items() != items) {
+            changed = true;
+            self.set_items(self.ids.export_menu, items);
+        }
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
@@ -2449,8 +2504,12 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") =
                 quantise_button(can_quantise, &self.shortcuts);
         }
+        let running = self.export_options.running.as_ref();
         let progress = self.export.as_ref().map(Export::percent);
-        let progress = progress.map(|percent| format!("Exporting: {percent}%"));
+        let progress = progress.map(|percent| match running.and_then(|job| job.again.as_ref()) {
+            Some(name) => format!("Exporting “{name}”: {percent}%"),
+            None => format!("Exporting: {percent}%"),
+        });
         let exported = self.exported.as_ref().map(|(text, _)| text.clone());
         let waiting = self.export_wait.is_some();
         let waiting = waiting.then(|| "Exporting: waiting for the sounds…".to_owned());
@@ -2698,6 +2757,16 @@ fn click_button(on: bool, shortcuts: &Shortcuts) -> Button {
 }
 
 /// Beside the metronome's button.
+fn export_menu() -> MenuButton {
+    MenuButton::new(
+        "What to export",
+        export_options::export_items(Default::default()),
+    )
+    .arrow_only()
+    .width(CLICK_MENU_WIDTH)
+    .about("Export the whole song, the loop or some bars.")
+}
+
 fn click_menu(clicks: Clicks) -> MenuButton {
     MenuButton::new("Count-in and click", click_items(clicks))
         .level(
@@ -3026,6 +3095,8 @@ mod action_tests;
 #[cfg(test)]
 mod auto_grid_tests;
 #[cfg(test)]
+mod awake_tests;
+#[cfg(test)]
 mod card_tests;
 #[cfg(test)]
 mod change_key_tests;
@@ -3051,6 +3122,8 @@ mod earlier_tests;
 mod effect_tests;
 #[cfg(test)]
 mod end_marker_tests;
+#[cfg(test)]
+mod export_option_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]

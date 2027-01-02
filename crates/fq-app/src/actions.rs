@@ -3,6 +3,7 @@
 //! This knows nothing about widgets. Buttons, menus, shortcuts and the box that searches
 //! all mean one of these.
 
+use crate::export_choice::Which;
 use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
@@ -150,6 +151,12 @@ pub enum ActionId {
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
+    /// Repeats the last export, with the next number on its name.
+    ExportAgain,
+    /// Chooses which part of the song Export writes.
+    ExportPart(Which),
+    /// Whether to let the last sounds of a part fade.
+    ExportFade,
     StartEmpty,
     Find,
     SendFeedback,
@@ -315,6 +322,11 @@ pub fn all() -> Vec<ActionId> {
         SplitClips,
         Export,
         ShareLast,
+        ExportAgain,
+        ExportPart(Which::Whole),
+        ExportPart(Which::Loop),
+        ExportPart(Which::Bars),
+        ExportFade,
         StartEmpty,
         Find,
         SendFeedback,
@@ -480,6 +492,11 @@ impl ActionId {
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
+            Self::ExportAgain => "song.export_again",
+            Self::ExportPart(Which::Whole) => "song.export_whole",
+            Self::ExportPart(Which::Loop) => "song.export_loop",
+            Self::ExportPart(Which::Bars) => "song.export_bars",
+            Self::ExportFade => "song.export_fade",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -665,6 +682,9 @@ impl ActionId {
             | Self::SplitClips
             | Self::Export
             | Self::ShareLast
+            | Self::ExportAgain
+            | Self::ExportPart(_)
+            | Self::ExportFade
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -781,6 +801,9 @@ impl ActionId {
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
+            Self::ExportAgain => "repeat same next wav bounce render",
+            Self::ExportPart(_) => "wav bounce render range section",
+            Self::ExportFade => "wav tail echoes ring out",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -1466,6 +1489,11 @@ mod tests {
             "clip.split",
             "song.export",
             "song.share_last",
+            "song.export_again",
+            "song.export_whole",
+            "song.export_loop",
+            "song.export_bars",
+            "song.export_fade",
             "song.start_empty",
             "view.find",
             "help.feedback",

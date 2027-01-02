@@ -20,6 +20,7 @@ use fq_format::pack::{self, Changes, Listed, Pack, PackError};
 use fq_model::{Recorded, Recording, SoundFile, Track};
 use fq_platform::download::{self, DownloadError};
 
+use crate::awake::{self, Keeper};
 use crate::{drop::short, instruments::Item, song_sounds::Origin};
 
 /// The list of packs, which is kept beside them.
@@ -646,12 +647,19 @@ impl Library {
         };
         let (fetch, wake) = (self.fetch.clone(), self.wake.clone());
         let (theirs, stop, unpacks) = (progress.clone(), cancel.clone(), adding.clone());
+        let keeper = Keeper::current();
         let job = move || {
-            let result = match work {
-                Work::Get(listed) => get(&*fetch, &listed, &folder, &theirs, &stop, &unpacks),
-                Work::Open(path) => open(&path, &folder),
-                Work::Remove(id) => pack::remove(&folder, &id)
-                    .map_err(|error| format!("It could not be removed: {error}.")),
+            // Only a download takes long enough to sleep in. The Mac is let go before anyone
+            // hears that it is done.
+            let result = {
+                let _awake =
+                    matches!(work, Work::Get(_)).then(|| keeper.hold(awake::Work::Download));
+                match work {
+                    Work::Get(listed) => get(&*fetch, &listed, &folder, &theirs, &stop, &unpacks),
+                    Work::Open(path) => open(&path, &folder),
+                    Work::Remove(id) => pack::remove(&folder, &id)
+                        .map_err(|error| format!("It could not be removed: {error}.")),
+                }
             };
             let _ = sender.send(result);
             wake();

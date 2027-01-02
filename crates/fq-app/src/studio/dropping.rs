@@ -244,10 +244,19 @@ impl<O: Output> Studio<O> {
     /// Starts the export that waited, once every sound is ready, missing or damaged.
     pub(super) fn start_export(&mut self) {
         let ready = self.export_wait.take_if(|(wait, _)| wait.is_over());
-        let Some((wait, place)) = ready else { return };
+        let Some((wait, job)) = ready else { return };
         self.loader.end_wait(None);
         self.export_silent = silent_tracks(&wait.song, |file| wait.trouble(file));
-        match Export::start(wait.song, wait.sounds, place) {
+        let replace = !job.keep_existing && crate::export::exists(&job.place);
+        let started = Export::start_part(
+            wait.song,
+            wait.sounds,
+            job.place.clone(),
+            job.stretch,
+            replace,
+        );
+        self.export_options.running = Some(job);
+        match started {
             Ok(export) => self.export = Some(export),
             Err(error) => self.export_ended = Some(Ended::Failed(format!("{error}."))),
         }

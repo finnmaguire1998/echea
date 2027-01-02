@@ -42,6 +42,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 ## Export
 
 - Export the whole song as a stereo WAV file, 24-bit at 48 kHz (⌘E).
+- The small menu beside Export writes only the loop, or from one bar to another, and can let the last sounds fade. In a small window its choices are in the song’s menu.
+- "Export again", in the File menu and Find, repeats the last export in the same folder with the next number on its name. Nothing is replaced.
+- The Mac does not go to sleep by itself during an export, a recording or a pack download. While recording, the screen stays on too.
 - The file includes the end of each sound and echo as it fades.
 - You can keep working while it exports, see how far it has got, and cancel it.
 - Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.

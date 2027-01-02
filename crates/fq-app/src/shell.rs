@@ -88,6 +88,7 @@ pub struct Panel {
 
 /// Everything the shell arranges. Add the widgets to the tree in this order,
 /// because Tab follows it.
+#[derive(Clone)]
 pub struct Parts {
     /// The strip at the left edge, which chooses what the panel beside it shows.
     pub rail: WidgetId,
@@ -133,6 +134,10 @@ pub struct Parts {
     pub start_empty: WidgetId,
     /// Chooses the sound output, at the right end of the status line.
     pub output: WidgetId,
+    /// The two boxes for the bars to export, below the top bar's buttons while open.
+    pub bars_box: WidgetId,
+    /// The one of `right` that goes where the top bar has no room for it.
+    pub export_menu: WidgetId,
     /// Covers the whole window, while it is open.
     pub finder: WidgetId,
     /// The box of Send feedback, which covers everything too.
@@ -166,6 +171,9 @@ pub struct Shell {
     /// The last layout left `Parts::bar_gives_way` out of the top bar.
     bar_folded: bool,
     finder_open: bool,
+    bars_open: bool,
+    /// The last layout had no room for the menu beside Export.
+    export_menu_folded: bool,
     packs_open: bool,
     sounds_open: bool,
     feedback_open: bool,
@@ -200,6 +208,8 @@ impl Shell {
             folded: Vec::new(),
             bar_folded: false,
             finder_open: false,
+            bars_open: false,
+            export_menu_folded: false,
             packs_open: false,
             sounds_open: false,
             feedback_open: false,
@@ -244,6 +254,16 @@ impl Shell {
     /// Whether `Parts::finder` covers everything.
     pub fn is_finder_open(&self) -> bool {
         self.finder_open
+    }
+
+    /// Whether the last layout left out `Parts::export_menu`, so the song's menu must
+    /// have its choices.
+    pub fn is_export_menu_folded(&self) -> bool {
+        self.export_menu_folded
+    }
+
+    pub fn set_bars_open(&mut self, open: bool) {
+        self.bars_open = open;
     }
 
     pub fn set_finder_open(&mut self, open: bool) {
@@ -374,6 +394,19 @@ impl Shell {
             ctx.place_child(id, x, (BAR_HEIGHT - size.h) / 2.0);
         };
         let left = MARGIN.max(self.window_buttons);
+        self.export_menu_folded = self.is_crowded(parts, width);
+        let folded;
+        let parts = if self.export_menu_folded {
+            let mut right = parts.right.clone();
+            right.retain(|item| item.id != parts.export_menu);
+            folded = Parts {
+                right,
+                ..parts.clone()
+            };
+            &folded
+        } else {
+            parts
+        };
         let right = (end - length(&parts.right)).max(left);
         let mut items = parts.middle.clone();
         // With the gaps closed up and only the key's icon, would the name still have room?
@@ -445,6 +478,19 @@ impl Shell {
             let icon = right - ICON_BUTTON_WIDTH - key.gap;
             place(key.id, icon, ICON_BUTTON_WIDTH);
         }
+    }
+
+    /// Whether, even with the middle closed up, too little of the top bar would stay empty
+    /// after the key to move the window by.
+    fn is_crowded(&self, parts: &Parts, width: f32) -> bool {
+        let mut items = parts.middle.clone();
+        for item in items.iter_mut().rev().skip(1) {
+            item.gap = item.gap.min(parts.key.gap);
+        }
+        let whole = length(&items);
+        let last = items.last().map_or(0.0, |item| item.gap);
+        let after_key = ((width - whole) / 2.0).round() + whole + last + parts.key.width;
+        after_key > width - MARGIN - length(&parts.right) - ROOM_TO_GRAB
     }
 
     /// The middle of the top bar with the time in it, if there is room for that without
@@ -686,6 +732,11 @@ impl Widget for Shell {
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
             ctx.place_child(parts.context, x, y);
+            if self.bars_open {
+                let below = (max.h - BAR_HEIGHT).max(0.0);
+                let size = ctx.layout_child(parts.bars_box, Size::new(max.w, below));
+                ctx.place_child(parts.bars_box, max.w - MARGIN - size.w, BAR_HEIGHT);
+            }
             if self.finder_open {
                 ctx.layout_child(parts.finder, max);
                 ctx.place_child(parts.finder, 0.0, 0.0);

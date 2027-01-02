@@ -13,12 +13,15 @@ use std::{
     time::Duration,
 };
 
-use fq_compiler::{Sounds, render_to_end};
+use fq_compiler::{Sounds, Stretch, render_stretch, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
 use fq_format::wav;
 use fq_model::Song;
 
-use crate::sound::instrument;
+use crate::{
+    awake::{Keeper, Work},
+    sound::instrument,
+};
 
 /// Whatever the sound device uses, so that a file never depends on it.
 const SAMPLE_RATE: u32 = 48_000;
@@ -84,23 +87,38 @@ impl Shared {
 }
 
 impl Export {
-    /// `song` is a copy, so later edits do not change the file. A file that is at `place`
-    /// now is replaced, because the system's window has asked about it. A track whose sound
-    /// is not in `sounds` is silent.
+    /// The whole song, replacing whatever is at `place` now.
+    #[cfg(test)]
     pub fn start(song: Song, sounds: Sounds, place: PathBuf) -> io::Result<Self> {
         let replace = exists(&place);
-        let chosen = place.clone();
-        let mut export = Self::run(move |shared| {
-            let mut carry_on = |share| shared.carry_on(share);
-            export(&song, &sounds, &place, replace, &mut carry_on)
-        })?;
-        export.place = chosen;
-        Ok(export)
+        Self::start_part(song, sounds, place, None, replace)
     }
 
     /// Where the file goes.
     pub fn place(&self) -> &Path {
         &self.place
+    }
+
+    /// `song` is a copy, so later edits do not change the file. Only `stretch` is written
+    /// if there is one, and a file that is at `place` is replaced only if `replace`. A
+    /// track whose sound is not in `sounds` is silent.
+    pub fn start_part(
+        song: Song,
+        sounds: Sounds,
+        place: PathBuf,
+        stretch: Option<Stretch>,
+        replace: bool,
+    ) -> io::Result<Self> {
+        let keeper = Keeper::current();
+        let chosen = place.clone();
+        let mut export = Self::run(move |shared| {
+            // Given back however this ends, also by a fault.
+            let _awake = keeper.hold(Work::Export);
+            let mut carry_on = |share| shared.carry_on(share);
+            export(&song, &sounds, &place, stretch, replace, &mut carry_on)
+        })?;
+        export.place = chosen;
+        Ok(export)
     }
 
     fn run(work: impl FnOnce(&Shared) -> Ended + Send + 'static) -> io::Result<Self> {
@@ -167,10 +185,15 @@ fn export(
     song: &Song,
     sounds: &Sounds,
     place: &Path,
+    stretch: Option<Stretch>,
     replace: bool,
     carry_on: &mut dyn FnMut(f32) -> bool,
 ) -> Ended {
-    let (left, right) = match render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on) {
+    let rendered = match stretch {
+        None => render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on),
+        Some(stretch) => render_stretch(song, sounds, instrument, SAMPLE_RATE, stretch, carry_on),
+    };
+    let (left, right) = match rendered {
         Ok(Some(sound)) => sound,
         Ok(None) => return Ended::Cancelled,
         Err(error) => return Ended::Failed(format!("It could not be played: {error}.")),
@@ -467,7 +490,7 @@ mod tests {
             true
         };
         assert!(matches!(
-            export(&song(), &Sounds::default(), &place, false, count),
+            export(&song(), &Sounds::default(), &place, None, false, count),
             Ended::Done { .. }
         ));
         for old in [None, Some("old")] {
@@ -485,7 +508,14 @@ mod tests {
                     parts = folder.files().len() - before.len();
                     now != stop_at
                 };
-                let ended = export(&song(), &Sounds::default(), &place, old.is_some(), carry_on);
+                let ended = export(
+                    &song(),
+                    &Sounds::default(),
+                    &place,
+                    None,
+                    old.is_some(),
+                    carry_on,
+                );
                 assert_eq!(ended, Ended::Cancelled);
                 assert_eq!(parts, usize::from(stop_at == checks));
                 assert_eq!(folder.files(), before);
@@ -515,7 +545,7 @@ mod tests {
             fs::write(&place, "theirs").unwrap();
             true
         };
-        let ended = export(&song(), &Sounds::default(), &place, false, appear);
+        let ended = export(&song(), &Sounds::default(), &place, None, false, appear);
         assert_eq!(ended, Ended::NameTaken);
         assert_eq!(folder.files(), [("Tune.wav".into(), b"theirs".into())]);
     }
@@ -534,7 +564,9 @@ mod tests {
         let place = folder.0.join("Tune.wav");
         fs::create_dir(&place).unwrap();
         fs::write(place.join("inside"), "").unwrap();
-        let ended = export(&song(), &Sounds::default(), &place, true, &mut |_| true);
+        let ended = export(&song(), &Sounds::default(), &place, None, true, &mut |_| {
+            true
+        });
         assert!(matches!(ended, Ended::Failed(_)), "{ended:?}");
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
         assert!(place.join("inside").exists());
@@ -555,6 +587,7 @@ mod tests {
             &song(),
             &Sounds::default(),
             &folder.0.join("Tune.wav"),
+            None,
             false,
             &mut |_| true,
         );
@@ -610,7 +643,9 @@ mod tests {
                 .map(|i| {
                     let place = folder.0.join(format!("{notes}-{i}.wav"));
                     let started = Instant::now();
-                    let ended = export(&song, &Sounds::default(), &place, false, &mut |_| true);
+                    let ended = export(&song, &Sounds::default(), &place, None, false, &mut |_| {
+                        true
+                    });
                     assert!(matches!(ended, Ended::Done { .. }), "{ended:?}");
                     started.elapsed()
                 })
