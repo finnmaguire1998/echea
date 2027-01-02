@@ -1706,6 +1706,10 @@ impl Player {
                 let Some(live) = live.find(|live| live.key == note.key && !live.sustained) else {
                     return;
                 };
+                if live.rubs.is_some() {
+                    // Nothing sounds, and its note key is the next note's.
+                    return;
+                }
                 live.pressed = pressure > 0;
                 let key = live.note;
                 self.press_note(key, pressure, rest);
@@ -3450,6 +3454,20 @@ mod tests {
             recording.notes(),
             [(36, 100, Some(110)), (38, 500, Some(510))]
         );
+    }
+
+    #[test]
+    fn pressing_a_key_that_rubs_out_presses_no_other_note() {
+        let mut recording = Recording::playing(pattern(&[], 1_000));
+        recording.controls.set_rubbing(true).unwrap();
+        recording.act(&[(1, start(38))]);
+        recording.controls.set_rubbing(false).unwrap();
+        recording.act(&[(2, start(60)), (1, LiveAction::Press(90))]);
+        let pressed = recording.events();
+        let pressed = pressed
+            .iter()
+            .filter(|(_, event)| matches!(event, DeviceEvent::MoveNote { .. }));
+        assert_eq!(pressed.count(), 0);
     }
 
     #[test]
