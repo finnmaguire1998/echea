@@ -174,6 +174,19 @@ fn an_effect_that_is_off_has_no_change_to_hear() {
     assert_eq!(t.studio.refusal(HEAR), Some("Turn the effect on first."));
 }
 
+/// It is before the instrument, where there is no sound yet.
+#[test]
+fn the_effect_on_notes_has_no_change_to_hear() {
+    let mut t = Test::new();
+    t.resize((1280.0, 800.0));
+    t.show_sound_tab();
+    t.add_kind(crate::effect_row::ON_NOTES.1, Mouse);
+    let menu = t.studio.tree.get::<MenuButton>(t.slot(0)[2]).unwrap();
+    assert!(menu.items()[HEAR_CHANGE].is_disabled());
+    let why = Some("It changes the notes, not the sound.");
+    assert_eq!(t.studio.refusal(HEAR), why);
+}
+
 #[test]
 fn find_and_a_right_click_have_it_too() {
     let mut t = Test::with_effects(1);

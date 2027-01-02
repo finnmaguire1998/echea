@@ -11,7 +11,7 @@ use fq_ui::graph::Graph;
 use super::{tests::Test, *};
 use crate::{
     chain::Chain,
-    effect_row::EFFECTS,
+    effect_row::{EFFECTS, ON_NOTES},
     pictures::Picture,
     synth_panels::Panel,
     track_list::INSTRUMENTS,
@@ -82,6 +82,36 @@ impl Test {
     fn point_of(&self, picture: WidgetId, point: usize) -> [f32; 2] {
         let graph = self.studio.tree.get::<Graph>(picture).unwrap();
         graph.on_screen(self.studio.tree.rect(picture), graph.points()[point].at)
+    }
+}
+
+#[test]
+fn no_card_is_dragged_before_the_arpeggiator_and_it_stays() {
+    for (from, to) in [(1, 2), (2, 1)] {
+        let mut t = with_echoes(2, (3_200.0, 800.0));
+        let add = ActionId::AddEffect(ON_NOTES.1);
+        t.studio.run(add, false, &mut t.text);
+        t.studio.layout(t.size, &mut t.text);
+        let order = t.order();
+        // The place of the instrument is the first of these.
+        let cards = t.studio.sound_panel.cards();
+        let drag = |t: &mut Test, place: usize, x: f32| {
+            let start = t.middle(t.effect_name(place));
+            t.drag(start, [x, start[1]]);
+            t.studio.layout(t.size, &mut t.text);
+        };
+        let past = if to > from { 5.0 } else { -5.0 };
+        let [x, _] = t.middle(cards[to + 1]);
+        drag(&mut t, from, x + past);
+        assert_eq!(t.order(), [order[0], order[2], order[1]], "{from} to {to}");
+        // To the far left, where the arpeggiator is.
+        let [x, _] = t.middle(cards[1]);
+        drag(&mut t, 2, x - 5.0);
+        assert_eq!(t.order(), order);
+        // The arpeggiator itself stays.
+        let [x, _] = t.middle(cards[3]);
+        drag(&mut t, 0, x + 5.0);
+        assert_eq!(t.order(), order);
     }
 }
 
@@ -561,7 +591,7 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
         pads.studio.run(add, false, &mut pads.text);
         pads.show_sound_tab();
         cards.push((one_drum::IDS[0].1, pads));
-        for (_, kind) in EFFECTS {
+        for (_, kind) in EFFECTS.into_iter().chain([ON_NOTES]) {
             let mut t = with_instrument(Track::SYNTH, size);
             t.studio.run(ActionId::AddEffect(kind), false, &mut t.text);
             t.studio.layout(t.size, &mut t.text);
@@ -570,7 +600,7 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
         let mut checked = std::collections::BTreeSet::new();
         for (kind, mut t) in cards {
             // A card of an effect comes after the synth's, whose controls are in the list too.
-            let is_effect = EFFECTS.iter().any(|(_, effect)| *effect == kind);
+            let is_effect = EFFECTS.iter().chain([&ON_NOTES]).any(|(_, k)| *k == kind);
             let card = is_effect.then(|| *t.studio.sound_panel.cards().last().expect("a card"));
             t.for_each_control(|t, id, parameter, _| {
                 let elsewhere =
@@ -607,9 +637,9 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
                 checked.insert((synth::ID, id.0));
             }
         }
-        // 10 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb, 1 of Filter and 1
-        // of Utility.
-        assert_eq!(checked.len(), 25, "{size:?} {checked:?}");
+        // 10 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb, 1 of Filter, 1 of
+        // Utility and 2 of the arpeggiator.
+        assert_eq!(checked.len(), 27, "{size:?} {checked:?}");
 
         let mut t = Test::new();
         t.resize(size);

@@ -4,6 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
 
+use fq_devices::arpeggiator::Arpeggiator;
 use fq_devices::click::Click;
 use fq_devices::drum_kit::DrumKit;
 use fq_devices::one_drum::{IDS, OneDrum};
@@ -107,6 +108,14 @@ fn playing_never_uses_the_heap() {
         5_000,
         1.0,
         |random| 75 + (random % 4) as u8,
+        no_sound,
+    );
+    // It writes no sound, and there is often no room for its notes.
+    play_at_random(
+        &mut Arpeggiator::new(),
+        5_000,
+        0.0,
+        |random| random as u8,
         no_sound,
     );
 }

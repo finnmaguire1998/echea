@@ -334,6 +334,7 @@ impl<O: Output> Studio<O> {
                 let ids = self.effect_ids();
                 let place = ids.iter().position(|other| *other == id).unwrap_or(0);
                 let now = self.effect_now(id);
+                let (place, count) = self.standing(place);
                 for choice in effect_row::Choice::ALL {
                     if matches!(
                         choice,
@@ -341,7 +342,7 @@ impl<O: Output> Studio<O> {
                     ) {
                         menu.line();
                     }
-                    let (name, can) = choice.item(place, ids.len(), now);
+                    let (name, can) = choice.item(place, count, now);
                     let action = Some(ActionId::Effect(choice));
                     menu.add(name, Does::Effect(choice), action, can);
                     menu.tick(choice == effect_row::Choice::HearChange && now.hears_change);
