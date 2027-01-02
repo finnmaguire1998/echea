@@ -1087,8 +1087,7 @@ impl Files {
             private.write(EARLIER_OF, Some(path));
         }
         self.earlier_of = Some(path.to_owned());
-        let name = first.file_stem().unwrap_or_default().to_string_lossy();
-        self.copy_name = Some(name.into_owned());
+        self.copy_name = name_of_first(path);
         self.look_for_earlier();
         let mut detail = format!(
             "The first one is here:\n{}\n\nSaving this one asks for a new place.",
@@ -1228,6 +1227,7 @@ impl Files {
                 self.original = place;
             }
         }
+        self.copy_name = self.earlier_of.as_deref().and_then(name_of_first);
         self.look_for_earlier();
         self.tell_problems(&opened.problems);
         Some(song)
@@ -1410,6 +1410,12 @@ impl Files {
             "Changes are not safe from a crash until you save: {error}."
         ));
     }
+}
+
+/// The name of the song that a second copy was made from, if this folder is one.
+fn name_of_first(copy: &Path) -> Option<String> {
+    let first = original_of(copy)?;
+    Some(first.file_stem()?.to_string_lossy().into_owned())
 }
 
 /// Whether anything has this name.

@@ -169,6 +169,28 @@ fn a_copy_opens_says_where_the_first_is_and_is_never_saved_into() {
 }
 
 #[test]
+fn a_song_opened_from_its_copy_keeps_its_name_after_a_crash() {
+    let folder = Folder::new();
+    let backup = folder.join("Backup");
+    fs::create_dir(&backup).unwrap();
+    let mut t = folder.start();
+    t.choose_copy_folder(&backup);
+    t.save_first(&folder.join("Tune.echea"));
+    t.copies();
+    t.command('o', false);
+    assert_eq!(t.studio.next_request(), Some(Request::ChooseProject));
+    t.reply(Reply::Path(Some(backup.join("Tune.echea"))));
+    t.press("This is a second copy", "OK");
+    let tempo = fq_time::Tempo::new(97.0).unwrap();
+    t.studio.apply(Command::SetTempo(tempo));
+    t.studio.record();
+    folder.crash(t);
+    let mut t = folder.launch();
+    t.press("Restore your unsaved song?", "Restore");
+    assert_eq!(t.studio.title().0, "Tune");
+}
+
+#[test]
 fn the_folder_cannot_be_inside_a_song() {
     let folder = Folder::new();
     let mut t = folder.start();

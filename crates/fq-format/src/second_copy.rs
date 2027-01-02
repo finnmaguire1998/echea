@@ -172,7 +172,7 @@ fn place(song: &Path, into: &Path, id: SongId) -> io::Result<PathBuf> {
         // which gets a copy of its own.
         .filter(|folder| {
             note(folder).is_some_and(|(copied, from)| {
-                copied == id && (from == song || !from.join(SONG).exists())
+                copied == id && (from == song || is_renamed_or_deleted(&from))
             })
         })
         .collect();
@@ -191,6 +191,11 @@ fn place(song: &Path, into: &Path, id: SongId) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("every name for the copy is taken"))
+}
+
+/// Whether the song that was here has gone, and not only its disk.
+fn is_renamed_or_deleted(song: &Path) -> bool {
+    !song.join(SONG).exists() && song.parent().is_some_and(Path::is_dir)
 }
 
 /// Whether nothing is here, or only what a copy that stopped at once would leave.

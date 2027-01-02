@@ -143,9 +143,9 @@ pub(crate) fn copy(
             .and_then(|mut file| safe_file::read(&mut file, most, &source));
         let bytes = match read {
             Ok(bytes) => bytes,
-            // The song has been saved again since, and this one was trimmed.
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+            // Trimmed since, or damaged. That must not keep the song itself from being
+            // copied.
+            Err(_) => continue,
         };
         match check_folder(&copies) {
             Err(error) if error.kind() == ErrorKind::NotFound => {

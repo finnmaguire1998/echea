@@ -242,4 +242,32 @@ fn a_renamed_song_keeps_its_copy_and_a_duplicate_gets_its_own() {
     fs::copy(renamed.join("project.json"), duplicate.join("project.json")).unwrap();
     let other = copy_song(&duplicate, &folder.backup()).unwrap();
     assert_ne!(other.folder, first.folder);
+    // The disk of the first one is not plugged in, which does not mean that it was renamed.
+    let away = folder.0.join("Away");
+    fs::create_dir(&away).unwrap();
+    let on_disk = away.join("Loop.echea");
+    make(&on_disk, &with_tempo(100));
+    let its_copy = copy_song(&on_disk, &folder.backup()).unwrap();
+    let local = folder.song("Loop.echea");
+    fs::create_dir(&local).unwrap();
+    fs::copy(on_disk.join("project.json"), local.join("project.json")).unwrap();
+    fs::remove_dir_all(&away).unwrap();
+    let other = copy_song(&local, &folder.backup()).unwrap();
+    assert_ne!(other.folder, its_copy.folder);
+}
+
+#[test]
+fn an_earlier_save_that_cannot_be_read_does_not_stop_the_copy() {
+    let folder = Place::new();
+    let source = folder.song("Tune.echea");
+    let mut project = make(&source, &with_tempo(90));
+    project.save(&with_tempo(91)).unwrap();
+    let version = fs::read_dir(source.join("versions")).unwrap().next();
+    let file = File::options()
+        .write(true)
+        .open(version.unwrap().unwrap().path());
+    // Far too big to be read.
+    file.unwrap().set_len(20 << 20).unwrap();
+    let copy = copy_song(&source, &folder.backup()).unwrap();
+    assert_eq!(saved(&copy.folder).tempo().bpm(), 91.0);
 }
