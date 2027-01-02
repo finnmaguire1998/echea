@@ -237,7 +237,9 @@ fn a_silent_export_is_not_one_to_share() {
     let folder = Folder::new();
     let mut t = start(&folder);
     t.studio.run(ActionId::MuteTrack, false, &mut t.text);
-    export(&mut t, &folder, "Tune.wav");
+    t.export_anyway();
+    t.export_to(folder.join("Tune.wav"));
+    t.finish();
     t.press("nothing to export", "OK");
     assert!(!t.shows_share());
     assert!(t.studio.refusal(ActionId::ShareLast).is_some());

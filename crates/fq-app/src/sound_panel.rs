@@ -17,7 +17,7 @@ use fq_devices::{
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, equaliser, filter, halo, kit_dials,
+    echo, equaliser, filter, halo, kit_dials, limiter,
     presets::{self, Preset},
     reverb, sampler, smear, soften_s, tone, utility,
 };
@@ -76,7 +76,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 13] = [
+const PANEL_EFFECTS: [&str; 14] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -85,6 +85,7 @@ const PANEL_EFFECTS: [&str; 13] = [
     crush::ID,
     drive::ID,
     compressor::ID,
+    limiter::ID,
     equaliser::ID,
     soften_s::ID,
     cloud::ID,
@@ -445,7 +446,7 @@ fn paste_item(usable: bool) -> MenuItem {
 }
 
 /// What "+ Effect" has: every effect, then "Paste effect".
-fn add_items(can_paste: bool) -> Vec<MenuItem> {
+pub fn add_items(can_paste: bool) -> Vec<MenuItem> {
     let effects = EFFECTS.map(|(name, _)| MenuItem::new(name));
     effects.into_iter().chain([paste_item(can_paste)]).collect()
 }
@@ -2299,6 +2300,12 @@ impl SoundPanel {
         self.effects[self.row[place]].compressor.clone().unwrap()
     }
 
+    /// The widgets of the limiter at this place.
+    #[cfg(test)]
+    pub fn limiter(&self, place: usize) -> crate::limiter_panel::Parts {
+        self.effects[self.row[place]].limiter.clone().unwrap()
+    }
+
     /// The widgets of the Soften S at this place.
     #[cfg(test)]
     pub fn soften(&self, place: usize) -> crate::soften_panel::Parts {
@@ -2662,6 +2669,11 @@ mod tests {
                     let cells = parts.cells.iter();
                     ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
                 }
+                Body::Limiter(parts) => {
+                    ids.extend([parts.words, parts.picture]);
+                    let cells = parts.cells.iter();
+                    ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
+                }
                 Body::Soften(parts) => {
                     ids.extend([parts.words, parts.picture, parts.hear]);
                     ids.extend(&parts.dials);
@@ -3005,14 +3017,16 @@ mod tests {
                     (3, None, 0),
                     (4, None, 0),
                     (5, None, 0),
+                    (9, None, 0),
                 ] {
-                    // One is a compressor, 3 and 4 an equaliser, without points and full, and 5 Soften S.
+                    // One is a compressor, 3 and 4 an equaliser, without points and full, 5 Soften S and 9 a limiter.
                     let mut test = Test::with(size, kind);
                     test = match count {
                         1 => test.with_effect(compressor::ID),
                         3 => test.with_equaliser(0),
                         4 => test.with_equaliser(8),
                         5 => test.with_effect(soften_s::ID),
+                        9 => test.with_effect(limiter::ID),
                         _ => test.with_echoes(count),
                     };
                     let what = format!("{count} on {kind} in {size:?}, {page:?}, {waves}");
@@ -3083,16 +3097,17 @@ mod tests {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
             for (kind, effects) in kinds
                 .iter()
-                .flat_map(|k| [0, 2, 8, 1, 3, 4, 5, 6].map(|e| (*k, e)))
+                .flat_map(|k| [0, 2, 8, 1, 3, 4, 5, 6, 7].map(|e| (*k, e)))
             {
                 let mut test = Test::with(Size::new(16_000.0, size.h), kind);
                 // 3 is a compressor, 4 and 5 are an equaliser, without points and full, and 6
-                // is Soften S.
+                // is Soften S. 7 is a limiter.
                 test = match effects {
                     3 => test.with_effect(compressor::ID),
                     4 => test.with_equaliser(0),
                     5 => test.with_equaliser(8),
                     6 => test.with_effect(soften_s::ID),
+                    7 => test.with_effect(limiter::ID),
                     _ => test.with_echoes(effects),
                 };
                 if kind == Track::SYNTH {
@@ -3125,9 +3140,9 @@ mod tests {
                         count += 1;
                     }
                 }
-                // From 3 to 6, it is one effect, and Soften S has fewer words.
+                // From 3 to 7, it is one effect, and Soften S has fewer words.
                 let fewest = match effects {
-                    3..6 => 10,
+                    3..6 | 7 => 10,
                     6 => 7,
                     _ => 10 * effects,
                 };

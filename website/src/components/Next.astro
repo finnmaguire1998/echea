@@ -1,9 +1,0 @@
----
-// The way on from the foot of a page.
-const { path, name, about } = Astro.props;
-const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
----
-
-<section class="next"><nav class="in index" aria-label="Next page">
-<a href={`${base}${path}`}><h2>{name}</h2><p>{about}</p></a>
-</nav></section>

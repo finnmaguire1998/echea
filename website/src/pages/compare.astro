@@ -1,6 +1,5 @@
 ---
 import Base from '../layouts/Base.astro';
-import Next from '../components/Next.astro';
 import { checked, sources, studios, tables } from '../compare.js';
 import { version } from '../release.js';
 ---
@@ -48,8 +47,6 @@ import { version } from '../release.js';
 <div><dt>{studio}</dt><dd><span class="links">{links.map(([name, url]) => <a href={url}>{name}</a>)}</span></dd></div>
 ))}</dl>
 <p class="small note">The other names belong to their owners. Echea is not connected with them.</p></div></section>
-
-<Next path="features/" name="Features" about="What you can make with Echea today." />
 </Base>
 
 <style>

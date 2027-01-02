@@ -67,6 +67,9 @@ impl<O: Output> Studio<O> {
             }
             Request::ClearMark(place) => self.mixer.clear_mark(&mut self.tree, place),
             Request::ClearMainMark => self.mixer.clear_main_mark(&mut self.tree),
+            Request::Effect(place, asked) => {
+                self.follow_mixer_effect(place, asked, event, text);
+            }
         }
     }
 
@@ -107,7 +110,9 @@ impl<O: Output> Studio<O> {
     /// Makes the Mixer agree with the song.
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
-        self.mixer.show(&mut self.tree, song, chosen, &self.solo);
+        let can_paste = self.sound_panel.can_paste;
+        self.mixer
+            .show(&mut self.tree, song, chosen, &self.solo, can_paste);
         self.mixer.show_effects(&mut self.tree, song);
         self.show_mixer_parts();
     }
@@ -143,6 +148,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn follow_mixer_levels(&mut self, now: Instant) -> bool {
         let sides = |peak: Peak| [peak.left, peak.right];
         let main = sides(self.sound.take_main_peak());
+        self.note_level(main);
         // Taking a level starts it again from 0, so it is read once, for all who show it.
         let tracks: Vec<TrackId> = self.song().tracks().map(|(id, _)| id).collect();
         let levels: Vec<_> = tracks

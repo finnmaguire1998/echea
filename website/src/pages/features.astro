@@ -1,7 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
 import Shot from '../components/Shot.astro';
-import Next from '../components/Next.astro';
 import Player from '../components/Player.astro';
 
 const effects = [['dry','No effect'],['echo','Echo'],['reverb','Reverb'],['filter','Filter'],['tone','Tone']];
@@ -44,7 +43,5 @@ import { version } from '../release.js';
 <div class="list">{features.map(([heading, lines]) => (
 <section><details open><summary><h3>{heading}</h3></summary><ul>{lines.map((line) => <li>{line}</li>)}</ul></details></section>
 ))}</div></div></section>
-
-<Next path="performance/" name="Performance" about="How fast it opens, plays and searches." />
 <Player />
 </Base>

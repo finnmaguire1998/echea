@@ -9,7 +9,7 @@ use crate::auto_grid::Auto;
 use fq_devices::{
     arpeggiator, cloud, compressor, crush, drive,
     drum::DrumKind,
-    drum_kit, echo, equaliser, filter, halo, one_drum,
+    drum_kit, echo, equaliser, filter, halo, limiter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, smear, soften_s, tone, utility,
 };
@@ -182,6 +182,8 @@ pub enum ActionId {
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
+    /// List what may be wrong with the song, without exporting it.
+    CheckSong,
     StartEmpty,
     Find,
     SendFeedback,
@@ -366,6 +368,7 @@ pub fn all() -> Vec<ActionId> {
         FindSound,
         Export,
         ShareLast,
+        CheckSong,
         StartEmpty,
         Find,
         SendFeedback,
@@ -479,6 +482,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(crush::ID),
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
+        AddEffect(limiter::ID),
         AddEffect(equaliser::ID),
         AddEffect(soften_s::ID),
         AddEffect(cloud::ID),
@@ -557,6 +561,7 @@ impl ActionId {
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
+            Self::CheckSong => "song.check",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -666,6 +671,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
+            Self::AddEffect(kind) if kind == limiter::ID => "effects.add_limiter",
             Self::AddEffect(kind) if kind == equaliser::ID => "effects.add_equaliser",
             Self::AddEffect(kind) if kind == soften_s::ID => "effects.add_soften_s",
             Self::AddEffect(kind) if kind == cloud::ID => "effects.add_cloud",
@@ -767,6 +773,7 @@ impl ActionId {
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
+            | Self::CheckSong
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -892,6 +899,7 @@ impl ActionId {
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
+            Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -1013,6 +1021,9 @@ impl ActionId {
             }
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == limiter::ID => {
+                "loud louder maximise peak ceiling master dynamics fx"
             }
             Self::AddEffect(kind) if kind == soften_s::ID => {
                 "de-esser deesser sibilance harsh sharp voice vocal fx"
@@ -1617,6 +1628,7 @@ mod tests {
             "clip.find_file",
             "song.export",
             "song.share_last",
+            "song.check",
             "song.start_empty",
             "view.find",
             "help.feedback",
@@ -1803,6 +1815,7 @@ mod tests {
             "effects.add_crush",
             "effects.add_drive",
             "effects.add_compressor",
+            "effects.add_limiter",
             "effects.add_equaliser",
             "effects.add_soften_s",
             "effects.add_cloud",

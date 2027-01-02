@@ -16,6 +16,7 @@ The first version. It runs on macOS.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.
+- Before an export, see a short list of what may be wrong, such as a forgotten solo or a muted track.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 - Keep a song's words with it, tap each line in as it plays, and read them large as it goes.
@@ -29,6 +30,7 @@ The first version. It runs on macOS.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- A limiter makes a sound louder while no peak passes a ceiling, and shows what it holds back.
 - Cloud, Halo and Smear effects, for texture: tiny pieces, a climbing reverb and a soft wash.
 - An equaliser that you draw on a picture, with a button to hear only one part.
 - Soften S, which calms sharp S and T sounds in a voice.
@@ -62,6 +64,7 @@ The first version. It runs on macOS.
 - Change several drum pads at once, copy one pad's sound to another, and turn the whole kit with three dials.
 - A mixer with volume, pan, mute, solo and level meters.
 - Hear one track alone with Option and a click on Solo, clear every solo or mute at once, and see every effect in the song on one page.
+- See each track's effects in the Mixer, and switch, move and add them there.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
