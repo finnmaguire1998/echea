@@ -73,6 +73,7 @@ use crate::{
     touch::Touch,
     track_list::{self, TrackList},
     usual_names,
+    wave_view::WaveView,
     windows::{self, Place, Windows},
     zoom::Zoom,
 };
@@ -130,6 +131,7 @@ mod popping;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
+mod sound_clips;
 #[cfg(test)]
 mod start_tests;
 mod tracks;
@@ -171,6 +173,8 @@ const RESHAPE_WIDTH: f32 = 72.0;
 const STEPS_WIDTH: f32 = 56.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
 const TABS: [&str; 4] = ["Notes", "Sound", "Mixer", "Score"];
+/// As they are while the chosen track holds sound, which has no notes.
+const SOUND_TABS: [&str; 4] = ["Wave", "Sound", "Mixer", "Score"];
 const NOTES: usize = 0;
 const SOUND: usize = 1;
 const MIXER: usize = 2;
@@ -227,6 +231,11 @@ struct Ids {
     song: WidgetId,
     divider: WidgetId,
     tabs: WidgetId,
+    /// What the Wave tab shows, and its button.
+    wave: WidgetId,
+    find_file: WidgetId,
+    /// Whether the chosen track holds sound, so that the first tab shows it.
+    holds_sound: bool,
     /// Chooses the grid for notes.
     length: WidgetId,
     /// Where the field takes its place, to type any length.
@@ -312,18 +321,27 @@ impl Ids {
             panels: vec![
                 Panel {
                     id: self.notes,
-                    focus: self.roll,
-                    tools: vec![
-                        item(self.steps, STEPS_WIDTH, BUTTON_GAP),
-                        item(self.length_slot, LENGTH_WIDTH, BUTTON_GAP),
-                        item(self.grid, GRID_WIDTH, BUTTON_GAP),
-                        item(self.draw, ICON_BUTTON_WIDTH, BUTTON_GAP),
-                        item(self.snap, ICON_BUTTON_WIDTH, BUTTON_GAP),
-                        item(self.lane, LANE_WIDTH, BUTTON_GAP),
-                        item(self.quantise, QUANTISE_WIDTH, BUTTON_GAP),
-                        item(self.reshape, RESHAPE_WIDTH, BUTTON_GAP),
-                        item(self.note_menu, ICON_BUTTON_WIDTH, GAP),
-                    ],
+                    focus: if self.holds_sound {
+                        self.wave
+                    } else {
+                        self.roll
+                    },
+                    // None of them means anything for sound.
+                    tools: if self.holds_sound {
+                        Vec::new()
+                    } else {
+                        vec![
+                            item(self.steps, STEPS_WIDTH, BUTTON_GAP),
+                            item(self.length_slot, LENGTH_WIDTH, BUTTON_GAP),
+                            item(self.grid, GRID_WIDTH, BUTTON_GAP),
+                            item(self.draw, ICON_BUTTON_WIDTH, BUTTON_GAP),
+                            item(self.snap, ICON_BUTTON_WIDTH, BUTTON_GAP),
+                            item(self.lane, LANE_WIDTH, BUTTON_GAP),
+                            item(self.quantise, QUANTISE_WIDTH, BUTTON_GAP),
+                            item(self.reshape, RESHAPE_WIDTH, BUTTON_GAP),
+                            item(self.note_menu, ICON_BUTTON_WIDTH, GAP),
+                        ]
+                    },
                 },
                 self.sound.clone(),
                 self.mixer.clone(),
@@ -370,6 +388,8 @@ pub struct Studio<O> {
     note_message: Option<String>,
     /// Scrolling over a dial turns it.
     scroll_turns: bool,
+    /// A clip for each file that is being read for the timeline.
+    reading_clips: Vec<crate::drop::Sign>,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
@@ -561,6 +581,7 @@ impl<O: Output> Studio<O> {
         let reshape_widgets;
         // This is the order for the Tab key.
         let length_slot;
+        let wave;
         let position_slot;
         let ids = Ids {
             rail: { rail.insert(Rail::add(&mut tree, root)).id() },
@@ -625,8 +646,12 @@ impl<O: Output> Studio<O> {
             keys: {
                 let keys = tree.add(notes, Keys::new());
                 reshape_widgets = reshape_panel::Widgets::new(&mut tree, notes);
+                wave = WaveView::add(&mut tree, notes);
                 keys
             },
+            wave: wave.0,
+            find_file: wave.1,
+            holds_sound: false,
             sound: {
                 let panel = SoundPanel::new(&mut tree, root, song, first);
                 sound_panel.insert(panel).panel()
@@ -666,6 +691,7 @@ impl<O: Output> Studio<O> {
             clipboard_error: None,
             note_message: None,
             scroll_turns: scroll_file::load(folder),
+            reading_clips: Vec::new(),
             moves_with_key: false,
             playing: in_key::KeyPlaying::default(),
             plays: Default::default(),
@@ -949,6 +975,7 @@ impl<O: Output> Studio<O> {
         self.focus_share(text);
         self.show_drop(text);
         self.place_held_shortcuts(size, text);
+        self.show_reading(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
@@ -1279,6 +1306,13 @@ impl<O: Output> Studio<O> {
                 Action::Dropped(_) if id == self.instruments.edge() => {
                     self.save_instruments();
                 }
+                Action::ValueChanged(share) if id == self.ids.wave => {
+                    self.point_in_wave(share);
+                }
+                Action::Selected(later) if id == self.ids.wave => {
+                    self.step_in_wave(later == 1);
+                }
+                _ if id == self.ids.find_file => self.find_file(),
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
@@ -2213,7 +2247,9 @@ impl<O: Output> Studio<O> {
         self.crowding_stale = true;
         self.score_stale = true;
         self.show_solo(&song);
+        self.show_timeline_files(&song);
         self.tracks.list.timeline().show(&song, track, clip);
+        self.show_wave();
         self.tracks.list.show(&mut self.tree, &song, track);
         self.show_strips(&song);
         self.show_instruments();
@@ -2641,6 +2677,7 @@ impl<O: Output> Studio<O> {
                 "Arrows move the chosen notes. Hold Shift to change their length or octave."
             }
             None if self.song().tracks().count() == Song::MOST_TRACKS => track_list::FULL,
+            None if self.holds_sound() => "Drag a clip to move it. Press Space to play.",
             None if self.song().notes().next().is_none() && steps => {
                 "Click a step to add a hit, then press Space to play."
             }
@@ -3327,6 +3364,8 @@ mod swing_tests;
 mod tests;
 #[cfg(test)]
 mod theme_tests;
+#[cfg(test)]
+mod timeline_screen_tests;
 #[cfg(test)]
 mod timeline_sound_tests;
 #[cfg(test)]
