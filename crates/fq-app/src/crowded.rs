@@ -11,15 +11,16 @@ use std::{
 };
 
 use fq_compiler::track_notes;
-use fq_devices::controls::{LEVEL_1, LEVEL_2, TUNING_1, TUNING_2, WAVE_2_ON};
-use fq_engine::device::ParameterId;
-use fq_model::{ClipId, ControlId, Note, NoteId, Song, Track, TrackId};
+use fq_devices::controls::MOST_WAVES;
+use fq_model::{ClipId, Note, NoteId, Song, Track, TrackId};
 use fq_time::TICKS_PER_SIXTEENTH;
+
+use crate::synth_panels::{State, WAVE_CONTROLS, value, wave_state};
 
 /// Notes this long together, or longer, count as sounding at the same time.
 const TOGETHER: i64 = TICKS_PER_SIXTEENTH;
 const OCTAVE: u8 = 12;
-/// A tone this much quieter than the other is not what is heard as the pitch.
+/// A wave this much quieter than the loudest is not what is heard as the pitch.
 const QUIETER_DB: f32 = 12.0;
 
 /// A note as it sounds: its track, its place in the song, and its pitch with the synth's tuning.
@@ -73,27 +74,25 @@ pub fn pairs(notes: &[Sounding]) -> Vec<(usize, usize)> {
     pairs
 }
 
-/// How many semitones a synth sounds above its notes: the tuning of its lower tone, unless
-/// that tone is off or much quieter than the other.
+/// How many semitones a synth sounds above its notes: the tuning of its lowest wave that is on
+/// and not much quieter than the loudest.
 fn shift(track: &Track) -> i16 {
     let (_, sound) = track.instrument();
-    let value = |id: ParameterId, usual| sound.control(ControlId(id.0)).unwrap_or(usual);
-    let one = (value(TUNING_1, 0.0), value(LEVEL_1, 0.0));
-    let two = (value(TUNING_2, 0.0), value(LEVEL_2, -6.0));
-    if value(WAVE_2_ON, 1.0) == 0.0 {
-        return one.0.round() as i16;
-    }
-    let (lower, other) = if two.0 < one.0 {
-        (two, one)
-    } else {
-        (one, two)
-    };
-    let heard = if lower.1 < other.1 - QUIETER_DB {
-        other
-    } else {
-        lower
-    };
-    heard.0.round() as i16
+    let on = (0..MOST_WAVES).filter(|wave| wave_state(*wave, sound) == State::On);
+    let waves = on.map(|wave| {
+        let [_, tuning, _, level] = WAVE_CONTROLS[wave];
+        (value(sound, tuning), value(sound, level))
+    });
+    let waves: Vec<_> = waves.collect();
+    let loudest = waves.iter().map(|(_, level)| *level);
+    let loudest = loudest.fold(f32::NEG_INFINITY, f32::max);
+    let heard = waves
+        .iter()
+        .filter(|(_, level)| *level >= loudest - QUIETER_DB);
+    let lowest = heard
+        .map(|(tuning, _)| *tuning)
+        .fold(f32::INFINITY, f32::min);
+    lowest.round() as i16
 }
 
 /// Only synths play notes at a pitch that the app knows, and a muted track is silent.

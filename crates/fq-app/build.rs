@@ -1,4 +1,5 @@
-//! Records which commit the app is built from, so that feedback can say.
+//! Records which commit the app is built from, so that feedback and the About
+//! window can say.
 
 use std::{path::Path, process::Command};
 
