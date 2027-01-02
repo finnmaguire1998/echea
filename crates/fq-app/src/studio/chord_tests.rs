@@ -344,3 +344,15 @@ fn the_row_and_the_menu_fit_the_smallest_window() {
         "{menu:?}"
     );
 }
+
+#[test]
+fn more_opens_the_chord_menu_and_it_stays() {
+    let mut t = placing();
+    t.click(60, 0);
+    t.choose_action(NoteAction::ChangeChord);
+    assert!(t.studio.tree.popup().is_some(), "the chord's menu");
+    t.key(Key::Down);
+    t.key(Key::Down);
+    t.key(Key::Enter);
+    assert_eq!(pitches(&t), [60, 63, 67]);
+}

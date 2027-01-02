@@ -343,6 +343,9 @@ impl Recorder {
         let key = (!matches!(note.action, LiveAction::Move(_))).then_some(note.key);
         // A second start with the same key ends the first.
         self.cut_earlier_passes(place, |held| Some(held) == key);
+        if matches!(note.action, LiveAction::End) && self.carry_on(note.key) {
+            return;
+        }
         self.finish(place, |held| Some(held.key) == key);
         if let LiveAction::Start { pitch, velocity } = note.action
             && self.takes(note.time_nanos, Some(place))
@@ -760,6 +763,41 @@ impl Recorder {
                 }
             }
         }
+    }
+
+    /// A key comes up while an older one still holds its pitch, as happens with two chords
+    /// that share a note. A clip cannot lay one note over another, so the older note ends
+    /// where this one began, and this one carries on until the older key comes up. Returns
+    /// whether that is so.
+    fn carry_on(&mut self, key: LiveKey) -> bool {
+        let Some(new) = self.held.iter().position(|held| held.key == key) else {
+            return false;
+        };
+        let (note, total) = (self.held[new].note, self.held[new].total);
+        let older = self.held.iter().position(|held| {
+            let other = &held.note;
+            (other.track, other.pitch, other.pass) == (note.track, note.pitch, note.pass)
+                && held.early == 0
+                && held.total < total
+        });
+        let Some(older) = older else {
+            return false;
+        };
+        let (old_key, old_note, old_total) = {
+            let old = &self.held[older];
+            (old.key, old.note, old.total)
+        };
+        // Too close together to be two notes, and then the older is all of it.
+        if total - old_total < THIRTY_SECOND {
+            self.held.remove(new);
+            return true;
+        }
+        self.held[new].key = old_key;
+        let length = (note.start - old_note.start).max(1);
+        let first = RecordedNote { length, ..old_note };
+        self.finished.push_back(Recorded::Note(first));
+        self.held.remove(older);
+        true
     }
 
     /// Finishes these notes here. They must have started in this pass.

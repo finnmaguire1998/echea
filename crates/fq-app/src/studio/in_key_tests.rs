@@ -268,3 +268,37 @@ fn a_recorded_chord_is_the_notes_that_were_heard() {
     pitches.sort_unstable();
     assert_eq!(pitches, heard);
 }
+
+#[test]
+fn a_note_two_chords_share_is_recorded_for_as_long_as_it_sounds() {
+    let mut t = playing_in(0);
+    run(&mut t, KeyChoice::Chords);
+    t.studio.run(ActionId::Record, false, &mut t.text);
+    let wait = |t: &mut Test| {
+        t.listen(24_000);
+        t.studio.update();
+    };
+    // C major, then E minor over it. Both have E and G.
+    letter(&mut t, 0, true);
+    let heard = sounding(&t);
+    wait(&mut t);
+    letter(&mut t, 4, true);
+    wait(&mut t);
+    letter(&mut t, 4, false);
+    wait(&mut t);
+    letter(&mut t, 0, false);
+    wait(&mut t);
+    t.studio.run(ActionId::Record, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    // Each is (pitch, start, length).
+    let notes = t.notes();
+    let end_of = |pitch| {
+        let of = notes.iter().filter(|n| n.0 == pitch);
+        of.map(|n| n.1 + n.2).max().expect("it was played")
+    };
+    // The lowest is C, which only the chord that was held longest has.
+    for &pitch in &heard[1..] {
+        assert_eq!(end_of(pitch), end_of(heard[0]), "{notes:?}");
+    }
+}

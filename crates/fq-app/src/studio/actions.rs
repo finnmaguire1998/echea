@@ -1042,7 +1042,8 @@ impl<O: Output> Studio<O> {
             self.free_space(event, text);
         }
         // For the arrows and shortcuts that come next.
-        self.to_panel |= id == note_menu;
+        // But not from the menu of a chord, which it opens and which has the keyboard.
+        self.to_panel |= id == note_menu && meaning != ActionId::Note(NoteAction::ChangeChord);
         let opens = matches!(
             meaning,
             ActionId::Note(NoteAction::Reshape) | ActionId::Reshape(_)
