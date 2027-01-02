@@ -1241,6 +1241,13 @@ impl Widget for Strips {
                 centred(scene, value, below, theme.text());
             }
         }
+        // The others that are chosen are shaded like it, under what the strips say.
+        for (place, _) in self.also.iter().enumerate().filter(|(_, on)| **on) {
+            let row = inside(left(place), STRIP);
+            if row.w > 0.0 && place != self.chosen {
+                scene.fill(row, 0.0, theme.chosen_row());
+            }
+        }
         if self.chosen < self.count && seen(left(self.chosen)) {
             let row = inside(left(self.chosen), STRIP);
             if row.w > 0.0 {
@@ -1261,12 +1268,6 @@ impl Widget for Strips {
                 let width = if self.listed { STRIP } else { SHARED };
                 let below = Rect::new(x, area.y + area.h - bottom, width, VALUE);
                 centred(scene, value, below, theme.text());
-            }
-        }
-        for (place, _) in self.also.iter().enumerate().filter(|(_, on)| **on) {
-            let row = inside(left(place), STRIP);
-            if row.w > 0.0 && place != self.chosen {
-                scene.fill(row, 0.0, theme.chosen_row());
             }
         }
         // A frame in the accent colour around each marked strip, as far as it shows.

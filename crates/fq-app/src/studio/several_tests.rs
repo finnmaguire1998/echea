@@ -278,3 +278,35 @@ fn every_track_cannot_be_deleted_and_tracks_that_can_move_do() {
     t.press_with(t.name_of(2), COMMAND);
     assert_eq!(t.studio.refusal(ActionId::Track(Choice::Up)), None);
 }
+
+/// A chosen strip is shaded. The shade must not lie over what the strip says.
+#[test]
+fn nothing_is_painted_over_the_numbers_of_a_chosen_strip() {
+    use fq_gfx::{Primitive, Scene};
+
+    let mut t = Test::all_chosen();
+    t.show_mixer();
+    let mut scene = Scene::default();
+    t.studio.tree.paint(&mut scene);
+    let items: Vec<_> = scene.items().map(|(item, _)| item.clone()).collect();
+    let mut numbers = 0;
+    for (at, item) in items.iter().enumerate() {
+        let Primitive::Text { origin, .. } = item else {
+            continue;
+        };
+        let covered = items[at + 1..].iter().any(|later| {
+            let Primitive::Quad { rect, fill, .. } = later else {
+                return false;
+            };
+            let over = origin[0] >= rect.x
+                && origin[0] < rect.x + rect.w
+                && origin[1] >= rect.y
+                && origin[1] < rect.y + rect.h;
+            // A whole strip, and solid.
+            over && rect.h > 100.0 && rect.w < 200.0 && *fill == t.studio.tree.theme().chosen_row()
+        });
+        assert!(!covered, "at {origin:?}");
+        numbers += 1;
+    }
+    assert!(numbers > 0);
+}
