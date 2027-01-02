@@ -5,6 +5,7 @@
 
 mod align;
 mod band;
+mod bus;
 mod file;
 #[cfg(test)]
 mod large_song;

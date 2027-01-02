@@ -8,6 +8,8 @@
 //!
 //! A drum rack has its pads between its player and its effects. See [`rack`](crate::rack).
 //!
+//! Effects on the whole song go between the tracks and the main output. See [`bus`](crate::bus).
+//!
 //! Some effects delay the sound. Every other track then waits, so that all stay in time.
 //!
 //! The metronome is one more player and channel, while it is on or counts in. A file that is
@@ -16,9 +18,11 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
+use fq_devices::silent::Silent;
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
 use fq_engine::conductor::{Conductor, ConductorControls};
@@ -34,11 +38,13 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
+use fq_engine::song_time::SongTime;
 use fq_engine::workers::WorkerHandle;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
+use crate::bus::Bus;
 use crate::file::{self, FilePlay, HeardFile};
 use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
@@ -163,6 +169,8 @@ fn build(
         sent_plans: 0,
         waiting_plans: VecDeque::new(),
         members: Vec::new(),
+        bus: None,
+        watches_main: false,
         next_node: MAIN.0 + 1,
         playing: None,
         count: 0,
@@ -223,6 +231,10 @@ pub struct Band {
     /// The metronome is first. The rest are by track, so that the sum never depends on the
     /// order in the song.
     members: Vec<Member>,
+    /// The effects on the whole song, once it has had any.
+    bus: Option<Bus>,
+    /// Whether those effects are measured.
+    watches_main: bool,
     next_node: u32,
     /// Where someone last pressed Play, or `None` after Stop.
     playing: Option<i64>,
@@ -286,6 +298,8 @@ struct Member {
     track: Option<TrackId>,
     /// It plays a sound that is being tried.
     audition: bool,
+    /// It plays nothing. It only tells the effects on the whole song what time it is.
+    clock: bool,
     /// The instrument that it was made for, as [`Track::kind`]. Empty for the metronome.
     kind: String,
     player_id: NodeId,
@@ -309,6 +323,8 @@ struct Member {
     /// Only for a drum rack.
     rack: Option<Rack>,
     row: Row,
+    /// What its player tells effects.
+    time: Arc<SongTime>,
     /// Those of the arpeggiator, which every track has but a drum rack. It is before the
     /// instrument, and switched off unless the song has one.
     note_controls: Controls,
@@ -613,7 +629,7 @@ impl Member {
 
     /// What it plays during a count, if it is the metronome.
     fn clicks(&self) -> Option<Clicks> {
-        (self.track.is_none() && !self.audition).then_some(Clicks {
+        (self.is_metronome()).then_some(Clicks {
             every: TICKS_PER_QUARTER,
             high_every: BEATS_PER_BAR * TICKS_PER_QUARTER,
             high: click::BAR,
@@ -624,13 +640,18 @@ impl Member {
     fn is_in_engine(&self) -> bool {
         self.nodes.is_empty()
     }
+
+    fn is_metronome(&self) -> bool {
+        self.track.is_none() && !self.audition && !self.clock
+    }
 }
 
 /// The whole graph with these members and files. The main output is last, and reads them in
-/// order. The files come after the members, so that the sum of those stays exactly the same.
+/// order, unless there are effects on the whole song: then those read the tracks. The files come after the members, so that the sum of those stays exactly the same.
 /// With `all`, this includes pads that no plan has taken yet.
 fn graph<'a>(
     members: impl Iterator<Item = &'a Member> + Clone,
+    bus: Option<&Bus>,
     files: &[HeardFile],
     all: bool,
 ) -> Vec<Stop> {
@@ -641,11 +662,26 @@ fn graph<'a>(
     }];
     stops.extend(members.clone().flat_map(|member| member.stops(files, all)));
     stops.extend(files.iter().flat_map(|file| file.stops(CONDUCTOR)));
-    let inputs = members.map(|member| member.align_id);
+    // The tracks go through the effects on the whole song, and nothing else does.
+    let mut direct = Vec::new();
+    let mut bused = Vec::new();
+    for member in members {
+        let is_bused = bus.is_some() && (member.track.is_some() || member.clock);
+        if is_bused {
+            bused.push(member.align_id);
+        } else {
+            direct.push(member.align_id);
+        }
+    }
+    if let Some(bus) = bus {
+        let end = bus.stops(bused, &mut stops);
+        direct.insert(0, end);
+    }
     stops.push(Stop {
         id: MAIN,
         latency: 0,
-        inputs: inputs
+        inputs: direct
+            .into_iter()
             .chain(files.iter().flat_map(HeardFile::main_inputs))
             .collect(),
     });
@@ -685,6 +721,7 @@ impl Band {
         self.collect_plans();
         self.set_main_gain(volume(song.main_volume_db()));
         self.find_members(song);
+        self.find_bus(song);
         self.find_files();
         let playing_plan = self.sent_plans - self.waiting_plans.len() as u64;
         let mut rows_done = true;
@@ -780,6 +817,8 @@ impl Band {
                 }
                 controlled &= sent;
                 continue;
+            } else if member.clock {
+                Notes::metronome(false, &part, samples_per_tick)
             } else if self.metronome || self.count > 0 {
                 member.channel.set_gain(self.click_gain);
                 Notes::metronome(self.metronome, &part, samples_per_tick)
@@ -806,6 +845,20 @@ impl Band {
             if let Ok(pattern) = pattern {
                 changes.push((member.track, notes, pattern));
             }
+        }
+        if let Some(bus) = &mut self.bus {
+            let mut tools = Tools {
+                sample_rate: self.sample_rate.into(),
+                max_frames: self.max_frames,
+                make_effect: &mut self.make_effect,
+                next_node: &mut self.next_node,
+                playing_plan,
+                silent: &silent,
+            };
+            let row = bus.update(song, &mut tools, self.sent_plans == 0);
+            controlled &= row.controlled;
+            rows_done &= row.done;
+            self.plan_unsent |= row.changed;
         }
         // New instruments and effects are watched too.
         self.watch_levels(self.watched);
@@ -854,7 +907,7 @@ impl Band {
             if member.audition {
                 // Trying it again makes a new one, and nothing else is lost.
                 *audition = None;
-            } else if !member.leaving && !member.replaced {
+            } else if !member.leaving && !member.replaced && !member.clock {
                 failed.push((member.track, member.kind.clone()));
             }
             // It is silent already, so nobody hears it go.
@@ -870,14 +923,19 @@ impl Band {
 
     /// What a fault has silenced, if anything. The worst comes first.
     pub fn fault(&self) -> Option<Fault> {
+        let bus = self.bus.as_ref();
+        let clock = self.members.iter().find(|member| member.clock);
         if [CONDUCTOR, MAIN]
             .iter()
             .any(|id| self.controller.has_failed(*id))
+            || bus.is_some_and(|bus| bus.has_failed(&self.controller))
+            || clock.is_some_and(|clock| clock.has_failed(&self.controller))
         {
             return Some(Fault::Everything);
         }
         let new = self.members.iter();
         let new = new.filter(|member| !member.leaving && !member.replaced && !member.audition);
+        let new = new.filter(|member| !member.clock);
         let pads = new.clone();
         let new = new.filter(|member| member.has_failed(&self.controller));
         let pads = pads.filter(|member| member.has_failed_pad(&self.controller));
@@ -962,6 +1020,9 @@ impl Band {
         // The metronome belongs to no song.
         let tracks = self.members.iter_mut().filter(|m| m.track.is_some());
         tracks.for_each(|member| member.replaced = true);
+        if let Some(bus) = &mut self.bus {
+            bus.forget();
+        }
         // The new tracks have nothing to do with a fault in the old ones.
         self.failed.retain(|(track, _)| track.is_none());
     }
@@ -1008,6 +1069,7 @@ impl Band {
     /// each effect does to it, and of no other track. It costs nothing for the rest. The sound stays exactly the same.
     pub fn watch_levels(&mut self, track: Option<TrackId>) {
         self.watched = track;
+        self.watch_main(self.watches_main);
         for member in &self.members {
             let on = track.is_some() && member.track == track;
             member.player.watch(on);
@@ -1022,6 +1084,8 @@ impl Band {
     /// the track's volume and pan, or those of its pad. `None` is the track's instrument. 0 if
     /// it is not playing.
     pub fn take_device_peak(&mut self, device: Option<DeviceId>) -> Peak {
+        let main = device.zip(self.bus.as_ref());
+        let main = main.map_or_else(Peak::default, |(id, bus)| bus.row.take_peak(id));
         let peaks = self.watched_members().map(|member| match device {
             None => member.player.take_peak(),
             Some(id) => {
@@ -1029,7 +1093,16 @@ impl Band {
                 member.row.take_peak(id).max(pads.unwrap_or_default())
             }
         });
-        peaks.fold(Peak::default(), Peak::max)
+        peaks.fold(main, Peak::max)
+    }
+
+    /// Measures the sound after each effect on the whole song, and what each does to it, as
+    /// [`watch_levels`](Self::watch_levels) does for a track.
+    pub fn watch_main(&mut self, on: bool) {
+        self.watches_main = on;
+        if let Some(bus) = &self.bus {
+            bus.row.watch(on);
+        }
     }
 
     /// What this effect of the watched track, or of one of its pads, heard and did since the
@@ -1045,7 +1118,9 @@ impl Band {
                 .chain(pads)
                 .reduce(Reading::and)
         });
-        readings.reduce(Reading::and)
+        let main = self.bus.as_ref();
+        let main = main.and_then(|bus| bus.row.take_reading(device));
+        readings.chain(main).reduce(Reading::and)
     }
 
     /// The pieces that this effect of the watched track, or of one of its pads, started since
@@ -1056,7 +1131,9 @@ impl Band {
             let pads = pads.flat_map(move |rack| rack.take_pieces(device));
             member.row.take_pieces(device).chain(pads)
         });
-        pieces.collect()
+        let main = self.bus.iter();
+        let main = main.flat_map(|bus| bus.row.take_pieces(device));
+        pieces.chain(main).collect()
     }
 
     /// The members that play the track that someone watches.
@@ -1290,7 +1367,9 @@ impl Band {
     pub fn latency_samples(&self) -> u32 {
         let members = self.members.iter();
         let members = members.filter(|member| member.is_in_engine() && !member.replaced);
-        members.map(Member::latency).max().unwrap_or(0)
+        let tracks = members.map(Member::latency).max().unwrap_or(0);
+        let main = self.bus.as_ref().map_or(0, Bus::latency);
+        tracks.saturating_add(main)
     }
 
     /// The same, with how the song got there. `None` also if that cannot be read now.
@@ -1351,7 +1430,21 @@ impl Band {
     fn member_for(&mut self, track: Option<TrackId>) -> Option<&mut Member> {
         let members = self.members.iter_mut();
         let members = members.filter(|member| member.track == track && !member.audition);
+        let members = members.filter(|member| !member.clock);
         members.min_by_key(|member| member.leaving)
+    }
+
+    /// Makes the place for the effects on the whole song, once the song has one. It stays.
+    fn find_bus(&mut self, song: &Song) {
+        if self.bus.is_some() || song.main_effects().next().is_none() {
+            return;
+        }
+        let silent = Box::new(Silent::new());
+        let mut clock = self.new_member(None, "", silent, (0.0, 0.0));
+        clock.clock = true;
+        let time = Arc::clone(&clock.time);
+        self.add_member(clock);
+        self.bus = Some(Bus::new(time, &mut self.next_node));
     }
 
     /// Adds a member for each new track, and lets the others fade out.
@@ -1359,7 +1452,9 @@ impl Band {
         let tried = self.audition.as_ref();
         let clicks = self.metronome || self.count > 0;
         for member in &mut self.members {
-            let stays = if member.audition {
+            let stays = if member.clock {
+                true
+            } else if member.audition {
                 tried.is_some_and(|tried| tried.track.kind() == member.kind)
             } else {
                 member.track.map_or(clicks, |id| {
@@ -1502,6 +1597,7 @@ impl Band {
         let note_device = player_controls.note_descriptor();
         let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
+        let clock_time = Arc::clone(&time);
         let (channel, channel_controls) = Channel::new(rate, gain, pan);
         // Never used again, because the engine keeps the old nodes of a track for a while.
         let [player_id, channel_id, align_id] = [0, 1, 2].map(|i| NodeId(self.next_node + i));
@@ -1510,6 +1606,7 @@ impl Band {
         Member {
             track,
             audition: false,
+            clock: false,
             kind: kind.into(),
             player_id,
             channel_id,
@@ -1524,6 +1621,7 @@ impl Band {
             recordings: None,
             rack: None,
             row: Row::new(time),
+            time: clock_time,
             note_controls: note_controls.unwrap_or_default(),
             note_on: false,
             player: player_controls,
@@ -1658,7 +1756,7 @@ impl Band {
         // The next song starts with its own waits, and not with those of the last.
         let counts = |member: &Member| member.is_in_engine() && !member.replaced;
         let members = self.members.iter().filter(|member| counts(member));
-        let waits = waits_after(&graph(members, &self.files, false));
+        let waits = waits_after(&graph(members, self.bus.as_ref(), &self.files, false));
         for member in self.members.iter_mut().filter(|member| counts(member)) {
             let wait = waits.get(&member.align_id).copied().unwrap_or(0);
             member.align.set_wait(wait);
@@ -1676,7 +1774,7 @@ impl Band {
     fn set_first_waits(&mut self) {
         let rate = self.sample_rate.into();
         let members = self.members.iter().filter(|member| !member.replaced);
-        let waits = waits_after(&graph(members, &self.files, true));
+        let waits = waits_after(&graph(members, self.bus.as_ref(), &self.files, true));
         for member in self.members.iter_mut().filter(|member| !member.replaced) {
             if let Some(rack) = &mut member.rack {
                 rack.set_first_waits(&waits, rate);
@@ -1703,7 +1801,8 @@ impl Band {
         }
         self.collect_plans();
         self.set_first_waits();
-        let stops = graph(self.members.iter(), &self.files, true).into_iter();
+        let members = self.members.iter();
+        let stops = graph(members, self.bus.as_ref(), &self.files, true).into_iter();
         let nodes: Vec<_> = stops.map(|stop| (stop.id, stop.inputs)).collect();
         let mut ids: Vec<_> = nodes.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable_by_key(|id| id.0);
@@ -1720,6 +1819,9 @@ impl Band {
                 added.append(&mut rack.take_nodes());
             }
         }
+        if let Some(bus) = &mut self.bus {
+            added.append(&mut bus.take_nodes());
+        }
         for file in &mut self.files {
             added.append(&mut file.take_nodes());
         }
@@ -1732,6 +1834,9 @@ impl Band {
             }
             self.sent_plans += 1;
             self.sent_nodes = ids;
+            if let Some(bus) = &mut self.bus {
+                bus.row.sent(self.sent_plans);
+            }
             for member in &mut self.members {
                 member.row.sent(self.sent_plans);
                 if let Some(rack) = &mut member.rack {
@@ -1751,6 +1856,11 @@ impl Band {
                     None => Some(node),
                 }
             });
+            let Some(node) = node else { continue };
+            let node = match &mut self.bus {
+                Some(bus) => bus.give_back(id, node),
+                None => Some(node),
+            };
             let Some(node) = node else { continue };
             let mut files = self.files.iter_mut();
             let Some(node) = files.try_fold(node, |node, file| file.give_back(id, node)) else {

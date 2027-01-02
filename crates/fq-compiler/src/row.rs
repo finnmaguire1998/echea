@@ -158,6 +158,16 @@ impl Row {
         Arc::clone(&self.time)
     }
 
+    /// Whatever comes next is new, even if it has the id of one that is here, as the effects
+    /// of another song can. Those here fade out.
+    pub fn forget(&mut self) {
+        for place in &mut self.places {
+            place.id = DeviceId::new(u64::MAX);
+        }
+        self.arriving.clear();
+        self.unknown.clear();
+    }
+
     /// Whether to measure the sound after each effect, and what each does to it.
     pub fn watch(&self, on: bool) {
         let places = self.places.iter().chain(&self.arriving);

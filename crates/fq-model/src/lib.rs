@@ -95,11 +95,13 @@ impl Note {
     }
 }
 
-/// A row of effects: that of a whole track, or of one pad.
+/// A row of effects: that of a whole track, of one pad, or of the whole song.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chain {
     Track(TrackId),
     Pad(PadId),
+    /// After all of the tracks, and before the main volume.
+    Main,
 }
 
 /// A change to a [`Song`].
@@ -167,6 +169,9 @@ pub enum Command {
     MoveEffect(DeviceId, usize),
     /// Switches an effect on or off.
     SwitchEffect(DeviceId, bool),
+    /// Lets the sound pass all of the effects on the whole song, or through them again, to
+    /// compare. Each stays switched on or off as it was.
+    SwitchMainEffects(bool),
     /// Sets a control of an instrument or effect, in its real unit. `None` goes back
     /// to the default.
     SetControl(DeviceId, ControlId, Option<f32>),
@@ -339,6 +344,10 @@ pub struct Song {
     swing: Swing,
     key: Option<Key>,
     main_volume_db: f32,
+    /// The effects on the whole song, in the order that the sound travels.
+    main_effects: Vec<(DeviceId, Effect)>,
+    /// False while the sound passes all of them.
+    main_effects_on: bool,
     loop_range: LoopRange,
     /// Shared, so that a copy of the song costs little.
     words: Arc<Vec<WordLine>>,
@@ -362,6 +371,8 @@ impl PartialEq for Song {
             && self.swing == other.swing
             && self.key == other.key
             && self.main_volume_db == other.main_volume_db
+            && self.main_effects == other.main_effects
+            && self.main_effects_on == other.main_effects_on
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
             && self.words == other.words
@@ -379,6 +390,8 @@ impl Default for Song {
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
             swing: Swing::STRAIGHT,
             main_volume_db: 0.0,
+            main_effects: Vec::new(),
+            main_effects_on: true,
             loop_range: LoopRange {
                 start: 0,
                 length,
@@ -453,6 +466,16 @@ impl Song {
     /// leaves the sound as it is.
     pub fn main_volume_db(&self) -> f32 {
         self.main_volume_db
+    }
+
+    /// The effects on the whole song, in the order that the sound travels.
+    pub fn main_effects(&self) -> impl Iterator<Item = (DeviceId, &Effect)> + '_ {
+        self.main_effects.iter().map(|(id, effect)| (*id, effect))
+    }
+
+    /// False while the sound passes all of them, to compare.
+    pub fn main_effects_on(&self) -> bool {
+        self.main_effects_on
     }
 
     /// The words of the song, in the order that they are read.
@@ -530,7 +553,9 @@ impl Song {
     /// What an instrument or effect is set to.
     pub fn sound(&self, id: DeviceId) -> Option<&Sound> {
         let mut sounds = self.tracks().flat_map(|(_, track)| track.sounds());
-        sounds.find(|(i, _)| *i == id).map(|(_, sound)| sound)
+        let main = || self.main_effects().find(|(i, _)| *i == id);
+        let track = sounds.find(|(i, _)| *i == id).map(|(_, sound)| sound);
+        track.or_else(|| main().map(|(_, effect)| effect.sound()))
     }
 
     /// A pad, wherever it is.
@@ -575,11 +600,13 @@ impl Song {
 
     /// Every row of effects, with what it is the row of.
     pub(crate) fn rows(&self) -> impl Iterator<Item = (Chain, &[(DeviceId, Effect)])> + '_ {
-        self.tracks.iter().flat_map(|(id, track)| {
+        let tracks = self.tracks.iter().flat_map(|(id, track)| {
             let pads = track.pads.iter();
             let pads = pads.map(|(id, pad)| (Chain::Pad(*id), &pad.effects[..]));
             std::iter::once((Chain::Track(*id), &track.effects[..])).chain(pads)
-        })
+        });
+        // Last, so that a song with too many echoes keeps those of its tracks.
+        tracks.chain(std::iter::once((Chain::Main, &self.main_effects[..])))
     }
 
     /// An effect, wherever it is.
@@ -824,6 +851,9 @@ impl Song {
                 let effect = row.remove(from);
                 row.insert(to.min(row.len()), effect);
                 Command::MoveEffect(id, from)
+            }
+            Command::SwitchMainEffects(on) => {
+                Command::SwitchMainEffects(std::mem::replace(&mut self.main_effects_on, on))
             }
             Command::SwitchEffect(id, on) => {
                 let (chain, place) = self.find_effect(id)?;
@@ -1111,6 +1141,7 @@ impl Song {
 
     fn row_mut(&mut self, chain: Chain) -> Result<&mut Vec<(DeviceId, Effect)>, EditError> {
         Ok(match chain {
+            Chain::Main => &mut self.main_effects,
             Chain::Track(id) => {
                 let place = self.index_of(id)?;
                 &mut self.tracks[place].1.effects

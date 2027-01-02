@@ -96,17 +96,15 @@ impl Song {
     /// How many it has, on all of the tracks and pads.
     pub fn echoes_and_reverbs(&self) -> usize {
         let tracks = self.tracks().map(|(_, track)| track);
-        tracks.map(Track::echoes_and_reverbs).sum()
+        let main = count(self.main_effects());
+        tracks.map(Track::echoes_and_reverbs).sum::<usize>() + main
     }
 
     /// The echoes and reverbs after the first [`Song::MOST_ECHOES_AND_REVERBS`], which are
     /// not heard. Only a song from a file that was changed by hand, or from an earlier
     /// version, has any.
     pub fn silent_effects(&self) -> BTreeSet<DeviceId> {
-        let all = self.tracks().flat_map(|(_, track)| {
-            let pads = track.pads().flat_map(|(_, pad)| pad.effects());
-            track.effects().chain(pads)
-        });
+        let all = self.rows().flat_map(|(_, row)| row).map(|(id, e)| (*id, e));
         all.filter(|(_, effect)| effect.is_echo_or_reverb())
             .skip(Self::MOST_ECHOES_AND_REVERBS)
             .map(|(id, _)| id)
@@ -221,5 +219,48 @@ mod tests {
         assert_eq!(song.silent_effects(), BTreeSet::from([last]));
         song.apply(Command::RemoveEffect(early)).unwrap();
         assert!(song.silent_effects().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod main_tests {
+    use crate::{Chain, Command, DeviceId, EditError, Effect, History, Song, Track};
+
+    fn add(kind: &str, song: &Song) -> (DeviceId, Command) {
+        let id = song.new_device_id();
+        let effect = Box::new(Effect::new(kind));
+        (id, Command::AddEffect(Chain::Main, id, usize::MAX, effect))
+    }
+
+    #[test]
+    fn the_whole_song_has_effects_as_a_track_does() {
+        let mut history = History::new(Song::default());
+        let mut ids = Vec::new();
+        for _ in 0..Track::MOST_EFFECTS {
+            let (id, command) = add("freequency.filter", history.song());
+            history.apply(command).unwrap();
+            ids.push(id);
+        }
+        let (_, one_more) = add("freequency.filter", history.song());
+        assert_eq!(history.apply(one_more), Err(EditError::TooManyEffects));
+        assert!(history.song().effect(ids[0]).is_some());
+        assert!(history.song().sound(ids[0]).is_some());
+        history.apply(Command::MoveEffect(ids[0], 3)).unwrap();
+        history.apply(Command::SwitchEffect(ids[1], false)).unwrap();
+        history.apply(Command::SwitchMainEffects(false)).unwrap();
+        assert!(!history.song().main_effects_on());
+        history.apply(Command::RemoveEffect(ids[2])).unwrap();
+        assert_ne!(*history.song(), Song::default());
+        while history.undo() {}
+        assert_eq!(*history.song(), Song::default());
+    }
+
+    #[test]
+    fn its_echoes_count_towards_the_most_in_a_song() {
+        let mut song = Song::default();
+        let (id, command) = add("freequency.echo", &song);
+        song.apply(command).unwrap();
+        assert_eq!(song.echoes_and_reverbs(), 1);
+        assert!(!song.silent_effects().contains(&id));
     }
 }
