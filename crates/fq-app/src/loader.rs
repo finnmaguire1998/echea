@@ -19,10 +19,10 @@ use std::{
 };
 
 use fq_compiler::Sounds;
-use fq_devices::{recorded, sampler};
-use fq_engine::sample::{SmallSound, SoundData, free_unused};
+use fq_devices::{recorded, sampler, sound_track};
+use fq_engine::sample::{LongSound, Side, SmallSound, SoundData, free_unused};
 use fq_format::Media;
-use fq_media::{Audio, Refused, peaks::Peaks};
+use fq_media::{Audio, Overview, Refused, Samples, peaks::Peaks};
 use fq_model::{Song, SoundFile};
 
 use crate::{
@@ -86,6 +86,8 @@ enum Form {
     Sampler,
     /// One of the many recordings of an instrument, with its loop.
     Recording(Option<(u64, u64)>),
+    /// For the timeline.
+    Timeline,
 }
 
 /// A file by its name in `media/`, and what it is read for.
@@ -96,6 +98,7 @@ type Key = (String, Form);
 enum Ready {
     Sampler(Prepared),
     Recording(Option<(u64, u64)>, SmallSound),
+    Timeline(LongSound, Arc<Overview>),
 }
 
 impl Ready {
@@ -103,14 +106,16 @@ impl Ready {
         match self {
             Self::Sampler(sound) => sounds.insert(file, sound.data),
             Self::Recording(repeat, sound) => sounds.insert_recording(file, repeat, sound),
+            Self::Timeline(sound, _) => sounds.insert_long(file, sound),
         }
     }
 
-    /// Its length, as [`Song::MOST_SOUND`] counts it.
+    /// Its length, as [`Form::most`] counts it.
     fn frames(&self) -> u64 {
         match self {
             Self::Sampler(sound) => sound.data.frames() as u64,
             Self::Recording(_, sound) => (sound.frames() as u64).div_ceil(2),
+            Self::Timeline(sound, _) => sound.frames() as u64,
         }
     }
 }
@@ -178,6 +183,8 @@ pub struct Loader {
     sounds: Sounds,
     /// For the picture of each sound of a sampler in `sounds`.
     peaks: BTreeMap<String, Arc<Peaks>>,
+    /// What the sounds of the timeline look like.
+    overviews: BTreeMap<String, Arc<Overview>>,
     /// Every sound in `sounds` and its length, from the oldest.
     known: Vec<(Key, u64)>,
     troubles: BTreeMap<Key, Trouble>,
@@ -203,6 +210,7 @@ impl Loader {
             loading: BTreeMap::new(),
             sounds: Sounds::default(),
             peaks: BTreeMap::new(),
+            overviews: BTreeMap::new(),
             known: Vec::new(),
             troubles: BTreeMap::new(),
             #[cfg(test)]
@@ -213,6 +221,12 @@ impl Loader {
     /// Every sound that is ready, by its name in `media/`.
     pub fn sounds(&self) -> &Sounds {
         &self.sounds
+    }
+
+    /// Where this sound of the timeline is loud and where it is quiet, once it is ready.
+    #[cfg_attr(not(test), expect(dead_code, reason = "#106 draws it"))]
+    pub fn overview(&self, file: &str) -> Option<&Arc<Overview>> {
+        self.overviews.get(file)
     }
 
     /// Why this sound cannot be played, if it was tried.
@@ -317,6 +331,9 @@ impl Loader {
         if let Ready::Sampler(sound) = &ready {
             self.peaks.insert(key.0.clone(), Arc::clone(&sound.peaks));
         }
+        if let Ready::Timeline(_, overview) = &ready {
+            self.overviews.insert(key.0.clone(), overview.clone());
+        }
         ready.add_to(&mut self.sounds, key.0);
     }
 
@@ -324,6 +341,7 @@ impl Loader {
         match form {
             Form::Sampler => self.sounds.get(file).is_some(),
             Form::Recording(repeat) => self.sounds.recording(file, *repeat).is_some(),
+            Form::Timeline => self.sounds.long(file).is_some(),
         }
     }
 
@@ -365,23 +383,34 @@ impl Loader {
     /// than a whole song can have, this forgets the oldest.
     fn forget_old(&mut self, song: &Song) {
         let used: BTreeSet<_> = sounds_of(song).map(|(key, _)| key).collect();
-        let is_unused = |(key, _): &&(Key, u64)| !used.contains(key);
-        let unused = self.known.iter().filter(is_unused);
-        let mut total: u64 = unused.map(|(_, frames)| frames).sum();
-        if total <= Song::MOST_SOUND {
+        // How much there is beyond what instruments may keep, and the timeline.
+        let over = |is_timeline| {
+            let unused = self.known.iter().filter(|((file, form), _)| {
+                (*form == Form::Timeline) == is_timeline && !used.contains(&(file.clone(), *form))
+            });
+            let total: u64 = unused.map(|(_, frames)| frames).sum();
+            total.saturating_sub(most_of(is_timeline))
+        };
+        let mut over = [over(false), over(true)];
+        if over == [0, 0] {
             return;
         }
-        self.known.retain(|known| {
-            let forget = total > Song::MOST_SOUND && is_unused(&known);
+        self.known.retain(|(key, frames)| {
+            let (file, form) = key;
+            let over = &mut over[usize::from(*form == Form::Timeline)];
+            let forget = *over > 0 && !used.contains(key);
             if forget {
-                let ((file, form), frames) = known;
-                total -= frames;
+                *over = over.saturating_sub(*frames);
                 match form {
                     Form::Sampler => {
                         self.sounds.remove(file);
                         self.peaks.remove(file);
                     }
                     Form::Recording(repeat) => self.sounds.remove_recording(file, *repeat),
+                    Form::Timeline => {
+                        self.sounds.remove_long(file);
+                        self.overviews.remove(file);
+                    }
                 }
             }
             !forget
@@ -394,6 +423,7 @@ impl Loader {
         self.known.clear();
         self.sounds = Sounds::default();
         self.peaks.clear();
+        self.overviews.clear();
     }
 
     /// Another song was opened. Forgets everything about the last one, but still reads what
@@ -411,6 +441,7 @@ impl Loader {
         self.known.clear();
         self.sounds = Sounds::default();
         self.peaks.clear();
+        self.overviews.clear();
         free_unused();
     }
 
@@ -546,6 +577,15 @@ impl Drop for Loader {
     }
 }
 
+/// How much sound the instruments of a song can have, or its timeline.
+fn most_of(is_timeline: bool) -> u64 {
+    if is_timeline {
+        Song::MOST_TIMELINE_SOUND
+    } else {
+        Song::MOST_SOUND
+    }
+}
+
 /// Instruments made of many recordings play without this one.
 fn give_up(sounds: &mut Sounds, (file, form): &Key) {
     if let Form::Recording(repeat) = form {
@@ -581,7 +621,11 @@ fn sounds_of(song: &Song) -> impl Iterator<Item = (Key, Asked<'_>)> {
             ((recording.sound.file.clone(), form), Asked { frames, name })
         })
     });
-    samplers.chain(recordings)
+    let timeline = song.all_timeline_files().map(|sound| {
+        let (frames, name) = (sound.frames, sound.name.as_str());
+        ((sound.file.clone(), Form::Timeline), Asked { frames, name })
+    });
+    samplers.chain(recordings).chain(timeline)
 }
 
 /// Such as "1 recording".
@@ -696,8 +740,12 @@ fn load((file, form): &Key, frames: u64, media: &Media) -> Result<Ready, Trouble
         io::ErrorKind::InvalidData => Trouble::Damaged,
         _ => Trouble::Missing,
     })?;
+    if *form == Form::Timeline {
+        return read_long(&bytes, frames).ok_or(Trouble::Damaged);
+    }
     let audio = read_at_most(&bytes, frames).ok_or(Trouble::Damaged)?;
     let ready = match *form {
+        Form::Timeline => None,
         Form::Sampler => prepare(audio).map(Ready::Sampler),
         Form::Recording(repeat) => {
             let right = other_side(&audio.left, audio.right);
@@ -718,9 +766,29 @@ fn load((file, form): &Key, frames: u64, media: &Media) -> Result<Ready, Trouble
 /// because that stays in memory until [`free_unused`], even if nobody ever had it.
 fn read_at_most(bytes: &[u8], frames: u64) -> Option<Audio> {
     let audio = fq_media::read(bytes).ok()?;
+    is_as_long(audio.left.len(), frames).then_some(audio)
+}
+
+/// As [`read_at_most`], for the timeline.
+fn read_long(bytes: &[u8], frames: u64) -> Option<Ready> {
+    let audio = fq_media::read_long(bytes).ok()?;
+    if !is_as_long(audio.left.len(), frames) {
+        return None;
+    }
+    let overview = Arc::new(Overview::new(&audio));
+    let side = |samples| match samples {
+        Samples::Whole(samples) => Side::Whole(samples.into()),
+        Samples::Decimal(samples) => Side::Decimal(samples.into()),
+    };
+    let (left, right) = (side(audio.left), audio.right.map(side));
+    let sound = sound_track::prepare(audio.sample_rate, left, right)?;
+    Some(Ready::Timeline(sound, overview))
+}
+
+/// Whether a file with this many samples is about as long as the song says.
+fn is_as_long(samples: usize, says: u64) -> bool {
     // Another version of a decoder may differ a bit.
-    let most = frames.saturating_add(frames / 10).saturating_add(8_192);
-    (audio.left.len() as u64 <= most).then_some(audio)
+    samples as u64 <= says.saturating_add(says / 10).saturating_add(8_192)
 }
 
 /// The right side of a sound, unless it is the same as the left. Many stereo files hold the

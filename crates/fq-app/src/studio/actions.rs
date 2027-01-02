@@ -340,6 +340,9 @@ impl<O: Output> Studio<O> {
         if !self.files.has_start() {
             actions.retain(|action| *action != ActionId::StartBlank);
         }
+        if !self.has_address {
+            actions.retain(|action| *action != ActionId::SendFeedback);
+        }
         // Each after the others of its group.
         for (next, more) in [("Sounds", effects.collect()), ("Effects", tracks)] {
             let place = actions.iter().position(|action| action.group() == next);
@@ -619,7 +622,7 @@ impl<O: Output> Studio<O> {
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::Export => {
-                let can = self.is_exporting() || self.song().notes().next().is_some();
+                let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
             }
             ActionId::FinerGrid => {
