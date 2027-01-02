@@ -1,15 +1,25 @@
-//! The instrument maker, a working name: a small app that will turn recordings into an
+//! The instrument maker, a working name: a small app that turns recordings into an
 //! instrument for Echea.
 
+mod instrument;
+mod loader;
 // The menu bar is only on a Mac.
 #[cfg(any(target_os = "macos", test))]
 mod menus;
+mod player;
 mod screen;
+#[cfg(test)]
+mod testing;
 
-use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
+use std::{path::PathBuf, process::ExitCode, sync::Arc, thread, time::Instant};
 
 use fq_gfx::{Frame, Scene, TextSystem, WindowRenderer};
-use fq_platform::dialogs;
+use fq_platform::{
+    audio::SystemOutput,
+    control::OutputControl,
+    dialogs,
+    midi::{MidiError, MidiInput, SystemMidi},
+};
 use fq_shell::{
     drops::Drops,
     options::Options,
@@ -24,12 +34,13 @@ use fq_window::WindowClipboard;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalPosition,
-    event::{StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event::{ElementState, KeyEvent, StartCause, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::WindowId,
 };
 
-use screen::{BAR_HEIGHT, SMALLEST_WINDOW, Screen};
+use screen::{BAR_HEIGHT, Letter, SMALLEST_WINDOW, Screen};
 
 const TITLE: &str = "Instrument maker";
 /// The app's own folder, beside Echea's, so that each keeps its own settings.
@@ -42,6 +53,13 @@ enum Message {
     /// Someone chose this from the menu bar.
     #[cfg(target_os = "macos")]
     Menu(usize),
+    /// Someone chose these files to add.
+    #[cfg(target_os = "macos")]
+    Files(Vec<PathBuf>),
+    /// There is news of the sound device.
+    Sound,
+    /// MIDI input has started, or could not.
+    Midi(Result<Box<dyn MidiInput + Send>, MidiError>),
 }
 
 struct App {
@@ -60,8 +78,9 @@ struct App {
     pressed_at: Option<PhysicalPosition<i32>>,
     #[cfg(target_os = "macos")]
     menu_bar: Option<fq_platform::menu::MenuBar>,
-    #[cfg(target_os = "macos")]
-    messages: winit::event_loop::EventLoopProxy<Message>,
+    messages: EventLoopProxy<Message>,
+    /// The keys that change what others do.
+    held: ModifiersState,
     error: Option<String>,
 }
 
@@ -95,7 +114,73 @@ impl App {
         // Until the system says otherwise.
         pane.focused = true;
         self.pane = Some(pane);
+        if !self.smoke_test {
+            self.start_midi();
+        }
         Ok(())
+    }
+
+    /// Starts listening to MIDI keyboards, the first time that this is called.
+    fn start_midi(&mut self) {
+        let Some(sender) = self.screen.take_midi_sender() else {
+            return;
+        };
+        let receive = fq_shell::midi::receiver(sender);
+        let messages = self.messages.clone();
+        // Waking only fails when the app is closing.
+        let done = move |input| drop(messages.send_event(Message::Midi(input)));
+        let failed = done.clone();
+        // On its own thread, because the first connection to the system's MIDI service
+        // can be slow.
+        let started = thread::Builder::new()
+            .name("fq-midi-start".into())
+            .spawn(move || {
+                let mut input = SystemMidi::new();
+                let started = input.start(receive);
+                done(started.map(|()| Box::new(input) as Box<dyn MidiInput + Send>));
+            });
+        if let Err(error) = started {
+            failed(Err(MidiError::System {
+                operation: "start a thread",
+                status: error.raw_os_error().unwrap_or(-1),
+            }));
+        }
+    }
+
+    /// Lets a letter of the computer's keyboard play a note.
+    fn play_key(&mut self, event: &KeyEvent) {
+        let held = self.held;
+        let down = event.state == ElementState::Pressed;
+        // A release is always taken, or the note would never end.
+        let modified = held.super_key() || held.control_key() || held.alt_key();
+        let PhysicalKey::Code(place) = event.physical_key else {
+            return;
+        };
+        if let Some(letter) = letter(place)
+            && (!down || !event.repeat && !modified)
+            && self.screen.letter(letter, down)
+        {
+            self.redraw();
+        }
+    }
+
+    /// Asks for files to add, if someone wants to.
+    fn choose_files(&mut self) {
+        let wanted = self.screen.take_wants_files();
+        #[cfg(target_os = "macos")]
+        if wanted && let Some(view) = self.pane.as_ref().and_then(|p| fq_window::view(&p.window)) {
+            let messages = self.messages.clone();
+            // SAFETY: The view was just taken from a live `winit` window.
+            unsafe {
+                dialogs::choose_files(view, fq_media::EXTENSIONS, true, move |paths| {
+                    // This only fails when the app is closing.
+                    drop(messages.send_event(Message::Files(paths)));
+                });
+            }
+        }
+        // Only a Mac has the dialog.
+        #[cfg(not(target_os = "macos"))]
+        let _ = wanted;
     }
 
     fn redraw(&self) {
@@ -119,6 +204,7 @@ impl App {
         {
             self.redraw();
         }
+        self.choose_files();
         self.show_pointer();
     }
 
@@ -213,6 +299,17 @@ impl ApplicationHandler<Message> for App {
         let Some(pane) = &mut self.pane else { return };
         match &event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::ModifiersChanged(held) => {
+                self.held = held.state();
+                // macOS does not report keys that come up while Command is down.
+                if self.held.super_key() && self.screen.release_all() {
+                    self.redraw();
+                }
+                if let Some(pane) = &mut self.pane {
+                    let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
+                    pane.input.translate(&event, scale, Instant::now());
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let Some(gpu) = &mut pane.gpu {
                     gpu.resize(size.width, size.height);
@@ -229,8 +326,9 @@ impl ApplicationHandler<Message> for App {
                     // This setting may have been changed in another app.
                     self.screen.set_motion(motion());
                 } else {
-                    // The button may be released over another window.
+                    // The button or a key may be released over another window.
                     self.send(&Event::PointerCancel);
+                    self.screen.release_all();
                 }
                 self.redraw();
             }
@@ -254,14 +352,16 @@ impl ApplicationHandler<Message> for App {
             }
             event => {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
-                for event in pane.input.translate(event, scale, Instant::now()) {
-                    self.send(&event);
+                for translated in pane.input.translate(event, scale, Instant::now()) {
+                    self.send(&translated);
+                }
+                if let WindowEvent::KeyboardInput { event, .. } = event {
+                    self.play_key(event);
                 }
             }
         }
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     fn user_event(&mut self, _: &ActiveEventLoop, message: Message) {
         match message {
             #[cfg(target_os = "macos")]
@@ -271,6 +371,18 @@ impl ApplicationHandler<Message> for App {
                 {
                     self.redraw();
                 }
+                self.choose_files();
+            }
+            #[cfg(target_os = "macos")]
+            Message::Files(paths) => {
+                self.screen.drop_files(&paths);
+                self.redraw();
+            }
+            // `about_to_wait` takes the news in.
+            Message::Sound => {}
+            Message::Midi(input) => {
+                let input = input.map(|input| input as Box<dyn MidiInput>);
+                self.screen.midi_started(input);
             }
         }
     }
@@ -287,6 +399,10 @@ impl ApplicationHandler<Message> for App {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.screen.shutdown();
+    }
+
     /// Sleeps until something happens, so that an idle app uses no processor time.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some((paths, _)) = self.dropped.take() {
@@ -297,18 +413,21 @@ impl ApplicationHandler<Message> for App {
             }
             self.redraw();
         }
+        // Sound, reading and keyboards may all have news.
+        if self.screen.update(Instant::now()) {
+            self.redraw();
+        }
         #[cfg(target_os = "macos")]
         if let (Some(bar), Some(pane)) = (&mut self.menu_bar, &self.pane) {
             let full_screen = pane.window.fullscreen().is_some();
             bar.show(menus::menus(&self.screen, full_screen));
         }
+        let now = Instant::now();
         let next_draw = self.pane.as_ref().and_then(|pane| pane.next_draw);
-        event_loop.set_control_flow(match next_draw {
+        let due = self.screen.due(now).and_then(|time| now.checked_add(time));
+        event_loop.set_control_flow(match next_draw.into_iter().chain(due).min() {
             Some(next) => ControlFlow::WaitUntil(next),
-            None => match self.screen.due(Instant::now()) {
-                Some(time) => ControlFlow::wait_duration(time),
-                None => ControlFlow::Wait,
-            },
+            None => ControlFlow::Wait,
         });
     }
 }
@@ -320,9 +439,12 @@ fn run() -> Result<(), String> {
     let event_loop = EventLoop::<Message>::with_user_event()
         .build()
         .map_err(|e| format!("could not start the app: {e}"))?;
-    #[cfg(target_os = "macos")]
     let messages = event_loop.create_proxy();
-    let screen = Screen::new(options.folder.as_deref());
+    let wake = messages.clone();
+    // Waking only fails when the app is closing.
+    let wake = move || drop(wake.send_event(Message::Sound));
+    let output = OutputControl::with_wake(SystemOutput::new(), wake);
+    let screen = Screen::new(options.folder.as_deref(), Box::new(output));
     let mut app = App {
         started,
         smoke_test: options.smoke_test,
@@ -336,8 +458,8 @@ fn run() -> Result<(), String> {
         pressed_at: None,
         #[cfg(target_os = "macos")]
         menu_bar: None,
-        #[cfg(target_os = "macos")]
         messages,
+        held: ModifiersState::default(),
         error: None,
     };
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -355,4 +477,32 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What the key at this place does, whatever is printed on it, as in Echea.
+fn letter(place: KeyCode) -> Option<Letter> {
+    Some(Letter::Note(match place {
+        KeyCode::KeyA => 0,
+        KeyCode::KeyW => 1,
+        KeyCode::KeyS => 2,
+        KeyCode::KeyE => 3,
+        KeyCode::KeyD => 4,
+        KeyCode::KeyF => 5,
+        KeyCode::KeyT => 6,
+        KeyCode::KeyG => 7,
+        KeyCode::KeyY => 8,
+        KeyCode::KeyH => 9,
+        KeyCode::KeyU => 10,
+        KeyCode::KeyJ => 11,
+        KeyCode::KeyK => 12,
+        KeyCode::KeyO => 13,
+        KeyCode::KeyL => 14,
+        KeyCode::KeyP => 15,
+        KeyCode::Semicolon => 16,
+        KeyCode::KeyZ => return Some(Letter::OctaveDown),
+        KeyCode::KeyX => return Some(Letter::OctaveUp),
+        KeyCode::Digit5 => return Some(Letter::Softer),
+        KeyCode::Digit6 => return Some(Letter::Harder),
+        _ => return None,
+    }))
 }
