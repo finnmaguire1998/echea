@@ -302,3 +302,64 @@ fn a_note_two_chords_share_is_recorded_for_as_long_as_it_sounds() {
         assert_eq!(end_of(pitch), end_of(heard[0]), "{notes:?}");
     }
 }
+
+#[test]
+fn a_key_on_the_screen_plays_a_note_of_the_key_or_its_chord() {
+    // In D major, the first white key plays D.
+    let mut t = playing_in(2);
+    for (choice, count) in [(KeyChoice::InKey, 1), (KeyChoice::Chords, 3)] {
+        run(&mut t, choice);
+        let keys = t.studio.tree.rect(t.studio.ids.keys);
+        let first = keys.x + 28.0 + (keys.w - 56.0) * 0.5 / 14.0;
+        let point = [first, keys.y + keys.h - 5.0];
+        t.down(point);
+        let heard = sounding(&t);
+        assert_eq!(heard.len(), count, "{choice:?} {heard:?}");
+        assert_eq!(heard[0] % 12, 2, "{choice:?} {heard:?}");
+        t.send(fq_ui::tree::Event::PointerUp { point });
+        assert!(sounding(&t).is_empty());
+    }
+}
+
+#[test]
+fn a_music_keyboard_plays_one_note_of_the_key() {
+    let shared = std::sync::Arc::new(Shared::default());
+    let play = Some(fq_model::Play {
+        key: SongKey::new(2, Scale::Major),
+        chords: None,
+    });
+    shared.plays.store(
+        fq_model::Play::pack(play),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let mut translator = Translator::new(shared);
+    let event = MidiEvent {
+        source: MidiSourceId(1),
+        time_nanos: 0,
+        message: MidiMessage::NoteOn {
+            channel: 0,
+            note: 60,
+            velocity: 90,
+        },
+    };
+    let mut pitches = Vec::new();
+    translator.translate(event, |note| {
+        if let fq_engine::player::LiveAction::Start { pitch, .. } = note.action {
+            pitches.push(pitch % 12);
+        }
+    });
+    assert_eq!(pitches, [2]);
+}
+
+#[test]
+fn choosing_a_way_to_play_without_a_key_suggests_keys_from_the_song() {
+    let mut t = Test::new();
+    for (step, pitch) in (0..).zip([67, 69, 71, 72, 74, 76, 78, 67]) {
+        t.click(pitch, step * 2);
+    }
+    t.studio.run(ActionId::ShowKeys, false, &mut t.text);
+    run(&mut t, KeyChoice::InKey);
+    t.key(fq_ui::tree::Key::Down);
+    t.key(fq_ui::tree::Key::Enter);
+    assert_eq!(t.studio.song().key(), Some(SongKey::new(7, Scale::Major)));
+}
