@@ -67,7 +67,8 @@ pub struct ProcessContext<'a> {
     pub output: StereoMut<'a>,
     /// In the order they happen. Events on the same sample apply in list order.
     pub events: &'a [TimedEvent],
-    /// Notes the device sends on, such as from an arpeggiator. Empty at the start of each call.
+    /// Notes that a [`DeviceKind::Notes`] device sends to the instrument. Empty at the start of
+    /// each call. Nothing receives those of other devices.
     pub sent: &'a mut EventBuffer,
     pub transport: Transport,
 }
@@ -239,6 +240,9 @@ pub struct DeviceDescriptor {
 pub enum DeviceKind {
     Instrument,
     Effect,
+    /// Changes the notes of a track before its instrument gets them. See
+    /// [`note_stage`](crate::note_stage).
+    Notes,
 }
 
 /// One control of a device.
