@@ -648,3 +648,22 @@ test('the changelog’s picture counts the changes in each part, from CHANGELOG.
     await expect(row.locator('i')).toHaveCount(Number(part.split(' ').at(-1)));
   }
 });
+
+test('the roadmap lists everything planned, by part of Echea', async ({ page }) => {
+  const { planned } = await import('../src/planned.js');
+  const items = planned.flatMap(([, , all]) => all);
+  expect(items.length).toBeGreaterThan(100);
+  expect(new Set(items).size).toBe(items.length);
+  await page.goto('./roadmap/');
+  const groups = page.locator('#all .list section');
+  await expect(groups.locator('h3')).toHaveText(planned.map(([name, , all]) => `${name} ${all.length}`));
+  await expect(groups.locator('li')).toHaveText(items);
+  // On a phone each part opens when it is pressed. A computer shows them all.
+  const first = groups.first().locator('li').first();
+  if (page.viewportSize().width > 640) await expect(first).toBeVisible();
+  else {
+    await expect(first).toBeHidden();
+    await groups.first().locator('summary').click();
+    await expect(first).toBeVisible();
+  }
+});
