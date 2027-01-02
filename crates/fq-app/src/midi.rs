@@ -246,7 +246,16 @@ mod tests {
         // Every curve, and knobs that fill their queue.
         let touch = Arc::new(AtomicU8::new(0));
         let (turns, mut turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Arc::clone(&touch), turns, Arc::default());
+        // One key is a button, so its notes go to the window.
+        let taken = Arc::new(knobs::Taken::default());
+        let button = knobs::Button {
+            source: on(0, 0, 1).source,
+            channel: 0,
+            number: 61,
+            note: true,
+        };
+        taken.set([button.code()].into_iter(), false);
+        let mut receive = receiver(sender, Arc::clone(&touch), turns, taken);
         let now = clock::now_nanos();
         let calls = heap_calls(|| {
             // More than fit, with every kind of message and time.
@@ -255,6 +264,11 @@ mod tests {
                 receive(on(i, [now, 0, u64::MAX][i as usize % 3], 100));
                 let channel = 0;
                 for message in [
+                    MidiMessage::NoteOn {
+                        channel,
+                        note: 61,
+                        velocity: 100,
+                    },
                     MidiMessage::NoteOff { channel, note: 60 },
                     MidiMessage::PitchBend { channel, value: 1 },
                     MidiMessage::ControlChange {
