@@ -2091,7 +2091,7 @@ mod tests {
             };
             set(&mut by_hand, *pad, 1, pitch);
             set(&mut by_hand, *pad, 2, length);
-            set(&mut by_hand, *pad, 3, 0.75);
+            set(&mut by_hand, *pad, 3, 75.0);
         }
         let mut turned = song.clone();
         turn(&mut turned, track, TURNED);

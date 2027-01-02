@@ -28,7 +28,11 @@ pub fn turned(
                 LENGTH,
                 clamped(value(LENGTH, 100.0) * length, (short * 100.0, long * 100.0)),
             )),
-            Some((ATTACK, clamped(value(ATTACK, 0.0) + punch, (-1.0, 1.0)))),
+            // Attack is a percentage both ways, and Punch is a share of that.
+            Some((
+                ATTACK,
+                clamped(value(ATTACK, 0.0) + punch * 100.0, (-100.0, 100.0)),
+            )),
         ]
     } else if kind == sampler::ID {
         let tune = clamped(value(TUNE, 0.0) + pitch, sampler::TUNE);
@@ -75,11 +79,11 @@ mod tests {
         let middle = all(kick, own, (0.0, 1.0, 0.0));
         assert_eq!(middle, [(1, 10.0), (2, 200.0), (3, 0.0)]);
         let down = all(kick, own, (-3.0, 0.5, 0.5));
-        assert_eq!(down, [(1, 7.0), (2, 100.0), (3, 0.5)]);
+        assert_eq!(down, [(1, 7.0), (2, 100.0), (3, 50.0)]);
         let up = all(kick, own, (12.0, 4.0, 1.0));
-        assert_eq!(up, [(1, 12.0), (2, 400.0), (3, 1.0)]);
+        assert_eq!(up, [(1, 12.0), (2, 400.0), (3, 100.0)]);
         let least = all(kick, |_| None, (-12.0, 0.25, -1.0));
-        assert_eq!(least, [(1, -12.0), (2, 25.0), (3, -1.0)]);
+        assert_eq!(least, [(1, -12.0), (2, 25.0), (3, -100.0)]);
     }
 
     #[test]
