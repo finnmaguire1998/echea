@@ -78,10 +78,14 @@ mod effects;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
+#[cfg(test)]
+mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
 mod instrument;
+#[cfg(test)]
+mod interval_tests;
 mod kept;
 mod live;
 mod loop_edit;

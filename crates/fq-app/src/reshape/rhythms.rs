@@ -8,6 +8,8 @@ use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH};
 use super::{Change, Chosen, Random, cut};
 
 #[cfg(test)]
+mod fill_tests;
+#[cfg(test)]
 mod tests;
 
 /// The most hits, and the most steps that they can be spread over.
@@ -45,6 +47,107 @@ pub struct Vary {
 impl Default for Vary {
     fn default() -> Self {
         Self { amount: 30 }
+    }
+}
+
+/// How much of the end of a part gets the fill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Length {
+    #[default]
+    Beat,
+    Bar,
+}
+
+impl Length {
+    pub const ALL: [Self; 2] = [Self::Beat, Self::Bar];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Beat => "Last beat",
+            Self::Bar => "Last bar",
+        }
+    }
+}
+
+/// More hits towards the end of the part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrumFill {
+    pub length: Length,
+}
+
+/// Where the fill starts.
+fn from(length: Length, end: i64) -> i64 {
+    let beats = match length {
+        Length::Beat => 1,
+        Length::Bar => 4,
+    };
+    (end - beats * TICKS_PER_QUARTER).max(0)
+}
+
+/// Adds hits in the free places of the end of the part, more of them and louder as it nears
+/// the end. Only the drums that were given get them, and no hit that is there changes.
+pub(super) fn drum_fill(
+    notes: &[(NoteId, Note)],
+    chosen: &Chosen,
+    fill: DrumFill,
+    random: &mut Random,
+) -> Change {
+    let mut change = Change::default();
+    let from = from(fill.length, chosen.end);
+    let step = fine_step(chosen.grid.ticks());
+    let rows: BTreeSet<_> = notes.iter().map(|(_, note)| note.pitch).collect();
+    let mut free = Vec::new();
+    for pitch in rows {
+        let had: Vec<_> = (chosen.notes.iter().chain(chosen.others))
+            .map(|(_, note)| note)
+            .filter(|note| note.pitch == pitch && note.start < chosen.end)
+            .collect();
+        let velocity = u32::from(mean_loudness(had.iter().copied(), NEW_LOUDNESS));
+        let first = (from + step - 1) / step;
+        let starts = (first..).map(|slot| slot * step);
+        for start in starts.take_while(|start| *start < chosen.end) {
+            let length = step.min(chosen.end - start);
+            // A hit here would cut short one that reaches it.
+            let reached = |note: &&Note| note.start < start + length && note.end() > start;
+            if had.iter().any(reached) {
+                continue;
+            }
+            // How far through the fill it is, in percent.
+            let through = ((start - from) * 100 / (chosen.end - from)) as u32;
+            let hit = Note {
+                pitch,
+                start,
+                length,
+                velocity: (velocity * (60 + through * 2 / 5) / 100).clamp(1, 127) as u8,
+            };
+            free.push((hit, 30 + u64::from(through / 2)));
+        }
+    }
+    let picked = free
+        .iter()
+        .filter(|(_, chance)| random.below(100) < *chance);
+    change.added = picked
+        .map(|(hit, _)| *hit)
+        .take(Song::MOST_NOTES + 1)
+        .collect();
+    if change.added.is_empty() {
+        if free.is_empty() {
+            change.notice = Some("There is no room for more hits.");
+        } else {
+            let one = random.below(free.len() as u64) as usize;
+            change.added.push(free[one].0);
+        }
+    }
+    change
+}
+
+/// The grid step, or a sixteenth on a grid of whole beats, where there would be nowhere
+/// between them to go.
+fn fine_step(grid: i64) -> i64 {
+    if grid < TICKS_PER_QUARTER {
+        grid
+    } else {
+        TICKS_PER_SIXTEENTH
     }
 }
 
@@ -126,11 +229,7 @@ pub(super) fn vary(
 ) -> Change {
     let mut change = Change::default();
     let amount = u64::from(vary.amount.clamp(1, 100));
-    // On a grid of whole beats there would be nowhere between them to go.
-    let step = match chosen.grid.ticks() {
-        ticks if ticks < TICKS_PER_QUARTER => ticks,
-        _ => TICKS_PER_SIXTEENTH,
-    };
+    let step = fine_step(chosen.grid.ticks());
     let slot = |start: i64| (start + step / 2) / step;
     let every = chosen.notes.iter().chain(chosen.others);
     let mut taken: BTreeSet<_> = every.map(|(_, n)| (n.pitch, slot(n.start))).collect();
