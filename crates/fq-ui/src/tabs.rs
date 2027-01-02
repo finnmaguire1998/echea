@@ -79,6 +79,18 @@ impl Tabs {
         }
     }
 
+    /// Puts these tabs in place of the others. The first is selected if the one that was
+    /// is gone. Lay out again afterwards.
+    pub fn set_tabs(&mut self, tabs: &[&str]) {
+        if self.names != tabs {
+            self.names = tabs.iter().map(|name| (*name).to_owned()).collect();
+            self.shaped.clear();
+            if self.selected >= self.names.len() {
+                self.selected = 0;
+            }
+        }
+    }
+
     /// Puts a small dot after the names of these tabs. Returns whether that is a change.
     pub fn set_dots(&mut self, dotted: &[bool]) -> bool {
         let changed = self.dotted != dotted;

@@ -297,6 +297,13 @@ impl<O: Output> Studio<O> {
             let added = (new_id.number()..).map(NoteId::new);
             ids.extend(added.take(outcome.added.len()));
         }
+        // While a control is being turned, the notes follow it directly.
+        let cause = if self.tree.is_dragging() {
+            Cause::Still
+        } else {
+            Cause::Move
+        };
+        self.roll().expect(cause);
         self.show_song();
         let roll = self.roll();
         roll.set_chosen(&ids);
