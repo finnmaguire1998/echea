@@ -76,6 +76,8 @@ Which rules apply depends on one setting that only the project owner can change:
 
 Under both, an agent that did not write a pull request reviews it. Use the `pr-reviewer` agent, and post its verdict on the pull request, because a hook refuses the merge without it. Changes to audio crates also need the `realtime-audio-reviewer` agent. The session that wrote a pull request merges it. Merge one at a time. Squash-merge every pull request. Name each issue in the message and keep the sign-off and co-author lines. Write the message yourself, following "Writing in public". A changed hook takes effect only once the main checkout has been updated, even for sessions in other worktrees.
 
+**Ticks and gaps.** Before merging, check each acceptance criterion of the ticket. If one is not met, write `Part of #N` instead of `Closes #N`, in the pull request and in the squash message, and draft the gap as a sub-issue for the project owner to approve. After merging, tick the criteria that were met. "Tracking acceptance criteria" in `CONTRIBUTING.md` has the rule.
+
 ### Once GitHub requires the `App` check
 
 A pull request merges when `App` has passed for its latest commit and its reviews have passed. It needs no run on a Mac, no permission prompt and no separate yes from the project owner.
@@ -95,8 +97,6 @@ A pull request merges when `App` has passed for its latest commit and its review
 A pull request is ready when `scripts/check.sh` passes on a Mac on top of the latest `main`, and it has its reviews. Get the reviews first and run the Mac check once they say the commit is fit, so that a fix asked for in review does not waste a check.
 
 GitHub checks the text of pull requests and runs the app's checks on its own machines. GitHub enforces the required checks and nothing else here: not the review, and not asking the project owner. Do not add or change a workflow unless an issue asks for it. A workflow gets only the permissions it needs and no secrets, and uses only GitHub's own actions or the project owner's, pinned to a full commit.
-
-**Ticks and gaps.** After merging, tick each acceptance criterion that was met. If one is not met, write `Part of #N` in the pull request instead of `Closes #N`, and draft the gap as a sub-issue for the project owner to approve. "Tracking acceptance criteria" in `CONTRIBUTING.md` has the rule.
 
 **Merging several together.** Finished issues that touch the same part of the app share one pull request, however many there are, so that they need one check and one review. Each group is run by a fresh session or thread. Merge their branches into a new branch from the latest `main`, and run the tests in the cloud first. In the description, add a `Closes` line for each issue and list the exact commit taken from each branch. If the check or the review finds a fault in one, make a new branch without it, then check and review that. Finished work merges before the project owner tries it, even where its ticket says to try it first; If a difference from the ticket is only about looks, merge it and list it for the project owner. Ask them when a feature is missing, behaves wrongly, or misses a speed or sound limit. Leave out anything with unfinished measurements.
 
