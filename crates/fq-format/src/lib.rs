@@ -12,6 +12,7 @@
 //! over the old one. The journal says exactly which file its edits follow, so
 //! edits are never made twice, or to the wrong version.
 
+mod collect;
 mod identity;
 mod journal;
 mod layout;
@@ -29,11 +30,12 @@ use std::fmt;
 
 use fq_model::Song;
 
+pub use collect::{Found, Lost, SoundState, search_for_sounds};
 pub use identity::{Identity, SongId};
 pub use media::Media;
 pub use project::{OpenError, Opened, Project};
 pub use settings::{Settings, SettingsFile};
-pub use versions::{Version, versions};
+pub use versions::{Version, good_name, keep_version, named_versions, versions};
 
 /// The ending of a project folder's name.
 pub const EXTENSION: &str = "echea";

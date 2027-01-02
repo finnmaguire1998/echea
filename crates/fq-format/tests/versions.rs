@@ -294,3 +294,88 @@ fn a_copy_from_a_newer_version_cannot_be_opened() {
     let error = Project::open_version(&path, version).unwrap_err();
     assert!(matches!(error, fq_format::OpenError::Newer), "{error}");
 }
+
+/// The name and song of each named version, newest first.
+fn named(path: &Path) -> Vec<(String, Song)> {
+    fq_format::named_versions(path)
+        .into_iter()
+        .map(|(version, name)| (name, Project::open_version(path, version).unwrap().song))
+        .collect()
+}
+
+fn keep(path: &Path, number: u32, name: Option<&str>) {
+    let identity = Project::read_saved(path).unwrap().identity;
+    fq_format::keep_version(path, &song(number), &identity, None, name).unwrap();
+}
+
+#[test]
+fn a_named_version_stays_however_often_the_song_is_saved() {
+    let folder = Folder::new();
+    let (path, mut project) = new_project(&folder);
+    keep(&path, 1, Some("  Before the bridge "));
+    keep(&path, 2, Some("Loud/quiet: a “test”"));
+    for number in 3..20 {
+        project.save(&song(number)).unwrap();
+    }
+    assert_eq!(
+        named(&path),
+        [
+            ("Loud/quiet: a “test”".to_owned(), song(2)),
+            ("Before the bridge".to_owned(), song(1)),
+        ]
+    );
+    assert_eq!(fq_format::versions(&path).len(), 10);
+}
+
+#[test]
+fn a_version_kept_without_a_name_joins_the_earlier_saves_once() {
+    let folder = Folder::new();
+    let (path, _project) = new_project(&folder);
+    keep(&path, 7, None);
+    keep(&path, 7, None);
+    assert_eq!(kept(&path), [song(7)]);
+    assert_eq!(named(&path), []);
+    // The saved song is as it was.
+    assert_eq!(Project::read_saved(&path).unwrap().song, song(0));
+}
+
+#[test]
+fn a_name_must_say_something_and_fit() {
+    let folder = Folder::new();
+    let (path, _project) = new_project(&folder);
+    let identity = fq_format::Identity::new(SystemTime::now());
+    for bad in ["", "   ", "two\nlines", &"x".repeat(101)] {
+        let kept = fq_format::keep_version(&path, &song(1), &identity, None, Some(bad));
+        assert!(kept.is_err(), "{bad:?}");
+    }
+    assert_eq!(named(&path), []);
+}
+
+#[test]
+fn closing_partway_leaves_the_other_versions() {
+    let folder = Folder::new();
+    let (path, _project) = new_project(&folder);
+    keep(&path, 1, Some("Whole"));
+    let named_folder = path.join("versions/named");
+    // A copy in progress, a name with no song, and a song with no name.
+    fs::write(named_folder.join("new.json.tmp"), "half a so").unwrap();
+    fs::write(named_folder.join("000005-1.txt"), "No song").unwrap();
+    fs::write(named_folder.join("000009-1.json"), "{}").unwrap();
+    assert_eq!(named(&path), [("Whole".to_owned(), song(1))]);
+    keep(&path, 2, Some("After"));
+    assert_eq!(named(&path)[0].0, "After");
+    assert_eq!(named(&path).len(), 2);
+}
+
+#[test]
+fn a_version_takes_the_sounds_with_it() {
+    let folder = Folder::new();
+    let (path, _project) = new_project(&folder);
+    let other = create(&folder.join("Other.echea"), &Song::default()).unwrap();
+    let file = other.media().add(b"a sound", "wav").unwrap();
+    let identity = fq_format::Identity::new(SystemTime::now());
+    let sounds = other.media();
+    let song = song_with_sound(&file);
+    fq_format::keep_version(&path, &song, &identity, Some(&sounds), Some("With sound")).unwrap();
+    assert_eq!(fs::read(path.join("media").join(file)).unwrap(), b"a sound");
+}

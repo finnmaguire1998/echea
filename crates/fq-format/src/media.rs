@@ -13,7 +13,7 @@ use std::{
 
 use fq_model::{Song, SoundFile};
 
-use crate::{Fingerprint, project::sync_folder, safe_file};
+use crate::{Fingerprint, SoundState, project::sync_folder, safe_file};
 
 const FOLDER: &str = "media";
 /// The largest file, in bytes. The app cannot read sound from a larger one.
@@ -111,6 +111,37 @@ impl Media {
     /// whether it is damaged.
     pub fn has(&self, file: &str) -> bool {
         self.open_file(file).is_ok()
+    }
+
+    /// Where a sound of the song is. This reads the whole file.
+    pub fn state(&self, file: &str) -> SoundState {
+        if self.is_whole(file) {
+            SoundState::Here
+        } else if self.read_anywhere(file).is_ok() {
+            SoundState::Outside
+        } else if self.has(file) {
+            SoundState::Damaged
+        } else {
+            SoundState::Missing
+        }
+    }
+
+    /// Puts a sound that is [`Outside`](SoundState::Outside) into this folder.
+    pub fn collect(&self, file: &str) -> io::Result<()> {
+        let bytes = self.read_anywhere(file)?;
+        let _writing = lock(&self.shared.writing);
+        if !self.is_whole(file) {
+            self.write(file, |new| new.write_all(&bytes))?;
+        }
+        Ok(())
+    }
+
+    /// Reads a sound from this folder, or from wherever else it can still be read.
+    fn read_anywhere(&self, file: &str) -> io::Result<Vec<u8>> {
+        self.read(file).or_else(|error| {
+            let mut elsewhere = self.earlier.iter().map(|from| from.read(file));
+            elsewhere.find_map(Result::ok).ok_or(error)
+        })
     }
 
     /// Also looks for sounds in another folder from now on, and in those where that one looks.
