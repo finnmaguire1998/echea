@@ -115,7 +115,8 @@ impl<O: Output> Studio<O> {
                 Landing::New => None,
             };
         }
-        if self.shows_notes() {
+        // While its tab does not show, it is not there.
+        if !self.shows(SOUND) {
             return None;
         }
         let is_in = |id| self.tree.rect(id).contains(point);
@@ -669,7 +670,7 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
         ),
         _ => {
             let what = match pads {
-                _ if files > 0 => "tracks, pads and sound files",
+                _ if files > 0 => "tracks, pads and files",
                 0 => "tracks",
                 pads if pads == silent.len() => "pads",
                 _ => "tracks and pads",

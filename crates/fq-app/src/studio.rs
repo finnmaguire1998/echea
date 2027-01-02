@@ -112,6 +112,7 @@ mod pads;
 mod parts;
 pub use parts::Only;
 mod panel;
+mod popping;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
@@ -241,8 +242,8 @@ struct Ids {
     share: WidgetId,
     share_menu: WidgetId,
     expand: WidgetId,
-    /// Gives the Mixer a window of its own.
-    mixer_window: WidgetId,
+    /// Gives the section that shows a window of its own.
+    own_window: WidgetId,
     /// Holds the grid and the keys.
     notes: WidgetId,
     roll: WidgetId,
@@ -316,13 +317,11 @@ impl Ids {
                     ],
                 },
                 self.sound.clone(),
-                Panel {
-                    tools: vec![item(self.mixer_window, ICON_BUTTON_WIDTH, GAP)],
-                    ..self.mixer.clone()
-                },
+                self.mixer.clone(),
             ],
             gives_way: self.lane,
             folding_tools: [self.others, self.choose_notes, self.reshape, self.quantise],
+            own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
@@ -340,6 +339,10 @@ impl Ids {
 pub struct Studio<O> {
     tree: Tree,
     ids: Ids,
+    /// The theme chosen, and whether it follows the Mac.
+    chosen_theme: theme_file::Saved,
+    /// The Mac is dark, as far as the window has said.
+    mac_is_dark: bool,
     /// Where the theme is remembered, if anywhere.
     folder: Option<PathBuf>,
     /// How large everything in the window is.
@@ -508,8 +511,8 @@ impl<O: Output> Studio<O> {
         let clicks = click_file::load(folder);
         let record_bars = record_file::load(folder);
         let mut tree = Tree::new(Shell::new());
-        let theme = theme_file::load(folder);
-        tree.set_theme(theme);
+        let chosen_theme = theme_file::load_saved(folder);
+        tree.set_theme(chosen_theme.theme);
         // Only a key brings it.
         tree.hide_ring();
         let root = tree.root();
@@ -590,7 +593,7 @@ impl<O: Output> Studio<O> {
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
             },
-            mixer_window: tree.add(root, mixer_window_button(&shortcuts)),
+            own_window: tree.add(root, own_window_button(NOTES, &shortcuts)),
             expand: tree.add(root, expand_button(false, &shortcuts)),
             notes: {
                 notes = tree.add(root, NotesPanel::default());
@@ -634,6 +637,8 @@ impl<O: Output> Studio<O> {
         let mut studio = Self {
             tree,
             ids,
+            chosen_theme,
+            mac_is_dark: true,
             folder: folder.map(Path::to_path_buf),
             clipboard: Box::new(clipboard),
             clipboard_error: None,
@@ -758,8 +763,44 @@ impl<O: Output> Studio<O> {
 
     /// Changes every colour, and remembers that. Draw again afterwards.
     fn choose_theme(&mut self, theme: Theme) {
+        self.chosen_theme.theme = theme;
+        self.chosen_theme.follows = false;
+        if theme.is_dark() {
+            self.chosen_theme.dark = theme;
+        }
         self.tree.set_theme(theme);
-        theme_file::save(self.folder.as_deref(), theme);
+        theme_file::save_saved(self.folder.as_deref(), self.chosen_theme);
+    }
+
+    /// Whether the app turns light and dark with the Mac. The window must not be told its
+    /// appearance then, or it would only say that back.
+    pub fn follows_mac(&self) -> bool {
+        self.chosen_theme.follows
+    }
+
+    /// The window says whether the Mac is dark. Returns whether to draw again.
+    pub fn set_mac_dark(&mut self, dark: bool) -> bool {
+        self.mac_is_dark = dark;
+        self.follows_mac() && self.show_theme()
+    }
+
+    fn match_mac(&mut self) {
+        self.chosen_theme.follows = true;
+        self.chosen_theme.theme = self.chosen_theme.dark;
+        theme_file::save_saved(self.folder.as_deref(), self.chosen_theme);
+        self.show_theme();
+    }
+
+    /// Takes the theme that suits the Mac. Returns whether that is a change.
+    fn show_theme(&mut self) -> bool {
+        let theme = if self.mac_is_dark {
+            self.chosen_theme.dark
+        } else {
+            Theme::Light
+        };
+        let changed = self.tree.theme() != theme;
+        self.tree.set_theme(theme);
+        changed
     }
 
     /// How much to enlarge everything in a window of this many of the system's points.
@@ -856,10 +897,8 @@ impl<O: Output> Studio<O> {
             };
             self.tree.focus(panel.focus, &mut services);
         }
-        if self.tree.takes_text() {
-            // An action from the Mixer's window can start typing in the main one.
-            self.bring_main();
-        }
+        // An action from one window can start typing in another.
+        self.follow_text_window();
     }
 
     /// Draws everything. Returns where the caret is, if something takes text.
@@ -1519,8 +1558,7 @@ impl<O: Output> Studio<O> {
     /// Returns whether anything changed.
     fn follow_levels(&mut self, now: Instant) -> bool {
         let mixed = self.follow_mixer_levels(now);
-        let shown = self.shell().panel().map(|panel| panel.id);
-        let is_shown = shown == Some(self.ids.sound.id);
+        let is_shown = self.shows(SOUND);
         self.sound
             .watch_levels(is_shown.then_some(self.tracks.chosen));
         if !is_shown {
@@ -1567,6 +1605,11 @@ impl<O: Output> Studio<O> {
         self.history.song()
     }
 
+    fn shell_ref(&self) -> &Shell {
+        let shell = self.tree.get(self.tree.root());
+        shell.expect("the root is the shell")
+    }
+
     fn shell(&mut self) -> &mut Shell {
         let shell = self.tree.get_mut(self.tree.root());
         shell.expect("the root is the shell")
@@ -1574,12 +1617,15 @@ impl<O: Output> Studio<O> {
 
     /// Shows a tab's panel. With `focus`, also gives it the keyboard.
     fn show_panel(&mut self, index: usize, focus: bool) {
-        if index != NOTES {
+        if self.windows.is_out(index) {
+            return;
+        }
+        if index != NOTES && !self.windows.is_out(NOTES) {
             self.keep_reshape();
         }
-        if index != MIXER {
-            self.windows.other_tab = index;
-        }
+        self.windows.showed(index);
+        let button = self.tree.get_mut(self.ids.own_window);
+        *button.expect("this widget is a button") = own_window_button(index, &self.shortcuts);
         self.shell().show_panel(index);
         let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
         tabs.expect("this widget is the tabs").select(index);
@@ -1589,7 +1635,7 @@ impl<O: Output> Studio<O> {
     /// Gives the panel nearly all the height, or shares it with the song again.
     fn set_expanded(&mut self, expanded: bool) {
         self.shell().set_expanded(expanded);
-        self.roll().show_lane(expanded);
+        self.show_lane_if_room();
         let button = self.tree.get_mut(self.ids.expand);
         *button.expect("this widget is a button") = expand_button(expanded, &self.shortcuts);
     }
@@ -1774,10 +1820,7 @@ impl<O: Output> Studio<O> {
     }
 
     fn shows_notes(&mut self) -> bool {
-        let roll = self.ids.roll;
-        self.shell()
-            .panel()
-            .is_some_and(|panel| panel.focus == roll)
+        self.shows(NOTES)
     }
 
     /// Turns the song into an empty one, as one step to undo.
@@ -2097,7 +2140,7 @@ impl<O: Output> Studio<O> {
     /// Leaves out what this track does not have, and makes the menu of lanes agree with the
     /// roll. Returns whether that changed.
     fn show_lanes(&mut self) -> bool {
-        let is_expanded = self.shell().is_expanded();
+        let is_expanded = self.shell().is_expanded() || self.windows.is_out(NOTES);
         let roll = self.roll();
         let is_drums = roll.is_drums();
         let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
@@ -2729,9 +2772,18 @@ fn expand_button(expanded: bool, shortcuts: &Shortcuts) -> Button {
     icon_button(icon, name, ActionId::Expand, shortcuts).about(about)
 }
 
-fn mixer_window_button(shortcuts: &Shortcuts) -> Button {
+/// What gives the section of this tab a window.
+fn window_action(tab: usize) -> ActionId {
+    match tab {
+        NOTES => ActionId::NotesWindow,
+        SOUND => ActionId::SoundWindow,
+        _ => ActionId::MixerWindow,
+    }
+}
+
+fn own_window_button(tab: usize, shortcuts: &Shortcuts) -> Button {
     let name = "Open in its own window";
-    icon_button(Icon::OwnWindow, name, ActionId::MixerWindow, shortcuts)
+    icon_button(Icon::OwnWindow, name, window_action(tab), shortcuts)
         .about("You can put it beside the song or on another screen.")
 }
 

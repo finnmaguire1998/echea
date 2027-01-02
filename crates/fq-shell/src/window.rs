@@ -134,18 +134,23 @@ impl<P> Pane<P> {
         Some(gpu.draw_from(scene, corner, scale, background))
     }
 
+    /// How long this window's screen shows each frame, if it says.
+    pub fn frame_time(&mut self) -> Option<Duration> {
+        let window = &self.window;
+        *self
+            .screen_frame
+            .get_or_insert_with(|| screen_frame(window))
+    }
+
     /// Call after a frame is drawn. While something is moving, this decides when to start
     /// the next one. `began` is when this one was started.
     pub fn pace(&mut self, began: Instant, moving: bool) {
         if !moving {
             self.screen_frame = None;
         } else if let Some(time) = self.gpu.as_ref().and_then(WindowRenderer::last_frame) {
-            let window = &self.window;
-            let frame = self
-                .screen_frame
-                .get_or_insert_with(|| screen_frame(window));
             let preparing = time.asked.duration_since(began);
-            self.next_draw = Some(time.ready + pacer::pause(preparing, *frame));
+            let pause = pacer::pause(preparing, self.frame_time());
+            self.next_draw = Some(time.ready + pause);
         }
     }
 }

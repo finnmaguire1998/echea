@@ -299,8 +299,6 @@ fn what_is_said_of_it_fits(name: &str) {
     };
     let loudness = exported_text(Duration::from_secs(1_200), Some(level));
     let silent = dropping::silent_examples(name);
-    let mut said = vec![loudness];
-    said.extend(silent);
     // Without a button.
     t.studio.upload_opened(false);
     t.studio.update();
@@ -317,7 +315,15 @@ fn what_is_said_of_it_fits(name: &str) {
     t.studio.upload_opened(true);
     t.studio.update();
     after.push(t.studio.status().to_owned());
-    for (messages, room) in [(said, beside), (after, alone)] {
+    // Text is measured in the system's own font, which is a little wider on a Mac than where
+    // these tests also run, so leave that much spare. The loudness line is within it, and has
+    // been seen to fit on a Mac.
+    let spare = 12.0;
+    for (messages, room) in [
+        (vec![loudness], beside),
+        (silent.to_vec(), beside - spare),
+        (after, alone - spare),
+    ] {
         for message in messages {
             let width = t
                 .text
@@ -332,7 +338,7 @@ fn what_is_said_of_it_fits(name: &str) {
 fn from_the_mixers_window_the_menu_brings_the_main_one_forward() {
     let mut t = Test::new();
     t.show_mixer();
-    t.click_on(t.studio.ids.mixer_window);
+    t.click_on(t.studio.ids.own_window);
     assert_eq!(t.studio.take_to_front(), Some(Place::Mixer));
     t.studio.set_front(Place::Mixer, &mut t.text);
     t.studio.offer_share("Exported.");

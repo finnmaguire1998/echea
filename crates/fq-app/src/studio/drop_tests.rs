@@ -2093,3 +2093,31 @@ fn a_sound_much_longer_than_its_song_says_counts_as_damaged() {
         assert_eq!(loader.trouble(&file), trouble, "{says}");
     }
 }
+
+#[test]
+fn a_file_dropped_on_a_pad_in_the_sound_window_goes_on_that_pad() {
+    let folder = Folder::new();
+    let mut t = folder.rack();
+    t.studio
+        .toggle_window(crate::windows::Place::Sound, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    let point = t.on_pad(OPEN);
+    assert_eq!(
+        crate::windows::Place::nearest(point[0]),
+        crate::windows::Place::Sound
+    );
+    let file = write(&folder.join("A.wav"), &kick());
+    assert_eq!(t.sign_at(from_ref(&file), point), "Replace “Open hat”");
+    t.drop_on_pad(&[file], OPEN);
+    assert_eq!(t.own_sounds(), [(OPEN, "A".to_owned())]);
+    // A pad's name is typed in that window too, and the caret is there.
+    let name = t.studio.sound_panel.pad_card().name;
+    t.studio
+        .set_front(crate::windows::Place::Sound, &mut t.text);
+    t.click_on(name);
+    let caret = t.studio.paint(&mut Scene::default()).unwrap();
+    assert_eq!(
+        crate::windows::Place::nearest(caret.x),
+        crate::windows::Place::Sound
+    );
+}

@@ -407,7 +407,9 @@ fn the_line_under_the_chosen_tab_is_on_the_rows_line() {
         Primitive::Quad { rect, fill, .. } if *fill == Theme::Charcoal.text() => Some(*rect),
         _ => None,
     });
-    let under = quads.find(|rect| rect.h == 1.0 && rect.x == tabs.x + 12.0);
+    // With this many tools the tabs move closer together, and the line starts further left.
+    let starts = tabs.x..=tabs.x + 12.0;
+    let under = quads.find(|rect| rect.h == 1.0 && starts.contains(&rect.x));
     let under = under.expect("the chosen tab has a line");
     assert_eq!((under.y, tabs.x), (line.y, crate::rail::WIDTH + 12.0));
     t.leave();
@@ -1303,6 +1305,7 @@ fn tab_visits_everything_in_order() {
         quantise,
         reshape,
         note_menu,
+        own_window,
         turn_loop,
         expand,
         roll,
@@ -1358,6 +1361,7 @@ fn tab_visits_everything_in_order() {
         quantise,
         reshape,
         note_menu,
+        own_window,
         expand,
         roll,
         show_keys,
@@ -1386,6 +1390,7 @@ fn tab_visits_everything_in_order() {
         snap,
         quantise,
         note_menu,
+        own_window,
         roll,
         show_keys,
         output,
