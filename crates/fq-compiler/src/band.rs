@@ -34,15 +34,15 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
-use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{Chain, DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
-use crate::align::{Stop, waits};
+use crate::align::{Stop, leaves, waits};
 use crate::file::{self, FilePlay, HeardFile};
 use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
 use crate::rack::{MakeInstrument, Rack};
-use crate::row::{Controls, MakeEffect, Row, Tools, new_controls, send_controls};
+use crate::row::{Controls, Link, MakeEffect, Row, Tools, new_controls, send_controls};
 use crate::runs::runs;
 use crate::sounds::{self, Sounds};
 
@@ -541,7 +541,13 @@ impl Member {
 
     /// Its nodes in the engine, up to the one that waits. These files may go through it. With
     /// `all`, this includes pads that no plan has taken yet.
-    fn stops(&self, files: &[HeardFile], all: bool) -> Vec<Stop> {
+    fn stops(
+        &self,
+        files: &[HeardFile],
+        all: bool,
+        taps: &mut HashMap<Chain, NodeId>,
+        links: &mut Vec<Link>,
+    ) -> Vec<Stop> {
         let stop = |id, latency, input| Stop {
             id,
             latency,
@@ -554,26 +560,19 @@ impl Member {
         )];
         let mut last = self.player_id;
         if let Some(rack) = &self.rack {
-            stops.extend(rack.stops(last, all));
+            stops.extend(rack.stops(last, all, CONDUCTOR, taps, links));
             last = rack.output();
         }
         for file in files {
             file.join(self.player_id, &mut last, &mut stops);
         }
-        for (effect, latency) in self.row.node_ids().zip(self.row.latencies()) {
-            stops.push(stop(effect, latency, last));
-            last = effect;
+        self.row.stops(&mut last, CONDUCTOR, &mut stops, links);
+        if let Some(track) = self.track.filter(|_| !self.leaving) {
+            taps.insert(Chain::Track(track), last);
         }
         stops.push(stop(self.channel_id, 0, last));
         stops.push(stop(self.align_id, 0, self.channel_id));
         stops
-    }
-
-    /// How late its sound is.
-    fn latency(&self) -> u32 {
-        let pads = self.rack.as_ref().map_or(0, Rack::latency);
-        let instrument = self.player.latency_samples().saturating_add(pads);
-        self.row.latencies().fold(instrument, u32::saturating_add)
     }
 
     /// What it plays during a count, if it is the metronome.
@@ -604,7 +603,17 @@ fn graph<'a>(
         latency: 0,
         inputs: vec![],
     }];
-    stops.extend(members.clone().flat_map(|member| member.stops(files, all)));
+    let (mut taps, mut links) = (HashMap::new(), Vec::new());
+    for member in members.clone() {
+        // One of another song must not listen to the tracks of this one.
+        let mut unheard = Vec::new();
+        let links = if member.replaced {
+            &mut unheard
+        } else {
+            &mut links
+        };
+        stops.extend(member.stops(files, all, &mut taps, links));
+    }
     stops.extend(files.iter().flat_map(|file| file.stops(CONDUCTOR)));
     let inputs = members.map(|member| member.align_id);
     stops.push(Stop {
@@ -614,7 +623,36 @@ fn graph<'a>(
             .chain(files.iter().flat_map(HeardFile::main_inputs))
             .collect(),
     });
+    for link in links {
+        if let Some(&tap) = taps.get(&link.from) {
+            connect(&mut stops, &link, tap);
+        }
+    }
     stops
+}
+
+/// Has the effect of a link hear `tap`, unless that would go in a circle. A song has no such
+/// link, but an effect that is on its way out can still have an old one.
+fn connect(stops: &mut [Stop], link: &Link, tap: NodeId) {
+    let places: HashMap<NodeId, usize> = (stops.iter().enumerate())
+        .map(|(place, stop)| (stop.id, place))
+        .collect();
+    let mut next = vec![tap];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = next.pop() {
+        if id == link.effect {
+            return;
+        }
+        if seen.insert(id.0)
+            && let Some(&place) = places.get(&id)
+        {
+            next.extend(&stops[place].inputs);
+        }
+    }
+    if let (Some(&effect), Some(&side)) = (places.get(&link.effect), places.get(&link.side)) {
+        stops[effect].inputs = vec![link.main, link.side];
+        stops[side].inputs = vec![tap];
+    }
 }
 
 /// How long the sound of each node must wait before the node that reads it. Only counts for
@@ -657,6 +695,7 @@ impl Band {
         let mut problem = None;
         let mut controlled = true;
         let silent = song.silent_effects();
+        let links = song.links();
         let samples_per_step = samples_per_tick * TICKS_PER_SIXTEENTH as f64;
         let tracks = self.members.iter_mut();
         for member in tracks.filter(|member| !member.leaving) {
@@ -698,6 +737,7 @@ impl Band {
                     next_node: &mut self.next_node,
                     playing_plan,
                     silent: &silent,
+                    links: &links,
                 };
                 if let Some(rack) = &mut member.rack {
                     let (solo, make) = (&self.solo_pads, &mut self.make_pad);
@@ -1244,7 +1284,9 @@ impl Band {
     pub fn latency_samples(&self) -> u32 {
         let members = self.members.iter();
         let members = members.filter(|member| member.is_in_engine() && !member.replaced);
-        members.map(Member::latency).max().unwrap_or(0)
+        let left = leaves(&graph(members.clone(), &self.files, false));
+        let ends = members.filter_map(|member| left.get(&member.align_id));
+        ends.copied().max().unwrap_or(0)
     }
 
     /// The same, with how the song got there. `None` also if that cannot be read now.
@@ -1617,6 +1659,7 @@ impl Band {
             let wait = waits.get(&member.align_id).copied().unwrap_or(0);
             member.align.set_wait(wait);
             member.wait = wait;
+            member.row.set_waits(&waits);
             if let Some(rack) = &mut member.rack {
                 rack.set_waits(&waits);
             }
@@ -1635,6 +1678,7 @@ impl Band {
             if let Some(rack) = &mut member.rack {
                 rack.set_first_waits(&waits, rate);
             }
+            member.row.set_first_waits(&waits, rate);
             let id = member.align_id;
             let wait = waits.get(&id).copied().unwrap_or(0);
             let node = member.nodes.iter_mut().find(|(other, _)| *other == id);

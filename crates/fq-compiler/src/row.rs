@@ -3,15 +3,18 @@
 //! An effect only leaves the row, or changes places, while the sound goes past it. So nobody
 //! hears it go. If it delays the sound, the sound also has to go past it with no delay.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use fq_engine::align::{Align, AlignControls};
 use fq_engine::device::{Device, ParameterDescriptor, ParameterId};
 use fq_engine::effect::{EffectControls, EffectNode, EffectState};
 use fq_engine::meter::{Peak, Reading};
 use fq_engine::plan::{Node, NodeId};
 use fq_engine::song_time::SongTime;
-use fq_model::{ControlId, DeviceId, Effect, Sound, Track};
+use fq_model::{Chain, ControlId, DeviceId, Effect, Sound, Track};
+
+use crate::align::Stop;
 
 /// Makes an effect of this type, or `None` if this version has none.
 pub(crate) type MakeEffect = Box<dyn FnMut(&str) -> Option<Box<dyn Device>> + Send>;
@@ -60,6 +63,71 @@ pub(crate) struct Tools<'a> {
     pub playing_plan: u64,
     /// The song's [`silent_effects`](fq_model::Song::silent_effects). None of them is made.
     pub silent: &'a BTreeSet<DeviceId>,
+    /// The song's [`links`](fq_model::Song::links).
+    pub links: &'a BTreeMap<DeviceId, Chain>,
+}
+
+/// An effect that listens to another track or pad. The sound that it hears and its own sound
+/// each wait for the other, so that both left the start at the same time.
+///
+/// ```text
+/// effect before ─ main wait ─┐
+///                            ├─ effect
+/// other track ─── side wait ─┘
+/// ```
+struct Key {
+    from: Chain,
+    main: Waiting,
+    side: Waiting,
+}
+
+/// A node that holds sound back.
+struct Waiting {
+    id: NodeId,
+    /// Until a plan has taken it.
+    node: Option<Box<dyn Node>>,
+    align: AlignControls,
+    /// The wait that it was last given.
+    wait: u32,
+}
+
+impl Waiting {
+    fn new(tools: &mut Tools<'_>) -> Self {
+        let (node, align) = Align::new(tools.sample_rate, 0);
+        // Never used again, because the engine keeps the old nodes of a track for a while.
+        let id = NodeId(*tools.next_node);
+        *tools.next_node += 1;
+        Self {
+            id,
+            node: Some(Box::new(node)),
+            align,
+            wait: 0,
+        }
+    }
+
+    fn set_wait(&mut self, waits: &HashMap<NodeId, u32>) {
+        self.wait = waits.get(&self.id).copied().unwrap_or(0);
+        self.align.set_wait(self.wait);
+    }
+
+    /// As [`set_wait`](Self::set_wait), with no fade, if no plan has taken it yet.
+    fn set_first_wait(&mut self, waits: &HashMap<NodeId, u32>, sample_rate: f64) {
+        let wait = waits.get(&self.id).copied().unwrap_or(0);
+        if self.node.is_some() && self.wait != wait {
+            let (node, align) = Align::new(sample_rate, wait);
+            self.node = Some(Box::new(node));
+            (self.align, self.wait) = (align, wait);
+        }
+    }
+}
+
+/// An effect in the graph that listens to another track or pad, which the graph does not have
+/// yet. The effect's stop reads `main`, and `side` reads nothing that matters.
+pub(crate) struct Link {
+    pub effect: NodeId,
+    pub main: NodeId,
+    pub side: NodeId,
+    pub from: Chain,
 }
 
 /// What an update did.
@@ -98,6 +166,8 @@ struct Place {
     from_plan: u64,
     /// It is late and has a new place, so the sound that waits inside is not whole yet.
     starts_afresh: bool,
+    /// What it listens to, if not its own track.
+    key: Option<Box<Key>>,
 }
 
 impl Place {
@@ -185,6 +255,61 @@ impl Row {
         self.unknown.iter().map(|(id, _)| *id)
     }
 
+    /// Adds its part of the graph, after `last`, which it moves on to its own end. `nothing`
+    /// is a node that every graph has.
+    pub fn stops(
+        &self,
+        last: &mut NodeId,
+        nothing: NodeId,
+        stops: &mut Vec<Stop>,
+        links: &mut Vec<Link>,
+    ) {
+        for (place, latency) in self.places.iter().zip(self.latencies()) {
+            let stop = |id, latency, input| Stop {
+                id,
+                latency,
+                inputs: vec![input],
+            };
+            let mut input = *last;
+            if let Some(key) = &place.key {
+                stops.push(stop(key.main.id, 0, input));
+                stops.push(stop(key.side.id, 0, nothing));
+                input = key.main.id;
+                links.push(Link {
+                    effect: place.node_id,
+                    main: key.main.id,
+                    side: key.side.id,
+                    from: key.from,
+                });
+            }
+            stops.push(stop(place.node_id, latency, input));
+            *last = place.node_id;
+        }
+    }
+
+    /// Tells the nodes of its links how long to wait now.
+    pub fn set_waits(&mut self, waits: &HashMap<NodeId, u32>) {
+        for key in self
+            .places
+            .iter_mut()
+            .filter_map(|place| place.key.as_mut())
+        {
+            key.main.set_wait(waits);
+            key.side.set_wait(waits);
+        }
+    }
+
+    /// Gives the links of each new effect the right wait from the start, so that they need no
+    /// fade.
+    pub fn set_first_waits(&mut self, waits: &HashMap<NodeId, u32>, sample_rate: f64) {
+        for place in &mut self.places {
+            if let (Some(_), Some(key)) = (&place.node, &mut place.key) {
+                key.main.set_first_wait(waits, sample_rate);
+                key.side.set_first_wait(waits, sample_rate);
+            }
+        }
+    }
+
     /// In the order that the sound travels.
     pub fn node_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.places.iter().map(|place| place.node_id)
@@ -201,11 +326,30 @@ impl Row {
     /// The nodes that no plan has taken yet.
     pub fn take_nodes(&mut self) -> impl Iterator<Item = (NodeId, Box<dyn Node>)> + '_ {
         let places = self.places.iter_mut();
-        places.filter_map(|place| Some((place.node_id, place.node.take()?)))
+        places.flat_map(|place| {
+            let node = place.node.take().map(|node| (place.node_id, node));
+            let key = place.key.as_deref_mut().into_iter();
+            let waiting = key.flat_map(|key| [&mut key.main, &mut key.side]);
+            let waiting = waiting.filter_map(|one| Some((one.id, one.node.take()?)));
+            node.into_iter().chain(waiting)
+        })
     }
 
     /// Keeps a node for the next plan, if it is from this row. Otherwise it comes back.
     pub fn give_back(&mut self, id: NodeId, node: Box<dyn Node>) -> Option<Box<dyn Node>> {
+        for key in self
+            .places
+            .iter_mut()
+            .filter_map(|place| place.key.as_mut())
+        {
+            if let Some(one) = [&mut key.main, &mut key.side]
+                .into_iter()
+                .find(|one| one.id == id)
+            {
+                one.node = Some(node);
+                return None;
+            }
+        }
         match self.places.iter_mut().find(|place| place.node_id == id) {
             Some(place) => {
                 place.node = Some(node);
@@ -297,6 +441,7 @@ impl Row {
             changed,
             done: ready,
         };
+        updated.changed |= self.link(&wanted, tools);
         for (at, place) in self.places.iter_mut().enumerate() {
             let effect = wanted.iter().find(|(id, effect)| place.is(*id, effect));
             let Some((_, effect)) = effect else {
@@ -325,6 +470,31 @@ impl Row {
         updated
     }
 
+    /// Gives each wanted effect what it listens to. Returns whether the graph changed.
+    fn link(&mut self, wanted: &[(DeviceId, &Effect)], tools: &mut Tools<'_>) -> bool {
+        let mut changed = false;
+        for place in &mut self.places {
+            // One that is on its way out keeps what it has until it is gone.
+            if !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
+                continue;
+            }
+            let from = tools.links.get(&place.id).copied();
+            if from == place.key.as_ref().map(|key| key.from) {
+                continue;
+            }
+            changed = true;
+            match (from, &mut place.key) {
+                (Some(from), Some(key)) => key.from = from,
+                (Some(from), None) => {
+                    let (main, side) = (Waiting::new(tools), Waiting::new(tools));
+                    place.key = Some(Box::new(Key { from, main, side }));
+                }
+                (None, key) => *key = None,
+            }
+        }
+        changed
+    }
+
     fn new_place(
         &self,
         id: DeviceId,
@@ -349,6 +519,7 @@ impl Row {
             state,
             from_plan: 0,
             starts_afresh: false,
+            key: None,
         };
         if place.is_late() && state == EffectState::Straight {
             // The other tracks must not wait for it before the engine plays it.

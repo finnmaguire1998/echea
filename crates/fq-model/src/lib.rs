@@ -86,7 +86,7 @@ impl Note {
 }
 
 /// A row of effects: that of a whole track, or of one pad.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Chain {
     Track(TrackId),
     Pad(PadId),

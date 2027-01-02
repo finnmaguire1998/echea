@@ -19,6 +19,19 @@ pub(crate) struct Stop {
 ///
 /// An input that is not in the graph counts as a start.
 pub(crate) fn waits(graph: &[Stop]) -> Vec<Vec<u32>> {
+    let left = leaves(graph);
+    let leaves = |id: &NodeId| left.get(id).copied().unwrap_or(0);
+    let waits = graph.iter().map(|stop| {
+        let inputs: Vec<_> = stop.inputs.iter().map(&leaves).collect();
+        let latest = inputs.iter().copied().max().unwrap_or(0);
+        inputs.into_iter().map(|leaves| latest - leaves).collect()
+    });
+    waits.collect()
+}
+
+/// How late the sound of each node comes out. No cycles. A node that is not in the graph
+/// counts as on time.
+pub(crate) fn leaves(graph: &[Stop]) -> HashMap<NodeId, u32> {
     let mut left: HashMap<NodeId, Option<u32>> = graph.iter().map(|stop| (stop.id, None)).collect();
     // When the sound of a node comes out, or `None` if that is not known yet.
     let leaves = |left: &HashMap<_, _>, id| left.get(id).copied().unwrap_or(Some(0));
@@ -38,15 +51,8 @@ pub(crate) fn waits(graph: &[Stop]) -> Vec<Vec<u32>> {
             }
         }
     }
-    let waits = graph.iter().map(|stop| {
-        let inputs = stop.inputs.iter();
-        let inputs: Vec<_> = inputs
-            .map(|input| leaves(&left, input).unwrap_or(0))
-            .collect();
-        let latest = inputs.iter().copied().max().unwrap_or(0);
-        inputs.into_iter().map(|leaves| latest - leaves).collect()
-    });
-    waits.collect()
+    let known = left.into_iter();
+    known.filter_map(|(id, left)| Some((id, left?))).collect()
 }
 
 #[cfg(test)]

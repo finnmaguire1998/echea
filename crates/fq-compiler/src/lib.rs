@@ -8,6 +8,8 @@ mod band;
 mod file;
 #[cfg(test)]
 mod large_song;
+#[cfg(test)]
+mod listens_tests;
 mod moves;
 mod note_moves;
 mod rack;

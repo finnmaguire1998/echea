@@ -25,10 +25,11 @@ use fq_engine::plan::{Node, NodeId, StereoMut};
 use fq_engine::sample::Sample;
 use fq_engine::song_time::SongTime;
 use fq_engine::spsc::{Consumer, Producer, channel};
-use fq_model::{DeviceId, Pad, PadId, Track, Zone};
+use fq_model::{Chain, DeviceId, Pad, PadId, Track, Zone};
 
 use crate::align::Stop;
 use crate::band::volume;
+use crate::row::Link;
 use crate::row::{Controls, Row, Tools, Updated, new_controls, send_controls};
 use crate::sounds::{self, Sounds};
 
@@ -202,12 +203,6 @@ impl Place {
         }
         sent
     }
-
-    /// How late its sound is.
-    fn latency(&self) -> u32 {
-        let effects = self.row.latencies();
-        effects.fold(self.instrument.latency_samples(), u32::saturating_add)
-    }
 }
 
 /// How loud a pad is, where 1 leaves the sound as it is. A solo wins over mute.
@@ -246,7 +241,16 @@ impl Rack {
 
     /// Its nodes, up to the one that adds the pads together. With `all`, this includes pads
     /// that no plan has taken yet.
-    pub fn stops(&self, player: NodeId, all: bool) -> Vec<Stop> {
+    ///
+    /// `taps` gets the end of each pad's effects, and `links` what they listen to.
+    pub fn stops(
+        &self,
+        player: NodeId,
+        all: bool,
+        nothing: NodeId,
+        taps: &mut HashMap<Chain, NodeId>,
+        links: &mut Vec<Link>,
+    ) -> Vec<Stop> {
         let stop = |id, latency, input| Stop {
             id,
             latency,
@@ -264,9 +268,9 @@ impl Rack {
                 player,
             ));
             let mut last = place.pad_id;
-            for (effect, latency) in place.row.node_ids().zip(place.row.latencies()) {
-                stops.push(stop(effect, latency, last));
-                last = effect;
+            place.row.stops(&mut last, nothing, &mut stops, links);
+            if !place.leaving {
+                taps.insert(Chain::Pad(place.pad), last);
             }
             stops.push(stop(place.channel_id, 0, last));
             stops.push(stop(place.align_id, 0, place.channel_id));
@@ -278,12 +282,6 @@ impl Rack {
             inputs: ends,
         });
         stops
-    }
-
-    /// How late the sound of all pads is.
-    pub fn latency(&self) -> u32 {
-        let places = self.places.iter().filter(|place| place.is_in_engine());
-        places.map(Place::latency).max().unwrap_or(0)
     }
 
     /// Whether the node that every pad needs has failed.
@@ -392,12 +390,14 @@ impl Rack {
                 place.align.set_wait(*wait);
                 place.wait = *wait;
             }
+            place.row.set_waits(waits);
         }
     }
 
     /// Gives each new pad the right wait from the start, so that it needs no fade.
     pub fn set_first_waits(&mut self, waits: &HashMap<NodeId, u32>, sample_rate: f64) {
         for place in &mut self.places {
+            place.row.set_first_waits(waits, sample_rate);
             let id = place.align_id;
             let node = place.nodes.iter_mut().find(|(other, _)| *other == id);
             if let (Some((_, node)), Some(wait)) = (node, waits.get(&id))
@@ -1739,8 +1739,14 @@ mod tests {
         let (dealer, controls) = fq_engine::dealer::Dealer::new();
         drop(dealer);
         let empty = Rack::new(controls, Arc::default(), NodeId(7));
-        assert_eq!(empty.stops(NodeId(3), true).len(), 1);
-        assert_eq!(empty.latency(), 0);
+        let stops = empty.stops(
+            NodeId(3),
+            true,
+            NodeId(0),
+            &mut HashMap::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(stops.len(), 1);
     }
 
     #[test]
