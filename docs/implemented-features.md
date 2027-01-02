@@ -38,6 +38,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - The file includes the end of each sound and echo as it fades.
 - You can keep working while it exports, see how far it has got, and cancel it.
 - Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
+- After an export, Share beside the message, or "Share last export…" in the File menu, opens SoundCloud's upload page with the file ready to drag on, offers the Mac's own ways to send it, or shows it in Finder.
 
 ## Playing the song
 
