@@ -546,6 +546,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::reverb::ID => "Add a reverb",
             ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
             ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::compressor::ID => "Add a compressor",
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 => "Add an arpeggiator",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
@@ -622,7 +623,7 @@ impl<O: Output> Studio<O> {
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::Export => {
-                let can = self.is_exporting() || self.song().notes().next().is_some();
+                let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
             }
             ActionId::FinerGrid => {
