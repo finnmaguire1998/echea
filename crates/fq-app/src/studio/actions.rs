@@ -72,6 +72,7 @@ pub fn song_actions(start: bool) -> Vec<ActionId> {
         ActionId::Open,
         ActionId::Save,
         ActionId::EarlierSaves,
+        ActionId::SecondCopy,
         ActionId::ImportMidi,
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
@@ -99,6 +100,7 @@ pub fn song_items(
             ActionId::Open => "Open",
             ActionId::Save => "Save",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::SecondCopy => "Second copy…",
             ActionId::ImportMidi => "Import MIDI file…",
             ActionId::SaveClipMidi => "Save clip as MIDI file…",
             ActionId::SaveSongMidi => "Save song as MIDI file…",
@@ -451,6 +453,7 @@ impl<O: Output> Studio<O> {
             ActionId::Save => "Save",
             ActionId::SaveAs => "Save as",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::SecondCopy => "Second copy",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
             ActionId::ImportMidi => "Import MIDI file",
@@ -1504,6 +1507,7 @@ impl<O: Output> Studio<O> {
                 let done = self.files.start_blank();
                 self.note_message = done.map(str::to_owned);
             }
+            ActionId::SecondCopy => self.files.ask_about_second_copy(),
             ActionId::ImportMidi => self.files.ask_for_midi(),
             ActionId::SaveClipMidi => self.save_clip_midi(),
             ActionId::SaveSongMidi => self.save_song_midi(),

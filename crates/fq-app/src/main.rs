@@ -78,6 +78,7 @@ mod reshape;
 mod reshape_panel;
 mod route_map;
 mod row_height;
+mod second_copy;
 mod shell;
 mod soften_panel;
 mod song_area;
@@ -865,6 +866,11 @@ impl App {
                             reply(Reply::Path(path));
                         });
                     }
+                    Request::ChooseCopyFolder => {
+                        dialogs::choose_folder(view, "Choose", move |path| {
+                            reply(Reply::Path(path));
+                        });
+                    }
                     Request::ChoosePack => {
                         dialogs::choose_files(view, &["zip"], false, move |paths| {
                             reply(Reply::Path(paths.into_iter().next()));
@@ -1259,6 +1265,8 @@ fn run() -> Result<(), String> {
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
+    let messages = event_loop.create_proxy();
+    studio.set_copy_waker(Box::new(move || drop(messages.send_event(Message::Files))));
     // A trial run closes after one frame, so nobody could answer.
     if !options.smoke_test {
         studio.offer_tour();

@@ -1586,6 +1586,7 @@ fn the_songs_menu_does_what_the_buttons_did() {
             item("Open", "⌘O"),
             item("Save", "⌘S"),
             item("Earlier saves", "Save first").disabled(),
+            MenuItem::new("Second copy…"),
             MenuItem::new("Import MIDI file…").line_above(),
             MenuItem::new("Save clip as MIDI file…").disabled(),
             MenuItem::new("Save song as MIDI file…").disabled(),

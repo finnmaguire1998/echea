@@ -8,6 +8,8 @@
 //!   versions/      the song file as it was before each of the latest saves
 //! ```
 //!
+//! A [`second_copy`] of a project is a folder of the same shape on another disk.
+//!
 //! No crash may damage a project. A save writes a new file and then renames it
 //! over the old one. The journal says exactly which file its edits follow, so
 //! edits are never made twice, or to the wrong version.
@@ -20,6 +22,7 @@ pub mod midi_file;
 pub mod pack;
 mod project;
 mod safe_file;
+pub mod second_copy;
 mod settings;
 mod song_file;
 mod versions;

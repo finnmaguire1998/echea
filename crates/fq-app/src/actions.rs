@@ -178,6 +178,8 @@ pub enum ActionId {
     UseAsStart,
     /// Give that copy up.
     StartBlank,
+    /// Choose where a second copy of every song goes.
+    SecondCopy,
     ImportMidi,
     SaveClipMidi,
     SaveSongMidi,
@@ -356,6 +358,7 @@ pub fn all() -> Vec<ActionId> {
         EarlierSaves,
         UseAsStart,
         StartBlank,
+        SecondCopy,
         ImportMidi,
         SaveClipMidi,
         SaveSongMidi,
@@ -544,6 +547,7 @@ impl ActionId {
             Self::EarlierSaves => "song.earlier_saves",
             Self::UseAsStart => "song.use_as_start",
             Self::StartBlank => "song.start_blank",
+            Self::SecondCopy => "song.second_copy",
             Self::ImportMidi => "song.import_midi",
             Self::SaveClipMidi => "song.save_clip_midi",
             Self::SaveSongMidi => "song.save_song_midi",
@@ -766,6 +770,7 @@ impl ActionId {
             | Self::EarlierSaves
             | Self::UseAsStart
             | Self::StartBlank
+            | Self::SecondCopy
             | Self::ImportMidi
             | Self::SaveClipMidi
             | Self::SaveSongMidi
@@ -886,6 +891,7 @@ impl ActionId {
             Self::EarlierSaves => "versions history backup restore revert previous",
             Self::UseAsStart => "template default set up new",
             Self::StartBlank => "template default empty new",
+            Self::SecondCopy => "backup disk drive usb folder safe",
             Self::ImportMidi => "open bring in mid loop tune",
             Self::SaveClipMidi => "export mid part",
             Self::SaveSongMidi => "export mid",
@@ -1621,6 +1627,7 @@ mod tests {
             "song.earlier_saves",
             "song.use_as_start",
             "song.start_blank",
+            "song.second_copy",
             "song.import_midi",
             "song.save_clip_midi",
             "song.save_song_midi",

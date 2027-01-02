@@ -28,7 +28,7 @@ const RECENT: [&[ActionId]; 2] = [
 ];
 const FILE: [&[ActionId]; 5] = [
     &[ActionId::New, ActionId::Open],
-    &[ActionId::Save, ActionId::SaveAs],
+    &[ActionId::Save, ActionId::SaveAs, ActionId::SecondCopy],
     &[ActionId::UseAsStart, ActionId::StartBlank],
     &[
         ActionId::ImportMidi,
@@ -196,6 +196,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::ClearRecent => "Clear this list",
         ActionId::Save => "Save",
         ActionId::SaveAs => "Save as…",
+        ActionId::SecondCopy => "Second copy…",
         ActionId::UseAsStart => "Use this song for new songs",
         ActionId::StartBlank => "Start new songs blank again",
         ActionId::ImportMidi => "Import MIDI file…",
@@ -339,6 +340,7 @@ mod tests {
                     "-",
                     "Save ⌘S",
                     "Save as… ⇧⌘S",
+                    "Second copy…",
                     "-",
                     "Use this song for new songs",
                     "Start new songs blank again",
@@ -506,7 +508,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 27);
+        assert_eq!(ids.len(), 28);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

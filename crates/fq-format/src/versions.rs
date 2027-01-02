@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{project::sync_folder, safe_file};
+use crate::{project::sync_folder, safe_file, second_copy::write_whole};
 
 const FOLDER: &str = "versions";
 /// A copy in progress. A crash can leave this behind, and the next copy replaces it.
@@ -119,6 +119,47 @@ pub(crate) fn keep(folder: &Path, song: &Path, new: &[u8], most: u64) -> io::Res
     }
     sync_folder(&copies);
     Ok(())
+}
+
+/// Copies into `to` the earlier saves of `from` that it does not have. Returns how much was
+/// written. `step` is called before each change.
+pub(crate) fn copy(
+    from: &Path,
+    to: &Path,
+    most: u64,
+    step: &mut dyn FnMut() -> io::Result<()>,
+) -> io::Result<u64> {
+    let theirs = from.join(FOLDER);
+    let copies = to.join(FOLDER);
+    let mut written = 0;
+    // Oldest first, so that stopping half way leaves no gap in the newest.
+    for version in versions(from).into_iter().rev() {
+        let path = copies.join(version.name());
+        if fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
+        let source = theirs.join(version.name());
+        let read = safe_file::open(OpenOptions::new().read(true), &source)
+            .and_then(|mut file| safe_file::read(&mut file, most, &source));
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            // Trimmed since, or damaged. That must not keep the song itself from being
+            // copied.
+            Err(_) => continue,
+        };
+        match check_folder(&copies) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                step()?;
+                fs::create_dir(&copies)?;
+                sync_folder(to);
+            }
+            checked => checked?,
+        }
+        step()?;
+        write_whole(&copies.join(NEW), &path, &bytes, step)?;
+        written += bytes.len() as u64;
+    }
+    Ok(written)
 }
 
 /// Removes all but the newest copies.

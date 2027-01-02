@@ -118,6 +118,11 @@ impl<O: Output> Studio<O> {
         self.ask_files();
     }
 
+    /// Calls `wake` when there is news about the second copies.
+    pub fn set_copy_waker(&mut self, wake: WakeWindow) {
+        self.files.second.set_waker(wake);
+    }
+
     /// Calls `wake` when there is news about the files. [`update`](Self::update) takes it in.
     pub fn set_waker(&mut self, wake: WakeWindow) {
         self.browser.library.set_wake(wake);
