@@ -38,6 +38,10 @@ The first version. It runs on macOS.
 - Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
+- Place a whole chord with one click, and change its type, inversion or spread.
+- Play only the notes of the song's key, or a whole chord from one key.
+- Find the song's key from the notes already there.
+- Give the whole song a swing, without moving its notes.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
