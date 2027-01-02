@@ -238,6 +238,11 @@ impl Course {
         self.wait(at.saturating_sub(self.back))
     }
 
+    /// How often it has jumped back.
+    pub(crate) fn pass(&self) -> i64 {
+        self.pass
+    }
+
     /// How far it has jumped back in all.
     pub(crate) fn back(&self) -> i64 {
         self.back
@@ -474,6 +479,36 @@ impl SharedCourse {
     }
 }
 
+/// A [`Span`] that one node writes and others read later in the same block.
+#[derive(Default)]
+struct SharedSpan([AtomicI64; 3]);
+
+impl SharedSpan {
+    fn set(&self, span: &Span) {
+        // No part that repeats is empty.
+        let (start, end) = span
+            .repeat
+            .map_or((0, 0), |repeat| (repeat.start, repeat.end));
+        for (shared, word) in self.0.iter().zip([span.end, start, end]) {
+            // Relaxed: the graph makes sure that the nodes that read these run later.
+            shared.store(word, Ordering::Relaxed);
+        }
+    }
+
+    fn get(&self) -> Span {
+        // Relaxed: as in `set`.
+        let words = self.0.each_ref().map(|word| word.load(Ordering::Relaxed));
+        let [end, start, repeat_end] = words;
+        Span {
+            end,
+            repeat: (start < repeat_end).then_some(Repeat {
+                start,
+                end: repeat_end,
+            }),
+        }
+    }
+}
+
 /// A [`Place`] that the conductor writes at any time, and that another thread can read whole.
 #[derive(Default)]
 struct SharedPlace {
@@ -539,6 +574,8 @@ pub(crate) struct Beat {
     counted: AtomicU64,
     /// Where the song is at the start of this block.
     course: SharedCourse,
+    /// The part of it that is played.
+    span: SharedSpan,
     /// Where the song is at the end of the last block, for the interface.
     position: AtomicI64,
     /// The same, with how it got there.
@@ -569,6 +606,11 @@ impl Beat {
     /// that run after the conductor.
     pub(crate) fn course(&self) -> Option<Course> {
         self.course.get()
+    }
+
+    /// The part of the song that is played, under the same condition.
+    pub(crate) fn span(&self) -> Span {
+        self.span.get()
     }
 
     pub(crate) fn nanos(&self) -> &Arc<AtomicU64> {
@@ -723,6 +765,7 @@ impl Conductor {
             committed: AtomicU64::new(0),
             counted: AtomicU64::new(0),
             course: SharedCourse::default(),
+            span: SharedSpan::default(),
             position: AtomicI64::new(STOPPED),
             place: SharedPlace::default(),
             ended: AtomicU64::new(0),
@@ -798,6 +841,7 @@ impl Node for Conductor {
         // Relaxed: the graph makes sure that the players see this.
         self.beat.counted.store(counted, Ordering::Relaxed);
         self.beat.course.set(self.course.as_ref());
+        self.beat.span.set(&self.span);
         if let Some(course) = &mut self.course
             && self.samples_per_tick.is_some()
             && !course.advance_through(frames, &self.span)
