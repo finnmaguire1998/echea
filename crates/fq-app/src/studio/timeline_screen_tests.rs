@@ -1378,7 +1378,7 @@ fn the_label_says_when_a_file_is_still_being_read() {
     let file = write(&folder.join("Vocal.wav"), &long(1));
     let point = t.under_all(0);
     let label = t.sign_at(from_ref(&file), point);
-    assert!(label.ends_with("· Reading…"), "{label}");
+    assert!(label.ends_with(", if it fits · Reading…"), "{label}");
     t.wait_for_sounds();
     let label = t.sign_at(from_ref(&file), point);
     assert!(!label.contains("Reading"), "{label}");
@@ -1398,5 +1398,21 @@ fn files_not_yet_read_when_they_are_let_go_are_refused_as_read_ones_are() {
         t.status().contains("longest that fits is 10 minutes"),
         "{}",
         t.status()
+    );
+}
+
+#[test]
+fn a_file_below_48_khz_is_never_said_to_fit_longer_than_ten_minutes() {
+    let (folder, mut t) = start();
+    let file = folder.join("Concert.wav");
+    let rate = 44_100;
+    fs::write(&file, wav(rate, &vec![0.0; 660 * rate as usize])).unwrap();
+    t.studio.loader.length(&file);
+    t.wait_for_sounds();
+    let point = t.under_all(0);
+    let label = t.sign_at(from_ref(&file), point);
+    assert!(
+        label.ends_with("longest that fits is 10 minutes."),
+        "{label}"
     );
 }

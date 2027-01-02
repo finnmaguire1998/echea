@@ -903,8 +903,15 @@ pub struct Length {
 }
 
 fn read_timeline(bytes: &[u8]) -> Result<LongAudio, Refused> {
-    let audio = fq_media::read_long(bytes)?;
-    let seconds = audio.left.len() / (audio.sample_rate.max(1) as usize);
+    // Below 48,000 a second, its count of samples is longer than ten minutes.
+    let audio = fq_media::read_long(bytes).map_err(|why| match why {
+        Refused::TooLong { seconds, most } => Refused::TooLong {
+            seconds,
+            most: most.min(LONGEST_SECONDS),
+        },
+        why => why,
+    })?;
+    let seconds = audio.left.len().div_ceil(audio.sample_rate.max(1) as usize);
     let over = audio.left.len() > LONGEST_SECONDS as usize * audio.sample_rate as usize;
     if over {
         return Err(Refused::TooLong {
