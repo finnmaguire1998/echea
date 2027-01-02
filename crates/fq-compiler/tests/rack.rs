@@ -4,8 +4,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
 
-use fq_compiler::{Playback, Sounds, playback};
-use fq_devices::{echo, filter, one_drum, sampler, synth};
+use fq_compiler::{FilePlay, FileStart, Playback, Sounds, playback};
+use fq_devices::{
+    compressor, crush, drive, drum_kit, echo, equaliser, filter, one_drum, reverb, sampler, synth,
+};
 use fq_engine::player::{LiveAction, LiveKey, LiveNote};
 use fq_model::{
     Chain, Clip, ClipTimes, Command, Effect, Note, Pad, PadId, PadInfo, Song, SoundFile, Track,
@@ -186,6 +188,10 @@ fn playing_and_changing_pads_never_uses_the_heap() {
         };
         // It may be busy.
         let _ = band.play_live(track, live);
+        if round % 200 == 100 {
+            band.silence();
+            band.play_from(0);
+        }
         while band.next_played().is_some() {}
         clock.set(0);
         let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
@@ -198,4 +204,78 @@ fn playing_and_changing_pads_never_uses_the_heap() {
     assert_eq!(band.fault(), None);
     assert!(new_sounds > 50, "{new_sounds}");
     assert!(edits > 1_000 && peak > 0.1, "{edits} {peak}");
+}
+
+#[test]
+fn stopping_all_sound_never_uses_the_heap() {
+    let (mut song, rack) = song();
+    let pad = Pad::new(info(40), song.new_device_id()).with_kind(one_drum::IDS[1].1);
+    let pad = Command::AddPad(rack, song.new_pad_id(), Box::new(pad));
+    song.apply(pad).unwrap();
+    for kind in [Track::SYNTH, drum_kit::ID] {
+        let id = song.new_track_id();
+        let track = Track::new(song.new_track_info(), song.new_device_id()).with_kind(kind);
+        song.apply(Command::AddTrack(id, usize::MAX, Box::new(track)))
+            .unwrap();
+    }
+    let tracks: Vec<_> = song.tracks().map(|(id, _)| id).collect();
+    // One track has every effect, and the others wait for it.
+    for kind in [
+        reverb::ID,
+        echo::ID,
+        filter::ID,
+        drive::ID,
+        compressor::ID,
+        equaliser::ID,
+        crush::ID,
+    ] {
+        let chain = Chain::Track(tracks[tracks.len() - 1]);
+        let effect =
+            Command::AddEffect(chain, song.new_device_id(), 0, Box::new(Effect::new(kind)));
+        song.apply(effect).unwrap();
+    }
+    let make = |_, track: &Track| fq_devices::create(track.kind()).unwrap();
+    let Playback {
+        mut engine,
+        mut band,
+        ..
+    } = playback(48_000, 256, make);
+    band.set_metronome(true);
+    let sound = sampler::prepare(48_000, vec![0.1; 48_000], None).unwrap();
+    for _ in 0..20 {
+        band.play_from(0);
+        band.play_file(FilePlay {
+            sound: sound.clone(),
+            start: FileStart::Now,
+            through: None,
+        });
+        for round in 0..30 {
+            band.update(&song, &Sounds::default()).unwrap();
+            match round {
+                10 => tracks.iter().zip(0..).for_each(|(track, key)| {
+                    let action = LiveAction::Start {
+                        pitch: 40,
+                        velocity: 100,
+                    };
+                    let live = LiveNote {
+                        key: LiveKey(key),
+                        time_nanos: 0,
+                        action,
+                    };
+                    band.play_live(*track, live).unwrap();
+                }),
+                20 => band.silence(),
+                _ => {}
+            }
+            let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+            let calls = heap_calls(|| engine.render(&mut left, &mut right));
+            assert_eq!(calls, 0);
+            let sounds = left.iter().chain(&right).any(|sample| *sample != 0.0);
+            assert!(round != 19 || sounds);
+            assert!(round < 22 || !sounds, "round {round}");
+            while band.next_played().is_some() {}
+            band.collect_garbage();
+        }
+    }
+    assert_eq!(band.fault(), None);
 }

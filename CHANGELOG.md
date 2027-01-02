@@ -36,6 +36,7 @@ The first version. It runs on macOS.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- Stop all sound with one key, from held notes to long echoes.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.

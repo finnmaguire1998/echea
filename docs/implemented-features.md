@@ -42,6 +42,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Play and stop with Space or the play button.
 - Carry on from where the song last stopped with ⇧Space.
+- Stop all sound with ⌘., or find "Stop all sound" by typing "stop" or "panic". Everything fades within 50 ms: the song, echoes, reverbs, the click, held notes and sounds you are trying. A key that is still down stays silent until you press it again. Nothing in the song changes. Stop leaves echoes to ring out, as before.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.

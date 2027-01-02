@@ -110,6 +110,8 @@ pub enum ActionId {
     Play,
     /// Play from the place where the song last stopped.
     PlayOn,
+    /// Stop the song and everything that still rings.
+    StopAll,
     Record,
     /// Add what was played while Record was off.
     Keep,
@@ -253,6 +255,7 @@ pub fn all() -> Vec<ActionId> {
     let mut all = vec![
         Play,
         PlayOn,
+        StopAll,
         Record,
         Keep,
         Undo,
@@ -393,6 +396,7 @@ impl ActionId {
         let id = match self {
             Self::Play => "song.play",
             Self::PlayOn => "song.play_on",
+            Self::StopAll => "song.stop_all",
             Self::Record => "song.record",
             Self::Keep => "song.keep",
             Self::Undo => "song.undo",
@@ -565,6 +569,7 @@ impl ActionId {
         match self {
             Self::Play
             | Self::PlayOn
+            | Self::StopAll
             | Self::Record
             | Self::Keep
             | Self::Undo
@@ -663,6 +668,7 @@ impl ActionId {
         match self {
             Self::Play => "start pause",
             Self::PlayOn => "carry on resume continue",
+            Self::StopAll => "panic silence quiet hang stuck howl echo reverb ring",
             Self::Record => "capture",
             Self::Keep => "capture before missed retrospective",
             Self::Undo => "back mistake",
@@ -843,6 +849,8 @@ impl ActionId {
                 Way::Down => "⌥ ↓",
             }),
             Self::PlayOn => Keys::Fixed("⇧ Space"),
+            // What a Mac uses to call something off.
+            Self::StopAll => letter('.'),
             Self::Record => letter('r'),
             Self::Keep => shifted('r'),
             Self::Undo => letter('z'),
@@ -1315,6 +1323,7 @@ mod tests {
         let mut ids: Vec<_> = [
             "song.play",
             "song.play_on",
+            "song.stop_all",
             "song.record",
             "song.keep",
             "song.undo",

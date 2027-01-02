@@ -95,7 +95,7 @@ impl Test {
     }
 
     /// Types something into the box and presses Enter.
-    fn ask(&mut self, typed: &str) {
+    pub fn ask(&mut self, typed: &str) {
         self.show_box();
         self.type_text(typed);
         self.key(Key::Enter);

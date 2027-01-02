@@ -245,6 +245,18 @@ impl Node for Align {
         // Relaxed: this value stands alone.
         self.shared.silent.store(silent, Ordering::Relaxed);
     }
+
+    fn silence(&mut self) {
+        // Once this much silence came in, nothing else is left.
+        if self.quiet < KEPT {
+            for side in &mut self.kept {
+                side.fill(0.0);
+            }
+            self.quiet = KEPT;
+        }
+        // Relaxed: this value stands alone.
+        self.shared.silent.store(true, Ordering::Relaxed);
+    }
 }
 
 #[cfg(test)]

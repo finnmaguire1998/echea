@@ -14,6 +14,12 @@
 //! moves pointers. It can do so because it knows which nodes the engine will have
 //! by then: plans arrive in the order they were submitted, and none is skipped.
 //!
+//! # Silence
+//!
+//! [`Controller::silence`] ends every sound. The engine fades its output, and then each node
+//! forgets what it holds, all between the same two blocks. This goes past the queues and takes
+//! no part in them, so it works however busy they are.
+//!
 //! # Faults
 //!
 //! A node that panics is silent from then on, and the others carry on.
@@ -64,6 +70,54 @@ impl Performance {
     }
 }
 
+/// What the two sides tell each other about silence. Each request has its number in the first
+/// 32 bits, so none is like the one before, and the length of the fade in the last 32.
+#[derive(Default)]
+struct Silence {
+    /// The latest request.
+    wanted: AtomicU64,
+    /// The latest request that has been carried out.
+    reached: AtomicU64,
+}
+
+/// The fade before everything is silent.
+struct Fade {
+    /// The latest request that it is for.
+    request: u64,
+    /// These count samples. The length is never 0.
+    done: u32,
+    length: u32,
+}
+
+impl Fade {
+    fn new(request: u64) -> Self {
+        Self {
+            request,
+            done: 0,
+            // The cut leaves the last 32 bits, which are the length.
+            length: (request as u32).max(1),
+        }
+    }
+
+    fn is_over(&self) -> bool {
+        self.done >= self.length
+    }
+
+    /// Makes the next samples quieter. They are exactly silent from the end of the fade on.
+    fn apply(&mut self, block: StereoMut<'_>) {
+        for (left, right) in block.left.iter_mut().zip(block.right) {
+            self.done = self.done.saturating_add(1).min(self.length);
+            if self.is_over() {
+                (*left, *right) = (0.0, 0.0);
+            } else {
+                let level = (self.length - self.done) as f32 / self.length as f32;
+                *left *= level;
+                *right *= level;
+            }
+        }
+    }
+}
+
 /// Plays the latest plan.
 ///
 /// **Never drop this on the audio thread**, because that frees memory. Stop the
@@ -79,6 +133,9 @@ pub struct Engine {
     pool: Option<Pool>,
     /// See [`Controller::bad_samples`].
     bad_samples: Arc<AtomicU64>,
+    silence: Arc<Silence>,
+    /// Missing unless the sound is about to end.
+    fade: Option<Fade>,
 }
 
 /// Sends plans to an [`Engine`]. It must not be used on the audio thread.
@@ -89,6 +146,7 @@ pub struct Controller {
     outgoing: Producer<Box<Performance>>,
     garbage: Consumer<Box<Performance>>,
     bad_samples: Arc<AtomicU64>,
+    silence: Arc<Silence>,
 }
 
 /// What the controller knows about a node in the last submitted plan.
@@ -125,6 +183,7 @@ impl Engine {
         let (plans_in, plans_out) = channel(QUEUE_CAPACITY);
         let (garbage_in, garbage_out) = channel(QUEUE_CAPACITY);
         let bad_samples = Arc::new(AtomicU64::new(0));
+        let silence = Arc::<Silence>::default();
         let engine = Engine {
             max_frames,
             current: None,
@@ -133,6 +192,8 @@ impl Engine {
             outgoing: garbage_in,
             pool: (!workers.is_empty()).then(|| Pool::new(workers)),
             bad_samples: Arc::clone(&bad_samples),
+            silence: Arc::clone(&silence),
+            fade: None,
         };
         let controller = Controller {
             max_frames,
@@ -140,6 +201,7 @@ impl Engine {
             outgoing: plans_in,
             garbage: garbage_out,
             bad_samples,
+            silence,
         };
         (engine, controller)
     }
@@ -162,6 +224,9 @@ impl Engine {
         let Some(current) = &mut self.current else {
             left.fill(0.0);
             right.fill(0.0);
+            // There is nothing to end. Relaxed: this value stands alone.
+            let wanted = self.silence.wanted.load(Ordering::Relaxed);
+            self.silence.reached.store(wanted, Ordering::Relaxed);
             return;
         };
         // `new` rules out a length of 0, which would panic.
@@ -169,6 +234,7 @@ impl Engine {
         let right = right.chunks_mut(self.max_frames);
         let mut bad = 0;
         for (left, right) in left.zip(right) {
+            follow_silence(&self.silence, &mut self.fade, &mut current.nodes);
             let mut block = StereoMut { left, right };
             let output = block.reborrow();
             match &mut self.pool {
@@ -177,6 +243,10 @@ impl Engine {
             }
             // Nothing may change the sound after this.
             bad += silence_bad_samples(block.left) + silence_bad_samples(block.right);
+            // Except this, which makes it quieter.
+            if let Some(fade) = &mut self.fade {
+                fade.apply(block);
+            }
         }
         if bad > 0 {
             // Relaxed: this number stands alone.
@@ -215,6 +285,30 @@ impl Engine {
             self.retired = Some(old);
         }
         self.retired.is_none()
+    }
+}
+
+/// Empties the nodes if a fade is over, and starts one if it was asked for. Call this before
+/// each block.
+fn follow_silence(silence: &Silence, fade: &mut Option<Fade>, nodes: &mut [Option<InstalledNode>]) {
+    if let Some(over) = fade.take_if(|fade| fade.is_over()) {
+        // In the order in which they run, so each finds the ones before it empty.
+        for node in nodes.iter_mut().flatten() {
+            node.silence();
+        }
+        // Relaxed: this value stands alone.
+        silence.reached.store(over.request, Ordering::Relaxed);
+    }
+    // Acquire pairs with the release in `Controller::silence`. So the nodes now read all that
+    // they were sent before this request, and the end of the fade covers it.
+    let wanted = silence.wanted.load(Ordering::Acquire);
+    match fade {
+        Some(fade) => fade.request = wanted,
+        // Relaxed: only this thread changes it.
+        None if silence.reached.load(Ordering::Relaxed) != wanted => {
+            *fade = Some(Fade::new(wanted));
+        }
+        None => {}
     }
 }
 
@@ -323,6 +417,26 @@ impl Controller {
             .ids()
             .find(|id| !self.live.contains_key(id) && !new.contains(id));
         missing.map_or(Ok(()), |id| Err(SubmitErrorReason::MissingNode(id)))
+    }
+
+    /// Fades all sound out over this many samples, from the next block on. Then every node
+    /// forgets what it holds, so no more of it comes. That covers everything the nodes were sent
+    /// before this. What they are sent before [`is_silencing`](Self::is_silencing) is false
+    /// again may be lost too. This is never busy, and uses no queue.
+    pub fn silence(&mut self, fade: u32) {
+        // Relaxed: only this changes it.
+        let last = self.silence.wanted.load(Ordering::Relaxed);
+        let request = (last >> 32).wrapping_add(1) << 32 | u64::from(fade);
+        // Release pairs with the acquire in `follow_silence`.
+        self.silence.wanted.store(request, Ordering::Release);
+    }
+
+    /// Whether the engine has yet to end the sounds from before the last
+    /// [`silence`](Self::silence). It stays true while the engine is not running.
+    pub fn is_silencing(&self) -> bool {
+        // Relaxed: these values stand alone, and each request has its own number.
+        let wanted = self.silence.wanted.load(Ordering::Relaxed);
+        self.silence.reached.load(Ordering::Relaxed) != wanted
     }
 
     /// A node that panicked and has been silent since, if there is one. Adding a
@@ -542,6 +656,86 @@ pub(crate) mod tests {
     #[test]
     fn the_heap_counter_works() {
         assert_eq!(heap_calls(|| drop(std::hint::black_box(Box::new(1)))), 2);
+    }
+
+    /// Plays 1 until it is silenced, and then counts how often that happened.
+    struct Forgets(Arc<AtomicU64>);
+    impl Node for Forgets {
+        fn process(&mut self, _: &[Stereo<'_>], out: StereoMut<'_>) {
+            let level = match self.0.load(Ordering::Relaxed) {
+                0 => 1.0,
+                _ => 0.0,
+            };
+            out.both(|out| out.fill(level));
+        }
+
+        fn silence(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn silence_fades_and_then_empties_the_nodes_between_blocks() {
+        let count = Arc::<AtomicU64>::default();
+        let (mut engine, mut control) = Engine::new(4);
+        let node = Box::new(Forgets(Arc::clone(&count)));
+        control.submit(solo(A, 4), vec![(A, node)]).unwrap();
+        let mut out = [0.0; 4];
+        render(&mut engine, &mut out);
+        assert!(!control.is_silencing());
+        control.silence(8);
+        assert!(control.is_silencing());
+        // One call with several blocks. The node is not told before the fade is over.
+        let mut out = [0.0; 8];
+        render(&mut engine, &mut out);
+        assert_eq!(out, [0.875, 0.75, 0.625, 0.5, 0.375, 0.25, 0.125, 0.0]);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert!(control.is_silencing());
+        // No samples are no block.
+        render(&mut engine, &mut []);
+        assert!(control.is_silencing());
+        render(&mut engine, &mut out[..1]);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert!(!control.is_silencing());
+    }
+
+    #[test]
+    fn asking_for_silence_again_during_the_fade_does_not_start_it_again() {
+        let count = Arc::<AtomicU64>::default();
+        let (mut engine, mut control) = Engine::new(4);
+        let node = Box::new(Forgets(Arc::clone(&count)));
+        control.submit(solo(A, 4), vec![(A, node)]).unwrap();
+        let mut out = [0.0; 4];
+        control.silence(8);
+        render(&mut engine, &mut out);
+        control.silence(8);
+        render(&mut engine, &mut out);
+        assert_eq!(out, [0.375, 0.25, 0.125, 0.0]);
+        // This one comes after the last block of the fade, so it needs its own. Something may
+        // have been sent just before it.
+        control.silence(8);
+        render(&mut engine, &mut out);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert!(control.is_silencing());
+        render(&mut engine, &mut out);
+        render(&mut engine, &mut out);
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        assert!(!control.is_silencing());
+    }
+
+    #[test]
+    fn an_engine_without_a_plan_or_a_fade_is_silent_at_once() {
+        let (mut engine, mut control) = Engine::new(4);
+        control.silence(8);
+        render(&mut engine, &mut [0.0; 4]);
+        assert!(!control.is_silencing());
+
+        let node = Box::new(Forgets(Arc::default()));
+        control.submit(solo(A, 4), vec![(A, node)]).unwrap();
+        let mut out = [9.0; 4];
+        control.silence(0);
+        render(&mut engine, &mut out);
+        assert_eq!(out, [0.0; 4]);
     }
 
     #[test]

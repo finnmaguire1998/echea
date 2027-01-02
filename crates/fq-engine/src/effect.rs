@@ -516,6 +516,12 @@ impl Node for EffectNode {
             self.shared.reached.store(request, Ordering::Relaxed);
         }
     }
+
+    fn silence(&mut self) {
+        // Its fades go on, because they are about where the sound goes.
+        self.device.reset();
+        self.past.sound.fill([0.0; 2]);
+    }
 }
 
 #[cfg(test)]
