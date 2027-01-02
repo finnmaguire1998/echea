@@ -13,10 +13,12 @@ use fq_engine::device::{
     Curve, Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId, ParameterKind,
     ProcessConfig, ProcessContext, Tail,
 };
+use fq_engine::meter::Readings;
 
 use crate::echo::{Distance, FASTEST_BPM, Memory, SLOWEST_BPM};
 use crate::effect::{Controls, GLIDE_MS, Step, go_through};
 use crate::level::narrowed;
+use crate::make_way::{self, MakeWay};
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.reverb";
@@ -29,8 +31,10 @@ pub const WAIT_AS: ParameterId = ParameterId(5);
 pub const WIDTH: ParameterId = ParameterId(6);
 pub const BASS_IN_MIDDLE: ParameterId = ParameterId(7);
 pub const AMOUNT: ParameterId = ParameterId(8);
+pub const MAKE_WAY: ParameterId = ParameterId(9);
+pub const RETURN: ParameterId = ParameterId(10);
 
-const CONTROLS: usize = 8;
+const CONTROLS: usize = 10;
 const LONGEST_WAIT_MS: f32 = 200.0;
 /// How many beats each choice of Wait as lasts, after the first.
 const BEATS: [f64; 4] = [0.0625, 0.125, 0.25, 0.5];
@@ -68,7 +72,7 @@ const SILENT: f32 = 1e-15;
 /// Far louder than any music. It keeps the sums finite.
 const LOUDEST: f32 = 1e6;
 /// 60 dB, as a natural logarithm.
-const LN_60_DB: f64 = 6.907_755;
+pub(crate) const LN_60_DB: f64 = 6.907_755;
 
 /// Puts a sound in a room.
 pub struct Reverb {
@@ -76,6 +80,7 @@ pub struct Reverb {
     bpm: f64,
     /// Made by `prepare`.
     sound: Option<Sound>,
+    readings: Arc<Readings>,
 }
 
 impl Reverb {
@@ -91,6 +96,7 @@ impl Reverb {
             controls: Controls::new(descriptor(), values),
             bpm: 120.0,
             sound: None,
+            readings: Arc::default(),
         }
     }
 }
@@ -116,6 +122,7 @@ impl Device for Reverb {
             controls,
             bpm,
             sound,
+            readings,
         } = self;
         let now = context.transport.bpm;
         if now.is_finite() && now != *bpm {
@@ -137,6 +144,10 @@ impl Device for Reverb {
                 }
             }
         });
+        if let Some(sound) = sound {
+            // Taken even if nobody asks, so that nothing old is left.
+            readings.note(sound.way.take_reading());
+        }
     }
 
     fn reset(&mut self) {
@@ -151,6 +162,11 @@ impl Device for Reverb {
 
     fn tail(&self) -> Tail {
         Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
+    }
+
+    /// How far Make way turns the room down.
+    fn readings(&self) -> Option<Arc<Readings>> {
+        Some(Arc::clone(&self.readings))
     }
 }
 
@@ -171,11 +187,25 @@ struct Settings {
     /// These are from 0 to 1.
     width: f32,
     bass: f32,
+    /// In dB and in milliseconds.
+    make_way: f32,
+    return_ms: f32,
 }
 
 impl Settings {
     fn new(values: &[f32; CONTROLS], bpm: f64) -> Self {
-        let [size, length, tone, wait, wait_as, width, bass, amount] = *values;
+        let [
+            size,
+            length,
+            tone,
+            wait,
+            wait_as,
+            width,
+            bass,
+            amount,
+            make_way,
+            return_ms,
+        ] = *values;
         let size = SMALLEST * (LARGEST / SMALLEST).powf(f64::from(size) / 100.0);
         let wait = match (wait_as as usize).checked_sub(1) {
             None => f64::from(wait) / 1_000.0,
@@ -191,6 +221,8 @@ impl Settings {
             wet: (amount / 50.0).min(1.0),
             width: width / 100.0,
             bass,
+            make_way,
+            return_ms,
         }
     }
 
@@ -224,7 +256,7 @@ fn line_samples(ms: &[f64; LINES], size: f64, rate: f64) -> [usize; LINES] {
 }
 
 /// The first prime from here. One is never far, and there are few sums for each.
-fn next_prime(from: usize) -> usize {
+pub(crate) fn next_prime(from: usize) -> usize {
     let is_prime = |number: usize| {
         (3..)
             .step_by(2)
@@ -252,6 +284,7 @@ struct Sound {
     wet: Smoother,
     width: Smoother,
     bass: Smoother,
+    way: MakeWay,
     /// Nothing has been played since `prepare` or `reset`, so changes need no glide.
     fresh: bool,
 }
@@ -277,6 +310,7 @@ impl Sound {
             wet: glide(),
             width: glide(),
             bass: glide(),
+            way: MakeWay::new(rate),
             fresh: true,
         }
     }
@@ -287,6 +321,8 @@ impl Sound {
         if !self.fresh {
             self.wait.wanted = self.wait_samples();
             self.room.follow(&settings);
+            self.way
+                .follow(settings.make_way, settings.return_ms, false);
             for (control, value) in self.controls() {
                 control.set_target(value);
             }
@@ -298,6 +334,12 @@ impl Sound {
         self.fresh = false;
         self.wait.jump(self.wait_samples());
         self.room.begin(&self.settings);
+        let Settings {
+            make_way,
+            return_ms,
+            ..
+        } = self.settings;
+        self.way.follow(make_way, return_ms, true);
         for (control, value) in self.controls() {
             control.jump(value);
         }
@@ -326,6 +368,7 @@ impl Sound {
             spread.memory.forget();
         }
         self.room.forget();
+        self.way.reset();
         self.filter.reset();
         self.fresh = true;
     }
@@ -360,6 +403,7 @@ impl Sound {
             // The sums could change the last bit, so leave them out where they do nothing.
             let away = self.settings.wet == 0.0 && !self.wet.is_moving();
             let (dry, wet) = (self.dry.next_sample(), self.wet.next_sample() * loudness);
+            let wet = wet * self.way.next(input);
             [*left, *right] = if away {
                 input
             } else {
@@ -392,18 +436,18 @@ fn mixed(input: f32, dry: f32, room: f32) -> f32 {
     narrowed(f64::from(input) * f64::from(dry) + f64::from(room))
 }
 
-fn without_tiny(sample: f32) -> f32 {
+pub(crate) fn without_tiny(sample: f32) -> f32 {
     if sample.abs() < SILENT { 0.0 } else { sample }
 }
 
 /// Turns each click into many that fade, without changing how loud any frequency is.
-struct Spread {
-    memory: Line,
+pub(crate) struct Spread {
+    pub(crate) memory: Line,
     distance: usize,
 }
 
 impl Spread {
-    fn new(ms: f64, rate: f64) -> Self {
+    pub(crate) fn new(ms: f64, rate: f64) -> Self {
         let distance = ((ms * rate / 1_000.0) as usize).max(1);
         Self {
             memory: Line::new(distance),
@@ -411,7 +455,7 @@ impl Spread {
         }
     }
 
-    fn process(&mut self, input: f32) -> f32 {
+    pub(crate) fn process(&mut self, input: f32) -> f32 {
         let [before] = self.memory.read(self.distance);
         let new = without_tiny(input - SPREAD_GAIN * before);
         self.memory.write([new]);
@@ -420,7 +464,7 @@ impl Spread {
 }
 
 /// The latest samples of lines that are written together. The oldest are replaced first.
-struct Line<const N: usize = 1> {
+pub(crate) struct Line<const N: usize = 1> {
     /// Its length is a power of 2.
     sound: Vec<[f32; N]>,
     /// Where the next samples go.
@@ -431,7 +475,7 @@ struct Line<const N: usize = 1> {
 
 impl<const N: usize> Line<N> {
     /// Remembers at least this many.
-    fn new(length: usize) -> Self {
+    pub(crate) fn new(length: usize) -> Self {
         let mut sound = vec![[0.0; N]; length.next_power_of_two()];
         // The system only finds the memory when it is first written to, which can be slow.
         // So write to it here, and not on the audio thread. `black_box` stops the compiler
@@ -445,12 +489,12 @@ impl<const N: usize> Line<N> {
     }
 
     /// Quick, because it leaves the old sound where it is.
-    fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         self.known = 0;
     }
 
     /// What was written this many samples ago, where 1 is the latest.
-    fn read(&self, distance: usize) -> [f32; N] {
+    pub(crate) fn read(&self, distance: usize) -> [f32; N] {
         if distance > self.known {
             return [0.0; N];
         }
@@ -459,7 +503,7 @@ impl<const N: usize> Line<N> {
     }
 
     /// The same for one of the lines.
-    fn read_one(&self, line: usize, distance: usize) -> f32 {
+    pub(crate) fn read_one(&self, line: usize, distance: usize) -> f32 {
         if distance > self.known {
             return 0.0;
         }
@@ -468,7 +512,7 @@ impl<const N: usize> Line<N> {
         samples.copied().unwrap_or(0.0)
     }
 
-    fn write(&mut self, samples: [f32; N]) {
+    pub(crate) fn write(&mut self, samples: [f32; N]) {
         if let Some(place) = self.sound.get_mut(self.next) {
             *place = samples;
         }
@@ -499,15 +543,21 @@ impl Shape {
     /// `turn` is the cosine of how far Tone turns with each sample.
     fn set_filters(&mut self, turn: f64) {
         for (gain, kept) in self.gains.iter().zip(&mut self.kept) {
-            // At Tone, the filter turns it down by the same again. This solves
-            // (1 - p)² = g² (1 - 2 p turn + p²) for p, which is what the filter keeps.
-            let g = f64::from(*gain);
-            let a = 1.0 - g * g;
-            let b = 1.0 - g * g * turn;
-            let p = (b - (b * b - a * a).max(0.0).sqrt()) / a;
-            *kept = p.clamp(0.0, 0.9999) as f32;
+            *kept = kept_for(*gain, turn);
         }
     }
+}
+
+/// How much of the last sample the filter of a line keeps. At Tone, it turns the sound down by
+/// the same again as the line's gain. `turn` is the cosine of how far Tone turns with each
+/// sample.
+pub(crate) fn kept_for(gain: f32, turn: f64) -> f32 {
+    // This solves (1 - p)² = g² (1 - 2 p turn + p²) for p.
+    let g = f64::from(gain);
+    let a = 1.0 - g * g;
+    let b = 1.0 - g * g * turn;
+    let p = (b - (b * b - a * a).max(0.0).sqrt()) / a;
+    p.clamp(0.0, 0.9999) as f32
 }
 
 struct Room {
@@ -791,6 +841,18 @@ fn descriptor() -> DeviceDescriptor {
                 "Amount",
                 number("%", 0.0, 100.0, 20.0, Curve::Linear),
                 "How loud the room is. Above 50% the original sound gets quieter, and at 100% only the room is left.",
+            ),
+            control(
+                MAKE_WAY,
+                make_way::MAKE_WAY,
+                make_way::amount_kind(),
+                "Turns the room down while the sound plays, and lets it rise in the gaps.",
+            ),
+            control(
+                RETURN,
+                make_way::RETURN,
+                make_way::return_kind(),
+                make_way::RETURN_HELP,
             ),
         ],
     }
