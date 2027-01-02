@@ -140,6 +140,7 @@ impl<O: Output> Studio<O> {
         }
         self.sound.set_solo_pads(&self.sound_panel.solo);
         self.show_sound();
+        self.show_pad_strips();
     }
 
     /// Keeps the name of a track or pad that is being typed, before something else shows.

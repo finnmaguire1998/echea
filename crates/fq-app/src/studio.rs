@@ -2115,6 +2115,7 @@ impl<O: Output> Studio<O> {
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
+        self.mixer.close_pads();
         self.mixer.clear_peaks(&mut self.tree);
         self.over_at = None;
         self.close_check();
@@ -3259,6 +3260,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_effect_tests;
+#[cfg(test)]
+mod mixer_pad_tests;
 #[cfg(test)]
 mod mixer_tests;
 #[cfg(test)]

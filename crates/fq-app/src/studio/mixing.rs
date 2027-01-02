@@ -1,12 +1,12 @@
 //! What the Mixer tab does to the song, and what it hears.
 
 use fq_engine::meter::Peak;
-use fq_model::TrackInfo;
+use fq_model::{PadId, PadInfo, TrackInfo};
 
 use super::*;
 use crate::{
     control,
-    mixer::Request,
+    mixer::{PadAsked, Request},
     track_list::{Request as Asked, short_name},
 };
 
@@ -17,6 +17,7 @@ impl<O: Output> Studio<O> {
                 self.choose_place(place, text);
                 self.tracks.to_focus = Some(self.mixer.name(self.chosen_place()));
             }
+            Request::Step(by) if self.step_into_pads(by) => {}
             Request::Step(by) => {
                 let last = self.song().tracks().count() - 1;
                 let place = self.chosen_place().saturating_add_signed(by).min(last);
@@ -42,7 +43,113 @@ impl<O: Output> Studio<O> {
             Request::Effect(place, asked) => {
                 self.follow_mixer_effect(place, asked, event, text);
             }
+            Request::Fold(place) => {
+                if let Some(id) = self.track_at(place) {
+                    self.mixer.toggle_pads(id);
+                    self.show_pad_strips();
+                }
+                self.free_space(event, text);
+            }
+            Request::Pad(place, pad, asked) => {
+                self.follow_pad_strip(place, pad, asked, event, text)
+            }
         }
+    }
+
+    fn follow_pad_strip(
+        &mut self,
+        place: usize,
+        pad: PadId,
+        asked: PadAsked,
+        event: &Event,
+        text: &mut TextSystem,
+    ) {
+        let Some(info) = self.song().pad(pad).map(|found| found.info().clone()) else {
+            return;
+        };
+        let change = |studio: &mut Self, info| {
+            // The same edit as the dial or the button on the pad's card.
+            studio.change_sound(vec![Command::ChangePad(pad, info)]);
+        };
+        match asked {
+            PadAsked::Choose => {
+                self.choose_pad_strip(place, pad, text);
+            }
+            PadAsked::Step(by) => self.step_from_pad(place, pad, by, text),
+            PadAsked::Mute => {
+                let muted = !info.muted;
+                self.history.end_step();
+                change(self, PadInfo { muted, ..info });
+                self.history.end_step();
+                self.free_space(event, text);
+            }
+            PadAsked::Solo => {
+                self.toggle_pad_solo(pad);
+                self.free_space(event, text);
+            }
+            PadAsked::Volume(volume_db) => {
+                change(self, PadInfo { volume_db, ..info });
+                self.tracks.volume_changed();
+            }
+            PadAsked::Pan(pan) => {
+                change(self, PadInfo { pan, ..info });
+                self.tracks.volume_changed();
+            }
+            PadAsked::ClearMark => self.mixer.clear_pad_mark(&mut self.tree, pad),
+        }
+    }
+
+    /// Chooses the track and, on the Sound tab, the pad.
+    fn choose_pad_strip(&mut self, place: usize, pad: PadId, text: &mut TextSystem) {
+        self.choose_place(place, text);
+        self.sound_panel.choose_pad(Some(pad));
+        self.show_sound();
+        self.tracks.to_focus = self.mixer.pad_name(pad);
+    }
+
+    /// Left or Right on the name of a pad: to the pad beside it, back to the track's own
+    /// strip before the first, and on to the next track after the last.
+    fn step_from_pad(&mut self, place: usize, pad: PadId, by: isize, text: &mut TextSystem) {
+        let pads: Vec<_> = self.mixer.pads_at(place).collect();
+        let Some(at) = pads.iter().position(|other| *other == pad) else {
+            return;
+        };
+        match at.checked_add_signed(by) {
+            Some(next) if next < pads.len() => self.focus_pad_strip(pads[next]),
+            Some(_) => {
+                let last = self.song().tracks().count() - 1;
+                let next = (place + 1).min(last);
+                if next != place {
+                    self.choose_place(next, text);
+                    self.tracks.to_focus = Some(self.mixer.name(next));
+                }
+            }
+            None => self.tracks.to_focus = Some(self.mixer.name(place)),
+        }
+    }
+
+    fn focus_pad_strip(&mut self, pad: PadId) {
+        self.mixer.reveal_pad(&mut self.tree, pad);
+        self.tracks.to_focus = self.mixer.pad_name(pad);
+    }
+
+    /// Right on the name of a track whose pads are open goes to the first of them. Returns
+    /// whether it did.
+    fn step_into_pads(&mut self, by: isize) -> bool {
+        if by != 1 {
+            return false;
+        }
+        let Some(pad) = self.mixer.pads_at(self.chosen_place()).next() else {
+            return false;
+        };
+        self.focus_pad_strip(pad);
+        true
+    }
+
+    /// Shows the strips again, after pads were opened, closed or soloed.
+    pub(super) fn show_pad_strips(&mut self) {
+        let song = self.song().clone();
+        self.show_strips(&song);
     }
 
     pub(super) fn set_main_volume(&mut self, volume_db: f32) {
@@ -82,8 +189,9 @@ impl<O: Output> Studio<O> {
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
         let can_paste = self.sound_panel.can_paste;
+        let solo = (&self.solo, &self.sound_panel.solo);
         self.mixer
-            .show(&mut self.tree, song, chosen, &self.solo, can_paste);
+            .show(&mut self.tree, song, chosen, solo, can_paste);
         let panel = self.mixer.panel();
         if panel.focus != self.ids.mixer.focus {
             self.ids.mixer = panel;
@@ -124,7 +232,23 @@ impl<O: Output> Studio<O> {
             let level = levels.iter().find(|(id, _)| *id == track);
             level.map_or([0.0; 2], |(_, level)| *level)
         };
-        let mixed = self.mixer.hear(&mut self.tree, now, take, main);
+        // Only the pads whose strips show are measured.
+        let shown = self.shows_mixer_panel();
+        let open = shown.then(|| self.mixer.open_pads().clone());
+        self.sound.meter_pads(&open.unwrap_or_default());
+        let mut pads = Vec::new();
+        for (place, id) in self.song().tracks().map(|(id, _)| id).enumerate() {
+            pads.extend(self.mixer.pads_at(place).map(|pad| (id, pad)));
+        }
+        let pads: Vec<_> = pads
+            .into_iter()
+            .map(|(id, pad)| (pad, sides(self.sound.take_pad_peak(id, pad))))
+            .collect();
+        let take_pad = |pad| {
+            let level = pads.iter().find(|(id, _)| *id == pad);
+            level.map_or([0.0; 2], |(_, level)| *level)
+        };
+        let mixed = self.mixer.hear(&mut self.tree, now, take, take_pad, main);
         let louder: Vec<_> = levels
             .iter()
             .map(|(id, [left, right])| (*id, left.max(*right)))

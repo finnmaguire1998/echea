@@ -184,7 +184,7 @@ fn build(
         old_news: VecDeque::new(),
         failed: Vec::new(),
         watched: None,
-            metered_pads: BTreeSet::new(),
+        metered_pads: BTreeSet::new(),
     };
     Playback {
         engine,
@@ -1018,7 +1018,9 @@ impl Band {
 
     fn send_metered_pads(&mut self) {
         for member in &mut self.members {
-            let on = member.track.is_some_and(|id| self.metered_pads.contains(&id));
+            let on = member
+                .track
+                .is_some_and(|id| self.metered_pads.contains(&id));
             if let Some(rack) = &mut member.rack {
                 rack.meter_pads(on);
             }

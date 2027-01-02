@@ -758,6 +758,12 @@ impl<O: Output> Sound<O> {
         }
     }
 
+    /// The drum tracks whose pads are measured.
+    #[cfg(test)]
+    pub fn metered_pads(&self) -> &BTreeSet<TrackId> {
+        &self.metered_pads
+    }
+
     /// The highest level of this pad since the last call, after its volume and pan.
     pub fn take_pad_peak(&mut self, track: TrackId, pad: PadId) -> Peak {
         let link = self.link.as_mut();
