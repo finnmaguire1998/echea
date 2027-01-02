@@ -27,11 +27,11 @@ use crate::{
 /// drum pads, version 10 could not give a track another instrument, version 11 had no
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
-/// instruments made of many recordings, version 17 no notes that were switched off, and version
-/// 18 no clips of sound. Edits that follow
+/// instruments made of many recordings, version 17 no notes that were switched off, version
+/// 18 no clips of sound, and version 19 no locks. Edits that follow
 /// recovered ones go into the same file, so lines of this version can come after a first line
 /// that says an older one.
-const VERSION: u32 = 19;
+const VERSION: u32 = 20;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -162,6 +162,8 @@ enum Line {
         cuts: Vec<u64>,
     },
     RemovePad(u64),
+    LockTrack(u64, bool),
+    LockClip(u64, bool),
     ChangePad(PadInfoData),
     /// The project file with this fingerprint has all of the edits above. This
     /// is written just before the file is replaced. If a crash comes between
@@ -202,6 +204,8 @@ impl Line {
             }
             Self::RemoveTrack(id) => Command::RemoveTrack(TrackId::new(id)),
             Self::MoveTrack(id, to) => Command::MoveTrack(TrackId::new(id), to),
+            Self::LockTrack(id, on) => Command::LockTrack(TrackId::new(id), on),
+            Self::LockClip(id, on) => Command::LockClip(ClipId::new(id), on),
             Self::ChangeTrack(info) => {
                 let (id, info) = info.parts()?;
                 Command::ChangeTrack(id, info)
@@ -377,6 +381,8 @@ fn line(edit: &Command) -> Line {
         Command::RemoveTrack(id) => Line::RemoveTrack(id.number()),
         Command::MoveTrack(id, to) => Line::MoveTrack(id.number(), *to),
         Command::ChangeTrack(id, info) => Line::ChangeTrack(InfoData::new(*id, info)),
+        Command::LockTrack(id, on) => Line::LockTrack(id.number(), *on),
+        Command::LockClip(id, on) => Line::LockClip(id.number(), *on),
         Command::SetInstrument(track, id, instrument) => Line::Instrument {
             track: track.number(),
             instrument: InstrumentData::new(

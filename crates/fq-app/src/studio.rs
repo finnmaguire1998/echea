@@ -96,6 +96,7 @@ mod interval_tests;
 mod kept;
 mod knobs;
 mod live;
+mod locks;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
@@ -1797,10 +1798,10 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         self.history.end_step();
         let before = self.song().clone();
-        for edit in edits_between(&before, &Song::default()) {
-            let made = self.history.apply(edit);
-            debug_assert!(made.is_ok(), "{made:?}");
-        }
+        // All or none, so that a lock leaves the song as it was.
+        let edits = edits_between(&before, &Song::default());
+        let made = self.history.apply_to(None, &edits);
+        debug_assert!(matches!(made, Ok(_) | Err(EditError::Locked)), "{made:?}");
         self.history.end_step();
         self.choose_after(&before);
         self.show_song();
@@ -2343,6 +2344,7 @@ impl<O: Output> Studio<O> {
 
     /// Makes the screen agree with the sound. Returns whether it changed.
     fn refresh(&mut self) -> bool {
+        self.say_what_was_refused();
         let recording = self.live.is_recording();
         self.sound.set_open_ended(recording, self.history.song());
         let playing = self.sound.is_playing();
@@ -3066,6 +3068,8 @@ mod layout_tests;
 mod length_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod lock_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]

@@ -269,6 +269,11 @@ impl<O: Output> Studio<O> {
         pending.applied = Some((tool, grid, seed, key));
         let step = match step {
             Ok(step) => step,
+            // A lock is in the way, and refreshing says which.
+            Err(EditError::Locked) => {
+                self.refresh();
+                return;
+            }
             // The last result that fits stays.
             Err(error) => {
                 let reason = match error {

@@ -11,6 +11,8 @@ The first version. It runs on macOS.
 - Make, open and save songs, with a starter loop to play the first time.
 - Open a recent song from the File menu or Find.
 - Fold a track's row, or make it taller to see the tune.
+- Lock a track or a clip, so that a finished take is safe from a stray drag.
+- Duplicate a track without its clips, to start another line from the same sound.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.

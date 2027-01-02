@@ -11,6 +11,7 @@ use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Song, Track, TrackId};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_start, grid::GridSize};
 use fq_ui::{
     accesskit,
+    icon::Icon,
     lanes::{self, Lane, Look, Mark, Shade},
     look::{self, Theme},
     timeline::Axis,
@@ -34,6 +35,8 @@ use crate::{
 /// The height of the ruler.
 pub const RULER: f32 = 24.0;
 /// The part of the ruler for the numbers. The loop is below them.
+/// The square that the padlock of a locked clip takes.
+const PADLOCK: f32 = 16.0;
 const NUMBERS: f32 = 14.0;
 const LOOP: f32 = 7.0;
 const LOOP_RADIUS: f32 = 2.0;
@@ -176,6 +179,8 @@ struct Row {
     /// One for each clip in the lane.
     ids: Vec<ClipId>,
     times: Vec<ClipTimes>,
+    /// Whether each clip is locked by itself. A locked track has its padlock by its name.
+    locked: Vec<bool>,
     color: u8,
     muted: bool,
     /// How tall it is, in points.
@@ -1386,6 +1391,15 @@ impl Timeline {
             self.shade(theme, row, id).filter(|_| !gone.contains(&id))
         };
         row.lane.paint(&view, look, shade, scene);
+        for (at, _) in row.locked.iter().enumerate().filter(|(_, locked)| **locked) {
+            let clip = row.lane.area(at, &view);
+            if clip.w >= PADLOCK && !gone.contains(&row.ids[at]) {
+                // In its top right corner, or the middle of a folded one.
+                let y = clip.y + (clip.h / 2.0).min(PADLOCK / 2.0);
+                let middle = [clip.x + clip.w - PADLOCK / 2.0, y];
+                Icon::Lock.paint(scene, middle, theme.text());
+            }
+        }
         for (id, _, times) in landings.iter().filter(|(_, at, _)| *at == place) {
             for (at, under) in row.times.iter().enumerate() {
                 let from = under.start.max(times.start);
@@ -1500,6 +1514,7 @@ impl Row {
             lane: Lane::new(track.clips().map(|(_, clip)| drawn(clip)).collect()),
             ids: track.clips().map(|(id, _)| id).collect(),
             times: track.clips().map(|(_, clip)| clip.times()).collect(),
+            locked: track.clips().map(|(_, clip)| clip.is_locked()).collect(),
             color: info.color,
             muted,
             height: Height::Normal.points(),

@@ -64,6 +64,8 @@ pub const DIVIDE: f32 = LEFT - CLIP_INSET - LINE;
 // Where things are in a row, from the left of the song. The list itself starts this much
 // further in.
 const SHIFT: f32 = look::RING_REACH;
+/// The room that a padlock takes after a name.
+const PADLOCK: f32 = 18.0;
 /// Between a name and the mute button.
 const NAME_GAP: f32 = 8.0;
 const MUTE: f32 = 102.0;
@@ -80,9 +82,11 @@ const NAME_IN_STATUS: usize = 24;
 pub const FULL: &str = "A song can have 16 tracks for now.";
 
 /// What a row's menu has, in its order.
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 7] = [
     Choice::Rename,
     Choice::Duplicate,
+    Choice::DuplicateEmpty,
+    Choice::Lock,
     Choice::Up,
     Choice::Down,
     Choice::Delete,
@@ -98,6 +102,10 @@ pub const SOUND_FILE: &str = "Sound file…";
 pub enum Choice {
     Rename,
     Duplicate,
+    /// A copy with the same sound and mix, and one empty clip.
+    DuplicateEmpty,
+    /// Locks the track, or unlocks it.
+    Lock,
     Up,
     Down,
     Delete,
@@ -376,7 +384,7 @@ impl TrackList {
             let volume = tree.get_mut::<Volume>(row.volume);
             let volume = volume.expect("this widget is a volume");
             volume.0.set_value(info.volume_db.into());
-            let items = menu_items(place, count, song.room_to_copy(id).is_ok());
+            let items = menu_items(place, count, Copies::of(song, id), track.is_locked());
             let menu = tree.get_mut::<MenuButton>(row.menu);
             let menu = menu.expect("this widget is a menu");
             if menu.items() != items {
@@ -391,7 +399,12 @@ impl TrackList {
         let names = self.infos.iter().map(|info| info.name.clone()).collect();
         let menu = tree.get_mut::<TrackMenu>(self.strip_menu);
         let menu = menu.expect("this widget is a menu");
-        menu.show(names, self.chosen);
+        let chosen = song.tracks().nth(self.chosen);
+        menu.show(
+            names,
+            self.chosen,
+            chosen.is_some_and(|(_, t)| t.is_locked()),
+        );
         let rows = tree.get_mut::<Rows>(self.rows_area);
         let rows = rows.expect("this widget holds the rows");
         rows.colors = self.infos.iter().map(|info| info.color).collect();
@@ -445,6 +458,10 @@ impl TrackList {
         let mut rows = self.rows.iter().enumerate().take(self.infos.len());
         if let Some((place, _)) = rows.find(|(_, row)| row.name == hit) {
             return Some(TrackPointed::Track(place));
+        }
+        // The name of the chosen track, where there is no room for the list.
+        if hit == self.strip_menu {
+            return Some(TrackPointed::Track(self.chosen));
         }
         if hit != self.rows_area || !self.is_shown(tree) {
             return None;
@@ -677,15 +694,34 @@ pub fn mute_button(muted: bool) -> Button {
 
 /// The menu of what can be done with a track.
 fn row_menu() -> MenuButton {
-    let menu = MenuButton::new("Rename, duplicate, move or delete", Vec::new());
+    let menu = MenuButton::new("Rename, duplicate, lock, move or delete", Vec::new());
     menu.icon_only(Icon::More).width(SQUARE)
 }
 
+/// Which copies of a track there is room for.
+#[derive(Clone, Copy)]
+pub struct Copies {
+    /// With its clips.
+    pub whole: bool,
+    /// Without them.
+    pub empty: bool,
+}
+
+impl Copies {
+    pub fn of(song: &Song, track: TrackId) -> Self {
+        Self {
+            whole: song.room_to_copy(track).is_ok(),
+            empty: song.room_to_copy_without_clips(track).is_ok(),
+        }
+    }
+}
+
 /// Whether this can be done with the track at this place, of so many.
-pub fn can_choose(choice: Choice, place: usize, count: usize, can_copy: bool) -> bool {
+pub fn can_choose(choice: Choice, place: usize, count: usize, can: Copies) -> bool {
     match choice {
-        Choice::Rename => true,
-        Choice::Duplicate => can_copy,
+        Choice::Rename | Choice::Lock => true,
+        Choice::Duplicate => can.whole,
+        Choice::DuplicateEmpty => can.empty,
         Choice::Up => place > 0,
         Choice::Down => place + 1 < count,
         Choice::Delete => count > 1,
@@ -702,11 +738,14 @@ pub enum TrackPointed {
 }
 
 /// One for each of [`CHOICES`]. Those that cannot be used now are faint.
-fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
+fn menu_items(place: usize, count: usize, can_copy: Copies, locked: bool) -> Vec<MenuItem> {
     let items = CHOICES.map(|choice| {
         let name = match choice {
             Choice::Rename => "Rename",
             Choice::Duplicate => "Duplicate track",
+            Choice::DuplicateEmpty => "Duplicate without clips",
+            Choice::Lock if locked => "Unlock",
+            Choice::Lock => "Lock",
             Choice::Up => "Move up",
             Choice::Down => "Move down",
             Choice::Delete => "Delete",
@@ -890,6 +929,7 @@ struct Name {
     /// It is not heard.
     faint: bool,
     plays: String,
+    locked: bool,
     /// The instrument and preset that `plays` was made for.
     sound: Option<(String, Option<PresetId>)>,
     #[cfg(test)]
@@ -906,6 +946,10 @@ impl Name {
             self.shaped = None;
         }
         self.faint = faint;
+        if self.locked != track.is_locked() {
+            self.locked = track.is_locked();
+            self.shaped = None;
+        }
         // Making an instrument to read its name is slow, and this runs after every edit.
         let (kind, preset) = (track.kind(), track.instrument().1.preset());
         let known = self.sound.as_ref();
@@ -930,7 +974,15 @@ impl Widget for Name {
                 (&self.name, look::STRONG_TEXT),
                 (&self.plays, look::SMALL_TEXT),
             ];
-            let lines = lines.map(|(line, style)| shorten(line, style, width, ctx.text).1);
+            let mut room = [width; 2];
+            // The padlock is beside the name.
+            if self.locked {
+                room[0] -= PADLOCK;
+            }
+            let lines = [0, 1].map(|i| {
+                let (line, style) = lines[i];
+                shorten(line, style, room[i], ctx.text).1
+            });
             self.shaped = Some((lines, width));
         }
         max
@@ -976,6 +1028,10 @@ impl Widget for Name {
             let lines = if folded { first } else { first + second };
             let y = area.y + (area.h.min(ROW) - lines) / 2.0;
             draw_text(scene, name, Rect::new(x, y, area.w, first), color);
+            if self.locked {
+                let middle = [x + name.width() + PADLOCK / 2.0, y + first / 2.0];
+                Icon::Lock.paint(scene, middle, color);
+            }
             if !folded {
                 let below = Rect::new(x, y + first, area.w, second);
                 draw_text(scene, plays, below, theme.faint_text());

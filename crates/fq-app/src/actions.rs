@@ -203,6 +203,8 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Locks the chosen clips, or unlocks them.
+    LockClips,
     /// With this type of instrument.
     AddTrack(&'static str),
     /// Choose sound files, and make a track for each.
@@ -310,6 +312,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        LockClips,
         Export,
         ShareLast,
         StartEmpty,
@@ -393,6 +396,8 @@ pub fn all() -> Vec<ActionId> {
         ClearSolo,
         ClearMutes,
         Track(Choice::Duplicate),
+        Track(Choice::DuplicateEmpty),
+        Track(Choice::Lock),
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
@@ -476,6 +481,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::LockClips => "clip.lock",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::StartEmpty => "song.start_empty",
@@ -556,6 +562,8 @@ impl ActionId {
             Self::Track(choice) => match choice {
                 Choice::Rename => "track.rename",
                 Choice::Duplicate => "track.duplicate",
+                Choice::DuplicateEmpty => "track.duplicate_empty",
+                Choice::Lock => "track.lock",
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
@@ -662,6 +670,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::LockClips
             | Self::Export
             | Self::ShareLast
             | Self::StartEmpty
@@ -779,6 +788,7 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::LockClips => "unlock protect padlock part",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",
@@ -861,6 +871,8 @@ impl ActionId {
             Self::Track(choice) => match choice {
                 Choice::Rename => "name",
                 Choice::Duplicate => "copy double clone",
+                Choice::DuplicateEmpty => "copy double clone empty sound parts",
+                Choice::Lock => "unlock protect padlock",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
@@ -1465,6 +1477,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.lock",
             "song.export",
             "song.share_last",
             "song.start_empty",
@@ -1605,6 +1618,8 @@ mod tests {
             "track.clear_solo",
             "track.clear_mutes",
             "track.duplicate",
+            "track.duplicate_empty",
+            "track.lock",
             "track.up",
             "track.down",
             "track.delete",

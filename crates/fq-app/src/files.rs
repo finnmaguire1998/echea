@@ -1444,6 +1444,11 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
             let zone = Some(Box::new(zone.clone()));
             edit(&mut song, Command::SetZone(track.instrument().0, zone));
         }
+        // After everything else about the track. Start empty sends these through the locks,
+        // which have to stop it before a lock can come off.
+        if song.track(id).map(Track::is_locked) != Some(track.is_locked()) {
+            edit(&mut song, Command::LockTrack(id, track.is_locked()));
+        }
         let effects = track.effects().map(|(id, effect)| (id, effect.sound()));
         let pads = track.pads().flat_map(|(_, pad)| {
             let effects = pad.effects().map(|(id, effect)| (id, effect.sound()));
@@ -2060,6 +2065,31 @@ mod tests {
         }
         assert!(shared > 100 && apart > 100, "{shared} and {apart}");
         assert!(sounds > 100, "{sounds}");
+    }
+
+    /// What the crash-recovery record is made of, when it cannot go by the edits as they were.
+    #[test]
+    fn edits_lead_between_songs_that_differ_in_locks() {
+        let plain = Song::default();
+        let (track, _) = plain.tracks().next().unwrap();
+        let (clip, _) = plain.track(track).unwrap().clips().next().unwrap();
+        let mut locked = plain.clone();
+        locked.apply(Command::LockTrack(track, true)).unwrap();
+        check(&plain, &locked);
+        check(&locked, &plain);
+        let mut both = locked.clone();
+        both.apply(Command::LockClip(clip, true)).unwrap();
+        check(&locked, &both);
+        check(&both, &locked);
+        // A locked track that only one of the songs has.
+        let mut more = both.clone();
+        let added = more.new_track_id();
+        let new = Track::new(more.new_track_info(), more.new_device_id());
+        more.apply(Command::AddTrack(added, 1, Box::new(new)))
+            .unwrap();
+        more.apply(Command::LockTrack(added, true)).unwrap();
+        check(&plain, &more);
+        check(&more, &plain);
     }
 
     #[test]

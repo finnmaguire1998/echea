@@ -99,6 +99,8 @@ pub struct Instrument {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub(crate) info: TrackInfo,
+    /// See [`is_locked`](Self::is_locked).
+    pub(crate) locked: bool,
     pub(crate) instrument_id: DeviceId,
     pub(crate) kind: String,
     pub(crate) sound: Sound,
@@ -132,6 +134,7 @@ impl Track {
     pub fn new(info: TrackInfo, instrument: DeviceId) -> Self {
         Self {
             info,
+            locked: false,
             instrument_id: instrument,
             kind: Self::SYNTH.into(),
             sound: Sound::default(),
@@ -202,6 +205,17 @@ impl Track {
 
     pub fn info(&self) -> &TrackInfo {
         &self.info
+    }
+
+    /// Its name, colour, place and clips cannot be changed until it is unlocked.
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// The same track, locked or not. For reading a saved song.
+    pub fn with_lock(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
     }
 
     /// What plays the notes, and what it is set to.

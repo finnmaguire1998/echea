@@ -442,6 +442,14 @@ impl<O: Output> Studio<O> {
             },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
+            ActionId::LockClips => {
+                let chosen = self.chosen_for_lock();
+                return either(
+                    self.all_locked(&chosen),
+                    "Unlock the chosen clips",
+                    "Lock the chosen clips",
+                );
+            }
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -551,6 +559,12 @@ impl<O: Output> Studio<O> {
             ActionId::Track(choice) => match choice {
                 Choice::Rename => "Rename the track",
                 Choice::Duplicate => "Duplicate track",
+                Choice::DuplicateEmpty => "Duplicate without clips",
+                Choice::Lock => {
+                    let track = self.song().track(self.tracks.chosen);
+                    let locked = track.is_some_and(Track::is_locked);
+                    return either(locked, "Unlock the track", "Lock the track");
+                }
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
@@ -688,6 +702,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::LockClips => (!self.chosen_for_lock().is_empty(), CHOOSE_CLIP),
             ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
@@ -865,9 +880,15 @@ impl<O: Output> Studio<O> {
                         self.tracks.list.is_shown(&self.tree),
                         "The list of tracks is hidden.",
                     ),
-                    Choice::Duplicate => {
+                    Choice::Lock => (true, ""),
+                    Choice::Duplicate | Choice::DuplicateEmpty => {
                         let id = self.tracks.chosen;
-                        match self.song().room_to_copy(id) {
+                        let room = if choice == Choice::Duplicate {
+                            self.song().room_to_copy(id)
+                        } else {
+                            self.song().room_to_copy_without_clips(id)
+                        };
+                        match room {
                             Ok(()) => (true, ""),
                             Err(EditError::TooManyTracks) => (false, "A song can have 16 tracks."),
                             Err(EditError::TooManyClips) => {
@@ -1338,6 +1359,10 @@ impl<O: Output> Studio<O> {
                 self.edit_loop(edit);
             }
             ActionId::DeleteClip => self.clip_action(NoteAction::Delete, text),
+            ActionId::LockClips => {
+                let chosen = self.chosen_for_lock();
+                self.toggle_clip_locks(&chosen, text);
+            }
             ActionId::SplitClips => {
                 self.cancel_drag(text);
                 let chosen = self.tracks.list.timeline().selection();

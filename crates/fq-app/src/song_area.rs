@@ -4,6 +4,7 @@
 use fq_gfx::{Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_ui::{
     accesskit,
+    icon::Icon,
     look::{self, ICON_BUTTON_WIDTH},
     menu::{MenuButton, MenuItem},
     tree::{
@@ -126,6 +127,8 @@ pub struct TrackMenu {
     menu: MenuButton,
     names: Vec<String>,
     chosen: usize,
+    /// The chosen track is locked, so a padlock shows beside its name.
+    locked: bool,
     /// The menu does not have these names yet.
     stale: bool,
 }
@@ -139,11 +142,13 @@ impl TrackMenu {
             menu: MenuButton::choice("Track", Vec::new(), None).width(MENU_WIDTH),
             names: Vec::new(),
             chosen: 0,
+            locked: false,
             stale: false,
         }
     }
 
-    pub fn show(&mut self, names: Vec<String>, chosen: usize) {
+    pub fn show(&mut self, names: Vec<String>, chosen: usize, locked: bool) {
+        self.locked = locked;
         if self.names != names {
             self.names = names;
             self.stale = true;
@@ -182,6 +187,12 @@ impl Widget for TrackMenu {
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         self.menu.paint(ctx, scene);
+        if self.locked {
+            // In the room before the name.
+            let area = ctx.rect();
+            let middle = [area.x + look::PADDING / 2.0 - 1.0, area.y + area.h / 2.0];
+            Icon::Lock.paint(scene, middle, ctx.theme().text());
+        }
     }
 
     fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
