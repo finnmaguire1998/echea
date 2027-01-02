@@ -186,6 +186,17 @@ impl Record {
         is_same.then_some(&self.words)
     }
 
+    /// What takes back the settings that this made, before the sampler gets another sound.
+    /// What someone has turned since then stays.
+    pub fn hand_back(&self, song: &Song, device: DeviceId) -> Vec<Command> {
+        let now = set(song, device);
+        let back = std::array::from_fn(|i| match now[i] == self.after[i] {
+            true => self.before[i],
+            false => now[i],
+        });
+        changes(device, now, back).collect()
+    }
+
     /// Gives the sampler the whole file and its own settings again.
     pub fn as_it_was(&self, device: DeviceId) -> Vec<Command> {
         let whole = Box::new(Zone::whole(self.zone.sound.clone()));

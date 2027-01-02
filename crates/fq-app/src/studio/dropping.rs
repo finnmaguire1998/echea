@@ -318,6 +318,9 @@ impl<O: Output> Studio<O> {
         let device = track.instrument().0;
         let set = Command::SetZone(device, Some(zone));
         let mut edits = if is_back { Vec::new() } else { vec![set] };
+        if !is_back {
+            edits.extend(self.sound_panel.hand_back(self.song(), device));
+        }
         self.keep_typed_names();
         let mut records = Vec::new();
         if let Some(found) = new.found.filter(|_| !is_back) {
@@ -460,6 +463,12 @@ impl<O: Output> Studio<O> {
         } else {
             rack::replace_sound(song, id, new.sound.clone(), &new.name)
         };
+        if !is_back {
+            let device = song.pad(id).map(|pad| pad.instrument().0);
+            let back = device.map(|device| self.sound_panel.hand_back(song, device));
+            // A drum is taken out for a sampler, which has another id, so nothing is left.
+            edits.extend(back.unwrap_or_default());
+        }
         let mut records = Vec::new();
         if let Some(found) = new.found.filter(|_| !is_back) {
             let mut after = song.clone();

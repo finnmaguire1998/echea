@@ -133,3 +133,29 @@ fn a_change_by_hand_takes_the_offer_away() {
     assert_eq!(t.studio.sound_panel.as_it_was(), None);
     assert_eq!(about(&t), "1.5 s mono");
 }
+
+#[test]
+fn a_replaced_sound_does_not_keep_the_tuning_of_the_one_before() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let first = write(&folder.join("Aah.wav"), &note());
+    t.drop_files(&[first]);
+    t.wait_for_sounds();
+    // A burst of noise, which has no pitch.
+    let mut x = 1_u32;
+    let noise: Vec<f32> = (0..RATE / 4)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            (x as f32 / u32::MAX as f32 - 0.5) * 0.3
+        })
+        .collect();
+    let second = write(&folder.join("Hiss.wav"), &noise);
+    let point = t.middle(t.studio.sound_panel.cards()[0]);
+    t.drop_at(&[second], Some(point));
+    t.wait_for_sounds();
+    assert_eq!(about(&t), "Trimmed. No single note found");
+    let [_, own, fine] = sampler(&t).1;
+    assert_eq!((own, fine), (None, None));
+}

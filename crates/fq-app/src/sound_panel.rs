@@ -575,6 +575,12 @@ impl SoundPanel {
         self.ready.extend(records);
     }
 
+    /// What takes back what was done to this sampler, before it gets another sound.
+    pub fn hand_back(&self, song: &Song, device: DeviceId) -> Vec<Command> {
+        let done = self.ready.get(&device);
+        done.map_or_else(Vec::new, |done| done.hand_back(song, device))
+    }
+
     /// Another song was opened.
     pub fn forget_ready(&mut self) {
         self.ready.clear();
