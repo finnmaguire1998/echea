@@ -172,7 +172,7 @@ fn run(request: &Request, shared: &Shared) -> Ended {
     let width = if request.count >= 10 { 2 } else { 1 };
     for (done, wanted) in request.songs.iter().enumerate() {
         let total = request.songs.len();
-        let mut carry_on = |share: f32| {
+        let carry_on = |share: f32| {
             let all = (done as f32 + share) / total as f32;
             shared
                 .percent
@@ -362,7 +362,7 @@ mod tests {
         let bytes = fs::read(file).unwrap();
         let at = bytes.windows(4).position(|four| four == b"data").unwrap() + 8;
         let mut sides = [Vec::new(), Vec::new()];
-        for (i, three) in bytes[at..].chunks_exact(3).enumerate() {
+        for (i, three) in bytes[at..].as_chunks::<3>().0.iter().enumerate() {
             let value = i32::from_le_bytes([0, three[0], three[1], three[2]]) >> 8;
             sides[i % 2].push(value);
         }
@@ -413,7 +413,10 @@ mod tests {
         let mut loudness = Loudness::new(RATE as f32);
         loudness.add(&floats[0], &floats[1]);
         let loudness = loudness.whole().unwrap();
-        assert!((loudness - how.loudness.unwrap()).abs() <= 0.1, "{loudness}");
+        assert!(
+            (loudness - how.loudness.unwrap()).abs() <= 0.1,
+            "{loudness}"
+        );
         let mut peaks = PeakFinder::new();
         let silence = [0.0; PeakFinder::DELAY];
         let left = floats[0].iter().chain(&silence);

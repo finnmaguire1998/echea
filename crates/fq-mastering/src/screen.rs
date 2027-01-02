@@ -26,16 +26,19 @@ use fq_ui::{
 
 use crate::{
     doc::Document,
+    export::{Export, Request, Wanted},
     player::{Listen, Output, Player, Spec},
     sound::{Column, Sound, Unreadable},
     worker::{Event as Told, Job, News, Worker, file},
 };
 use cards::Cards;
 use layout::{Layout, Words};
+use panel::{ExportButton, Panel, Row};
 use widgets::{Check, DropBox, Line, List, Pick, Picture, PlayButton};
 
 mod cards;
 mod layout;
+mod panel;
 #[cfg(test)]
 mod tests;
 mod widgets;
@@ -63,6 +66,7 @@ pub enum Choice {
     MoveUp,
     MoveDown,
     Remove,
+    Export,
     Theme(Theme),
     ZoomIn,
     ZoomOut,
@@ -77,6 +81,7 @@ impl Choice {
             Self::NewRelease => Some(('n', false)),
             Self::Undo => Some(('z', false)),
             Self::Redo => Some(('z', true)),
+            Self::Export => Some(('e', false)),
             Self::ZoomIn => Some(('=', false)),
             Self::ZoomOut => Some(('-', false)),
             Self::ZoomReset => Some(('0', false)),
@@ -170,6 +175,9 @@ struct Ids {
     picture: WidgetId,
     drop_box: WidgetId,
     context: WidgetId,
+    export: WidgetId,
+    panel: WidgetId,
+    reveal: WidgetId,
 }
 
 pub struct Screen {
@@ -202,6 +210,13 @@ pub struct Screen {
     wants_files: bool,
     /// Something that has just happened, for the status line.
     news: Option<String>,
+    /// The panel to export with is open.
+    asking: bool,
+    wants_folder: bool,
+    export: Option<Export>,
+    /// What was said when an export ended, and the folder that it wrote.
+    exported: Option<(String, PathBuf)>,
+    wants_reveal: Option<PathBuf>,
 }
 
 impl Screen {
@@ -220,12 +235,7 @@ impl Screen {
         let mut compare = Tabs::new("Listen to", &["Original", "Finished"]);
         compare.select(FINISHED);
         let compare = tree.add(root, compare);
-        tree.add(
-            root,
-            Button::new("Export…")
-                .disabled()
-                .about("This version can't export songs yet."),
-        );
+        let export = tree.add(root, ExportButton::default());
         let list = tree.add(root, List::default());
         let aim = tree.add(root, Tabs::new("How loud", &["Gentle", "Balanced", "Loud"]));
         let play = tree.add(root, PlayButton::default());
@@ -233,6 +243,9 @@ impl Screen {
         let drop_box = tree.add(root, DropBox::default());
         let cards = Cards::new(&mut tree, root);
         let context = tree.add(root, MenuButton::at_pointer("Song"));
+        let reveal = tree.add(root, Button::new("Show in Finder").quiet());
+        // Last, so that it is over everything else.
+        let panel = tree.add(root, Panel::default());
         if let Some(layout) = tree.get_mut::<Layout>(root) {
             layout.cards = Some(cards);
         }
@@ -246,6 +259,9 @@ impl Screen {
             picture,
             drop_box,
             context,
+            export,
+            panel,
+            reveal,
         };
         let mut screen = Self {
             tree,
@@ -269,6 +285,11 @@ impl Screen {
             equally: true,
             wants_files: false,
             news: None,
+            asking: false,
+            wants_folder: false,
+            export: None,
+            exported: None,
+            wants_reveal: None,
         };
         screen.news = screen.doc.take_problem();
         screen.follow_release();
@@ -299,6 +320,7 @@ impl Screen {
             Choice::MoveUp,
             Choice::MoveDown,
             Choice::Remove,
+            Choice::Export,
         ]);
         choices.extend(Theme::ALL.map(Choice::Theme));
         choices.extend([Choice::ZoomIn, Choice::ZoomOut, Choice::ZoomReset]);
@@ -320,6 +342,7 @@ impl Screen {
             Choice::MoveUp => "Move song up".into(),
             Choice::MoveDown => "Move song down".into(),
             Choice::Remove => "Remove song".into(),
+            Choice::Export => "Export…".into(),
             Choice::Theme(theme) => theme.name().into(),
             Choice::ZoomIn => "Zoom in".into(),
             Choice::ZoomOut => "Zoom out".into(),
@@ -335,6 +358,15 @@ impl Screen {
     /// Whether the choice would change anything now.
     pub fn can(&self, choice: Choice) -> bool {
         let songs = self.doc.release().songs.len();
+        // With the panel open, the release stays as it is.
+        if self.asking
+            && !matches!(
+                choice,
+                Choice::Theme(_) | Choice::ZoomIn | Choice::ZoomOut | Choice::ZoomReset
+            )
+        {
+            return false;
+        }
         match choice {
             // Only a Mac has the dialog to choose them with.
             Choice::AddSongs => cfg!(target_os = "macos") && songs < MOST_SONGS,
@@ -345,6 +377,7 @@ impl Screen {
             Choice::MoveUp => self.place().is_some_and(|place| place > 0),
             Choice::MoveDown => self.place().is_some_and(|place| place + 1 < songs),
             Choice::Remove => self.chosen.is_some(),
+            Choice::Export => songs > 0 && self.export.is_none(),
             Choice::ZoomIn => self.zoom.can_go_closer(),
             Choice::ZoomOut => self.zoom.can_go_further(),
             Choice::ZoomReset => !self.zoom.is_usual(),
@@ -353,7 +386,7 @@ impl Screen {
 
     /// Does it. Returns whether anything changed.
     pub fn choose(&mut self, choice: Choice) -> bool {
-        if !self.can(choice) && choice != Choice::AddSongs {
+        if !self.can(choice) && (self.asking || choice != Choice::AddSongs) {
             return false;
         }
         let changed = match choice {
@@ -396,6 +429,10 @@ impl Screen {
                 }
             }
             Choice::Remove => self.remove(),
+            Choice::Export => {
+                self.ask_what_to_export();
+                true
+            }
             Choice::Theme(theme) => {
                 let changed = theme != self.theme();
                 if changed {
@@ -781,9 +818,14 @@ impl Screen {
             repeat,
         } = *event
             && self.tree.popup().is_none()
+            && !self.asking
             && self.app_key(key, modifiers, repeat)
         {
             return true;
+        }
+        // The keyboard stays in the panel while it is open.
+        if self.asking && matches!(event, Event::KeyDown { key: Key::Tab, .. }) {
+            return false;
         }
         let mut services = Services { text, clipboard };
         let outcome = self.tree.event(event, &mut services);
@@ -808,6 +850,7 @@ impl Screen {
             }
         }
         if !outcome.used
+            && !self.asking
             && let Event::KeyDown { key, modifiers, .. } = *event
         {
             redraw |= self.command_key(key, modifiers);
@@ -991,6 +1034,17 @@ impl Screen {
             return;
         }
         match action {
+            Action::Pressed if id == self.ids.export => match &self.export {
+                Some(export) => export.cancel(),
+                None => {
+                    self.choose(Choice::Export);
+                }
+            },
+            Action::Pressed if id == self.ids.panel => self.wants_folder = true,
+            Action::Closed if id == self.ids.panel => self.close_panel(),
+            Action::Pressed if id == self.ids.reveal => {
+                self.wants_reveal = self.exported.as_ref().map(|(_, folder)| folder.clone());
+            }
             Action::Chosen(item) if id == self.ids.context => self.copy_settings(item),
             Action::Chosen(item) if id == self.ids.name => {
                 if let Some(choice) = self.choices().get(item) {
@@ -1026,6 +1080,141 @@ impl Screen {
         }
     }
 
+    fn ask_what_to_export(&mut self) {
+        let songs = &self.doc.release().songs;
+        let rows = songs
+            .iter()
+            .map(|song| Row {
+                id: song.id,
+                name: song.name.clone(),
+                ticked: true,
+            })
+            .collect();
+        let mut notes = Vec::new();
+        let mut still_working = false;
+        for song in songs {
+            let name = &song.name;
+            let known = self.known.get(&song.id);
+            let current = self.current(song);
+            match known.and_then(|known| known.problem.as_ref()) {
+                Some(Unreadable::Missing) => notes.push(format!("“{name}” can't be found.")),
+                Some(Unreadable::Because(_)) => notes.push(format!("“{name}” can't be read.")),
+                None => match current {
+                    Some(finished) if finished.held_db > cards::SQUASHED => {
+                        notes.push(format!("“{name}” may sound squashed."));
+                    }
+                    Some(finished) if !finished.reached => {
+                        notes.push(format!("“{name}” can't get that loud."));
+                    }
+                    Some(_) => {}
+                    None => still_working = true,
+                },
+            }
+        }
+        if still_working {
+            notes.push("Some songs are still being worked out. Exporting finishes them.".into());
+        }
+        if let Some(panel) = self.tree.get_mut::<Panel>(self.ids.panel) {
+            panel.open(rows, notes);
+        }
+        self.asking = true;
+        self.wants_focus = Some(self.ids.panel);
+        let root = self.tree.root();
+        if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            layout.panel = Some(self.ids.panel);
+        }
+    }
+
+    fn close_panel(&mut self) {
+        self.asking = false;
+        let root = self.tree.root();
+        if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            layout.panel = None;
+        }
+    }
+
+    /// How the song came out, if that is still how it is set.
+    fn current(&self, song: &Song) -> Option<Finished> {
+        let worked_out = self.known.get(&song.id)?.worked_out.as_ref()?;
+        let current =
+            worked_out.aim == self.doc.release().aim && worked_out.settings == Settings::of(song);
+        current.then_some(worked_out.finished)
+    }
+
+    /// Whether someone asked for a folder to export into since the last call.
+    pub fn take_wants_folder(&mut self) -> bool {
+        std::mem::take(&mut self.wants_folder)
+    }
+
+    /// The folder that someone asked to have shown, if they did since the last call.
+    pub fn take_wants_reveal(&mut self) -> Option<PathBuf> {
+        self.wants_reveal.take()
+    }
+
+    /// Writes the ticked songs into a new folder inside this one, as they are now. With no
+    /// folder, the panel stays as it was.
+    // Only a Mac has the dialog that gives it one.
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub fn export_to(&mut self, folder: Option<PathBuf>) {
+        let Some(inside) = folder.filter(|_| self.asking && self.export.is_none()) else {
+            return;
+        };
+        let rows = self.tree.get::<Panel>(self.ids.panel);
+        let ticked: Vec<u64> = rows
+            .into_iter()
+            .flat_map(|panel| &panel.rows)
+            .filter(|row| row.ticked)
+            .map(|row| row.id)
+            .collect();
+        let release = self.doc.release();
+        let songs = release
+            .songs
+            .iter()
+            .enumerate()
+            .filter(|(_, song)| ticked.contains(&song.id))
+            .map(|(place, song)| Wanted {
+                song: song.clone(),
+                from: file(song).cloned(),
+                finished: self.current(song),
+                place,
+            })
+            .collect();
+        let request = Request {
+            inside,
+            name: release.name.clone(),
+            aim: release.aim,
+            count: release.songs.len(),
+            songs,
+        };
+        match Export::start(request) {
+            Ok(export) => {
+                self.export = Some(export);
+                self.news = None;
+            }
+            Err(error) => self.news = Some(format!("Couldn't export: {error}.")),
+        }
+        self.close_panel();
+        self.refresh();
+    }
+
+    /// Takes in how an export is going. Returns whether that shows.
+    fn follow_export(&mut self) -> bool {
+        let Some(export) = &mut self.export else {
+            return false;
+        };
+        let ended = export.take_result();
+        let percent = ended.is_none().then(|| export.percent());
+        if let Some(ended) = ended {
+            self.export = None;
+            let words = ended.words();
+            self.exported = ended.folder.map(|folder| (words.clone(), folder));
+            self.news = Some(words);
+            self.refresh();
+        }
+        let button = self.tree.get_mut::<ExportButton>(self.ids.export);
+        button.is_some_and(|button| std::mem::replace(&mut button.percent, percent) != percent)
+    }
+
     /// How long the chosen song is.
     fn seconds(&self) -> f64 {
         let memory = self
@@ -1051,7 +1240,7 @@ impl Screen {
     /// Adds these files, and the sound files in these folders.
     pub fn drop_files(&mut self, paths: &[PathBuf]) {
         self.hover_files(false);
-        if paths.is_empty() {
+        if paths.is_empty() || self.asking {
             return;
         }
         let mut files = Vec::new();
@@ -1090,6 +1279,7 @@ impl Screen {
     /// Does whatever is due: reading and sound. Returns whether to draw again.
     pub fn update(&mut self, now: Instant) -> bool {
         let mut redraw = self.follow_worker();
+        redraw |= self.follow_export();
         if self.quiet.take_if(|quiet| *quiet <= now).is_some() {
             self.schedule();
         }
@@ -1109,12 +1299,21 @@ impl Screen {
     pub fn due(&self, now: Instant) -> Option<Duration> {
         let working = self.running.as_ref().map(|_| WORKING);
         let quiet = self.quiet.map(|quiet| quiet.saturating_duration_since(now));
-        let all = [working, quiet, self.player.wake(), self.tree.help_due(now)];
+        let exporting = self.export.as_ref().map(|_| WORKING);
+        let all = [
+            working,
+            exporting,
+            quiet,
+            self.player.wake(),
+            self.tree.help_due(now),
+        ];
         all.into_iter().flatten().min()
     }
 
     /// Stops playing.
     pub fn shutdown(&mut self) {
+        // Dropped, which cancels it and waits, so that no unfinished file is left.
+        self.export = None;
         self.worker.stop();
         self.player.shutdown();
     }
@@ -1153,6 +1352,9 @@ impl Screen {
         }
         if let Some(tabs) = self.tree.get_mut::<Tabs>(self.ids.aim) {
             tabs.select(aim.unwrap_or(1));
+        }
+        if let Some(button) = self.tree.get_mut::<ExportButton>(self.ids.export) {
+            button.faint = empty && button.percent.is_none();
         }
         let items = self.menu_items();
         if let Some(menu) = self.tree.get_mut::<MenuButton>(self.ids.name) {
@@ -1274,8 +1476,14 @@ impl Screen {
             changed |= (play.playing, play.faint) != (playing, !loaded);
             (play.playing, play.faint) = (playing, !loaded);
         }
+        let reveal = self
+            .exported
+            .as_ref()
+            .is_some_and(|(said, _)| *said == words.status);
+        let reveal = reveal.then_some(self.ids.reveal);
         let root = self.tree.root();
         if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            changed |= std::mem::replace(&mut layout.reveal, reveal) != reveal;
             changed |= layout.words != words;
             layout.words = words;
         }

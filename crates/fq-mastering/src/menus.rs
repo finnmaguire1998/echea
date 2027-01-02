@@ -21,6 +21,7 @@ pub fn menus(screen: &Screen, full_screen: bool) -> Vec<Menu> {
         };
         match choice {
             Choice::AddSongs | Choice::NewRelease => file.push(item),
+            Choice::Export => file.extend([Item::Line, item]),
             Choice::Open(_) => recent.push(item),
             Choice::Undo | Choice::Redo => edit.push(item),
             Choice::MoveUp => edit.extend([Item::Line, item]),

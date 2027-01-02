@@ -48,6 +48,10 @@ pub struct Layout {
     card_places: Option<[Rect; 4]>,
     /// The menu of a song, and where it was asked for.
     pub context: Option<(WidgetId, [f32; 2])>,
+    /// The button that shows the exported folder, while it does.
+    pub reveal: Option<WidgetId>,
+    /// The panel to export with, while it is open.
+    pub panel: Option<WidgetId>,
 }
 
 /// Puts words with their middle at `y`, and returns their width.
@@ -143,6 +147,15 @@ impl Widget for Layout {
             bottom + STATUS_HEIGHT / 2.0,
             true,
         );
+        if let Some(reveal) = self.reveal {
+            let size = ctx.layout_child(reveal, Size::new(max.w / 3.0, STATUS_HEIGHT));
+            let y = bottom + (STATUS_HEIGHT - size.h) / 2.0;
+            ctx.place_child(reveal, max.w - BAR_MARGIN - size.w, y);
+        }
+        if let Some(panel) = self.panel {
+            ctx.layout_child(panel, max);
+            ctx.place_child(panel, 0.0, 0.0);
+        }
         if self.empty {
             let size = ctx.layout_child(drop_box, Size::new(max.w, room));
             ctx.place_child(
@@ -254,7 +267,8 @@ impl Widget for Layout {
                 LINE,
                 edge,
             );
-            line(x, bottom - READINGS_HEIGHT, window.w - x, LINE, edge);
+            let readings = bottom - cards::HEIGHT - cards::GAP - READINGS_HEIGHT;
+            line(x, readings, window.w - x, LINE, edge);
         }
         for card in self.card_places.into_iter().flatten() {
             let card = Rect::new(window.x + card.x, window.y + card.y, card.w, card.h);

@@ -16,6 +16,8 @@ mod worker;
 use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
 
 use fq_gfx::{Frame, Scene, TextSystem, WindowRenderer};
+#[cfg(target_os = "macos")]
+use fq_platform::share;
 use fq_platform::{audio::SystemOutput, control::OutputControl, dialogs};
 use fq_shell::{
     drops::Drops,
@@ -54,6 +56,9 @@ enum Message {
     /// Someone chose these files to add.
     #[cfg(target_os = "macos")]
     Files(Vec<PathBuf>),
+    /// Someone chose a folder to export into, or chose none.
+    #[cfg(target_os = "macos")]
+    Folder(Option<PathBuf>),
     /// There is news of the sound device, or of a song.
     News,
 }
@@ -131,6 +136,33 @@ impl App {
         let _ = wanted;
     }
 
+    /// Asks where to export to, and shows an exported folder, if someone wants either.
+    fn ask_the_mac(&mut self) {
+        let folder = self.screen.take_wants_folder();
+        let reveal = self.screen.take_wants_reveal();
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(folder) = reveal {
+                share::show_in_finder(&folder);
+            }
+            if folder
+                && let Some(view) = self.pane.as_ref().and_then(|p| fq_window::view(&p.window))
+            {
+                let messages = self.messages.clone();
+                // SAFETY: The view was just taken from a live `winit` window.
+                unsafe {
+                    dialogs::choose_folder(view, "Export here", move |folder| {
+                        // This only fails when the app is closing.
+                        drop(messages.send_event(Message::Folder(folder)));
+                    });
+                }
+            }
+        }
+        // Only a Mac has the dialog and the Finder.
+        #[cfg(not(target_os = "macos"))]
+        let _ = (folder, reveal);
+    }
+
     fn redraw(&self) {
         if let Some(pane) = self.pane.as_ref().filter(|pane| pane.next_draw.is_none()) {
             pane.window.request_redraw();
@@ -153,6 +185,7 @@ impl App {
             self.redraw();
         }
         self.choose_files();
+        self.ask_the_mac();
         self.show_pointer();
     }
 
@@ -305,6 +338,11 @@ impl ApplicationHandler<Message> for App {
                     self.redraw();
                 }
                 self.choose_files();
+            }
+            #[cfg(target_os = "macos")]
+            Message::Folder(folder) => {
+                self.screen.export_to(folder);
+                self.redraw();
             }
             #[cfg(target_os = "macos")]
             Message::Files(paths) => {

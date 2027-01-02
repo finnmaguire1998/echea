@@ -14,7 +14,14 @@ use fq_ui::{
 use crate::sound::Column;
 
 /// Draws these words with their middle `height / 2` below `y`.
-fn words(scene: &mut Scene, layout: &TextLayout, x: f32, y: f32, height: f32, color: Color) {
+pub(super) fn words(
+    scene: &mut Scene,
+    layout: &TextLayout,
+    x: f32,
+    y: f32,
+    height: f32,
+    color: Color,
+) {
     scene.push(Primitive::Text {
         layout: layout.clone(),
         origin: [x, y + (height - layout.height()) / 2.0],
@@ -41,12 +48,34 @@ fn dashed(area: Rect, color: Color, width: f32, scene: &mut Scene) {
     }
 }
 
-fn pressed_by_key(event: &Event) -> bool {
+pub(super) fn pressed_by_key(event: &Event) -> bool {
     matches!(
         event,
         Event::KeyDown { key: Key::Enter | Key::Space, modifiers, repeat: false }
             if !modifiers.command
     )
+}
+
+/// A box that is ticked or not, in this square of 14 by 14.
+pub(super) fn tick_box(scene: &mut Scene, theme: Theme, square: Rect, on: bool) {
+    if on {
+        scene.fill(square, 3.0, theme.accent());
+        let ink = theme.on_accent();
+        let at = |x: f32, y: f32| [square.x + x, square.y + y];
+        for (from, to) in [
+            (at(3.0, 7.0), at(6.0, 10.0)),
+            (at(6.0, 10.0), at(11.0, 4.0)),
+        ] {
+            scene.push(Primitive::Line {
+                from,
+                to,
+                width: 1.6,
+                color: ink,
+            });
+        }
+    } else {
+        scene.fill(square, 3.0, theme.control());
+    }
 }
 
 const BOX: f32 = 14.0;
@@ -96,24 +125,7 @@ impl Widget for Check {
         let theme = ctx.theme();
         let area = ctx.rect();
         let square = Rect::new(area.x + 2.0, area.y + (area.h - BOX) / 2.0, BOX, BOX);
-        if self.on {
-            scene.fill(square, 3.0, theme.accent());
-            let ink = theme.on_accent();
-            let at = |x: f32, y: f32| [square.x + x, square.y + y];
-            for (from, to) in [
-                (at(3.0, 7.0), at(6.0, 10.0)),
-                (at(6.0, 10.0), at(11.0, 4.0)),
-            ] {
-                scene.push(Primitive::Line {
-                    from,
-                    to,
-                    width: 1.6,
-                    color: ink,
-                });
-            }
-        } else {
-            scene.fill(square, 3.0, theme.control());
-        }
+        tick_box(scene, theme, square, self.on);
         if ctx.shows_ring() {
             ring(scene, theme, square, 3.0);
         }
