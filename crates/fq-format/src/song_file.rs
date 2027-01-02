@@ -8,7 +8,7 @@ use std::{
 use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundFile, Timing, Track, TrackId, TrackInfo, Zone,
+    Recording, Scale, Song, Sound, SoundFile, SoundNote, Timing, Track, TrackId, TrackInfo, Zone,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -70,8 +70,10 @@ struct SongData {
     /// It is there from version 14 on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<String>,
-    /// The rows of the live grid. Always empty for now.
-    scenes: [(); 0],
+    /// Meant for the rows of the live grid, which do not exist yet. Until then it holds what
+    /// was typed about sounds, because every earlier version says that it left something out
+    /// when this is not empty, and keeps the rest of the song.
+    scenes: Vec<SoundNoteData>,
     tracks: Vec<TrackData>,
 }
 
@@ -908,7 +910,10 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .map(|key| key_text(Some(key)))
             .into_iter()
             .collect(),
-        scenes: [],
+        scenes: song
+            .sound_notes()
+            .map(|(file, note)| SoundNoteData::new(file, note))
+            .collect(),
         tracks: song
             .tracks()
             .map(|(id, track)| TrackData::new(id, track))
@@ -917,6 +922,27 @@ pub fn write(song: &Song, identity: &Identity) -> String {
     let mut text = layout::to_string(&data).expect("plain data always has a JSON form");
     text.push('\n');
     text
+}
+
+/// What was typed about one sound. No name here is like those of anything else in the file, so
+/// that it is found in a damaged one.
+#[derive(Debug, Serialize, Deserialize)]
+struct SoundNoteData {
+    sound_note_file: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    licence: String,
+}
+
+impl SoundNoteData {
+    fn new(file: &str, note: &SoundNote) -> Self {
+        Self {
+            sound_note_file: file.into(),
+            source: note.source.clone(),
+            licence: note.licence.clone(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -954,7 +980,15 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            if value.get("scenes") != Some(&json!([])) {
+            let scenes = value.get("scenes").and_then(Value::as_array);
+            let is_note = |scene: &Value| scene.get("sound_note_file").is_some();
+            reader.sound_notes = scenes
+                .into_iter()
+                .flatten()
+                .filter(|scene| is_note(scene))
+                .cloned()
+                .collect();
+            if scenes.is_none_or(|scenes| !scenes.iter().all(is_note)) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
                                it was left out.";
                 reader.problems.push(unknown.into());
@@ -1043,6 +1077,12 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
             if is_whole {
                 continue;
             }
+        }
+        if object.contains("\"sound_note_file\":") {
+            reader
+                .sound_notes
+                .extend(serde_json::from_str::<Value>(object).ok());
+            continue;
         }
         // A pad starts like a track, but has a note and what it is cut by. No name of anything
         // else in the file is like these.
@@ -1333,8 +1373,11 @@ pub fn with_low_ids(song: &Song) -> Song {
         Command::SetLoop(song.loop_range()),
         Command::SetKey(song.key()),
     ];
+    let notes = song
+        .sound_notes()
+        .map(|(file, note)| Command::SetSoundNote(file.into(), note.clone()));
     let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
-    for command in whole.into_iter().chain(rest) {
+    for command in whole.into_iter().chain(notes).chain(rest) {
         low.apply(command).expect("only the ids are different");
     }
     low
@@ -1692,6 +1735,8 @@ struct Reader {
     pad_skipped: bool,
     /// The type of the instrument of that track could not be read.
     kind_lost: bool,
+    /// What was typed about sounds, as it is in the file.
+    sound_notes: Vec<Value>,
     /// The file is new enough to say how each track sounds.
     has_sounds: bool,
     /// The file is new enough to have effects.
@@ -2737,6 +2782,21 @@ impl Reader {
                     loaded.problems.push(problem.into());
                 }
             }
+        }
+        let mut unread = false;
+        for value in self.sound_notes {
+            let note = SoundNoteData::deserialize(&value).ok().map(|data| {
+                let note = SoundNote {
+                    source: data.source,
+                    licence: data.licence,
+                };
+                Command::SetSoundNote(data.sound_note_file, note)
+            });
+            unread |= note.is_none_or(|note| song.apply(note).is_err());
+        }
+        if unread {
+            let problem = "Something typed about a sound could not be read, so it was left out.";
+            loaded.problems.push(problem.into());
         }
         let range = match self.loop_range {
             Some(Ok(range)) => song.apply(Command::SetLoop(range.range())).is_ok(),
