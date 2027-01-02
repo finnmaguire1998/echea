@@ -27,6 +27,7 @@ use fq_model::{Song, SoundFile};
 
 use crate::{
     drop::{FOLDER, Plan, file_name, short, track_name},
+    ready::{self, Found},
     sound_panel::Heard,
 };
 
@@ -52,6 +53,8 @@ pub struct Added {
     pub data: SoundData,
     /// For its track or pad.
     pub name: String,
+    /// How to make it ready to play, unless it is silent.
+    pub found: Option<Found>,
     /// The whole file, in case it has to be kept somewhere else after all.
     bytes: Arc<Vec<u8>>,
 }
@@ -684,10 +687,10 @@ fn bring(
 /// `None` if another song was opened meanwhile, so that nothing is left in its folder.
 fn add(path: &Path, media: &Media, is_open: impl Fn() -> bool) -> Option<Result<Added, String>> {
     let read = read_file(path).and_then(|bytes| {
-        let (rate, data) = decode(&bytes).map_err(|why| why.to_string())?;
-        Ok((bytes, rate, data))
+        let (rate, data, found) = decode(&bytes).map_err(|why| why.to_string())?;
+        Ok((bytes, rate, data, found))
     });
-    let (bytes, sample_rate, data) = match read {
+    let (bytes, sample_rate, data, found) = match read {
         Ok(read) => read,
         Err(why) => return Some(Err(why)),
     };
@@ -706,6 +709,7 @@ fn add(path: &Path, media: &Media, is_open: impl Fn() -> bool) -> Option<Result<
             },
             data,
             name: track_name(path),
+            found,
             bytes: Arc::new(bytes),
         }),
     })
@@ -774,10 +778,10 @@ pub fn other_side(left: &[f32], right: Option<Vec<f32>>) -> Option<Vec<f32>> {
     right.filter(|right| right != left)
 }
 
-fn decode(bytes: &[u8]) -> Result<(u32, SoundData), Refused> {
+fn decode(bytes: &[u8]) -> Result<(u32, SoundData, Option<Found>), Refused> {
     let audio = fq_media::read(bytes)?;
-    let sample_rate = audio.sample_rate;
-    Ok((sample_rate, prepare(audio).ok_or(Refused::Empty)?))
+    let (sample_rate, found) = (audio.sample_rate, ready::listen(&audio));
+    Ok((sample_rate, prepare(audio).ok_or(Refused::Empty)?, found))
 }
 
 fn prepare(audio: Audio) -> Option<SoundData> {
@@ -862,7 +866,7 @@ mod tests {
         for (right, is_stereo) in [(&left, false), (&other, true)] {
             let mut file = Vec::new();
             fq_format::wav::write_stereo(&mut file, 48_000, &left, right).unwrap();
-            let (_, added) = decode(&file).unwrap();
+            let (_, added, _) = decode(&file).unwrap();
             let kept = project.media().add(&file, "wav").unwrap();
             let key = (kept, Form::Sampler);
             let Ready::Sampler(opened) = load(&key, 1_000, &project.media()).unwrap() else {

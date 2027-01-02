@@ -19,6 +19,7 @@ fq-dsp = { workspace = true }
 fq-engine = { workspace = true }
 fq-format = { workspace = true }
 fq-gfx = { workspace = true }
+fq-maker = { workspace = true }
 fq-media = { workspace = true }
 fq-model = { workspace = true }
 fq-platform = { workspace = true }

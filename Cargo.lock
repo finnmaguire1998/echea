@@ -806,6 +806,7 @@ dependencies = [
  "fq-engine",
  "fq-format",
  "fq-gfx",
+ "fq-maker",
  "fq-media",
  "fq-model",
  "fq-platform",

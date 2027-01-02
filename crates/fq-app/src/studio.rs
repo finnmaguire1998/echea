@@ -1051,6 +1051,15 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(asked, Some(event), text);
                 continue;
             }
+            if let Some(edits) = self.sound_panel.asked_as_it_was(id, &action) {
+                // One step of its own, which undo takes back.
+                self.history.end_step();
+                self.change_sound(edits);
+                self.history.end_step();
+                self.free_space(event, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
                 self.change_effects(asked, Some(event), text);
                 redraw = true;
@@ -1954,6 +1963,7 @@ impl<O: Output> Studio<O> {
         self.sound_panel.choose(None);
         self.copied_effects.clear();
         self.sound_panel.can_paste = false;
+        self.sound_panel.forget_ready();
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
@@ -3081,6 +3091,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod ready_tests;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::effect_row;
 use crate::{
     drop::{self, Over, Plan, Sign},
     loader::{Added, Batch, Trouble, recordings},
-    rack,
+    rack, ready,
     sound_panel::{OWN_PITCH, PLAY},
     track_list::{Landing, place_of},
 };
@@ -315,10 +315,23 @@ impl<O: Output> Studio<O> {
         // The file that was missing brings its start, end and loop back.
         let is_back = old == Some(&file) && self.loader.trouble(&file).is_some();
         let zone = Box::new(Zone::whole(new.sound));
-        let set = Command::SetZone(track.instrument().0, Some(zone));
-        let edits = if is_back { Vec::new() } else { vec![set] };
+        let device = track.instrument().0;
+        let set = Command::SetZone(device, Some(zone));
+        let mut edits = if is_back { Vec::new() } else { vec![set] };
         self.keep_typed_names();
+        let mut records = Vec::new();
+        if let Some(found) = new.found.filter(|_| !is_back) {
+            let mut song = self.song().clone();
+            for edit in &edits {
+                song.apply(edit.clone())?;
+            }
+            if let Some((more, record)) = ready::edits(&song, device, found, true) {
+                edits.extend(more);
+                records.push((device, record));
+            }
+        }
         self.history.apply_to(None, &edits)?;
+        self.sound_panel.made_ready(records);
         self.loader.insert(file, new.data);
         self.play_new(id);
         Ok(())
@@ -330,6 +343,7 @@ impl<O: Output> Studio<O> {
         // Each track gets its id and its name after the ones before it.
         let mut song = self.song().clone();
         let (mut edits, mut first) = (Vec::new(), None);
+        let mut records = Vec::new();
         for new in &added {
             let (add, id, clip) = self.track_for(&song, Some(&new.name), |_, track| {
                 track
@@ -339,12 +353,23 @@ impl<O: Output> Studio<O> {
             });
             song.apply(add.clone())?;
             edits.push(add);
+            let device = song.track(id).map(|track| track.instrument().0);
+            if let Some((device, found)) = device.zip(new.found)
+                && let Some((more, record)) = ready::edits(&song, device, found, true)
+            {
+                for edit in &more {
+                    song.apply(edit.clone())?;
+                }
+                edits.extend(more);
+                records.push((device, record));
+            }
             first.get_or_insert((id, clip));
         }
         let Some((id, clip)) = first else {
             return Ok(());
         };
         self.history.apply_to(None, &edits)?;
+        self.sound_panel.made_ready(records);
         for Added { sound, data, .. } in added {
             self.loader.insert(sound.file, data);
         }
@@ -376,18 +401,30 @@ impl<O: Output> Studio<O> {
         // Each pad gets its ids after the ones before it.
         let mut song = self.song().clone();
         let (mut edits, mut pads) = (Vec::new(), Vec::new());
+        let mut records = Vec::new();
         for (new, note) in added.iter().zip(notes) {
             let pad = rack::sound_pad(&song, new.sound.clone(), &new.name, note, color);
             let pad_id = song.new_pad_id();
             let add = Command::AddPad(id, pad_id, Box::new(pad));
             song.apply(add.clone())?;
             edits.push(add);
+            let device = song.pad(pad_id).map(|pad| pad.instrument().0);
+            if let Some((device, found)) = device.zip(new.found)
+                && let Some((more, record)) = ready::edits(&song, device, found, false)
+            {
+                for edit in &more {
+                    song.apply(edit.clone())?;
+                }
+                edits.extend(more);
+                records.push((device, record));
+            }
             pads.push(pad_id);
         }
         let Some(first) = pads.first() else {
             return Ok(None);
         };
         self.history.apply_to(None, &edits)?;
+        self.sound_panel.made_ready(records);
         for Added { sound, data, .. } in added {
             self.loader.insert(sound.file, data);
         }
@@ -418,12 +455,27 @@ impl<O: Output> Studio<O> {
         // The file that was missing brings its start and end back.
         let is_back =
             old == Some(&new.sound.file) && self.loader.trouble(&new.sound.file).is_some();
-        let edits = if is_back {
+        let mut edits = if is_back {
             Vec::new()
         } else {
             rack::replace_sound(song, id, new.sound.clone(), &new.name)
         };
+        let mut records = Vec::new();
+        if let Some(found) = new.found.filter(|_| !is_back) {
+            let mut after = song.clone();
+            for edit in &edits {
+                after.apply(edit.clone())?;
+            }
+            let device = after.pad(id).map(|pad| pad.instrument().0);
+            if let Some(device) = device
+                && let Some((more, record)) = ready::edits(&after, device, found, false)
+            {
+                edits.extend(more);
+                records.push((device, record));
+            }
+        }
         self.history.apply_to(None, &edits)?;
+        self.sound_panel.made_ready(records);
         self.loader.insert(new.sound.file, new.data);
         self.play_new_pad(track, id);
         Ok(hats(self.song(), track, id))
