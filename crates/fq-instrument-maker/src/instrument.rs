@@ -113,7 +113,8 @@ const FADE_SECONDS: f64 = 0.002;
 pub fn part_of(audio: &LongAudio, (start, end): (usize, usize)) -> (Samples, Option<Samples>) {
     let fade = (f64::from(audio.sample_rate) * FADE_SECONDS) as usize;
     let fade = fade.min((end - start) / 2);
-    let level = |place: usize| (place as f32 + 0.5) / fade as f32;
+    // Nothing at the very end.
+    let level = |place: usize| place as f32 / fade as f32;
     let part = |side: &Samples| {
         let mut part = match side {
             Samples::Whole(samples) => Samples::Whole(samples[start..end].to_vec()),
