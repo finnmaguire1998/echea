@@ -633,7 +633,8 @@ fn the_tools_sit_beside_expand() {
         (close, 244.0),
         (close, 280.0),
         (close, 316.0),
-        (usual, 394.0),
+        // They already close up a little before Quantise goes.
+        (200.0, 394.0),
         (usual, 474.0),
     ]
     .map(width);

@@ -54,6 +54,7 @@ use crate::{
     piano_roll::{NoteAction, PianoRoll},
     rail::Rail,
     reshape_panel,
+    score::Score,
     shell::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
         START_EMPTY_WIDTH, Shell, SongMenu,
@@ -142,10 +143,11 @@ const QUANTISE_WIDTH: f32 = 70.0;
 const RESHAPE_WIDTH: f32 = 72.0;
 const STEPS_WIDTH: f32 = 56.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
-const TABS: [&str; 3] = ["Notes", "Sound", "Mixer"];
+const TABS: [&str; 4] = ["Notes", "Sound", "Mixer", "Score"];
 const NOTES: usize = 0;
 const SOUND: usize = 1;
 const MIXER: usize = 2;
+const SCORE: usize = 3;
 /// The pitch and velocity that let a new preset be heard. This is middle C.
 const TRY_SOUND: (u8, u8) = (60, 100);
 /// How often to look for news from the sound device.
@@ -226,6 +228,7 @@ struct Ids {
     show_keys: WidgetId,
     sound: Panel,
     mixer: Panel,
+    score: WidgetId,
     status: WidgetId,
     start_empty: WidgetId,
     /// Chooses the sound output.
@@ -290,6 +293,11 @@ impl Ids {
                     tools: vec![item(self.mixer_window, ICON_BUTTON_WIDTH, GAP)],
                     ..self.mixer.clone()
                 },
+                Panel {
+                    id: self.score,
+                    focus: self.score,
+                    tools: Vec::new(),
+                },
             ],
             gives_way: self.lane,
             folding_tools: [self.reshape, self.quantise],
@@ -324,6 +332,8 @@ pub struct Studio<O> {
     moves_with_key: bool,
     /// The song or the chosen part has changed since low notes were last looked at.
     crowding_stale: bool,
+    /// Score does not have the song as it is now. It gets it when it shows.
+    score_stale: bool,
     /// Where the pointer is, while it is in the window.
     pointer_at: Option<[f32; 2]>,
     /// See [`take_input_method_reset`](Self::take_input_method_reset).
@@ -547,6 +557,7 @@ impl<O: Output> Studio<O> {
                 sound_panel.insert(panel).panel()
             },
             mixer: mixer.insert(Mixer::new(&mut tree, root)).panel(),
+            score: tree.add(root, Score::new(song)),
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
             status: tree.add(root, Label::new("")),
@@ -577,6 +588,7 @@ impl<O: Output> Studio<O> {
             note_message: None,
             moves_with_key: false,
             crowding_stale: true,
+            score_stale: true,
             pointer_at: None,
             zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
@@ -726,6 +738,7 @@ impl<O: Output> Studio<O> {
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
+        self.score().set_motion(motion);
     }
 
     /// The time that the next frame shows.
@@ -754,6 +767,7 @@ impl<O: Output> Studio<O> {
         self.show_reshape();
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
+        self.show_score();
         self.tree.layout(size, text);
         if self.show_note_actions() | self.show_song_menu() | self.show_grid() | self.show_key() {
             // The menus have to shape their new items.
@@ -1774,6 +1788,7 @@ impl<O: Output> Studio<O> {
         // It may have an effect with the same id.
         self.sound_panel.choose(None);
         self.tracks.list.timeline().restart();
+        self.score().restart();
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);
         self.choose_first();
@@ -1864,6 +1879,7 @@ impl<O: Output> Studio<O> {
         self.roll().choose_clip(&song, track, clip);
         self.roll().show(&song);
         self.crowding_stale = true;
+        self.score_stale = true;
         self.show_solo(&song);
         self.tracks.list.timeline().show(&song, track, clip);
         self.tracks.list.show(&mut self.tree, &song, track);
@@ -2322,11 +2338,39 @@ impl<O: Output> Studio<O> {
     /// anything changed.
     fn show_playing(&mut self, position: Option<i64>, now: Instant) -> bool {
         let changed = self.tracks.list.timeline().set_playhead(position, now);
+        let changed = self.follow_score(position, now) || changed;
         let heard = position.is_some() && self.is_heard(self.tracks.chosen);
         let quiet = heard.then(|| self.quiet_pitches());
         let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
         let position = position.and_then(|at| clip?.times().content_at(at));
         self.roll().set_playhead(position, quiet, now) || changed
+    }
+
+    /// Tells Score where the playhead is, whichever tab shows, so that it knows what was
+    /// heard when it opens. Returns whether what shows changed.
+    fn follow_score(&mut self, position: Option<i64>, now: Instant) -> bool {
+        let cursor = self.tracks.list.timeline().cursor();
+        let (around, tempo) = (self.song().loop_range(), self.song().tempo());
+        let changed = self.score().follow(position, cursor, around, tempo, now);
+        changed && self.shell().shown_panel() == SCORE
+    }
+
+    /// Gives Score the song and what is muted, if it shows and something changed.
+    fn show_score(&mut self) {
+        if !self.score_stale || self.shell().shown_panel() != SCORE {
+            return;
+        }
+        self.score_stale = false;
+        let song = self.history.song().clone();
+        let tracks = song.tracks().map(|(id, _)| id);
+        let silent = tracks.filter(|id| !self.is_heard(*id)).collect();
+        self.score().set_silent(silent);
+        self.score().show(&song);
+    }
+
+    fn score(&mut self) -> &mut Score {
+        let score = self.tree.get_mut(self.ids.score);
+        score.expect("this widget is the score")
     }
 
     /// The pitches of the chosen track's pads that are muted, or left out by a solo.
@@ -2841,6 +2885,8 @@ mod recorded_tests;
 mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod score_tests;
 #[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]

@@ -57,7 +57,8 @@ impl Test {
 
     fn mixer_tab(&self) -> [f32; 2] {
         let tabs = self.studio.tree.rect(self.studio.ids.tabs);
-        [tabs.x + tabs.w - 14.0, tabs.y + tabs.h / 2.0]
+        // The third of four.
+        [tabs.x + tabs.w * 0.62, tabs.y + tabs.h / 2.0]
     }
 }
 
@@ -96,6 +97,8 @@ fn the_button_opens_the_mixer_in_a_window_and_the_panel_shows_what_it_did_before
 #[test]
 fn the_tab_stays_with_a_mark_and_choosing_it_brings_the_window_forward() {
     let mut t = Test::with_mixer_window();
+    // Wide enough for the tabs to have all of their space.
+    t.resize((1280.0, 800.0));
     let wide = t.studio.tree.rect(t.studio.ids.tabs).w;
     let ways: [fn(&mut Test); 3] = [
         |t| {

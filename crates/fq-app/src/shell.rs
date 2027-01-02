@@ -55,6 +55,8 @@ const DIVIDER: f32 = 8.0;
 pub const TABS: f32 = 40.0;
 /// The row of tabs is never asked to be narrower than this.
 const TABS_LEAST: f32 = 150.0;
+/// The tabs move this close together before the second of [`Parts::folding_tools`] is folded.
+const TABS_CLOSE: f32 = 200.0;
 /// With less than this, the song becomes a strip.
 const LEAST_PANEL: f32 = 280.0;
 /// How far a key moves the divider.
@@ -460,9 +462,16 @@ impl Shell {
         let stays = |tool: &&BarItem| !parts.folding_tools.contains(&tool.id);
         let stay: Vec<_> = tools.iter().filter(stays).copied().collect();
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
-        let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let mut tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let but_first = |tool: &&BarItem| tool.id != parts.folding_tools[0];
+        let most: Vec<_> = tools.iter().filter(but_first).copied().collect();
+        let beside = room - GAP - length(&most);
+        if (TABS_CLOSE..tabs.w).contains(&beside) {
+            tabs = ctx.layout_child(parts.tabs, Size::new(beside, h));
+        }
         ctx.place_child(parts.tabs, margin, top);
-        let fit = |tools: &[BarItem]| tabs.w + GAP + length(tools) <= room;
+        // Tabs that closed up to what is left can come out a hair wider.
+        let fit = |tools: &[BarItem]| tabs.w + GAP + length(tools) <= room + 0.01;
         self.folded.clear();
         for folding in parts.folding_tools {
             if !fit(&tools) {

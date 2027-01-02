@@ -84,6 +84,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
+## Score
+
+- Watch the song's notes drift by as thin lines in their tracks' colours, in a calm view to leave open while you listen. Each line firms up as its note sounds, then fades slowly.
+- The width is always 10 seconds of music, so a fast song does not rush past.
+- It rests where it is when you stop. Drums and sound files are not drawn.
+
 ## Timeline
 
 - See the whole song at a glance, with bar numbers, clips and a moving playhead.
@@ -239,7 +245,7 @@ A second app beside Echea. Its name is a working one.
 - The same box gives the name that producers usually use where ours is plainer, such as "Also called feedback". Find knows "envelope", "ADSR", "LFO", "oscillator" and "portamento" too.
 - Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.
 - See what you can do before you press: the pointer becomes a hand, a drag arrow, a text cursor or a crosshair over what takes it.
-- Switch between Notes, Sound and Mixer with ⌘1, ⌘2 and ⌘3.
+- Switch between Notes, Sound, Mixer and Score with ⌘1, ⌘2, ⌘3 and ⌘4.
 
 ## Finding things and shortcuts
 

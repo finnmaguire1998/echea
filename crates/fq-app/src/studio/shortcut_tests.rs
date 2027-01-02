@@ -198,7 +198,7 @@ fn the_help_of_a_button_follows_its_keys() {
     };
     let usual = buttons(&t).map(|(id, ..)| hint(&mut t, id));
     assert_eq!(usual[0], "Undo ⌘Z");
-    let mut letters = "jypzmrg4ibw".chars();
+    let mut letters = "jypzmrg5ibw".chars();
     for (id, name, action) in buttons(&t) {
         let letter = letters.next().unwrap();
         t.give(action, letter);

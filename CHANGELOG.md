@@ -49,6 +49,7 @@ The first version. It runs on macOS.
 - A mixer with volume, pan, mute, solo and level meters.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
+- Watch a slow drawing of the song's notes while it plays, in the Score tab.
 
 ### The app
 
