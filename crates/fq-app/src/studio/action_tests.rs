@@ -10,6 +10,7 @@ use fq_model::{DeviceId, Track as SongTrack, TrackInfo};
 use fq_ui::{finder::Finder, tree::Modifiers};
 
 use super::{tests::Test, *};
+use crate::mixer::{Asked as InStrip, Request as OfMixer};
 use crate::{
     actions::{Entry, Keys as Shortcut, all, find},
     effect_row::{Choice as Change, Request as OfRow},
@@ -280,6 +281,9 @@ fn check_every_button(t: &mut Test) {
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
+    // The arrow on a drum track's strip only changes what the Mixer shows.
+    let strips = 0..fq_model::Song::MOST_TRACKS;
+    left_out.extend(strips.map(|place| t.studio.mixer.strip(place).fold));
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);
@@ -333,6 +337,12 @@ fn check_every_button(t: &mut Test) {
             let meaning = t.studio.meaning(id, &action);
             let is_title = |(menu, item)| (id, &action) == (menu, &Action::Chosen(item));
             if titles.iter().copied().any(is_title) {
+                assert_eq!(meaning, None);
+                continue;
+            }
+            // An effect of a strip without a line of its own first offers what to do with it.
+            let asked = t.studio.mixer.respond(id, &action);
+            if let Some(OfMixer::Effect(_, InStrip::Menu(..))) = asked {
                 assert_eq!(meaning, None);
                 continue;
             }
