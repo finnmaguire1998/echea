@@ -27,7 +27,7 @@ use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::plan::{InstalledNode, Node, NodeId, RenderPlan, StereoMut};
+use crate::plan::{InstalledNode, Node, NodeId, RenderPlan, StereoMut, Timer};
 use crate::spsc::{Consumer, Producer, channel};
 use crate::workers::{Alone, Pool, WorkerHandle};
 
@@ -79,6 +79,10 @@ pub struct Engine {
     pool: Option<Pool>,
     /// See [`Controller::bad_samples`].
     bad_samples: Arc<AtomicU64>,
+    /// See [`set_timer`](Self::set_timer).
+    timer: Option<Timer>,
+    /// See [`Controller::set_timing`].
+    timing: Arc<AtomicBool>,
 }
 
 /// Sends plans to an [`Engine`]. It must not be used on the audio thread.
@@ -89,6 +93,7 @@ pub struct Controller {
     outgoing: Producer<Box<Performance>>,
     garbage: Consumer<Box<Performance>>,
     bad_samples: Arc<AtomicU64>,
+    timing: Arc<AtomicBool>,
 }
 
 /// What the controller knows about a node in the last submitted plan.
@@ -96,6 +101,8 @@ struct Live {
     slot: usize,
     /// Becomes true if the node panics.
     failed: Arc<AtomicBool>,
+    /// How long the node has run for while it was being timed.
+    spent: Arc<AtomicU64>,
 }
 
 impl Engine {
@@ -125,7 +132,10 @@ impl Engine {
         let (plans_in, plans_out) = channel(QUEUE_CAPACITY);
         let (garbage_in, garbage_out) = channel(QUEUE_CAPACITY);
         let bad_samples = Arc::new(AtomicU64::new(0));
+        let timing = Arc::new(AtomicBool::new(false));
         let engine = Engine {
+            timer: None,
+            timing: Arc::clone(&timing),
             max_frames,
             current: None,
             retired: None,
@@ -135,6 +145,7 @@ impl Engine {
             bad_samples: Arc::clone(&bad_samples),
         };
         let controller = Controller {
+            timing,
             max_frames,
             live: HashMap::new(),
             outgoing: plans_in,
@@ -151,6 +162,13 @@ impl Engine {
         if let Some(pool) = &mut self.pool {
             pool.set_alone(alone);
         }
+    }
+
+    /// Gives the engine a clock, in any unit, to time the nodes with. It is read on the
+    /// audio thread and the workers, so it must be safe there. It is only read while
+    /// [`Controller::set_timing`] is on.
+    pub fn set_timer(&mut self, clock: fn() -> u64) {
+        self.timer = Some(clock);
     }
 
     #[cfg(test)]
@@ -181,6 +199,9 @@ impl Engine {
         // `new` rules out a length of 0, which would panic.
         let left = left.chunks_mut(self.max_frames);
         let right = right.chunks_mut(self.max_frames);
+        // Relaxed: this switch stands alone.
+        let timing = self.timing.load(Ordering::Relaxed);
+        current.plan.timer = self.timer.filter(|_| timing);
         let mut bad = 0;
         for (left, right) in left.zip(right) {
             let mut block = StereoMut { left, right };
@@ -277,7 +298,7 @@ impl Controller {
         let mut added_flags = Vec::with_capacity(added.len());
         for (id, node) in added {
             let node = InstalledNode::new(node);
-            added_flags.push((id, node.failed()));
+            added_flags.push((id, (node.failed(), node.spent())));
             nodes[slots[&id]] = Some(node);
         }
         let next = Box::new(Performance {
@@ -300,12 +321,20 @@ impl Controller {
             });
         }
         // Nodes that this plan leaves out are forgotten here.
-        let mut flags: HashMap<_, _> = self.live.drain().map(|(id, l)| (id, l.failed)).collect();
+        let old = self.live.drain();
+        let mut flags: HashMap<_, _> = old.map(|(id, l)| (id, (l.failed, l.spent))).collect();
         flags.extend(added_flags);
         let live = slots.into_iter().filter_map(|(id, slot)| {
             // `check` made sure that every node is either new or in the last plan.
-            let failed = flags.remove(&id)?;
-            Some((id, Live { slot, failed }))
+            let (failed, spent) = flags.remove(&id)?;
+            Some((
+                id,
+                Live {
+                    slot,
+                    failed,
+                    spent,
+                },
+            ))
         });
         self.live = live.collect();
         Ok(())
@@ -337,6 +366,21 @@ impl Controller {
             .ids()
             .find(|id| !self.live.contains_key(id) && !new.contains(id));
         missing.map_or(Ok(()), |id| Err(SubmitErrorReason::MissingNode(id)))
+    }
+
+    /// Starts or stops timing how long each node runs for. This needs a clock from
+    /// [`Engine::set_timer`].
+    pub fn set_timing(&mut self, on: bool) {
+        // Relaxed: this switch stands alone.
+        self.timing.store(on, Ordering::Relaxed);
+    }
+
+    /// How long this node has run for since the last call, while timing was on, in the
+    /// clock's unit. 0 for a node that is not in the last submitted plan.
+    pub fn take_time(&mut self, id: NodeId) -> u64 {
+        // Relaxed: each number stands alone.
+        let live = self.live.get(&id);
+        live.map_or(0, |live| live.spent.swap(0, Ordering::Relaxed))
     }
 
     /// A node that panicked and has been silent since, if there is one. Adding a
@@ -782,6 +826,31 @@ pub(crate) mod tests {
         assert_eq!(Arc::strong_count(&alive), 2);
         drop((engine, control));
         assert_eq!(Arc::strong_count(&alive), 1);
+    }
+
+    #[test]
+    fn nodes_are_timed_only_while_asked() {
+        fn clock() -> u64 {
+            static NOW: AtomicU64 = AtomicU64::new(0);
+            NOW.fetch_add(1, Ordering::Relaxed)
+        }
+        let (mut engine, mut control) = Engine::new(4);
+        engine.set_timer(clock);
+        control.submit(solo(A, 4), vec![(A, counter())]).unwrap();
+        let (mut left, mut right) = ([0.0; 8], [0.0; 8]);
+        engine.render(&mut left, &mut right);
+        assert_eq!(control.take_time(A), 0);
+
+        control.set_timing(true);
+        engine.render(&mut left, &mut right);
+        // Two blocks, each one tick of this clock long.
+        assert_eq!(control.take_time(A), 2);
+        assert_eq!(control.take_time(A), 0);
+        assert_eq!(control.take_time(B), 0);
+
+        control.set_timing(false);
+        engine.render(&mut left, &mut right);
+        assert_eq!(control.take_time(A), 0);
     }
 
     #[test]

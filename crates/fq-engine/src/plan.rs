@@ -12,7 +12,7 @@ use std::mem::{self, MaybeUninit};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// Identifies a node for as long as it exists, across any number of plans.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -98,7 +98,12 @@ pub(crate) struct InstalledNode {
     /// The controller has a copy. It belongs to this node and not to its id, so a
     /// new node under the same id starts afresh.
     failed: Arc<AtomicBool>,
+    /// How long it has run for while it was being timed. The controller has a copy.
+    spent: Arc<AtomicU64>,
 }
+
+/// A clock for timing nodes. It runs on the audio thread, so it must be safe there.
+pub(crate) type Timer = fn() -> u64;
 
 impl InstalledNode {
     pub(crate) fn new(node: Box<dyn Node>) -> Self {
@@ -106,6 +111,7 @@ impl InstalledNode {
             node,
             panic: None,
             failed: Arc::new(AtomicBool::new(false)),
+            spent: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -116,6 +122,28 @@ impl InstalledNode {
     /// Becomes true if the node panics.
     pub(crate) fn failed(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.failed)
+    }
+
+    /// How long it has run for while it was being timed.
+    pub(crate) fn spent(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.spent)
+    }
+
+    /// As [`process`](Self::process), adding how long that took if there is a timer.
+    fn process_timed(
+        &mut self,
+        inputs: &[Stereo<'_>],
+        output: StereoMut<'_>,
+        timer: Option<Timer>,
+    ) {
+        let Some(now) = timer else {
+            return self.process(inputs, output);
+        };
+        let start = now();
+        self.process(inputs, output);
+        // Relaxed: this number stands alone.
+        self.spent
+            .fetch_add(now().saturating_sub(start), Ordering::Relaxed);
     }
 
     /// Runs the node, or fills `output` with silence if it panics now or has done so
@@ -183,6 +211,8 @@ pub struct RenderPlan {
     /// The slot to listen to.
     output: usize,
     max_frames: usize,
+    /// Set by the engine while it times the nodes.
+    pub(crate) timer: Option<Timer>,
 }
 
 struct Step {
@@ -310,6 +340,7 @@ pub fn compile(spec: &GraphSpec, max_frames: usize) -> Result<RenderPlan, Compil
         sources,
     });
     Ok(RenderPlan {
+        timer: None,
         steps,
         schedule,
         output: slots[output],
@@ -335,6 +366,7 @@ impl RenderPlan {
     /// would cause silence rather than a panic.
     pub(crate) fn render(&mut self, nodes: &mut [Option<InstalledNode>], output: StereoMut<'_>) {
         let frames = output.len();
+        let timer = self.timer;
         for (slot, node) in nodes.iter_mut().enumerate() {
             let Some((earlier, rest)) = self.steps.split_at_mut_checked(slot) else {
                 break;
@@ -347,7 +379,7 @@ impl RenderPlan {
             };
             let inputs = step.inputs.iter();
             let inputs = inputs.filter_map(|&input| earlier.get(input)?.buffer.get(frames));
-            node.process(step.input_list.fill(inputs), buffer);
+            node.process_timed(step.input_list.fill(inputs), buffer, timer);
         }
         self.copy_output(output);
     }
@@ -392,6 +424,7 @@ impl RenderPlan {
             nodes: nodes.as_mut_ptr(),
             schedule: &raw const *self.schedule,
             frames,
+            timer: self.timer,
         }
     }
 }
@@ -405,6 +438,7 @@ pub(crate) struct SharedBlock {
     count: usize,
     schedule: *const Schedule,
     frames: usize,
+    timer: Option<Timer>,
 }
 
 impl SharedBlock {
@@ -456,7 +490,7 @@ impl SharedBlock {
             let buffer = unsafe { &(*self.steps.add(input)).buffer };
             buffer.get(self.frames)
         });
-        node.process(input_list.fill(inputs), output);
+        node.process_timed(input_list.fill(inputs), output, self.timer);
     }
 }
 

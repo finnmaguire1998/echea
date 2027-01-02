@@ -62,6 +62,11 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Mute a track.
+- Turn a track into sound with "Bounce to sound": a new track of sound goes below it, and the first is muted. In Find there is also a bounce without its effects.
+- Freeze a track that is heavy to play. It plays as one sound file until you unfreeze it, and comes back exactly as it was. Its row says when it is out of date, and "Freeze again" brings it up to date.
+- Turn a track into an instrument that plays its sound from the keyboard, or turn a track that plays one file into the first pad of a new drum track.
+- "Join clips" makes chosen clips of one track into one. "Paste as sound" puts what copied clips sounded like on another track.
+- If the Mac can't keep up, the status line names the heaviest track, with a button to freeze it.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
 - A click, or Up and Down, tries a sound on the chosen track. Return keeps it, as one step to undo, and Escape brings back the first one, with your changes to it. Carrying on with anything else keeps it too.

@@ -87,6 +87,7 @@ mod checking;
 #[cfg(test)]
 mod chord_tests;
 mod context;
+mod overload;
 mod share;
 pub use share::Share;
 mod dropping;
@@ -536,6 +537,7 @@ pub struct Studio<O> {
     /// An email to open, until the window takes it.
     mail: Option<String>,
     sharing: share::Sharing,
+    overload: overload::Overload,
     /// A sound that is being made from a track.
     render: Option<bounce::Render>,
 }
@@ -795,6 +797,7 @@ impl<O: Output> Studio<O> {
             has_address: crate::feedback::has_address(),
             mail: None,
             sharing: share::Sharing::default(),
+            overload: overload::Overload::default(),
             render: None,
         };
         if files_tab {
@@ -1225,6 +1228,12 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            // The status line's button is "Freeze" after an overload.
+            if let Some(track) = self.freeze_pressed(id, &action) {
+                self.freeze(track);
+                redraw = true;
+                continue;
+            }
             if let Some(meaning) = self.meaning(id, &action) {
                 redraw |= self.press(id, meaning, event, text);
                 if self.sound_panel.is_tool(id) {
@@ -1593,6 +1602,7 @@ impl<O: Output> Studio<O> {
             self.song_ended();
         }
         self.follow_missing_output();
+        self.follow_overload(Instant::now());
         let loaded = self.follow_loader();
         let listed = self.follow_library();
         let listed = self.follow_preview() || listed;
@@ -2686,10 +2696,16 @@ impl<O: Output> Studio<O> {
                 "Drag a note or its edge. Right-click for more, or Option-right-click to cut it."
             }
         };
-        let offered = self.offers_share(status);
+        let button = self.offers_freeze(status);
+        let freeze = button.is_some();
+        let offered = freeze || self.offers_share(status);
         let label = self.tree.get_mut::<Label>(self.ids.status);
         changed |= label.expect("this widget is a label").set(status);
+        self.overload.button = button;
         self.shell().set_share(offered);
+        let share = self.tree.get_mut::<Button>(self.ids.share);
+        let label = if freeze { "Freeze" } else { "Share" };
+        changed |= share.expect("this widget is a button").set_label(label);
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();
         changed |= self.song_menu().show(name, !saved);

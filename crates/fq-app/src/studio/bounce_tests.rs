@@ -235,3 +235,55 @@ fn a_track_of_sound_cannot_be_frozen() {
     assert!(t.the_track(1).frozen().is_none());
     assert!(t.studio.render.is_none());
 }
+
+/// A second track with nothing on it, and one note held on the first.
+fn two_tracks(folder: &Folder) -> Test {
+    let mut t = start(folder);
+    t.bounce_act(ActionId::AddTrack(Track::SYNTH));
+    t.studio.update();
+    t
+}
+
+/// The sound has had this many gaps in all, and this is what happens next.
+fn overload(t: &mut Test, gaps: u64, now: Instant) {
+    t.device.0.borrow_mut().stats.late_callbacks = gaps;
+    t.studio.sound.output_mut().catch_up();
+    t.studio.follow_overload(now);
+}
+
+#[test]
+fn an_overload_names_the_heaviest_track_and_offers_to_freeze_it() {
+    let folder = Folder::new();
+    let mut t = two_tracks(&folder);
+    let heavy = t.track_ids()[0];
+    t.bounce_act(ActionId::Play);
+    t.studio.update();
+    t.device.record(4_800);
+    t.studio.update();
+    let start = Instant::now();
+    overload(&mut t, 1, start);
+    t.device.record(48_000);
+    overload(&mut t, 2, start + Duration::from_millis(600));
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(t.status(), "Overloaded. “Track 1” is the heaviest track.");
+    t.click_on(t.studio.ids.share);
+    t.wait_for_render();
+    assert!(t.studio.song().track(heavy).unwrap().frozen().is_some());
+}
+
+#[test]
+fn one_gap_alone_names_no_track() {
+    let folder = Folder::new();
+    let mut t = two_tracks(&folder);
+    t.bounce_act(ActionId::Play);
+    t.studio.update();
+    t.device.record(4_800);
+    t.studio.update();
+    let start = Instant::now();
+    overload(&mut t, 1, start);
+    t.device.record(48_000);
+    overload(&mut t, 1, start + Duration::from_millis(600));
+    t.studio.refresh();
+    assert!(!t.status().starts_with("Overloaded."));
+}

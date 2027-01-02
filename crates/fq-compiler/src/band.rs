@@ -871,6 +871,28 @@ impl Band {
     }
 
     /// What a fault has silenced, if anything. The worst comes first.
+    /// Starts or stops timing the tracks, to find the heaviest one. See
+    /// [`take_costs`](Self::take_costs).
+    pub fn set_timing(&mut self, on: bool) {
+        self.controller.set_timing(on);
+    }
+
+    /// How long each track's instrument and effects have run for since the last call,
+    /// while timing was on. The unit is that of the engine's clock.
+    pub fn take_costs(&mut self) -> Vec<(TrackId, u64)> {
+        let mut costs = Vec::new();
+        for member in &self.members {
+            let Some(track) = member.track else { continue };
+            if member.leaving || member.audition {
+                continue;
+            }
+            let stops = member.stops(&[], true);
+            let cost = stops.iter().map(|stop| self.controller.take_time(stop.id));
+            costs.push((track, cost.sum()));
+        }
+        costs
+    }
+
     pub fn fault(&self) -> Option<Fault> {
         if [CONDUCTOR, MAIN]
             .iter()

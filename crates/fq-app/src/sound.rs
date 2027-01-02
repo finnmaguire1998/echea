@@ -493,6 +493,21 @@ impl<O: Output> Sound<O> {
         self.output.stats()
     }
 
+    /// Starts or stops timing the tracks. Returns whether there is anything to time.
+    pub fn set_timing(&mut self, on: bool) -> bool {
+        let link = self.link.as_mut();
+        link.is_some_and(|link| {
+            link.band.set_timing(on);
+            true
+        })
+    }
+
+    /// How long each track has taken since the last call, while timing was on.
+    pub fn take_costs(&mut self) -> Vec<(TrackId, u64)> {
+        let link = self.link.as_mut();
+        link.map_or_else(Vec::new, |link| link.band.take_costs())
+    }
+
     /// Where this song was when it last stopped, if it has played.
     pub fn stopped_at(&self) -> Option<i64> {
         self.stopped_at
@@ -1756,6 +1771,7 @@ fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
             NEW_INSTRUMENT,
             crew.as_ref().map(Crew::hire).unwrap_or_default(),
         );
+        engine.set_timer(now_nanos);
         engine.set_alone(Alone {
             clock: now_nanos,
             nanos_per_frame: ALONE * 1e9 / f64::from(config.sample_rate),

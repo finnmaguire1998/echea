@@ -19,6 +19,7 @@ The first version. It runs on macOS.
 - Drop in MIDI files, and save a clip or a whole song as one.
 - Keep a song's words with it, tap each line in as it plays, and read them large as it goes.
 - Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
+- Bounce, freeze and join tracks and clips, paste what copied parts sounded like, and freeze the heaviest track when the Mac is overloaded.
 
 ### Instruments and sounds
 

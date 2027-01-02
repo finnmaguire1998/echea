@@ -75,6 +75,16 @@ impl Button {
         }
     }
 
+    /// Changes the word on it. Returns whether that was a change.
+    pub fn set_label(&mut self, label: &str) -> bool {
+        if self.label == label {
+            return false;
+        }
+        label.clone_into(&mut self.label);
+        self.shaped = None;
+        true
+    }
+
     /// Shows that something is on. A word gets the accent behind it, and an icon a quiet box.
     pub fn primary(mut self) -> Self {
         self.primary = true;

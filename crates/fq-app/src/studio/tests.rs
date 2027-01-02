@@ -42,6 +42,7 @@ pub struct Device {
     pub events: VecDeque<AudioEvent>,
     /// Every output that it was told to use.
     pub chosen: Vec<Option<OutputId>>,
+    pub stats: StreamStats,
 }
 
 impl Device {
@@ -87,7 +88,7 @@ impl AudioOutput for FakeOutput {
     }
 
     fn stats(&self) -> StreamStats {
-        StreamStats::default()
+        self.0.borrow().stats
     }
 
     fn choose(&mut self, output: Option<OutputId>) {
