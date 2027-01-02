@@ -788,7 +788,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 8] = [
+const OTHERS: [(usize, &[&str], &str, &str); 9] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -837,6 +837,12 @@ const OTHERS: [(usize, &[&str], &str, &str); 8] = [
         &["Add an equaliser", "equaliser", "harsh", "bell", "notch"],
         "Equaliser",
         "freequency.equaliser",
+    ),
+    (
+        9,
+        &["Add Soften S", "de-esser", "deesser", "sibilance"],
+        "Soften S",
+        "freequency.soften_s",
     ),
 ];
 
@@ -888,9 +894,12 @@ fn each_control_of_the_other_effects_works() {
             t.add_kind(EFFECTS[item].1, by);
             let device = fq_devices::create(kind).unwrap().descriptor();
             let shown: Vec<_> = t.studio.sound_panel.controls().map(|(_, p)| p.id).collect();
-            // A compressor's Listen is a button, which songs never store.
-            let listen =
-                (kind == fq_devices::compressor::ID).then_some(fq_devices::compressor::LISTEN);
+            // What lets people hear only a part is a button, which songs never store.
+            let listen = match kind {
+                fq_devices::compressor::ID => Some(fq_devices::compressor::LISTEN),
+                fq_devices::soften_s::ID => Some(fq_devices::soften_s::HEAR_WHAT_GOES),
+                _ => None,
+            };
             let parameters = device.parameters.iter().map(|p| p.id);
             let expected: Vec<_> = parameters.filter(|id| Some(*id) != listen).collect();
             assert_eq!(shown, expected);

@@ -7,7 +7,7 @@ use fq_engine::device::ParameterId;
 
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
-use crate::{compressor, crush, drive, echo, filter, reverb, tone, utility};
+use crate::{compressor, crush, drive, echo, filter, reverb, soften_s, tone, utility};
 
 #[derive(Debug)]
 pub struct EffectPreset {
@@ -374,6 +374,20 @@ const COMPRESSOR: &[EffectPreset] = &[
     ),
 ];
 
+const SOFTEN_S: &[EffectPreset] = &[
+    preset(1, "High voice", &[]),
+    preset(2, "Low voice", &[(soften_s::WHERE, 4_500.0)]),
+    preset(
+        3,
+        "Cymbals",
+        &[
+            (soften_s::AMOUNT, 4.0),
+            (soften_s::WHERE, 8_000.0),
+            (soften_s::SENSITIVE, 60.0),
+        ],
+    ),
+];
+
 /// The settings of this type of effect, in the order to show them. The first is how a new one
 /// starts. Empty for anything that is not an effect of this version.
 pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
@@ -387,6 +401,7 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         crush::ID => CRUSH,
         drive::ID => DRIVE,
         compressor::ID => COMPRESSOR,
+        soften_s::ID => SOFTEN_S,
         _ => &[],
     }
 }

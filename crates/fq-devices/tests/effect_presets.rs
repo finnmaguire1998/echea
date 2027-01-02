@@ -9,10 +9,10 @@ use std::thread;
 use common::{RATE, noise, prepare, run, sine};
 use fq_devices::effect_presets::{EffectPreset, effect_presets};
 use fq_devices::{
-    compressor, create, crush, drive, echo, equaliser, filter, reverb, tone, utility,
+    compressor, create, crush, drive, echo, equaliser, filter, reverb, soften_s, tone, utility,
 };
 
-const EFFECTS: [&str; 9] = [
+const EFFECTS: [&str; 10] = [
     echo::ID,
     filter::ID,
     utility::ID,
@@ -22,13 +22,16 @@ const EFFECTS: [&str; 9] = [
     crush::ID,
     drive::ID,
     compressor::ID,
+    soften_s::ID,
 ];
 
 #[test]
 fn every_effect_has_about_five_and_the_first_is_how_it_starts() {
     for kind in EFFECTS {
         let presets = effect_presets(kind);
-        assert!((5..=6).contains(&presets.len()), "{kind}");
+        // Soften S does one thing, so it needs fewer.
+        let fewest = if kind == soften_s::ID { 3 } else { 5 };
+        assert!((fewest..=6).contains(&presets.len()), "{kind}");
         assert!(presets[0].values.is_empty(), "{kind}");
         for (i, preset) in presets.iter().enumerate() {
             assert!(!preset.name.is_empty());

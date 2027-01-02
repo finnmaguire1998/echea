@@ -11,7 +11,7 @@ use fq_devices::{
     drum::DrumKind,
     drum_kit, echo, equaliser, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
-    reverb, tone, utility,
+    reverb, soften_s, tone, utility,
 };
 use fq_model::Scale;
 use fq_model::{DeviceId, Track as SongTrack, TrackId};
@@ -405,6 +405,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
         AddEffect(equaliser::ID),
+        AddEffect(soften_s::ID),
         AddEffect(arpeggiator::ID),
         PasteEffect,
         ShowInstrument,
@@ -567,8 +568,10 @@ impl ActionId {
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
             Self::AddEffect(kind) if kind == equaliser::ID => "effects.add_equaliser",
+            Self::AddEffect(kind) if kind == soften_s::ID => "effects.add_soften_s",
             // It needs a permanent id of its own here.
             Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
+            // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
@@ -874,6 +877,9 @@ impl ActionId {
             }
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == soften_s::ID => {
+                "de-esser deesser sibilance harsh sharp voice vocal fx"
             }
             Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
@@ -1610,6 +1616,7 @@ mod tests {
             "effects.add_drive",
             "effects.add_compressor",
             "effects.add_equaliser",
+            "effects.add_soften_s",
             "effects.add_arpeggiator",
             "effects.paste",
             "effects.show_instrument",

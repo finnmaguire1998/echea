@@ -237,6 +237,7 @@ A second app beside Echea. Its name is a working one.
 - **Utility:** level, width and keeping the bass in the middle.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
 - **Equaliser:** draw how loud each part of a sound is, from the lowest to the highest. Double-click the picture to add a point, up to eight, and drag it. Scroll over a point to make it wider or narrower. Each point has one of six types, and a sentence says what it does. Press Listen to hear only the part that the chosen point is about.
+- **Soften S:** calms sharp S and T sounds in a voice, only while they last. Its picture marks each sharp moment of the last two seconds. Set how far to turn them down, where the sharp sounds start and how sharp a sound must be, and press "Hear what goes" to hear only what is taken away.
 - **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.

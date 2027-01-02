@@ -1,4 +1,4 @@
-//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive and Compressor take for a block of 256 samples at 48 kHz.
+//! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor and Soften S take for a block of 256 samples at 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -10,7 +10,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use fq_devices::{compressor, crush, drive, equaliser, filter, reverb, tone, utility};
+use fq_devices::{compressor, crush, drive, equaliser, filter, reverb, soften_s, tone, utility};
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
     Transport,
@@ -87,6 +87,12 @@ fn main() {
         (compressor::LEVEL, [-24.0, 24.0]),
         (compressor::LISTEN, [0.0, 1.0]),
     ];
+    let soften_s_values = [
+        (soften_s::AMOUNT, [0.0, 12.0]),
+        (soften_s::WHERE, [3_000.0, 10_000.0]),
+        (soften_s::SENSITIVE, [0.0, 100.0]),
+        (soften_s::HEAR_WHAT_GOES, [0.0, 1.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -144,6 +150,17 @@ fn main() {
                 &format!("Compressor, {name}, {watched}"),
                 &mut device,
                 compressor_values,
+                moving,
+            );
+            // The sound here is not sharp, but at its most sensitive it acts all the time.
+            let mut device = soften_s::SoftenS::with_values(&[(soften_s::SENSITIVE, 100.0)]);
+            if let Some(readings) = device.readings() {
+                readings.watch(watched == "watched");
+            }
+            measure(
+                &format!("Soften S, {name}, {watched}"),
+                &mut device,
+                soften_s_values,
                 moving,
             );
         }

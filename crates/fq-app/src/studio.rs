@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
-use fq_devices::{compressor, drum_kit, sampler};
+use fq_devices::{drum_kit, sampler};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
@@ -1150,9 +1150,9 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
-            let compressor = self.sound_panel.compressor_press(&self.tree, id, &action);
-            if let Some((effect, press)) = compressor {
-                self.press_compressor(effect, press);
+            let pressed = self.sound_panel.effect_press(&self.tree, id, &action);
+            if let Some((effect, press)) = pressed {
+                self.press_effect(effect, press);
                 redraw = true;
                 // The keyboard stays where it is. Giving it back would bring the
                 // instrument's card into view, and take this one away.
@@ -1565,13 +1565,13 @@ impl<O: Output> Studio<O> {
         heard || listens || mixed
     }
 
-    /// Does what a button of a compressor's card asks for.
-    fn press_compressor(&mut self, effect: DeviceId, press: Press) {
+    /// Does what a button of a compressor's card, or of Soften S's, asks for.
+    fn press_effect(&mut self, effect: DeviceId, press: Press) {
         match press {
-            Press::Listen => {
+            Press::Listen(control) => {
                 let listen = Listen {
                     effect,
-                    control: ControlId(compressor::LISTEN.0),
+                    control: ControlId(control.0),
                     value: 1.0,
                 };
                 // Pressed again, it stops.
@@ -3122,6 +3122,8 @@ mod set_take_tests;
 mod share_tests;
 #[cfg(test)]
 mod shortcut_tests;
+#[cfg(test)]
+mod soften_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]

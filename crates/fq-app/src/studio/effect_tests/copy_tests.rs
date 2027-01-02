@@ -57,17 +57,14 @@ impl Test {
     /// Chooses "Paste effect", the last item of "+ Effect".
     fn paste_from_add(&mut self, by: By) {
         let add = self.studio.sound_panel.adds(echo::ID).0;
-        self.press_it(add, by);
-        let (_, popup) = self.studio.tree.popup().expect("the menu is open");
         match by {
             Mouse => {
-                let point = [popup.x + 20.0, popup.y + popup.h - 17.0];
-                // A long menu has to scroll to its last item.
-                let delta = [0.0, 1_000.0];
-                self.send(Event::Scroll { point, delta });
-                self.drag(point, point);
+                let menu = self.studio.tree.get::<MenuButton>(add).unwrap();
+                let last = menu.items().len() - 1;
+                self.pick(add, last, by);
             }
             Keyboard => {
+                self.press_it(add, by);
                 self.key(Key::End);
                 self.key(Key::Enter);
             }
