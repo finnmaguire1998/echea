@@ -31,7 +31,7 @@ const ABOUT: &str = "pack.json";
 /// The file whose lock says that an app is changing the packs.
 const LOCK: &str = ".lock";
 /// How the names of what is only there while the packs are changed begin.
-const LEFT_OVER: [&str; 4] = [".adding-", ".old-", ".download-", ".packs.json"];
+const LEFT_OVER: [&str; 5] = [".adding-", ".old-", ".gone-", ".download-", ".packs.json"];
 
 /// An added pack.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -523,8 +523,111 @@ pub fn clear_leftovers(folder: &Path) {
         return;
     };
     for one in leftovers() {
+        let name = one.file_name();
+        if let Some(id) = name.to_str().and_then(|name| name.strip_prefix(".old-")) {
+            recover(folder, id);
+        }
+    }
+    for one in leftovers() {
         let _ = fs::remove_dir_all(one.path()).or_else(|_| fs::remove_file(one.path()));
     }
+}
+
+/// Puts back the earlier version of a pack, if an app stopped after moving it aside and
+/// before the new one was in its place.
+fn recover(folder: &Path, id: &str) {
+    let (place, old) = (folder.join(id), folder.join(format!(".old-{id}")));
+    // Only a whole pack has its index.
+    if is_good_name(id) && !place.exists() && old.join(INDEX).is_file() {
+        let _ = fs::rename(old, place);
+    }
+}
+
+/// One recording of an instrument that someone made.
+pub struct OwnZone {
+    /// A WAV file.
+    pub sound: Vec<u8>,
+    pub key: u8,
+    pub soft: bool,
+    pub cents: f32,
+    pub gain: f32,
+}
+
+/// The folder of the instrument inside its pack.
+const OWN_INSTRUMENT: &str = "instrument";
+/// How long a note of one fades, in seconds, which is what a new recorded instrument has.
+const OWN_RELEASE: f32 = 0.35;
+
+/// Adds an instrument that someone made, as a pack of its own under `id`, in the place of
+/// its earlier version. `check` is as for [`install`]. Waits while another app changes the
+/// packs.
+pub fn install_own(
+    folder: &Path,
+    id: &str,
+    name: &str,
+    group: &str,
+    zones: Vec<OwnZone>,
+    check: impl Fn(&[u8]) -> Option<(u32, u64)>,
+) -> Result<Pack, PackError> {
+    #[derive(Serialize)]
+    struct Line {
+        file: String,
+        key: u8,
+        w: &'static str,
+        cents: f32,
+        gain: f32,
+    }
+    #[derive(Serialize)]
+    struct OwnMap<'a> {
+        name: &'a str,
+        group: &'a str,
+        plays_on: bool,
+        release: f32,
+        zones: Vec<Line>,
+    }
+    let mut files = Vec::with_capacity(zones.len() + 1);
+    let mut lines = Vec::with_capacity(zones.len());
+    for (number, zone) in zones.into_iter().enumerate() {
+        let file = format!("{number:03}.wav");
+        files.push((format!("{OWN_INSTRUMENT}/{file}"), zone.sound));
+        lines.push(Line {
+            file,
+            key: zone.key,
+            w: if zone.soft { "soft" } else { "loud" },
+            cents: zone.cents,
+            gain: zone.gain,
+        });
+    }
+    let map = OwnMap {
+        name,
+        group,
+        plays_on: false,
+        release: OWN_RELEASE,
+        zones: lines,
+    };
+    let map = serde_json::to_vec(&map).map_err(|_| PackError::Damaged)?;
+    files.push((format!("{OWN_INSTRUMENT}/map.json"), map));
+    let files: Vec<_> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    install(&mut io::Cursor::new(zip(&files)), id, folder, check)
+}
+
+/// What tells whether the packs in a folder have changed: for each, its name, and when and
+/// how long its index was written. It only looks, so it takes very little time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stamp(Vec<(std::ffi::OsString, Option<std::time::SystemTime>, u64)>);
+
+pub fn stamp(folder: &Path) -> Stamp {
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut all: Vec<_> = all
+        .filter_map(|one| {
+            let about = fs::metadata(one.path().join(INDEX)).ok()?;
+            let name = one.file_name();
+            let hidden = name.to_string_lossy().starts_with('.');
+            (!hidden).then(|| (name, about.modified().ok(), about.len()))
+        })
+        .collect();
+    all.sort();
+    Stamp(all)
 }
 
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -536,6 +639,7 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Puts the new folder where the pack goes. The old one stays if that fails.
 fn replace(new: &Path, folder: &Path, id: &str) -> io::Result<()> {
     let (place, old) = (folder.join(id), folder.join(format!(".old-{id}")));
+    recover(folder, id);
     let _ = fs::remove_dir_all(&old);
     let had = place.exists();
     if had {
@@ -648,7 +752,8 @@ pub fn remove(folder: &Path, id: &str) -> io::Result<()> {
     let Some(_changes) = Changes::wait(folder, &AtomicBool::new(false))? else {
         return Err(io::ErrorKind::Interrupted.into());
     };
-    let old = folder.join(format!(".old-{id}"));
+    // Not ".old-", which would be put back if this stopped halfway.
+    let old = folder.join(format!(".gone-{id}"));
     let _ = fs::remove_dir_all(&old);
     match fs::rename(folder.join(id), &old) {
         // Another app has already taken it away.
@@ -657,11 +762,12 @@ pub fn remove(folder: &Path, id: &str) -> io::Result<()> {
     }
 }
 
-/// A zip without compression, for tests.
+/// A zip without compression.
 #[doc(hidden)]
-pub fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+pub fn zip<B: AsRef<[u8]>>(files: &[(&str, B)]) -> Vec<u8> {
     let (mut out, mut directory) = (Vec::new(), Vec::new());
     for (name, bytes) in files {
+        let bytes = bytes.as_ref();
         let at = out.len() as u32;
         let (crc, size) = (crc32(bytes), bytes.len() as u32);
         let lengths = [crc, size, size].map(u32::to_le_bytes).concat();
@@ -989,5 +1095,66 @@ mod tests {
             None
         );
         assert!(plays("0.0.0", "0.0.0") && plays("0.1.0", "0.2.0") && !plays("0.10.0", "0.9.0"));
+    }
+
+    fn own(folder: &Folder, cents: f32) -> Result<Pack, PackError> {
+        let zone = OwnZone {
+            sound: b"sound".to_vec(),
+            key: 61,
+            soft: true,
+            cents,
+            gain: -1.5,
+        };
+        install_own(&folder.0, "my-1", "Neat upright", "Keys", vec![zone], check)
+    }
+
+    #[test]
+    fn an_own_instrument_is_updated_and_never_added_twice() {
+        let folder = Folder::new();
+        own(&folder, 1.0).unwrap();
+        let before = stamp(&folder.0);
+        assert_eq!(before, stamp(&folder.0));
+        own(&folder, 2.5).unwrap();
+        assert_ne!(before, stamp(&folder.0));
+        let all = installed(&folder.0);
+        assert_eq!(all.len(), 1);
+        let one = &all[0].instruments[0];
+        assert_eq!(
+            (one.name.as_str(), one.group.as_str()),
+            ("Neat upright", "Keys")
+        );
+        assert_eq!((one.plays_on, one.release), (Some(false), Some(0.35)));
+        let zone = &one.zones[0];
+        assert_eq!(
+            (zone.key, zone.soft, zone.cents, zone.gain),
+            (61, true, 2.5, -1.5)
+        );
+    }
+
+    #[test]
+    fn an_app_that_stops_halfway_leaves_the_earlier_version() {
+        let folder = Folder::new();
+        own(&folder, 1.0).unwrap();
+        // As if it stopped between the two moves.
+        fs::rename(folder.0.join("my-1"), folder.0.join(".old-my-1")).unwrap();
+        fs::create_dir(folder.0.join(".adding-my-1")).unwrap();
+        clear_leftovers(&folder.0);
+        assert_eq!(folder.names(), ["my-1"]);
+        assert_eq!(installed(&folder.0)[0].instruments[0].zones[0].cents, 1.0);
+        // The next version does not delete it first either.
+        fs::rename(folder.0.join("my-1"), folder.0.join(".old-my-1")).unwrap();
+        let failed = install_own(&folder.0, "my-1", "x", "Keys", Vec::new(), check);
+        assert!(failed.is_err());
+        own(&folder, 3.0).unwrap();
+        assert_eq!(folder.names(), ["my-1"]);
+    }
+
+    #[test]
+    fn a_removed_pack_is_not_put_back() {
+        let folder = Folder::new();
+        own(&folder, 1.0).unwrap();
+        fs::rename(folder.0.join("my-1"), folder.0.join(".gone-my-1")).unwrap();
+        clear_leftovers(&folder.0);
+        assert!(folder.names().is_empty());
     }
 }

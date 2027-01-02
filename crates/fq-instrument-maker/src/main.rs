@@ -8,6 +8,7 @@ mod loader;
 mod menus;
 mod player;
 mod project;
+mod publish;
 mod screen;
 #[cfg(test)]
 mod testing;
@@ -367,9 +368,7 @@ impl ApplicationHandler<Message> for App {
         match message {
             #[cfg(target_os = "macos")]
             Message::Menu(id) => {
-                if let Some(choice) = screen::Choice::ALL.get(id)
-                    && self.screen.choose(*choice)
-                {
+                if self.screen.choose_item(id) {
                     self.redraw();
                 }
                 self.choose_files();
@@ -435,7 +434,11 @@ impl ApplicationHandler<Message> for App {
 
 fn run() -> Result<(), String> {
     let started = Instant::now();
-    let real = || dialogs::data_folder().map(|folder: PathBuf| folder.join(FOLDER));
+    let mut own = false;
+    let real = || {
+        own = true;
+        dialogs::data_folder().map(|folder: PathBuf| folder.join(FOLDER))
+    };
     let options = Options::read(std::env::args_os().skip(1), &[], real)?;
     let event_loop = EventLoop::<Message>::with_user_event()
         .build()
@@ -445,7 +448,16 @@ fn run() -> Result<(), String> {
     // Waking only fails when the app is closing.
     let wake = move || drop(wake.send_event(Message::Sound));
     let output = OutputControl::with_wake(SystemOutput::new(), wake);
-    let screen = Screen::new(options.folder.as_deref(), Box::new(output));
+    let mut screen = Screen::new(options.folder.as_deref(), Box::new(output));
+    // Where Echea looks. A trial run keeps them in its own folder, as Echea's does.
+    let library = if own {
+        dialogs::library_folder().map(|library| library.join("Packs"))
+    } else {
+        options.folder.as_ref().map(|folder| folder.join("Sounds"))
+    };
+    if let Some(library) = library {
+        screen.set_library(library);
+    }
     let mut app = App {
         started,
         smoke_test: options.smoke_test,

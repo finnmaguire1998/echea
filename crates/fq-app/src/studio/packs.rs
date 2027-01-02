@@ -70,6 +70,17 @@ impl<O: Output> Studio<O> {
         self.pack_window.show(&mut self.tree, rows, note)
     }
 
+    /// Another app may have added, changed or removed instruments.
+    pub(super) fn look_for_new_instruments(&mut self) {
+        // One that is being copied is looked up again when it is done.
+        if self.coming.is_none() && self.packs.look_again() {
+            self.show_new_instruments();
+            if self.shell().is_packs_open() {
+                self.show_pack_window();
+            }
+        }
+    }
+
     fn show_new_instruments(&mut self) {
         let items = self.packs.items();
         self.instruments.set_recorded(&mut self.tree, items);

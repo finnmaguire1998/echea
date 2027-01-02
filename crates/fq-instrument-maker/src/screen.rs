@@ -4,7 +4,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
@@ -23,6 +26,7 @@ use fq_ui::{
     menu::{MenuButton, MenuItem},
     piano::name,
     slider::Slider,
+    text_field::TextField,
     tree::{
         Action, Clipboard, Event, Key, LayoutCtx, Modifiers, Motion, PaintCtx, PointerShape,
         Services, Size, Tree, Widget, WidgetId,
@@ -36,6 +40,7 @@ use crate::{
     loader::{Loader, News},
     player::{Output, Player},
     project::{Kept, Project, Saved},
+    publish::Publication,
 };
 use choosing::Pick;
 use detail::{Detail, Facts, Wave};
@@ -103,9 +108,15 @@ const LETTERS: u64 = 2;
 const LONGEST_HEARD: Duration = Duration::from_secs(10);
 /// How soon a change is saved.
 const SAVE_AFTER: Duration = Duration::from_millis(500);
-/// What an instrument is called, and the group that it joins, until someone says.
+/// What an instrument is called in lists until someone names it.
 const NEW_NAME: &str = "New instrument";
-const FIRST_GROUP: &str = "Keys";
+/// The groups of Echea's list of instruments that it can join, and the first choice.
+const GROUPS: [&str; 12] = [
+    "Keys", "Organ", "Guitar", "Bass", "Strings", "Brass", "Woodwind", "Lead", "Pad", "Pluck",
+    "Bells", "Effects",
+];
+const NAME_WIDTH: f32 = 220.0;
+const BAR_GAP: f32 = 10.0;
 /// How often to look for what was read.
 const READING: Duration = Duration::from_millis(30);
 /// The longest name that the status line shows, in characters.
@@ -119,10 +130,12 @@ fn warning(theme: Theme) -> Color {
 /// Something to do that the menus offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
+    NewInstrument,
     AddRecordings,
     Undo,
     Redo,
     Remove,
+    RemoveFromEchea,
     Theme(Theme),
     ZoomIn,
     ZoomOut,
@@ -130,8 +143,10 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
+        Self::NewInstrument,
         Self::AddRecordings,
+        Self::RemoveFromEchea,
         Self::Undo,
         Self::Redo,
         Self::Remove,
@@ -145,10 +160,12 @@ impl Choice {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::NewInstrument => "New instrument",
             Self::AddRecordings => "Add recordings…",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Remove => "Remove recording",
+            Self::RemoveFromEchea => "Remove from Echea",
             Self::Theme(theme) => theme.name(),
             Self::ZoomIn => "Zoom in",
             Self::ZoomOut => "Zoom out",
@@ -159,10 +176,11 @@ impl Choice {
     /// The key that does it with Command, and whether with Shift too.
     pub fn key(self) -> Option<(char, bool)> {
         match self {
+            Self::NewInstrument => Some(('n', false)),
             Self::AddRecordings => Some(('o', false)),
             Self::Undo => Some(('z', false)),
             Self::Redo => Some(('z', true)),
-            Self::Remove | Self::Theme(_) => None,
+            Self::Remove | Self::RemoveFromEchea | Self::Theme(_) => None,
             Self::ZoomIn => Some(('=', false)),
             Self::ZoomOut => Some(('-', false)),
             Self::ZoomReset => Some(('0', false)),
@@ -196,7 +214,10 @@ struct Batch {
 }
 
 struct Ids {
-    name: WidgetId,
+    title: WidgetId,
+    group: WidgetId,
+    menu: WidgetId,
+    add: WidgetId,
     drop_box: WidgetId,
     list: WidgetId,
     map: WidgetId,
@@ -242,6 +263,16 @@ pub struct Screen {
     hear: bool,
     /// Where this instrument is kept. `None` if the app keeps nothing.
     project: Option<Project>,
+    /// The folder of packs that Echea reads. `None` if the app adds nothing.
+    library: Option<PathBuf>,
+    /// The other instruments that are kept, by their ids and names.
+    others: Vec<(String, String)>,
+    /// The instrument is in the folder of packs.
+    published: bool,
+    /// News of the instrument being added to Echea.
+    publishing: Option<Receiver<Result<(), String>>>,
+    /// The name field has yet to get the name of the instrument that was opened.
+    name_changed: bool,
     name: String,
     group: String,
     /// What was kept and cannot be read now, so that saving does not forget it.
@@ -259,16 +290,20 @@ impl Screen {
         let mut tree = Tree::new(Layout::default());
         tree.set_theme(theme_file::load(folder));
         let root = tree.root();
-        let name = tree.add(root, MenuButton::new("New instrument", Vec::new()));
-        tree.add(
+        let title = tree.add(
             root,
-            // It becomes the main button once there is something to add.
-            Button::new("Add to Echea")
-                .disabled()
-                .about("This version can't add instruments to Echea yet."),
+            TextField::new("Name of the instrument", NEW_NAME).bare(),
         );
+        let groups = GROUPS.map(MenuItem::new).into();
+        let group = tree.add(root, MenuButton::choice("Group", groups, Some(0)));
+        let menu = tree.add(root, MenuButton::new("Instrument", Vec::new()));
+        // It becomes the main button once there is something to add.
+        let add = tree.add(root, Button::new("Add to Echea"));
         let ids = Ids {
-            name,
+            title,
+            group,
+            menu,
+            add,
             drop_box: tree.add(root, DropBox::default()),
             list: tree.add(root, List::default()),
             map: tree.add(root, Map::default()),
@@ -314,8 +349,13 @@ impl Screen {
             pressed: false,
             hear: false,
             project: None,
-            name: NEW_NAME.into(),
-            group: FIRST_GROUP.into(),
+            library: None,
+            others: Vec::new(),
+            published: false,
+            publishing: None,
+            name_changed: false,
+            name: String::new(),
+            group: GROUPS[0].into(),
             lost: Vec::new(),
             restoring: false,
             saved: None,
@@ -326,6 +366,37 @@ impl Screen {
         }
         screen.refresh();
         screen
+    }
+
+    /// Where Echea looks for instruments that are added.
+    pub fn set_library(&mut self, folder: PathBuf) {
+        self.library = Some(folder);
+        self.look_at_library();
+        self.refresh();
+    }
+
+    fn look_at_library(&mut self) {
+        self.published = match (&self.library, &self.project) {
+            (Some(library), Some(project)) => library.join(&project.id).is_dir(),
+            _ => false,
+        };
+    }
+
+    /// Something is under way for this instrument, which has to finish before another
+    /// takes its place.
+    pub fn is_busy(&self) -> bool {
+        self.loader.is_busy() || self.publishing.is_some()
+    }
+
+    /// The names of the other instruments that are kept, for the menus.
+    pub fn others(&self) -> impl Iterator<Item = &str> {
+        self.others.iter().map(|(_, name)| {
+            if name.is_empty() {
+                NEW_NAME
+            } else {
+                name.as_str()
+            }
+        })
     }
 
     pub fn theme(&self) -> Theme {
@@ -345,6 +416,10 @@ impl Screen {
     /// Whether the choice would change anything now.
     pub fn can(&self, choice: Choice) -> bool {
         match choice {
+            Choice::NewInstrument => {
+                self.project.is_some() && !self.instrument.is_empty() && !self.is_busy()
+            }
+            Choice::RemoveFromEchea => self.published && self.publishing.is_none(),
             // Only a Mac has the dialog to choose them with.
             Choice::AddRecordings => cfg!(target_os = "macos"),
             Choice::Undo => self.instrument.can_undo(),
@@ -360,6 +435,8 @@ impl Screen {
     /// Does it, and remembers it. Returns whether anything changed.
     pub fn choose(&mut self, choice: Choice) -> bool {
         let changed = match choice {
+            Choice::NewInstrument => self.can(choice) && self.new_instrument(),
+            Choice::RemoveFromEchea => self.can(choice) && self.remove_from_echea(),
             Choice::AddRecordings => {
                 self.wants_files = self.can(choice);
                 false
@@ -407,8 +484,18 @@ impl Screen {
             }
             item
         });
-        let items = items.collect();
-        if let Some(menu) = self.tree.get_mut::<MenuButton>(self.ids.name) {
+        // The others can be opened from the same menu.
+        let others = self.others().enumerate().map(|(i, name)| {
+            let item = MenuItem::new(format!("Open “{}”", short(name)));
+            let item = if i == 0 { item.line_above() } else { item };
+            if self.is_busy() {
+                item.disabled()
+            } else {
+                item
+            }
+        });
+        let items = items.chain(others).collect();
+        if let Some(menu) = self.tree.get_mut::<MenuButton>(self.ids.menu) {
             menu.set_items(items);
         }
     }
@@ -434,6 +521,19 @@ impl Screen {
     }
 
     pub fn layout(&mut self, size: Size, text: &mut TextSystem) {
+        if std::mem::take(&mut self.name_changed) {
+            let mut clipboard = NoClipboard;
+            let mut services = Services {
+                text,
+                clipboard: &mut clipboard,
+            };
+            let name = &self.name;
+            let field = self.ids.title;
+            self.tree
+                .change::<TextField>(field, &mut services, |field, ctx| {
+                    field.set_text(name, ctx);
+                });
+        }
         self.tree.layout(size, text);
     }
 
@@ -496,10 +596,15 @@ impl Screen {
         let chosen = self.chosen.and_then(|id| self.instrument.row(id));
         let placed = chosen.map(|row| (row.placed.key, row.placed.soft));
         let change = match action {
-            Action::Chosen(item) if id == ids.name => {
-                let choice = Choice::ALL.get(item);
-                return choice.is_some_and(|choice| self.choose(*choice));
+            Action::Chosen(item) if id == ids.menu => return self.choose_item(item),
+            Action::Chosen(item) if id == ids.group => return self.choose_group(item),
+            Action::TextChanged if id == ids.title => {
+                if let Some(field) = self.tree.get::<TextField>(self.ids.title) {
+                    field.text().clone_into(&mut self.name);
+                }
+                return true;
             }
+            Action::Pressed if id == ids.add => return self.add_to_echea(),
             Action::Pressed if id == ids.even => return self.even_out(),
             Action::Pressed if id == ids.down => {
                 placed.map(|(key, _)| Change::Key(key.saturating_sub(1)))
@@ -524,6 +629,115 @@ impl Screen {
             _ => None,
         };
         change.is_some_and(|change| self.change(change))
+    }
+
+    /// The group of Echea's list that the instrument joins.
+    fn choose_group(&mut self, place: usize) -> bool {
+        if let Some(group) = GROUPS.get(place) {
+            self.group = (*group).into();
+        }
+        true
+    }
+
+    /// Does what the item of the instrument menu at this place says.
+    pub fn choose_item(&mut self, item: usize) -> bool {
+        if let Some(choice) = Choice::ALL.get(item) {
+            return self.choose(*choice);
+        }
+        let other = self.others.get(item - Choice::ALL.len());
+        let folder = self.folder.as_deref();
+        let project = other.and_then(|(id, _)| Project::open(folder?, id));
+        let Some(project) = project else { return false };
+        if self.is_busy() {
+            self.news = "Wait until this instrument has been read and added.".into();
+            self.refresh();
+            return true;
+        }
+        self.save();
+        self.open(project);
+        self.refresh();
+        true
+    }
+
+    /// Puts this instrument away, and starts on another.
+    fn new_instrument(&mut self) -> bool {
+        self.save();
+        let Some(folder) = &self.folder else {
+            return false;
+        };
+        let project = Project::new(folder);
+        self.open(project);
+        self.news = String::new();
+        self.refresh();
+        true
+    }
+
+    fn add_to_echea(&mut self) -> bool {
+        let (Some(library), Some(project)) = (&self.library, &self.project) else {
+            return false;
+        };
+        if self.publishing.is_some() || self.restoring {
+            return false;
+        }
+        // In the order that they show, which is the order that both apps play them in.
+        let publication = Publication::new(
+            library,
+            &project.id,
+            &self.name,
+            &self.group,
+            self.instrument.rows().iter(),
+        );
+        match publication {
+            Ok(publication) => {
+                self.publishing = Some(publication.start());
+                self.news = "Adding to Echea…".into();
+            }
+            Err(why) => self.news = why,
+        }
+        self.refresh();
+        true
+    }
+
+    /// Takes in how adding to Echea went. Returns whether there was news.
+    fn follow_publishing(&mut self) -> bool {
+        let Some(result) = &self.publishing else {
+            return false;
+        };
+        let result = match result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("It could not be added.".into()),
+        };
+        self.publishing = None;
+        self.news = match result {
+            Ok(()) => format!(
+                "Added to Echea. “{}” is in the Instruments list, under {}. Press the button \
+                 again after a change to update it.",
+                short(self.name.trim()),
+                self.group
+            ),
+            Err(why) => why,
+        };
+        self.look_at_library();
+        self.refresh();
+        true
+    }
+
+    fn remove_from_echea(&mut self) -> bool {
+        let (Some(library), Some(project)) = (&self.library, &self.project) else {
+            return false;
+        };
+        // This waits only if Echea is adding a pack just now.
+        self.news = match fq_format::pack::while_unchanged(library, || ()) {
+            None => "Echea is changing its sound packs. Try again in a moment.".into(),
+            Some(()) => match fq_format::pack::remove(library, &project.id) {
+                Ok(()) => "Removed from Echea. Songs that use it keep the sound they have.".into(),
+                Err(error) => format!("It could not be removed: {error}."),
+            },
+        };
+        self.look_at_library();
+        self.refresh();
+        true
     }
 
     /// Changes the chosen recording, and lets it be heard.
@@ -668,6 +882,10 @@ impl Screen {
 
     /// A letter went down or came up. Returns whether to draw again.
     pub fn letter(&mut self, letter: Letter, down: bool) -> bool {
+        // Typing a name plays nothing.
+        if down && self.tree.takes_text() {
+            return false;
+        }
         match letter {
             Letter::Note(semitones) => {
                 let key = LiveKey(LETTERS + u64::from(semitones));
@@ -876,7 +1094,8 @@ impl Screen {
         self.batch = Batch::default();
         self.chosen = None;
         (self.lost, self.saved, self.save_at) = (Vec::new(), None, None);
-        (self.name, self.group) = (NEW_NAME.into(), FIRST_GROUP.into());
+        (self.name, self.group) = (String::new(), GROUPS[0].into());
+        self.publishing = None;
         let loaded = project.load();
         match loaded {
             Ok(Some(saved)) => {
@@ -902,7 +1121,22 @@ impl Screen {
             // If this fails, saving will say so.
             let _ = project.make_current();
         }
+        self.name_changed = true;
+        let group = GROUPS.iter().position(|group| *group == self.group);
+        if let Some(menu) = self.tree.get_mut::<MenuButton>(self.ids.group) {
+            menu.set_chosen(group.or(Some(0)));
+        }
+        self.look_for_others();
+        self.look_at_library();
         self.give_player();
+    }
+
+    fn look_for_others(&mut self) {
+        let (Some(folder), Some(project)) = (&self.folder, &self.project) else {
+            return;
+        };
+        self.others = Project::all(folder);
+        self.others.retain(|(id, _)| *id != project.id);
     }
 
     /// The recordings that were kept have been read.
@@ -960,6 +1194,7 @@ impl Screen {
     /// again.
     pub fn update(&mut self, now: Instant) -> bool {
         let mut redraw = self.follow_loader();
+        redraw |= self.follow_publishing();
         if self.clicked_until.is_some_and(|until| now >= until) {
             self.release(CLICKED);
             redraw = true;
@@ -985,7 +1220,8 @@ impl Screen {
 
     /// How long until [`update`](Self::update) has something to do.
     pub fn due(&self, now: Instant) -> Option<Duration> {
-        let reading = self.loader.is_busy().then_some(READING);
+        let busy = self.loader.is_busy() || self.publishing.is_some();
+        let reading = busy.then_some(READING);
         let clicked = self.clicked_until;
         let clicked = clicked.map(|until| until.saturating_duration_since(now));
         let keyboards = self.keyboards.wake(!self.instrument.is_empty());
@@ -1116,6 +1352,14 @@ impl Screen {
         if let Some(layout) = self.tree.get_mut::<Layout>(root) {
             layout.empty = self.instrument.is_empty();
         }
+        let ready = self.library.is_some()
+            && !self.instrument.is_empty()
+            && !self.restoring
+            && self.publishing.is_none();
+        if let Some(button) = self.tree.get_mut::<Button>(self.ids.add) {
+            button.set_disabled(!ready);
+            button.set_primary(ready);
+        }
         self.show_lit();
         self.show_status();
         self.show_choices();
@@ -1154,7 +1398,7 @@ impl Screen {
 
     #[cfg(test)]
     fn rect_of_name(&self) -> Rect {
-        self.tree.rect(self.ids.name)
+        self.tree.rect(self.ids.title)
     }
 
     #[cfg(test)]
@@ -1170,6 +1414,19 @@ impl Screen {
     /// this time.
     pub fn is_moving(&self, now: Instant) -> bool {
         self.tree.is_moving(now)
+    }
+}
+
+/// For where nothing is copied or pasted.
+struct NoClipboard;
+
+impl Clipboard for NoClipboard {
+    fn read(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn write(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -1282,6 +1539,8 @@ impl Widget for Layout {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         let [
             name,
+            group,
+            menu,
             add,
             drop_box,
             list,
@@ -1302,13 +1561,19 @@ impl Widget for Layout {
             return max;
         };
         let left = BAR_MARGIN.max(self.window_buttons);
-        let mut place_in_bar = |id, x: Option<f32>| {
-            let size = ctx.layout_child(id, Size::new(max.w / 2.0, BAR_HEIGHT));
-            let x = x.unwrap_or(max.w - BAR_MARGIN - size.w);
-            ctx.place_child(id, x, (BAR_HEIGHT - size.h) / 2.0);
+        // Lays one out in the bar, and places it from the left of where `x` says for its width.
+        let mut place_in_bar = |id, width: f32, x: &dyn Fn(f32) -> f32| {
+            let size = ctx.layout_child(id, Size::new(width, BAR_HEIGHT));
+            ctx.place_child(id, x(size.w), (BAR_HEIGHT - size.h) / 2.0);
+            size.w
         };
-        place_in_bar(name, Some(left));
-        place_in_bar(add, None);
+        let name_width = place_in_bar(name, NAME_WIDTH, &|_| left);
+        place_in_bar(group, max.w / 4.0, &|_| left + name_width + BAR_GAP);
+        let end = max.w - BAR_MARGIN;
+        let add_width = place_in_bar(add, max.w / 4.0, &|width| end - width);
+        place_in_bar(menu, max.w / 4.0, &|width| {
+            end - add_width - BAR_GAP - width
+        });
         let room = (max.h - BAR_HEIGHT - STATUS_HEIGHT).max(0.0);
         if self.empty {
             let size = ctx.layout_child(drop_box, Size::new(max.w, room));

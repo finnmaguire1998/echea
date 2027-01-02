@@ -49,7 +49,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `window` | Passes a window's input, typed text and the clipboard to `ui` | no |
 | `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files. Also what they share about MIDI keyboards | no |
 | `app` | The studio itself: tracks, piano roll, sound controls, and the panel of instruments and your own sound files. Planned: mixer | planned for M8 |
-| `instrument-maker` | A second app, which turns recordings into instruments. It reads dropped files, places them on the keys and plays them with the same engine and instrument as the studio. It cannot add them to the studio yet. A working name | no |
+| `instrument-maker` | A second app, which turns recordings into instruments. It reads dropped files, places them on the keys and plays them with the same engine and instrument as the studio. The owner can fix what was found and add the instrument to the studio, through the shared pack folder. A working name | no |
 | `cli` | Planned: rendering and checking projects without a window, and running tests | no |
 | `plugin-host`, `plugin-sandbox` | Planned for M4: plugin formats and the isolated child process | no |
 

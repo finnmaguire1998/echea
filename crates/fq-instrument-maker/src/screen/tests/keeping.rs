@@ -16,7 +16,7 @@ fn open(folder: &Path) -> Shown {
 
 impl Shown {
     /// Until everything has been read.
-    fn wait(&mut self) {
+    pub(super) fn wait(&mut self) {
         let started = Instant::now();
         while self.screen.loader.is_busy() {
             assert!(started.elapsed() < Duration::from_secs(60), "it hangs");

@@ -3,7 +3,7 @@
 use super::*;
 
 impl Shown {
-    fn middle(&self, id: impl Fn(&Ids) -> WidgetId) -> [f32; 2] {
+    pub(super) fn middle(&self, id: impl Fn(&Ids) -> WidgetId) -> [f32; 2] {
         let rect = self.rect(id);
         [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]
     }
