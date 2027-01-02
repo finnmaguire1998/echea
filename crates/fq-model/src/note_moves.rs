@@ -245,7 +245,8 @@ impl Clip {
             .map_or(NoteMoves::ALWAYS, NoteMoves::chance)
     }
 
-    /// The notes that move by themselves, are off or do not always play. A copy of what is shared here costs little.
+    /// The notes that move by themselves, are off or do not always play. A copy of what is
+    /// shared here costs little.
     pub fn moving_notes(&self) -> impl Iterator<Item = (NoteId, &Arc<NoteMoves>)> {
         self.note_moves.moves.iter().map(|(id, moves)| (*id, moves))
     }

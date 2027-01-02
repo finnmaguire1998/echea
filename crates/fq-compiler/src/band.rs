@@ -36,7 +36,7 @@ use fq_engine::player::{
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_engine::workers::WorkerHandle;
-use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{DeviceId, Effect, NoteMoves, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
@@ -404,10 +404,16 @@ fn notes_by_chance(
     let Some(track) = song.track(track) else {
         return (heard, slides, chances);
     };
+    // Most tracks have none, and then no note has to be looked up.
+    let has_chances = (track.clips())
+        .flat_map(|(_, clip)| clip.moving_notes())
+        .any(|(_, moves)| moves.chance() != NoteMoves::ALWAYS);
     for (_, clip) in track.clips() {
         // Before the clip cuts any, so that its edges do not change where the others go.
         let mut timed = clip.heard_notes();
-        timed.retain(|(id, _)| clip.chance(*id) > 0);
+        if has_chances {
+            timed.retain(|(id, _)| clip.chance(*id) > 0);
+        }
         let notes = held_notes(track, clip, &timed);
         for (repeat, pass) in clip.times().passes().enumerate() {
             for (note, (id, own)) in notes.iter().zip(&timed) {
@@ -423,7 +429,9 @@ fn notes_by_chance(
                 // Swing may leave nothing of a very short one.
                 if length >= shortest && !swung.is_empty() {
                     let place = heard.len() as u32;
-                    chances.push(chance_of(song, clip, *id, repeat));
+                    if has_chances {
+                        chances.push(chance_of(song, clip, *id, repeat));
+                    }
                     heard.push(PatternNote {
                         pitch: note.pitch,
                         velocity: note.velocity,

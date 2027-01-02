@@ -317,7 +317,11 @@ impl Pattern {
         }
         let is_always = |i: usize| chances.is_none_or(|all| all[i].is_always());
         let mut in_order: Vec<_> = notes.iter().enumerate().collect();
-        in_order.sort_by_key(|(i, note)| (note.pitch, note.start, note.length, !is_always(*i)));
+        if chances.is_some() {
+            in_order.sort_by_key(|(i, note)| (note.pitch, note.start, note.length, !is_always(*i)));
+        } else {
+            in_order.sort_by_key(|(_, note)| (note.pitch, note.start));
+        }
         let overlap = in_order.windows(2).any(|pair| {
             // The notes fit in the song, so this cannot overflow.
             let [one, next] = [pair[0].1, pair[1].1];
@@ -331,13 +335,19 @@ impl Pattern {
             return Err(PatternError::Overlap);
         }
         // Everything else stays in the order that it came in, but of two notes that start
-        // together at one pitch, the one that can take the place of the other goes last.
+        // together at one pitch, the one that can take the place of the other goes last. Without
+        // chances there are no such notes.
         let mut listed: Vec<_> = (0..notes.len()).collect();
-        for same in in_order.chunk_by(|a, b| (a.1.pitch, a.1.start) == (b.1.pitch, b.1.start)) {
-            let mut places: Vec<_> = same.iter().map(|(i, _)| *i).collect();
-            places.sort_unstable();
-            for (place, (i, _)) in places.into_iter().zip(same) {
-                listed[place] = *i;
+        let together = |a: &(usize, &PatternNote), b: &(usize, &PatternNote)| {
+            (a.1.pitch, a.1.start) == (b.1.pitch, b.1.start)
+        };
+        if chances.is_some() {
+            for same in in_order.chunk_by(together) {
+                let mut places: Vec<_> = same.iter().map(|(i, _)| *i).collect();
+                places.sort_unstable();
+                for (place, (i, _)) in places.into_iter().zip(same) {
+                    listed[place] = *i;
+                }
             }
         }
         let mut events = Vec::with_capacity(notes.len() * 2);
