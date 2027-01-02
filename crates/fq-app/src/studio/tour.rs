@@ -637,7 +637,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Whether this may be done from a shortcut or the menu bar while the tour shows. It may
-    /// if it acts on the outlined part, or takes an edit back.
+    /// if it acts on the outlined part, takes an edit back or silences the app.
     pub(super) fn tour_allows(&self, action: ActionId) -> bool {
         if self.tour.on.is_none() {
             return true;
@@ -648,6 +648,7 @@ impl<O: Output> Studio<O> {
                 | ActionId::Redo
                 | ActionId::Play
                 | ActionId::PlayOn
+                | ActionId::StopAll
                 | ActionId::ShowTour
                 | ActionId::WindowZoomIn
                 | ActionId::WindowZoomOut

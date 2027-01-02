@@ -541,6 +541,25 @@ fn notes_and_sound_in_their_own_windows_stay_there_and_have_no_stops() {
 }
 
 #[test]
+fn command_and_full_stop_stops_all_sound_at_the_welcome_and_at_a_stop() {
+    let folder = Folder::new();
+    for welcome in [true, false] {
+        let mut t = if welcome { folder.first() } else { Test::new() };
+        if !welcome {
+            t.start_tour();
+            t.next();
+        }
+        t.studio.run(ActionId::Play, false, &mut t.text);
+        assert!(t.studio.is_playing(), "welcome: {welcome}");
+        t.shortcut('.');
+        assert!(!t.studio.is_playing(), "welcome: {welcome}");
+        assert_eq!(t.status(), "All sound stopped.");
+        // The card stays as it was.
+        assert!(t.card().is_some());
+    }
+}
+
+#[test]
 fn recording_can_be_started_where_the_record_button_is_outlined() {
     let mut t = Test::new();
     t.start_tour();
