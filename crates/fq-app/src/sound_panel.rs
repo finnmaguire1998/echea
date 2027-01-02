@@ -12,6 +12,7 @@ use std::{
 };
 
 use fq_devices::{
+    compressor,
     controls::{WAVE_1, WAVE_2_ON},
     crush, drive,
     drum_kit::{self, PLACES},
@@ -21,7 +22,7 @@ use fq_devices::{
 };
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
-    meter::Peak,
+    meter::{Peak, Reading},
 };
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
 use fq_model::{Effect, Pad as ModelPad, PadId, Recorded, Zone};
@@ -37,6 +38,7 @@ use fq_ui::{
 use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
+    compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     label::Label,
@@ -50,6 +52,7 @@ use crate::{
     route_map::{self, RouteMap, Stop},
     shell::Panel,
     sound::known_instrument,
+    sound_history::HistoryPicture,
     synth_cards::SynthCards,
     synth_panels::{self, State},
     tool::{Face, Tool},
@@ -67,7 +70,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 7] = [
+const PANEL_EFFECTS: [&str; 8] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -75,6 +78,7 @@ const PANEL_EFFECTS: [&str; 7] = [
     reverb::ID,
     crush::ID,
     drive::ID,
+    compressor::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -132,6 +136,8 @@ pub struct SoundPanel {
     reveal: bool,
     /// The card that is being dragged.
     lift: Option<Lift>,
+    /// Whether an effect has been copied, so that "Paste effect" can be chosen.
+    pub can_paste: bool,
     /// One for each kind of instrument that has been shown.
     instruments: Vec<Instrument>,
     /// Which of them is shown.
@@ -415,6 +421,27 @@ fn wave_of(tree: &mut Tree, id: WidgetId) -> &mut Waveform {
     wave.expect("this widget is the picture of a sound")
 }
 
+const PASTE: &str = "Paste effect";
+
+/// The last item of both lists of what can be added.
+fn paste_item(usable: bool) -> MenuItem {
+    let item = MenuItem::new(PASTE).line_above();
+    if usable { item } else { item.disabled() }
+}
+
+/// What "+ Effect" has: every effect, then "Paste effect".
+fn add_items(can_paste: bool) -> Vec<MenuItem> {
+    let effects = EFFECTS.map(|(name, _)| MenuItem::new(name));
+    effects.into_iter().chain([paste_item(can_paste)]).collect()
+}
+
+/// What an item of "+ Effect" asks for.
+pub fn added_from_menu(item: usize) -> Request {
+    EFFECTS
+        .get(item)
+        .map_or(Request::Paste, |(_, kind)| Request::Add(kind))
+}
+
 fn card(tree: &mut Tree, id: WidgetId) -> &mut Card {
     let card = tree.get_mut::<Card>(id);
     card.expect("this widget is a card")
@@ -433,8 +460,8 @@ impl SoundPanel {
                 map_shows: Rc::clone(&map_shows),
             },
         );
-        let items = EFFECTS.map(|(name, _)| MenuItem::new(name));
-        let (board_holder, board) = PadBoard::new(tree, area, items.clone().into());
+        let items = add_items(false);
+        let (board_holder, board) = PadBoard::new(tree, area, items.clone());
         let add_panel = || MenuButton::new(ADD_PANEL, Vec::new());
         let (map, map_add) = RouteMap::add(tree, area, |tree, map| tree.add(map, add_panel()));
         let chain = tree.add(area, Chain::new(map_shows));
@@ -457,13 +484,14 @@ impl SoundPanel {
             chosen: None,
             reveal: false,
             lift: None,
+            can_paste: false,
             instruments: Vec::new(),
             shown: 0,
             item: None,
             effects: Vec::new(),
             row: Vec::new(),
             notes: None,
-            add: tree.add(chain, MenuButton::new(ADD, items.into())),
+            add: tree.add(chain, MenuButton::new(ADD, items)),
             full: tree.add(chain, Button::new(ADD).disabled()),
             add_panel: [map_add, tree.add(chain, add_panel())],
             map,
@@ -547,6 +575,9 @@ impl SoundPanel {
             for meter in self.meters() {
                 meter_of(tree, meter).clear();
             }
+            for card in &mut self.effects {
+                card.forget_picture(tree);
+            }
         }
         let old_place = self.chosen_place();
         let mut changed = self.follow_pads(shown);
@@ -607,7 +638,8 @@ impl SoundPanel {
             let lit = self.chosen == Some(*id);
             let at = effect_row::standing(&row, place);
             let is_notes = self.notes == Some(place);
-            let room = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
+            let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
+            let room = (can_copy, self.pad.is_some());
             changed |= card.show(tree, effect, name, at, (color, lit), room);
         }
         self.put_in_order(tree);
@@ -617,6 +649,16 @@ impl SoundPanel {
             true => self.add,
             false => self.full,
         };
+        let items = add_items(self.can_paste);
+        // The one above the pads of a drum track has the same items.
+        for id in [self.add, self.board.add] {
+            let menu = tree.get_mut::<MenuButton>(id);
+            let menu = menu.expect("this widget is a menu");
+            if menu.items() != items {
+                menu.set_items(items.clone());
+                changed = true;
+            }
+        }
         if self.is_synth() {
             changed |= self.show_map(tree, sound, color, &names, &row);
             changed |= self.show_add_panel(tree, has_room, full);
@@ -739,6 +781,7 @@ impl SoundPanel {
             .chain(panels)
             .chain([title(EFFECTS_TITLE).line_above()])
             .chain(effects)
+            .chain([paste_item(self.can_paste && has_room)])
             .collect();
         let mut changed = false;
         for id in self.add_panel {
@@ -772,7 +815,10 @@ impl SoundPanel {
             return Some(Request::AddPanel(*panel));
         }
         let place = place.checked_sub(panels.len() + 1)?;
-        PANEL_EFFECTS.get(place).map(|kind| Request::Add(kind))
+        match PANEL_EFFECTS.get(place) {
+            Some(kind) => Some(Request::Add(kind)),
+            None => (place == PANEL_EFFECTS.len()).then_some(Request::Paste),
+        }
     }
 
     /// What a press on a name of the map asks for.
@@ -1002,25 +1048,65 @@ impl SoundPanel {
         instruments.chain(effects).collect()
     }
 
-    /// Moves the meters that show. `take` gives the highest level of a device since it was
-    /// last asked, where `None` is the track's instrument. Returns whether anything changed.
+    /// Moves the meters that show, and the pictures of what was heard. `take` gives the
+    /// highest level of a device since it was last asked, where `None` is the track's
+    /// instrument. `read` gives what an effect heard and did since then. Returns whether
+    /// anything changed.
     pub fn follow_levels(
         &mut self,
         tree: &mut Tree,
-        now: Instant,
+        (now, playing): (Instant, bool),
         mut take: impl FnMut(Option<DeviceId>) -> Peak,
+        mut read: impl FnMut(DeviceId) -> Option<Reading>,
     ) -> bool {
         let mut changed = false;
         if self.has_instrument() {
             changed |= meter_of(tree, self.now().meter).hear(take(self.pad_device), now);
         }
         for place in &self.row {
-            let card = &self.effects[*place];
-            if let Some(effect) = card.effect {
-                changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
+            let card = &mut self.effects[*place];
+            let Some(effect) = card.effect else { continue };
+            changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
+            let Some(parts) = &mut card.compressor else {
+                continue;
+            };
+            // Asked for even while the picture stands still, so that nothing old is left.
+            let reading = read(effect);
+            let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
+            let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+            let picture = picture.expect("this widget is the picture");
+            match reading.filter(|_| is_heard) {
+                Some(reading) => changed |= picture.hear(reading, now),
+                None => picture.history.pause(),
             }
+            changed |= parts.follow_picture(tree);
         }
         changed
+    }
+
+    /// Makes Listen blue on the card of this effect, and on no other. Returns whether that is
+    /// a change.
+    pub fn set_listening(&mut self, tree: &mut Tree, listening: Option<DeviceId>) -> bool {
+        self.effects.iter_mut().fold(false, |changed, card| {
+            let on = card.effect.is_some() && card.effect == listening;
+            let parts = card.compressor.as_mut();
+            changed | parts.is_some_and(|parts| parts.set_listening(tree, on))
+        })
+    }
+
+    /// What a press on a button of a compressor's card asks for, and of which effect.
+    pub fn compressor_press(
+        &self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+    ) -> Option<(DeviceId, Press)> {
+        let mut cards = self.row.iter().map(|place| &self.effects[*place]);
+        cards.find_map(|card| {
+            let (parts, effect) = (card.compressor.as_ref()?, card.effect?);
+            let press = parts.press(tree, id, action, &card.shown, effect)?;
+            Some((effect, press))
+        })
     }
 
     /// Whether a meter is still falling.
@@ -1034,7 +1120,10 @@ impl SoundPanel {
     /// change.
     pub fn rest_levels(&mut self, tree: &mut Tree) -> bool {
         let meters = self.meters().into_iter();
-        meters.fold(false, |changed, id| changed | meter_of(tree, id).rest())
+        let rested = meters.fold(false, |changed, id| changed | meter_of(tree, id).rest());
+        self.effects
+            .iter_mut()
+            .fold(rested, |changed, card| changed | card.forget_picture(tree))
     }
 
     /// Removes the mark from a meter that was pressed. Returns whether it was one.
@@ -1118,7 +1207,7 @@ impl SoundPanel {
         }
         match action {
             Action::Pressed if id == self.now().name => return Some(Request::ShowInstrument),
-            Action::Chosen(item) if id == self.add => return Some(Request::Add(EFFECTS[*item].1)),
+            Action::Chosen(item) if id == self.add => return Some(added_from_menu(*item)),
             // It means the same, though nobody can press it.
             Action::Pressed if id == self.full => return Some(Request::Add(EFFECTS[0].1)),
             _ => {}
@@ -1160,6 +1249,18 @@ impl SoundPanel {
             }
             _ => None,
         }
+    }
+
+    /// The place of the effect whose card is dragged by this widget.
+    pub fn dragged_place(&self, id: WidgetId) -> Option<usize> {
+        let mut row = self.row.iter();
+        row.position(|card| self.effects[*card].name == id)
+    }
+
+    /// The card is not held over the row any more, so nothing shows where it would go.
+    pub fn let_go(&mut self, tree: &mut Tree) {
+        self.lift = None;
+        self.chain(tree).drop_it();
     }
 
     /// Whether a card is held where the others have to scroll.
@@ -1916,6 +2017,11 @@ impl SoundPanel {
         self.effects[*self.row.get(place)?].panel.clone()
     }
 
+    /// The widgets of the compressor at this place.
+    pub fn compressor(&self, place: usize) -> crate::compressor_panel::Parts {
+        self.effects[self.row[place]].compressor.clone().unwrap()
+    }
+
     /// Each picture of the effect at this place, and what the keyboard moves in it.
     #[cfg(test)]
     pub fn point_keys(&self, place: usize) -> Vec<(WidgetId, Vec<WidgetId>)> {
@@ -2182,6 +2288,16 @@ mod tests {
             self
         }
 
+        fn with_compressor(mut self) -> Self {
+            let effect = Box::new(Effect::new(compressor::ID));
+            let add =
+                Command::AddEffect(Chain::Track(TrackId::new(0)), DeviceId::new(99), 0, effect);
+            self.song.apply(add).unwrap();
+            self.panel.choose(Some(DeviceId::new(99)));
+            self.show();
+            self
+        }
+
         fn tab(&mut self) -> WidgetId {
             let mut services = Services {
                 text: &mut self.text,
@@ -2215,6 +2331,11 @@ mod tests {
                     ids.extend([panel.sentence, panel.picture]);
                     ids.extend(panel.row);
                     ids.extend(&panel.dials);
+                }
+                Body::Compressor(parts) => {
+                    ids.extend([parts.words, parts.picture, parts.listen, parts.matching]);
+                    let cells = parts.cells.iter();
+                    ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
                 }
                 Body::Core(core) => {
                     let is_low = self.tree.rect(core.waves[0].list).h > 0.0;
@@ -2526,8 +2647,20 @@ mod tests {
         let short = Size::new(400.0, 150.0);
         for size in [SMALL, LARGE, Size::new(400.0, 900.0), short] {
             for kind in [Track::SYNTH, drum_kit::ID, "org.example.other"] {
-                for (count, page) in [(0, None), (2, Some(0)), (2, Some(1)), (8, Some(2))] {
-                    let mut test = Test::with(size, kind).with_echoes(count);
+                for (count, page) in [
+                    (0, None),
+                    (2, Some(0)),
+                    (2, Some(1)),
+                    (8, Some(2)),
+                    (1, None),
+                ] {
+                    // The last is a compressor, and not an echo.
+                    let mut test = Test::with(size, kind);
+                    test = if count == 1 {
+                        test.with_compressor()
+                    } else {
+                        test.with_echoes(count)
+                    };
                     let what = format!("{count} on {kind} in {size:?}, {page:?}");
                     if kind == drum_kit::ID {
                         // "Put back" shows.
@@ -2591,8 +2724,14 @@ mod tests {
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
-            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1].map(|e| (*k, e))) {
-                let mut test = Test::with(Size::new(16_000.0, size.h), kind).with_echoes(effects);
+            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1, 3].map(|e| (*k, e))) {
+                let mut test = Test::with(Size::new(16_000.0, size.h), kind);
+                // 3 is a compressor, and not three echoes.
+                test = if effects == 3 {
+                    test.with_compressor()
+                } else {
+                    test.with_echoes(effects)
+                };
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
                     // The longest names and values.
@@ -2618,7 +2757,8 @@ mod tests {
                         count += 1;
                     }
                 }
-                assert!(count > 2 + 10 * effects);
+                // A compressor is one effect.
+                assert!(count > 2 + 10 * if effects == 3 { 1 } else { effects });
             }
         }
     }

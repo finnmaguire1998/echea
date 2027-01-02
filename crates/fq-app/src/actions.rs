@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    arpeggiator, crush, drive,
+    arpeggiator, compressor, crush, drive,
     drum::DrumKind,
     drum_kit, echo, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
@@ -230,6 +230,8 @@ pub enum ActionId {
     DoublePart,
     /// Of this type, to the chosen track.
     AddEffect(&'static str),
+    /// What was copied, to the chosen track.
+    PasteEffect,
     /// To the synth of the chosen track.
     AddPanel(Panel),
     /// Switch, move or remove the effect whose controls show.
@@ -371,7 +373,9 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(reverb::ID),
         AddEffect(crush::ID),
         AddEffect(drive::ID),
+        AddEffect(compressor::ID),
         AddEffect(arpeggiator::ID),
+        PasteEffect,
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -518,6 +522,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == reverb::ID => "effects.add_reverb",
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
+            Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
             // It needs a permanent id of its own here.
             Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             Self::AddEffect(_) => return None,
@@ -528,10 +533,13 @@ impl ActionId {
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
+                effect_row::Choice::Copy => "effects.copy",
+                effect_row::Choice::CopyAll => "effects.copy_all",
                 effect_row::Choice::Earlier => "effects.earlier",
                 effect_row::Choice::Later => "effects.later",
                 effect_row::Choice::Remove => "effects.remove",
             },
+            Self::PasteEffect => "effects.paste",
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
@@ -649,9 +657,11 @@ impl ActionId {
             | Self::Height(_)
             | Self::AllHeights(_)
             | Self::ChooseTrack(_) => "Tracks",
-            Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
-                "Effects"
-            }
+            Self::AddEffect(_)
+            | Self::Effect(_)
+            | Self::PasteEffect
+            | Self::ShowInstrument
+            | Self::ShowEffect(_) => "Effects",
             Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
         }
     }
@@ -798,6 +808,9 @@ impl ActionId {
             Self::AddEffect(kind) if kind == drive::ID => {
                 "distortion saturation overdrive fuzz grit warm fx"
             }
+            Self::AddEffect(kind) if kind == compressor::ID => {
+                "squash punch glue even loud dynamics fx"
+            }
             Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
@@ -807,9 +820,11 @@ impl ActionId {
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
+                effect_row::Choice::Copy | effect_row::Choice::CopyAll => "clipboard fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
                 effect_row::Choice::Remove => "delete erase fx",
             },
+            Self::PasteEffect => "clipboard fx",
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
@@ -1518,7 +1533,9 @@ mod tests {
             "effects.add_reverb",
             "effects.add_crush",
             "effects.add_drive",
+            "effects.add_compressor",
             "effects.add_arpeggiator",
+            "effects.paste",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",
@@ -1527,6 +1544,8 @@ mod tests {
             "sound.add_slide",
             "effects.switch",
             "effects.duplicate",
+            "effects.copy",
+            "effects.copy_all",
             "effects.earlier",
             "effects.later",
             "effects.remove",

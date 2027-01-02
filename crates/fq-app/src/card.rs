@@ -13,6 +13,7 @@ use fq_ui::{
 };
 
 use crate::{
+    compressor_panel,
     control::{Block, CELL, CONTROL_GAP, Cell, MAIN_HEIGHT, ROW_GAP, drop_in, wrap},
     filter_panel::{Parts, TAB_ROW},
     level,
@@ -124,6 +125,8 @@ pub enum Body {
     Drums(Box<Drums>),
     /// One picture with its types and dials.
     Panel(Box<Parts>),
+    /// A compressor's picture with its buttons and dials.
+    Compressor(Box<compressor_panel::Parts>),
     /// The two waves of a synth, and how each note goes.
     Core(Box<Core>),
 }
@@ -396,6 +399,10 @@ impl Card {
                 let width = panel.lay_out(ctx, top, shares.inside);
                 [width, width.max(header)]
             }
+            Body::Compressor(compressor) => {
+                let width = compressor.lay_out(ctx, top, shares.inside);
+                [width, width.max(header)]
+            }
             Body::Core(core) => {
                 let width = core.lay_out(ctx, top, shares.inside, &mut self.lines);
                 [width.max(header); 2]
@@ -581,7 +588,7 @@ pub struct Name {
     /// Knows when it is pressed.
     button: Button,
     /// Where a press began, and whether it lifted the card.
-    pressed: Option<(f32, bool)>,
+    pressed: Option<([f32; 2], bool)>,
     shaped: Option<TextLayout>,
 }
 
@@ -635,11 +642,11 @@ impl Widget for Name {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match (event, self.pressed) {
             (Event::PointerDown { point, .. }, _) if self.moves => {
-                self.pressed = Some((point[0], false));
+                self.pressed = Some((*point, false));
             }
             (Event::PointerMove { point }, Some((from, lifted))) => {
-                let distance = point[0] - from;
-                if lifted || distance.abs() > LIFT {
+                let far = (point[0] - from[0]).abs() > LIFT || (point[1] - from[1]).abs() > LIFT;
+                if lifted || far {
                     self.pressed = Some((from, true));
                     let _ = self.button.event(ctx, &Event::PointerCancel);
                     ctx.emit(Action::Lifted(point[0]));

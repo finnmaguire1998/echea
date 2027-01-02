@@ -51,14 +51,14 @@ impl Test {
     fn with_sound(folder: &Folder, samples: &[f32]) -> Self {
         let mut t = folder.start();
         t.resize(LARGE);
-        t.bring_in(&write(&folder.join("Sound.wav"), samples));
+        t.bring_in_sound(&write(&folder.join("Sound.wav"), samples));
         t
     }
 
     /// The same, held and looped.
     fn with_loop(folder: &Folder, samples: &[f32]) -> Self {
         let mut t = Self::with_sound(folder, samples);
-        t.set_loop(true);
+        t.set_sound_loop(true);
         t
     }
 
@@ -80,7 +80,7 @@ impl Test {
         self.wait(20_000);
     }
 
-    fn bring_in(&mut self, file: &PathBuf) {
+    fn bring_in_sound(&mut self, file: &PathBuf) {
         self.drop_files(from_ref(file));
         self.wait_for_sounds();
         // It plays once by itself.
@@ -120,13 +120,13 @@ impl Test {
         self.studio.layout(self.size, &mut self.text);
     }
 
-    fn set_loop(&mut self, on: bool) {
+    fn set_sound_loop(&mut self, on: bool) {
         let (device, on) = (self.shown_device(), f32::from(on));
         let set = |control| Command::SetControl(device, control, Some(on));
         self.apply_all([set(PLAY), set(LOOP)]);
     }
 
-    fn set_zone(&mut self, start: u64, loops: [u64; 2], end: u64) {
+    fn set_sound_part(&mut self, start: u64, loops: [u64; 2], end: u64) {
         let zone = Zone {
             start,
             end,
@@ -138,7 +138,7 @@ impl Test {
     }
 
     /// Chooses a track and shows its instrument.
-    fn show_track(&mut self, place: usize) {
+    fn show_sound_of(&mut self, place: usize) {
         self.studio.choose_place(place, &mut self.text);
         self.studio.show_panel(SOUND, true);
         self.studio.refresh();
@@ -199,14 +199,14 @@ impl Test {
         }
     }
 
-    fn zoom_by(&mut self, by: f32, x: f32) {
+    fn zoom_picture(&mut self, by: f32, x: f32) {
         let area = self.picture_area();
         let point = [x, area.y + area.h / 2.0];
         let amount = [by, by];
         self.send(Event::Zoom { point, amount });
     }
 
-    fn slide(&mut self, delta: [f32; 2]) {
+    fn scroll_picture(&mut self, delta: [f32; 2]) {
         let area = self.picture_area();
         let point = [area.x + area.w / 2.0, area.y + area.h / 2.0];
         self.send(Event::Scroll { point, delta });
@@ -259,8 +259,8 @@ fn a_drag_follows_the_pointer_without_jumping() {
             Test::with_sound
         };
         let mut t = make(&folder, &kick());
-        t.set_loop(true);
-        t.set_zone(2_000, [4_000, 8_000], 10_000);
+        t.set_sound_loop(true);
+        t.set_sound_part(2_000, [4_000, 8_000], 10_000);
         assert_eq!(t.edges(), Edge::ALL);
         let (_, scale) = t.picture().view();
         for (place, edge) in Edge::ALL.into_iter().enumerate() {
@@ -288,7 +288,7 @@ fn a_drag_follows_the_pointer_without_jumping() {
 fn what_an_edge_pushed_comes_back_with_it() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &kick());
-    t.set_zone(0, [4_000, 8_000], 12_000);
+    t.set_sound_part(0, [4_000, 8_000], 12_000);
     let before = t.studio.song().clone();
     let [x, y] = t.handle_of(Edge::Start).unwrap();
     let (_, scale) = t.picture().view();
@@ -308,9 +308,9 @@ fn what_an_edge_pushed_comes_back_with_it() {
 fn a_drag_stops_at_the_side_of_the_picture() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &kick());
-    t.set_zone(0, [4_000, 8_000], 12_000);
+    t.set_sound_part(0, [4_000, 8_000], 12_000);
     let x = t.handle_of(Edge::LoopStart).unwrap()[0];
-    t.zoom_by(8.0, x);
+    t.zoom_picture(8.0, x);
     let (seen, _) = t.picture().view();
     t.pull_edge(Edge::LoopStart, -3_000.0, PLAIN);
     assert_eq!(t.places()[1], seen.start.ceil() as u64);
@@ -341,7 +341,7 @@ fn edges_in_their_first_places_can_each_be_held() {
     }
     // The start and the end of a loop in one place can both be held, each from its side.
     let mut t = Test::with_loop(&folder, &kick());
-    t.set_zone(0, [6_000, 6_064], 12_000);
+    t.set_sound_part(0, [6_000, 6_064], 12_000);
     let [x, y] = t.handle_of(Edge::LoopStart).unwrap();
     t.drag([x - 8.0, y], [x - 48.0, y]);
     assert!(t.places()[1] < 6_000 && t.places()[2] == 6_064);
@@ -361,7 +361,7 @@ fn a_double_click_takes_an_edge_to_its_end() {
         (Edge::End, [2_000, 4_000, 8_000, 12_000]),
     ] {
         let mut t = Test::with_loop(&folder, &kick());
-        t.set_zone(2_000, [4_000, 8_000], 10_000);
+        t.set_sound_part(2_000, [4_000, 8_000], 10_000);
         let before = t.studio.song().clone();
         t.double_click_edge(edge);
         assert_eq!(t.places(), wanted, "{edge:?}");
@@ -373,10 +373,10 @@ fn a_double_click_takes_an_edge_to_its_end() {
 fn a_hand_that_shakes_does_not_spoil_a_double_click() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
-    t.set_zone(3_000, [3_000, 10_000], 10_000);
+    t.set_sound_part(3_000, [3_000, 10_000], 10_000);
     let [x, _] = t.handle_of(Edge::Start).unwrap();
-    t.zoom_by(4.0, x);
-    t.slide([40.0, 0.0]);
+    t.zoom_picture(4.0, x);
+    t.scroll_picture([40.0, 0.0]);
     let point = t.handle_of(Edge::Start).unwrap();
     t.press_with(point, 1, PLAIN);
     t.lift_edge(point);
@@ -391,13 +391,13 @@ fn a_hand_that_shakes_does_not_spoil_a_double_click() {
 fn an_edge_out_of_sight_cannot_be_held() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
-    t.set_zone(3_000, [3_000, 10_000], 10_000);
+    t.set_sound_part(3_000, [3_000, 10_000], 10_000);
     let [x, y] = t.handle_of(Edge::Start).unwrap();
-    t.zoom_by(4.0, x);
+    t.zoom_picture(4.0, x);
     let left = t.picture_area().x + 12.0;
     // The line is 4 points left of the middle of its handle.
     let line = t.handle_of(Edge::Start).unwrap()[0] - 4.0;
-    t.slide([line - left + 6.0, 0.0]);
+    t.scroll_picture([line - left + 6.0, 0.0]);
     assert_eq!(t.edges(), []);
     let before = t.studio.song().clone();
     t.drag([left + 1.0, y], [left + 30.0, y]);
@@ -437,7 +437,7 @@ fn a_click_on_an_edge_changes_nothing() {
 fn arrow_keys_move_an_edge() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &kick());
-    t.set_zone(2_000, [4_000, 8_000], 10_000);
+    t.set_sound_part(2_000, [4_000, 8_000], 10_000);
     let (_, scale) = t.picture().view();
     let keys = t.edge_keys();
     for (place, key_widget) in keys.into_iter().enumerate() {
@@ -464,9 +464,9 @@ fn arrow_keys_move_an_edge() {
 fn zoomed_in_an_arrow_key_still_moves_a_sample() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
-    t.set_zone(2_000, [2_000, 10_000], 10_000);
+    t.set_sound_part(2_000, [2_000, 10_000], 10_000);
     let x = t.handle_of(Edge::Start).unwrap()[0];
-    t.zoom_by(1e6, x);
+    t.zoom_picture(1e6, x);
     assert_eq!(t.picture().view().1, 8.0);
     t.focus_by_key(t.edge_keys()[0]);
     t.key(Key::Right);
@@ -491,7 +491,7 @@ fn tab_goes_through_the_edges_that_show() {
     };
     let first_dial = t.dial(ControlId(1));
     assert_eq!(after(&mut t, 3), [start, end, first_dial]);
-    t.set_loop(true);
+    t.set_sound_loop(true);
     let all = [start, loop_start, loop_end, end, first_dial];
     assert_eq!(after(&mut t, 5), all);
 }
@@ -548,15 +548,15 @@ fn zooming_keeps_what_is_under_the_pointer() {
         let area = t.picture_area();
         let x = area.x + 12.0 + (area.w - 24.0) * 0.4;
         let under = t.sample_at(x);
-        t.zoom_by(3.0, x);
+        t.zoom_picture(3.0, x);
         let (_, scale) = t.picture().view();
         if fitted < 8.0 {
             assert!(scale > fitted);
             assert!((t.sample_at(x) - under).abs() < 1.0);
         }
-        t.zoom_by(1e9, x);
+        t.zoom_picture(1e9, x);
         assert_eq!(t.picture().view().1, 8.0, "{frames}");
-        t.zoom_by(1e-9, x);
+        t.zoom_picture(1e-9, x);
         assert_eq!(t.picture().view().0, seen);
     }
 }
@@ -576,15 +576,15 @@ fn scrolling_moves_along_the_sound_if_it_is_zoomed_in() {
         t.studio.refresh();
         t.studio.layout(t.size, &mut t.text);
         assert_eq!(t.chain_scroll(), STILL);
-        t.slide([30.0, 2.0]);
+        t.scroll_picture([30.0, 2.0]);
         assert_eq!(t.chain_scroll(), [30.0, 0.0], "the cards scroll");
-        t.slide([-30.0, 2.0]);
+        t.scroll_picture([-30.0, 2.0]);
         assert_eq!(t.chain_scroll(), STILL);
 
         let area = t.picture_area();
-        t.zoom_by(10.0, area.x + area.w / 2.0);
+        t.zoom_picture(10.0, area.x + area.w / 2.0);
         let (before, scale) = t.picture().view();
-        t.slide([30.0, 2.0]);
+        t.scroll_picture([30.0, 2.0]);
         let (after, _) = t.picture().view();
         if frames == 1 {
             assert_eq!(t.chain_scroll(), [30.0, 0.0], "it cannot be zoomed in");
@@ -594,12 +594,12 @@ fn scrolling_moves_along_the_sound_if_it_is_zoomed_in() {
         let moved = after.start - before.start;
         assert!((moved - 30.0 / scale).abs() < 1.0);
         // At its end the cards stay as well.
-        t.slide([1e9, 2.0]);
-        t.slide([30.0, 2.0]);
+        t.scroll_picture([1e9, 2.0]);
+        t.scroll_picture([30.0, 2.0]);
         assert_eq!(t.picture().view().0.end, frames as f64);
         assert_eq!(t.chain_scroll(), STILL);
         // Up and down is for the cards.
-        t.slide([2.0, 30.0]);
+        t.scroll_picture([2.0, 30.0]);
         assert_eq!(t.chain_scroll(), [30.0, 0.0]);
     }
 }
@@ -609,7 +609,7 @@ fn nothing_scrolls_or_zooms_during_a_drag() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
     let area = t.picture_area();
-    t.zoom_by(4.0, area.x + 12.0);
+    t.zoom_picture(4.0, area.x + 12.0);
     let (seen, _) = t.picture().view();
     let [x, y] = t.handle_of(Edge::Start).unwrap();
     t.press_with([x, y], 1, PLAIN);
@@ -617,8 +617,8 @@ fn nothing_scrolls_or_zooms_during_a_drag() {
         point: [x + 50.0, y],
     });
     let zone = t.zone();
-    t.slide([40.0, 0.0]);
-    t.zoom_by(2.0, x);
+    t.scroll_picture([40.0, 0.0]);
+    t.zoom_picture(2.0, x);
     assert_eq!((t.picture().view().0, t.zone()), (seen, zone));
     t.lift_edge([x + 50.0, y]);
 }
@@ -628,7 +628,7 @@ fn an_edge_out_of_sight_comes_into_view_for_the_keyboard() {
     let folder = Folder::new();
     let mut t = Test::with_sound(&folder, &kick());
     let area = t.picture_area();
-    t.zoom_by(20.0, area.x + 12.0);
+    t.zoom_picture(20.0, area.x + 12.0);
     assert_eq!(t.edges(), [Edge::Start]);
     t.focus(t.edge_keys()[0]);
     t.key(Key::Tab);
@@ -670,7 +670,7 @@ fn a_tiny_sound_has_edges_that_cannot_move() {
 fn the_line_says_where_the_edges_are() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &vec![0.1; 48_000 * 70]);
-    t.set_zone(1_536, [5_760, 20_000], 3_036_000);
+    t.set_sound_part(1_536, [5_760, 20_000], 3_036_000);
     t.leave();
     assert!(t.line_says(&["Start 0.032 s", "End 1 min 3.250 s"]));
     t.focus_by_key(t.edge_keys()[1]);
@@ -725,7 +725,7 @@ fn largest_step(heard: &[f32]) -> f32 {
 fn a_held_note_follows_the_loop_and_never_clicks() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &sine(48_000));
-    t.set_zone(0, [10_000, 30_000], 48_000);
+    t.set_sound_part(0, [10_000, 30_000], 48_000);
     t.play('a');
     t.device.record(4_800);
     let steady = t.device.record(48_000).0;
@@ -753,7 +753,7 @@ fn a_held_note_follows_the_loop_and_never_clicks() {
     let step = largest_step(&heard);
     assert!(step < most, "{step} {most}");
     // It repeats as it would if the loop had been there from the start.
-    t.set_zone(0, [10_000, 10_480], 48_000);
+    t.set_sound_part(0, [10_000, 10_480], 48_000);
     // What letting go played has ended by then.
     t.wait(96_000);
     let (now, _) = t.device.record(4_800);
@@ -771,7 +771,7 @@ fn a_held_note_changes_while_the_loop_is_dragged() {
         let mut samples: Vec<_> = sine(48_000).iter().map(|s| s * 0.1).collect();
         samples.extend(sine(48_000));
         let mut t = Test::with_loop(&folder, &samples);
-        t.set_zone(0, [0, 20_000], 96_000);
+        t.set_sound_part(0, [0, 20_000], 96_000);
         t.wait(120_000);
         t.play('a');
         t.listen(4_800);
@@ -817,7 +817,7 @@ fn a_part_without_silence_that_repeats_is_saved() {
     t.resize(LARGE);
     t.open(project);
     t.wait_for_sounds();
-    t.show_track(1);
+    t.show_sound_of(1);
     assert_eq!(t.zone(), zone);
     assert_eq!(t.edges(), Edge::ALL);
 }
@@ -829,7 +829,7 @@ fn the_zoom_stays_after_an_edit_and_goes_with_the_sound() {
     let whole = t.picture().view().0;
     let zoomed = |t: &mut Test| {
         let area = t.picture_area();
-        t.zoom_by(4.0, area.x + 12.0);
+        t.zoom_picture(4.0, area.x + 12.0);
         t.picture().view().0
     };
     let close = zoomed(&mut t);
@@ -841,7 +841,7 @@ fn the_zoom_stays_after_an_edit_and_goes_with_the_sound() {
 
     // Another track, and back.
     let first = t.studio.tracks.chosen;
-    t.bring_in(&write(&folder.join("Other.wav"), &kick()[..6_000]));
+    t.bring_in_sound(&write(&folder.join("Other.wav"), &kick()[..6_000]));
     assert_eq!(t.picture().view().0, 0.0..6_000.0);
     t.studio.choose_place(1, &mut t.text);
     t.studio.refresh();
@@ -908,7 +908,7 @@ fn a_sound_that_is_missing_or_being_read_has_no_edges() {
     t.resize(LARGE);
     t.open(project);
     t.wait_for_sounds();
-    t.show_track(1);
+    t.show_sound_of(1);
     assert!(t.picture().is_empty());
     let (wave, _) = t.studio.sound_panel.wave();
     assert!(!t.is_visible(wave), "a message is in its place");
@@ -924,7 +924,7 @@ fn a_sound_that_is_missing_or_being_read_has_no_edges() {
 
     // Until it has been read, there is nothing to hold.
     t.studio.loader.forget_all();
-    t.set_zone(0, [0, 12_000], 11_000);
+    t.set_sound_part(0, [0, 12_000], 11_000);
     assert!(t.picture().is_empty() && t.edges().is_empty());
     assert!(t.is_visible(wave) && t.line_says(&[]));
     let point = t.middle(wave);
@@ -941,7 +941,7 @@ fn the_picture_fits_in_every_window() {
         for make in [Test::with_sound, Test::with_pad] {
             for effects in [0, Track::MOST_EFFECTS] {
                 let mut t = make(&folder, &kick());
-                t.set_loop(true);
+                t.set_sound_loop(true);
                 t.resize(size);
                 t.expand(expanded);
                 for _ in 0..effects {
@@ -1021,8 +1021,8 @@ fn a_long_sound_is_drawn_fast_enough() {
     std::fs::write(&file, stereo).unwrap();
     let mut t = folder.start();
     t.resize((2_560.0, 1_440.0));
-    t.bring_in(&file);
-    t.set_loop(true);
+    t.bring_in_sound(&file);
+    t.set_sound_loop(true);
     t.expand(true);
     assert_eq!(t.zone().sound.frames, frames as u64);
     let side = sine(frames);
@@ -1051,7 +1051,7 @@ fn a_long_sound_is_drawn_fast_enough() {
         let (_, scale) = t.picture().view();
         println!("{zoom}: {scale:.6} points a sample, {:.3} ms", times[20]);
         worst = worst.max(times[20]);
-        t.zoom_by(2.0, area.x + area.w / 3.0);
+        t.zoom_picture(2.0, area.x + area.w / 3.0);
     }
     println!(
         "the whole window, at worst {worst:.3} ms, picture {:?}",
