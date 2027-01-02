@@ -2414,7 +2414,11 @@ fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
     };
     let button = icon_button(Icon::Record, name, ActionId::Record, shortcuts)
         .about("Records the notes you play, on your computer keyboard or a MIDI keyboard.");
-    lit_if(recording, button)
+    if recording {
+        lit_if(recording, button).swelling()
+    } else {
+        button
+    }
 }
 
 /// Lit while the metronome is on.
@@ -2809,6 +2813,8 @@ mod menu_tests;
 mod midi_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod movement_tests;
 #[cfg(test)]
 mod new_sound_tests;
 #[cfg(test)]

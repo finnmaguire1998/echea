@@ -25,6 +25,7 @@ use fq_ui::{
 };
 
 use crate::loudness::Line;
+use crate::movement;
 use crate::{
     mixer::is_heard,
     row_height::{Height, Heights},
@@ -340,6 +341,7 @@ impl TrackList {
             let name = tree.get_mut::<Name>(row.name);
             let name = name.expect("this widget is a name");
             name.show(track, !is_heard(&self.solo, id, info));
+            name.key = (id.number() % 256) as u8;
             if old.get(place).is_none_or(|old| old.muted != info.muted) {
                 let button = tree.get_mut(row.mute);
                 *button.expect("this widget is a button") = mute_button(info.muted);
@@ -811,7 +813,8 @@ impl Widget for Rows {
         let row = Rect::new(x, top, w, height);
         scene.fill(row, 0.0, theme.chosen_row());
         let across = Rect::new(x + LEFT, y, (w - LEFT).max(0.0), h);
-        timeline.paint_empty(across, theme, scene);
+        let leaving = timeline.playhead_strength(ctx);
+        timeline.paint_empty(across, theme, leaving, scene);
         for (place, color) in self.colors.iter().enumerate() {
             let (top, height) = span(place);
             let under = Rect::new(x, top + height - LINE, w, LINE);
@@ -856,6 +859,8 @@ struct Name {
     name: String,
     /// It is not heard.
     faint: bool,
+    /// Which track it names, so that another in its place does not fade from this one.
+    key: u8,
     plays: String,
     /// The instrument and preset that `plays` was made for.
     sound: Option<(String, Option<PresetId>)>,
@@ -931,11 +936,8 @@ impl Widget for Name {
         let theme = ctx.theme();
         let area = ctx.rect();
         if let Some(([name, plays], _)) = &self.shaped {
-            let color = if self.faint {
-                theme.faint_text()
-            } else {
-                theme.text()
-            };
+            let faint = ctx.ease(self.key, self.faint.into(), movement::MUTE);
+            let color = theme.text().mix(theme.faint_text(), faint);
             let (first, second) = (name.height(), plays.height());
             let x = area.x + NAME_START;
             // A folded row has room for the name only.

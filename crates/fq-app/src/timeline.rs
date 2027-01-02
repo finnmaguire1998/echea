@@ -26,6 +26,7 @@ use crate::playing::{Head, Playing};
 use crate::{
     clip_drag::{self, Part},
     mixer::is_heard,
+    movement,
     piano_roll::{KEY_ZOOM, grid_lines, shape_numbers},
     row_height::{Height, Heights},
     song_area::MUTED,
@@ -58,6 +59,11 @@ const SLACK: f32 = 4.0;
 const COVERED: f32 = 0.65;
 /// How much of its colour a clip keeps while the song plays and it is not playing.
 const RESTING_CLIP: f32 = 0.8;
+// What moves by itself.
+const LEAVING: u8 = 0;
+const LOOPING: u8 = 1;
+/// The first of the numbers for muted tracks.
+const HUSH: u8 = 2;
 /// The thickness of the cursor, the playhead and the edge of the chosen clip.
 const CURSOR: f32 = 1.0;
 const PLAYHEAD: f32 = 1.5;
@@ -136,6 +142,8 @@ pub struct Timeline {
     /// reaches there until the song gets shorter.
     reach: i64,
     playhead: Option<i64>,
+    /// Where the playhead was when the song stopped, where it fades away.
+    left_at: Option<i64>,
     /// Which clips are heard, and how far the others have stepped back.
     playing: Playing<ClipId>,
     head: Head,
@@ -251,6 +259,7 @@ impl Timeline {
             cursor: 0,
             reach: 0,
             playhead: None,
+            left_at: None,
             playing: Playing::default(),
             head: Head::default(),
             loudness: Loudness::default(),
@@ -401,6 +410,7 @@ impl Timeline {
         self.following = false;
         self.jumping = false;
         self.whole = true;
+        self.left_at = None;
         // This fits it in the next layout, when its length is known.
         self.width = 0.0;
     }
@@ -444,6 +454,10 @@ impl Timeline {
     pub fn set_playhead(&mut self, position: Option<i64>, now: Instant) -> bool {
         let faded = self.follow_heard(position, now);
         let old = std::mem::replace(&mut self.playhead, position);
+        self.left_at = match position {
+            Some(_) => None,
+            None => old.or(self.left_at),
+        };
         if position.is_some_and(|at| at > self.end) {
             self.set_content();
         }
@@ -520,7 +534,7 @@ impl Timeline {
     }
 
     /// The shape of loudness to draw behind a clip's notes.
-    fn shade(&self, theme: Theme, row: &Row, id: ClipId) -> Option<Shade<'_>> {
+    fn shade(&self, theme: Theme, row: &Row, id: ClipId, hush: f32) -> Option<Shade<'_>> {
         let (shape, left) = self.loudness.shape(id)?;
         // It fades with its clip, when that is not playing or its track is not heard.
         let rests = if self.is_heard(row) {
@@ -528,7 +542,7 @@ impl Timeline {
         } else {
             1.0
         };
-        let muted = if row.muted { MUTED } else { 1.0 };
+        let muted = 1.0 - (1.0 - MUTED) * hush;
         Some(Shade {
             levels: shape.levels(),
             step: STEP,
@@ -1316,19 +1330,28 @@ impl Timeline {
     }
 
     /// Draws the lines of the grid, the cursor and the playhead, behind the clips.
-    pub fn paint_empty(&self, area: Rect, theme: Theme, scene: &mut Scene) {
+    pub fn paint_empty(&self, area: Rect, theme: Theme, leaving: f32, scene: &mut Scene) {
         for (tick, color) in grid_lines(&self.across, self.grid().ticks(), LINE_GAP, theme) {
             if let Some(x) = self.x(area, tick) {
                 scene.fill(Rect::new(x - 0.5, area.y, 1.0, area.h), 0.0, color);
             }
         }
-        self.paint_place(area, theme, scene);
+        self.paint_place(area, theme, leaving, scene);
     }
 
-    /// Draws the cursor and the playhead.
-    fn paint_place(&self, area: Rect, theme: Theme, scene: &mut Scene) {
+    /// How strong the playhead shows, as it comes at once and leaves gently. Ask in every
+    /// frame.
+    pub fn playhead_strength(&self, ctx: &PaintCtx) -> f32 {
+        let (strength, time) = movement::playhead(self.playhead.is_some());
+        ctx.ease(LEAVING, strength, time)
+    }
+
+    /// Draws the cursor and the playhead, the latter this strong.
+    fn paint_place(&self, area: Rect, theme: Theme, strength: f32, scene: &mut Scene) {
         let cursor = (Some(self.cursor), CURSOR, theme.faint_text());
-        let playhead = (self.playhead, PLAYHEAD, theme.playhead());
+        let at = self.playhead.or(self.left_at).filter(|_| strength > 0.0);
+        let color = theme.playhead().with_opacity(strength);
+        let playhead = (at, PLAYHEAD, color);
         for (tick, width, color) in [cursor, playhead] {
             if let Some(x) = tick.and_then(|tick| self.x(area, tick)) {
                 // Not outside, even at the very ends.
@@ -1338,10 +1361,12 @@ impl Timeline {
         }
     }
 
-    fn clip_look(theme: Theme, row: &Row, chosen: bool) -> Look {
+    /// `hush` is how far the row has sunk back, from 0 to 1 when muted.
+    fn clip_look(theme: Theme, row: &Row, chosen: bool, hush: f32) -> Look {
         let color = theme.track(row.color);
-        let strength = if row.muted { MUTED } else { 1.0 };
-        let muted_edge = theme.muted_clip_edge(row.color).filter(|_| row.muted);
+        let strength = 1.0 - (1.0 - MUTED) * hush;
+        let muted_edge = theme.muted_clip_edge(row.color).filter(|_| hush > 0.0);
+        let muted_edge = muted_edge.map(|edge| edge.with_opacity(hush));
         let chosen = chosen.then(|| (CHOSEN_EDGE, theme.chosen_note()));
         Look {
             fill: theme.clip(row.color).with_opacity(strength),
@@ -1352,7 +1377,7 @@ impl Timeline {
     }
 
     /// Draws the clips of a row, and what a drag would do to them.
-    fn paint_row(&self, place: usize, area: Rect, theme: Theme, scene: &mut Scene) {
+    fn paint_row(&self, place: usize, area: Rect, theme: Theme, hush: f32, scene: &mut Scene) {
         let Some(row) = self.rows.get(place) else {
             return;
         };
@@ -1366,7 +1391,7 @@ impl Timeline {
         };
         let look = |at: usize| {
             let id = row.ids[at];
-            let mut look = Self::clip_look(theme, row, self.is_chosen(id));
+            let mut look = Self::clip_look(theme, row, self.is_chosen(id), hush);
             if self.is_heard(row) {
                 let strength = self.playing.strength(id, RESTING_CLIP);
                 let rest = |color| theme.resting(color, strength);
@@ -1383,7 +1408,8 @@ impl Timeline {
         };
         let shade = |at: usize| {
             let id = row.ids[at];
-            self.shade(theme, row, id).filter(|_| !gone.contains(&id))
+            self.shade(theme, row, id, hush)
+                .filter(|_| !gone.contains(&id))
         };
         row.lane.paint(&view, look, shade, scene);
         for (id, _, times) in landings.iter().filter(|(_, at, _)| *at == place) {
@@ -1402,7 +1428,7 @@ impl Timeline {
                 }
             }
             // What is held looks like itself, in the colours of where it would land.
-            let looks = Self::clip_look(theme, row, true);
+            let looks = Self::clip_look(theme, row, true, hush);
             let source = id.and_then(|id| {
                 self.rows.iter().find_map(|row| {
                     let at = row.ids.iter().position(|other| *other == id)?;
@@ -1411,7 +1437,7 @@ impl Timeline {
             });
             match source {
                 Some((lane, at)) => {
-                    let shade = id.and_then(|id| self.shade(theme, row, id));
+                    let shade = id.and_then(|id| self.shade(theme, row, id, hush));
                     lane.paint_moved(at, lane_times(*times), &view, looks, shade, scene);
                 }
                 None => {
@@ -1421,6 +1447,26 @@ impl Timeline {
             }
         }
         self.paint_box(place, area, theme, scene);
+    }
+
+    /// Dims what is before and after the loop, as far as it is on.
+    fn paint_outside_loop(&self, area: Rect, theme: Theme, on: f32, scene: &mut Scene) {
+        if on <= 0.0 {
+            return;
+        }
+        let LoopRange { start, length, .. } = self.shown_loop();
+        let view = self.view(area);
+        let right = area.x + area.w;
+        let edges = [start, start + length].map(|at| {
+            let x = view.x(at).clamp(area.x.into(), right.into());
+            x as f32
+        });
+        let color = theme.panel().with_opacity(movement::OUTSIDE_LOOP * on);
+        for [from, to] in [[area.x, edges[0]], [edges[1], right]] {
+            if to > from {
+                scene.fill(Rect::new(from, area.y, to - from, area.h), 0.0, color);
+            }
+        }
     }
 
     /// Draws the part of the choosing box that is in a row.
@@ -1631,7 +1677,8 @@ impl Widget for Ruler {
         let strength = if on { 1.0 } else { LOOP_OFF };
         let color = theme.accent().with_opacity(strength);
         scene.fill(bar, LOOP_RADIUS.min(bar.w / 2.0), color);
-        timeline.paint_place(area, theme, scene);
+        let leaving = timeline.playhead_strength(ctx);
+        timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
     }
 
@@ -1833,14 +1880,21 @@ impl Widget for RowView {
             area.w,
             (area.h - 2.0 * self.inset).max(0.0),
         );
+        let leaving = timeline.playhead_strength(ctx);
+        // Another track in this row starts where it is, without a movement.
+        let part = HUSH + (row.track.number() % u64::from(u8::MAX - HUSH)) as u8;
+        let hush = ctx.ease(part, row.muted.into(), movement::MUTE);
+        let on = timeline.shown_loop().on;
+        let on = ctx.ease(LOOPING, on.into(), movement::LOOP);
         scene.push_clip(area);
         if self.place.is_none() {
-            timeline.paint_empty(area, theme, scene);
+            timeline.paint_empty(area, theme, leaving, scene);
         }
         let place = self.place.unwrap_or(timeline.row);
-        timeline.paint_row(place, inside, theme, scene);
+        timeline.paint_row(place, inside, theme, hush, scene);
+        timeline.paint_outside_loop(area, theme, on, scene);
         // As high as the row, so that it is one line through every track.
-        timeline.paint_place(area, theme, scene);
+        timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
         if ctx.shows_ring() {
             let reach = look::RING_REACH;

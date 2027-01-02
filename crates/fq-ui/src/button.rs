@@ -1,6 +1,10 @@
 //! A button with a text label or an icon.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use fq_gfx::{Color, Primitive, Scene, TextLayout};
 
@@ -10,8 +14,8 @@ use crate::{
     icon::Icon,
     look, motion,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
-        Widget,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Motion, PaintCtx, PointerShape, Pointing,
+        Size, Widget,
     },
 };
 
@@ -23,6 +27,11 @@ const ON: u8 = 4;
 
 /// How much of its colour an icon keeps while its button cannot be used.
 const DISABLED: f32 = 0.45;
+
+/// How long a swelling light takes to ebb and return.
+const SWELL: Duration = Duration::from_secs(2);
+/// The most of its light that the swell takes away.
+const EBB: f32 = 0.4;
 
 pub struct Button {
     label: String,
@@ -43,6 +52,8 @@ pub struct Button {
     held: bool,
     /// While held, whether releasing now would press the button.
     armed: bool,
+    /// Set if the light swells, with when it began.
+    swells: Option<Cell<Option<Instant>>>,
 }
 
 impl Button {
@@ -60,6 +71,7 @@ impl Button {
             shaped: None,
             held: false,
             armed: false,
+            swells: None,
         }
     }
 
@@ -106,6 +118,28 @@ impl Button {
     pub fn named(mut self, name: &'static str) -> Self {
         self.name = Some(name);
         self
+    }
+
+    /// While it is lit, its colour swells slowly, once every two seconds, and never goes
+    /// out. It holds still unless all movement may show.
+    pub fn swelling(mut self) -> Self {
+        self.swells = Some(Cell::new(None));
+        self
+    }
+
+    /// How much of its light the swell takes away now.
+    fn ebb(&self, ctx: &PaintCtx) -> f32 {
+        let Some(since) = &self.swells else {
+            return 0.0;
+        };
+        if ctx.motion() != Motion::Full {
+            return 0.0;
+        }
+        let start = since.get().unwrap_or(ctx.now());
+        since.set(Some(start));
+        let gone = ctx.now().saturating_duration_since(start);
+        let turn = gone.as_secs_f32() / SWELL.as_secs_f32();
+        EBB * (1.0 - (turn * std::f32::consts::TAU).cos()) / 2.0
     }
 
     /// Shows it faintly. It cannot be pressed, and does not take the keyboard.
@@ -166,7 +200,10 @@ impl Button {
         };
         let fill = choose([lit.with_opacity(on), hover.mix(lit, on), press]);
         let ink = match icon {
-            Icon::Record => theme.text().mix(theme.recording(), on),
+            Icon::Record => {
+                let light = theme.text().mix(theme.recording(), on);
+                light.with_opacity(1.0 - self.ebb(ctx))
+            }
             Icon::Play | Icon::Stop => theme.text(),
             _ => {
                 let bright = on.max(over).max(pressed);

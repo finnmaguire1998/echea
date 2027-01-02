@@ -16,6 +16,7 @@ use std::{
 use crate::auto_grid::Auto;
 use crate::crowded::Crowding;
 use crate::edge_scroll;
+use crate::movement;
 use crate::playing::{Head, Playing};
 use crate::track_list::shorten;
 use fq_devices::drum_kit::{self, PLACES};
@@ -352,6 +353,8 @@ pub struct PianoRoll {
     choice_box: Option<ChoiceBox>,
     held_bar: Option<HeldBar>,
     playhead: Option<i64>,
+    /// Where the playhead was when the song stopped, where it fades away.
+    left_at: Option<i64>,
     /// Which notes are heard, and how far the others have stepped back.
     playing: Playing<NoteId>,
     head: Head,
@@ -578,6 +581,7 @@ impl PianoRoll {
             choice_box: None,
             held_bar: None,
             playhead: None,
+            left_at: None,
             playing: Playing::default(),
             head: Head::default(),
             commands: Vec::new(),
@@ -1395,6 +1399,10 @@ impl PianoRoll {
     ) -> bool {
         let faded = self.follow_heard(position, quiet, now);
         let old = std::mem::replace(&mut self.playhead, position);
+        self.left_at = match position {
+            Some(_) => None,
+            None => old.or(self.left_at),
+        };
         let turned = self.following
             && !self.pressed
             && position.is_some_and(|at| self.across.turn_page(at as f64));

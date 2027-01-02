@@ -38,6 +38,7 @@ mod menu_bar;
 mod midi;
 mod mixer;
 mod move_lane;
+mod movement;
 mod new_sound_file;
 mod note_edits;
 mod options;
