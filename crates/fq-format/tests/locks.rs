@@ -74,7 +74,7 @@ fn a_locked_track_or_clip_that_is_added_comes_back_locked_from_the_journal() {
     let mut project = create(&folder.join("Song.echea"), &song).unwrap();
 
     let times = ClipTimes::new(fq_time::bar_start(4), fq_time::bar_start(1));
-    let mut clip = locked_song();
+    let clip = locked_song();
     let clip = clip
         .tracks()
         .next()
