@@ -579,6 +579,7 @@ impl ActionId {
             Self::AddWave => "sound.add_wave",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
+                effect_row::Choice::HearChange => "effects.hear_change",
                 effect_row::Choice::Duplicate => "effects.duplicate",
                 effect_row::Choice::Copy => "effects.copy",
                 effect_row::Choice::CopyAll => "effects.copy_all",
@@ -885,6 +886,7 @@ impl ActionId {
             Self::AddWave => "new oscillator layer thicker synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
+                effect_row::Choice::HearChange => "delta difference removed listen fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
                 effect_row::Choice::Copy | effect_row::Choice::CopyAll => "clipboard fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
@@ -1629,6 +1631,7 @@ mod tests {
             "sound.add_slide",
             "sound.add_wave",
             "effects.switch",
+            "effects.hear_change",
             "effects.duplicate",
             "effects.copy",
             "effects.copy_all",

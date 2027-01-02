@@ -9,7 +9,7 @@ use fq_devices::{
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
         VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
     },
-    drum_kit, echo, filter, reverb, sampler, synth,
+    drum_kit, echo, filter, reverb, sampler, synth, utility,
 };
 use fq_engine::device::ParameterId;
 
@@ -28,7 +28,7 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 21] = [
+const NAMES: [(&str, &[ParameterId], &str); 22] = [
     (arpeggiator::ID, &[arpeggiator::LENGTH], "Also called gate."),
     (
         arpeggiator::ID,
@@ -90,6 +90,11 @@ const NAMES: [(&str, &[ParameterId], &str); 21] = [
         &[compressor::LEVEL],
         "Also called make-up gain.",
     ),
+    (
+        utility::ID,
+        &[utility::FLIP],
+        "Also called phase invert or polarity.",
+    ),
 ];
 const FILTER_TYPES: &str = "Also called low-pass, high-pass and band-pass.";
 
@@ -114,7 +119,9 @@ pub fn also_called(device: &str, control: ParameterId) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{compressor, drum_kit, echo, filter, one_drum, reverb, sampler, synth};
+    use fq_devices::{
+        compressor, drum_kit, echo, filter, one_drum, reverb, sampler, synth, utility,
+    };
 
     use super::*;
     use crate::{effect_row::EFFECTS, track_list::INSTRUMENTS};
@@ -185,6 +192,12 @@ mod tests {
             ),
             (compressor::ID, "", "Blend", MIX),
             (compressor::ID, "", "Level", "Also called make-up gain."),
+            (
+                utility::ID,
+                "",
+                "Flip",
+                "Also called phase invert or polarity.",
+            ),
             (
                 filter::ID,
                 "",

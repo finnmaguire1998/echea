@@ -131,6 +131,8 @@ pub struct SoundPanel {
     pad_note_of: Option<u8>,
     /// The pads that are soloed.
     pub solo: BTreeSet<PadId>,
+    /// The effect of which only the change is heard.
+    pub change_of: Option<DeviceId>,
     /// The track that is shown.
     track: TrackId,
     /// The effect that was chosen last, or `None` for the instrument. It is not part of the
@@ -490,6 +492,7 @@ impl SoundPanel {
             pad_device: None,
             pad_note_of: None,
             solo: BTreeSet::new(),
+            change_of: None,
             track,
             chosen: None,
             reveal: false,
@@ -656,8 +659,14 @@ impl SoundPanel {
             let at = effect_row::standing(&row, place);
             let is_notes = self.notes == Some(place);
             let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
-            let room = (can_copy, self.pad.is_some());
-            changed |= card.show(tree, effect, name, at, (color, lit), room);
+            let now = effect_row::Now {
+                on: effect.is_on(),
+                plays: effect_row::plays(song, *id),
+                hears_change: self.change_of == Some(*id),
+                room: can_copy,
+                on_pad: self.pad.is_some(),
+            };
+            changed |= card.show(tree, effect, name, at, (color, lit), now);
         }
         self.put_in_order(tree);
         let cards = self.cards_shown();

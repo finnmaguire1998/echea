@@ -1871,6 +1871,7 @@ impl<O: Output> Studio<O> {
         let (song, track) = (self.history.song(), self.tracks.chosen);
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
+        self.sound_panel.change_of = self.sound.change_of(song);
         self.sound_panel.show(&mut self.tree, song, track, heard);
         self.sound_panel.set_listening(
             &mut self.tree,
@@ -2507,7 +2508,13 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let change = self.change_text();
+        // Both change what is heard, so neither line may hide the other.
+        let listening = match (&change, &soloed) {
+            (Some(change), Some(soloed)) => Some(format!("{change} {soloed}")),
+            _ => change.or(soloed),
+        };
+        let news = news.or(unkept).or(listening.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);

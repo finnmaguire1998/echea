@@ -88,7 +88,8 @@ fn a_track_has_one_and_it_stays_first() {
             .map(|item| item.label().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(faint(&t, 0), ["Duplicate", "Move earlier", "Move later"]);
+    let first = ["Hear the change", "Duplicate", "Move earlier", "Move later"];
+    assert_eq!(faint(&t, 0), first);
     assert_eq!(faint(&t, 1), ["Move earlier"]);
     assert_eq!(faint(&t, 2), ["Move later"]);
 

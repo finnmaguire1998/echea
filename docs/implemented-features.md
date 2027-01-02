@@ -246,6 +246,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - A song can have 128 echoes and reverbs in all. A file with more opens and keeps them, but only the first 128 are heard.
 - Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
 - Right-click an effect's card to turn it off or on, duplicate it, copy it, move it or remove it.
+- Hear only what an effect changes, with "Hear the change" in its "⋯" menu. It is only for listening, so it is never saved or exported.
 - Drag an effect's card on to another track in the list to move it there, or hold Option to copy it. It keeps every setting.
 - "Copy" and "Copy all effects" are on an effect's menu. "Paste effect" adds them after the other effects of a track: it is in "+ Effect" and in the box that finds actions. Command C and Command V do the same while an effect's card has the keyboard.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
@@ -256,7 +257,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
-- **Utility:** level, width and keeping the bass in the middle.
+- **Utility:** level, width and keeping the bass in the middle. Flip turns the waveform upside down, on both sides or on one, for two recordings that sound thin together.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
 - **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order.
 - Start from ready-made settings for each effect.
