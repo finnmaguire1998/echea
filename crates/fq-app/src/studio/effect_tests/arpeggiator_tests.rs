@@ -1,9 +1,14 @@
 //! Adds an arpeggiator to a synth, changes it and takes it away, as a person would.
 
 use fq_devices::arpeggiator;
+use fq_engine::device::ParameterId;
 
 use super::{Mouse, *};
-use crate::{effect_row::ON_NOTES, route_map::RouteMap};
+use crate::{
+    effect_row::ON_NOTES,
+    pattern_boxes::{Pattern, PatternBoxes},
+    route_map::RouteMap,
+};
 
 const LARGE: (f32, f32) = (1_280.0, 800.0);
 
@@ -184,4 +189,175 @@ fn held_keys_are_played_one_by_one_and_end_when_it_goes() {
     t.do_to(0, REMOVE, Mouse);
     t.wait(48_000);
     assert_eq!(t.listen(4_800), 0.0, "the keys are still held");
+}
+
+const YOUR_OWN: usize = 4;
+
+/// A synth with an arpeggiator that plays a pattern of its own.
+fn with_own_pattern(size: (f32, f32), by: By) -> Test {
+    let mut t = with_sound_tab(size);
+    t.add_kind(ON_NOTES.1, Mouse);
+    t.studio.layout(t.size, &mut t.text);
+    let order = t.order_list();
+    t.pick(order, YOUR_OWN, by);
+    t.studio.layout(t.size, &mut t.text);
+    t
+}
+
+impl Test {
+    fn order_list(&self) -> WidgetId {
+        let mut controls = self.studio.sound_panel.controls();
+        let order = controls.find(|(_, parameter)| parameter.name == "Order");
+        order.expect("the arpeggiator has an order").0
+    }
+
+    fn own_boxes(&self) -> WidgetId {
+        self.studio.sound_panel.pattern_boxes().unwrap()
+    }
+
+    fn pattern(&self) -> Pattern {
+        let boxes = self.studio.tree.get::<PatternBoxes>(self.own_boxes());
+        boxes.unwrap().pattern()
+    }
+
+    /// The value that the song has, if it is not the usual one.
+    fn own_value(&self, id: ParameterId) -> Option<f32> {
+        self.effects()[0].1.sound().control(ControlId(id.0))
+    }
+
+    /// The middle of a part of the boxes, in the window.
+    fn part_of(&mut self, part: &str, step: usize) -> [f32; 2] {
+        let id = self.own_boxes();
+        self.reach(id);
+        let area = self.studio.tree.rect(id);
+        let [x, y] = PatternBoxes::middle(Size::new(area.w, area.h), part, step);
+        [area.x + x, area.y + y]
+    }
+}
+
+#[test]
+fn your_own_is_chosen_from_the_list_of_orders_and_the_pattern_is_kept() {
+    for by in BOTH {
+        let mut t = with_own_pattern(LARGE, by);
+        let order = t.order_list();
+        let chosen = |t: &Test| t.studio.tree.get::<MenuButton>(order).unwrap().chosen();
+        assert_eq!(chosen(&t), Some(YOUR_OWN));
+        assert_eq!(t.own_value(arpeggiator::OWN), Some(1.0));
+        // An older version plays this, which is upwards.
+        assert_eq!(t.own_value(arpeggiator::ORDER), None);
+        let pattern = t.pattern();
+        assert_eq!(pattern.length, 8);
+        let notes: Vec<_> = pattern.steps[..8].iter().map(|step| step.note).collect();
+        assert_eq!(notes, [1, 2, 3, 4, 5, 6, 7, 8]);
+        let boxes = t.own_boxes();
+        t.reach(boxes);
+        assert!(t.is_visible(boxes));
+
+        t.focus(boxes);
+        t.key(Key::Down);
+        t.pick(order, 1, by);
+        assert_eq!(chosen(&t), Some(1));
+        assert_eq!(t.own_value(arpeggiator::OWN), None);
+        assert_eq!(t.own_value(arpeggiator::ORDER), Some(1.0));
+        assert_eq!(t.own_value(arpeggiator::note_id(0)), Some(0.0));
+
+        // One step back is your own pattern again.
+        assert!(t.undo());
+        assert_eq!(chosen(&t), Some(YOUR_OWN));
+        assert_eq!(t.own_value(arpeggiator::ORDER), None);
+        assert_eq!(t.pattern().steps[0].note, 0);
+    }
+}
+
+#[test]
+fn the_boxes_are_changed_by_the_pointer_and_each_drag_is_one_step() {
+    for size in [crate::SMALLEST_WINDOW, LARGE] {
+        let mut t = with_own_pattern(size, Mouse);
+        let before = t.studio.song().clone();
+        let [x, y] = t.part_of("note", 2);
+        t.down([x, y]);
+        for up in [9.0, 17.0, 25.0] {
+            t.send(Event::PointerMove { point: [x, y - up] });
+        }
+        t.send(Event::PointerUp {
+            point: [x, y - 25.0],
+        });
+        assert_eq!(t.pattern().steps[2].note, 6, "{size:?}");
+        assert!(t.undo());
+        assert_eq!(*t.studio.song(), before);
+
+        // All the way down is a rest.
+        let from = t.part_of("note", 2);
+        t.drag(from, [from[0], from[1] + 100.0]);
+        assert_eq!(t.pattern().steps[2].note, 0);
+
+        let from = t.part_of("loudness", 1);
+        t.drag(from, [from[0], from[1] - 100.0]);
+        assert_eq!(t.pattern().steps[1].loudness, 200.0);
+        t.drag(from, [from[0], from[1] + 100.0]);
+        assert_eq!(t.pattern().steps[1].loudness, 10.0);
+
+        let join = t.part_of("join", 3);
+        t.drag(join, join);
+        assert!(t.pattern().steps[3].joined);
+        t.drag(join, join);
+        assert!(!t.pattern().steps[3].joined);
+        assert_eq!(t.own_value(arpeggiator::join_id(3)), None);
+
+        let end = t.part_of("length", 8);
+        let two = t.part_of("length", 2);
+        t.drag(end, two);
+        assert_eq!(t.pattern().length, 2);
+        let end = t.part_of("length", 2);
+        t.drag(end, [end[0] + 2_000.0, end[1]]);
+        assert_eq!(t.pattern().length, 16);
+
+        // Each box is wide enough to hit.
+        let first = t.part_of("note", 0);
+        let second = t.part_of("note", 1);
+        assert!(second[0] - first[0] >= 20.0 + 6.0);
+    }
+}
+
+#[test]
+fn the_keyboard_does_everything_in_the_boxes() {
+    let mut t = with_own_pattern(crate::SMALLEST_WINDOW, Keyboard);
+    let boxes = t.own_boxes();
+    t.reach(boxes);
+    t.focus(boxes);
+    t.key(Key::Right);
+    t.key(Key::Up);
+    assert_eq!(t.pattern().steps[1].note, 3);
+    t.key(Key::Down);
+    t.key(Key::Down);
+    assert_eq!(t.pattern().steps[1].note, 1);
+    t.key(Key::Delete);
+    assert_eq!(t.pattern().steps[1].note, 0);
+
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    t.key_with(Key::Up, shift);
+    t.key_with(Key::Up, shift);
+    assert_eq!(t.pattern().steps[1].loudness, 120.0);
+    t.key_with(Key::Down, shift);
+    assert_eq!(t.pattern().steps[1].loudness, 110.0);
+
+    t.key(Key::Enter);
+    assert!(t.pattern().steps[1].joined);
+    t.key(Key::Enter);
+    assert!(!t.pattern().steps[1].joined);
+
+    t.key_with(Key::Left, shift);
+    assert_eq!(t.pattern().length, 7);
+    (0..20).for_each(|_| t.key_with(Key::Right, shift));
+    assert_eq!(t.pattern().length, 16);
+    // The last box can be chosen.
+    (0..20).for_each(|_| t.key(Key::Right));
+    t.key(Key::Up);
+    assert_eq!(t.pattern().steps[15].note, 8);
+    t.key(Key::Left);
+    t.key(Key::Delete);
+    assert_eq!(t.pattern().steps[14].note, 0);
 }
