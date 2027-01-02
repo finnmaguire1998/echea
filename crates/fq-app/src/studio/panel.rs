@@ -148,6 +148,18 @@ impl<O: Output> Studio<O> {
         } else if trying.is_some() && first == Some(item.id) {
             self.forget_coming_here();
             self.give_back_sound();
+        } else if crate::own_sounds::is_own(item.id) {
+            let tried = tried(None);
+            self.forget_coming_here();
+            self.take_back_try();
+            let before = self.song().clone();
+            self.show_device(None);
+            self.apply_own(item.id);
+            self.trying = None;
+            if *self.song() != before {
+                let step = self.history.latest_step();
+                self.trying = Some(Trying { step, ..tried });
+            }
         } else if item.kind == Track::RECORDED {
             // The sound before it stays until this one has been read.
             let tried = tried(trying.and_then(|trying| trying.step));
@@ -343,6 +355,12 @@ impl<O: Output> Studio<O> {
             return;
         }
         self.stop_phrase();
+        if crate::own_sounds::is_own(item.id) {
+            if self.add_own_track(item.id, text) && !self.is_playing() {
+                self.try_sound(item);
+            }
+            return;
+        }
         if item.kind == Track::RECORDED {
             self.bring_recorded(item, true);
             return;
@@ -365,9 +383,28 @@ impl<O: Output> Studio<O> {
         if chosen.and_then(lit_sound) == Some(item.id) {
             self.sound.preview(pitch, velocity, song);
         } else {
-            self.sound
-                .audition(tried(song, item), pitch, velocity, song);
+            let track = self.tried_track(item);
+            // One with sound files can only be heard once a track has it.
+            if let Some(track) = track {
+                let song = self.history.song();
+                self.sound.audition(track, pitch, velocity, song);
+            }
         }
+    }
+
+    /// A track with this sound, which is not in the song. `None` if the sound plays files,
+    /// which only a track in the song has.
+    fn tried_track(&self, item: Item) -> Option<Track> {
+        let song = self.song();
+        if !crate::own_sounds::is_own(item.id) {
+            return Some(tried(song, item));
+        }
+        let held = self.own_held(item.id)?;
+        if super::own::needs_files(&held.track) {
+            return None;
+        }
+        let base = Track::new(song.new_track_info(), song.new_device_id());
+        Some(crate::own_sounds::on_new(song, held, &base))
     }
 
     /// Plays two bars that show what a sound can do, pauses them, or carries on. As one note
@@ -387,9 +424,19 @@ impl<O: Output> Studio<O> {
         let on = if has_it {
             PhraseOn::Track(chosen)
         } else {
-            PhraseOn::Sound(Box::new(tried(song, item)))
+            let Some(track) = self.tried_track(item) else {
+                return;
+            };
+            PhraseOn::Sound(Box::new(track))
         };
-        let phrase = phrases::phrase(item.category);
+        let song = self.history.song();
+        // The user's own drum kits are not in the drum group.
+        let category = if is_drums(item.kind) {
+            fq_devices::presets::Category::Drums
+        } else {
+            item.category
+        };
+        let phrase = phrases::phrase(category);
         self.sound.play_phrase(item.id, phrase, on, song);
     }
 
@@ -542,6 +589,12 @@ fn tried(song: &Song, item: Item) -> Track {
 
 /// The sound of the list that a track plays. A track without a preset has the first one.
 pub(super) fn lit_sound(track: &Track) -> Option<PresetId> {
+    let preset = track.instrument().1.preset();
+    if let Some(own) = preset.map(|preset| PresetId(preset.0))
+        && crate::own_sounds::is_own(own)
+    {
+        return Some(own);
+    }
     if let Some(recorded) = track.recorded() {
         return Some(crate::packs::id_of(&recorded.name));
     }

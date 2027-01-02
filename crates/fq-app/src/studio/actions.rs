@@ -389,8 +389,7 @@ impl<O: Output> Studio<O> {
             .rposition(|a| matches!(a, ActionId::Preset(_)));
         let place = last.map_or(actions.len(), |place| place + 1);
         let recorded = self
-            .packs
-            .items()
+            .all_sounds()
             .into_iter()
             .map(|item| ActionId::Preset(item.id));
         actions.splice(place..place, recorded);
@@ -591,6 +590,13 @@ impl<O: Output> Studio<O> {
             ActionId::AddSound => "Add a sound file",
             ActionId::AddPlayed => "Add a sound file played by notes",
             ActionId::ReplaceSound => "Replace the sound",
+            ActionId::SaveSound => "Save the sound",
+            ActionId::SaveSoundAsNew => "Save as a new sound",
+            ActionId::SaveTrackAsNew => "Save the sound with its effects",
+            ActionId::StartLikeThis => "Start new ones like this",
+            ActionId::UsualStart => "Use the usual start again",
+            ActionId::StartEffectLikeThis => "Start new effects like this one",
+            ActionId::UsualEffectStart => "Use the usual start for this effect again",
             ActionId::MuteTrack => {
                 let track = self.song().track(self.tracks.chosen);
                 let muted = track.is_some_and(|track| track.info().muted);
@@ -687,6 +693,10 @@ impl<O: Output> Studio<O> {
                 Way::Up => "Move the pad up",
                 Way::Down => "Move the pad down",
             },
+            ActionId::Preset(id) if crate::own_sounds::seen(id).is_some() => {
+                let name = crate::own_sounds::seen(id).map_or("", |item| item.name);
+                return format!("Sound: {name}");
+            }
             ActionId::Preset(id) if crate::packs::seen(id).is_some() => {
                 let name = crate::packs::seen(id).map_or("", |item| item.name);
                 return format!("Sound: {name}");
@@ -792,6 +802,24 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 (!self.sound_panel.has_panel(panel), "It is already added.")
             }
+            ActionId::SaveSound => (
+                self.own_sound_of_chosen().is_some(),
+                "This is not one of your sounds.",
+            ),
+            ActionId::SaveSoundAsNew | ActionId::SaveTrackAsNew | ActionId::StartLikeThis => {
+                (!self.holds_sound(), "A track of sound has no instrument.")
+            }
+            ActionId::UsualStart => (
+                self.chosen_kind_has_start(),
+                "New ones already start the usual way.",
+            ),
+            ActionId::StartEffectLikeThis => {
+                (self.sound_panel.chosen().is_some(), "Show an effect first.")
+            }
+            ActionId::UsualEffectStart => (
+                self.chosen_effect_has_start(),
+                "New ones already start the usual way.",
+            ),
             ActionId::ConnectKnob => return self.knob_refusal(false),
             ActionId::DisconnectKnob => return self.knob_refusal(true),
             ActionId::AddWave if !self.sound_panel.is_synth() => {
@@ -823,6 +851,11 @@ impl<O: Output> Studio<O> {
             ActionId::Preset(_) if self.holds_sound() => (
                 self.song().tracks().count() < Song::MOST_TRACKS,
                 track_list::FULL,
+            ),
+            ActionId::Preset(id) if crate::own_sounds::is_own(id) => (
+                self.own_held(id)
+                    .is_some_and(|held| self.may_become(held.track.kind())),
+                "This track has notes for drums, or the sound has been deleted.",
             ),
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
                 self.may_become(Track::RECORDED),
@@ -1048,6 +1081,8 @@ impl<O: Output> Studio<O> {
                 | AskedOfRow::RemoveWave(_)
                 | AskedOfRow::SwitchPanel(_)
                 | AskedOfRow::RemovePanel(_) => return None,
+                AskedOfRow::LikeThis(_) => ActionId::StartEffectLikeThis,
+                AskedOfRow::UsualStart(_) => ActionId::UsualEffectStart,
                 AskedOfRow::Add(kind) => ActionId::AddEffect(kind),
                 AskedOfRow::Paste => ActionId::PasteEffect,
             });
@@ -1592,6 +1627,17 @@ impl<O: Output> Studio<O> {
                 let over = pad.map_or(Over::Track(track), |(_, pad)| Over::Pad(track, pad.note));
                 self.files.ask_for_sounds(Some(over), false);
             }
+            ActionId::SaveSound => self.save_own(false, false, text),
+            ActionId::SaveSoundAsNew => self.save_own(true, false, text),
+            ActionId::SaveTrackAsNew => self.save_own(true, true, text),
+            ActionId::StartLikeThis => self.start_instrument_like_this(),
+            ActionId::UsualStart => self.usual_instrument_start(),
+            ActionId::StartEffectLikeThis => {
+                if let Some(id) = self.sound_panel.chosen() {
+                    self.start_effect_like_this(id);
+                }
+            }
+            ActionId::UsualEffectStart => self.usual_effect_start(),
             ActionId::MuteTrack => {
                 self.change_tracks(Asked::Mute(self.chosen_place()), None, text);
             }
@@ -1638,6 +1684,20 @@ impl<O: Output> Studio<O> {
             ActionId::MovePad(way) => {
                 if let Some(pad) = self.sound_panel.pad() {
                     self.move_pad_by(pad, way);
+                }
+            }
+            ActionId::Preset(id) if crate::own_sounds::is_own(id) => {
+                if self.holds_sound() {
+                    let kind = self.own_held(id).map(|held| held.track.kind().to_owned());
+                    if kind.is_some() && self.room_for_a_track() {
+                        self.add_own_track(id, text);
+                    }
+                } else {
+                    self.show_device(None);
+                    if self.apply_own(id) && !self.is_playing() {
+                        let (pitch, velocity) = TRY_SOUND;
+                        self.sound.preview(pitch, velocity, self.history.song());
+                    }
                 }
             }
             ActionId::Preset(id) if self.holds_sound() => {

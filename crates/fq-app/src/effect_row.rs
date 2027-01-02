@@ -139,6 +139,10 @@ pub enum Request {
     /// Turns it off or on.
     SwitchWave(usize),
     RemoveWave(usize),
+    /// New effects like the one at this place start with its settings.
+    LikeThis(usize),
+    /// They start the usual way again.
+    UsualStart(usize),
 }
 
 /// What changes the notes before the instrument plays them. Its card is the first one.
@@ -220,14 +224,23 @@ fn setting_items(
     settings.chain(others).collect()
 }
 
-/// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
-fn menu_items(at: (usize, usize), on: bool, room: (bool, bool)) -> Vec<MenuItem> {
+/// What the menu has after [`Choice::ALL`].
+pub const LIKE_THIS: &str = "Start new ones like this";
+pub const USUAL_START: &str = "Use the usual start again";
+
+/// One for each of [`Choice::ALL`], and then the two about how new ones start. Those that
+/// cannot be used now are faint.
+fn menu_items(at: (usize, usize), on: bool, room: (bool, bool), has_start: bool) -> Vec<MenuItem> {
     let items = Choice::ALL.map(|choice| {
         let (name, can) = choice.item(at, on, room);
         let item = MenuItem::new(name);
         if can { item } else { item.disabled() }
     });
-    items.into()
+    let usual = MenuItem::new(USUAL_START);
+    let usual = if has_start { usual } else { usual.disabled() };
+    let mut items: Vec<_> = items.into();
+    items.extend([MenuItem::new(LIKE_THIS).line_above(), usual]);
+    items
 }
 
 /// The item of a filter's menu after its ready-made settings.
@@ -239,6 +252,8 @@ pub struct EffectCard {
     kind: Option<String>,
     /// Whose card it is. `None` if it does not show.
     pub effect: Option<DeviceId>,
+    /// Whether new effects of its kind start in the user's own way.
+    pub has_start: bool,
     pub card: WidgetId,
     pub switch: WidgetId,
     pub name: WidgetId,
@@ -402,6 +417,7 @@ impl EffectCard {
             cloud,
             dimming,
             on: true,
+            has_start: false,
             points,
         }
     }
@@ -465,7 +481,7 @@ impl EffectCard {
         let switch = tree.get_mut::<Switch>(self.switch);
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
-        let mut items = menu_items((place, count), on, room);
+        let mut items = menu_items((place, count), on, room, self.has_start);
         if self.settings_in_menu() > 0 {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);
@@ -615,7 +631,11 @@ impl EffectCard {
             Action::Pressed if id == self.switch => Some(Request::Do(place, Choice::Switch)),
             Action::Chosen(item) if id == self.menu => {
                 let item = item.checked_sub(self.settings_in_menu())?;
-                Some(Request::Do(place, *Choice::ALL.get(item)?))
+                match item.checked_sub(Choice::ALL.len()) {
+                    None => Some(Request::Do(place, Choice::ALL[item])),
+                    Some(0) => Some(Request::LikeThis(place)),
+                    Some(_) => Some(Request::UsualStart(place)),
+                }
             }
             _ => None,
         }

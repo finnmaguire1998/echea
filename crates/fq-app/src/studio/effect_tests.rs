@@ -1406,6 +1406,9 @@ fn the_menu_of_an_effects_card() {
                 faint("Move later", faint_later),
                 "-".to_owned(),
                 "Remove".to_owned(),
+                "-".to_owned(),
+                crate::effect_row::LIKE_THIS.to_owned(),
+                format!("({})", crate::effect_row::USUAL_START),
             ]
         );
         t.key(Key::Escape);
@@ -1463,13 +1466,26 @@ fn a_right_click_on_a_dial_opens_the_cards_menu() {
 }
 
 #[test]
-fn the_instruments_card_has_no_menu() {
+fn the_instruments_card_has_a_menu_about_its_sound() {
     let mut t = Test::with_effects(1);
     let name = t.studio.sound_panel.name(None);
     t.reach(name);
     let point = t.middle(name);
     t.secondary(point);
-    assert!(t.context().is_empty());
+    let names: Vec<_> = t
+        .context()
+        .iter()
+        .map(|item| item.label().to_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Save as a new sound",
+            "Save the sound with its effects",
+            crate::effect_row::LIKE_THIS,
+            crate::effect_row::USUAL_START,
+        ]
+    );
 }
 
 mod arpeggiator_tests;

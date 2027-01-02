@@ -235,6 +235,17 @@ impl<O: Output> Studio<O> {
         let mut next = None;
         match asked {
             Asked::Paste => self.paste_effects(),
+            Asked::LikeThis(place) => {
+                if let Some(id) = self.effect_at(place) {
+                    self.start_effect_like_this(id);
+                }
+            }
+            Asked::UsualStart(place) => {
+                let effect = self.effect_at(place).and_then(|id| self.song().effect(id));
+                if let Some(kind) = effect.map(|effect| effect.kind().to_owned()) {
+                    self.usual_start(&kind);
+                }
+            }
             Asked::ShowInstrument => self.show_device(None),
             Asked::Show(place) => self.show_device(self.effect_at(place)),
             Asked::Add(kind) if kind == ON_NOTES.1 => {
@@ -242,14 +253,14 @@ impl<O: Output> Studio<O> {
                     self.show_device(self.effect_at(place));
                 } else if self.sound_panel.is_synth() {
                     let id = self.song().new_device_id();
-                    let effect = Box::new(Effect::new(kind));
+                    let effect = Box::new(self.new_effect(kind));
                     let add = Command::AddEffect(self.sound_panel.row_chain(), id, 0, effect);
                     self.change_row(add, Some(id));
                 }
             }
             Asked::Add(kind) => {
                 let id = self.song().new_device_id();
-                let effect = Box::new(Effect::new(kind));
+                let effect = Box::new(self.new_effect(kind));
                 let last = self.effect_ids().len();
                 let add = Command::AddEffect(self.sound_panel.row_chain(), id, last, effect);
                 let is_full = last + 1 == Track::MOST_EFFECTS && !self.sound_panel.is_synth();

@@ -76,6 +76,9 @@ impl<O: Output> Studio<O> {
 
     /// Does what was asked of the rows, their menu or the field for a name.
     pub(super) fn use_kept(&mut self, id: WidgetId, action: &Action, text: &mut TextSystem) {
+        if self.instruments.is_own_name(id) {
+            return self.use_own_name(id, action);
+        }
         if id == self.instruments.kept_name() {
             if matches!(action, Action::Submitted) {
                 self.end_naming_and_return(true);

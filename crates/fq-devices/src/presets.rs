@@ -28,6 +28,8 @@ pub enum Category {
     /// These two only have recorded instruments.
     Guitar,
     Woodwind,
+    /// The user's own sounds, which the app keeps.
+    Yours,
 }
 
 impl Category {
@@ -46,6 +48,7 @@ impl Category {
             Self::Effects => "Effects",
             Self::Guitar => "Guitar",
             Self::Woodwind => "Woodwind",
+            Self::Yours => "Your own",
         }
     }
 }

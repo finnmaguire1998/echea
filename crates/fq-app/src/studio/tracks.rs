@@ -361,6 +361,10 @@ impl<O: Output> Studio<O> {
         if kind == Track::SYNTH && self.add_chosen_sound(text) {
             return;
         }
+        if self.add_started_track(kind, text) {
+            self.reveal_panel(NOTES, true);
+            return;
+        }
         let sound = match kind {
             Track::SYNTH => super::instrument::usual_sound(),
             _ => fq_model::Sound::default(),
@@ -389,7 +393,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// The same, for a track that `build` gives its instrument.
-    fn add_built(
+    pub(super) fn add_built(
         &mut self,
         kind: &str,
         text: &mut TextSystem,

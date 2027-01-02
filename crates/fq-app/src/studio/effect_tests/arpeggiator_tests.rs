@@ -88,9 +88,13 @@ fn a_track_has_one_and_it_stays_first() {
             .map(|item| item.label().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(faint(&t, 0), ["Duplicate", "Move earlier", "Move later"]);
-    assert_eq!(faint(&t, 1), ["Move earlier"]);
-    assert_eq!(faint(&t, 2), ["Move later"]);
+    let usual = crate::effect_row::USUAL_START;
+    assert_eq!(
+        faint(&t, 0),
+        ["Duplicate", "Move earlier", "Move later", usual]
+    );
+    assert_eq!(faint(&t, 1), ["Move earlier", usual]);
+    assert_eq!(faint(&t, 2), ["Move later", usual]);
 
     // The list and the box that finds actions say why there cannot be another.
     let (add, item) = t.studio.sound_panel.adds(ON_NOTES.1);

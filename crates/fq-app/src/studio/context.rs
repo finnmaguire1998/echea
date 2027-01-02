@@ -45,6 +45,10 @@ pub(super) enum Subject {
     Effect(DeviceId),
     /// A sound in the Instruments panel.
     Sound(Sound),
+    /// The card of the chosen track's instrument.
+    Instrument(TrackId),
+    /// One of the user's sounds, which is about to be deleted.
+    DeleteSound(Sound),
     /// Keys suggested for the song. With a way to play, that starts once one is chosen.
     Keys(Option<PlayMode>),
     /// The notes of a chord, by their names.
@@ -91,6 +95,17 @@ enum Does {
     AddAsTrack,
     ForNewTracks,
     UsualForNewTracks,
+    /// Keeps the track's sound: one of the user's own, or a new one, with its effects or not.
+    SaveSound,
+    SaveSoundAsNew,
+    SaveTrackAsNew,
+    LikeThis,
+    UsualStart,
+    RenameSound,
+    AskToDelete,
+    DeleteSound,
+    EffectLikeThis,
+    EffectUsualStart,
     /// Sets the song's key, and then perhaps plays in it.
     SetKey(SongKey, Option<PlayMode>),
     /// Only says something.
@@ -113,6 +128,8 @@ pub(super) struct Context {
     to_menu: bool,
     /// The menu of a sound was opened by key, so the keyboard goes back to the list.
     by_key: bool,
+    /// Where the last menu was opened, for one that follows it.
+    at: [f32; 2],
 }
 
 /// The items of a menu as it is put together.
@@ -235,6 +252,7 @@ impl<O: Output> Studio<O> {
             return false;
         }
         let mut knob = self.clicked_knob(point);
+        self.context.at = point;
         let subject = self
             .context
             .clicked
@@ -246,6 +264,7 @@ impl<O: Output> Studio<O> {
                     .map(Subject::Sound)
             })
             .or_else(|| self.clicked_effect(point, used))
+            .or_else(|| self.clicked_instrument(point, used))
             .or_else(|| self.clicked_track(point, used));
         let Some(subject) = subject.or_else(|| knob.take()) else {
             return false;
@@ -323,6 +342,39 @@ impl<O: Output> Studio<O> {
             target,
             place,
         })
+    }
+
+    /// The card of the instrument, unless what is under the pointer has a menu of its own.
+    fn clicked_instrument(&self, point: [f32; 2], used: bool) -> Option<Subject> {
+        let hit = self.tree.hit_test(point).filter(|_| !used)?;
+        let card = self.sound_panel.instrument_card();
+        let track = self.tracks.chosen;
+        let has_one = self.song().track(track).is_some_and(|t| !t.is_sound());
+        (has_one && holds(&self.tree, card, hit)).then_some(Subject::Instrument(track))
+    }
+
+    /// The items about the sound of the chosen track.
+    fn sound_items(&self, menu: &mut Items) {
+        let own = self.own_sound_of_chosen().is_some();
+        if own {
+            let action = Some(ActionId::SaveSound);
+            menu.add("Save the sound", Does::SaveSound, action, true);
+        }
+        let action = Some(ActionId::SaveSoundAsNew);
+        menu.add("Save as a new sound", Does::SaveSoundAsNew, action, true);
+        let action = Some(ActionId::SaveTrackAsNew);
+        menu.add(
+            "Save the sound with its effects",
+            Does::SaveTrackAsNew,
+            action,
+            true,
+        );
+        menu.line();
+        let action = Some(ActionId::StartLikeThis);
+        menu.add(effect_row::LIKE_THIS, Does::LikeThis, action, true);
+        let action = Some(ActionId::UsualStart);
+        let has = self.chosen_kind_has_start();
+        menu.add(effect_row::USUAL_START, Does::UsualStart, action, has);
     }
 
     /// The effect whose card is under the pointer, unless what is there has a menu of its
@@ -435,6 +487,18 @@ impl<O: Output> Studio<O> {
                 item(&mut menu, Choice::Down, "Move down");
                 menu.line();
                 item(&mut menu, Choice::Delete, "Delete");
+                // The same for the sound of a track that has an instrument.
+                let sound = self.song().track(id).is_some_and(|t| !t.is_sound());
+                if sound && id == self.tracks.chosen {
+                    menu.line();
+                    self.sound_items(&mut menu);
+                }
+            }
+            Subject::Instrument(_) => self.sound_items(&mut menu),
+            Subject::DeleteSound(item) => {
+                let name = format!("Delete “{}” for good", item.name);
+                menu.add(name, Does::DeleteSound, None, true);
+                menu.add("Keep it", Does::Nothing, None, true);
             }
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
@@ -443,6 +507,8 @@ impl<O: Output> Studio<O> {
                 let room = (self.room_for_another(id), self.on_pad());
                 let paste = self.paste_refusal().is_none();
                 let (place, count) = self.standing(place);
+                let effect = self.song().effect(id);
+                let has_start = effect.is_some_and(|effect| self.has_start(effect.kind()));
                 for choice in effect_row::Choice::ALL {
                     if matches!(
                         choice,
@@ -460,6 +526,10 @@ impl<O: Output> Studio<O> {
                         menu.add("Paste effect", Does::PasteEffect, action, paste);
                     }
                 }
+                menu.line();
+                menu.add(effect_row::LIKE_THIS, Does::EffectLikeThis, None, true);
+                let usual = effect_row::USUAL_START;
+                menu.add(usual, Does::EffectUsualStart, None, has_start);
             }
             Subject::Sound(item) => {
                 let heard = self.sound.phrase() == Some((item.id, true));
@@ -473,6 +543,11 @@ impl<O: Output> Studio<O> {
                 menu.add("Use on this track", Does::UseSound, None, true);
                 let room = self.song().tracks().count() < Song::MOST_TRACKS;
                 menu.add("Add as a new track", Does::AddAsTrack, None, room);
+                if crate::own_sounds::is_own(item.id) {
+                    menu.line();
+                    menu.add("Rename", Does::RenameSound, None, true);
+                    menu.add("Delete…", Does::AskToDelete, None, true);
+                }
                 // New drum tracks have their own sounds.
                 if item.kind != drum_kit::ID {
                     menu.line();
@@ -567,6 +642,17 @@ impl<O: Output> Studio<O> {
         menu.finish(&self.shortcuts)
     }
 
+    fn use_sound_item(&mut self, does: Does, text: &mut TextSystem) {
+        match does {
+            Does::SaveSound => self.save_own(false, false, text),
+            Does::SaveSoundAsNew => self.save_own(true, false, text),
+            Does::SaveTrackAsNew => self.save_own(true, true, text),
+            Does::LikeThis => self.start_instrument_like_this(),
+            Does::UsualStart => self.usual_instrument_start(),
+            _ => {}
+        }
+    }
+
     fn place_of_track(&self, id: TrackId) -> Option<usize> {
         self.song().tracks().position(|(other, _)| other == id)
     }
@@ -603,9 +689,14 @@ impl<O: Output> Studio<O> {
             Subject::Notes { .. } | Subject::Keys(_) | Subject::Chord(_)
         ) {
             self.focus(self.ids.roll, text);
-        } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
+        } else if matches!(subject, Subject::Sound(_) | Subject::DeleteSound(_))
+            && self.context.by_key
+        {
             self.focus(self.instruments.sound_list(), text);
-        } else if !matches!(chosen, Some(Does::Rename)) {
+        } else if !matches!(
+            chosen,
+            Some(Does::Rename | Does::RenameSound | Does::SaveSoundAsNew | Does::SaveTrackAsNew)
+        ) {
             // Rename gives the keyboard to the name instead.
             self.tracks.focus_timeline = true;
         }
@@ -662,10 +753,23 @@ impl<O: Output> Studio<O> {
                 Does::AddPlayed => self.change_tracks(track_list::Request::AddPlayed, None, text),
                 _ => {}
             },
+            Subject::Instrument(id) => {
+                if self.tracks.chosen == id {
+                    self.use_sound_item(does, text);
+                }
+            }
+            Subject::DeleteSound(item) => {
+                if matches!(does, Does::DeleteSound) {
+                    self.delete_own(item.id);
+                }
+            }
             Subject::Track(id) => {
                 let Some(place) = self.place_of_track(id) else {
                     return;
                 };
+                if self.tracks.chosen == id {
+                    self.use_sound_item(does, text);
+                }
                 match does {
                     Does::Rename => self.rename_in_place(place, text),
                     Does::Mute => {
@@ -682,6 +786,13 @@ impl<O: Output> Studio<O> {
                 match (place, does) {
                     (Some(place), Does::Effect(choice)) => {
                         self.change_effects(AskedOfRow::Do(place, choice), None, text);
+                    }
+                    (Some(_), Does::EffectLikeThis) => self.start_effect_like_this(id),
+                    (Some(_), Does::EffectUsualStart) => {
+                        let effect = self.song().effect(id);
+                        if let Some(kind) = effect.map(|effect| effect.kind().to_owned()) {
+                            self.usual_start(&kind);
+                        }
                     }
                     (_, Does::PasteEffect) => {
                         self.change_effects(AskedOfRow::Paste, None, text);
@@ -709,6 +820,13 @@ impl<O: Output> Studio<O> {
                 Does::AddAsTrack => self.use_instruments(AskedOfPanel::Add(item), text),
                 Does::ForNewTracks => self.choose_new_sound(Some(item)),
                 Does::UsualForNewTracks => self.choose_new_sound(None),
+                Does::RenameSound => self.rename_own(item.id, text),
+                Does::AskToDelete => {
+                    let by_key = self.context.by_key;
+                    self.context.clicked = Some(Subject::DeleteSound(item));
+                    let opened = self.open_context(self.context.at, true, text);
+                    self.context.by_key = opened && by_key;
+                }
                 _ => {}
             },
             Subject::Knob { target, .. } => match does {

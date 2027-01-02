@@ -167,7 +167,7 @@ pub fn id_of(name: &str) -> PresetId {
 }
 
 /// Keeps one copy of each name for as long as the app runs.
-fn keep(text: &str) -> &'static str {
+pub(crate) fn keep(text: &str) -> &'static str {
     static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(found) = kept.get(text) {

@@ -32,7 +32,7 @@ impl<O: Output> Studio<O> {
         let Some(chosen) = self.new_sound.clone() else {
             return false;
         };
-        let found = items(&self.packs.items())
+        let found = items(&self.all_sounds())
             .into_iter()
             .find(|item| item.id == chosen.id && item.kind != drum_kit::ID);
         let Some(item) = found else {
@@ -56,9 +56,12 @@ impl<O: Output> Studio<O> {
 
     /// Adds a synth track with the usual sound, and shows its notes.
     pub(super) fn add_usual(&mut self) {
-        let (add, id, clip) = self.track_for(self.history.song(), None, |_, track| {
-            track.with_kind(Track::SYNTH).with_sound(usual_sound())
-        });
+        let start = self.start_of(Track::SYNTH).cloned();
+        let (add, id, clip) =
+            self.track_for(self.history.song(), None, |song, track| match &start {
+                Some(held) => crate::own_sounds::started(song, held, &track),
+                None => track.with_kind(Track::SYNTH).with_sound(usual_sound()),
+            });
         self.history.end_step();
         if self.history.apply(add).is_err() {
             return;

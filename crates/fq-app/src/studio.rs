@@ -116,6 +116,9 @@ mod midi_files;
 mod mixer_effects;
 mod mixing;
 mod new_sound;
+mod own;
+#[cfg(test)]
+mod own_tests;
 #[cfg(test)]
 mod pack_tests;
 mod packs;
@@ -463,6 +466,8 @@ pub struct Studio<O> {
     browser: browser::Browser,
     /// The searches that are kept, and what is being done with one.
     searches: kept::Searches,
+    /// The user's own sounds.
+    own: own::Own,
     /// The sound that new synth tracks start with, if one was chosen.
     new_sound: Option<NewSound>,
     /// The sound that is being dragged from the panel, and where it would land.
@@ -750,6 +755,7 @@ impl<O: Output> Studio<O> {
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
             searches: kept::Searches::load(folder),
+            own: own::Own::default(),
             new_sound: new_sound_file::load(folder),
             dragged: None,
             trying: None,
@@ -814,6 +820,7 @@ impl<O: Output> Studio<O> {
         studio.load_heights();
         studio.start_browser();
         studio.show_searches();
+        studio.load_starts();
         studio.show_new_sound();
         studio.show_song();
         studio.refresh();
@@ -899,6 +906,7 @@ impl<O: Output> Studio<O> {
         self.window_changed(active);
         if active {
             self.look_for_new_instruments();
+            self.look_for_own_sounds();
             self.files.look_for_recent();
             self.show_recent_in_finder();
         }
@@ -1136,6 +1144,7 @@ impl<O: Output> Studio<O> {
         self.follow_typing_length(event);
         self.follow_going();
         self.follow_naming_search(event);
+        self.follow_naming_own(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         let mut points_used = false;

@@ -23,7 +23,8 @@ pub fn phrase(category: Category) -> Phrase {
         | Category::Organ
         | Category::Bells
         | Category::Guitar
-        | Category::Woodwind => ARPEGGIO,
+        | Category::Woodwind
+        | Category::Yours => ARPEGGIO,
         // These can take a while to swell, so short notes would hardly be heard.
         Category::Pad | Category::Strings | Category::Brass | Category::Effects => CHORDS,
     }

@@ -554,10 +554,12 @@ impl<O: Output> Studio<O> {
         let mut song = self.song().clone();
         let (mut edits, mut first) = (Vec::new(), None);
         for new in &added {
+            let mut controls = first_controls(new);
+            self.start_sampler(&mut controls);
             let (add, id, clip) = self.track_for(&song, Some(&new.name), |_, track| {
                 track
                     .with_kind(sampler::ID)
-                    .with_sound(first_controls(new))
+                    .with_sound(controls)
                     .with_zone(Some(Zone::whole(new.sound.clone())))
             });
             song.apply(add.clone())?;

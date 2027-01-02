@@ -56,6 +56,7 @@ mod new_sound_file;
 mod note_edits;
 mod options;
 mod outputs;
+mod own_sounds;
 mod pack_window;
 mod packs;
 mod pad;
@@ -1253,6 +1254,17 @@ fn run() -> Result<(), String> {
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
+    // The user's own sounds go beside the packs, in the library too.
+    let own = match &users {
+        Some(_) => dialogs::library_folder().map(|library| library.join("Sounds")),
+        None => options
+            .folder
+            .as_ref()
+            .map(|folder| folder.join("Own sounds")),
+    };
+    if let Some(own) = own {
+        studio.set_own_sounds_folder(&own);
+    }
     // In the library, so that people and other apps of the suite find the packs. A trial run
     // keeps them in its own folder.
     let sounds = match users {

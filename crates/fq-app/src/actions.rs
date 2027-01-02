@@ -261,6 +261,18 @@ pub enum ActionId {
     AddPlayed,
     /// Choose another file for the sampler on the chosen track, or for the chosen pad.
     ReplaceSound,
+    /// Keep the chosen track's sound, over the one of the user's that it has.
+    SaveSound,
+    /// Keep its instrument under a new name.
+    SaveSoundAsNew,
+    /// The same, with its effects.
+    SaveTrackAsNew,
+    /// New instruments like this one start with its settings.
+    StartLikeThis,
+    UsualStart,
+    /// The same two for the kind of the chosen effect.
+    StartEffectLikeThis,
+    UsualEffectStart,
     MuteTrack,
     /// Hear only the tracks that have this on. It is the chosen track here.
     Solo,
@@ -450,6 +462,13 @@ pub fn all() -> Vec<ActionId> {
         AddSound,
         AddPlayed,
         ReplaceSound,
+        SaveSound,
+        SaveSoundAsNew,
+        SaveTrackAsNew,
+        StartLikeThis,
+        UsualStart,
+        StartEffectLikeThis,
+        UsualEffectStart,
         Track(Choice::Rename),
         MuteTrack,
         Solo,
@@ -629,6 +648,13 @@ impl ActionId {
             Self::AddSound => "track.add_sound",
             Self::AddPlayed => "track.add_played_sound",
             Self::ReplaceSound => "track.replace_sound",
+            Self::SaveSound => "sound.save",
+            Self::SaveSoundAsNew => "sound.save_new",
+            Self::SaveTrackAsNew => "sound.save_track",
+            Self::StartLikeThis => "sound.start_like_this",
+            Self::UsualStart => "sound.usual_start",
+            Self::StartEffectLikeThis => "effect.start_like_this",
+            Self::UsualEffectStart => "effect.usual_start",
             Self::MuteTrack => "track.mute",
             Self::Solo => "track.solo",
             Self::Track(choice) => match choice {
@@ -802,6 +828,13 @@ impl ActionId {
             | Self::AddSound
             | Self::AddPlayed
             | Self::ReplaceSound
+            | Self::SaveSound
+            | Self::SaveSoundAsNew
+            | Self::SaveTrackAsNew
+            | Self::StartLikeThis
+            | Self::UsualStart
+            | Self::StartEffectLikeThis
+            | Self::UsualEffectStart
             | Self::MuteTrack
             | Self::Solo
             | Self::Track(_)
@@ -959,6 +992,13 @@ impl ActionId {
             Self::AddSound => "import sample audio wav load new track timeline",
             Self::AddPlayed => "import sample audio wav load new sampler keys",
             Self::ReplaceSound => "change swap sample audio wav load",
+            Self::SaveSound => "keep overwrite preset own",
+            Self::SaveSoundAsNew => "keep preset own name library",
+            Self::SaveTrackAsNew => "keep preset own name effects",
+            Self::StartLikeThis => "default settings instrument",
+            Self::UsualStart => "default settings factory reset",
+            Self::StartEffectLikeThis => "default settings effect",
+            Self::UsualEffectStart => "default settings factory reset effect",
             Self::MuteTrack => "silence quiet",
             Self::Solo => "hear only alone",
             Self::Track(choice) => match choice {
@@ -1035,6 +1075,7 @@ impl ActionId {
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
+            Self::Preset(id) if crate::own_sounds::seen(id).is_some() => "your own sound preset",
             Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
             Self::Preset(id) => {
                 let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
@@ -1052,6 +1093,7 @@ impl ActionId {
                     Some(Category::Effects) => "effects preset",
                     Some(Category::Guitar) => "guitar preset",
                     Some(Category::Woodwind) => "woodwind preset",
+                    Some(Category::Yours) => "your own sound preset",
                     None => "preset",
                 }
             }
@@ -1757,6 +1799,13 @@ mod tests {
             "track.add_sound",
             "track.add_played_sound",
             "track.replace_sound",
+            "sound.save",
+            "sound.save_new",
+            "sound.save_track",
+            "sound.start_like_this",
+            "sound.usual_start",
+            "effect.start_like_this",
+            "effect.usual_start",
             "track.rename",
             "track.mute",
             "track.solo",

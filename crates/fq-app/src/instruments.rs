@@ -97,7 +97,8 @@ const RIGHT: f32 = 8.0;
 const DRAG_AFTER: f32 = 4.0;
 const LINE: f32 = 1.0;
 /// The groups in the order that the list has them.
-pub(crate) const GROUPS: [Category; 13] = [
+pub(crate) const GROUPS: [Category; 14] = [
+    Category::Yours,
     Category::Drums,
     Category::Bass,
     Category::Keys,
@@ -241,6 +242,8 @@ pub struct Instruments {
     /// The field for a kept search's new name, and what holds it.
     kept_name: [WidgetId; 2],
     kept_menu: WidgetId,
+    /// The field for the name of one of the user's sounds, and what holds it.
+    own_name: [WidgetId; 2],
     list: WidgetId,
     sounds: WidgetId,
     /// Such as "3 in Files", when this tab found nothing and the other did.
@@ -267,6 +270,8 @@ impl Instruments {
         let field = field.height(SEARCH_HEIGHT);
         let field = tree.add(search_box, field);
         let keep = tree.add(panel, Button::new("Keep this search").quiet());
+        let own_box = tree.add(panel, OwnNameBox);
+        let own = tree.add(own_box, TextField::new("Name of the sound", ""));
         let kept_scroll = tree.add(panel, ScrollArea::new("Kept searches"));
         let kept = tree.add(kept_scroll, KeptList::default());
         let name_box = tree.add(kept, NameBox);
@@ -290,6 +295,7 @@ impl Instruments {
             kept,
             kept_name: [name_box, name],
             kept_menu,
+            own_name: [own_box, own],
             list,
             sounds,
             other,
@@ -499,6 +505,23 @@ impl Instruments {
         self.kept
     }
 
+    /// The field for the name of one of the user's sounds.
+    pub fn own_name(&self) -> WidgetId {
+        self.own_name[1]
+    }
+
+    /// Whether this is that field, or what holds it.
+    pub fn is_own_name(&self, id: WidgetId) -> bool {
+        self.own_name.contains(&id)
+    }
+
+    /// Shows or takes away that field.
+    pub fn show_naming(&self, tree: &mut Tree, naming: bool) {
+        if let Some(panel) = tree.get_mut::<Panel>(self.panel) {
+            panel.naming = naming;
+        }
+    }
+
     pub fn kept_menu(&self) -> WidgetId {
         self.kept_menu
     }
@@ -686,6 +709,8 @@ impl Instruments {
             self.kept_menu,
             self.kept_name[0],
             self.kept_name[1],
+            self.own_name[0],
+            self.own_name[1],
         ]
         .contains(&id)
         {
@@ -809,6 +834,8 @@ struct Panel {
     keep: bool,
     /// How many searches are kept.
     kept: usize,
+    /// Whether the field for the name of a sound shows.
+    naming: bool,
     shaped: Option<PanelWords>,
 }
 
@@ -861,6 +888,7 @@ impl Widget for Panel {
             close,
             search_box,
             keep,
+            own_name,
             kept,
             sounds,
             files,
@@ -883,6 +911,11 @@ impl Widget for Panel {
                 // Clear of the ring around the search box.
                 ctx.place_child(keep, BOX_INSET, top + look::RING_REACH);
                 top += size.h + look::RING_REACH + UNDER_BOX;
+            }
+            if self.naming {
+                let size = ctx.layout_child(own_name, Size::new(across, max.h));
+                ctx.place_child(own_name, BOX_INSET, top);
+                top += size.h + UNDER_BOX;
             }
             if self.kept > 0 {
                 // The rows scroll once they would take more than a third of what is left.
@@ -958,6 +991,39 @@ impl Widget for Panel {
 
 /// Holds the search field, and hears Escape in it. It then sends [`Action::Pressed`].
 struct SearchBox;
+
+/// Holds the field for the name of a sound, which Escape leaves and Tab keeps.
+struct OwnNameBox;
+
+impl Widget for OwnNameBox {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        let [field] = ctx.children()[..] else {
+            return Size::new(max.w, 0.0);
+        };
+        let size = ctx.layout_child(field, max);
+        ctx.place_child(field, 0.0, 0.0);
+        size
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match event {
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } => ctx.emit(Action::Pressed),
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+                ..
+            } if !modifiers.command => ctx.emit(Action::Submitted),
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::GenericContainer);
+    }
+}
 
 impl Widget for SearchBox {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
@@ -1923,18 +1989,20 @@ mod tests {
         groups.dedup();
         // Only packs have guitars and woodwind.
         let own = GROUPS.into_iter();
-        let own = own.filter(|g| ![Category::Guitar, Category::Woodwind].contains(g));
+        // Only recorded instruments and the user's own sounds are in the other three.
+        let others = [Category::Guitar, Category::Woodwind, Category::Yours];
+        let own = own.filter(|g| !others.contains(g));
         assert_eq!(groups, own.collect::<Vec<_>>());
         assert_eq!(items[0].name, "Plain Oak");
         assert_eq!(items[0].kind, drum_kit::ID);
     }
 
     #[test]
-    fn the_list_has_thirteen_groups() {
+    fn the_list_has_the_users_group_and_thirteen_others() {
         let names: Vec<_> = GROUPS.iter().map(|group| group.name()).collect();
         let expected = [
-            "Drums", "Bass", "Keys", "Organ", "Guitar", "Lead", "Pad", "Strings", "Brass",
-            "Woodwind", "Pluck", "Bells", "Effects",
+            "Your own", "Drums", "Bass", "Keys", "Organ", "Guitar", "Lead", "Pad", "Strings",
+            "Brass", "Woodwind", "Pluck", "Bells", "Effects",
         ];
         assert_eq!(names, expected);
     }

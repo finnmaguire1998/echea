@@ -152,6 +152,10 @@ pub struct SoundPanel {
     lift: Option<Lift>,
     /// Whether an effect has been copied, so that "Paste effect" can be chosen.
     pub can_paste: bool,
+    /// The kinds of effect that new ones start in the user's own way.
+    pub starts: std::collections::BTreeSet<String>,
+    /// The user's own sounds, which the list of an instrument has after its own.
+    pub own: Vec<OwnSound>,
     /// One for each kind of instrument that has been shown.
     instruments: Vec<Instrument>,
     /// Which of them is shown.
@@ -364,6 +368,14 @@ impl Shown {
     }
 }
 
+/// One of the user's sounds, and the kind of instrument that it is for.
+#[derive(Clone, Debug)]
+pub struct OwnSound {
+    pub id: presets::PresetId,
+    pub kind: String,
+    pub name: String,
+}
+
 /// The card of one kind of instrument.
 struct Instrument {
     /// The same as [`Track::kind`], or `None` for all those that this version does not have.
@@ -394,6 +406,8 @@ struct Instrument {
     presets: &'static [Preset],
     /// The place in `presets` of each item in the list. Empty if there are no presets.
     order: Vec<usize>,
+    /// The user's sounds for this kind, which the list has after those.
+    own: Vec<OwnSound>,
 }
 
 struct FileTools {
@@ -496,6 +510,8 @@ impl SoundPanel {
             reveal: false,
             lift: None,
             can_paste: false,
+            starts: Default::default(),
+            own: Vec::new(),
             instruments: Vec::new(),
             shown: 0,
             item: None,
@@ -614,7 +630,14 @@ impl SoundPanel {
         let sound = pad.map_or(shown.instrument().1, |pad| pad.instrument().1);
         let color = pad.map_or(color, |pad| pad.info().color);
         let (item, shown_changed) = if self.has_instrument() {
-            self.instruments[self.shown].show(tree, sound, color)
+            let instrument = &mut self.instruments[self.shown];
+            let kind = instrument.kind.clone();
+            let own = self
+                .own
+                .iter()
+                .filter(|own| Some(&own.kind) == kind.as_ref());
+            instrument.own = own.cloned().collect();
+            instrument.show(tree, sound, color)
         } else {
             (None, false)
         };
@@ -651,6 +674,7 @@ impl SoundPanel {
             let is_notes = self.notes == Some(place);
             let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
             let room = (can_copy, self.pad.is_some());
+            card.has_start = self.starts.contains(effect.kind());
             changed |= card.show(tree, effect, name, at, (color, lit), room);
         }
         self.put_in_order(tree);
@@ -1371,7 +1395,8 @@ impl SoundPanel {
     /// The preset that an action chooses, if it does that.
     pub fn preset_of(&self, id: WidgetId, action: &Action) -> Option<presets::PresetId> {
         let order = &self.now().order;
-        let last = order.len().checked_sub(1)?;
+        let own = &self.now().own;
+        let last = (order.len() + own.len()).checked_sub(1)?;
         let item = match (self.now().pick(id, action)?, self.item) {
             (Pick::Item(item), _) => item,
             (Pick::Before, Some(item)) => item.checked_sub(1).unwrap_or(last),
@@ -1380,7 +1405,10 @@ impl SoundPanel {
             (Pick::After, _) => 0,
             (Pick::Same, item) => item?,
         };
-        Some(self.now().presets[*order.get(item)?].id)
+        match item.checked_sub(order.len()) {
+            Some(place) => own.get(place).map(|own| own.id),
+            None => Some(self.now().presets[order[item]].id),
+        }
     }
 
     /// The pitch that an action asks to hear, if it does that. A press on a pad also chooses
@@ -1415,6 +1443,11 @@ impl SoundPanel {
             }
         }
         holds
+    }
+
+    /// The card of the instrument that shows.
+    pub fn instrument_card(&self) -> WidgetId {
+        self.now().card
     }
 
     /// Whether this is the small button that tries the drum that shows.
@@ -1681,6 +1714,7 @@ impl Instrument {
             shown: Shown::default(),
             presets,
             order,
+            own: Vec::new(),
         };
         if kind == Some(drum_kit::ID) {
             instrument.turn = Some(tree.add(id, Tool::new(Face::Word, TURN)));
@@ -1820,8 +1854,20 @@ impl Instrument {
 
         let place = place_of(self.presets, sound.preset());
         let item = place.and_then(|place| self.order.iter().position(|p| *p == place));
+        let own = sound.preset();
+        let own = own.and_then(|id| self.own.iter().position(|own| own.id.0 == id.0));
+        let item = item.or_else(|| own.map(|own| self.order.len() + own));
         let list = tree.get_mut::<MenuButton>(sounds.list);
         let list = list.expect("this widget is a list");
+        let mut items = preset_items(self.presets, &self.order);
+        items.extend(self.own.iter().enumerate().map(|(place, own)| {
+            let item = MenuItem::new(format!("Your own: {}", own.name));
+            if place == 0 { item.line_above() } else { item }
+        }));
+        if list.items() != items {
+            list.set_items(items);
+            changed = true;
+        }
         if list.chosen() != item {
             list.set_chosen(item);
             changed = true;
@@ -1971,6 +2017,9 @@ fn about_file(sound: &SoundFile, stereo: Option<bool>) -> String {
     }
 }
 
+/// What a track is said to play when its sound is one of the user's that has gone.
+const YOUR_OWN: &str = "Your own sound";
+
 /// What a track plays, in a few words: its preset, or else its instrument.
 pub fn sound_name(track: &Track) -> String {
     if track.is_sound() {
@@ -1983,6 +2032,15 @@ pub fn sound_name(track: &Track) -> String {
     }
     if let Some(recorded) = track.recorded() {
         return recorded.name.clone();
+    }
+    let own = track
+        .instrument()
+        .1
+        .preset()
+        .map(|id| presets::PresetId(id.0));
+    if let Some(id) = own.filter(|id| crate::own_sounds::is_own(*id)) {
+        let name = crate::own_sounds::seen(id).map_or(YOUR_OWN, |item| item.name);
+        return name.into();
     }
     let presets = presets::of(track.kind());
     if !presets.is_empty() {

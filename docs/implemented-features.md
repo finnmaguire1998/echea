@@ -188,6 +188,13 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - 124 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
 - Pictures of each wave and of a note's shape, with points you can drag.
 
+## Your own sounds
+
+- After changing a sound, "Save as a new sound" keeps it under a name of your own, to use in any song. "Save the sound with its effects" keeps the whole track's sound. "Save the sound" writes over one of yours. They are in the menu of the instrument and of the track, and in Find.
+- Your sounds are listed first in the Instruments panel, in their own group, in the list of an instrument and in Find. Right-click one to rename or delete it.
+- Each is a folder you can see, in "Echea Library", then "Sounds", with copies of any sound files. A song keeps its own copy of what it uses, so changing or deleting a sound changes no song. A damaged one is named and skipped.
+- "Start new ones like this", in the menu of an instrument or an effect, makes the next one of that kind you add begin with these settings, in every song. "Use the usual start again" puts it back.
+
 ## Recorded instruments
 
 - "More instruments…", at the end of the Instruments list and in Find, opens a window with packs: an orchestra, pianos and organs, guitars and basses, and sounds in the character of classic synthesisers.

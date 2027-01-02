@@ -122,7 +122,7 @@ impl<O: Output> Studio<O> {
     }
 
     fn add_from_mixer(&mut self, track: TrackId, kind: &'static str, text: &mut TextSystem) {
-        let effect = Effect::new(kind);
+        let effect = self.new_effect(kind);
         if let Some(reason) = self.no_room_on(track, std::slice::from_ref(&effect)) {
             self.note_message = Some(reason.into());
             return;

@@ -775,6 +775,14 @@ impl Files {
         self.start_untitled(song, sounds);
     }
 
+    /// Copies the sounds that the song now uses from elsewhere into it.
+    pub fn take_sounds(&mut self, song: &Song, from: &Media) {
+        if let Some(project) = &mut self.project {
+            // If this fails, recording the edits tries again, and says why.
+            let _ = project.take_sounds(song, from);
+        }
+    }
+
     /// The song's sounds, wherever they are.
     pub fn media(&self) -> Option<Media> {
         let project = self.project.as_ref().map(Project::media);

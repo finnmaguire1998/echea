@@ -81,8 +81,8 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    fn show_new_instruments(&mut self) {
-        let items = self.packs.items();
+    pub(super) fn show_new_instruments(&mut self) {
+        let items = self.all_sounds();
         self.instruments.set_recorded(&mut self.tree, items);
         self.show_instruments();
     }

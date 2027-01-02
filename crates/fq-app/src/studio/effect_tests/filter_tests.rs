@@ -205,7 +205,8 @@ fn the_menu_has_the_settings_and_puts_everything_back() {
             (0..put_back).filter(|i| ticked(*i)).collect::<Vec<_>>()
         };
         let names = t.studio.tree.get::<MenuButton>(menu).unwrap().items();
-        assert_eq!(names.len(), put_back + 1 + Choice::ALL.len());
+        // And the two about how new ones start.
+        assert_eq!(names.len(), put_back + 3 + Choice::ALL.len());
         assert_eq!(ticks(&t), [0]);
         for (place, preset) in presets.iter().enumerate().skip(1) {
             let before = t.studio.song().clone();
