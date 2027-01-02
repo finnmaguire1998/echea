@@ -54,6 +54,9 @@ pub struct Recent {
     play_from: AtomicU64,
     play_to: AtomicU64,
     play_request: AtomicU64,
+    /// The last request that was played to its end, so that a main output made later does
+    /// not play it again.
+    play_done: AtomicU64,
     /// The next frame that will be played again, or `u64::MAX` if none will.
     play_at: AtomicU64,
 }
@@ -88,6 +91,7 @@ impl Recent {
             play_from: AtomicU64::new(0),
             play_to: AtomicU64::new(0),
             play_request: AtomicU64::new(0),
+            play_done: AtomicU64::new(0),
             play_at: AtomicU64::new(u64::MAX),
         })
     }
@@ -255,8 +259,10 @@ impl Again {
         // Acquire pairs with the release in `play`.
         let request = recent.play_request.load(Ordering::Acquire);
         let fade = ((FADE_SECONDS * f64::from(recent.sample_rate)) as u64).max(1);
-        if request != self.request {
-            self.request = request;
+        // Relaxed: only the audio thread uses `play_done`.
+        let new = request != self.request;
+        self.request = request;
+        if new && request != recent.play_done.load(Ordering::Relaxed) {
             let from = recent.play_from.load(Ordering::Relaxed);
             let to = recent.play_to.load(Ordering::Relaxed);
             if from < to {
@@ -267,10 +273,12 @@ impl Again {
             }
         }
         if self.at >= self.to {
+            recent.play_done.store(self.request, Ordering::Relaxed);
             return;
         }
+        // Resumed: fade out from here. Doing this again in the next block changes nothing.
         if !recent.frozen.load(Ordering::Relaxed) {
-            self.to = self.at;
+            self.to = self.to.min(self.at + fade);
         }
         for (left, right) in left.iter_mut().zip(right.iter_mut()) {
             if self.at >= self.to {
@@ -539,6 +547,42 @@ mod tests {
         rig.sent.clear();
         rig.run(512);
         assert!(rig.sent.iter().all(|frame| *frame == [0.0; 2]));
+    }
+
+    /// A device that closes and opens again gets a new main output, with the same ring.
+    #[test]
+    fn a_part_that_was_played_does_not_play_again_by_itself() {
+        let recent = Recent::new(RATE);
+        let mut rig = Rig::new(RATE, vec![noise(1, 0.5).0], Arc::clone(&recent));
+        rig.run(2_048);
+        recent.freeze();
+        // One that was asked for while nothing ran is played.
+        recent.play(0..1_000);
+        let mut next = Rig::new(RATE, vec![noise(1, 0.0).0], Arc::clone(&recent));
+        next.run(1_280);
+        assert!(next.sent.iter().any(|frame| *frame != [0.0; 2]));
+        let mut after = Rig::new(RATE, vec![noise(1, 0.0).0], Arc::clone(&recent));
+        after.run(1_280);
+        assert!(after.sent.iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(recent.playing_at(), None);
+    }
+
+    #[test]
+    fn resuming_while_a_part_plays_fades_it_out() {
+        let recent = Recent::new(RATE);
+        let (music, level) = noise(1, 0.5);
+        let mut rig = Rig::new(RATE, vec![music], Arc::clone(&recent));
+        rig.run(4_096);
+        recent.freeze();
+        level.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        recent.play(0..4_000);
+        rig.run(512);
+        recent.resume();
+        rig.sent.clear();
+        rig.run(512);
+        // The fade is 144 samples, which is more than one block.
+        assert!(rig.sent[BLOCK..143].iter().any(|frame| *frame != [0.0; 2]));
+        assert!(rig.sent[144..].iter().all(|frame| *frame == [0.0; 2]));
     }
 
     /// A conductor is the only node before the main output, which notes bar lines.
