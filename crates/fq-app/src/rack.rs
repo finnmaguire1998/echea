@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, path::Path};
 use fq_devices::{
     drum::DrumKind,
     drum_kit::{self, PLACES},
-    one_drum,
+    one_drum::{self, DRUMS},
     presets::{KITS, Preset, PresetId},
     sampler,
 };
@@ -62,10 +62,15 @@ pub fn drum_id(kind: DrumKind) -> &'static str {
     found.expect("every drum has an instrument").1
 }
 
-/// Which of [`PLACES`] an instrument is, if it is one drum.
+/// Which of [`DRUMS`] an instrument is, if it is one drum.
 pub fn drum_of(kind: &str) -> Option<usize> {
     let (drum, _) = one_drum::IDS.iter().find(|(_, id)| *id == kind)?;
-    PLACES.iter().position(|place| place.kind == *drum)
+    DRUMS.iter().position(|place| place.kind == *drum)
+}
+
+/// Which of [`PLACES`] it is. A kit says nothing about the cymbals and percussion.
+fn kit_drum_of(kind: &str) -> Option<usize> {
+    drum_of(kind).filter(|drum| *drum < PLACES.len())
 }
 
 /// What one drum of a kit is set to: its volume, and the pad's controls.
@@ -90,11 +95,11 @@ fn value_in(values: &[(fq_engine::device::ParameterId, f32)], control: u32) -> O
     found.map(|(_, value)| *value)
 }
 
-/// A pad for the drum at this place of the kit, with its name and note.
+/// A pad for the drum at this place of [`DRUMS`], with its name and note.
 pub fn drum_pad(song: &Song, place: usize, note: u8, color: u8, device: u64) -> Pad {
     let info = PadInfo {
         note,
-        name: PLACES[place].name.into(),
+        name: DRUMS[place].name.into(),
         color,
         volume_db: 0.0,
         pan: 0.0,
@@ -102,7 +107,7 @@ pub fn drum_pad(song: &Song, place: usize, note: u8, color: u8, device: u64) -> 
         cut_by: BTreeSet::new(),
     };
     let id = fq_model::DeviceId::new(song.new_device_id().number() + device);
-    Pad::new(info, id).with_kind(drum_id(PLACES[place].kind))
+    Pad::new(info, id).with_kind(drum_id(DRUMS[place].kind))
 }
 
 /// A sampler that this note plays as the sound was recorded.
@@ -137,7 +142,7 @@ pub fn replace_sound(song: &Song, id: PadId, sound: SoundFile, name: &str) -> Ve
         return Vec::new();
     };
     let old_name = match (drum_of(pad.kind()), pad.zone()) {
-        (Some(drum), _) => Some(PLACES[drum].name.to_owned()),
+        (Some(drum), _) => Some(DRUMS[drum].name.to_owned()),
         (None, Some(zone)) => Some(track_name(Path::new(&zone.sound.name))),
         (None, None) => None,
     };
@@ -218,7 +223,7 @@ pub fn turn_into_pads(song: &Song, id: TrackId) -> Vec<Command> {
     );
     let mut pads = Vec::new();
     for (pad_id, pad) in rack.pads() {
-        let drum = drum_of(pad.kind()).expect("a new rack has only drums");
+        let drum = kit_drum_of(pad.kind()).expect("a new rack has only drums");
         let (volume_db, sound) = drum_values(values, drum);
         let mut info = pad.info().clone();
         info.volume_db = volume_db;
@@ -264,7 +269,7 @@ pub fn make_rack(song: &Song, id: TrackId, pads: Vec<(PadId, Pad)>) -> Vec<Comma
     commands
 }
 
-/// Gives every pad that is one drum the sound that the kit gives that drum. Pads keep their
+/// Gives every pad that is a drum of the kit the sound it has there. Pads keep their
 /// names, effects and notes.
 pub fn use_kit(song: &Song, id: TrackId, kit: PresetId) -> Vec<Command> {
     let Some(track) = song.track(id) else {
@@ -273,7 +278,7 @@ pub fn use_kit(song: &Song, id: TrackId, kit: PresetId) -> Vec<Command> {
     let values = preset_values(kit);
     let mut commands = Vec::new();
     for (pad_id, pad) in track.pads() {
-        let Some(drum) = drum_of(pad.kind()) else {
+        let Some(drum) = kit_drum_of(pad.kind()) else {
             continue;
         };
         let (volume_db, sound) = drum_values(|control| value_in(values, control), drum);
@@ -299,7 +304,7 @@ pub fn kit_of(track: &Track) -> Option<PresetId> {
     let drums = || {
         track
             .pads()
-            .filter_map(|(_, pad)| Some((drum_of(pad.kind())?, pad)))
+            .filter_map(|(_, pad)| Some((kit_drum_of(pad.kind())?, pad)))
     };
     drums().next()?;
     let is = |kit: &&Preset| {
@@ -540,6 +545,34 @@ mod tests {
         );
         assert!(history.undo());
         assert_eq!(*history.song(), before);
+    }
+
+    #[test]
+    fn a_kit_leaves_cymbals_and_percussion_alone() {
+        let (mut history, track) = with_rack();
+        for (i, drum) in (PLACES.len()..DRUMS.len()).enumerate() {
+            let pad = drum_pad(history.song(), drum, 80 + i as u8, 0, 0);
+            assert_eq!(pad.info().name, DRUMS[drum].name);
+            assert_eq!(drum_of(pad.kind()), Some(drum));
+            let (device, id) = (pad.instrument().0, history.song().new_pad_id());
+            let add = Command::AddPad(track, id, Box::new(pad));
+            history.apply(add).unwrap();
+            let pitch = Command::SetControl(device, ControlId(1), Some(5.0));
+            history.apply(pitch).unwrap();
+        }
+        let sounds = |history: &History| {
+            let track = history.song().track(track).unwrap();
+            let new = track.pads().filter(|(_, pad)| pad.info().note >= 80);
+            new.map(|(_, pad)| (pad.info().clone(), pad.instrument().1.clone()))
+                .collect::<Vec<_>>()
+        };
+        let before = sounds(&history);
+        assert_eq!(before.len(), 6);
+        let commands = use_kit(history.song(), track, KITS[1].id);
+        make(&mut history, commands);
+        assert_eq!(sounds(&history), before);
+        let found = kit_of(history.song().track(track).unwrap());
+        assert_eq!(found, Some(KITS[1].id));
     }
 
     #[test]
