@@ -123,6 +123,8 @@ fn a_run_follows_every_grid_with_and_without_snap() {
             }
             // Without Snap, the last step may not fit in the part.
             let count = last - first + i64::from(snap);
+            // Nor do those past the part's end count.
+            let count = count.min(size.index(32 * STEP - 1) - first + 1);
             assert!(notes.len() as i64 >= count, "{}", size.name());
         }
     }
