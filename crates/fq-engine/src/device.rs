@@ -41,6 +41,9 @@ pub trait Device: Send {
     /// next `process`. Real-time safe. Only a track of sound plays them, by the time in
     /// [`ProcessContext::transport`].
     fn set_runs(&mut self, _runs: Option<Runs>) {}
+    /// Moves every pitch by this many semitones, for a song that is tuned away from A = 440 Hz.
+    /// Sounding notes glide there. Real-time safe. Devices without a pitch leave it as it is.
+    fn set_tuning(&mut self, _semitones: f32) {}
     /// Where it reports what it does to the sound, if it does. Always the same one. Not for
     /// the audio thread.
     fn readings(&self) -> Option<Arc<Readings>> {

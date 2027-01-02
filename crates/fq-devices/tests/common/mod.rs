@@ -46,7 +46,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-fn heap_calls(work: impl FnOnce()) -> usize {
+pub fn heap_calls(work: impl FnOnce()) -> usize {
     let before = HEAP_CALLS.get();
     work();
     HEAP_CALLS.get() - before

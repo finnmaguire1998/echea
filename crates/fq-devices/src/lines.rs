@@ -21,6 +21,14 @@ pub struct Line {
 }
 
 impl Line {
+    /// No bend at all.
+    pub const ZERO: Self = Self {
+        from: 0.0,
+        to: 0.0,
+        since: 0,
+        samples: 0.0,
+    };
+
     /// What [`DeviceEvent::MoveNote`](fq_engine::device::DeviceEvent::MoveNote) says, on this
     /// sample. `None` if it makes no sense. Values are limited to what the control allows.
     pub fn new(control: NoteControl, from: f32, to: f32, samples: f32, now: u64) -> Option<Self> {

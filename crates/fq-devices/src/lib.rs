@@ -6,6 +6,7 @@ pub mod cloud;
 pub mod compressor;
 pub mod controls;
 pub mod crush;
+pub mod deep_bass;
 pub mod drive;
 pub mod drum;
 pub mod drum_kit;
@@ -59,6 +60,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         cloud::ID => Box::new(cloud::Cloud::new()),
         halo::ID => Box::new(halo::Halo::new()),
         smear::ID => Box::new(smear::Smear::new()),
+        deep_bass::ID => Box::new(deep_bass::DeepBass::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -91,6 +93,7 @@ mod tests {
             halo::ID,
             smear::ID,
             arpeggiator::ID,
+            deep_bass::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);
