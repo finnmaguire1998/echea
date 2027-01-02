@@ -17,8 +17,7 @@ use std::{
 };
 
 use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
-use fq_model::{
-    words::Splice,Chain, Command, DeviceId, Effect, Pad, Song, Track};
+use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice};
 
 use crate::{drop::Over, export, recent_file, starter};
 

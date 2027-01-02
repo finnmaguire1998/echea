@@ -829,7 +829,9 @@ impl Song {
     /// Returns the change that takes this one back.
     fn splice_words(&mut self, splice: words::Splice) -> Result<words::Splice, EditError> {
         let words::Splice { at, remove, insert } = splice;
-        let end = at.checked_add(remove).filter(|end| *end <= self.words.len());
+        let end = at
+            .checked_add(remove)
+            .filter(|end| *end <= self.words.len());
         let end = end.ok_or(EditError::BadWords)?;
         let length = self.words.len() - remove;
         let fits = insert.len() <= WordLine::MOST.saturating_sub(length);

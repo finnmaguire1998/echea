@@ -76,6 +76,7 @@ mod usual_names;
 mod velocity;
 mod wave_button;
 mod windows;
+mod words;
 
 use std::{
     process::ExitCode,

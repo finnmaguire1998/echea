@@ -125,6 +125,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The words in the full window, which cover everything too.
+    pub words_full: WidgetId,
 }
 
 /// Arranges the whole window.
@@ -149,6 +151,7 @@ pub struct Shell {
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
+    words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The width the user chose for it. What is shown can be less.
@@ -180,6 +183,7 @@ impl Shell {
             finder_open: false,
             packs_open: false,
             feedback_open: false,
+            words_full: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
@@ -229,6 +233,15 @@ impl Shell {
 
     pub fn set_feedback_open(&mut self, open: bool) {
         self.feedback_open = open;
+    }
+
+    /// Whether `Parts::words_full` covers everything.
+    pub fn is_words_full(&self) -> bool {
+        self.words_full
+    }
+
+    pub fn set_words_full(&mut self, full: bool) {
+        self.words_full = full;
     }
 
     /// Which panel to show.
@@ -555,6 +568,10 @@ impl Widget for Shell {
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);
                 ctx.place_child(parts.feedback, 0.0, 0.0);
+            }
+            if self.words_full {
+                ctx.layout_child(parts.words_full, max);
+                ctx.place_child(parts.words_full, 0.0, 0.0);
             }
             self.parts = Some(parts);
         }

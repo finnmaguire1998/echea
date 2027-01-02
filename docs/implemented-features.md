@@ -94,6 +94,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Double-click an empty place to add a clip. Move, trim, repeat or delete clips by mouse or keyboard.
 - Choose several clips and move them together, or copy, cut, paste and duplicate them. Split a clip at the cursor (⌘T).
 
+## Words
+
+- Type or paste the words of a song in the Words panel, found with Find. Each line of text is a line of the song, and they are saved with it, with undo.
+- While the song plays, ⌘Return starts the caret's line at that bar and goes to the next. Click the number beside a line to type its bar.
+- The present line shows large, with the next two in grey, beside the typing or over the whole window with the bar and the record light.
+
 ## Piano roll
 
 - Add a note with a double-click, or with a single click while Draw is on (⌘B).

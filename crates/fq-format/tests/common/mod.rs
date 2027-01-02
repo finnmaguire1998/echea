@@ -83,7 +83,10 @@ impl Random {
                 let remove = self.below(2).min(count - at as u64) as usize;
                 let word = |random: &mut Self| {
                     let at = (random.below(3) > 0).then(|| random.below(64) as i64 * STEP);
-                    WordLine::new(["", "la", "\"notes\": [{", "über"][random.below(4) as usize], at)
+                    WordLine::new(
+                        ["", "la", "\"notes\": [{", "über"][random.below(4) as usize],
+                        at,
+                    )
                 };
                 let insert = (0..self.below(3)).map(|_| word(self)).collect();
                 Command::SpliceWords(Splice { at, remove, insert })

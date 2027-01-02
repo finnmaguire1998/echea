@@ -186,7 +186,10 @@ mod tests {
             retype(&old, "zero\none\ntwo"),
             [line("zero", 0), line("one", 1), line("two", 5)]
         );
-        assert_eq!(retype(&old, "one\nt\nwo")[1..], [line("t", 5), line("wo", 0)]);
+        assert_eq!(
+            retype(&old, "one\nt\nwo")[1..],
+            [line("t", 5), line("wo", 0)]
+        );
         // A Return before a line moves it down with its place.
         assert_eq!(
             retype(&old, "one\n\ntwo")[1..],

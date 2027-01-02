@@ -347,7 +347,8 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,
         // The same line, typed in again.
         (Command::SpliceWords(a), Command::SpliceWords(b)) => {
-            let one = |splice: &crate::words::Splice| (splice.remove, splice.insert.len()) == (1, 1);
+            let one =
+                |splice: &crate::words::Splice| (splice.remove, splice.insert.len()) == (1, 1);
             one(a) && one(b) && a.at == b.at
         }
         _ => false,
