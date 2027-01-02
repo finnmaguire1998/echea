@@ -203,3 +203,21 @@ fn a_narrow_window_has_one_button_that_shows_the_boxes() {
     enter(&mut t, 3, "90");
     assert_eq!(notes(&t)[0].velocity, 90);
 }
+
+#[test]
+fn tab_out_of_the_boxes_still_uses_what_was_typed() {
+    let mut t = one_note();
+    type_in(&mut t, 3, "90");
+    t.key(Key::Tab);
+    assert_eq!(notes(&t)[0].velocity, 90);
+    type_in(&mut t, 0, "1.2.1");
+    t.send(Event::KeyDown {
+        key: Key::Tab,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(notes(&t)[0].start, 4 * STEP);
+}

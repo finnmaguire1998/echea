@@ -54,9 +54,8 @@ pub struct InfoLine {
     mode: Mode,
     /// Whether the boxes show although they had to fold into "Values".
     open: bool,
-    /// Whether the keyboard is in a box, and in the first one and the last.
-    in_box: bool,
-    at_end: [bool; 2],
+    /// Which box the keyboard is in.
+    in_box: Option<usize>,
 }
 
 impl Widget for InfoLine {
@@ -151,12 +150,20 @@ impl Widget for InfoLine {
                 key: Key::Tab,
                 modifiers,
                 ..
-            } if self.in_box && !modifiers.command => {
-                // 1 goes on, and 0 goes back.
-                let on = if modifiers.shift { 0.0 } else { 1.0 };
-                ctx.emit(Action::ValueChanged(on));
+            } if !modifiers.command => {
+                let Some(at) = self.in_box else {
+                    return Handled::No;
+                };
+                // The box counted from one, below zero to go back. It goes with the
+                // key, as the tree moves the keyboard on before this is answered.
+                let from = (at + 1) as f64;
+                ctx.emit(Action::ValueChanged(if modifiers.shift {
+                    -from
+                } else {
+                    from
+                }));
                 // Past the ends, Tab carries on to what is next.
-                if self.at_end[usize::from(!modifiers.shift)] {
+                if at == if modifiers.shift { 0 } else { 3 } {
                     return Handled::No;
                 }
             }
@@ -346,9 +353,7 @@ impl<O: Output> Studio<O> {
         let line = self.tree.get_mut::<InfoLine>(self.info.line);
         let line = line.expect("this widget is the line above the grid");
         changed |= std::mem::replace(&mut line.mode, mode) != mode;
-        let ends = [self.info.boxes[0], self.info.boxes[3]];
-        line.at_end = ends.map(|id| focused == Some(id));
-        line.in_box = focused.is_some_and(|id| self.info.boxes.contains(&id));
+        line.in_box = focused.and_then(|id| self.info.boxes.iter().position(|field| *field == id));
         // A box that has gone must not keep the keyboard.
         let gone = mode != Mode::Values && focused.is_some_and(|id| self.info.boxes.contains(&id));
         if gone {
@@ -456,10 +461,10 @@ impl<O: Output> Studio<O> {
                     self.tracks.to_focus = Some(self.ids.roll);
                 }
                 // Tab.
-                Action::ValueChanged(on) => {
-                    let Some(i) = at else { return true };
+                Action::ValueChanged(from) => {
+                    let i = (from.abs() as usize).saturating_sub(1);
                     self.use_box(i, text);
-                    let next = if on > 0.0 {
+                    let next = if from > 0.0 {
                         i.checked_add(1)
                     } else {
                         i.checked_sub(1)
