@@ -871,6 +871,7 @@ dependencies = [
  "fq-compiler",
  "fq-devices",
  "fq-engine",
+ "fq-format",
  "fq-gfx",
  "fq-maker",
  "fq-media",
@@ -879,6 +880,8 @@ dependencies = [
  "fq-shell",
  "fq-ui",
  "fq-window",
+ "serde",
+ "serde_json",
  "winit",
 ]
 
