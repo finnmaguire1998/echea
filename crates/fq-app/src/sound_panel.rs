@@ -2403,6 +2403,13 @@ impl SoundPanel {
         controls.map(|c| (c.id, &c.parameter))
     }
 
+    /// The boxes of the chosen arpeggiator.
+    #[cfg(test)]
+    pub fn pattern_boxes(&self) -> Option<WidgetId> {
+        let pattern = self.chosen_card()?.pattern.as_ref()?;
+        Some(pattern.boxes)
+    }
+
     /// The widget of a picture of the instrument.
     pub fn picture(&self, picture: Picture) -> WidgetId {
         let mut pictures = self.now().shown.pictures.iter();

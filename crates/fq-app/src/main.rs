@@ -65,6 +65,8 @@ mod pad_card;
 mod pads;
 mod panel_file;
 mod part_length;
+mod pattern_boxes;
+mod pattern_panel;
 mod piano_roll;
 mod pictures;
 mod playing;

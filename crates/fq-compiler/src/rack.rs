@@ -931,7 +931,8 @@ mod tests {
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
-                    | DeviceEvent::MoveNote { .. } => {}
+                    | DeviceEvent::MoveNote { .. }
+                    | DeviceEvent::Swing { .. } => {}
                 }
             }
             let begin = log.samples;

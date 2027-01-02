@@ -35,7 +35,7 @@ The first version. It runs on macOS.
 - An equaliser that you draw on a picture, with a button to hear only one part.
 - Soften S, which calms sharp S and T sounds in a voice.
 - Make an echo or a reverb step back while the sound plays, and add a growl to Drive.
-- An arpeggiator for synth tracks, which plays a held chord one note at a time.
+- An arpeggiator for synth tracks, which plays a held chord one note at a time and swings with the song. Draw a pattern of your own for it, with rests, joins and accents.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
 

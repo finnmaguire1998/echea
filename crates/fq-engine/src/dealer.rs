@@ -431,7 +431,8 @@ impl Dealer {
             DeviceEvent::SetParameter { .. }
             | DeviceEvent::Bend { .. }
             | DeviceEvent::Wheel { .. }
-            | DeviceEvent::MoveNote { .. } => {}
+            | DeviceEvent::MoveNote { .. }
+            | DeviceEvent::Swing { .. } => {}
         }
     }
 }
@@ -781,7 +782,8 @@ mod tests {
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
-                    | DeviceEvent::MoveNote { .. } => panic!("nobody sent one"),
+                    | DeviceEvent::MoveNote { .. }
+                    | DeviceEvent::Swing { .. } => panic!("nobody sent one"),
                 }]
                 .push(at);
             }

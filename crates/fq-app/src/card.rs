@@ -156,6 +156,8 @@ pub struct Card {
     pub meter: Option<WidgetId>,
     /// It is the effect that was chosen last.
     pub lit: bool,
+    /// The least width of what is above the controls.
+    pub least: f32,
     /// Measured from the card's top left corner.
     pub lines: Vec<Rect>,
 }
@@ -370,7 +372,7 @@ impl Card {
                 } else {
                     spaced
                 };
-                let width = dials.max(beside).max(header - 2.0 * SIDE);
+                let width = (dials.max(beside).max(self.least)).max(header - 2.0 * SIDE);
                 let mut y = top;
                 if count > 0.0 {
                     let each = (width - SIDE * (count - 1.0)) / count;

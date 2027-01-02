@@ -27,7 +27,7 @@ use crate::{
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
-    limiter_panel,
+    limiter_panel, pattern_panel,
     pictures::Picture,
     soften_panel,
     sound_history::HistoryPicture,
@@ -262,6 +262,8 @@ pub struct EffectCard {
     pub dimming: Option<Dimming>,
     /// The effect is on.
     pub on: bool,
+    /// The arpeggiator's pattern of your own.
+    pub pattern: Option<pattern_panel::Parts>,
     /// The panel of an equaliser, which has its settings in the menu too.
     pub points: Option<equaliser_panel::Panel>,
 }
@@ -297,6 +299,7 @@ impl EffectCard {
         let (mut panel, mut points) = (None, None);
         let (mut compressor, mut soften) = (None, None);
         let (mut cloud, mut dimming) = (None, None);
+        let mut pattern = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -346,16 +349,35 @@ impl EffectCard {
                 }
                 // Tone's three dials are the reason to have it, so they are large.
                 let large = &*device.id == tone::ID;
-                let cells = device.parameters.iter().map(|parameter| {
+                let is_arpeggiator = &*device.id == arpeggiator::ID;
+                let parameters = device.parameters.iter();
+                let parameters = parameters
+                    .filter(|parameter| !is_arpeggiator || pattern_panel::has_control(parameter));
+                let mut order = None;
+                let cells = parameters.map(|parameter| {
+                    let shown_as;
+                    let parameter = if is_arpeggiator {
+                        shown_as = pattern_panel::shown_as(parameter);
+                        &shown_as
+                    } else {
+                        parameter
+                    };
                     let (cell, control) = if large && parameter.main {
                         Cell::main(tree, card, &device.id, parameter, &parameter.name)
                     } else {
                         Cell::new(tree, card, &device.id, parameter)
                     };
+                    if is_arpeggiator && parameter.id == arpeggiator::ORDER {
+                        order = Some(control.id);
+                    }
                     shown.controls.push(control);
                     cell
                 });
                 let mut cells: Vec<_> = cells.collect();
+                if let (Some(order), Some(picture)) = (order, pictures.first()) {
+                    let parts = pattern_panel::Parts::new(tree, card, device, order, *picture);
+                    pattern = Some(parts);
+                }
                 for first in (0..cells.len()).rev() {
                     if cells.len() > MOST_CELLS {
                         Cell::pair(&mut cells, first);
@@ -401,6 +423,7 @@ impl EffectCard {
             soften,
             cloud,
             dimming,
+            pattern,
             on: true,
             points,
         }
@@ -493,6 +516,9 @@ impl EffectCard {
         let card = card.expect("this widget is a card");
         changed |= std::mem::replace(&mut card.lit, lit) != lit;
         changed |= self.shown.show(tree, effect.sound(), color);
+        if let Some(parts) = &self.pattern {
+            changed |= parts.show(tree, effect.sound(), color);
+        }
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
@@ -640,6 +666,11 @@ impl EffectCard {
             // "Put everything back" is the first setting, which has no values.
             let item = if item < self.presets.len() { item } else { 0 };
             return self.choose(effect, item);
+        }
+        if let Some(parts) = &self.pattern
+            && let Some(edits) = parts.respond(id, action, sound, effect)
+        {
+            return edits;
         }
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;

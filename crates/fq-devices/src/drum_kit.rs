@@ -285,7 +285,8 @@ impl Device for DrumKit {
                 DeviceEvent::NoteOff { .. }
                 | DeviceEvent::Bend { .. }
                 | DeviceEvent::Wheel { .. }
-                | DeviceEvent::MoveNote { .. } => {}
+                | DeviceEvent::MoveNote { .. }
+                | DeviceEvent::Swing { .. } => {}
                 DeviceEvent::Cut => self.cut(),
             }
         }

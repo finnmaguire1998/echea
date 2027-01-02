@@ -150,6 +150,7 @@ impl Synth {
                 self.move_wheels();
             }
             DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            DeviceEvent::Swing { .. } => {}
             DeviceEvent::NoteOn {
                 key,
                 pitch,
