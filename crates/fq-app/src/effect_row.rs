@@ -3,7 +3,7 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    compressor, crush, drive, echo,
+    arpeggiator, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
     filter, reverb, tone, utility,
 };
@@ -102,9 +102,31 @@ pub enum Request {
     RemovePanel(Panel),
 }
 
+/// What changes the notes before the instrument plays them. Its card is the first one.
+pub const ON_NOTES: (&str, &str) = ("Arpeggiator", arpeggiator::ID);
+
+/// Where the effect on notes is in its row, if it has one.
+pub fn on_notes(effects: &Row) -> Option<usize> {
+    let mut effects = effects.iter();
+    effects.position(|(_, effect)| effect.kind() == arpeggiator::ID)
+}
+
+/// Where the effect at this place of the row is among those that can change places with it,
+/// and how many those are. The one on notes is always alone.
+pub fn standing(effects: &Row, place: usize) -> (usize, usize) {
+    match on_notes(effects) {
+        Some(notes) if notes == place => (0, 1),
+        Some(notes) => (place - usize::from(notes < place), effects.len() - 1),
+        None => (place, effects.len()),
+    }
+}
+
 /// An effect of this type, or `None` if this version has none.
 fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
-    fq_devices::create(kind).filter(|device| device.descriptor().kind == DeviceKind::Effect)
+    fq_devices::create(kind).filter(|device| {
+        let kind = device.descriptor().kind;
+        matches!(kind, DeviceKind::Effect | DeviceKind::Notes)
+    })
 }
 
 /// What the Filter effect is called after a synth, which has a Filter of its own.
@@ -191,7 +213,11 @@ impl EffectCard {
     fn new(tree: &mut Tree, parent: WidgetId, device: Option<&DeviceDescriptor>) -> Self {
         let card = tree.add(parent, Card::default());
         let switch = tree.add(card, Switch::new(true));
-        let name = tree.add(card, Name::new("").that_moves());
+        // The one on notes stays before the instrument, and makes no sound to measure.
+        let on_notes = device.is_some_and(|device| device.kind == DeviceKind::Notes);
+        let name = Name::new("");
+        let name = if on_notes { name } else { name.that_moves() };
+        let name = tree.add(card, name);
         let presets = device.map_or(&[][..], |device| effect_presets(&device.id));
         let description = device
             .filter(|device| &*device.id == filter::ID)
@@ -220,6 +246,7 @@ impl EffectCard {
             }
             (Some(device), None) => {
                 let picture = match &*device.id {
+                    arpeggiator::ID => Some(Picture::Steps),
                     echo::ID => Some(Picture::Echo),
                     tone::ID => Some(Picture::Bands),
                     reverb::ID => Some(Picture::Room),
@@ -258,7 +285,7 @@ impl EffectCard {
                 ..Header::default()
             },
             body,
-            meter: Some(meter),
+            meter: (!on_notes).then_some(meter),
             ..Card::default()
         };
         Self {
