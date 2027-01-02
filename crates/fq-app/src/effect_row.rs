@@ -3,11 +3,11 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    arpeggiator, crush, drive, echo,
+    arpeggiator, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
     filter, reverb, tone, utility,
 };
-use fq_engine::device::{Device, DeviceDescriptor, DeviceKind};
+use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
 use fq_ui::{
     icon::Icon,
@@ -17,11 +17,13 @@ use fq_ui::{
 
 use crate::{
     card::{Body, Card, Header, Name, Switch},
+    compressor_panel,
     control::{Cell, Control},
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
     pictures::Picture,
+    sound_history::HistoryPicture,
     sound_panel::Shown,
     synth_panels::Panel,
 };
@@ -34,7 +36,7 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 7] = [
+pub const EFFECTS: [(&str, &str); 8] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -42,6 +44,7 @@ pub const EFFECTS: [(&str, &str); 7] = [
     ("Reverb", reverb::ID),
     ("Crush", crush::ID),
     ("Drive", drive::ID),
+    ("Compressor", compressor::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -215,6 +218,10 @@ pub struct EffectCard {
     pub shown: Shown,
     /// The one large panel of a filter, which has no list of its own.
     pub panel: Option<Parts>,
+    /// A compressor's picture and buttons.
+    pub compressor: Option<compressor_panel::Parts>,
+    /// The effect is on.
+    pub on: bool,
 }
 
 impl EffectCard {
@@ -244,11 +251,17 @@ impl EffectCard {
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
         let mut panel = None;
+        let mut compressor = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
                 panel = Some(parts.clone());
                 Body::Panel(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == compressor::ID => {
+                let parts = compressor_panel::Parts::new(tree, card, device, &mut shown);
+                compressor = Some(parts.clone());
+                Body::Compressor(Box::new(parts))
             }
             (Some(device), None) => {
                 let picture = match &*device.id {
@@ -306,6 +319,8 @@ impl EffectCard {
             meter,
             shown,
             panel,
+            compressor,
+            on: true,
         }
     }
 
@@ -338,6 +353,7 @@ impl EffectCard {
                 // What another effect sounded like says nothing about this one.
                 let meter = tree.get_mut::<Level>(cards[place].meter);
                 meter.expect("this widget is a meter").clear();
+                cards[place].forget_picture(tree);
             }
             cards[place].effect = Some(id);
             places.push(place);
@@ -358,6 +374,7 @@ impl EffectCard {
         room: (bool, bool),
     ) -> bool {
         let on = effect.is_on();
+        self.on = on;
         let widget = tree.get_mut::<Name>(self.name);
         let mut changed = widget.expect("this widget is a name").show(name, on);
         let switch = tree.get_mut::<Switch>(self.switch);
@@ -395,7 +412,20 @@ impl EffectCard {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
         }
+        if let Some(parts) = &self.compressor {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
         changed
+    }
+
+    /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
+    pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
+        let Some(parts) = &mut self.compressor else {
+            return false;
+        };
+        let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+        let had = picture.expect("this widget is the picture").clear();
+        parts.follow_picture(tree) || had
     }
 
     /// How many items of the menu come before [`Choice::ALL`].
@@ -405,6 +435,9 @@ impl EffectCard {
 
     /// Where the keyboard starts in this card.
     pub fn first(&self) -> Option<WidgetId> {
+        if let Some(parts) = &self.compressor {
+            return Some(parts.picture);
+        }
         match &self.panel {
             Some(panel) => panel.first(),
             None => self.controls().first().map(|control| control.id),
@@ -452,11 +485,23 @@ impl EffectCard {
         }
         let preset = self.place_of(sound.preset());
         let preset = preset.and_then(|place| self.presets.get(place));
-        self.shown.respond(id, action, sound, effect, |control| {
-            let parameter = &control.parameter;
+        let usual = |parameter: &ParameterDescriptor| {
             let mut values = preset.into_iter().flat_map(|preset| preset.values);
             let value = values.find(|(id, _)| *id == parameter.id);
             value.map_or(parameter.default_value(), |(_, value)| *value)
+        };
+        if let Some(parts) = &self.compressor {
+            let shown = (&self.shown, sound);
+            let edit = parts.respond(id, action, shown, effect, |id| {
+                self.shown.parameter(id).map(usual)
+            });
+            if let Some(edit) = edit {
+                return vec![edit];
+            }
+        }
+        let shown = &self.shown;
+        shown.respond(id, action, sound, effect, |control| {
+            usual(&control.parameter)
         })
     }
 
