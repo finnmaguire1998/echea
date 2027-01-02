@@ -46,6 +46,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
+- Have the metronome click on halves, thirds or quarters of a beat, and choose which beats are strong, ordinary or silent.
+- Play the song at 90%, 75% or half speed, from the next beat, without changing its tempo. What you record fits the song at full speed, and an export is always at full speed. Not for songs with sound files on a track.
 - See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
 - Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
@@ -149,6 +151,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Choose beside Record to record 1, 2, 4 or 8 bars. It starts on the next bar line or after the count-in, counts down the bars, stops by itself and loops them. One undo takes it back.
+- Choose "Start when I play" beside the metronome, press Record, and the song waits. Your first note starts it and lands on the cursor.
 - While the song plays, press Rub out and hold a key or pad to remove its notes as the playhead passes them. In a narrow window it is in the menu beside Record.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
