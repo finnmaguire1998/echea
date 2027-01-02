@@ -9,7 +9,7 @@ use fq_model::MIDI_MAX;
 use fq_ui::{
     accesskit,
     look::{self, Theme},
-    piano::{LETTER_GAP, Piano},
+    piano::{LETTER_GAP, Mark, Piano},
     tree::{Event, EventCtx, Handled, LayoutCtx, PaintCtx, PointerShape, Pointing, Size, Widget},
 };
 use winit::keyboard::KeyCode;
@@ -142,6 +142,19 @@ impl Keys {
             rack_words: Vec::new(),
             names: Vec::new(),
         }
+    }
+
+    /// Names the chord on each white key, and marks those that often come next. `None`
+    /// takes the names off. Returns whether that changed.
+    pub fn show_chords(&mut self, chords: Option<Vec<Mark>>) -> bool {
+        self.piano.set_marks(chords)
+    }
+
+    /// What the key with this pitch is marked with, if anything.
+    #[cfg(test)]
+    pub fn chord_shown(&self, pitch: u8) -> Option<(&str, bool)> {
+        let (name, next) = self.piano.mark(pitch)?;
+        Some((name.as_deref()?, *next))
     }
 
     /// How hard letters and the pointer play.

@@ -12,12 +12,12 @@ use std::{
 
 use fq_engine::{
     live::{LiveKeeper, LiveSender, live_queues},
-    player::{LiveAction, LiveNote},
+    player::{LiveAction, LiveKey, LiveNote},
 };
 use fq_model::Song;
 use fq_platform::midi::MidiSourceId;
 
-use crate::midi::{MIDI_KEYS, live_key};
+use crate::midi::{MIDI_KEYS, live_key, voice_key};
 
 /// How many tracks can have a queue at once.
 pub const SLOTS: usize = Song::MOST_TRACKS;
@@ -46,6 +46,8 @@ pub struct Table {
     /// Every slot that has a track, which hears the end of every note.
     used: u64,
     rules: [Option<Rule>; SLOTS],
+    /// The slots of tracks whose notes are their own. See [`Router::plays_plain`].
+    plain: u64,
 }
 
 impl Default for Table {
@@ -62,12 +64,18 @@ impl Table {
             chosen,
             used: used | chosen,
             rules: [None; SLOTS],
+            plain: 0,
         };
         for (place, rule) in table.rules.iter_mut().zip(rules) {
             *place = Some(rule);
             table.used |= rule.slot;
         }
         table
+    }
+
+    /// The same, where these slots have notes of their own.
+    pub fn with_plain(self, plain: u64) -> Self {
+        Self { plain, ..self }
     }
 
     /// The slots that hear this channel of a keyboard: those that chose it, or else the
@@ -91,7 +99,7 @@ impl Table {
             let source = rule.source;
             for channel in (0..CHANNELS).filter(|c| rule.channels & (1 << c) != 0) {
                 let from = live_key(source, channel, 0).0;
-                let to = live_key(source, channel, 127).0;
+                let to = voice_key(source, channel, 127, 7).0;
                 let hears = self.targets(source, channel) & slot != 0;
                 named.push((from, to, hears));
             }
@@ -145,13 +153,30 @@ pub fn queues() -> (Router, Vec<LiveKeeper>, Shared) {
     (router, keepers, shared)
 }
 
+/// The keyboard and channel that a key of theirs came from. See [`voice_key`].
+fn keyboard(key: LiveKey) -> (MidiSourceId, u8) {
+    let source = MidiSourceId(((key.0 >> 14) as u32).cast_signed());
+    (source, (key.0 >> 10) as u8 % CHANNELS)
+}
+
 impl Router {
-    /// Puts a message of a MIDI keyboard in the queue of each track that should hear it.
-    /// Real-time safe: if the table is being written, the last one still counts.
-    pub fn send(&mut self, note: LiveNote) {
+    /// Whether what this channel of a keyboard plays goes to a track whose notes are its own,
+    /// such as drums. Such a track takes no notice of playing in key. Real-time safe.
+    pub fn plays_plain(&mut self, source: MidiSourceId, channel: u8) -> bool {
+        self.read_table();
+        self.table.targets(source, channel) & self.table.plain != 0
+    }
+
+    fn read_table(&mut self) {
         if let Ok(table) = self.shared.try_lock() {
             self.table = *table;
         }
+    }
+
+    /// Puts a message of a MIDI keyboard in the queue of each track that should hear it.
+    /// Real-time safe: if the table is being written, the last one still counts.
+    pub fn send(&mut self, note: LiveNote) {
+        self.read_table();
         let slots = match note.action {
             // The track that heard its start may not be where the key points now. The
             // others ignore it.
@@ -159,8 +184,7 @@ impl Router {
             LiveAction::End | LiveAction::Press(_) => self.table.used,
             LiveAction::Start { .. } | LiveAction::Move(_) => {
                 // See `live_key`.
-                let source = MidiSourceId(((note.key.0 >> 11) as u32).cast_signed());
-                let channel = (note.key.0 >> 7) as u8 % CHANNELS;
+                let (source, channel) = keyboard(note.key);
                 self.table.targets(source, channel)
             }
         };

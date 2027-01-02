@@ -1419,7 +1419,14 @@ impl<O: Output> Sound<O> {
             })
         });
         // With no chosen track yet, the first slot waits for one.
-        let table = Table::new(chosen.unwrap_or(1), used, rules);
+        let own_notes = self.midi.iter().enumerate().filter(|(_, slot)| {
+            let track = slot.track.and_then(|id| song.track(id));
+            track.is_some_and(|track| {
+                [fq_devices::drum_kit::ID, Track::RACK].contains(&track.kind())
+            })
+        });
+        let own_notes = own_notes.fold(0, |slots, (place, _)| slots | bit(place));
+        let table = Table::new(chosen.unwrap_or(1), used, rules).with_plain(own_notes);
         if table == self.table {
             return;
         }

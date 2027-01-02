@@ -35,15 +35,20 @@ const LONGEST_NAME: usize = 32;
 /// The key of a note. It is always the same for this keyboard, channel and note, so nobody
 /// has to remember which notes are held.
 pub fn live_key(source: MidiSourceId, channel: u8, note: u8) -> LiveKey {
-    // Bit 63, then 32 bits of source, 4 of channel and 7 of note.
+    voice_key(source, channel, note, 0)
+}
+
+/// The key of one voice of the chord that a note plays. The first voice is the note's own.
+pub fn voice_key(source: MidiSourceId, channel: u8, note: u8, voice: u8) -> LiveKey {
+    // Bit 63, then 32 bits of source, 4 of channel, 7 of note and 3 of voice.
     let source = u64::from(source.0.cast_unsigned());
     let (channel, note) = (u64::from(channel & 0x0F), u64::from(note & 0x7F));
-    LiveKey(1 << 63 | source << 11 | channel << 7 | note)
+    LiveKey(1 << 63 | source << 14 | channel << 10 | note << 3 | u64::from(voice & 7))
 }
 
 /// Every key of one keyboard.
 pub fn keys_of(source: MidiSourceId) -> RangeInclusive<u64> {
-    live_key(source, 0, 0).0..=live_key(source, 15, 127).0
+    live_key(source, 0, 0).0..=voice_key(source, 15, 127, 7).0
 }
 
 /// The controller numbers that MIDI gives to the modulation wheel and the pedals.

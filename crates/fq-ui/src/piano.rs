@@ -66,6 +66,9 @@ pub fn name(pitch: u8) -> String {
     format!("{}{octave}", NAMES[usize::from(pitch % 12)])
 }
 
+/// What is written on one pitch's key, if anything, and whether the key is marked.
+pub type Mark = (Option<String>, bool);
+
 /// Something the pointer did to a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
@@ -109,6 +112,12 @@ pub struct Piano {
     letters: Vec<TextLayout>,
     /// The name of each C, from the lowest.
     octaves: Vec<TextLayout>,
+    /// One for each pitch from 0, while the program writes on the keys.
+    marks: Option<Vec<Mark>>,
+    /// The words of the marks on the keys that show now.
+    words: Vec<(u8, TextLayout)>,
+    /// The first key when those were shaped.
+    shaped_from: Option<u8>,
 }
 
 impl Default for Piano {
@@ -132,6 +141,9 @@ impl Piano {
             beside: 0.0,
             letters: Vec::new(),
             octaves: Vec::new(),
+            marks: None,
+            words: Vec::new(),
+            shaped_from: None,
         }
     }
 
@@ -144,6 +156,23 @@ impl Piano {
     /// layout.
     pub fn letter(&self, place: usize) -> Option<&TextLayout> {
         self.letters.get(place)
+    }
+
+    /// Writes on the keys and marks some, by pitch. `None` takes it off. Returns whether
+    /// that changed.
+    pub fn set_marks(&mut self, marks: Option<Vec<Mark>>) -> bool {
+        if self.marks == marks {
+            return false;
+        }
+        self.marks = marks;
+        self.shaped_from = None;
+        self.words.clear();
+        true
+    }
+
+    /// What is on the key with this pitch.
+    pub fn mark(&self, pitch: u8) -> Option<&Mark> {
+        self.marks.as_ref()?.get(usize::from(pitch))
     }
 
     /// Goes back to the octave that they start in.
@@ -360,6 +389,16 @@ impl Widget for Piano {
                 .map(|pitch| ctx.text.layout(&name(pitch), look::TINY_TEXT, None))
                 .collect();
         }
+        // The keys may have moved by an octave since the words were shaped.
+        if self.marks.is_some() && self.shaped_from != Some(self.first) {
+            self.shaped_from = Some(self.first);
+            let (first, last) = self.range();
+            let words = (first..=last).filter_map(|pitch| {
+                let word = self.mark(pitch)?.0.as_deref()?;
+                Some((pitch, ctx.text.layout(word, look::TINY_TEXT, None)))
+            });
+            self.words = words.collect();
+        }
         Size::new(max.w, HEIGHT.min(max.h))
     }
 
@@ -432,6 +471,20 @@ impl Widget for Piano {
                 border: if edge.is_some() { 1.0 } else { 0.0 },
                 border_color: edge.unwrap_or(Color::TRANSPARENT),
             });
+            // A marked key has a bar below where the black keys end.
+            let below_black = key.y + key.h * BLACK_HEIGHT;
+            if self.mark(pitch).is_some_and(|mark| mark.1) {
+                let bar = Rect::new(key.x + 3.0, below_black + 3.0, key.w - 6.0, 4.0);
+                scene.fill(bar, 2.0, theme.accent());
+            }
+            let word = self.words.iter().find(|(named, _)| *named == pitch);
+            if let Some((_, word)) = word {
+                scene.push(Primitive::Text {
+                    layout: word.clone(),
+                    origin: [key.x + (key.w - word.width()) / 2.0, below_black + 10.0],
+                    color: ink,
+                });
+            }
             let letter = pitch.checked_sub(self.first);
             if let Some(letter) = letter.and_then(|i| self.letters.get(usize::from(i))) {
                 let x = key.x + (key.w - letter.width()) / 2.0;
@@ -443,6 +496,7 @@ impl Widget for Piano {
                 });
                 // Every C that is shown has a letter.
                 if pitch % 12 == 0
+                    && word.is_none()
                     && let Some(name) = self.octaves.get(usize::from(pitch / 12))
                 {
                     scene.push(Primitive::Text {
