@@ -668,6 +668,11 @@ impl Tree {
         }
     }
 
+    /// Draws a widget solid at once, as when it now shows something else.
+    pub fn end_fade(&mut self, id: WidgetId) {
+        self.arrivals.end_fade(id);
+    }
+
     /// How far from its place a widget is drawn at the time of the next frame, not
     /// counting what holds it.
     pub fn drawn_offset(&self, id: WidgetId) -> [f32; 2] {
@@ -1652,6 +1657,15 @@ mod tests {
         f.tree.set_time(start + motion::REFLOW);
         assert_eq!(fills(&f, colour).len(), 1);
         assert!(!f.tree.is_moving(start + motion::REFLOW));
+    }
+
+    #[test]
+    fn a_fade_can_be_ended_early() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        f.tree.fade_in(id);
+        f.tree.end_fade(id);
+        assert_eq!(fills(&f, colour).len(), 1);
+        assert!(!f.tree.is_moving(start));
     }
 
     #[test]

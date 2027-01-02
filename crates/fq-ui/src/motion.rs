@@ -156,6 +156,10 @@ impl Arrivals {
         self.fades.insert(id, now);
     }
 
+    pub fn end_fade(&mut self, id: WidgetId) {
+        self.fades.remove(&id);
+    }
+
     /// How far from its place to draw it now.
     pub fn offset(&self, id: WidgetId, now: Instant) -> [f32; 2] {
         self.glides.get(&id).map_or([0.0; 2], |(from, start)| {

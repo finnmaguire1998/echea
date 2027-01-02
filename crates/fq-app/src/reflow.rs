@@ -39,25 +39,36 @@ impl<K: PartialEq, C: PartialEq> Reflow<K, C> {
             // Read everything before changing it, because widgets can change hands.
             let moves: Vec<_> = things
                 .iter()
-                .map(|(key, _, to)| {
+                .map(|(key, widgets, to)| {
                     let old = self.things.iter().find(|(old, ..)| old == key);
-                    old.map(|(_, widgets, from)| {
-                        let [x, y] = tree.drawn_offset(widgets[0]);
-                        [from[0] + x - to[0], from[1] + y - to[1]]
+                    old.map(|(_, old, from)| {
+                        let [x, y] = tree.drawn_offset(old[0]);
+                        let from = [from[0] + x - to[0], from[1] + y - to[1]];
+                        (from, old == widgets)
                     })
                 })
                 .collect();
-            for ((_, widgets, _), from) in things.iter().zip(moves) {
+            for ((_, widgets, _), moved) in things.iter().zip(moves) {
                 for widget in widgets {
-                    tree.glide_from(*widget, from.unwrap_or_default());
-                    if from.is_none() {
-                        tree.fade_in(*widget);
+                    match moved {
+                        Some((from, kept)) => {
+                            tree.glide_from(*widget, from);
+                            // A fade that it had was for whatever these widgets showed before.
+                            if !kept {
+                                tree.end_fade(*widget);
+                            }
+                        }
+                        None => {
+                            tree.glide_from(*widget, [0.0; 2]);
+                            tree.fade_in(*widget);
+                        }
                     }
                 }
             }
         } else {
             for widget in things.iter().flat_map(|(_, widgets, _)| widgets) {
                 tree.glide_from(*widget, [0.0; 2]);
+                tree.end_fade(*widget);
             }
         }
         (self.context, self.things) = (context, things);
