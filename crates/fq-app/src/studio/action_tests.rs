@@ -275,6 +275,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.other_tab());
     // "Keep this search" is about the words in the panel's box, and shows only with some.
     left_out.push(instruments.keep_button());
+    // How the list of all effects is set out.
+    left_out.push(t.studio.mixer.page().by_kind);
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
     let ornaments = &panel.ornaments;

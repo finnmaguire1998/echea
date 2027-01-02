@@ -71,6 +71,7 @@ use crate::{
 };
 
 mod actions;
+mod all_effects;
 mod arrange;
 mod browser;
 #[cfg(test)]
@@ -112,6 +113,7 @@ mod popping;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
+mod soloing;
 #[cfg(test)]
 mod start_tests;
 mod tracks;
@@ -367,7 +369,8 @@ pub struct Studio<O> {
     copied_effects: Vec<Effect>,
     /// A card that is held over another track.
     effect_drag: Option<effect_drag::Held>,
-    /// Whether Option is held, which makes a dragged effect a copy.
+    /// Whether Option is held, which makes a dragged effect a copy, and a press of solo
+    /// or mute act on all the others.
     option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
@@ -416,6 +419,8 @@ pub struct Studio<O> {
     mixer: Mixer,
     /// The tracks to hear instead of all. It is no part of the song.
     solo: BTreeSet<TrackId>,
+    /// What the last press with Option changed.
+    before: Option<soloing::Before>,
     live: Live,
     /// Reads sound files, and has every sound that is ready.
     loader: Loader,
@@ -666,6 +671,7 @@ impl<O: Output> Studio<O> {
             tracks,
             mixer,
             solo: BTreeSet::new(),
+            before: None,
             live: Live::default(),
             loader: Loader::new(),
             hovering: None,
@@ -956,6 +962,12 @@ impl<O: Output> Studio<O> {
                 | Event::KeyDown { repeat: true, .. }
         );
         let down = matches!(event, Event::PointerDown { .. });
+        // `follow_option` has seen to the pointer.
+        match event {
+            Event::KeyDown { modifiers, .. } => self.option_held = modifiers.word,
+            Event::Access(_) => self.option_held = false,
+            _ => {}
+        }
         // What comes next must see what was last asked of the panel.
         if down || matches!(event, Event::KeyDown { .. }) {
             self.apply_reshape();
@@ -1808,6 +1820,7 @@ impl<O: Output> Studio<O> {
         self.show_sound();
         if changed {
             let song = self.history.song();
+            self.mixer.show_effects(&mut self.tree, song);
             self.sound.song_changed(song);
             // It says which preset each track has.
             let list = &mut self.tracks.list;
@@ -1829,6 +1842,7 @@ impl<O: Output> Studio<O> {
             self.sound.listening().map(|listen| listen.effect),
         );
         self.show_pad_keys();
+        self.show_clears();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {
             // Another kind of device has other widgets.
@@ -1958,6 +1972,7 @@ impl<O: Output> Studio<O> {
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
+        self.before = None;
         self.mixer.clear_peaks(&mut self.tree);
         self.choose_first();
         self.load_heights();
@@ -2052,6 +2067,7 @@ impl<O: Output> Studio<O> {
         self.tracks.list.timeline().show(&song, track, clip);
         self.tracks.list.show(&mut self.tree, &song, track);
         self.show_strips(&song);
+        self.show_clears();
         self.show_instruments();
         self.show_instrument();
     }
@@ -2991,6 +3007,8 @@ impl<O: Output> Studio<O> {
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod all_effects_tests;
+#[cfg(test)]
 mod auto_grid_tests;
 #[cfg(test)]
 mod card_tests;
@@ -3098,6 +3116,8 @@ mod set_take_tests;
 mod share_tests;
 #[cfg(test)]
 mod shortcut_tests;
+#[cfg(test)]
+mod solo_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]

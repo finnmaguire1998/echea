@@ -469,6 +469,9 @@ impl<O: Output> Studio<O> {
                 );
             }
             ActionId::ClearPeak => "Clear the peak",
+            ActionId::AllEffects => "All effects",
+            ActionId::ClearSolo => "Clear every solo",
+            ActionId::ClearMutes => "Clear every mute",
             ActionId::Solo => {
                 let soloed = self.solo.contains(&self.tracks.chosen);
                 return either(soloed, "Stop soloing the track", "Solo the track");
@@ -662,6 +665,8 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::ClearSolo => (self.solos_and_mutes()[0], "Nothing is soloed."),
+            ActionId::ClearMutes => (self.solos_and_mutes()[1], "Nothing is muted."),
             ActionId::RubOut => (
                 self.live.rub.is_on() || self.sound.is_playing(),
                 "Play the song first.",
@@ -951,6 +956,8 @@ impl<O: Output> Studio<O> {
                 Asked::Choose(place) => self.track_at(place).map(ActionId::ChooseTrack),
                 Asked::Add(kind) => Some(ActionId::AddTrack(kind)),
                 Asked::AddSound => Some(ActionId::AddSound),
+                Asked::ClearSolo => Some(ActionId::ClearSolo),
+                Asked::ClearMutes => Some(ActionId::ClearMutes),
                 _ => None,
             };
         }
@@ -985,6 +992,9 @@ impl<O: Output> Studio<O> {
         match self.mixer.respond(id, action) {
             Some(Request::Mute(_)) => return Some(ActionId::MuteTrack),
             Some(Request::Solo(_)) => return Some(ActionId::Solo),
+            Some(Request::ClearSolo) => return Some(ActionId::ClearSolo),
+            Some(Request::ClearMutes) => return Some(ActionId::ClearMutes),
+            Some(Request::AllEffects) => return Some(ActionId::AllEffects),
             _ => {}
         }
         let ids = &self.ids;
@@ -1356,6 +1366,13 @@ impl<O: Output> Studio<O> {
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
+            ActionId::AllEffects => {
+                self.show_all_effects(true);
+                self.show_mixer();
+                self.tracks.to_focus = Some(self.mixer.page().list);
+            }
+            ActionId::ClearSolo => self.clear_solo(),
+            ActionId::ClearMutes => self.clear_mutes(),
             ActionId::Expand => {
                 let expanded = self.shell().is_expanded();
                 self.set_expanded(!expanded);
