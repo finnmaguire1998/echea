@@ -64,8 +64,11 @@ strip = "symbols"
 [profile.dev]
 debug = "line-tables-only"
 
+# Other people's code is built optimised, which nearly halves the time of the app's own
+# tests. It is built once and then kept, so it costs little after the first time.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
 
 # The sound code does heavy sums, so its tests run much faster optimised. The checks
 # for overflow and debug assertions stay on. scripts/miri.sh turns this off again.
