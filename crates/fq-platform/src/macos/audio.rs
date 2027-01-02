@@ -33,6 +33,7 @@ use crate::audio::{
     AudioError, AudioEvent, AudioOutput, Channels, Meter, RateChange, RenderFn, StreamConfig,
     StreamStats, copy_to_channels, frames_to_nanos, render_in_blocks,
 };
+use crate::audio_group::AudioGroup;
 use crate::outputs::OutputId;
 
 /// macOS may deliver change reports through the main thread's event loop, which
@@ -115,6 +116,11 @@ impl CoreAudioOutput {
         lock(&self.shared.workgroup).clone()
     }
 
+    /// Open while a device plays. Threads that help the audio thread join it.
+    pub fn group(&self) -> AudioGroup {
+        self.shared.group.clone()
+    }
+
     /// Ends the stream. Dropping the result gives the device its rate back.
     fn end_stream(&mut self) -> Option<BorrowedRate> {
         let borrowed = self.watcher.take().and_then(|watcher| {
@@ -184,7 +190,8 @@ impl AudioOutput for CoreAudioOutput {
             scratch: vec![0.0; accepted.buffer_frames as usize * 2].into(),
             sample_rate: accepted.sample_rate,
         })?;
-        let session = Session::start(shared, device).inspect_err(|_| shared.renderer.remove())?;
+        let session =
+            Session::start(shared, device, accepted).inspect_err(|_| shared.renderer.remove())?;
 
         let (sender, events) = channel();
         if let Some(change) = borrowed.as_mut().and_then(BorrowedRate::news) {
@@ -255,6 +262,8 @@ struct Shared {
     panicked: AtomicBool,
     service_restarted: AtomicBool,
     workgroup: Mutex<Option<Workgroup>>,
+    /// The audio thread never looks at this.
+    group: AudioGroup,
     watcher: Mutex<Option<Thread>>,
     /// The audio thread never looks at this.
     choice: Mutex<Choice>,
@@ -282,6 +291,7 @@ impl Shared {
             panicked: AtomicBool::new(false),
             service_restarted: AtomicBool::new(false),
             workgroup: Mutex::new(None),
+            group: AudioGroup::default(),
             watcher: Mutex::new(None),
             choice: Mutex::default(),
         }
@@ -672,8 +682,12 @@ struct Session {
 }
 
 impl Session {
-    /// Starts a device that `configure` has prepared.
-    fn start(shared: &'static Shared, device: AudioObjectID) -> Result<Self, AudioError> {
+    /// Starts a device that `configure` has prepared, with the result of that.
+    fn start(
+        shared: &'static Shared,
+        device: AudioObjectID,
+        config: StreamConfig,
+    ) -> Result<Self, AudioError> {
         let listeners = [
             Listener::new(
                 shared,
@@ -707,11 +721,14 @@ impl Session {
             io_proc,
             _listeners: listeners,
         };
-        *lock(&shared.workgroup) = shared.hardware.workgroup(device);
+        let workgroup = shared.hardware.workgroup(device);
+        lock(&shared.workgroup).clone_from(&workgroup);
         shared.meter.forget_position();
         shared.device.store(device, Ordering::Relaxed);
         // SAFETY: `io_proc` was connected to this device above.
         unsafe { shared.hardware.start(device, io_proc)? };
+        // The audio thread manages alone until the others have joined.
+        shared.group.open_with(config, workgroup);
         Ok(session)
     }
 }
@@ -728,6 +745,7 @@ impl Drop for Session {
             .device
             .store(kAudioObjectUnknown, Ordering::Relaxed);
         *lock(&self.shared.workgroup) = None;
+        self.shared.group.close();
     }
 }
 
@@ -1094,7 +1112,7 @@ impl Watching {
         if config.sample_rate == self.config.sample_rate {
             // The old session is over, so its last callbacks are in this count.
             let callbacks = self.shared.meter.stats().callbacks;
-            self.session = Some(Session::start(self.shared, device)?);
+            self.session = Some(Session::start(self.shared, device, config)?);
             // Changing the rate may have taken a while.
             let now = now.max(Instant::now());
             self.progress.started(device, callbacks, now);
@@ -2263,7 +2281,7 @@ pub(super) mod tests {
     fn playing(fake: &'static Fake) -> (Watching, Receiver<AudioEvent>) {
         let shared: &Shared = Box::leak(Box::new(Shared::new(fake)));
         let device = fake.default_output().expect("a default device");
-        let session = Session::start(shared, device).expect("starts");
+        let session = Session::start(shared, device, CONFIG).expect("starts");
         let (events, received) = channel();
         let quit = Arc::new(AtomicBool::new(false));
         (
@@ -2282,6 +2300,37 @@ pub(super) mod tests {
 
     fn events(received: &Receiver<AudioEvent>) -> Vec<AudioEvent> {
         received.try_iter().collect()
+    }
+
+    /// Whether a thread could help the audio thread now.
+    fn can_join(watching: &Watching) -> bool {
+        let group = watching.shared.group.clone();
+        let thread = thread::spawn(move || group.join().is_some());
+        thread.join().expect("the thread ends")
+    }
+
+    #[test]
+    fn helpers_hear_of_each_device() {
+        let fake = Fake::new([device(1), device(2)]);
+        let (mut watching, _received) = playing(fake);
+        let changes = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&changes);
+        let told = move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        };
+        watching.shared.group.on_change(told);
+        assert!(can_join(&watching));
+        sound_flows(fake, &mut watching);
+        assert_eq!(changes.load(Ordering::Relaxed), 0);
+        fake.state().default = Some(2);
+        assert!(watching.check(Instant::now()).is_continue());
+        // The first closed and the second opened.
+        assert_eq!(changes.load(Ordering::Relaxed), 2);
+        assert!(can_join(&watching));
+        let group = watching.shared.group.clone();
+        drop(watching);
+        assert_eq!(changes.load(Ordering::Relaxed), 3);
+        assert!(group.join().is_none());
     }
 
     #[test]
@@ -2310,6 +2359,7 @@ pub(super) mod tests {
         assert!(watching.check(Instant::now()).is_continue());
         assert_eq!(events(&received), [AudioEvent::DeviceLost]);
         assert!(lock(&watching.shared.workgroup).is_none());
+        assert!(!can_join(&watching));
 
         // The next default device is not ready at first.
         fake.state().devices = vec![FakeDevice {

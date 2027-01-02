@@ -14,7 +14,7 @@ Work on what gets someone making music in the app: instruments, tracks, timeline
 ## Commands
 
 - `cargo run --release` opens the app
-- `scripts/check.sh` runs every check. It must pass before you open a pull request
+- `scripts/check.sh` runs every check. While GitHub requires the `App` check (see "Merging"), you may open a pull request without running it, because `App` runs it before anything merges. Run the tests your change needs, and `cargo fmt` and `cargo clippy`. Otherwise it must pass before you open a pull request
 - If `cargo` is not found, add `~/.cargo/bin` to `PATH`
 
 ## Rules
@@ -76,6 +76,8 @@ Which rules apply depends on one setting that only the project owner can change:
 
 Under both, an agent that did not write a pull request reviews it. Use the `pr-reviewer` agent, and post its verdict on the pull request, because a hook refuses the merge without it. Changes to audio crates also need the `realtime-audio-reviewer` agent. The session that wrote a pull request merges it. Merge one at a time. Squash-merge every pull request. Name each issue in the message and keep the sign-off and co-author lines. Write the message yourself, following "Writing in public". A changed hook takes effect only once the main checkout has been updated, even for sessions in other worktrees.
 
+**Ticks and gaps.** Before merging, check each acceptance criterion of the ticket. If one is not met, write `Part of #N` instead of `Closes #N`, in the pull request and in the squash message, and draft the gap as a sub-issue for the project owner to approve. After merging, tick the criteria that were met. "Tracking acceptance criteria" in `CONTRIBUTING.md` has the rule.
+
 ### Once GitHub requires the `App` check
 
 A pull request merges when `App` has passed for its latest commit and its reviews have passed. It needs no run on a Mac, no permission prompt and no separate yes from the project owner.
@@ -96,7 +98,7 @@ A pull request is ready when `scripts/check.sh` passes on a Mac on top of the la
 
 GitHub checks the text of pull requests and runs the app's checks on its own machines. GitHub enforces the required checks and nothing else here: not the review, and not asking the project owner. Do not add or change a workflow unless an issue asks for it. A workflow gets only the permissions it needs and no secrets, and uses only GitHub's own actions or the project owner's, pinned to a full commit.
 
-**Merging several together.** Finished issues that touch the same part of the app share one pull request, however many there are, so that they need one check and one review. Each group is run by a fresh session or thread. Merge their branches into a new branch from the latest `main`, and run the tests in the cloud first. In the description, add a `Closes` line for each issue and list the exact commit taken from each branch. If the check or the review finds a fault in one, make a new branch without it, then check and review that. Finished work merges before the project owner tries it, even where its ticket says to try it first; If a difference from the ticket is only about looks, merge it and list it for the project owner. Ask them when a feature is missing, behaves wrongly, or misses a speed or sound limit. Leave out anything with unfinished measurements.
+**Merging several together.** Finished issues that touch the same part of the app share one pull request, however many there are, so that they need one check and one review. Each group is run by a fresh session or thread. Merge their branches into a new branch from the latest `main`. While GitHub requires the `App` check, no full run in the cloud is needed first (see "Commands"); otherwise run the tests in the cloud first. In the description, add a `Closes` line for each issue and list the exact commit taken from each branch. If the check or the review finds a fault in one, make a new branch without it, then check and review that. Finished work merges before the project owner tries it, even where its ticket says to try it first; If a difference from the ticket is only about looks, merge it and list it for the project owner. Ask them when a feature is missing, behaves wrongly, or misses a speed or sound limit. Leave out anything with unfinished measurements.
 
 **Deleting branches.** GitHub deletes a pull request's own branch when it merges. It does not delete the branches that were joined into a shared pull request, so the session that merged also deletes each of those, on GitHub only. Delete a branch only if its last commit is still the one the description lists, or is already in `main`, and no unfinished work uses it. Keep `pictures/...` and other screenshot branches: pull requests link to their pictures. A cloud session cannot delete branches, so run this on the Mac.
 
