@@ -75,6 +75,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Click a file in the Files section, or move to it with the arrows, to hear it before you use it, at a volume of its own.
 - A strip below the list shows the chosen file's name, length, a picture of its sound and what Return will do. Click the picture or ▸ to hear it, or ■ to stop.
 - With "Start in time with the song" on in the strip's menu, files start on the next bar, and a loop with its tempo in its name follows the song's tempo. The strip says how its pitch changes. The same menu plays files through the chosen track's effects.
+- A sound file's own tempo, loop points and the note it was recorded at are used when it says them. The file's tempo wins over its name if it makes a whole number of bars.
+- The strip says the key of a loop, from the file or its name, and how it fits the song's key. With "Fit the song's key" ticked in the strip's menu, a loop is moved by the shortest way when it is used, and heard that way while it is not following the tempo. If a loop does not say its key, choose it in the same menu. If the song's key changes, the loop's card offers to move it.
 - Files are listed without ".wav" and the like, unless two differ only in that. Rest the pointer on one to see its full path.
 
 ## Mixer

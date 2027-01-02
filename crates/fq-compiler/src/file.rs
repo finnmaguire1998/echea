@@ -39,6 +39,9 @@ pub struct FilePlay {
     pub start: FileStart,
     /// Through the effects and the channel of this track. `None` is the main output.
     pub through: Option<TrackId>,
+    /// Semitones above how it was recorded. A loop that follows the tempo takes its pitch
+    /// from that instead.
+    pub tune: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,6 +130,10 @@ impl HeardFile {
         // Its key never comes up, so it plays to the end of the sound.
         let set = controls.set_parameter(PLAY, HOLD);
         set.expect("a new player has room");
+        if file.tune != 0.0 {
+            let set = controls.set_parameter(TUNE, file.tune);
+            set.expect("a new player has room");
+        }
         let end = file.sound.frames();
         let start = match file.start {
             FileStart::Now => CueStart::Now,

@@ -9,6 +9,7 @@ use std::{
 
 use fq_compiler::{FileLoop, FilePlay, FileStart};
 use fq_engine::{player::Place, sample::SoundData};
+use fq_media::Info;
 use fq_model::TrackId;
 use fq_time::Tempo;
 use fq_ui::{
@@ -21,12 +22,13 @@ use crate::{
     drop::{self, Files as Dropped, Over},
     file_browser::{Asked, Choice, FileList, Shows},
     file_index::{File, MOST_FILES, name_of},
+    file_key::{self, Of},
     file_preview::{About, Preview},
     file_scan::{Library, Snapshot, View, Wake as WakeWindow},
-    file_strip::{self, Heard, Playing},
+    file_strip::{self, Heard, MenuFor, Playing},
     folders_file,
     instruments::{FILES_TAB, thousands},
-    loop_name::loop_tempo,
+    loop_name::find_loop,
     track_list::short_name,
 };
 
@@ -63,6 +65,10 @@ pub(super) struct Browser {
     pub(super) in_time: bool,
     /// Files go through the chosen track.
     pub(super) on_track: bool,
+    /// Loops are moved to the song's key.
+    pub(super) fit_key: bool,
+    /// The keys that someone chose for files that do not say.
+    pub(super) keys: file_key::Chosen,
     /// When the file was asked for, if the song was playing.
     asked: Option<AskedAt>,
     /// The menu gets the keyboard once it has been laid out.
@@ -90,6 +96,8 @@ impl Browser {
             drag: None,
             in_time: true,
             on_track: false,
+            fit_key: false,
+            keys: file_key::Chosen::load(folder),
             asked: None,
             to_menu: false,
             menu_folder: None,
@@ -242,9 +250,15 @@ impl<O: Output> Studio<O> {
         }
         let track = self.song().track(self.tracks.chosen);
         let track = track.map_or(String::new(), |track| track.info().name.clone());
-        let on = self.browser.on_track;
+        let wanted = MenuFor {
+            in_time: self.browser.in_time,
+            track,
+            on_track: self.browser.on_track,
+            fit_key: self.browser.fit_key,
+            choose: self.key_to_choose(),
+        };
         let strip = &mut self.instruments.strip;
-        let named = strip.set_menu(&mut self.tree, self.browser.in_time, &track, on, text);
+        let named = strip.set_menu(&mut self.tree, wanted, text);
         let heard = self.show_heard() | named | self.instruments.settle(&mut self.tree);
         let id = self.instruments.files_scroll();
         let area = self.tree.get::<ScrollArea>(id);
@@ -370,9 +384,21 @@ impl<O: Output> Studio<O> {
                     let again = self.is_previewing();
                     self.hear_files(!self.browser.in_time, self.browser.on_track);
                     self.save_instruments();
+                    self.hear_again(again);
+                }
+                Action::Chosen(file_strip::FIT_KEY) => {
+                    let again = self.is_previewing();
+                    self.browser.fit_key = !self.browser.fit_key;
+                    self.save_instruments();
+                    self.hear_again(again);
+                }
+                Action::Chosen(item) if item >= file_strip::FIRST_KEY => {
+                    let again = self.is_previewing();
                     let path = self.browser.preview.path().map(Path::to_path_buf);
-                    if let Some(path) = path.filter(|_| again) {
-                        self.hear(path);
+                    let key = file_key::choices().nth(item - file_strip::FIRST_KEY);
+                    if let (Some(path), Some(key)) = (path, key) {
+                        self.browser.keys.set(Of::Path(&path), key);
+                        self.hear_again(again);
                     }
                 }
                 Action::Chosen(file_strip::ON_TRACK) => {
@@ -504,12 +530,38 @@ impl<O: Output> Studio<O> {
         self.browser.asked = self.sound.is_playing().then(|| AskedAt {
             place: self.sound.place(),
         });
-        if let Some(data) = self.browser.preview.ready(&path) {
-            self.play_file(&path, data);
+        let about = self.browser.preview.about().cloned();
+        let same = self.browser.preview.path() == Some(&path);
+        if let Some(About::Ready(data, _, info)) = about.filter(|_| same) {
+            self.play_file(&path, data, &info);
         } else {
             self.sound.stop_file(self.history.song());
             self.browser.preview.ask(path);
         }
+    }
+
+    /// Starts the file again, to hear what has changed, if it was heard.
+    fn hear_again(&mut self, again: bool) {
+        let path = self.browser.preview.path().map(Path::to_path_buf);
+        if let Some(path) = path.filter(|_| again) {
+            self.hear(path);
+        }
+    }
+
+    /// The key that someone can choose for the chosen file: `None` if it is no loop or says
+    /// its own, and otherwise the one that was chosen, if any.
+    fn key_to_choose(&mut self) -> Option<Option<fq_model::Key>> {
+        let chosen = self.file_list().chosen_file()?.full_path();
+        let preview = &self.browser.preview;
+        let about = preview.about().filter(|_| preview.path() == Some(&chosen));
+        let Some(About::Ready(data, _, info)) = about else {
+            return None;
+        };
+        let name = chosen.file_name()?.to_string_lossy();
+        let is_loop = loop_of(&chosen, data, info).is_some();
+        let says = file_key::own_key(&name, info.key.as_deref()).is_some();
+        (is_loop && !says && !file_key::is_drums(&chosen))
+            .then(|| self.browser.keys.get(Of::Path(&chosen)))
     }
 
     /// How files are heard from now on.
@@ -528,9 +580,9 @@ impl<O: Output> Studio<O> {
         self.browser.on_track.then_some(self.tracks.chosen)
     }
 
-    fn play_file(&mut self, path: &Path, sound: SoundData) {
+    fn play_file(&mut self, path: &Path, sound: SoundData, info: &Info) {
         let start = if self.browser.in_time {
-            let found = find_loop(path, &sound);
+            let found = loop_of(path, &sound, info);
             let repeats = found.and_then(|(bpm, beats)| {
                 let tempo = Tempo::new(bpm)?;
                 Some(FileLoop { tempo, beats })
@@ -540,7 +592,17 @@ impl<O: Output> Studio<O> {
         } else {
             FileStart::Now
         };
+        // A loop that follows the tempo takes its pitch from that.
+        let follows = matches!(
+            start,
+            FileStart::InTime {
+                repeats: Some(_),
+                ..
+            }
+        );
+        let tune = self.shift_for(path, &sound, info).filter(|_| !follows);
         let file = FilePlay {
+            tune: tune.map_or(0.0, f32::from),
             sound,
             start,
             through: self.heard_through(),
@@ -574,9 +636,9 @@ impl<O: Output> Studio<O> {
         }
         if let Some((path, play)) = self.browser.preview.poll() {
             match self.browser.preview.about().cloned() {
-                Some(About::Ready(data, _)) => {
+                Some(About::Ready(data, _, info)) => {
                     if play {
-                        self.play_file(&path, data);
+                        self.play_file(&path, data, &info);
                     }
                     if self.browser.failed.remove(&path) {
                         self.ask_files();
@@ -602,6 +664,7 @@ impl<O: Output> Studio<O> {
         let muted = through.filter(|_| !self.is_heard(self.tracks.chosen));
         let muted = muted.map(|track| short_name(track.info()));
         let song_tempo = self.song().tempo().bpm();
+        let song_key = self.song().key();
         let returns = self.files_footer();
         let playing = self.file_list().playing().map(Path::to_path_buf);
         let list = self.file_list();
@@ -622,11 +685,35 @@ impl<O: Output> Studio<O> {
                 ..Heard::default()
             };
             match preview.about().filter(|_| preview.path() == Some(&chosen)) {
-                Some(About::Ready(data, picture)) => {
-                    if let Some((bpm, _)) = find_loop(&chosen, data) {
+                Some(About::Ready(data, picture, info)) => {
+                    let found = loop_of(&chosen, data, info);
+                    let name = chosen.file_name().unwrap_or_default().to_string_lossy();
+                    let own = file_key::own_key(&name, info.key.as_deref());
+                    let picked = self.browser.keys.get(Of::Path(&chosen));
+                    let key = own.or(picked).filter(|_| !file_key::is_drums(&chosen));
+                    let moves = key.zip(song_key).filter(|_| found.is_some());
+                    if let Some((bpm, _)) = found {
                         let song = self.browser.in_time.then_some(song_tempo);
                         heard.tempo = tempo_words(bpm, song);
+                        // It is not moved while it follows the tempo.
+                        let shift = moves.map_or(0, |(key, song)| key.shift_to_fit(song));
+                        if let Some(song) = song.filter(|_| self.browser.fit_key && shift != 0) {
+                            let shown = (bpm * 10.0).round() / 10.0;
+                            heard.tempo = format!("{shown} → {} bpm, not in key", song.round());
+                        }
                     }
+                    heard.key = match (moves, key) {
+                        (Some((key, song)), _) => file_key::fit_words(key, song),
+                        (None, None) => {
+                            let unknown = found.is_some() && !file_key::is_drums(&chosen);
+                            if unknown {
+                                "Key not known".to_owned()
+                            } else {
+                                said_words(info.tempo.filter(|_| found.is_some()), None)
+                            }
+                        }
+                        (None, Some(key)) => said_words(found.map(|(bpm, _)| bpm), Some(key)),
+                    };
                     heard.about = describe(data);
                     heard.picture = Some(picture.clone());
                 }
@@ -740,9 +827,16 @@ impl<O: Output> Studio<O> {
 }
 
 /// The tempo and the beats of a file that is a loop.
-fn find_loop(path: &Path, data: &SoundData) -> Option<(f64, u32)> {
+pub(super) fn loop_of(path: &Path, data: &SoundData, info: &Info) -> Option<(f64, u32)> {
     let seconds = data.frames() as f64 / f64::from(data.sample_rate());
-    loop_tempo(&path.file_name()?.to_string_lossy(), seconds)
+    find_loop(&path.file_name()?.to_string_lossy(), info.tempo, seconds)
+}
+
+/// Such as "96 · A minor", with what is known.
+fn said_words(tempo: Option<f64>, key: Option<fq_model::Key>) -> String {
+    let tempo = tempo.map(|tempo| ((tempo * 10.0).round() / 10.0).to_string());
+    let words: Vec<_> = tempo.into_iter().chain(key.map(|key| key.name())).collect();
+    words.join(" · ")
 }
 
 /// What the panel says of a loop, such as "90 → 120 bpm, pitch +5.0" if it follows a song.

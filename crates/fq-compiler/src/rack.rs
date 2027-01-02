@@ -1701,6 +1701,7 @@ mod tests {
                 sound: level.unwrap(),
                 start: FileStart::Now,
                 through: Some(track),
+                tune: 0.0,
             });
             let mut heard = Vec::new();
             for block in 0..600 {

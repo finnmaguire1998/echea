@@ -1,4 +1,7 @@
-//! Finds out from its name and length whether a sound file is a loop.
+//! Finds out from its name, its length and what it says about itself whether a sound file is
+//! a loop, and which key it is in.
+
+use fq_model::{Key, Scale};
 
 /// The tempos that a name can say.
 const TEMPOS: std::ops::RangeInclusive<f64> = 60.0..=200.0;
@@ -8,26 +11,101 @@ const BEATS_PER_BAR: f64 = 4.0;
 /// How many beats it may be too long or too short.
 const OFF: f64 = 0.1;
 
-/// The tempo and the number of beats of a loop, or `None` if it is not one.
-///
-/// Its name has a tempo, on its own or beside "bpm", and it lasts a whole number of bars at
-/// that tempo.
-pub fn loop_tempo(name: &str, seconds: f64) -> Option<(f64, u32)> {
-    let fits = |bpm: f64| {
-        let beats = seconds * bpm / 60.0;
-        let bars = (beats / BEATS_PER_BAR).round();
-        let whole = bars * BEATS_PER_BAR;
-        // The last part is for the rounding of these sums.
-        let is_near = (beats - whole).abs() <= OFF + 1e-9;
-        let fits = TEMPOS.contains(&bpm) && (1.0..=MOST_BARS).contains(&bars) && is_near;
-        fits.then_some((bpm, whole as u32))
-    };
+/// The tempo and the number of beats of a loop, or `None` if it is not one. `said` is the
+/// tempo that the file gives, which wins over its name if it makes a whole number of bars.
+pub fn find_loop(name: &str, said: Option<f64>, seconds: f64) -> Option<(f64, u32)> {
+    let said = said.and_then(|bpm| fits(bpm, seconds));
+    said.or_else(|| loop_tempo(name, seconds))
+}
+
+/// The tempo and the beats, if this many seconds are a whole number of bars at this tempo.
+fn fits(bpm: f64, seconds: f64) -> Option<(f64, u32)> {
+    let beats = seconds * bpm / 60.0;
+    let bars = (beats / BEATS_PER_BAR).round();
+    let whole = bars * BEATS_PER_BAR;
+    // The last part is for the rounding of these sums.
+    let is_near = (beats - whole).abs() <= OFF + 1e-9;
+    ((1.0..=MOST_BARS).contains(&bars) && is_near).then_some((bpm, whole as u32))
+}
+
+/// A loop by its name alone. Its name has a tempo, on its own or beside "bpm", and it lasts a
+/// whole number of bars at that tempo.
+fn loop_tempo(name: &str, seconds: f64) -> Option<(f64, u32)> {
+    let fits = |bpm: f64| fits(bpm, seconds).filter(|_| TEMPOS.contains(&bpm));
     let numbers = numbers(without_type(name));
     // One beside "bpm" is the tempo, whatever else is there.
     if let Some((bpm, _)) = numbers.iter().find(|(_, beside)| *beside) {
         return fits(*bpm);
     }
     numbers.into_iter().find_map(|(number, _)| fits(number))
+}
+
+/// The first key that a name says, such as "Am", "F#min" or "B flat" written "Bb major". A
+/// letter on its own is not one, because too many words and labels are single letters.
+pub fn name_key(name: &str) -> Option<Key> {
+    let words: Vec<_> = without_type(name)
+        .split(|c: char| is_space(c) || "()[]{},.+&".contains(c))
+        .filter(|word| !word.is_empty())
+        .collect();
+    (0..words.len()).find_map(|at| {
+        let (root, rest) = root_of(words[at])?;
+        if rest.is_empty() {
+            // "A minor".
+            return Some(Key::new(root, long_mode(words.get(at + 1)?)?));
+        }
+        if rest == "m" {
+            // "Am I late" and "Who am I" are words.
+            let is_i = |at: Option<usize>| at.and_then(|at| words.get(at)) == Some(&"I");
+            let sentence = words[at] == "Am" && (is_i(at.checked_sub(1)) || is_i(Some(at + 1)));
+            return (!sentence).then(|| Key::new(root, Scale::Minor));
+        }
+        Some(Key::new(root, long_mode(rest)?))
+    })
+}
+
+/// The key that a tag in a file gives. There a letter on its own is a major key.
+pub fn tag_key(text: &str) -> Option<Key> {
+    let (root, rest) = root_of(text.trim())?;
+    let rest = rest.trim_start();
+    let scale = match rest {
+        "" => Scale::Major,
+        "m" => Scale::Minor,
+        _ => long_mode(rest)?,
+    };
+    Some(Key::new(root, scale))
+}
+
+/// The first note that a word starts with, and the rest of the word.
+fn root_of(word: &str) -> Option<(u8, &str)> {
+    let mut letters = word.chars();
+    let natural = match letters.next()? {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let rest = letters.as_str();
+    let mut after = rest.chars();
+    Some(match after.next() {
+        Some('#' | '♯') => ((natural + 1) % 12, after.as_str()),
+        Some('b' | '♭') => ((natural + 11) % 12, after.as_str()),
+        _ => (natural, rest),
+    })
+}
+
+fn long_mode(word: &str) -> Option<Scale> {
+    let is = |other: &str| word.eq_ignore_ascii_case(other);
+    if is("min") || is("minor") {
+        Some(Scale::Minor)
+    } else if is("maj") || is("major") {
+        Some(Scale::Major)
+    } else {
+        None
+    }
 }
 
 /// Without ".wav" and the like.
@@ -91,6 +169,122 @@ mod tests {
     /// How long this many beats last.
     fn beats(beats: f64, bpm: f64) -> f64 {
         beats * 60.0 / bpm
+    }
+
+    #[test]
+    fn a_tempo_in_the_file_wins_if_it_makes_whole_bars() {
+        let eight = beats(8.0, 100.0);
+        assert_eq!(
+            find_loop("Loop 150.wav", Some(100.0), eight),
+            Some((100.0, 8))
+        );
+        assert_eq!(
+            find_loop("Loop 100.wav", Some(93.0), eight),
+            Some((100.0, 8))
+        );
+        assert_eq!(find_loop("Loop.wav", Some(93.0), eight), None);
+        assert_eq!(
+            find_loop("Loop.wav", Some(240.0), beats(8.0, 240.0)),
+            Some((240.0, 8))
+        );
+        assert_eq!(find_loop("Loop 100.wav", None, eight), Some((100.0, 8)));
+    }
+
+    /// Names, and the key that each says: its first note and whether it is minor.
+    #[test]
+    fn keys_are_read_carefully_from_names() {
+        let (minor, major) = (Scale::Minor, Scale::Major);
+        let keys = [
+            ("Am", 9, minor),
+            ("A min", 9, minor),
+            ("Amin", 9, minor),
+            ("A minor", 9, minor),
+            ("A#m", 10, minor),
+            ("Pad Am.wav", 9, minor),
+            ("Am_pad.wav", 9, minor),
+            ("pad-am-Am.wav", 9, minor),
+            ("Loop 90bpm Am.wav", 9, minor),
+            ("Loop Am 90.wav", 9, minor),
+            ("Keys (F#min).aif", 6, minor),
+            ("Keys [Gbm].aif", 6, minor),
+            ("Bbm_Rhodes.flac", 10, minor),
+            ("B♭ minor strings", 10, minor),
+            ("C♯m choir", 1, minor),
+            ("Dm7 no, Dm.wav", 2, minor),
+            ("Ebmaj keys", 3, major),
+            ("Eb major keys", 3, major),
+            ("C Maj", 0, major),
+            ("Cmaj.wav", 0, major),
+            ("G MAJOR", 7, major),
+            ("Fminor", 5, minor),
+            ("E Min 120", 4, minor),
+            ("120_Gm_bass", 7, minor),
+            ("Bass Bm", 11, minor),
+            ("Cb major", 11, major),
+            ("B# minor", 0, minor),
+            ("Em+strings", 4, minor),
+        ];
+        for (name, root, scale) in keys {
+            assert_eq!(name_key(name), Some(Key::new(root, scale)), "{name}");
+        }
+        for name in [
+            "Am I late",
+            "Am I late.wav",
+            "Who Am I",
+            "Bass",
+            "Bass loop 90",
+            "Kick",
+            "A",
+            "C",
+            "F#",
+            "Bb",
+            "Take A",
+            "A loop",
+            "am",
+            "am pad",
+            "AM radio",
+            "CM",
+            "Cmaj7",
+            "Am7",
+            "Dim",
+            "Gmin9",
+            "Emma",
+            "Amen break",
+            "Admin",
+            "Abmaj9",
+            "Beat 100",
+            "Dmaj7 chord",
+            "Fmajestic",
+            "E minimal",
+            "G minus",
+            "Hm",
+            "Xm",
+            "a minor detail",
+            "Am-I-late",
+            "",
+            ".wav",
+            "90",
+        ] {
+            assert_eq!(name_key(name), None, "{name}");
+        }
+        assert!(keys.len() + 36 >= 60);
+    }
+
+    #[test]
+    fn a_tag_can_give_a_key_with_one_letter() {
+        for (text, root, scale) in [
+            ("C", 0, Scale::Major),
+            ("F#", 6, Scale::Major),
+            ("Am", 9, Scale::Minor),
+            ("Bbm", 10, Scale::Minor),
+            ("F# minor", 6, Scale::Minor),
+            (" Ebmaj ", 3, Scale::Major),
+        ] {
+            assert_eq!(tag_key(text), Some(Key::new(root, scale)), "{text}");
+        }
+        for text in ["", "o", "8A", "H", "Am7", "unknown", "C / Am"] {
+            assert_eq!(tag_key(text), None, "{text}");
+        }
     }
 
     #[test]

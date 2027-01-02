@@ -4375,6 +4375,7 @@ mod tests {
             sound,
             start: FileStart::Now,
             through: None,
+            tune: 0.0,
         }
     }
 
@@ -4409,6 +4410,21 @@ mod tests {
             heard[3_000..].iter().all(|sample| *sample == 0.0),
             "it does not repeat"
         );
+    }
+
+    #[test]
+    fn a_tuned_file_is_heard_higher_and_for_less_long() {
+        let song = Song::default();
+        let mut playback = playback(RATE, 256, synth);
+        playback.band.set_file_volume(0.0);
+        playback.band.play_file(FilePlay {
+            tune: 12.0,
+            ..now(ramp(24_000))
+        });
+        let heard = listen(&mut playback, &song, 24_576);
+        assert!(heard[6_000] > 0.0, "it plays");
+        // An octave up is twice as fast.
+        assert!(heard[13_000..].iter().all(|sample| *sample == 0.0));
     }
 
     #[test]

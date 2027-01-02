@@ -19,6 +19,7 @@ mod export;
 mod feedback;
 mod file_browser;
 mod file_index;
+mod file_key;
 mod file_preview;
 mod file_scan;
 mod file_strip;

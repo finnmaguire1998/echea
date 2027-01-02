@@ -23,6 +23,7 @@ The first version. It runs on macOS.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
+- Use the tempo, key and loop points that are stored in sound files, and move a loop to the song's key.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.

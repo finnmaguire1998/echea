@@ -17,7 +17,7 @@ use std::{
 
 use fq_devices::sampler;
 use fq_engine::sample::SoundData;
-use fq_media::Refused;
+use fq_media::{Info, Refused};
 
 use crate::{
     file_scan::Wake,
@@ -31,8 +31,8 @@ const SAY_AFTER: Duration = Duration::from_millis(200);
 /// What the file that was chosen is like.
 #[derive(Clone)]
 pub enum About {
-    /// The sound, and the picture of it.
-    Ready(SoundData, Picture),
+    /// The sound, the picture of it, and what the file says about it.
+    Ready(SoundData, Picture, Arc<Info>),
     /// Why it cannot be read.
     Refused(String),
 }
@@ -88,18 +88,6 @@ impl Preview {
             wanted: true,
             about,
         });
-    }
-
-    /// The sound of the file that was last asked for, if it is that file and it is ready.
-    pub fn ready(&self, path: &Path) -> Option<SoundData> {
-        let current = self
-            .current
-            .as_ref()
-            .filter(|current| current.path == path)?;
-        match &current.about {
-            Some(About::Ready(data, _)) => Some(data.clone()),
-            _ => None,
-        }
     }
 
     /// Whatever is being read must not play.
@@ -209,10 +197,10 @@ fn read(path: &Path) -> About {
         let data = data.ok_or_else(|| Refused::Empty.to_string())?;
         let sides = &data.levels()[0];
         let shape = picture(&sides.left, sides.right.as_deref());
-        Ok::<_, String>((data, shape))
+        Ok::<_, String>((data, shape, Arc::new(fq_media::info(&bytes))))
     };
     match catch_unwind(AssertUnwindSafe(read)) {
-        Ok(Ok((data, picture))) => About::Ready(data, picture),
+        Ok(Ok((data, picture, info))) => About::Ready(data, picture, info),
         Ok(Err(why)) => About::Refused(why),
         Err(_) => About::Refused(Refused::Damaged.to_string()),
     }
@@ -318,7 +306,7 @@ mod tests {
         ] {
             let path = folder.join(name);
             std::fs::write(&path, wav(1, 2, &frame.repeat(16))).unwrap();
-            let About::Ready(data, _) = read(&path) else {
+            let About::Ready(data, ..) = read(&path) else {
                 panic!("{name} was not read");
             };
             let levels = data.levels();

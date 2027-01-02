@@ -94,6 +94,9 @@ const BEND_RANGE: ParameterId = ParameterId(9);
 
 /// Lets someone choose another file for a sampler.
 const REPLACE: &str = "Replace";
+/// Moves a loop that no longer fits the song's key.
+const FIT: &str = "Fit the key";
+const NO_LONGER_FITS: &str = "No longer fits the song";
 const NO_SOUND: &str = "No sound";
 /// On the card of an instrument whose recordings are being read.
 const LOADING: &str = "Loading";
@@ -176,6 +179,8 @@ pub struct Heard {
     pub stereo: Option<bool>,
     /// Why it cannot be played.
     pub trouble: Option<Trouble>,
+    /// It is a loop that no longer fits the song\'s key.
+    pub misfit: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -389,6 +394,8 @@ struct FileTools {
     /// Its length, and whether it is in stereo.
     about: WidgetId,
     replace: WidgetId,
+    /// Shows beside it while the loop does not fit the song's key.
+    fit: WidgetId,
     /// Why there is nothing to turn.
     message: WidgetId,
     /// The controls, while the message is in their place.
@@ -1354,6 +1361,19 @@ impl SoundPanel {
         Some(PLACES[now.drum].pitch)
     }
 
+    /// Whether this is the button that moves a loop to the song's key.
+    pub fn is_fit_button(&self, id: WidgetId) -> bool {
+        self.now().file.as_ref().is_some_and(|file| file.fit == id)
+    }
+
+    /// That button, and whether it shows.
+    #[cfg(test)]
+    pub fn fit_button(&self, tree: &Tree) -> Option<WidgetId> {
+        let file = self.now().file.as_ref()?;
+        let card = tree.get::<Card>(self.now().card)?;
+        card.header.words.contains(&file.fit).then_some(file.fit)
+    }
+
     /// Whether this is the small button that tries the drum that shows.
     pub fn is_hear_button(&self, id: WidgetId) -> bool {
         self.now().hear == Some(id)
@@ -1507,6 +1527,8 @@ impl Instrument {
         let file = (kind == Some(sampler::ID)).then(|| FileTools {
             name: tree.add(id, FileName::default()),
             about: tree.add(id, Label::new("")),
+            // Before "Replace", which is at its right, so that Tab goes that way too.
+            fit: tree.add(id, Tool::new(Face::Word, FIT)),
             replace: tree.add(id, Tool::new(Face::Word, REPLACE)),
             message: tree.add(id, Label::new("")),
             hidden: None,
@@ -1719,6 +1741,20 @@ impl Instrument {
             changed |= name.show(sound.map_or(NO_SOUND, |sound| &sound.name));
         }
         let about = sound.map_or(String::new(), |sound| about_file(sound, heard.stereo));
+        let about = if heard.misfit {
+            NO_LONGER_FITS.to_owned()
+        } else {
+            about
+        };
+        let words = &mut card(tree, self.card).header.words;
+        let mut wanted = vec![file.replace];
+        if heard.misfit {
+            wanted.insert(0, file.fit);
+        }
+        if *words != wanted {
+            *words = wanted;
+            changed = true;
+        }
         let message = heard.trouble.map_or(String::new(), |trouble| {
             let word = trouble.word();
             format!("This sound is {word}. Drop the file here to bring it back.")
