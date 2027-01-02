@@ -401,3 +401,94 @@ fn start_empty_leaves_a_song_with_a_lock_as_it_was() {
         assert_eq!(t.studio.song(), &before, "{whole_track}");
     }
 }
+
+#[test]
+fn rubbing_out_leaves_a_locked_clip_as_it_was_and_says_so() {
+    let mut t = Test::with_keys();
+    t.click(48, 0);
+    t.click(48, 4);
+    t.rest();
+    let clip = clip(&t);
+    t.studio.apply(Command::LockClip(clip, true));
+    t.studio.history.end_step();
+    let before = t.studio.song().clone();
+    t.studio.toggle_playing();
+    t.wait(STEP / 2);
+    let rub = t.studio.ids.rub;
+    t.click_on(rub);
+    t.play('a');
+    t.wait(8 * STEP);
+    assert_eq!(t.status(), LOCKED);
+    t.lift('a');
+    t.wait(STEP);
+    assert_eq!(t.studio.song(), &before);
+}
+
+#[test]
+fn a_take_of_set_length_clears_away_empty_clips_beside_a_locked_one() {
+    let mut t = Test::with_keys();
+    let (track, first_clip) = (first(&t), clip(&t));
+    t.studio.apply(Command::RemoveClip(first_clip));
+    let mut add = |t: &mut Test, start: i64, length: i64| {
+        let id = t.studio.song().new_clip_id();
+        let new = Box::new(Clip::new(fq_model::ClipTimes::new(start, length)));
+        t.studio.apply(Command::AddClip(track, id, new));
+        id
+    };
+    let short = add(&mut t, 0, bar_start(1) / 2);
+    let held = add(&mut t, bar_start(1), bar_start(1));
+    t.studio.apply(Command::LockClip(held, true));
+    t.studio.history.end_step();
+    t.studio.show_song();
+    t.studio.choose_record_length(2);
+    t.shortcut('r');
+    t.wait(STEP);
+    t.play('a');
+    t.wait(STEP);
+    t.lift('a');
+    t.wait(40 * STEP);
+    let song = t.studio.song();
+    assert!(song.clip(short).is_none(), "the empty clip made way");
+    assert_eq!(song.clip(held).unwrap().notes().count(), 0);
+    assert!(song.clip(held).unwrap().is_locked());
+    assert_eq!(song.notes().count(), 1);
+}
+
+/// One look can take in the end of a locked clip and the start of the next one.
+#[test]
+fn rubbing_across_a_locked_clip_takes_the_notes_of_the_next_one() {
+    let mut t = Test::with_keys();
+    let (track, whole) = (first(&t), clip(&t));
+    t.studio.apply(Command::RemoveClip(whole));
+    let mut ids = Vec::new();
+    for at in 0..2 {
+        let id = t.studio.song().new_clip_id();
+        let times = fq_model::ClipTimes::new(bar_start(at), bar_start(1));
+        let new = Box::new(Clip::new(times));
+        t.studio.apply(Command::AddClip(track, id, new));
+        let note = fq_model::Note {
+            pitch: 48,
+            start: if at == 0 { bar_start(1) / 2 } else { 0 },
+            length: bar_start(1) / 16,
+            velocity: 100,
+        };
+        let note_id = t.studio.song().new_note_id();
+        t.studio.apply(Command::AddNote(id, note_id, note));
+        ids.push(id);
+    }
+    t.studio.apply(Command::LockClip(ids[0], true));
+    t.studio.history.end_step();
+    t.studio.show_song();
+    t.studio.toggle_playing();
+    t.wait(STEP / 2);
+    let rub = t.studio.ids.rub;
+    t.click_on(rub);
+    t.play('a');
+    // The playhead goes past both notes before the app looks again.
+    t.listen(20 * STEP);
+    t.studio.update();
+    t.lift('a');
+    t.wait(STEP);
+    let notes = |id| t.studio.song().clip(id).unwrap().notes().count();
+    assert_eq!((notes(ids[0]), notes(ids[1])), (1, 0));
+}

@@ -22,6 +22,7 @@ use fq_ui::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
         Pointing, Services, Size, Tree, Widget, WidgetId,
     },
+    turn::Turn,
 };
 
 use crate::loudness::Line;
@@ -286,6 +287,12 @@ impl TrackList {
     pub fn set_still(&self, tree: &mut Tree, still: bool) {
         let rows = tree.get_mut::<Rows>(self.rows_area);
         rows.expect("this widget holds the rows").still = still;
+    }
+
+    /// The volume of every track, with its place.
+    pub fn knob_controls(&self) -> impl Iterator<Item = (WidgetId, usize)> {
+        let rows = self.rows.iter().take(self.infos.len()).enumerate();
+        rows.map(|(place, row)| (row.volume, place))
     }
 
     /// The name, mute, volume, menu and clips of the track at this place.
@@ -1112,6 +1119,10 @@ impl Widget for Volume {
 
     fn access(&self, node: &mut accesskit::Node) {
         self.0.access(node);
+    }
+
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        self.0.turn()
     }
 }
 
