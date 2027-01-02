@@ -235,4 +235,4 @@ Measured on an Apple M3 with 16 GB. M0 gave no reason to change a target, but no
 | Memory, empty project | under 250 MB | 70 MB |
 | Idle CPU, stopped | under 1% | 0.13%, or about 0.7% with the sound device still open |
 | Interface | display refresh rate, up to 120 fps | Met at 60 Hz. 120 Hz is untested |
-| 64 tracks, each with synth, EQ and compressor, 128-sample buffer | under 50% of the audio deadline | Not measured on the M3 yet. `cargo bench -p fq-devices --bench full_song` measures it |
+| 64 tracks, each with synth, EQ and compressor, 128-sample buffer | under 50% of the audio deadline | Met, January 2027: half the blocks took under 12% with three workers, and 43% on one thread, on the sound device (`audio-soak --full 1`). The `full_song` benchmark, whose threads have no special priority, gives 45 to 48% |
