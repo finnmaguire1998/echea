@@ -14,7 +14,7 @@ pub struct StepId(u64);
 pub struct History {
     song: Song,
     /// The commands that take back each step, in the order they were made.
-    undo: Vec<Vec<Command>>,
+    pub(crate) undo: Vec<Vec<Command>>,
     redo: Vec<Vec<Command>>,
     /// The next change joins the latest step.
     open: bool,
@@ -287,7 +287,8 @@ impl History {
     /// Whether the open step has come back to where it began. For example, a note was
     /// dragged away and back again.
     fn ends_in_nothing(&self) -> bool {
-        self.open && matches!(self.undo.last().map(Vec::as_slice), Some([only]) if self.is_so(only))
+        let step = self.undo.last();
+        self.open && step.is_some_and(|step| step.iter().all(|command| self.is_so(command)))
     }
 
     /// Whether a command would change nothing.
@@ -364,6 +365,9 @@ impl History {
             Command::ChangePad(id, info) => {
                 self.song.pad(*id).is_some_and(|pad| pad.info() == info)
             }
+            Command::SetKitDials(id, dials) => {
+                self.song.track(*id).is_some_and(|now| now.kit() == *dials)
+            }
             Command::AddEffect(..)
             | Command::RemoveEffect(_)
             | Command::AddNote(..)
@@ -435,9 +439,30 @@ impl History {
 
 /// Adds a command that takes back the latest change to its step.
 fn add_inverse(step: &mut Vec<Command>, inverse: Command) {
-    if !step.last().is_some_and(|last| covers(last, &inverse)) {
+    // One drag can change several pads in turn, so an earlier change of the same one can
+    // stand behind changes of others. Those between have nothing to do with it.
+    let behind = step
+        .iter()
+        .rev()
+        .take_while(|earlier| stands_alone(earlier));
+    let covered = if stands_alone(&inverse) {
+        behind.into_iter().any(|earlier| covers(earlier, &inverse))
+    } else {
+        step.last().is_some_and(|last| covers(last, &inverse))
+    };
+    // A pad's note must be free, so a change of it has to keep its place.
+    let moves = matches!(&inverse, Command::ChangePad(id, info)
+        if step.iter().rev().any(|earlier| matches!(earlier,
+            Command::ChangePad(other, before) if other == id && before.note != info.note)));
+    if !covered || moves {
         step.push(inverse);
     }
+}
+
+/// Whether a command changes only how one thing is set, so that it can be made before or
+/// after a change of another.
+fn stands_alone(command: &Command) -> bool {
+    matches!(command, Command::ChangePad(..) | Command::SetControl(..))
 }
 
 /// Whether taking back a change with `earlier` makes `later`, which comes from
@@ -468,6 +493,9 @@ fn covers(earlier: &Command, later: &Command) -> bool {
             a == b
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
+        (Command::SetKitDials(a, _) | Command::RemoveTrack(a), Command::SetKitDials(b, _)) => {
+            a == b
+        }
         (Command::SetTempo(_), Command::SetTempo(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,

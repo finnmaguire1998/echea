@@ -434,6 +434,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_drag_of_two_pads_is_small_and_leaves_no_step_if_it_comes_back() {
+        let mut song = Song::default();
+        let (track, _) = rack(&mut song);
+        let ids = [36, 38].map(|note| add(&mut song, track, note).unwrap());
+        let mut history = History::new(song.clone());
+        let level = |history: &History, id, volume_db| {
+            let mut info = history.song().pad(id).unwrap().info().clone();
+            info.volume_db = volume_db;
+            Command::ChangePad(id, info)
+        };
+        // Each movement of the pointer changes one and then the other.
+        for volume_db in [-1.0, -2.0, -3.0, 0.0] {
+            for id in ids {
+                let command = level(&history, id, volume_db);
+                history.apply(command).unwrap();
+            }
+            assert_eq!(history.undo.last().map(Vec::len), Some(2));
+        }
+        history.end_step();
+        assert!(!history.can_undo());
+    }
+
+    #[test]
     fn a_rack_takes_64_pads_and_a_song_256() {
         let mut song = Song::default();
         let mut racks = Vec::new();

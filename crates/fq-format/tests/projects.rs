@@ -713,7 +713,7 @@ fn the_journal_is_written_in_a_form_that_people_can_read() {
     let (id, made_from) = (identity.id, identity.made_from.unwrap());
     let expected = [
         format!(
-            "{{\"journal\":20,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
+            "{{\"journal\":21,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
              \"created\":1798571825,\"made_from\":\"{made_from}\"}}\n"
         ),
         "{\"edits\":[{\"remove\":1},{\"tempo\":150.0}]}\n".into(),
@@ -924,7 +924,7 @@ fn a_newer_journal_is_kept_but_not_used() {
     drop(project);
     let journal = path.join("journal.log");
     let text = fs::read_to_string(&journal).unwrap();
-    fs::write(&journal, text.replacen(":20,", ":21,", 1)).unwrap();
+    fs::write(&journal, text.replacen(":21,", ":22,", 1)).unwrap();
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.unsaved, None);
     assert!(
@@ -3826,7 +3826,7 @@ fn a_new_instrument_comes_back_from_the_journal() {
     drop(opened);
 
     // The version before had every line but this one, so its journals still open.
-    let older = whole.replacen(r#"{"journal":20,"#, r#"{"journal":10,"#, 1);
+    let older = whole.replacen(r#"{"journal":21,"#, r#"{"journal":10,"#, 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

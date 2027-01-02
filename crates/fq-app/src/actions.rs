@@ -428,6 +428,8 @@ pub fn all() -> Vec<ActionId> {
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
+        PadChoice::Copy,
+        PadChoice::Paste,
         PadChoice::Color,
         PadChoice::Mute,
         PadChoice::Solo,
@@ -608,6 +610,8 @@ impl ActionId {
                 return Some(format!("pads.add.{name}"));
             }
             Self::Pad(choice) => match choice {
+                PadChoice::Copy => "pads.copy",
+                PadChoice::Paste => "pads.paste",
                 PadChoice::Color => "pads.colour",
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
@@ -1691,6 +1695,8 @@ mod tests {
                 "add.crash",
                 "add.ride",
                 "add.hand_drum",
+                "copy",
+                "paste",
                 "colour",
                 "mute",
                 "solo",

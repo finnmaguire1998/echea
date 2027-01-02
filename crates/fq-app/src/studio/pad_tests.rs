@@ -31,7 +31,7 @@ impl Test {
         self.studio.sound_panel.board.pads[usize::from(note - KICK)]
     }
 
-    fn info(&self, note: u8) -> Option<PadInfo> {
+    pub fn info(&self, note: u8) -> Option<PadInfo> {
         let track = self.studio.song().track(self.studio.tracks.chosen)?;
         let mut pads = track.pads();
         let found = pads.find(|(_, pad)| pad.info().note == note);

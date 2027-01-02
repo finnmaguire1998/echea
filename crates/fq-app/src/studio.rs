@@ -375,6 +375,10 @@ pub struct Studio<O> {
     option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
+    /// The drum pad that was copied.
+    copied_pad: Option<pads::CopiedPad>,
+    /// How many songs have been opened after the first, so that a copy says which it is from.
+    song_number: u64,
     /// The pointer's button is down, so there may be a drag.
     pressed: bool,
     files: Files,
@@ -644,6 +648,8 @@ impl<O: Output> Studio<O> {
             effect_drag: None,
             option_held: false,
             copied: Vec::new(),
+            copied_pad: None,
+            song_number: 0,
             pressed: false,
             files,
             keyboards: Keyboards::default(),
@@ -902,6 +908,14 @@ impl<O: Output> Studio<O> {
             Event::PointerMove { point } => self.pointer_at = Some(point),
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
+        }
+        // A dial of several pads measures a drag from where it began.
+        if matches!(
+            event,
+            Event::PointerDown { .. } | Event::PointerUp { .. } | Event::PointerCancel
+        ) || matches!(event, Event::KeyDown { .. } if !self.pressed)
+        {
+            self.sound_panel.forget_start();
         }
         if self.waits_for_answer() && windows::is_new_input(event) {
             // Whoever clicks or types here may not have seen the question.
@@ -1960,6 +1974,7 @@ impl<O: Output> Studio<O> {
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
+        self.song_number += 1;
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
@@ -3057,6 +3072,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod kit_tests;
+#[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
 mod lane_key_tests;
@@ -3090,6 +3107,10 @@ mod note_off_tests;
 mod note_tests;
 #[cfg(test)]
 mod output_tests;
+#[cfg(test)]
+mod pad_copy_tests;
+#[cfg(test)]
+mod pad_group_tests;
 #[cfg(test)]
 mod pad_key_tests;
 #[cfg(test)]

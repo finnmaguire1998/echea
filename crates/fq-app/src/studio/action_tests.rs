@@ -277,6 +277,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.keep_button());
     // How the list of all effects is set out.
     left_out.push(t.studio.mixer.page().by_kind);
+    // Choosing from a list that several pads share is like turning a control.
+    left_out.extend(t.studio.sound_panel.pad_card().shared_widgets());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
     let ornaments = &panel.ornaments;

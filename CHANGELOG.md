@@ -50,6 +50,7 @@ The first version. It runs on macOS.
 - Add a second note above or below each one, for octaves, fifths and thirds.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
+- Change several drum pads at once, copy one pad's sound to another, and turn the whole kit with three dials.
 - A mixer with volume, pan, mute, solo and level meters.
 - Hear one track alone with Option and a click on Solo, clear every solo or mute at once, and see every effect in the song on one page.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
