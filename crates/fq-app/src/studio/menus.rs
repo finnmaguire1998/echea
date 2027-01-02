@@ -30,6 +30,10 @@ impl<O: Output> Studio<O> {
         if self.shell().is_feedback_open() {
             return edits_text(action);
         }
+        let edits = self.is_in_text() && edits_text(action);
+        if !edits && !self.tour_allows(action) {
+            return false;
+        }
         if self.is_in_text() && action.is_for_grid() {
             // They change the text.
             return true;
@@ -60,6 +64,9 @@ impl<O: Output> Studio<O> {
             let usual = menu_bar::key_press(action, true, &Shortcuts::default());
             let press = usual.filter(|_| edits_text(action));
             return press.is_some_and(|press| self.event(&press, text));
+        }
+        if !(self.is_in_text() && edits_text(action)) && !self.tour_allows(action) {
+            return false;
         }
         let closed = self.tree.popup().is_some() && self.event(&close, text);
         if let Some(press) = menu_bar::key_press(action, self.is_in_text(), &self.shortcuts) {

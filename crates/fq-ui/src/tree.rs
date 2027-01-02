@@ -699,7 +699,7 @@ impl Tree {
     }
 
     /// Whether the last layout reached this widget. False if it was removed.
-    pub(crate) fn is_shown(&self, id: WidgetId) -> bool {
+    pub fn is_shown(&self, id: WidgetId) -> bool {
         self.nodes.get(&id).is_some_and(|node| node.shown)
     }
 

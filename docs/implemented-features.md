@@ -246,6 +246,7 @@ A second app beside Echea. Its name is a working one.
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
 - Send feedback from Help or Find: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
+- The first time the app opens, it offers a tour of about three minutes that outlines the window one part at a time. Choose "Show me around" in Help or Find to see it again.
 
 ## Window and appearance
 

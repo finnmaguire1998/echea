@@ -277,6 +277,9 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.keep_button());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
+    // The card of the tour moves around the window, and does nothing to the song.
+    let guide = t.studio.ids.guide;
+    left_out.extend([guide.close, guide.back, guide.next, guide.other]);
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);

@@ -57,7 +57,7 @@ const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomOut,
     ActionId::WindowZoomReset,
 ]];
-const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::SendFeedback]];
+const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::ShowTour, ActionId::SendFeedback]];
 
 /// Every choice in the menus. The id of each is its place here.
 pub fn choices() -> impl Iterator<Item = ActionId> {
@@ -202,6 +202,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::WindowZoomOut => "Zoom out",
         ActionId::WindowZoomReset => "Actual size",
         ActionId::Find => "Find anything…",
+        ActionId::ShowTour => "Show me around",
         ActionId::SendFeedback => "Send feedback…",
         _ => unreachable!("no menu has this"),
     };
@@ -361,7 +362,10 @@ mod tests {
                 ],
             ),
             ("Window", &["Minimise { keys: true }", "Zoom"]),
-            ("Help", &["Find anything… ⌘K", "Send feedback…"]),
+            (
+                "Help",
+                &["Find anything… ⌘K", "Show me around", "Send feedback…"],
+            ),
         ];
         let expected = expected.map(|(title, items)| {
             let items = items.iter().map(|item| (*item).to_owned());
@@ -485,7 +489,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 25);
+        assert_eq!(ids.len(), 26);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

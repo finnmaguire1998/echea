@@ -653,6 +653,12 @@ impl SoundPanel {
         was != (self.is_rack, self.pad, self.all_drums, self.bank)
     }
 
+    /// Every button that adds to the track, whichever of them shows.
+    pub fn add_buttons(&self) -> [WidgetId; 4] {
+        let [map, after] = self.add_panel;
+        [after, map, self.add, self.board.add]
+    }
+
     /// Whether the instrument is the synth, which has panels.
     pub fn is_synth(&self) -> bool {
         self.has_instrument() && self.now().synth.is_some()
