@@ -37,6 +37,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Export the whole song as a stereo WAV file, 24-bit at 48 kHz (⌘E).
 - The file includes the end of each sound and echo as it fades.
 - You can keep working while it exports, see how far it has got, and cancel it.
+- Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
 
 ## Playing the song
 
