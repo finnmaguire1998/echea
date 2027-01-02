@@ -13,6 +13,7 @@ publish.workspace = true
 rtsan = ["dep:rtsan-standalone", "fq-engine/rtsan"]
 
 [dependencies]
+fq-devices = { workspace = true }
 fq-engine = { workspace = true }
 fq-platform = { workspace = true }
 rtsan-standalone = { workspace = true, optional = true }

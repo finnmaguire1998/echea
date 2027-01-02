@@ -44,7 +44,8 @@ const NOT_YET: &str = "Play the song first";
 /// What a press on one of the buttons asks for.
 #[derive(Debug)]
 pub enum Press {
-    Listen,
+    /// Hear this control of the effect, or stop if it is heard.
+    Listen(ParameterId),
     /// Set Level to this.
     Match(Command),
 }
@@ -224,7 +225,7 @@ impl Parts {
     ) -> Option<Press> {
         (*action == Action::Pressed).then_some(())?;
         if id == self.listen {
-            return Some(Press::Listen);
+            return Some(Press::Listen(LISTEN));
         }
         (id == self.matching).then_some(())?;
         let picture = tree.get::<HistoryPicture>(self.picture)?;

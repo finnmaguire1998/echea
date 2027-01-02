@@ -1,5 +1,5 @@
-//! The picture of the last four seconds of a sound: how loud it was, and how far it was
-//! turned down.
+//! The picture of the last seconds of a sound: how loud it was, and how far it was turned
+//! down. A compressor shows four, and Soften S shows two with the sharp moments marked.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -16,17 +16,20 @@ use fq_ui::{
 
 use crate::control::shown;
 
-/// How many places the four seconds have, of 1/60 s each.
+/// How many places four seconds have, of 1/60 s each.
 const PLACES: usize = 240;
+/// How many places a picture of sharp moments has, for two seconds.
+const SHARP_PLACES: usize = 120;
 const PLACES_A_SECOND: f64 = 60.0;
 /// After a longer wait, such as when the Mac slept, the picture starts afresh.
 const GAP: Duration = Duration::from_millis(250);
 /// The bottom of the scale. The top is 0.
 pub const FLOOR_DB: f32 = -60.0;
 
-/// The last four seconds, oldest first.
-#[derive(Default)]
+/// The last seconds, oldest first.
 pub struct History {
+    /// How many places there are.
+    most: usize,
     places: VecDeque<Reading>,
     /// When the last reading came, or `None` while the picture stands still.
     since: Option<Instant>,
@@ -47,9 +50,28 @@ pub struct Bar {
     pub top: f32,
     /// Where what comes out ends.
     pub out: f32,
+    /// The sound was turned down enough here to be worth a mark.
+    pub marked: bool,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::with_places(PLACES)
+    }
 }
 
 impl History {
+    fn with_places(most: usize) -> Self {
+        Self {
+            most,
+            places: VecDeque::new(),
+            since: None,
+            part: 0.0,
+            waiting: None,
+            headroom: 0.0,
+        }
+    }
+
     /// Takes in what was heard since the last time, which fills every place in between.
     /// Returns whether the picture moved.
     pub fn hear(&mut self, reading: Reading, now: Instant) -> bool {
@@ -82,7 +104,7 @@ impl History {
         reading.energy_in /= count as f64;
         reading.energy_out /= count as f64;
         for _ in 0..count {
-            if self.places.len() == PLACES {
+            if self.places.len() == self.most {
                 self.places.pop_front();
             }
             self.places.push_back(reading);
@@ -119,13 +141,13 @@ impl History {
 
     /// What to draw in a picture this wide, with no more than one bar for each point.
     pub fn bars(&self, width: f32) -> Vec<Bar> {
-        let columns = (width.max(1.0) as usize).min(PLACES);
+        let columns = (width.max(1.0) as usize).min(self.most);
         // The newest is at the right edge.
-        let first = PLACES - self.places.len();
+        let first = self.most - self.places.len();
         // Each column's number, highest level and furthest turn.
         let mut heights: Vec<(usize, f32, f32)> = Vec::new();
         for (i, place) in self.places.iter().enumerate() {
-            let column = (first + i) * columns / PLACES;
+            let column = (first + i) * columns / self.most;
             let level = 20.0 * place.level.log10() - self.headroom;
             match heights.last_mut() {
                 Some((last, top, down)) if *last == column => {
@@ -138,17 +160,30 @@ impl History {
         let mut bars: Vec<Bar> = Vec::new();
         for (column, level, down) in heights {
             let (top, out) = (up(level), up(level - down));
+            let marked = top > 0.0 && down > LEAST_MARKED_DB;
             match bars.last_mut() {
-                Some(bar) if bar.top == top && bar.out == out => bar.right = across(column + 1),
+                Some(bar) if (bar.top, bar.out, bar.marked) == (top, out, marked) => {
+                    bar.right = across(column + 1);
+                }
                 _ => bars.push(Bar {
                     left: across(column),
                     right: across(column + 1),
                     top,
                     out,
+                    marked,
                 }),
             }
         }
         bars
+    }
+
+    /// The level at each of the last `count` places, oldest first. Where nothing was heard yet,
+    /// it is 0.
+    pub fn latest(&self, count: usize) -> impl Iterator<Item = f32> {
+        let missing = count.saturating_sub(self.places.len());
+        let older = self.places.len().saturating_sub(count);
+        let levels = self.places.iter().skip(older).map(|place| place.level);
+        std::iter::repeat_n(0.0, missing).chain(levels)
     }
 
     #[cfg(test)]
@@ -160,6 +195,10 @@ impl History {
 /// How far a bar reaches under the one after it. Edges that only met would leave a faint
 /// seam between them.
 const OVERLAP: f32 = 0.5;
+/// A sharp moment is marked if it was turned down by more than this, in dB.
+const LEAST_MARKED_DB: f32 = 0.45;
+/// How high the mark of a sharp moment is, at the top of the picture.
+const MARK: f32 = 4.0;
 
 impl Bar {
     /// Where it is drawn from, and how wide, in a picture this wide that starts here.
@@ -195,11 +234,23 @@ struct Drag {
     moved: bool,
 }
 
-/// The four seconds, with a line, such as at Starts at, that a drag anywhere moves. Sends
+/// What a picture is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Shows {
+    /// How far each moment was turned down, and a line that can be moved.
+    #[default]
+    Turn,
+    /// Which moments were sharp. Nothing in it can be moved.
+    SharpMoments,
+}
+
+/// The last seconds. For a compressor and a limiter, they have a line that a drag anywhere
+/// moves, such as at Starts at. Sends
 /// [`Action::PointMoved`] with the line's place, [`Action::PointReset`] after a double click,
 /// and [`Action::PointStepped`] for the arrow keys.
 #[derive(Default)]
 pub struct HistoryPicture {
+    shows: Shows,
     pub history: History,
     /// Where the line is, in dB.
     line: f32,
@@ -227,6 +278,15 @@ impl HistoryPicture {
         Self {
             history,
             name: Some(name),
+            ..Self::default()
+        }
+    }
+
+    /// Two seconds in which every moment that was turned down is marked.
+    pub fn of_sharp_moments() -> Self {
+        Self {
+            shows: Shows::SharpMoments,
+            history: History::with_places(SHARP_PLACES),
             ..Self::default()
         }
     }
@@ -288,7 +348,9 @@ impl HistoryPicture {
 
 impl Widget for HistoryPicture {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        ctx.accept_focus();
+        if self.shows == Shows::Turn {
+            ctx.accept_focus();
+        }
         let mut shape = |words: &str| ctx.text.layout(words, look::SMALL_TEXT, None);
         if self.shaped_marks.is_empty() {
             self.shaped_marks = MARKS.iter().map(|(_, word)| shape(word)).collect();
@@ -300,6 +362,9 @@ impl Widget for HistoryPicture {
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        if self.shows == Shows::SharpMoments {
+            return Handled::No;
+        }
         match *event {
             Event::PointerDown {
                 point,
@@ -369,7 +434,17 @@ impl Widget for HistoryPicture {
         scene.push_clip(area);
         for bar in self.history.bars(area.w) {
             let (x, width) = bar.span(area.x, area.w);
-            let (top, out, bottom) = (y_at(bar.top), y_at(bar.out), area.y + area.h);
+            let bottom = area.y + area.h;
+            let (top, mut out) = (y_at(bar.top), y_at(bar.out));
+            if self.shows == Shows::SharpMoments {
+                // The whole bar is strong or soft, because only the highs were turned down.
+                if bar.marked {
+                    scene.fill(Rect::new(x, area.y, width, MARK), 0.0, color);
+                    out = bottom;
+                } else {
+                    out = top;
+                }
+            }
             if bottom > out {
                 let soft = Rect::new(x, out, width, bottom - out);
                 scene.fill(soft, 0.0, back.mix(color, SOFT));
@@ -399,7 +474,12 @@ impl Widget for HistoryPicture {
             if let Some(held) = self.shaped_held.as_ref().filter(|_| !self.held.is_empty()) {
                 let x = area.x + area.w - PADDING - held.width();
                 let y = area.y + area.h - PADDING / 2.0 - held.height();
-                words(held, x, y, theme.faint_text());
+                let color = match self.shows {
+                    Shows::Turn => theme.faint_text(),
+                    // It can be over a strong bar.
+                    Shows::SharpMoments => theme.text(),
+                };
+                words(held, x, y, color);
             }
         } else if let Some(nothing) = &self.shaped_nothing {
             let x = area.x + (area.w - nothing.width()) / 2.0;
@@ -409,6 +489,10 @@ impl Widget for HistoryPicture {
         for (db, _) in MARKS {
             let line = Rect::new(area.x, y_at(self.height(db)), area.w, 1.0);
             scene.fill(line, 0.0, theme.bar_line());
+        }
+        if self.shows == Shows::SharpMoments {
+            scene.pop_clip();
+            return;
         }
         let y = y_at(self.height(self.line));
         let across = area.w - POINT - PADDING;
@@ -431,12 +515,23 @@ impl Widget for HistoryPicture {
     }
 
     fn pointer_shape(&self, _: Pointing) -> PointerShape {
-        PointerShape::UpDown
+        match self.shows {
+            Shows::Turn => PointerShape::UpDown,
+            Shows::SharpMoments => PointerShape::Usual,
+        }
     }
 
     fn access(&self, node: &mut accesskit::Node) {
-        node.set_role(accesskit::Role::Slider);
-        node.set_label(self.name.unwrap_or("Starts at"));
+        match self.shows {
+            Shows::Turn => {
+                node.set_role(accesskit::Role::Slider);
+                node.set_label(self.name.unwrap_or("Starts at"));
+            }
+            Shows::SharpMoments => {
+                node.set_role(accesskit::Role::Image);
+                node.set_label("Sharp moments");
+            }
+        }
     }
 }
 
@@ -523,6 +618,49 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_of_sharp_moments_keeps_two_seconds() {
+        let start = Instant::now();
+        let mut picture = HistoryPicture::of_sharp_moments();
+        for i in 0..20 {
+            picture.hear(reading(0.5, 0.0), start + Duration::from_millis(i * 200));
+        }
+        assert_eq!(picture.history.len(), 120);
+        let bars = picture.history.bars(300.0);
+        assert_eq!((bars[0].left, bars[0].right), (0.0, 1.0));
+    }
+
+    #[test]
+    fn only_a_moment_that_was_turned_down_is_marked() {
+        for (level, down_db, expected) in [
+            (0.5, 0.0, false),
+            (0.5, 0.3, false),
+            (0.5, 0.5, true),
+            (0.5, 12.0, true),
+            // Far over full level, where both ends of the bar are at the top.
+            (8.0, 6.0, true),
+            (0.02, 6.0, true),
+            (0.0, 0.0, false),
+        ] {
+            let mut history = History::default();
+            history.hear(reading(level, down_db), Instant::now());
+            let marked = history.bars(240.0)[0].marked;
+            assert_eq!(marked, expected, "{level}, {down_db} dB");
+        }
+    }
+
+    #[test]
+    fn the_latest_levels_end_with_now() {
+        let start = Instant::now();
+        let mut history = History::default();
+        for (place, level) in [0.1, 0.2, 0.3].into_iter().enumerate() {
+            let at = start + Duration::from_secs_f64(place as f64 / 60.0 + 0.001);
+            history.hear(reading(level, 0.0), at);
+        }
+        assert_eq!(history.latest(2).collect::<Vec<_>>(), [0.2, 0.3]);
+        assert_eq!(history.latest(4).collect::<Vec<_>>(), [0.0, 0.1, 0.2, 0.3]);
+    }
+
+    #[test]
     fn a_quiet_sound_is_at_the_bottom() {
         assert_eq!(up(-60.0), 0.0);
         assert_eq!(up(-90.0), 0.0);
@@ -592,6 +730,7 @@ mod tests {
             right,
             top: 1.0,
             out: 0.5,
+            marked: true,
         }
     }
 

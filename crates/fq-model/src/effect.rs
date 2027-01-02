@@ -56,8 +56,15 @@ impl Effect {
 
     /// The same for a type of effect that no song has yet.
     pub fn kind_is_echo_or_reverb(kind: &str) -> bool {
-        // The permanent IDs of the devices.
-        matches!(kind, "freequency.echo" | "freequency.reverb")
+        // The permanent IDs of the devices. The last three hold as much sound as these.
+        matches!(
+            kind,
+            "freequency.echo"
+                | "freequency.reverb"
+                | "freequency.cloud"
+                | "freequency.halo"
+                | "freequency.smear"
+        )
     }
 
     /// Whether a song may have an effect like this.
@@ -151,6 +158,23 @@ mod tests {
 
     fn first(song: &Song) -> TrackId {
         song.tracks().next().unwrap().0
+    }
+
+    #[test]
+    fn every_effect_that_holds_a_lot_of_sound_counts() {
+        let mut song = Song::default();
+        let track = Chain::Track(first(&song));
+        for (kind, count) in [
+            (ECHO, 1),
+            ("freequency.reverb", 2),
+            ("freequency.cloud", 3),
+            ("freequency.halo", 4),
+            ("freequency.smear", 5),
+            ("freequency.compressor", 5),
+        ] {
+            add(&mut song, track, kind);
+            assert_eq!(song.echoes_and_reverbs(), count, "{kind}");
+        }
     }
 
     #[test]
