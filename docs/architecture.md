@@ -22,7 +22,7 @@ This describes what exists. Anything not built yet is marked as planned, with it
                stretch, export     └─────────────────┘  └─────────────────┘
 ```
 
-**Not built yet:** level meters, disk streaming, recording sound, plugin processes, and every background job shown except export. The app also renders on a single audio thread for now. The engine can share the work between threads, but so far only its tests, a benchmark and the soak test do that.
+**Not built yet:** level meters, disk streaming, recording sound, plugin processes, and every background job shown except export.
 
 **The main rule:** the document is the only source of truth. The UI never changes audio state directly, and the audio threads never read the document. The plan compiler is the only bridge between them.
 
@@ -100,7 +100,7 @@ MySong.echea/
 - **Sound tracks:** a track of sound is a player whose device, `sound_track`, plays stretches of files instead of notes. They travel with the pattern, so they change on the same sample as the tempo and the loop. The device works out what to play from the place in the song, so the same place always gives the same samples. The compiler joins clips that carry straight on from each other into one stretch, so a cut that changes nothing is never heard. Where a clip, a jump or an edit cuts into the sound, it fades for 3 ms.
 - **Arpeggiator:** it works on notes, not sound. A track's notes, live and from the song, pass through it inside the track's player, and the instrument gets the notes that it makes. In the song file it is an ordinary effect of the track. Previews and metronome clicks go straight to the instrument. Stopping, jumping, or turning it off ends every note that it started. Every track but a drum rack has one that waits, turned off, so adding it changes nothing else that plays.
 - Blocks split at loop points and transport jumps. Notes are sample-accurate. Automation is planned to be too.
-- The engine can render independent tracks in parallel. On macOS, `platform` can give the workers real-time scheduling and add them to the audio device's **workgroup**, which Apple provides for coordinating such threads. The soak test uses both. The app does not start any workers yet.
+- The engine can render independent tracks in parallel. On macOS, `platform` can give the workers real-time scheduling and add them to the audio device's **workgroup**, which Apple provides for coordinating such threads. The app starts up to three workers with each engine, and never more than the Mac's fast cores less one. They end with the engine, and move to the new workgroup when the device changes. A worker that cannot get the audio thread's priority stays asleep. Each block starts on the audio thread alone, and the workers are only woken if it takes longer than a fifth of its time, so a small song uses no more energy. Exports and the instrument maker use one thread.
 - 32-bit float audio, with 64-bit internals where filters need the precision.
 - **Real-time code never** allocates, frees, locks, does file I/O, logs or panics. Tests check part of this, and an ordinary debug build checks none of it:
   - Some tests in `engine`, `dsp`, `devices` and `platform` count memory use, and fail if code for the audio thread allocates or frees any.
@@ -235,4 +235,4 @@ Measured on an Apple M3 with 16 GB. M0 gave no reason to change a target, but no
 | Memory, empty project | under 250 MB | 70 MB |
 | Idle CPU, stopped | under 1% | 0.13%, or about 0.7% with the sound device still open |
 | Interface | display refresh rate, up to 120 fps | Met at 60 Hz. 120 Hz is untested |
-| 64 tracks, each with synth, EQ and compressor, 128-sample buffer | under 50% of the audio deadline | Not measured: the EQ and compressor do not exist yet. An early benchmark was inconclusive |
+| 64 tracks, each with synth, EQ and compressor, 128-sample buffer | under 50% of the audio deadline | Not measured on the M3 yet. `cargo bench -p fq-devices --bench full_song` measures it |

@@ -34,6 +34,7 @@ use fq_engine::player::{
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
+use fq_engine::workers::WorkerHandle;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -101,9 +102,20 @@ pub fn playback(
     max_frames: usize,
     make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
 ) -> Playback {
+    playback_with_workers(sample_rate, max_frames, make_device, Vec::new())
+}
+
+/// As [`playback`], with threads that share the work. The sound is the same.
+pub fn playback_with_workers(
+    sample_rate: u32,
+    max_frames: usize,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    workers: Vec<WorkerHandle>,
+) -> Playback {
     // A damaged song could have an instrument here.
     let make_effect = |kind: &str| create(kind, DeviceKind::Effect);
-    playback_with(sample_rate, max_frames, make_device, Box::new(make_effect))
+    let make_effect = Box::new(make_effect);
+    build(sample_rate, max_frames, make_device, make_effect, workers)
 }
 
 /// A built-in device of this type, if it is of this kind.
@@ -112,13 +124,24 @@ fn create(id: &str, kind: DeviceKind) -> Option<Box<dyn Device>> {
 }
 
 /// As [`playback`], with any effects.
+#[cfg(test)]
 pub(crate) fn playback_with(
     sample_rate: u32,
     max_frames: usize,
     make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
     make_effect: MakeEffect,
 ) -> Playback {
-    let (engine, controller) = Engine::new(max_frames);
+    build(sample_rate, max_frames, make_device, make_effect, vec![])
+}
+
+fn build(
+    sample_rate: u32,
+    max_frames: usize,
+    make_device: impl FnMut(TrackId, &Track) -> Box<dyn Device> + Send + 'static,
+    make_effect: MakeEffect,
+    workers: Vec<WorkerHandle>,
+) -> Playback {
+    let (engine, controller) = Engine::with_workers(max_frames, workers);
     let (node, conductor) = Conductor::new(sample_rate.into());
     let clock = conductor.block_clock();
     let (main_node, main) = MainOutput::new(sample_rate.into(), 1.0);

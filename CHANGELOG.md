@@ -54,6 +54,7 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
+- Large songs share their work between several processor cores. Small ones stay on one, which saves energy.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker

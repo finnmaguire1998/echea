@@ -74,6 +74,19 @@
 //! for sleeping workers. Whichever goes second sees what the other did.
 //! A worker that is recalled passes on its wake-up, in case it was for new work.
 //!
+//! # Small songs
+//!
+//! Waking workers costs energy, and a small song does not need them. With
+//! [`Engine::set_alone`](crate::engine::Engine::set_alone), each block starts on the
+//! calling thread alone. If it takes longer than the time given, the thread calls the
+//! workers to help with the rest. The blocks after that have help from the start, until
+//! [`CALM_BLOCKS`] of them in a row took less than that time. The sound is the same
+//! either way.
+//!
+//! The thread looks at the clock between tracks and not between nodes, so it calls a
+//! little late. "No wake-up is lost" does not hold for a block that no worker was called
+//! to, and does not need to, because the calling thread can finish any block by itself.
+//!
 //! # The two waits without a limit
 //!
 //! A block cannot end while a worker is in the middle of a node. Nobody else can
@@ -134,6 +147,20 @@ use crate::spsc::CacheLine;
 /// threads run. This is about 35 µs on an Apple M3. Miri runs each step far more
 /// slowly, so there it gives up sooner.
 const SPINS: u32 = if cfg!(miri) { 20 } else { 4_000 };
+
+/// How many blocks in a row must be quick before the workers may sleep again. This is
+/// about a second. See [Small songs](self#small-songs).
+const CALM_BLOCKS: u32 = 200;
+
+/// When an engine with workers does without them. See [Small songs](self#small-songs).
+#[derive(Clone, Copy, Debug)]
+pub struct Alone {
+    /// The time in nanoseconds, from any starting point. It is called on the audio
+    /// thread, so it must be real-time safe.
+    pub clock: fn() -> u64,
+    /// How long a block may take on one thread, for each of its samples.
+    pub nanos_per_frame: f64,
+}
 
 /// One worker's place in an engine. Dropping it stops the worker.
 pub struct WorkerHandle {
@@ -219,6 +246,21 @@ impl Worker {
         }
     }
 
+    /// Sleeps without helping the engine, until told to stop. This is for a thread that
+    /// must not render now, because it does not have the audio callback's priority.
+    pub fn wait(&mut self) -> Returned {
+        loop {
+            // As in `run`.
+            if self.seat.stopped.load(Ordering::Relaxed) {
+                return Returned::EngineDropped;
+            }
+            if self.seat.recalled.swap(false, Ordering::Acquire) {
+                return Returned::Recalled;
+            }
+            thread::park();
+        }
+    }
+
     /// Helps the engine until told to stop. This sleeps whenever there is nothing
     /// to do, including before the engine exists.
     ///
@@ -268,6 +310,12 @@ pub(crate) struct Pool {
     /// Dropping these stops the workers.
     #[allow(dead_code)]
     workers: Vec<WorkerHandle>,
+    /// Missing if every block has help from the start.
+    alone: Option<Alone>,
+    /// The next block has help from the start.
+    helped: bool,
+    /// How many blocks in a row had help and were quick.
+    calm: u32,
 }
 
 impl Pool {
@@ -280,6 +328,7 @@ impl Pool {
             queue: CacheLine(AtomicU64::new(0)),
             unfinished: CacheLine(AtomicUsize::new(0)),
             sleepers: sleepers.collect(),
+            calls: AtomicBool::new(true),
             block: UnsafeCell::new(MaybeUninit::uninit()),
         });
         for (place, WorkerHandle { seat }) in workers.iter().enumerate() {
@@ -287,7 +336,19 @@ impl Pool {
             let _ = seat.team.set((Arc::clone(&team), place));
             seat.thread.unpark();
         }
-        Self { team, workers }
+        Self {
+            team,
+            workers,
+            alone: None,
+            helped: true,
+            calm: 0,
+        }
+    }
+
+    pub(crate) fn set_alone(&mut self, alone: Alone) {
+        self.alone = Some(alone);
+        self.helped = false;
+        self.calm = 0;
     }
 
     /// Does the same as [`RenderPlan::render`], with help.
@@ -302,8 +363,47 @@ impl Pool {
         // `compile` refuses a graph without an output, so there is a node to run.
         // SAFETY: this function runs the block below and does not touch the plan
         // or nodes until it has ended.
-        unsafe { self.team.render(block, count) };
+        unsafe {
+            match self.alone {
+                None => self.team.render(block, count, None),
+                Some(alone) => self.render_thriftily(block, count, output.len(), alone),
+            }
+        };
         plan.copy_output(output);
+    }
+
+    /// Renders a block, and decides whether the next one has help from the start.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Team::render`].
+    unsafe fn render_thriftily(
+        &mut self,
+        block: SharedBlock,
+        count: usize,
+        frames: usize,
+        Alone {
+            clock,
+            nanos_per_frame,
+        }: Alone,
+    ) {
+        let start = clock();
+        // Too large a number becomes the largest there is, and one that is not a number 0.
+        let limit = (frames as f64 * nanos_per_frame) as u64;
+        let is_over = move || clock().saturating_sub(start) > limit;
+        if !self.helped {
+            // SAFETY: the caller promises the same.
+            unsafe { self.team.render(block, count, Some(&is_over)) };
+            self.helped = self.team.calls.load(Ordering::Relaxed);
+            return;
+        }
+        // SAFETY: as above.
+        unsafe { self.team.render(block, count, None) };
+        self.calm = if is_over() { 0 } else { self.calm + 1 };
+        if self.calm >= CALM_BLOCKS {
+            self.calm = 0;
+            self.helped = false;
+        }
     }
 }
 
@@ -320,6 +420,10 @@ struct Team {
     unfinished: CacheLine<AtomicUsize>,
     /// One for each worker.
     sleepers: Box<[Sleeper]>,
+    /// Whether anyone may wake a worker for this block. See
+    /// [Small songs](self#small-songs). It stands alone: a thread that sees an old value
+    /// wakes too many or too few, and the block still ends.
+    calls: AtomicBool,
     /// The current block. Only for threads with a claim.
     block: UnsafeCell<MaybeUninit<SharedBlock>>,
 }
@@ -348,13 +452,20 @@ struct Claim(usize);
 const ONE_READY: u64 = 1 << 32;
 
 impl Team {
-    /// Renders one block of `count` nodes, and returns when it has ended.
+    /// Renders one block of `count` nodes, and returns when it has ended. With
+    /// `is_over`, no worker is woken until that says so.
     ///
     /// # Safety
     ///
     /// Only one thread may call this at a time. The plan and nodes behind `block`
     /// must not be touched in any other way until this returns.
-    unsafe fn render(&self, block: SharedBlock, count: usize) {
+    unsafe fn render(
+        &self,
+        block: SharedBlock,
+        count: usize,
+        mut is_over: Option<&dyn Fn() -> bool>,
+    ) {
+        self.calls.store(is_over.is_none(), Ordering::Relaxed);
         // SAFETY: the last block has ended, so nobody holds a claim, and no
         // claim can be made until the store to `queue` below.
         unsafe { (*self.block.get()).write(block) };
@@ -372,6 +483,12 @@ impl Team {
         let mut wait = Wait::new();
         // Acquire pairs with the release in `work`, so all the results are visible.
         while self.unfinished.0.load(Ordering::Acquire) > 0 {
+            if is_over.is_some_and(|is_over| is_over()) {
+                is_over = None;
+                self.calls.store(true, Ordering::Relaxed);
+                // This thread runs one of them.
+                self.wake(self.ready().saturating_sub(1));
+            }
             if let Some(claim) = self.claim() {
                 self.work(claim);
                 wait = Wait::new();
@@ -387,7 +504,7 @@ impl Team {
     /// Wakes up to `count` sleeping workers, after adding work for them. This never
     /// waits for them.
     fn wake(&self, count: usize) {
-        if count == 0 {
+        if count == 0 || !self.calls.load(Ordering::Relaxed) {
             return;
         }
         // Pairs with the fence in `sleep`. Either this thread sees that the worker
@@ -420,8 +537,13 @@ impl Team {
 
     /// Whether a node is waiting to be claimed. The answer may be out of date.
     fn has_ready(&self) -> bool {
+        self.ready() > 0
+    }
+
+    /// How many nodes are waiting to be claimed. The answer may be out of date.
+    fn ready(&self) -> usize {
         let queue = self.queue.0.load(Ordering::Relaxed);
-        queue % ONE_READY < queue / ONE_READY
+        (queue / ONE_READY).saturating_sub(queue % ONE_READY) as usize
     }
 
     /// Whether a block has unfinished nodes. The answer may be out of date.
@@ -680,9 +802,16 @@ mod tests {
     /// Plays a fixed series of random graphs and returns every sample's exact
     /// bits. Many nodes carry on from one graph to the next, and old plans are
     /// freed straight after the block that replaces them.
-    fn play_random_graphs(graphs: usize, workers: Vec<WorkerHandle>) -> Vec<u32> {
+    fn play_random_graphs(
+        graphs: usize,
+        workers: Vec<WorkerHandle>,
+        alone: Option<Alone>,
+    ) -> Vec<u32> {
         let mut random = Random(8);
         let (mut engine, mut control) = Engine::with_workers(64, workers);
+        if let Some(alone) = alone {
+            engine.set_alone(alone);
+        }
         let mut live = Vec::new();
         let mut sound = Vec::new();
         for _ in 0..graphs {
@@ -728,14 +857,26 @@ mod tests {
     #[test]
     fn random_graphs_sound_identical_with_any_number_of_workers() {
         let graphs = if cfg!(miri) { 6 } else { 500 };
-        let alone = play_random_graphs(graphs, Vec::new());
+        let alone = play_random_graphs(graphs, Vec::new(), None);
         assert!(alone.iter().any(|bits| *bits != 0));
-        for count in [1, 3, 8] {
+        // Each look at the clock takes one. So help comes partway through many blocks, and
+        // not at all in others.
+        let some = Alone {
+            clock: || PRETEND.replace(PRETEND.get() + 1),
+            nanos_per_frame: 0.1,
+        };
+        for (count, some) in [
+            (1, None),
+            (3, None),
+            (8, None),
+            (1, Some(some)),
+            (3, Some(some)),
+        ] {
             let (handles, _, threads) = spawn(count, |mut worker| {
                 worker.run();
                 TANGLES.get()
             });
-            let shared = play_random_graphs(graphs, handles);
+            let shared = play_random_graphs(graphs, handles, some);
             assert!(alone == shared, "{count} workers changed the sound");
             // Timing decides how much they help, so this is only for information.
             // `workers_really_share_the_work` proves that they do.
@@ -1291,6 +1432,144 @@ mod tests {
             }
             stop.store(true, Ordering::Relaxed);
         });
+    }
+
+    thread_local! {
+        /// What [`pretend_clock`] says on this thread, which only nodes move on.
+        static PRETEND: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    fn pretend_clock() -> u64 {
+        PRETEND.get()
+    }
+
+    const ALONE: Alone = Alone {
+        clock: pretend_clock,
+        nanos_per_frame: 10.0,
+    };
+
+    /// Seems to take this long, and notes which threads ran it.
+    struct Takes(Arc<AtomicU64>, mpsc::Sender<ThreadId>);
+    impl Node for Takes {
+        fn process(&mut self, _: &[Stereo<'_>], out: StereoMut<'_>) {
+            PRETEND.set(PRETEND.get() + self.0.load(Ordering::Relaxed));
+            out.both(|out| out.fill(1.0));
+            self.1.send(thread::current().id()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_small_song_wakes_nobody_and_a_large_one_does() {
+        with_time_limit(|| {
+            let (handles, _, threads) = spawn(1, |mut worker| worker.run());
+            let (mut engine, mut control) = Engine::with_workers(64, handles);
+            engine.set_alone(ALONE);
+            let (time, (ran, runs)) = (Arc::new(AtomicU64::new(100)), mpsc::channel());
+            fan(&mut control, 4, |_| {
+                Box::new(Takes(time.clone(), ran.clone()))
+            });
+            let mut out = [0.0; 64];
+            let pool = |engine: &Engine| {
+                let pool = engine.pool().unwrap();
+                (pool.helped, pool.team.calls.load(Ordering::Relaxed))
+            };
+            // The worker looks for work once when it starts, and must not find any.
+            while !engine.pool().unwrap().team.sleepers[0]
+                .asleep
+                .load(Ordering::Relaxed)
+            {
+                thread::yield_now();
+            }
+            // A block may take 640, and this takes 400.
+            for _ in 0..50 {
+                render(&mut engine, &mut out);
+                assert_eq!(pool(&engine), (false, false));
+            }
+            let here = thread::current().id();
+            assert!(runs.try_iter().all(|thread| thread == here));
+            // Now each takes 400, so it calls for help after two of them. It is the last
+            // block that starts alone.
+            time.store(400, Ordering::Relaxed);
+            render(&mut engine, &mut out);
+            assert_eq!(pool(&engine), (true, true));
+            // The worker has its own pretend clock, so what it takes over is not counted.
+            // Blocks that are quick, but not for long enough, keep their help.
+            time.store(0, Ordering::Relaxed);
+            for _ in 1..CALM_BLOCKS {
+                render(&mut engine, &mut out);
+                assert_eq!(pool(&engine), (true, true));
+            }
+            time.store(700, Ordering::Relaxed);
+            // The last node always runs after the others. Run until this thread had one.
+            while engine.pool().unwrap().calm > 0 {
+                render(&mut engine, &mut out);
+            }
+            time.store(0, Ordering::Relaxed);
+            for _ in 0..CALM_BLOCKS {
+                assert_eq!(pool(&engine), (true, true));
+                render(&mut engine, &mut out);
+            }
+            assert!(!pool(&engine).0);
+            render(&mut engine, &mut out);
+            assert_eq!(pool(&engine), (false, false));
+            assert_eq!(out, [4.0; 64]);
+            drop(engine);
+            join(threads);
+        });
+    }
+
+    #[test]
+    fn a_worker_joins_a_block_that_takes_too_long() {
+        /// The first one only takes long. The others must run on two threads at once.
+        struct Late(bool, Arc<AtomicUsize>);
+        impl Node for Late {
+            fn process(&mut self, _: &[Stereo<'_>], out: StereoMut<'_>) {
+                PRETEND.set(PRETEND.get() + 10_000);
+                let met = self.0 || meet(&self.1, 2);
+                out.both(|out| out.fill(f32::from(met)));
+            }
+        }
+        let (handles, _, threads) = spawn(1, |mut worker| worker.run());
+        let (mut engine, mut control) = Engine::with_workers(64, handles);
+        engine.set_alone(ALONE);
+        let mut out = [0.0; 64];
+        for _ in 0..if cfg!(miri) { 3 } else { 200 } {
+            // Every time is the first time for the engine.
+            engine.set_alone(ALONE);
+            let inside = Arc::new(AtomicUsize::new(0));
+            fan(&mut control, 3, |i| Box::new(Late(i == 0, inside.clone())));
+            // Each graph replaces the nodes of the last, which have the same numbers.
+            render(&mut engine, &mut out);
+            assert_eq!(out, [3.0; 64]);
+            let nothing = vec![(NodeId(9), vec![])];
+            let silent: Added = vec![(NodeId(9), Box::new(Tangle::new(0.0)))];
+            submit(&mut control, nothing, NodeId(9), silent);
+            render(&mut engine, &mut out);
+            control.collect_garbage();
+        }
+        drop(engine);
+        join(threads);
+    }
+
+    #[test]
+    fn a_waiting_worker_helps_nobody_and_hears_every_request() {
+        let (handles, recalls, threads) = spawn(1, |mut worker| {
+            let first = worker.wait();
+            (first, worker.wait(), TANGLES.get())
+        });
+        let (mut engine, mut control) = Engine::with_workers(64, handles);
+        fan(&mut control, 8, |i| Box::new(Tangle::new(i as f32)));
+        for _ in 0..20 {
+            render(&mut engine, &mut [0.0; 64]);
+        }
+        recalls[0].recall();
+        while recalls[0].seat.recalled.load(Ordering::Relaxed) {
+            thread::yield_now();
+        }
+        render(&mut engine, &mut [0.0; 64]);
+        drop(engine);
+        let expected = (Returned::Recalled, Returned::EngineDropped, 0);
+        assert_eq!(join(threads), [expected]);
     }
 
     #[test]

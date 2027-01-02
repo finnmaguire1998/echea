@@ -8,7 +8,9 @@ use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use fq_compiler::{Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback};
+use fq_compiler::{
+    Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback_with_workers,
+};
 use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
@@ -17,15 +19,17 @@ use fq_engine::{
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
+    workers::Alone,
 };
 use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
 use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, StreamStats};
+use fq_platform::audio_group::AudioGroup;
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
 use fq_time::bar_start;
 
-use crate::{click_file::Clicks, midi::MIDI_KEYS};
+use crate::{click_file::Clicks, crew::Crew, midi::MIDI_KEYS};
 
 const CONFIG: StreamConfig = StreamConfig {
     sample_rate: 48_000,
@@ -43,6 +47,9 @@ const NOTICE_TIME: Duration = Duration::from_secs(10);
 const OPENING_TIME: Duration = Duration::from_millis(300);
 const DEVICE_LOST: &str = "The sound device was disconnected. Sound returns when you connect one.";
 const FAULT: &str = "The sound stopped because of a fault. Press Play to try again.";
+/// The part of each block that the audio thread works alone, before it calls other threads to
+/// help. It keeps them asleep in a small song, which saves energy.
+const ALONE: f64 = 0.2;
 /// How loud a file that is heard before it is used plays, until someone changes it.
 pub const FILE_VOLUME_DB: f32 = -6.0;
 /// How long after its end a file is taken out of the engine.
@@ -134,9 +141,18 @@ pub trait Output {
     fn next_event(&mut self) -> Option<ControlEvent>;
     fn stats(&self) -> StreamStats;
     fn shutdown(&mut self);
+    /// Where the threads belong that share the work of a large song. By default there are
+    /// none.
+    fn group(&self) -> Option<&AudioGroup> {
+        None
+    }
 }
 
 impl Output for OutputControl {
+    fn group(&self) -> Option<&AudioGroup> {
+        Some(OutputControl::group(self))
+    }
+
     fn start(&mut self, config: StreamConfig, render: MakeRender) {
         OutputControl::start(self, config, render);
     }
@@ -183,6 +199,8 @@ pub struct Listen {
 
 pub struct Sound<O> {
     output: O,
+    /// Missing if the audio thread does all the work.
+    crew: Option<Crew>,
     /// Present while the sound device is open.
     link: Option<Link>,
     /// Present while the sound device is being opened.
@@ -339,6 +357,7 @@ impl<O: Output> Sound<O> {
     pub fn new(output: O) -> Self {
         let (midi_sender, midi) = live_queue();
         Self {
+            crew: output.group().map(Crew::new),
             output,
             link: None,
             opening: None,
@@ -1540,7 +1559,8 @@ impl<O: Output> Sound<O> {
             sample_rate,
             ..CONFIG
         };
-        self.output.start(config, make_render(sender));
+        self.output
+            .start(config, make_render(sender, self.crew.clone()));
         // An output that has nothing to wait for is ready now.
         self.follow_output(song);
     }
@@ -1674,17 +1694,22 @@ impl<O: Output> Sound<O> {
 
 /// Builds an engine for whatever sample rate the device has. This runs on the thread
 /// that owns the output, which also frees the engine. The band goes to the window.
-fn make_render(bands: Sender<Band>) -> MakeRender {
+fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
     Box::new(move |config| {
         let Playback {
             mut engine,
             band,
             clock,
-        } = playback(
+        } = playback_with_workers(
             config.sample_rate,
             config.buffer_frames as usize,
             NEW_INSTRUMENT,
+            crew.as_ref().map(Crew::hire).unwrap_or_default(),
         );
+        engine.set_alone(Alone {
+            clock: now_nanos,
+            nanos_per_frame: ALONE * 1e9 / f64::from(config.sample_rate),
+        });
         // Nobody wants it if the device is not needed any more.
         let _ = bands.send(band);
         Box::new(move |left, right, time| {
@@ -1936,6 +1961,69 @@ mod tests {
                 25_600,
             );
             assert!(output.record(100) == expected.unwrap(), "preset {preset}");
+        }
+    }
+
+    /// As `ByHand`, with threads to share the work.
+    struct Helped(ByHand<Recorder>, AudioGroup);
+
+    impl Output for Helped {
+        fn start(&mut self, config: StreamConfig, render: MakeRender) {
+            self.0.start(config, render);
+            self.1.open(config);
+        }
+
+        fn stop(&mut self) {
+            self.1.close();
+            self.0.stop();
+        }
+
+        fn choose(&mut self, output: Option<OutputId>) {
+            self.0.choose(output);
+        }
+
+        fn next_event(&mut self) -> Option<ControlEvent> {
+            self.0.next_event()
+        }
+
+        fn stats(&self) -> StreamStats {
+            self.0.stats()
+        }
+
+        fn shutdown(&mut self) {
+            self.0.shutdown();
+        }
+
+        fn group(&self) -> Option<&AudioGroup> {
+            Some(&self.1)
+        }
+    }
+
+    #[test]
+    fn each_engine_has_threads_to_help_it_and_sounds_the_same() {
+        let song = song(1);
+        let alone = Recorder::default();
+        let mut sound = Sound::new(ByHand::new(alone.clone()));
+        sound.set_playing(Some(0), &song);
+        let expected = alone.record(100);
+
+        let output = Recorder::default();
+        let helped = Helped(ByHand::new(output.clone()), AudioGroup::default());
+        let mut sound = Sound::new(helped);
+        let crew = sound.crew.clone().unwrap();
+        assert_eq!(crew.running(), 0);
+        for _ in 0..2 {
+            sound.set_playing(Some(0), &song);
+            assert_eq!(crew.running(), fq_platform::audio_group::most_helpers());
+            assert!(output.record(100) == expected);
+            sound.close();
+            // The real output frees the engine when it stops, and this one keeps it.
+            *output.0.borrow_mut() = None;
+            let start = Instant::now();
+            while crew.running() > 0 {
+                assert!(start.elapsed() < Duration::from_secs(60));
+                thread::yield_now();
+            }
         }
     }
 
