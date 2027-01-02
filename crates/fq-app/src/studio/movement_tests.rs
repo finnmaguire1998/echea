@@ -207,6 +207,26 @@ fn command_held_before_the_press_leaves_the_pitch_between_semitones() {
 }
 
 #[test]
+fn command_pressed_or_let_go_before_the_drag_moves_counts() {
+    let command = |command| Modifiers {
+        command,
+        ..Modifiers::default()
+    };
+    for held_at_the_end in [true, false] {
+        let mut t = opened();
+        let middle = t.on_line(0.5);
+        t.drag(middle, middle);
+        let semitone = t.semitone();
+        let handle = t.handles()[0];
+        t.press_with(handle, 1, command(!held_at_the_end));
+        t.send(Event::ModifiersChanged(command(held_at_the_end)));
+        t.move_and_release(up(handle, 0.5 * semitone));
+        let cents = t.pitch_line()[0].1;
+        assert_eq!(cents % 100 != 0, held_at_the_end, "{cents}");
+    }
+}
+
+#[test]
 fn the_grid_follows_the_keyboard_to_a_far_value_in_the_smallest_window() {
     let mut t = with(&[60]);
     t.click(60, 4);

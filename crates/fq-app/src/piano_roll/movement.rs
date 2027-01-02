@@ -386,12 +386,13 @@ impl PianoRoll {
         let moved = held.moved
             || (f64::from(point[0] - held.from[0])).hypot(f64::from(point[1] - held.from[1]))
                 >= SLACK;
+        // Moving the pointer says nothing about Command, so it is as it was last told, even
+        // before the drag has gone far enough to count.
+        let free = command.unwrap_or(self.movement_free);
+        self.movement_free = free;
         if !moved {
             return Some(Handled::Yes);
         }
-        // Moving the pointer says nothing about Command, so it is as it was last told.
-        let free = command.unwrap_or(self.movement_free);
-        self.movement_free = free;
         let (tick, value) = self.movement_at(grid, note, point, free);
         let values = kind.values();
         let mut draft = note_line::nodes(&held.old);
