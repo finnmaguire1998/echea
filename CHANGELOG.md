@@ -25,6 +25,7 @@ The first version. It runs on macOS.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
+- A compressor, which can listen to the kick so that the bass dips when it hits.
 - Crush and Drive effects, for crunch and grit.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
