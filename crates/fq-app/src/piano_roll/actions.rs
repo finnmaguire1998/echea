@@ -26,6 +26,7 @@ impl PianoRoll {
                 .any(|(_, moves)| moves.count() > 0),
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
+            NoteAction::PitchFromKeys => !self.is_drums(),
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
@@ -45,7 +46,10 @@ impl PianoRoll {
         }
         if !matches!(
             action,
-            NoteAction::Fit | NoteAction::Reshape | NoteAction::MarkCrowded
+            NoteAction::Fit
+                | NoteAction::Reshape
+                | NoteAction::MarkCrowded
+                | NoteAction::PitchFromKeys
         ) {
             self.anchor = None;
         }
@@ -137,6 +141,7 @@ impl PianoRoll {
             NoteAction::Quantise => self.quantise(),
             NoteAction::OpenUp => self.open_up(),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
+            NoteAction::PitchFromKeys => self.set_pitches_from_keys(!self.from_keys),
             // The studio does this.
             NoteAction::Reshape => {}
         }

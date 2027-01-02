@@ -1269,3 +1269,18 @@ fn keep_takes_letters_and_a_midi_keyboard_together_while_stopped() {
     pitches.sort_unstable();
     assert_eq!(pitches, [48, 60]);
 }
+
+#[test]
+fn a_midi_keyboard_gives_its_pitch_to_the_chosen_notes() {
+    let mut midi = Midi::new();
+    midi.t.click(48, 0);
+    let id = midi.t.studio.song().notes().next().unwrap().0;
+    midi.t.studio.roll().choose_these(&[id]);
+    let action = ActionId::Note(crate::piano_roll::NoteAction::PitchFromKeys);
+    midi.t.studio.run(action, false, &mut midi.t.text);
+    midi.down(64);
+    midi.t.wait(1_024);
+    midi.up(64);
+    midi.t.wait(1_024);
+    assert_eq!(midi.t.notes(), [(64, 0, 1)]);
+}

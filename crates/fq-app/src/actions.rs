@@ -321,6 +321,7 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::StretchShorter),
         Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
+        Note(NoteAction::PitchFromKeys),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
         Louder,
@@ -481,6 +482,7 @@ impl ActionId {
                 NoteAction::SwitchOff => "notes.switch_off",
                 NoteAction::Join => "notes.join",
                 NoteAction::ToKey => "notes.to_key",
+                NoteAction::PitchFromKeys => "notes.pitch_from_keys",
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
                 NoteAction::ClearMoves => "notes.clear_movements",
@@ -754,6 +756,7 @@ impl ActionId {
                 NoteAction::SwitchOff => "switch on mute unmute deactivate",
                 NoteAction::Join => "merge glue one",
                 NoteAction::ToKey => "scale fit in tune",
+                NoteAction::PitchFromKeys => "keyboard midi retune transpose play",
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
@@ -919,6 +922,7 @@ impl ActionId {
                 | NoteAction::StretchShorter
                 | NoteAction::EditLane
                 | NoteAction::ToKey
+                | NoteAction::PitchFromKeys
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
                 | NoteAction::OpenUp
@@ -1391,6 +1395,7 @@ mod tests {
             "view.clear_peak",
             "view.expand",
             "view.keys",
+            "view.chord_names",
             "view.instruments",
             "view.files",
             "view.search_panel",
@@ -1419,6 +1424,7 @@ mod tests {
             "notes.stretch_shorter",
             "notes.edit_lane",
             "notes.to_key",
+            "notes.pitch_from_keys",
             "notes.open_up",
             "notes.mark_crowded",
             "notes.louder",

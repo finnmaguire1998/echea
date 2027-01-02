@@ -103,6 +103,7 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod pitch_keys;
 mod played_name;
 mod reshaping;
 mod shortcuts;
@@ -322,6 +323,10 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// Shift is down.
+    shift: bool,
+    /// The undo step of the pitches that keys have given to the chosen notes.
+    pitch_step: Option<StepId>,
     /// What the status line calls the notes that are played.
     played_name: played_name::PlayedName,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
@@ -531,7 +536,7 @@ impl<O: Output> Studio<O> {
             quantise: tree.add(root, quantise_button(false, &shortcuts)),
             reshape: tree.add(root, reshape_button(false)),
             note_menu: {
-                let mut items = note_items([false; 2], true, |_| false, &shortcuts);
+                let mut items = note_items([false; 2], [true, false], |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
@@ -582,6 +587,8 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            shift: false,
+            pitch_step: None,
             played_name: played_name::PlayedName::load(folder),
             moves_with_key: false,
             crowding_stale: true,
@@ -841,6 +848,12 @@ impl<O: Output> Studio<O> {
         if self.follow_try(event) {
             self.live.note_use(event, true);
             self.record();
+            self.refresh();
+            return true;
+        }
+        // Escape switches "Pitch from keys" off, and does no more.
+        if escaped && self.stop_pitching() {
+            self.live.note_use(event, true);
             self.refresh();
             return true;
         }
@@ -2170,8 +2183,10 @@ impl<O: Output> Studio<O> {
         let folded = self.folded_tools();
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
-        let marks = roll.marks_crowded();
-        let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        let ticks = [roll.marks_crowded(), roll.pitches_from_keys()];
+        let recording = self.live.is_recording();
+        let can = |action| roll.can(action) && !(recording && action == NoteAction::PitchFromKeys);
+        let mut items = note_items(folded, ticks, can, &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
@@ -2293,6 +2308,7 @@ impl<O: Output> Studio<O> {
         let range = self.keys().range();
         let (draws, steps) = (self.roll().draws(), self.roll().shows_steps());
         let chosen = self.shows_notes() && self.roll().has_chosen();
+        let pitching = self.roll().takes_pitches().then_some(pitch_keys::ON);
         let cannot_use = self.sound.is_lost().then(|| self.outputs.cannot_use());
         let cannot_use = cannot_use.flatten();
         let sound = self
@@ -2322,6 +2338,7 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let news = news.or(unkept).or(self.played_name.text());
+        let news = news.or(pitching);
         let soloed = self.solo_text();
         let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
@@ -2893,6 +2910,8 @@ mod pad_tests;
 mod pad_track_tests;
 #[cfg(test)]
 mod played_name_tests;
+#[cfg(test)]
+mod pitch_key_tests;
 #[cfg(test)]
 mod panel_tests;
 #[cfg(test)]

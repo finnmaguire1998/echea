@@ -140,7 +140,7 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
 pub fn note_items(
     folded: [bool; 2],
-    marks: bool,
+    ticks: [bool; 2],
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
@@ -154,8 +154,10 @@ pub fn note_items(
         let mut item = with_keys(MenuItem::new(name), ActionId::Note(action), shortcuts);
         let starts_tools =
             action == NoteAction::Quantise || action == NoteAction::Reshape && !folded[0];
-        if action == NoteAction::MarkCrowded {
-            item = item.ticked(marks);
+        match action {
+            NoteAction::MarkCrowded => item = item.ticked(ticks[0]),
+            NoteAction::PitchFromKeys => item = item.ticked(ticks[1]),
+            _ => {}
         }
         let starts_group = matches!(
             action,
@@ -300,6 +302,7 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::SwitchOff => "Switch off",
         NoteAction::Join => "Join",
         NoteAction::ToKey => "Move to the key",
+        NoteAction::PitchFromKeys => "Pitch from keys",
         NoteAction::OctaveUp => "Octave up",
         NoteAction::OctaveDown => "Octave down",
         NoteAction::StretchLonger => "Stretch longer",
@@ -740,6 +743,8 @@ impl<O: Output> Studio<O> {
                     NoteAction::SwitchOff => CHOOSE,
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
+                    NoteAction::PitchFromKeys if roll.is_drums() => "Drums have no pitch.",
+                    NoteAction::PitchFromKeys => "Stop recording first.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",

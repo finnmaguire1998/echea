@@ -353,6 +353,7 @@ impl<O: Output> Studio<O> {
             self.live.held.push(Held { source, key, pitch });
             self.show_played(pitch);
         }
+        self.pitch_from_key(pitch);
     }
 
     /// Whether something is being dragged. Playing the on-screen keys does not count.
@@ -442,6 +443,7 @@ impl<O: Output> Studio<O> {
             // The app is closing, or it is already known that there is no sound.
             self.stop_recording();
         }
+        self.stop_pitching_to_record();
     }
 
     pub(super) fn stop_recording(&mut self) {
@@ -479,6 +481,9 @@ impl<O: Output> Studio<O> {
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
+                        if let LiveAction::Start { pitch, .. } = note.action {
+                            self.pitch_from_key(pitch);
+                        }
                     }
                     self.remember(track, played, repeat.clone());
                     let recorder = &mut self.live.recorder;
