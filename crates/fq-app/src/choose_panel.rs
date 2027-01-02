@@ -136,8 +136,6 @@ pub enum Asked {
 
 /// The panel's widgets.
 pub struct Widgets {
-    #[cfg(test)]
-    pub panel: WidgetId,
     pub names: [WidgetId; 12],
     pub octaves: WidgetId,
     pub octave: WidgetId,
@@ -183,8 +181,6 @@ impl Widgets {
         ];
         let turn = tree.add(controls, turn_button(false));
         Self {
-            #[cfg(test)]
-            panel,
             names,
             octaves,
             octave,

@@ -4,13 +4,16 @@ use crate::choose_panel::{Asked, Settings, Widgets};
 
 use super::*;
 
+/// The drum rows, from the top, if the rows are drums.
+type DrumRows = Option<Vec<(u8, String)>>;
+
 /// Where the panel is.
 #[derive(Default)]
 pub struct Choosing {
     pub open: bool,
     pub settings: Settings,
     /// What the controls last showed.
-    shown: Option<(Settings, Option<Vec<(u8, String)>>)>,
+    shown: Option<(Settings, DrumRows)>,
 }
 
 impl<O: Output> Studio<O> {
