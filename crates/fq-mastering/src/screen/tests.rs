@@ -479,6 +479,18 @@ fn the_menus_have_every_choice_and_tick_the_theme() {
         titles,
         [crate::menus::APP, "File", "Edit", "View", "Window"]
     );
+    let items = app.screen.menu_items();
+    assert_eq!(items.len(), app.screen.choices().len());
+    let debug = format!("{items:?}");
+    for label in [
+        "Add songs",
+        "New release",
+        "Undo",
+        "Remove song",
+        "Actual size",
+    ] {
+        assert!(debug.contains(label), "{label} is missing");
+    }
 }
 
 #[test]
@@ -540,4 +552,20 @@ fn the_menus_do_not_read_the_release_files_each_time() {
     app.add(&files[1..]);
     fs::remove_file(data.join("releases/release-1.json")).unwrap();
     assert_eq!(app.screen.label(Choice::Open(0)), "New release");
+}
+
+#[test]
+fn space_still_plays_once_the_arrow_keys_have_chosen_a_song() {
+    let folder = Folder::new("ring");
+    let mut app = App::new(None);
+    app.add(&three(&folder));
+    app.click(app.row(0));
+    app.key(Key::Down, Modifiers::default());
+    assert_eq!(app.chosen(), "Low tide");
+    app.settle();
+    assert!(app.screen.tree.shows_ring());
+    app.key(Key::Space, Modifiers::default());
+    play(&app.device, 512);
+    app.draw();
+    assert!(app.screen.player.playing());
 }

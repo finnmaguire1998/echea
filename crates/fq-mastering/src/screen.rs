@@ -683,8 +683,9 @@ impl Screen {
             return false;
         }
         match key {
-            // With a ring showing, Space presses what it is around.
-            Key::Space if !self.tree.shows_ring() => {
+            // With a ring showing, Space presses what it is around. The list and the picture
+            // have nothing for it to press.
+            Key::Space if !self.ring_on_a_button() => {
                 if !repeat {
                     self.toggle_play();
                 }
@@ -709,6 +710,11 @@ impl Screen {
         }
         self.refresh();
         true
+    }
+
+    fn ring_on_a_button(&self) -> bool {
+        let plays = [self.ids.list, self.ids.picture];
+        self.tree.shows_ring() && !self.tree.focused().is_some_and(|id| plays.contains(&id))
     }
 
     fn command_key(&mut self, key: Key, modifiers: Modifiers) -> bool {
