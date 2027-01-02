@@ -12,6 +12,7 @@ use fq_model::{PresetId, Song, Track, TrackId, TrackInfo};
 use fq_ui::{
     accesskit,
     button::Button,
+    fader::Fader,
     icon::Icon,
     look,
     menu::{MenuButton, MenuItem},
@@ -1088,7 +1089,8 @@ struct Volume(Slider);
 impl Volume {
     fn new() -> Self {
         let range = TrackInfo::SILENT_DB.into()..=TrackInfo::LOUDEST_DB.into();
-        Self(Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0).bare())
+        let slider = Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0);
+        Self(slider.bare().read_as(Fader::words))
     }
 }
 
@@ -1120,6 +1122,14 @@ impl Widget for Volume {
 
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         self.0.turn()
+    }
+
+    fn takes_text(&self) -> bool {
+        self.0.takes_text()
+    }
+
+    fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        self.0.paint_popup(ctx, scene);
     }
 }
 

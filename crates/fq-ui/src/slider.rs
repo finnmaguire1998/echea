@@ -6,13 +6,16 @@ use fq_gfx::{Primitive, Rect, Scene, TextLayout};
 
 use crate::{
     access::Request,
+    dial::DialRange,
+    entry,
     help::Help,
     look,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
-        Widget,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
+        Pointing, Size, Widget,
     },
     turn::{self, Turn},
+    value_box::{Typed, ValueBox},
 };
 
 const TEXT_HEIGHT: f32 = 22.0;
@@ -49,6 +52,9 @@ pub struct Slider {
     value_width: Option<f32>,
     /// Writes a value in place of the number and unit.
     shown_as: Option<fn(f64) -> String>,
+    /// Reads typed values as these words would write them, if they differ.
+    read_as: Option<fn(f64) -> String>,
+    typing: Option<ValueBox>,
 }
 
 impl Slider {
@@ -92,6 +98,8 @@ impl Slider {
             centered: false,
             value_width: None,
             shown_as: None,
+            read_as: None,
+            typing: None,
         };
         slider.set_value(value);
         slider
@@ -125,6 +133,72 @@ impl Slider {
     pub fn shown_as(mut self, write: fn(f64) -> String) -> Self {
         self.shown_as = Some(write);
         self
+    }
+
+    /// Takes typed values in words that it does not show, such as "L 30" for a pan.
+    pub fn read_as(mut self, write: fn(f64) -> String) -> Self {
+        self.read_as = Some(write);
+        self
+    }
+
+    /// What has been typed, and why it cannot be used, if typing.
+    pub fn typing(&self) -> Option<(&str, Option<&str>)> {
+        let typing = self.typing.as_ref()?;
+        Some((typing.text(), typing.error()))
+    }
+
+    /// Where the value is written, if it is. A click there types one.
+    fn value_area(&self, size: Size) -> Option<Rect> {
+        let text = self.shaped_value.as_ref().filter(|_| !self.bare)?;
+        let width = if self.one_line {
+            self.value_width?
+        } else {
+            text.width()
+        };
+        let height = if self.one_line { size.h } else { TEXT_HEIGHT };
+        Some(Rect::new(size.w - width, 0.0, width, height))
+    }
+
+    /// An event while typing.
+    fn typed(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        let Some(typing) = &mut self.typing else {
+            return Handled::No;
+        };
+        let leaving = matches!(event, Event::FocusLost);
+        match typing.event(ctx, event) {
+            Typed::Carry(handled) => return handled,
+            Typed::Close => self.typing = None,
+            Typed::Apply(_) if typing.is_untouched() => self.typing = None,
+            Typed::Apply(words) => {
+                let (min, max) = (*self.range.start(), *self.range.end());
+                let whole = self.step == 1.0 && min.fract() == 0.0 && max.fract() == 0.0;
+                let range = DialRange {
+                    min,
+                    max,
+                    default: self.value,
+                    exponential: false,
+                    whole,
+                };
+                let show = |value| match self.read_as {
+                    Some(write) => write(value),
+                    None => self.text_for(value),
+                };
+                match entry::parse(&words, range, &show) {
+                    Ok(value) => {
+                        self.typing = None;
+                        self.change(value, ctx);
+                    }
+                    Err(why) if !leaving => {
+                        if let Some(typing) = &mut self.typing {
+                            typing.refuse(why);
+                        }
+                    }
+                    Err(_) => self.typing = None,
+                }
+            }
+        }
+        ctx.redraw();
+        Handled::Yes
     }
 
     /// Its name.
@@ -290,6 +364,16 @@ impl Turn for Slider {
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
     }
+
+    fn start_typing(&mut self) {
+        if !self.disabled {
+            let shown = match self.read_as {
+                Some(write) => write(self.value),
+                None => self.value_text(),
+            };
+            self.typing = Some(ValueBox::new(shown));
+        }
+    }
 }
 
 impl Widget for Slider {
@@ -297,9 +381,22 @@ impl Widget for Slider {
         Some(self)
     }
 
+    fn takes_text(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        if let Some(typing) = &self.typing {
+            typing.paint(ctx, scene);
+        }
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         if !self.disabled {
             ctx.accept_focus();
+        }
+        if let Some(typing) = &mut self.typing {
+            typing.layout(ctx);
         }
         if self.bare {
             return Size::new(max.w, look::CONTROL_HEIGHT.min(max.h));
@@ -327,6 +424,30 @@ impl Widget for Slider {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         if self.disabled {
             return Handled::No;
+        }
+        if self.typing.is_some() {
+            return self.typed(ctx, event);
+        }
+        let starts = match *event {
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } => modifiers == Modifiers::default(),
+            Event::PointerDown {
+                point: [x, y],
+                clicks: 1,
+                ..
+            } => self
+                .value_area(ctx.size())
+                .is_some_and(|area| area.contains([x, y])),
+            _ => false,
+        };
+        if starts {
+            ctx.request_focus();
+            self.start_typing();
+            ctx.redraw();
+            return Handled::Yes;
         }
         match *event {
             Event::PointerDown { point, .. } => {
@@ -550,6 +671,34 @@ mod tests {
             assert_eq!(f.tree.get::<Slider>(id).unwrap().value(), value);
             f.up([x, track.y]);
         }
+    }
+
+    #[test]
+    fn a_value_is_typed_after_enter_or_a_click_on_the_one_it_shows() {
+        let (mut f, id) = Fixture::with(volume());
+        f.key(Key::Tab, NONE);
+        f.key(Key::Enter, NONE);
+        f.send(Event::Text("-6".into()));
+        let done = f.key(Key::Enter, NONE);
+        assert_eq!(actions(done), [Action::ValueChanged(-6.0)]);
+        // The value is at the top right.
+        let rect = f.tree.rect(id);
+        let value = [rect.x + rect.w - 4.0, rect.y + 4.0];
+        f.down(value, 1, NONE);
+        f.up(value);
+        assert_eq!(f.tree.get::<Slider>(id).unwrap().value(), -6.0);
+        f.send(Event::Text("3 dB".into()));
+        f.key(Key::Enter, NONE);
+        assert_eq!(f.tree.get::<Slider>(id).unwrap().value(), 3.0);
+        f.key(Key::Enter, NONE);
+        f.send(Event::Text("40".into()));
+        f.key(Key::Enter, NONE);
+        let typing = f.tree.get::<Slider>(id).unwrap().typing();
+        let why = typing.and_then(|(_, why)| why).expect("it says why");
+        assert!(why.contains(" to "), "{why}");
+        f.key(Key::Escape, NONE);
+        assert!(f.tree.get::<Slider>(id).unwrap().typing().is_none());
+        assert_eq!(f.tree.get::<Slider>(id).unwrap().value(), 3.0);
     }
 
     fn volume() -> Slider {

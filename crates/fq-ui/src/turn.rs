@@ -17,6 +17,8 @@ pub trait Turn {
     fn turn_to(&mut self, place: f64) -> Option<Action>;
     /// Shows or hides the mark that a knob is linked. Returns whether that is a change.
     fn set_linked(&mut self, linked: bool) -> bool;
+    /// Opens it for a value to be typed into. It shows once it has been laid out.
+    fn start_typing(&mut self);
 }
 
 /// A dot in the top right corner of a linked control.

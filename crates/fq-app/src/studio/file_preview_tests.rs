@@ -817,3 +817,21 @@ fn a_very_long_file_name_fits_at_every_width_and_a_cut_line_says_all_when_pointe
         assert_eq!(t.help(), Some(returns), "{width}");
     }
 }
+
+#[test]
+fn the_preview_volume_can_be_typed_from_its_menu() {
+    let sounds = sounds();
+    let mut t = opened(&sounds);
+    t.hear_name("Kick 2.wav");
+    let area = t.studio.tree.rect(t.studio.instruments.volume());
+    t.send(Event::SecondaryDown {
+        point: [area.x + area.w / 2.0, area.y + area.h / 2.0],
+        modifiers: Modifiers::default(),
+    });
+    // "Type a value…" comes first.
+    t.key(Key::Down);
+    t.key(Key::Enter);
+    t.send(Event::Text("-20".into()));
+    t.key(Key::Enter);
+    assert_eq!(t.studio.sound.file_volume(), -20.0);
+}

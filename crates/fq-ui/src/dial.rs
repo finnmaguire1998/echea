@@ -264,13 +264,18 @@ impl Dial {
         Some((&typing.text, typing.error.as_deref()))
     }
 
-    fn start_typing(&mut self, ctx: &mut EventCtx) {
+    fn open_typing(&mut self) {
         self.typing = Some(Typing {
             text: (self.show)(self.value),
             highlighted: true,
             error: None,
         });
-        self.relabel(ctx);
+        (self.shaped_label, self.shaped_value) = (None, None);
+    }
+
+    fn type_now(&mut self, ctx: &mut EventCtx) {
+        self.open_typing();
+        ctx.redraw();
     }
 
     fn relabel(&mut self, ctx: &mut EventCtx) {
@@ -412,6 +417,10 @@ impl Turn for Dial {
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
     }
+
+    fn start_typing(&mut self) {
+        self.open_typing();
+    }
 }
 
 impl Widget for Dial {
@@ -484,7 +493,7 @@ impl Widget for Dial {
             Event::PointerUp { .. } if self.drag.is_some() => {
                 self.drag = None;
                 if std::mem::take(&mut self.on_value) {
-                    self.start_typing(ctx);
+                    self.type_now(ctx);
                 }
             }
             Event::PointerCancel if self.drag.is_some() => {
@@ -506,7 +515,7 @@ impl Widget for Dial {
                 key: Key::Enter,
                 modifiers,
                 repeat: false,
-            } if modifiers == Modifiers::default() => self.start_typing(ctx),
+            } if modifiers == Modifiers::default() => self.type_now(ctx),
             Event::KeyDown { key, modifiers, .. } if !modifiers.command => {
                 let value = match key {
                     Key::Up | Key::Right => self.steps_away(STEP),

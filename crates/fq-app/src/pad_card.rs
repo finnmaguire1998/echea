@@ -33,7 +33,7 @@ pub struct PadCard {
     others: Vec<PadId>,
 }
 
-fn pan_words(value: f64) -> String {
+pub(crate) fn pan_words(value: f64) -> String {
     match value.round() as i32 {
         0 => "Middle".into(),
         left if left < 0 => format!("Left {}", -left),

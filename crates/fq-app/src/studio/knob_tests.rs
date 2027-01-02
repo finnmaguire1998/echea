@@ -162,7 +162,8 @@ fn a_knob_is_connected_from_a_dials_menu_and_disconnected_there() {
     let main = Target::MainVolume;
     let at = midi.middle(&main);
     midi.right_click(at);
-    assert_eq!(midi.menu_names(), ["Connect a knob"]);
+    assert_eq!(midi.menu_names(), ["Type a value…", "Connect a knob"]);
+    midi.t.key(Key::Down);
     midi.t.key(Key::Down);
     midi.t.key(Key::Enter);
     assert!(midi.t.studio.from_keyboard.prompt().is_some());
@@ -178,7 +179,10 @@ fn a_knob_is_connected_from_a_dials_menu_and_disconnected_there() {
     midi.t.key(Key::Escape);
     let at = midi.middle(&main);
     midi.right_click(at);
-    assert_eq!(midi.menu_names(), ["Connect a knob", "Disconnect knob"]);
+    assert_eq!(
+        midi.menu_names(),
+        ["Type a value…", "Connect a knob", "Disconnect knob"]
+    );
     midi.t.key(Key::Up);
     midi.t.key(Key::Enter);
     assert!(!midi.t.studio.is_knob_linked(&main));
@@ -553,4 +557,39 @@ fn a_knob_turns_a_slider_of_reshape() {
     let top = value(&midi);
     midi.turn(0);
     assert!(value(&midi) < top);
+}
+
+impl Midi {
+    /// Chooses "Type a value…" for the control that `target` means, and types into it.
+    fn type_into(&mut self, target: &Target, words: &str) {
+        let at = self.middle(target);
+        self.right_click(at);
+        assert_eq!(self.menu_names()[0], "Type a value…");
+        self.t.key(Key::Down);
+        self.t.key(Key::Enter);
+        self.t.send(Event::Text(words.into()));
+        self.t.key(Key::Enter);
+    }
+}
+
+#[test]
+fn values_are_typed_into_the_mixers_faders_and_pans() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ShowMixer);
+    midi.type_into(&Target::MainVolume, "-6");
+    assert_eq!(midi.main_volume(), -6.0);
+    // Enter opens the one that has the keyboard.
+    midi.t.key(Key::Enter);
+    midi.t.send(Event::Text("-3 dB".into()));
+    midi.t.key(Key::Enter);
+    assert_eq!(midi.main_volume(), -3.0);
+    let info = |midi: &Midi| {
+        let track = midi.t.studio.tracks.chosen;
+        let info = midi.t.studio.song().track(track).unwrap().info();
+        (info.volume_db, info.pan)
+    };
+    midi.type_into(&Target::TrackVolume, "-9");
+    assert_eq!(info(&midi).0, -9.0);
+    midi.type_into(&Target::TrackPan, "L 30");
+    assert_eq!(info(&midi).1, -0.3);
 }

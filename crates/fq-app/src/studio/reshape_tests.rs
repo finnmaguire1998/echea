@@ -1435,3 +1435,16 @@ fn the_controls_of_both_fit_in_the_smallest_window_and_work_by_keyboard() {
         assert!(!t.studio.is_reshaping(), "{kind:?}");
     }
 }
+
+#[test]
+fn a_value_is_typed_into_a_slider_of_reshape() {
+    let mut t = played();
+    t.open_reshape();
+    t.tool(ToolKind::LineUp);
+    let slider = t.studio.reshape.how_far;
+    t.focus(slider);
+    t.key(Key::Enter);
+    t.send(Event::Text("50".into()));
+    t.key(Key::Enter);
+    assert_eq!(t.hundredths(), HALF_LINED_UP);
+}

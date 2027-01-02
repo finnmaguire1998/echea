@@ -4,12 +4,14 @@ use fq_gfx::{Rect, Scene};
 
 use crate::{
     access::Request,
-    look,
+    dial::DialRange,
+    entry, look,
     tree::{
-        Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
-        Widget,
+        Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
+        Pointing, Size, Widget,
     },
     turn::{self, Turn},
+    value_box::{Typed, ValueBox},
 };
 
 /// The quietest, which is off, and the loudest, in decibels.
@@ -62,6 +64,7 @@ pub struct Fader {
     /// A knob is linked to it.
     linked: bool,
     drag: Option<Drag>,
+    typing: Option<ValueBox>,
 }
 
 impl Fader {
@@ -71,6 +74,7 @@ impl Fader {
             value: 0.0,
             linked: false,
             drag: None,
+            typing: None,
         };
         fader.set_value(value);
         fader
@@ -78,6 +82,12 @@ impl Fader {
 
     pub fn value(&self) -> f64 {
         self.value
+    }
+
+    /// What has been typed, and why it cannot be used, if typing.
+    pub fn typing(&self) -> Option<(&str, Option<&str>)> {
+        let typing = self.typing.as_ref()?;
+        Some((typing.text(), typing.error()))
     }
 
     /// Changes the value without reporting it. It keeps tenths of a decibel, and ignores
@@ -91,6 +101,49 @@ impl Fader {
         let changed = value != self.value;
         self.value = value;
         changed
+    }
+
+    /// A volume as it is typed, such as "−6.5 dB", or "Off" at the bottom.
+    pub fn words(value: f64) -> String {
+        if value <= LOWEST {
+            "Off".into()
+        } else if value < 0.0 {
+            format!("−{:.1} dB", -value)
+        } else {
+            format!("{value:.1} dB")
+        }
+    }
+
+    /// An event while typing.
+    fn typed(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        let Some(typing) = &mut self.typing else {
+            return Handled::No;
+        };
+        let leaving = matches!(event, Event::FocusLost);
+        match typing.event(ctx, event) {
+            Typed::Carry(handled) => return handled,
+            Typed::Close => self.typing = None,
+            Typed::Apply(_) if typing.is_untouched() => self.typing = None,
+            Typed::Apply(words) => {
+                let range = DialRange {
+                    min: LOWEST,
+                    max: HIGHEST,
+                    default: 0.0,
+                    exponential: false,
+                    whole: false,
+                };
+                match entry::parse(&words, range, &Self::words) {
+                    Ok(value) => {
+                        self.typing = None;
+                        self.change(value, ctx);
+                    }
+                    Err(why) if !leaving => typing.refuse(why),
+                    Err(_) => self.typing = None,
+                }
+            }
+        }
+        ctx.redraw();
+        Handled::Yes
     }
 
     fn change(&mut self, value: f64, ctx: &mut EventCtx) {
@@ -128,6 +181,10 @@ impl Turn for Fader {
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
     }
+
+    fn start_typing(&mut self) {
+        self.typing = Some(ValueBox::new(Self::words(self.value)));
+    }
 }
 
 impl Widget for Fader {
@@ -137,12 +194,36 @@ impl Widget for Fader {
 
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
+        if let Some(typing) = &mut self.typing {
+            typing.layout(ctx);
+        }
         let height = if max.h.is_finite() { max.h } else { HEIGHT };
         Size::new(WIDTH.min(max.w), height)
     }
 
+    fn takes_text(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        if let Some(typing) = &self.typing {
+            typing.paint(ctx, scene);
+        }
+    }
+
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        if self.typing.is_some() {
+            return self.typed(ctx, event);
+        }
         match *event {
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } if modifiers == Modifiers::default() => {
+                self.start_typing();
+                ctx.redraw();
+            }
             Event::PointerDown {
                 point,
                 clicks,
@@ -305,10 +386,34 @@ mod tests {
             assert_eq!(actions(f.key(key, NONE)), [Action::ValueChanged(expected)]);
         }
         assert_eq!(actions(f.key(Key::Down, NONE)), [], "already at the end");
-        for key in [Key::Left, Key::Space, Key::Enter] {
+        for key in [Key::Left, Key::Space] {
             assert!(!f.key(key, NONE).used, "{key:?}");
         }
         assert!(!f.key(Key::Up, COMMAND).used);
+        assert_eq!(value(&f, id), -60.0);
+    }
+
+    #[test]
+    fn a_volume_can_be_typed() {
+        let (mut f, id) = fader(-12.0);
+        f.key(Key::Tab, NONE);
+        f.key(Key::Enter, NONE);
+        f.send(Event::Text("-6".into()));
+        let done = f.key(Key::Enter, NONE);
+        assert_eq!(actions(done), [Action::ValueChanged(-6.0)]);
+        f.key(Key::Enter, NONE);
+        f.send(Event::Text("loud".into()));
+        assert_eq!(actions(f.key(Key::Enter, NONE)), []);
+        let typing = f.tree.get::<Fader>(id).unwrap().typing();
+        let why = typing.and_then(|(_, why)| why).expect("it says why");
+        assert!(why.starts_with("Type a value"), "{why}");
+        f.key(Key::Escape, NONE);
+        assert!(f.tree.get::<Fader>(id).unwrap().typing().is_none());
+        assert_eq!(value(&f, id), -6.0);
+        // A press elsewhere uses what was typed.
+        f.key(Key::Enter, NONE);
+        f.send(Event::Text("off".into()));
+        f.down([2_000.0, 2_000.0], 1, NONE);
         assert_eq!(value(&f, id), -60.0);
     }
 

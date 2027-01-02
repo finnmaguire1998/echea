@@ -25,6 +25,7 @@ use crate::knobs::Target;
 use crate::{
     control, effect_row,
     mixer_effects::{self as fx, Chosen, Fx, FxIds},
+    pad_card::pan_words,
     shell::{MARGIN, Panel},
     song_area::draw_text,
     track_list::{mute_button, shorten},
@@ -905,7 +906,7 @@ struct Pan(Slider);
 impl Pan {
     fn new() -> Self {
         let slider = Slider::new("Pan", "", -100.0..=100.0, PAN_STEP, 0.0);
-        Self(slider.bare().centered())
+        Self(slider.bare().centered().read_as(pan_words))
     }
 }
 
@@ -937,6 +938,14 @@ impl Widget for Pan {
 
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         self.0.turn()
+    }
+
+    fn takes_text(&self) -> bool {
+        self.0.takes_text()
+    }
+
+    fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        self.0.paint_popup(ctx, scene);
     }
 }
 

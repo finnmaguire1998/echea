@@ -100,6 +100,7 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    TypeValue,
 }
 
 #[derive(Default)]
@@ -551,6 +552,8 @@ impl<O: Output> Studio<O> {
             }
             Subject::Knob { ref target, .. } => {
                 let linked = self.is_knob_linked(target);
+                menu.add("Type a value…", Does::TypeValue, None, true);
+                menu.line();
                 let action = Some(ActionId::ConnectKnob);
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
                 let action = Some(ActionId::DisconnectKnob);
@@ -610,7 +613,9 @@ impl<O: Output> Studio<O> {
         };
         let knob = self.context.knob.take();
         let subject = match chosen {
-            Some(Does::ConnectKnob | Does::DisconnectKnob) => knob.unwrap_or(subject),
+            Some(Does::ConnectKnob | Does::DisconnectKnob | Does::TypeValue) => {
+                knob.unwrap_or(subject)
+            }
             _ => subject,
         };
         if let Subject::Knob { widget, .. } = subject {
@@ -732,7 +737,12 @@ impl<O: Output> Studio<O> {
                 }
                 _ => {}
             },
-            Subject::Knob { target, .. } => match does {
+            Subject::Knob { widget, target, .. } => match does {
+                Does::TypeValue => {
+                    if let Some(knob) = self.tree.turn(widget) {
+                        knob.start_typing();
+                    }
+                }
                 Does::ConnectKnob => self.connect_knob(target),
                 Does::DisconnectKnob => self.disconnect_knob(&target),
                 _ => {}
