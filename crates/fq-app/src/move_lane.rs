@@ -112,6 +112,77 @@ pub fn remove(points: &[(i64, i16)], end: i64, at: i64) -> Option<Change> {
     })
 }
 
+/// A stretch where a control is away from rest, put somewhere else or given another length.
+/// `part` must be one of [`away`], and `new` must not reach over its neighbours. A longer one
+/// keeps its last value for the rest of it.
+pub fn retimed(points: &[(i64, i16)], part: &Range<i64>, new: Range<i64>) -> Change {
+    let range = part.start.min(new.start)..part.end.max(new.end);
+    let mut moved = Vec::new();
+    if range.start < new.start {
+        moved.push((range.start, 0));
+    }
+    moved.push((new.start, value_at(points, part.start)));
+    let inside = points
+        .iter()
+        .filter(|(at, _)| part.start < *at && *at < part.end);
+    let later = inside.map(|(at, value)| (at - part.start + new.start, *value));
+    moved.extend(later.filter(|(at, _)| *at < new.end));
+    if new.end < range.end {
+        moved.push((new.end, 0));
+    }
+    Change {
+        range,
+        points: moved,
+    }
+}
+
+/// The smallest step of a key for a wheel's value.
+pub fn fine_step(kind: MoveKind) -> i16 {
+    if kind == MoveKind::Bend { 64 } else { 1 }
+}
+
+/// A stretch of a wheel with each value further up or down by a small step, or a large one.
+/// None comes to rest, which would take it away.
+pub fn revalued(
+    points: &[(i64, i16)],
+    part: &Range<i64>,
+    kind: MoveKind,
+    up: bool,
+    fine: bool,
+) -> Change {
+    let most = furthest(kind, true) as i16;
+    let least = if kind == MoveKind::Bend {
+        -(furthest(kind, false) as i16)
+    } else {
+        1
+    };
+    let step = |value: i16| {
+        let small = fine_step(kind);
+        let new = if fine {
+            value.saturating_add(if up { small } else { -small })
+        } else {
+            moved(kind, value, up)
+        };
+        // Only a bend can go past rest to the other side.
+        let new = match new {
+            0 if up => small,
+            0 if kind == MoveKind::Bend => -small,
+            new => new,
+        };
+        new.clamp(least, most)
+    };
+    let mut new = vec![(part.start, value_at(points, part.start))];
+    let inside = |(at, _): &&(i64, i16)| part.start < *at && *at < part.end;
+    new.extend(points.iter().filter(inside));
+    for (_, value) in &mut new {
+        *value = step(*value);
+    }
+    Change {
+        range: part.clone(),
+        points: new,
+    }
+}
+
 /// How far a value can be above rest, for a wheel that goes this way.
 fn furthest(kind: MoveKind, up: bool) -> f64 {
     match kind {
@@ -684,6 +755,42 @@ mod tests {
         assert_eq!(removed(&PEDAL, 250), None);
         let bend = [(10, 5), (20, -7), (30, 0), (40, 1), (50, 0)];
         assert_eq!(removed(&bend, 25), Some(vec![40..50]));
+    }
+
+    #[test]
+    fn a_stretch_can_be_put_somewhere_else() {
+        let after = |new| {
+            let points = retimed(&PEDAL, &(300..400), new).applied(&PEDAL);
+            away(&points, END)
+        };
+        for new in [250..350, 320..420, 200..300, 300..350, 300..700, 500..600] {
+            let mut expected = vec![100..200, new.clone(), 900..1_000];
+            if new.start == 200 {
+                // It becomes one with what it touches.
+                expected = vec![100..300, 900..1_000];
+            }
+            assert_eq!(after(new.clone()), expected, "{new:?}");
+        }
+        let bend = [(10, 5), (20, -7), (30, 0)];
+        let moved = retimed(&bend, &(10..30), 40..60).applied(&bend);
+        assert_eq!(value_at(&moved, 45), 5);
+        assert_eq!(value_at(&moved, 55), -7);
+        assert_eq!(value_at(&moved, 20), 0);
+        let longer = retimed(&bend, &(10..30), 10..50).applied(&bend);
+        assert_eq!(value_at(&longer, 49), -7);
+    }
+
+    #[test]
+    fn a_stretch_of_a_wheel_can_go_up_and_down_but_not_to_rest() {
+        let bend = [(10, 64), (20, -7), (30, 0)];
+        let part = 10..30;
+        let down = revalued(&bend, &part, MoveKind::Bend, false, true);
+        assert_eq!(down.points, [(10, -64), (20, -71)]);
+        let wheel = [(10, 1), (30, 0)];
+        let down = revalued(&wheel, &part, MoveKind::Wheel, false, true);
+        assert_eq!(down.points, [(10, 1)]);
+        let up = revalued(&wheel, &part, MoveKind::Wheel, true, false);
+        assert_eq!(up.points, [(10, 17)]);
     }
 
     #[test]

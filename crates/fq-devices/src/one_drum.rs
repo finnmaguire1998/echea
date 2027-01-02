@@ -1,7 +1,7 @@
 //! One drum on its own, for a pad of a drum rack.
 //!
 //! There is one instrument for each kind of drum, so that no control ever changes its
-//! meaning. Each sounds exactly as that drum does in the drum kit. There is no Level,
+//! meaning. The six of the drum kit sound exactly as they do there. There is no Level,
 //! because the pad's volume does that.
 //!
 //! Every sound is original, and released under CC0 1.0.
@@ -14,16 +14,43 @@ use fq_engine::device::{
 };
 
 use crate::drum::{Drum, DrumKind, Hit};
-use crate::drum_kit::{CONTROLS, Control, PLACES, Place, details, shape};
+use crate::drum_kit::{CONTROLS, Control, PLACES, Place, details, place, shape};
 
-/// Every kind of drum, with its ID. Permanent, because saved songs will use them.
-pub const IDS: [(DrumKind, &str); 6] = [
+/// Every drum that a pad can have: those of the drum kit in its order, and then the cymbals
+/// and percussion. With each is the note of the pad it goes to first.
+pub const DRUMS: [Place; 12] = {
+    let [kick, snare, clap, closed, open, tom] = PLACES;
+    [
+        kick,
+        snare,
+        clap,
+        closed,
+        open,
+        tom,
+        place(DrumKind::Rim, 37, "Rim"),
+        place(DrumKind::Shaker, 44, "Shaker"),
+        place(DrumKind::Cowbell, 47, "Cowbell"),
+        place(DrumKind::Crash, 49, "Crash"),
+        place(DrumKind::Ride, 51, "Ride"),
+        place(DrumKind::HandDrum, 48, "Hand drum"),
+    ]
+};
+
+/// Every kind of drum, with its ID, in the order of [`DRUMS`]. Permanent, because saved songs
+/// use them.
+pub const IDS: [(DrumKind, &str); DRUMS.len()] = [
     (DrumKind::Kick, "freequency.kick"),
     (DrumKind::Snare, "freequency.snare"),
     (DrumKind::Clap, "freequency.clap"),
     (DrumKind::ClosedHat, "freequency.closed-hat"),
     (DrumKind::OpenHat, "freequency.open-hat"),
     (DrumKind::Tom, "freequency.tom"),
+    (DrumKind::Rim, "freequency.rim"),
+    (DrumKind::Shaker, "freequency.shaker"),
+    (DrumKind::Cowbell, "freequency.cowbell"),
+    (DrumKind::Crash, "freequency.crash"),
+    (DrumKind::Ride, "freequency.ride"),
+    (DrumKind::HandDrum, "freequency.hand-drum"),
 ];
 
 /// How many controls it has. Their ids count from 1: Pitch, Length, Attack, Tone, Dirt and
@@ -108,7 +135,7 @@ impl OneDrum {
 
 fn descriptor(kind: DrumKind) -> DeviceDescriptor {
     let id = IDS.iter().find(|(other, _)| *other == kind);
-    let place = PLACES.iter().find(|place| place.kind == kind);
+    let place = DRUMS.iter().find(|place| place.kind == kind);
     let name = place.map_or("Drum", |place: &Place| place.name);
     let controls = CONTROLS.iter().enumerate().skip(1);
     let parameters = controls

@@ -120,6 +120,17 @@ impl Test {
         }
     }
 
+    /// Where an item of an open menu is.
+    fn item_at(&self, menu: WidgetId, popup: Rect, item: usize) -> [f32; 2] {
+        let items = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
+        let lines = items[..=item].iter().filter(|item| item.has_line_above());
+        let lines = 9.0 * lines.count() as f32;
+        [
+            popup.x + 20.0,
+            popup.y + 4.0 + lines + 26.0 * (item as f32 + 0.5),
+        ]
+    }
+
     /// Chooses an item of a menu.
     fn pick(&mut self, menu: WidgetId, item: usize, by: By) {
         // A filter's types are icons side by side.
@@ -132,20 +143,17 @@ impl Test {
         let (_, popup) = self.studio.tree.popup().expect("the menu is open");
         match by {
             Mouse => {
-                let middle = 26.0 * (item as f32 + 0.5);
-                let count = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
-                let hidden = (26.0 * count.len() as f32 + 8.0 - popup.h).max(0.0);
-                // A list that is longer than the window scrolls. From its top, go down until
-                // the item shows.
-                let down = (middle + 21.0 - popup.h).clamp(0.0, hidden);
-                if hidden > 0.0 {
-                    let point = [popup.x + 20.0, popup.y + 20.0];
-                    for delta in [-10_000.0, down] {
-                        let delta = [0.0, delta];
-                        self.send(Event::Scroll { point, delta });
-                    }
+                let mut point = self.item_at(menu, popup, item);
+                // A long menu scrolls in a small window, and opens at the chosen item.
+                let over = [point[0], popup.y + popup.h / 2.0];
+                let delta = [0.0, -10_000.0];
+                self.send(Event::Scroll { point: over, delta });
+                let below = point[1] + 17.0 - (popup.y + popup.h);
+                if below > 0.0 {
+                    let delta = [0.0, below];
+                    self.send(Event::Scroll { point: over, delta });
+                    point[1] -= below;
                 }
-                let point = [popup.x + 20.0, popup.y + 4.0 + middle - down];
                 self.drag(point, point);
                 // The cards may have scrolled, which the next frame shows.
                 self.studio.layout(self.size, &mut self.text);
@@ -760,7 +768,7 @@ fn everything_still_works_after_adding_in_one_press() {
             }
             t.down(t.middle(add));
             let (_, popup) = t.studio.tree.popup().expect("the menu is open");
-            let point = [popup.x + 20.0, popup.y + 4.0 + 26.0 * (item as f32 + 0.5)];
+            let point = t.item_at(add, popup, item);
             t.send(Event::PointerMove { point });
             t.send(Event::PointerUp { point });
             leave(&mut t);
@@ -1402,6 +1410,7 @@ fn the_instruments_card_has_no_menu() {
     assert!(t.context().is_empty());
 }
 
+mod arpeggiator_tests;
 mod filter_tests;
 mod synth_tests;
 
