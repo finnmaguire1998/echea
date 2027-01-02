@@ -2125,6 +2125,7 @@ mod tests {
     use fq_ui::{
         accesskit,
         dial::Dial,
+        slider::Slider,
         tree::{Event, Key, LayoutCtx, Modifiers, Services, Size, Widget},
     };
 
@@ -2346,7 +2347,7 @@ mod tests {
                     }
                     ids.extend((!is_low).then_some(core.title));
                     ids.push(core.picture);
-                    ids.extend(core.dials);
+                    ids.extend(core.dials.into_iter().chain(core.pressure));
                 }
                 Body::Controls {
                     pictures,
@@ -2470,9 +2471,11 @@ mod tests {
             let edits = test.act(id, action);
             assert_eq!(edits, [control(parameter.id, Some(value))]);
             assert!(test.says_changed(), "{}", parameter.name);
-            let shows = |test: &Test| match test.tree.get::<Dial>(id) {
-                Some(dial) => dial.value() as f32,
-                None => {
+            let shows = |test: &Test| match (test.tree.get::<Dial>(id), test.tree.get::<Slider>(id))
+            {
+                (Some(dial), _) => dial.value() as f32,
+                (_, Some(slider)) => slider.value() as f32,
+                _ => {
                     let menu = test.tree.get::<MenuButton>(id).unwrap();
                     menu.chosen().unwrap() as f32
                 }
@@ -2962,6 +2965,8 @@ mod tests {
                 seen.extend(types.map(|kind| format!("{}", kind.is_chosen())));
                 if let Some(dial) = tree.get::<Dial>(id) {
                     seen.push(format!("{:?}", dial.value()));
+                } else if let Some(slider) = tree.get::<Slider>(id) {
+                    seen.push(format!("{:?}", slider.value()));
                 } else if let Some(menu) = tree.get::<MenuButton>(id) {
                     seen.push(format!("{:?}", menu.chosen()));
                 } else if let Some(graph) = tree.get::<Graph>(id) {

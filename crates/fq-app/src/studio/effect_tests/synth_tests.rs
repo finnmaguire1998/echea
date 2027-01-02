@@ -640,7 +640,11 @@ fn four_waves_fit_a_large_window_beside_the_list_of_sounds() {
         let core = t.studio.sound_panel.synth().core.clone();
         let waves = core.waves[..count].iter();
         let ids = waves.flat_map(|wave| wave.dials.into_iter().chain([wave.picture]));
-        for id in ids.chain(core.dials).chain([core.picture]) {
+        for id in ids
+            .chain(core.dials)
+            .chain(core.pressure)
+            .chain([core.picture])
+        {
             let area = t.studio.tree.rect(id);
             assert!(area.w > 0.0 && area.h > 0.0);
             assert_eq!(area.intersect(panel), area, "{count} waves");

@@ -1,6 +1,6 @@
 //! A horizontal slider with a label and its value.
 
-use std::ops::RangeInclusive;
+use std::{borrow::Cow, ops::RangeInclusive};
 
 use fq_gfx::{Primitive, Rect, Scene, TextLayout};
 
@@ -40,6 +40,12 @@ pub struct Slider {
     disabled: bool,
     /// Its name and value show while the pointer rests on it.
     tells: bool,
+    /// What it does, below those.
+    about: Cow<'static, str>,
+    /// What a double click sets.
+    default: Option<f64>,
+    /// It does nothing at the moment.
+    faint: bool,
     /// Filled from the middle instead of from the left.
     centered: bool,
     /// Room for the widest value, when it shares a line with the track.
@@ -85,6 +91,9 @@ impl Slider {
             bare: false,
             disabled: false,
             tells: false,
+            about: Cow::Borrowed(""),
+            default: None,
+            faint: false,
             centered: false,
             value_width: None,
             shown_as: None,
@@ -109,6 +118,24 @@ impl Slider {
     pub fn tells(mut self) -> Self {
         self.tells = true;
         self
+    }
+
+    /// Explains what it does, below its name and value.
+    pub fn about(mut self, text: impl Into<Cow<'static, str>>) -> Self {
+        self.about = text.into();
+        self
+    }
+
+    /// Goes back to this value with a double click.
+    pub fn resets_to(mut self, value: f64) -> Self {
+        self.default = Some(value);
+        self
+    }
+
+    /// Looks faint because it does nothing at the moment. It still moves. Returns whether that
+    /// is a change.
+    pub fn set_faint(&mut self, faint: bool) -> bool {
+        std::mem::replace(&mut self.faint, faint) != faint
     }
 
     /// Fills the track from its middle to the knob, for what goes both ways.
@@ -292,9 +319,12 @@ impl Widget for Slider {
             return Handled::No;
         }
         match *event {
-            Event::PointerDown { point, .. } => {
+            Event::PointerDown { point, clicks, .. } => {
                 ctx.request_focus();
-                if self.is_on_track(ctx.size(), point[0]) {
+                if let Some(default) = self.default.filter(|_| clicks == 2) {
+                    self.dragging = false;
+                    self.change(default, ctx);
+                } else if self.is_on_track(ctx.size(), point[0]) {
                     self.dragging = true;
                     self.drag_to(point[0], ctx);
                 }
@@ -375,7 +405,7 @@ impl Widget for Slider {
         };
         let (left, right) = (from.min(knob_middle), from.max(knob_middle));
         let used = Rect::new(left, track.y, right - left, TRACK);
-        let (accent, front) = if self.disabled {
+        let (accent, front) = if self.disabled || self.faint {
             (theme.faint_text(), theme.faint_text())
         } else {
             (theme.accent(), theme.text())
@@ -392,6 +422,7 @@ impl Widget for Slider {
     fn help(&self) -> Option<Help> {
         self.tells.then(|| Help {
             name: format!("{}: {}", self.label, self.value_text()),
+            about: self.about.clone(),
             ..Help::default()
         })
     }

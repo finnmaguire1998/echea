@@ -1989,16 +1989,18 @@ impl<O: Output> Studio<O> {
         let is_expanded = self.shell().is_expanded();
         let roll = self.roll();
         let is_drums = roll.is_drums();
-        let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
-        let items = Lane::ALL.map(|lane| {
+        let lanes = roll.lanes();
+        let lane = lanes.iter().position(|lane| *lane == roll.lane());
+        let items = lanes.into_iter().map(|lane| {
             let in_use = if roll.is_in_use(lane) { ", in use" } else { "" };
             MenuItem::new(format!("{}{in_use}", lane.name()))
         });
+        let items = items.collect::<Vec<_>>();
         let mut unused = Vec::new();
         unused.extend((!is_drums).then_some(self.ids.steps));
-        unused.extend((is_drums || !is_expanded).then_some(self.ids.lane));
+        unused.extend((!is_expanded).then_some(self.ids.lane));
         self.shell().leave_out(unused);
-        let changed = self.set_items(self.ids.lane, items.into());
+        let changed = self.set_items(self.ids.lane, items);
         let menu = self.tree.get_mut::<MenuButton>(self.ids.lane);
         let menu = menu.expect("this widget is a menu");
         let changed = changed || menu.chosen() != lane;

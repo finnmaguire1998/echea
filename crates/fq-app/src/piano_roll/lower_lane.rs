@@ -23,7 +23,10 @@ impl PianoRoll {
         let mut last = 0;
         new.retain(|(_, value)| std::mem::replace(&mut last, *value) != *value);
         if new != old {
-            let move_lane::Change { range, points } = change;
+            let move_lane::Change { range, mut points } = change;
+            for (_, value) in &mut points {
+                *value = move_lane::in_song(kind, *value);
+            }
             let command = Command::SetMoves(clip, kind, range, points);
             self.commands.push(command);
         }

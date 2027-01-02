@@ -1175,8 +1175,8 @@ impl<O: Output> Sound<O> {
                 }
                 true
             }
-            // Only MIDI keyboards have a pedal and wheels, and those have their own queue.
-            LiveAction::Move(_) => sent,
+            // Only MIDI keyboards have pedals, wheels and pressure, and those have their own queue.
+            LiveAction::Press(_) | LiveAction::Move(_) => sent,
         }
     }
 

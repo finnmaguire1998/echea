@@ -471,6 +471,8 @@ impl ActionId {
                 Lane::Pedal => "notes.show_pedal",
                 Lane::Bend => "notes.show_bend",
                 Lane::Wheel => "notes.show_wheel",
+                Lane::Pressure => "notes.show_pressure",
+                Lane::Swell => "notes.show_swell",
             },
             Self::Note(action) => match action {
                 NoteAction::Fit => "view.fit",
@@ -750,6 +752,8 @@ impl ActionId {
                 Lane::Pedal => "sustain hold lane",
                 Lane::Bend => "pitch wheel lane",
                 Lane::Wheel => "modulation vibrato lane",
+                Lane::Pressure => "aftertouch press lane",
+                Lane::Swell => "expression volume pedal lane",
             },
             Self::Note(action) => match action {
                 NoteAction::Fit => "zoom everything",
@@ -1466,6 +1470,8 @@ mod tests {
             "notes.show_pedal",
             "notes.show_bend",
             "notes.show_wheel",
+            "notes.show_pressure",
+            "notes.show_swell",
             "grid.1 bar",
             "grid.1/2",
             "grid.1/4",

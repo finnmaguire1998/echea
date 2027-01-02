@@ -10,9 +10,10 @@ use fq_engine::player::{LiveAction, LiveKey, LiveNote, Movement, Place, Played};
 use fq_model::{MoveKind, TrackId};
 use fq_time::{Tempo, bar_start};
 
-use crate::recorder::{Recorded, Recorder};
+use crate::recorder::{Recorded, Recorder, kind_and_value};
 
-/// The most pedal and wheel moves that one stretch keeps.
+/// The most pedal and wheel moves that one stretch keeps, and the most changes of how hard one
+/// key was pressed.
 const MOST_MOVES: usize = 16_384;
 
 /// When and where something was played. `place` is `None` while the song is stopped.
@@ -31,6 +32,8 @@ struct Note {
     velocity: u8,
     start: Stamp,
     end: Option<(u64, Stamp)>,
+    /// How hard the key was pressed, each with its order as above.
+    presses: Vec<(u64, u8, Stamp)>,
 }
 
 #[derive(Clone)]
@@ -74,12 +77,10 @@ pub struct Kept {
     pub recorded: Vec<Recorded>,
 }
 
-fn kind(movement: Movement) -> (MoveKind, bool) {
-    match movement {
-        Movement::Pedal(down) => (MoveKind::Pedal, !down),
-        Movement::Bend(place) => (MoveKind::Bend, place == 0),
-        Movement::Wheel(place) => (MoveKind::Wheel, place == 0),
-    }
+/// Which control moved, and whether it is at rest now.
+fn kind(movement: Movement) -> Option<(MoveKind, bool)> {
+    let (kind, value) = kind_and_value(movement)?;
+    Some((kind, value == 0))
 }
 
 /// The place this many ticks after another, going round the loop.
@@ -201,10 +202,19 @@ impl Memory {
                     velocity,
                     start: stamp,
                     end: None,
+                    presses: Vec::new(),
                 });
                 self.forget_oldest();
             }
             LiveAction::End => self.end(note, stamp),
+            LiveAction::Press(pressure) => {
+                let order = self.order;
+                let held = self.stretches.iter_mut().rev();
+                let held = held.filter_map(|stretch| stretch.held(note.key)).next();
+                if let Some(held) = held.filter(|held| held.presses.len() < MOST_MOVES) {
+                    held.presses.push((order, pressure, stamp));
+                }
+            }
             LiveAction::Move(movement) => self.moved(track, movement, stamp),
         }
     }
@@ -230,7 +240,9 @@ impl Memory {
                 }
             }
         }
-        self.controls.clear();
+        // The swell stays where it was left.
+        self.controls
+            .retain(|(_, kind), _| *kind == MoveKind::Swell);
         self.interrupt();
     }
 
@@ -290,7 +302,9 @@ impl Memory {
 
     fn moved(&mut self, track: TrackId, movement: Movement, stamp: Stamp) {
         let order = self.order;
-        let (kind, at_rest) = kind(movement);
+        let Some((kind, at_rest)) = kind(movement) else {
+            return;
+        };
         if let Some(stretch) = self.stretches.last_mut()
             && stretch.open
             && stretch.track == track
@@ -298,10 +312,9 @@ impl Memory {
         {
             if stretch.moves.len() >= MOST_MOVES
                 && let Some(old) = stretch.moves.pop_front()
+                && let Some((kind, _)) = self::kind(old.movement)
             {
-                stretch
-                    .before
-                    .insert(self::kind(old.movement).0, old.movement);
+                stretch.before.insert(kind, old.movement);
             }
             stretch.moves.push_back(Move {
                 order,
@@ -401,6 +414,10 @@ fn replay(
             velocity: note.velocity,
         };
         news.push((note.order, note.key, action, note.start));
+        let presses = note.presses.iter();
+        news.extend(presses.map(|(order, pressure, stamp)| {
+            (*order, note.key, LiveAction::Press(*pressure), *stamp)
+        }));
         let (order, end) = note.end.unwrap_or_else(|| {
             // It is still held, so it ends here.
             (u64::MAX, stretch.now(note.start, now_nanos, nanos_per_tick))
@@ -413,7 +430,7 @@ fn replay(
     let key = LiveKey(0);
     for moved in &stretch.moves {
         if moved.stamp.nanos < start {
-            before.insert(kind(moved.movement).0, moved.movement);
+            before.extend(kind(moved.movement).map(|(kind, _)| (kind, moved.movement)));
         } else if moved.order <= last_order {
             news.push((
                 moved.order,
