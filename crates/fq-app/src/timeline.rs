@@ -1352,7 +1352,7 @@ impl Timeline {
     }
 
     /// Draws the clips of a row, and what a drag would do to them.
-    fn paint_row(&self, place: usize, area: Rect, theme: Theme, scene: &mut Scene) {
+    pub fn paint_row(&self, place: usize, area: Rect, theme: Theme, scene: &mut Scene) {
         let Some(row) = self.rows.get(place) else {
             return;
         };

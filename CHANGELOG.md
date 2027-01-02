@@ -54,6 +54,7 @@ The first version. It runs on macOS.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
+- Watch a slow drawing of the song's notes while it plays, in the Score tab.
 
 ### The app
 

@@ -468,6 +468,7 @@ impl<O: Output> Studio<O> {
                 let out = self.has_window(Place::Sound);
                 return either(out, "Put Sound back", "Open Sound in its own window");
             }
+            ActionId::ShowScore => "Show Score",
             ActionId::MixerWindow => {
                 let out = self.has_window(Place::Mixer);
                 return either(
@@ -1086,6 +1087,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(SCORE) if id == ids.tabs => Some(ActionId::ShowScore),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
                 preset.map(ActionId::Preset)
@@ -1176,7 +1178,7 @@ impl<O: Output> Studio<O> {
         }
         let tab = matches!(
             action,
-            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer
+            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer | ActionId::ShowScore
         );
         // It would cut the drag into two steps to undo. A click on the button is not a key.
         if action == ActionId::Keep && self.tree.is_dragging() {
@@ -1381,6 +1383,7 @@ impl<O: Output> Studio<O> {
             ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
             ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
+            ActionId::ShowScore => self.reveal_panel(SCORE, false),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::Expand => {

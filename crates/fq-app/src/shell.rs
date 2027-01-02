@@ -60,6 +60,8 @@ const DIVIDER: f32 = 8.0;
 pub const TABS: f32 = 40.0;
 /// The row of tabs is never asked to be narrower than this.
 const TABS_LEAST: f32 = 150.0;
+/// The tabs move this close together before the second of [`Parts::folding_tools`] is folded.
+const TABS_CLOSE: f32 = 200.0;
 /// With less than this, the song becomes a strip.
 const LEAST_PANEL: f32 = 280.0;
 /// How far a key moves the divider.
@@ -476,7 +478,9 @@ impl Shell {
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
         // With every panel in a window of its own, only the row of tabs is below the song.
-        let all_out = self.elsewhere.iter().all(Option::is_some);
+        // A panel that cannot have a window, such as Score, may still have to show.
+        let has_window = self.panel < self.elsewhere.len();
+        let all_out = has_window && self.elsewhere.iter().all(Option::is_some);
         let most = height - DIVIDER - TABS - LEAST_PANEL;
         let shown = self.song_height.min(most);
         self.both = (most >= LEAST_SONG && !all_out).then_some([shown, most]);
@@ -518,21 +522,28 @@ impl Shell {
             room = (width - size.w - GAP).max(0.0);
         }
         let panel = parts.panels.get(self.panel);
-        let panel = panel.filter(|_| self.elsewhere.get(self.panel) == Some(&None));
+        let panel = panel.filter(|_| self.elsewhere.get(self.panel).is_none_or(Option::is_none));
         let mut tools = panel.map_or_else(Vec::new, |panel| panel.tools.clone());
         tools.retain(|tool| !self.unused_tools.contains(&tool.id));
         // The tabs move closer together before a tool that cannot be folded is lost.
         let stays = |tool: &&BarItem| !parts.folding_tools.contains(&tool.id);
         let stay: Vec<_> = tools.iter().filter(stays).copied().collect();
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
-        let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let mut tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let but_first = |tool: &&BarItem| tool.id != parts.folding_tools[0];
+        let most: Vec<_> = tools.iter().filter(but_first).copied().collect();
+        let beside = room - GAP - length(&most);
+        if (TABS_CLOSE..tabs.w).contains(&beside) {
+            tabs = ctx.layout_child(parts.tabs, Size::new(beside, h));
+        }
         ctx.place_child(parts.tabs, margin, top);
         self.folded.clear();
-        self.fold(parts, &mut tools, room - tabs.w - GAP);
+        // Tabs that closed up to what is left can come out a hair wider.
+        self.fold(parts, &mut tools, room - tabs.w - GAP + 0.01);
         let mut x = margin + room - length(&tools);
         let button = parts.own_window;
         let gap = if tools.is_empty() { 0.0 } else { button.gap };
-        if panel.is_some() && real {
+        if panel.is_some() && real && has_window {
             // The tabs move closer together for it, if that is all it takes. No tool moves.
             let beside = x - margin - GAP - button.width - gap;
             let narrowest = tabs.w > beside

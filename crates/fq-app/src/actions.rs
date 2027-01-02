@@ -154,6 +154,8 @@ pub enum ActionId {
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// The slow drawing of the song.
+    ShowScore,
     /// Give the Mixer a window of its own, or put it back in its tab.
     MixerWindow,
     /// The same for the notes.
@@ -322,6 +324,7 @@ pub fn all() -> Vec<ActionId> {
         ShowNotes,
         ShowSound,
         ShowMixer,
+        ShowScore,
         MixerWindow,
         NotesWindow,
         SoundWindow,
@@ -487,6 +490,7 @@ impl ActionId {
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::ShowScore => "view.score",
             Self::MixerWindow => "view.mixer_window",
             Self::NotesWindow => "view.notes_window",
             Self::SoundWindow => "view.sound_window",
@@ -672,6 +676,7 @@ impl ActionId {
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::ShowScore
             | Self::MixerWindow
             | Self::NotesWindow
             | Self::SoundWindow
@@ -789,6 +794,7 @@ impl ActionId {
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::ShowScore => "watch listen drawing picture lines visual calm",
             Self::MixerWindow | Self::NotesWindow | Self::SoundWindow => {
                 "separate second screen pop out detach float dock"
             }
@@ -972,6 +978,7 @@ impl ActionId {
             Self::ShowNotes => letter('1'),
             Self::ShowSound => letter('2'),
             Self::ShowMixer => letter('3'),
+            Self::ShowScore => letter('4'),
             Self::ShowKeys => shifted('k'),
             Self::ZoomIn => letter(']'),
             Self::ZoomOut => letter('['),
@@ -1475,6 +1482,7 @@ mod tests {
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.score",
             "view.mixer_window",
             "view.notes_window",
             "view.sound_window",
