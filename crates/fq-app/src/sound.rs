@@ -13,7 +13,7 @@ use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
     live::{LiveKeeper, LiveSender, live_queue},
-    meter::{Peak, Reading},
+    meter::{Peak, Piece, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
@@ -738,6 +738,13 @@ impl<O: Output> Sound<O> {
     /// [`Band::take_device_reading`].
     pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
         self.link.as_mut()?.band.take_device_reading(device)
+    }
+
+    /// The pieces that this effect of the watched track has started since the last call. See
+    /// [`Band::take_device_pieces`].
+    pub fn take_device_pieces(&mut self, device: DeviceId) -> Vec<Piece> {
+        let link = self.link.as_mut();
+        link.map_or_else(Vec::new, |link| link.band.take_device_pieces(device))
     }
 
     /// What is listened to, of an effect of the chosen track.

@@ -10,7 +10,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use fq_devices::echo::{
-    AMOUNT, Echo, HOLD, NUDGE, REPEATS, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
+    AMOUNT, Echo, HOLD, MAKE_WAY, NUDGE, REPEATS, RETURN, RIGHT_TIME, SIDE_TO_SIDE, TIME, TONE, WOW,
 };
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
@@ -25,10 +25,20 @@ const BLOCKS: usize = 5_000;
 fn main() {
     measure("steady", &[], false);
     measure("held", &[(HOLD, 1.0)], false);
+    measure("making way", &[(MAKE_WAY, 24.0)], false);
     let apart = [(RIGHT_TIME, 1.0), (NUDGE, 30.0)];
     measure("the sides apart and nudged", &apart, false);
-    let all = [(RIGHT_TIME, 1.0), (NUDGE, 30.0), (WOW, 100.0)];
-    measure("the sides apart, nudged and wavering", &all, false);
+    let all = [
+        (RIGHT_TIME, 1.0),
+        (NUDGE, 30.0),
+        (WOW, 100.0),
+        (MAKE_WAY, 24.0),
+    ];
+    measure(
+        "the sides apart, nudged, wavering and making way",
+        &all,
+        false,
+    );
     measure("every control and the tempo always moving", &all, true);
 }
 
@@ -54,6 +64,8 @@ fn measure(name: &str, more: &[(ParameterId, f32)], moving: bool) {
                 (RIGHT_TIME, if even { 1.0 } else { 6.0 }),
                 (WOW, if even { 100.0 } else { 10.0 }),
                 (NUDGE, if even { 30.0 } else { -30.0 }),
+                (MAKE_WAY, if even { 24.0 } else { 6.0 }),
+                (RETURN, if even { 50.0 } else { 1_000.0 }),
             ];
             let events = values.map(|(id, value)| TimedEvent {
                 frame: 0,
