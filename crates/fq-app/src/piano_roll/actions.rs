@@ -112,10 +112,14 @@ impl PianoRoll {
                 let commands: Vec<_> = others.map(switch).collect();
                 self.commands.extend(commands);
             }
-            NoteAction::Join => self.commands.extend(self.joined()),
+            NoteAction::Join => {
+                self.commands.extend(self.joined());
+                self.expect(Cause::Move);
+            }
             NoteAction::ToKey => {
                 let placed = self.moved_to_key();
                 self.commands.extend(self.place_notes(&placed));
+                self.expect(Cause::Move);
             }
             NoteAction::ClearMoves => {
                 for (id, _) in self.targets() {
@@ -297,6 +301,7 @@ impl PianoRoll {
         self.pasted_to_end = false;
         let commands = self.place_notes(&changes);
         self.commands.extend(commands);
+        self.expect(Cause::Move);
     }
 
     /// The chosen notes.
@@ -351,7 +356,9 @@ impl PianoRoll {
         let mut commands = self.place_notes(&copies.notes);
         note_edits::copy_moves(&mut commands, &copies, moving);
         let Copies {
-            notes, left_out, ..
+            notes,
+            left_out,
+            later,
         } = copies;
         if !self.has_room(&commands) {
             return false;
@@ -364,6 +371,7 @@ impl PianoRoll {
             return false;
         }
         self.commands.extend(commands);
+        self.expect(Cause::Copy(later));
         self.chosen = notes.iter().map(|(id, _)| *id).collect();
         self.reveal_notes(&notes);
         true

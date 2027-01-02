@@ -15,8 +15,8 @@ use fq_ui::{
     look::{self, Theme},
     timeline::{Axis, AxisGlide},
     tree::{
-        Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape, Pointing,
-        Size, Widget,
+        Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, Motion, PaintCtx, PointerShape,
+        Pointing, Size, Widget,
     },
 };
 
@@ -148,8 +148,8 @@ pub struct Timeline {
     playing: Playing<ClipId>,
     /// The view on its way to where it has been put.
     view_glide: Option<AxisGlide>,
-    /// Whether the view may glide. Until the window says so, it jumps.
-    glides: bool,
+    /// What may move by itself. Nothing, until the window says.
+    motion: Motion,
     head: Head,
     /// How loud each track is, and was.
     loudness: Loudness,
@@ -266,7 +266,7 @@ impl Timeline {
             left_at: None,
             playing: Playing::default(),
             view_glide: None,
-            glides: false,
+            motion: Motion::Off,
             head: Head::default(),
             loudness: Loudness::default(),
             drag: None,
@@ -456,10 +456,10 @@ impl Timeline {
         self.jumping = false;
     }
 
-    /// Whether the view may glide to where it is put.
-    pub fn set_glides(&mut self, glides: bool) {
-        self.glides = glides;
-        if !glides {
+    /// What may move by itself.
+    pub fn set_motion(&mut self, motion: Motion) {
+        self.motion = motion;
+        if motion != Motion::Full {
             self.land();
         }
     }
@@ -519,7 +519,7 @@ impl Timeline {
         self.whole &= !turned;
         if turned {
             let before = std::mem::replace(&mut self.across, aim);
-            if self.glides {
+            if self.motion == Motion::Full {
                 self.view_glide = AxisGlide::new(&before, &mut self.across, movement::TURN);
             }
         }
@@ -760,7 +760,7 @@ impl Timeline {
         self.following = false;
         let before = self.across.clone();
         self.fit_song();
-        if self.glides {
+        if self.motion == Motion::Full {
             self.view_glide = AxisGlide::new(&before, &mut self.across, movement::FIT);
         }
     }

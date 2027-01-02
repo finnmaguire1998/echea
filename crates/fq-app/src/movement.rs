@@ -16,6 +16,18 @@ pub const FIT: Duration = Duration::from_millis(280);
 /// The next bars slide in.
 pub const TURN: Duration = Duration::from_millis(260);
 
+/// Notes slide to their new place.
+pub const MOVE: Duration = Duration::from_millis(200);
+/// A new note grows, or fades in.
+pub const GROW: Duration = Duration::from_millis(140);
+/// A removed note fades.
+pub const REMOVE: Duration = Duration::from_millis(180);
+/// A copy comes out from its original.
+pub const COPY: Duration = Duration::from_millis(220);
+/// The line around what Undo changed, and how much of that time it takes to fade.
+pub const OUTLINE: Duration = Duration::from_millis(1_000);
+pub const OUTLINE_FADE: Duration = Duration::from_millis(300);
+
 /// How much what is outside the loop is covered while it is on.
 pub const OUTSIDE_LOOP: f32 = 0.5;
 

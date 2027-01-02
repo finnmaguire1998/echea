@@ -3,6 +3,8 @@
 use std::time::{Duration, Instant};
 
 use fq_gfx::{Color, Primitive, Rect, Scene};
+use fq_model::{Note, NoteId};
+use fq_time::TICKS_PER_SIXTEENTH;
 use fq_ui::tree::Motion;
 
 use super::{tests::Test, *};
@@ -269,6 +271,134 @@ fn the_next_bars_slide_in_and_scrolling_takes_over() {
             );
         } else {
             assert_eq!([first, between], [there, there], "it jumps");
+        }
+    }
+}
+
+/// Where the notes of this velocity are drawn, and how strongly, in order across.
+fn notes(m: &Moving, scene: &Scene, velocity: u8) -> Vec<(Rect, f32)> {
+    let track = m.t.studio.song().track(m.t.studio.tracks.chosen).unwrap();
+    let theme = m.t.studio.theme();
+    let color = theme.track_note(track.info().color, velocity);
+    let chosen = theme.chosen_note_at(velocity);
+    let mut found: Vec<_> = quads(scene)
+        .filter_map(|(rect, fill)| {
+            let strength = strength_of(fill, color).or_else(|| strength_of(fill, chosen))?;
+            (!rect.is_empty()).then_some((rect, strength))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    found
+}
+
+/// A note of this velocity, which tells it apart, an odd distance after a line.
+fn add_note(m: &mut Moving, start: i64, velocity: u8) -> NoteId {
+    let song = m.t.studio.song();
+    let clip = song.first_clip(m.t.studio.tracks.chosen).unwrap().0;
+    let id = song.new_note_id();
+    let note = Note {
+        pitch: 60,
+        start,
+        length: TICKS_PER_SIXTEENTH,
+        velocity,
+    };
+    m.t.studio.apply(Command::AddNote(clip, id, note));
+    m.t.studio.history.end_step();
+    m.settle();
+    id
+}
+
+fn run(m: &mut Moving, action: ActionId) -> Scene {
+    m.t.studio.run(action, false, &mut m.t.text);
+    m.frame(0)
+}
+
+#[test]
+fn quantised_notes_slide_to_their_lines_and_undo_marks_them() {
+    let mut m = Moving::new(Test::new());
+    add_note(&mut m, TICKS_PER_SIXTEENTH * 2 / 5, 101);
+    let scene = m.frame(0);
+    let [(off, _)] = notes(&m, &scene, 101)[..] else {
+        panic!("one note");
+    };
+    let scene = run(&mut m, ActionId::Note(NoteAction::Quantise));
+    assert_eq!(notes(&m, &scene, 101)[0].0.x, off.x, "not in one frame");
+    assert!(m.is_moving());
+    let scene = m.frame(60);
+    let between = notes(&m, &scene, 101)[0].0.x;
+    let scene = m.settle();
+    let on = notes(&m, &scene, 101)[0].0.x;
+    assert!(on < between && between < off.x, "{on} {between} {}", off.x);
+    assert!(!m.is_moving());
+    let scene = run(&mut m, ActionId::Undo);
+    assert_eq!(notes(&m, &scene, 101)[0].0.x, on);
+    assert_eq!(marks(&m, &scene), 1);
+    let scene = m.frame(500);
+    assert_eq!(notes(&m, &scene, 101)[0].0.x, off.x);
+    assert_eq!(marks(&m, &scene), 1);
+    let scene = m.frame(600);
+    assert_eq!(marks(&m, &scene), 0);
+    assert!(!m.is_moving());
+}
+
+/// How many notes have the line that Undo leaves around them.
+fn marks(m: &Moving, scene: &Scene) -> usize {
+    let text = m.t.studio.theme().text();
+    let marked = scene.items().filter(|(item, _)| match item {
+        Primitive::Quad {
+            fill,
+            border,
+            border_color,
+            ..
+        } => fill.0[3] == 0.0 && *border == 1.0 && strength_of(*border_color, text).is_some(),
+        _ => false,
+    });
+    marked.count()
+}
+
+#[test]
+fn a_deleted_note_fades_and_a_duplicate_slides_out() {
+    let mut m = Moving::new(Test::new());
+    let id = add_note(&mut m, 0, 101);
+    m.t.studio.roll().set_chosen(&BTreeSet::from([id]));
+    m.frame(0);
+    let scene = run(&mut m, ActionId::Note(NoteAction::Duplicate));
+    let first = notes(&m, &scene, 101);
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].0.x, first[1].0.x, "it starts at the original");
+    let scene = m.settle();
+    let [original, copy] = notes(&m, &scene, 101)[..] else {
+        panic!("two notes");
+    };
+    assert!(copy.0.x > original.0.x);
+    let scene = run(&mut m, ActionId::Note(NoteAction::Delete));
+    assert_eq!(notes(&m, &scene, 101).len(), 2, "not in one frame");
+    let scene = m.frame(90);
+    let fading = notes(&m, &scene, 101)[1].1;
+    assert!(fading > 0.0 && fading < 1.0, "{fading}");
+    let scene = m.settle();
+    assert_eq!(notes(&m, &scene, 101).len(), 1);
+    assert!(!m.is_moving());
+}
+
+#[test]
+fn a_new_note_grows_unless_less_movement_is_wanted() {
+    for motion in [Motion::Full, Motion::FadesOnly] {
+        let mut m = Moving::with(Test::new(), motion);
+        m.settle();
+        m.t.click(64, 4);
+        let velocity = m.t.studio.song().notes().next().unwrap().1.velocity;
+        m.frame(0);
+        let scene = m.frame(70);
+        let between = notes(&m, &scene, velocity);
+        let scene = m.settle();
+        let there = notes(&m, &scene, velocity);
+        assert_eq!([between.len(), there.len()], [1, 1], "{motion:?}");
+        if motion == Motion::Full {
+            assert!(between[0].0.w < there[0].0.w);
+        } else {
+            assert_eq!(between[0].0.w, there[0].0.w);
+            assert!(between[0].1 < there[0].1);
         }
     }
 }

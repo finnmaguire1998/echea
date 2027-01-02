@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use fq_gfx::{Primitive, Rect, Scene};
+use fq_gfx::{Color, Primitive, Rect, Scene};
 use fq_model::{MIDI_MAX, Note};
 use fq_time::{TICKS_PER_QUARTER, grid::GridSize};
 use fq_ui::look::Theme;
@@ -198,6 +198,11 @@ pub fn paint_pointed(step: Rect, place: u8, theme: Theme, scene: &mut Scene) {
     scene.fill(inside(step), CORNER, theme.faint_track_note(place));
 }
 
+/// What is left of the step of a hit that was removed.
+pub fn paint_faded(step: Rect, color: Color, scene: &mut Scene) {
+    scene.fill(inside(step), CORNER, color);
+}
+
 /// `off` has where each hit is that is not on the step, across the window. `strength` is the
 /// part of its colour that a hit which is not chosen keeps.
 pub fn paint_lit(
@@ -205,12 +210,13 @@ pub fn paint_lit(
     lit: &Lit,
     off: &[f32],
     place: u8,
-    strength: f32,
+    // The part of its colour that it keeps, and how much of it shows while it comes in.
+    [strength, shows]: [f32; 2],
     theme: Theme,
     scene: &mut Scene,
 ) {
     let whole = inside(step);
-    scene.fill(whole, CORNER, theme.clip(place));
+    scene.fill(whole, CORNER, theme.clip(place).with_opacity(shows));
     let height = f32::from(lit.velocity) / f32::from(MIDI_MAX) * whole.h;
     let height = height.max(LEAST_FILL).min(whole.h);
     let color = if lit.chosen {
@@ -221,14 +227,14 @@ pub fn paint_lit(
     // Only the lower part of the same shape, so that the corners stay round.
     let top = whole.y + whole.h - height;
     scene.push_clip(Rect::new(whole.x, top, whole.w, height));
-    scene.fill(whole, CORNER, color);
+    scene.fill(whole, CORNER, color.with_opacity(shows));
     scene.pop_clip();
     let inset = MARK_INSET.min(whole.w / 4.0);
     let (left, right) = (whole.x + inset, whole.x + whole.w - inset - MARK);
     for x in off {
         let x = (x - MARK / 2.0).min(right).max(left);
         let mark = Rect::new(x, whole.y, MARK.min(whole.w), whole.h);
-        scene.fill(mark, 0.0, theme.panel());
+        scene.fill(mark, 0.0, theme.panel().with_opacity(shows));
     }
 }
 
@@ -352,7 +358,7 @@ mod tests {
             &Lit::default(),
             &off,
             0,
-            1.0,
+            [1.0; 2],
             Theme::Charcoal,
             &mut scene,
         );
@@ -375,7 +381,7 @@ mod tests {
                 velocity,
                 ..Lit::default()
             };
-            paint_lit(step, &lit, &[], 0, 1.0, Theme::Charcoal, &mut scene);
+            paint_lit(step, &lit, &[], 0, [1.0; 2], Theme::Charcoal, &mut scene);
             let clip = scene.items().nth(1).unwrap().1;
             assert!((clip.h - height).abs() < 0.01, "{velocity}: {clip:?}");
             assert!((clip.y + clip.h - 51.5).abs() < 0.01);

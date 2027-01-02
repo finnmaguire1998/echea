@@ -82,6 +82,7 @@ impl PianoRoll {
             before: self.before(),
         });
         self.show_step_drag();
+        self.show_step_press();
     }
 
     /// Follows the pointer along the row where the drag began, whatever row it is on now.
@@ -165,6 +166,9 @@ impl PianoRoll {
         let Some(held) = self.step_drag.take() else {
             return;
         };
+        if !held.commands.is_empty() {
+            self.expect(Cause::Still);
+        }
         self.commands.extend(held.commands);
         if held.velocities.is_empty() {
             self.chosen.clear();
@@ -214,8 +218,14 @@ impl PianoRoll {
         }
         // A step shows as strongly as the strongest of its hits.
         let mut strengths = BTreeMap::new();
+        // A step moves as the first of its hits that moves.
+        let mut moving = BTreeMap::new();
         let hits = hits.into_iter().map(|(id, note, look)| {
             let step = (note.pitch, self.grid.before(note.start));
+            let drawn = self.moving_note(id);
+            if drawn != Drawn::STILL {
+                moving.entry(step).or_insert(drawn);
+            }
             let strength = strengths.entry(step).or_insert(0.0_f32);
             *strength = strength.max(self.strength(id));
             (note, look == Look::Chosen)
@@ -246,12 +256,44 @@ impl PianoRoll {
             let strength = strengths.get(&(*pitch, *start)).copied();
             let strength = strength.unwrap_or(1.0);
             let place = step(row, *start);
-            steps::paint_lit(place, lit, &off, self.color, strength, theme, scene);
+            let drawn = moving.get(&(*pitch, *start)).copied();
+            let drawn = drawn.unwrap_or(Drawn::STILL);
+            if drawn != Drawn::STILL {
+                steps::paint_empty(place, steps::is_between(*start, self.grid), theme, scene);
+            }
+            let across = (drawn.offset.start * self.across.scale()) as f32;
+            let down = (drawn.offset.row * self.down.scale()) as f32;
+            let place = Rect::new(
+                place.x + across,
+                place.y + down,
+                place.w * drawn.length,
+                place.h,
+            );
+            let color = self.color;
+            steps::paint_lit(
+                place,
+                lit,
+                &off,
+                color,
+                [strength, drawn.opacity],
+                theme,
+                scene,
+            );
+            if drawn.outline > 0.0 {
+                paint::paint_mark(place, theme, drawn.outline, scene);
+            }
         }
         for ((pitch, start), chosen) in hollow {
             let row = self.rows.row(pitch);
             if let Some(row) = row.filter(|_| !lit.contains_key(&(pitch, start))) {
                 steps::paint_off(step(row, start), chosen, self.color, theme, scene);
+            }
+        }
+        for &(note, _, shows) in &self.removed {
+            let start = self.grid.before(note.start);
+            if let Some(row) = self.rows.row(note.pitch) {
+                let color = theme.track_note(self.color, note.velocity);
+                steps::paint_faded(step(row, start), color.with_opacity(shows), scene);
             }
         }
         let pointed = outline.and_then(|note| Some((self.rows.row(note.pitch)?, note.start)));

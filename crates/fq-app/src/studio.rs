@@ -51,7 +51,7 @@ use crate::{
     pack_window::PackWindow,
     packs::Library,
     panel_file, part_length,
-    piano_roll::{NoteAction, PianoRoll},
+    piano_roll::{Cause, NoteAction, PianoRoll},
     rail::Rail,
     reshape_panel,
     shell::{
@@ -726,9 +726,8 @@ impl<O: Output> Studio<O> {
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
-        let glides = motion == Motion::Full;
-        self.tracks.list.timeline().set_glides(glides);
-        self.roll().set_glides(glides);
+        self.tracks.list.timeline().set_motion(motion);
+        self.roll().set_motion(motion);
     }
 
     /// The time that the next frame shows.
@@ -1803,6 +1802,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         let undone = self.history.undo();
         if undone {
+            self.roll().expect(Cause::History);
             self.choose_after(&before);
             self.show_song();
             self.choose_again(&before, chosen);
@@ -1824,6 +1824,7 @@ impl<O: Output> Studio<O> {
         let chosen = self.tracks.list.timeline().selection();
         let redone = self.history.redo();
         if redone {
+            self.roll().expect(Cause::History);
             self.choose_after(&before);
             self.show_song();
             self.choose_again(&before, chosen);
