@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { version } from '../src/release.js';
@@ -51,13 +51,13 @@ test.afterEach(async ({ page }) => {
 });
 
 const pages = [
-  ['', 'The free music studio for your Mac.'],
-  ['features/', 'Make a whole song.'],
+  ['', 'The free music studio for your Mac'],
+  ['features/', 'Make a whole song'],
   ['compare/', 'How Echea compares'],
-  ['performance/', 'Incredibly fast. Written in Rust.'],
+  ['performance/', 'Incredibly fast. Written in Rust'],
   ['technical/', 'Under the bonnet'],
-  ['roadmap/', 'Where Echea is going.'],
-  ['changelog/', 'What changed.'],
+  ['roadmap/', 'Where Echea is going'],
+  ['changelog/', 'What changed'],
 ];
 
 for (const [path] of pages) {
@@ -668,3 +668,13 @@ test('the roadmap lists everything planned, by part of Echea', async ({ page }) 
     await expect(first).toBeVisible();
   }
 });
+
+for (const path of ['', 'features/', 'compare/', 'performance/', 'technical/', 'roadmap/', 'changelog/', '404.html', 'help/',
+  ...readdirSync('src/pages/help').filter((file) => file !== 'index.astro').map((file) => `help/${file.replace('.astro', '/')}`)]) {
+  test(`no heading on /${path} ends with a full stop`, async ({ page }) => {
+    await page.goto(`./${path}`);
+    const headings = await page.locator('h1, h2, h3, h4, h5, h6, summary').allTextContents();
+    expect(headings.length).toBeGreaterThan(0);
+    expect(headings.filter((words) => words.trim().endsWith('.'))).toEqual([]);
+  });
+}
