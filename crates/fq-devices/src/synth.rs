@@ -1815,6 +1815,10 @@ impl Voice {
         ratio: Option<f32>,
     ) {
         let place = (earlier, sample);
+        // A silent Wave 2 still goes round, whichever way the others are played.
+        if !mix.heard[1] {
+            self.tones[1].skip(left.len() as u32);
+        }
         if let Some(rich) = &mix.rich {
             self.render_rich(left, right, mix, rich, place, ratio);
             return;
@@ -1831,9 +1835,6 @@ impl Voice {
             [_, true, false, true] => self.render_waves::<11>(left, right, mix, place, ratio),
             [_, false, true, true] => self.render_waves::<13>(left, right, mix, place, ratio),
             [_, true, true, true] => self.render_waves::<15>(left, right, mix, place, ratio),
-        }
-        if !mix.heard[1] {
-            self.tones[1].skip(left.len() as u32);
         }
     }
 

@@ -8,7 +8,7 @@
 //! spread, the LFO and both envelopes. Then it does so again while both wheels move too,
 //! and both again with the filter on one wave and the vibrato on the other. Last, it does all that
 //! with four waves, where the filter has three of them and the vibrato has one, with 7 copies
-//! of two waves, with thin squares, and with noise.
+//! of two waves and of four, with thin squares, and with noise.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -73,6 +73,14 @@ fn main() {
             [EVERY_WAVE; 2],
             &[(COPIES, 3.0), (APART, 60.0)],
         );
+        let most = format!("{name}, 7 copies of four waves");
+        let all = [
+            (WAVE_3_STATE, WAVE_ON),
+            (WAVE_4_STATE, WAVE_ON),
+            (COPIES, 3.0),
+            (APART, 60.0),
+        ];
+        measure(&most, &notes, wheels, [15.0; 2], &all);
         let thin = format!("{name}, thin squares that move, late vibrato and variation");
         let values = [
             (WAVE_1, SQUARE),

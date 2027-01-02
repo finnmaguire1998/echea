@@ -1946,3 +1946,23 @@ fn at_0_percent_notes_do_not_differ_wherever_they_are() {
     let first = |quarters| note_at(&mut ready(&[], RATE, 4_800), quarters, 0);
     assert!(first(Some(0.0)) == first(Some(7.0)) && first(None) == first(Some(3.0)));
 }
+
+#[test]
+fn a_second_wave_keeps_its_place_beside_a_thin_square() {
+    // The thin square takes the other way of playing the waves.
+    let values = [
+        (WAVE_1, SQUARE),
+        (PULSE_WIDTH_1, 20.0),
+        (FILTER_PANEL, PANEL_REMOVED),
+    ];
+    let note = on(0, 0, 57, 100);
+    let stayed = play(&values, RATE, 128, 24_000, &[note]);
+    let off_and_on = [set(0, WAVE_2_ON, 0.0), note, set(4_800, WAVE_2_ON, WAVE_ON)];
+    let came_back = play(&values, RATE, 128, 24_000, &off_and_on);
+    // Wave 1 is a little louder and in the middle without it, until it has faded in.
+    let apart = stayed.0[19_200..]
+        .iter()
+        .zip(&came_back.0[19_200..])
+        .fold(0.0_f32, |most, (a, b)| most.max((a - b).abs()));
+    assert!(apart < 0.001, "{apart}");
+}
