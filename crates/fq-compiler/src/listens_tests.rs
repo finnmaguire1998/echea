@@ -316,3 +316,79 @@ fn edits_while_it_plays_never_fail() {
     song.apply(removed).unwrap();
     assert_eq!(play(&song), 72);
 }
+
+/// A steady, smooth tone, so that a jump in it shows.
+struct Tone(usize);
+
+impl Device for Tone {
+    fn descriptor(&self) -> std::sync::Arc<DeviceDescriptor> {
+        std::sync::Arc::new(DeviceDescriptor {
+            id: "tone".into(),
+            name: "Tone".into(),
+            kind: DeviceKind::Instrument,
+            parameters: Vec::new(),
+        })
+    }
+
+    fn prepare(&mut self, _: &ProcessConfig) {}
+
+    fn process(&mut self, context: ProcessContext<'_>) {
+        let output = context.output;
+        for (left, right) in output.left.iter_mut().zip(output.right) {
+            let turns = (self.0 % 480) as f32 / 480.0;
+            *left = 0.1 * (std::f32::consts::TAU * turns).sin();
+            *right = *left;
+            self.0 += 1;
+        }
+    }
+
+    fn reset(&mut self) {}
+
+    fn latency_samples(&self) -> u32 {
+        0
+    }
+
+    fn tail(&self) -> Tail {
+        Tail::Samples(0)
+    }
+}
+
+#[test]
+fn choosing_and_dropping_a_link_while_it_plays_never_clicks() {
+    let (mut song, bass, kick, compressor) = song();
+    // It changes nothing at 1:1, so only a jump in time can show.
+    let strength = ControlId(compressor::STRENGTH.0);
+    song.apply(Command::SetControl(compressor, strength, Some(1.0)))
+        .unwrap();
+    // The kick is late, so the bass must wait for it while the link is there.
+    add_effect(&mut song, Chain::Track(kick), "late 72");
+    let make = |_: TrackId, _: &Track| Box::new(Tone(0)) as Box<dyn Device>;
+    let mut playback = playback_with(RATE, 256, make, effects());
+    playback.band.set_solo([bass].into());
+    playback.band.play_from(0);
+    let mut sound = Vec::new();
+    let mut play = |song: &Song| {
+        for _ in 0..80 {
+            playback.band.update(song, &Sounds::default()).unwrap();
+            let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+            playback.engine.render(&mut left, &mut right);
+            sound.extend(left);
+        }
+    };
+    play(&song);
+    listen(&mut song, compressor, Some(Chain::Track(kick)));
+    play(&song);
+    listen(&mut song, compressor, None);
+    play(&song);
+    listen(&mut song, compressor, Some(Chain::Track(kick)));
+    play(&song);
+    song.apply(Command::RemoveTrack(kick)).unwrap();
+    play(&song);
+    let steps = sound[4_800..]
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs());
+    // A smooth tone never moves further than this in one sample, even while it is turned
+    // down or up.
+    let largest = steps.fold(0.0, f32::max);
+    assert!(largest < 0.005, "{largest}");
+}

@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use fq_devices::compressor;
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::device::{Device, ParameterDescriptor, ParameterId};
 use fq_engine::effect::{EffectControls, EffectNode, EffectState};
@@ -67,8 +68,10 @@ pub(crate) struct Tools<'a> {
     pub links: &'a BTreeMap<DeviceId, Chain>,
 }
 
-/// An effect that listens to another track or pad. The sound that it hears and its own sound
-/// each wait for the other, so that both left the start at the same time.
+/// For an effect that can listen to another track or pad, which is a compressor. The sound
+/// that it hears and its own sound each wait for the other, so that both left the start at the
+/// same time. The nodes are there from the start, also with nothing to listen to. So they
+/// hold the sound that they need when a link is made or dropped, and the wait can fade.
 ///
 /// ```text
 /// effect before ─ main wait ─┐
@@ -76,7 +79,8 @@ pub(crate) struct Tools<'a> {
 /// other track ─── side wait ─┘
 /// ```
 struct Key {
-    from: Chain,
+    /// `None` is its own track.
+    from: Option<Chain>,
     main: Waiting,
     side: Waiting,
 }
@@ -275,12 +279,14 @@ impl Row {
                 stops.push(stop(key.main.id, 0, input));
                 stops.push(stop(key.side.id, 0, nothing));
                 input = key.main.id;
-                links.push(Link {
-                    effect: place.node_id,
-                    main: key.main.id,
-                    side: key.side.id,
-                    from: key.from,
-                });
+                if let Some(from) = key.from {
+                    links.push(Link {
+                        effect: place.node_id,
+                        main: key.main.id,
+                        side: key.side.id,
+                        from,
+                    });
+                }
             }
             stops.push(stop(place.node_id, latency, input));
             *last = place.node_id;
@@ -471,25 +477,16 @@ impl Row {
     }
 
     /// Gives each wanted effect what it listens to. Returns whether the graph changed.
-    fn link(&mut self, wanted: &[(DeviceId, &Effect)], tools: &mut Tools<'_>) -> bool {
+    fn link(&mut self, wanted: &[(DeviceId, &Effect)], tools: &Tools<'_>) -> bool {
         let mut changed = false;
         for place in &mut self.places {
             // One that is on its way out keeps what it has until it is gone.
             if !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
                 continue;
             }
-            let from = tools.links.get(&place.id).copied();
-            if from == place.key.as_ref().map(|key| key.from) {
-                continue;
-            }
-            changed = true;
-            match (from, &mut place.key) {
-                (Some(from), Some(key)) => key.from = from,
-                (Some(from), None) => {
-                    let (main, side) = (Waiting::new(tools), Waiting::new(tools));
-                    place.key = Some(Box::new(Key { from, main, side }));
-                }
-                (None, key) => *key = None,
+            if let Some(key) = &mut place.key {
+                let from = tools.links.get(&place.id).copied();
+                changed |= std::mem::replace(&mut key.from, from) != from;
             }
         }
         changed
@@ -519,7 +516,13 @@ impl Row {
             state,
             from_plan: 0,
             starts_afresh: false,
-            key: None,
+            key: (kind == compressor::ID).then(|| {
+                Box::new(Key {
+                    from: None,
+                    main: Waiting::new(tools),
+                    side: Waiting::new(tools),
+                })
+            }),
         };
         if place.is_late() && state == EffectState::Straight {
             // The other tracks must not wait for it before the engine plays it.
