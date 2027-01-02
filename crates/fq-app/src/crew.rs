@@ -218,7 +218,24 @@ mod tests {
     #[test]
     fn a_song_plays_without_any() {
         let crew = Crew::of(0, &AudioGroup::default());
-        let (mut engine, mut control) = Engine::with_workers(64, crew.hire());
-        assert!(!has_help(&mut engine, &mut control, Duration::ZERO));
+        let workers = crew.hire();
+        assert!(workers.is_empty());
+        let (mut engine, mut control) = Engine::with_workers(64, workers);
+        struct Plays;
+        impl Node for Plays {
+            fn process(&mut self, _: &[Stereo<'_>], output: StereoMut<'_>) {
+                output.left.fill(1.0);
+                output.right.fill(1.0);
+            }
+        }
+        let graph = GraphSpec {
+            nodes: vec![(NodeId(0), vec![])],
+            output: NodeId(0),
+        };
+        let added = vec![(NodeId(0), Box::new(Plays) as Box<dyn Node>)];
+        assert!(control.submit(compile(&graph, 64).unwrap(), added).is_ok());
+        let (mut left, mut right) = ([0.0; 64], [0.0; 64]);
+        engine.render(&mut left, &mut right);
+        assert_eq!((left, right), ([1.0; 64], [1.0; 64]));
     }
 }
