@@ -107,10 +107,12 @@ pub enum Choice {
     /// The same, but it stays here too, muted.
     CopyOut,
     Remove,
+    /// For a piece of a sliced loop: carry on past its own end, or stop there.
+    PlayOn,
 }
 
 impl Choice {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Rename,
         Self::Replace,
         Self::Copy,
@@ -121,6 +123,7 @@ impl Choice {
         Self::MoveOut,
         Self::CopyOut,
         Self::Remove,
+        Self::PlayOn,
     ];
 }
 
@@ -188,6 +191,9 @@ pub struct PadFace {
     pub cut: bool,
     /// The song has no room for another track.
     pub no_room: bool,
+    /// For a piece of a sliced loop, whether it plays on past its own end. `None` for
+    /// anything else, whose menu does not ask.
+    pub plays_on: Option<bool>,
 }
 
 /// One of the sixteen.
@@ -217,6 +223,8 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
     }
     Choice::ALL
         .iter()
+        // The last is only for a piece of a loop, so that the others keep their places.
+        .filter(|choice| **choice != Choice::PlayOn || face.plays_on.is_some())
         .map(|choice| {
             let item = MenuItem::new(match choice {
                 Choice::Rename => "Rename",
@@ -231,7 +239,12 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
                 Choice::MoveOut => "Move to its own track",
                 Choice::CopyOut => "Copy to its own track",
                 Choice::Remove => "Remove",
+                Choice::PlayOn => "Play on past its end",
             });
+            let item = match choice {
+                Choice::PlayOn => item.ticked(face.plays_on == Some(true)).line_above(),
+                _ => item,
+            };
             // Why they are faint stands where a shortcut would.
             match choice {
                 // These are for one pad.

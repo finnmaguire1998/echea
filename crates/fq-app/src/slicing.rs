@@ -89,7 +89,9 @@ impl Loop {
                 let tempos = bars.map(|bars| bars * 4.0 * 60.0 / seconds.max(1e-9));
                 // The nearest as a ratio, because half as fast is as far off as twice.
                 let away = |bpm: &f64| (bpm / song_bpm).ln().abs();
-                let nearest = tempos.into_iter().min_by(|a, b| away(a).total_cmp(&away(b)));
+                let nearest = tempos
+                    .into_iter()
+                    .min_by(|a, b| away(a).total_cmp(&away(b)));
                 nearest.unwrap_or(song_bpm)
             },
             |(bpm, _)| bpm,
@@ -155,11 +157,7 @@ impl Loop {
             Zone {
                 sound: self.sound.clone(),
                 start: piece.start,
-                end: if play_on {
-                    self.sound.frames
-                } else {
-                    own_end
-                },
+                end: if play_on { self.sound.frames } else { own_end },
                 // A piece is played once, so this keeps where it stops by itself.
                 loop_start: piece.start,
                 loop_end: own_end,
@@ -199,6 +197,59 @@ fn tick_after(tick_seconds: f64, at: i64, seconds: f64) -> i64 {
     }
     let low = low.ceil();
     ideal.round().clamp(low, high.floor().max(low)) as i64
+}
+
+/// A cut and a hit this near each other are the same one.
+const SAME_SECONDS: f64 = 0.03;
+
+/// What someone has done to the cuts by hand. The others are worked out again whenever the
+/// way of cutting or the sensitivity changes, and these stay.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    added: Vec<u64>,
+    removed: Vec<u64>,
+}
+
+impl Marks {
+    /// The cuts, from those that were worked out.
+    pub fn cuts(&self, source: &Loop, worked_out: &[u64]) -> Vec<u64> {
+        let same = (SAME_SECONDS * f64::from(source.sound.sample_rate)) as u64;
+        let near = |places: &[u64], at: u64| places.iter().any(|p| p.abs_diff(at) < same);
+        let added = source.tidy(self.added.iter().copied());
+        let others = source.tidy(worked_out.iter().copied());
+        let others = others
+            .into_iter()
+            .filter(|&at| !near(&self.removed, at) && !near(&added, at));
+        // Those by hand are kept where two would be too near each other.
+        source.tidy(added.iter().copied().chain(others))
+    }
+
+    /// A place too near an end of the loop adds nothing.
+    pub fn add(&mut self, source: &Loop, at: u64) {
+        self.added.extend(source.tidy([at]));
+    }
+
+    /// Takes away the cut that is here. One that was worked out stays away.
+    pub fn remove(&mut self, cut: u64) {
+        let before = self.added.len();
+        self.added.retain(|&at| at != cut);
+        if self.added.len() == before {
+            self.removed.push(cut);
+        }
+    }
+
+    /// Moves the cut that is here. It is then one that was placed by hand.
+    pub fn shift(&mut self, source: &Loop, cut: u64, to: u64) {
+        if !source.tidy([to]).is_empty() {
+            self.remove(cut);
+            self.add(source, to);
+        }
+    }
+
+    /// Forgets which worked-out cuts were taken away, because they are worked out anew.
+    pub fn forget_removed(&mut self) {
+        self.removed.clear();
+    }
 }
 
 /// What a pad made from a piece of a loop stops at, if it is changed: at its own end or at
@@ -265,7 +316,10 @@ pub fn rack(
     let track = Track::new(info, song.new_device_id())
         .with_kind(Track::RACK)
         .with_clip(clip_id, Clip::new(ClipTimes::new(at, length)));
-    add(&mut song, Command::AddTrack(id, usize::MAX, Box::new(track)))?;
+    add(
+        &mut song,
+        Command::AddTrack(id, usize::MAX, Box::new(track)),
+    )?;
     for (i, zone) in zones.into_iter().enumerate() {
         let note = FIRST_NOTE + i as u8;
         let mut sound = Sound::default();

@@ -956,7 +956,7 @@ fn hats(song: &Song, track: TrackId, closed: PadId) -> Option<String> {
 }
 
 /// Why nothing was added.
-fn refusal_of(error: EditError) -> String {
+pub(super) fn refusal_of(error: EditError) -> String {
     match error {
         EditError::TooMuchSound => TOO_MUCH.into(),
         EditError::TooManySounds => TOO_MANY.into(),

@@ -51,7 +51,8 @@ pub fn find(sound: &[f32], rate: u32, sensitivity: f32) -> Vec<usize> {
         if near.iter().any(|&other| other > here) {
             continue;
         }
-        let mut usual = change[i.saturating_sub(around)..(i + around + 1).min(change.len())].to_vec();
+        let mut usual =
+            change[i.saturating_sub(around)..(i + around + 1).min(change.len())].to_vec();
         usual.sort_by(f64::total_cmp);
         if here - usual[usual.len() / 2] < over {
             continue;
@@ -156,8 +157,7 @@ mod tests {
 
     fn near(found: &[usize], places: &[usize]) -> bool {
         // Within 10 ms.
-        found.len() == places.len()
-            && found.iter().zip(places).all(|(a, b)| a.abs_diff(*b) <= 480)
+        found.len() == places.len() && found.iter().zip(places).all(|(a, b)| a.abs_diff(*b) <= 480)
     }
 
     #[test]

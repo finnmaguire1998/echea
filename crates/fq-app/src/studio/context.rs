@@ -80,6 +80,7 @@ enum Does {
     AddSound,
     AddPlayed,
     FindFile,
+    Slice,
     Rename,
     Mute,
     Change(Choice),
@@ -370,6 +371,8 @@ impl<O: Output> Studio<O> {
                 let split = self.split_place(under, at).is_some();
                 if self.song().sound_clip(under).is_some() {
                     menu.add("Open the wave", Does::OpenNotes, None, true);
+                    let action = Some(ActionId::SliceToPads);
+                    menu.add("Slice to pads…", Does::Slice, action, true);
                     if self.is_lost(under) {
                         menu.add(crate::wave_view::FIND, Does::FindFile, None, true);
                     }
@@ -437,6 +440,10 @@ impl<O: Output> Studio<O> {
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
                 let empty = "Duplicate without clips";
                 item(&mut menu, Choice::DuplicateEmpty, empty);
+                if self.sampler_loop(id).is_some() {
+                    let action = Some(ActionId::SliceToPads);
+                    menu.add("Slice to pads…", Does::Slice, action, true);
+                }
                 menu.line();
                 let mute = if muted { "Unmute" } else { "Mute" };
                 menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
@@ -667,6 +674,7 @@ impl<O: Output> Studio<O> {
                     }
                     Does::Loop if primary == under => self.loop_around(under),
                     Does::FindFile if primary == under => self.find_file_of(under),
+                    Does::Slice if primary == under => self.open_slicing_of_clip(under, text),
                     _ => {}
                 }
             }
@@ -697,6 +705,7 @@ impl<O: Output> Studio<O> {
                 };
                 match does {
                     Does::Rename => self.rename_in_place(place, text),
+                    Does::Slice => self.open_slicing_of_track(id, text),
                     Does::Mute => {
                         self.change_tracks(track_list::Request::Mute(place), None, text);
                     }

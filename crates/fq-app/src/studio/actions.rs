@@ -495,6 +495,7 @@ impl<O: Output> Studio<O> {
                 );
             }
             ActionId::FindSound => "Find the sound file of the clip",
+            ActionId::SliceToPads => "Slice to pads",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -699,6 +700,11 @@ impl<O: Output> Studio<O> {
                     PadChoice::Color => "Change the pad's colour".into(),
                     PadChoice::MoveOut => "Move the pad to its own track".into(),
                     PadChoice::CopyOut => "Copy the pad to its own track".into(),
+                    PadChoice::PlayOn => either(
+                        self.plays_on_chosen() == Some(true),
+                        "Stop the piece at its end",
+                        "Play the piece on past its end",
+                    ),
                     _ => "Remove the pad".into(),
                 };
             }
@@ -776,6 +782,10 @@ impl<O: Output> Studio<O> {
                 };
                 (!self.chosen_for_lock().is_empty(), reason)
             }
+            ActionId::SliceToPads => (
+                self.loop_to_slice().is_some(),
+                "Choose a sampler or a clip of sound.",
+            ),
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
                 (lost, "Choose a missing or damaged clip.")
@@ -847,6 +857,10 @@ impl<O: Output> Studio<O> {
             ActionId::Pad(PadChoice::Paste) if self.copied_pad.is_none() => {
                 (false, "Copy a pad first.")
             }
+            ActionId::Pad(PadChoice::PlayOn) => (
+                self.plays_on_chosen().is_some(),
+                "Choose a piece of a sliced loop.",
+            ),
             ActionId::Pad(_) => (self.sound_panel.pad().is_some(), "Choose a pad first."),
             ActionId::MovePad(way) => match self.sound_panel.pad() {
                 Some(pad) => (
@@ -1310,7 +1324,7 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        if self.shell().is_feedback_open() || self.shell().is_check_open() {
+        if self.is_covered() {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1523,6 +1537,10 @@ impl<O: Output> Studio<O> {
                 self.split_clips(&chosen);
             }
             ActionId::FindSound => self.find_file(),
+            ActionId::SliceToPads => {
+                self.open_slicing(text);
+                return true;
+            }
             ActionId::StartEmpty => self.start_empty(text),
             ActionId::Find => {
                 if self.shell().is_finder_open() {

@@ -33,7 +33,11 @@ const LOOPS: [(&str, f64, &[Line]); 5] = [
     (
         "four to the floor",
         124.0,
-        &[(KICK, &[0, 4, 8, 12]), (CLAP, &[4, 12]), (OPEN, &[2, 6, 10, 14])],
+        &[
+            (KICK, &[0, 4, 8, 12]),
+            (CLAP, &[4, 12]),
+            (OPEN, &[2, 6, 10, 14]),
+        ],
     ),
     (
         "sixteenths",
@@ -56,7 +60,11 @@ const LOOPS: [(&str, f64, &[Line]); 5] = [
     (
         "toms",
         110.0,
-        &[(KICK, &[0, 6]), (TOM, &[2, 3, 9, 11, 13, 14]), (SNARE, &[8])],
+        &[
+            (KICK, &[0, 6]),
+            (TOM, &[2, 3, 9, 11, 13, 14]),
+            (SNARE, &[8]),
+        ],
     ),
 ];
 
@@ -95,17 +103,13 @@ fn played(bpm: f64, lines: &[Line]) -> (Vec<f32>, Vec<usize>) {
     places.sort_unstable();
     places.dedup();
     let frames = (tempo.seconds(bar_start(1)) * f64::from(RATE)) as usize;
-    let (left, right) = render_offline(
-        &song,
-        &Sounds::default(),
-        0,
-        instrument,
-        RATE,
-        256,
-        frames,
-    )
-    .expect("the song can be rendered");
-    let mono = left.iter().zip(&right).map(|(l, r)| (l + r) / 2.0).collect();
+    let (left, right) = render_offline(&song, &Sounds::default(), 0, instrument, RATE, 256, frames)
+        .expect("the song can be rendered");
+    let mono = left
+        .iter()
+        .zip(&right)
+        .map(|(l, r)| (l + r) / 2.0)
+        .collect();
     (mono, places)
 }
 

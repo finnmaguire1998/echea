@@ -141,6 +141,7 @@ pub struct Parts {
     pub packs: WidgetId,
     /// The list of what may be wrong before an export, which covers everything too.
     pub check: WidgetId,
+    pub slice: WidgetId,
     /// The words in the full window, which cover everything too.
     pub words_full: WidgetId,
 }
@@ -170,6 +171,7 @@ pub struct Shell {
     finder_open: bool,
     packs_open: bool,
     check_open: bool,
+    slice_open: bool,
     feedback_open: bool,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
@@ -205,6 +207,7 @@ impl Shell {
             finder_open: false,
             packs_open: false,
             check_open: false,
+            slice_open: false,
             feedback_open: false,
             words_full: false,
             instruments_open: true,
@@ -252,6 +255,15 @@ impl Shell {
 
     pub fn set_check_open(&mut self, open: bool) {
         self.check_open = open;
+    }
+
+    /// Whether `Parts::slice` covers everything.
+    pub fn is_slice_open(&self) -> bool {
+        self.slice_open
+    }
+
+    pub fn set_slice_open(&mut self, open: bool) {
+        self.slice_open = open;
     }
 
     /// Whether `Parts::finder` covers everything.
@@ -712,6 +724,10 @@ impl Widget for Shell {
             if self.check_open {
                 ctx.layout_child(parts.check, max);
                 ctx.place_child(parts.check, 0.0, 0.0);
+            }
+            if self.slice_open {
+                ctx.layout_child(parts.slice, max);
+                ctx.place_child(parts.slice, 0.0, 0.0);
             }
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);

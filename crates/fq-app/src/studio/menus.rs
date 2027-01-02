@@ -29,7 +29,7 @@ impl<O: Output> Studio<O> {
     /// Whether choosing this from the menu bar would do anything.
     pub(super) fn can_choose(&mut self, action: ActionId) -> bool {
         // Only what changes the message.
-        if self.shell().is_feedback_open() || self.shell().is_check_open() {
+        if self.is_covered() {
             return edits_text(action);
         }
         if !self.words_allow(action) {
@@ -60,7 +60,7 @@ impl<O: Output> Studio<O> {
             modifiers: Default::default(),
             repeat: false,
         };
-        if self.shell().is_feedback_open() || self.shell().is_check_open() {
+        if self.is_covered() {
             // The message knows the usual keys, whatever people chose.
             let usual = menu_bar::key_press(action, true, &Shortcuts::default());
             let press = usual.filter(|_| edits_text(action));

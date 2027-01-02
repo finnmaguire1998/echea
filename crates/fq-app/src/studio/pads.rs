@@ -368,6 +368,39 @@ impl<O: Output> Studio<O> {
         Ok(())
     }
 
+    /// Whether the chosen pad plays on past its own end, if it is a piece of a loop.
+    pub(super) fn plays_on_chosen(&self) -> Option<bool> {
+        let zone = self.song().pad(self.sound_panel.pad()?)?.zone()?;
+        crate::slicing::other_end(zone)?;
+        Some(zone.end == zone.sound.frames)
+    }
+
+    /// Makes the pieces of a loop that are chosen play on past their own ends, or stop at
+    /// them, as the one that was asked is to do.
+    fn toggle_play_on(&mut self, asked: PadId, pads: &[PadId]) {
+        let song = self.song();
+        let plays_on = |id| {
+            let zone = song.pad(id)?.zone()?;
+            crate::slicing::other_end(zone)?;
+            Some((zone, zone.end == zone.sound.frames))
+        };
+        let Some((_, was)) = plays_on(asked) else {
+            return;
+        };
+        let commands = pads.iter().filter_map(|&id| {
+            let (zone, on) = plays_on(id)?;
+            if on != was {
+                return None;
+            }
+            let mut new = zone.clone();
+            new.end = crate::slicing::other_end(zone)?;
+            let device = song.pad(id)?.instrument().0;
+            Some(Command::SetZone(device, Some(Box::new(new))))
+        });
+        let commands = commands.collect();
+        self.one_step(commands);
+    }
+
     pub(super) fn do_to_pad(&mut self, pad: PadId, choice: Choice, text: &mut TextSystem) {
         let Some(info) = self.song().pad(pad).map(|pad| pad.info().clone()) else {
             return;
@@ -381,6 +414,7 @@ impl<O: Output> Studio<O> {
                 | Choice::Remove
                 | Choice::Copy
                 | Choice::Paste
+                | Choice::PlayOn
         );
         // The menu of the menu bar can ask for one of these while several are chosen.
         if for_one && pads.len() > 1 {
@@ -414,6 +448,7 @@ impl<O: Output> Studio<O> {
                 new.muted = !info.muted;
             }
             Choice::Solo => return self.toggle_solo_of(&pads),
+            Choice::PlayOn => return self.toggle_play_on(pad, &pads),
             Choice::MoveOut => return self.pad_to_own_track(pad, false, text),
             Choice::CopyOut => return self.pad_to_own_track(pad, true, text),
             Choice::Remove => return self.remove_pads(&pads),

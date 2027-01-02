@@ -78,12 +78,13 @@ mod reshape_panel;
 mod route_map;
 mod row_height;
 mod shell;
-mod soften_panel;
-mod song_area;
-mod song_check;
+mod slice_window;
 mod slicing;
 #[cfg(test)]
 mod slicing_hits_tests;
+mod soften_panel;
+mod song_area;
+mod song_check;
 mod sound;
 mod sound_history;
 mod sound_panel;

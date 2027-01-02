@@ -255,6 +255,8 @@ pub enum ActionId {
     LockClips,
     /// Choose the file of a clip of sound that is missing or damaged.
     FindSound,
+    /// Cut the chosen loop into pieces on the pads of a drum rack.
+    SliceToPads,
     /// With this type of instrument.
     AddTrack(&'static str),
     /// Choose sound files, and put each in the song on a sound track.
@@ -366,6 +368,7 @@ pub fn all() -> Vec<ActionId> {
         SplitClips,
         LockClips,
         FindSound,
+        SliceToPads,
         Export,
         ShareLast,
         CheckSong,
@@ -509,6 +512,7 @@ pub fn all() -> Vec<ActionId> {
         PadChoice::MoveOut,
         PadChoice::CopyOut,
         PadChoice::Remove,
+        PadChoice::PlayOn,
     ];
     all.extend(pad.map(Pad));
     all.extend(Way::ALL.map(MovePad));
@@ -559,6 +563,7 @@ impl ActionId {
             Self::SplitClips => "clip.split",
             Self::LockClips => "clip.lock",
             Self::FindSound => "clip.find_file",
+            Self::SliceToPads => "clip.slice_to_pads",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::CheckSong => "song.check",
@@ -712,6 +717,7 @@ impl ActionId {
                 PadChoice::MoveOut => "pads.to_track",
                 PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
+                PadChoice::PlayOn => "pads.play_on",
                 // It is the same as `ReplaceSound`.
                 PadChoice::Rename | PadChoice::Replace => return None,
             },
@@ -771,6 +777,7 @@ impl ActionId {
             | Self::SplitClips
             | Self::LockClips
             | Self::FindSound
+            | Self::SliceToPads
             | Self::Export
             | Self::ShareLast
             | Self::CheckSong
@@ -897,6 +904,7 @@ impl ActionId {
             Self::SplitClips => "cut divide",
             Self::LockClips => "unlock protect padlock part",
             Self::FindSound => "missing damaged relink wave",
+            Self::SliceToPads => "chop break beat drum rack cut hits loop",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::CheckSong => "export problems mistakes muted solo missing",
@@ -1626,6 +1634,7 @@ mod tests {
             "clip.split",
             "clip.lock",
             "clip.find_file",
+            "clip.slice_to_pads",
             "song.export",
             "song.share_last",
             "song.check",
@@ -1883,6 +1892,7 @@ mod tests {
                 "to_track",
                 "copy_to_track",
                 "remove",
+                "play_on",
                 "move_left",
                 "move_right",
                 "move_up",

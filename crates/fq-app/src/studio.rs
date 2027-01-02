@@ -64,6 +64,7 @@ use crate::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
+    slice_window::SliceWindow,
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
@@ -86,6 +87,7 @@ mod checking;
 mod chord_tests;
 mod context;
 mod share;
+mod slicing;
 pub use share::Share;
 mod dropping;
 mod effect_drag;
@@ -284,6 +286,7 @@ struct Ids {
     /// The window of sound packs.
     packs: WidgetId,
     check: WidgetId,
+    slice: WidgetId,
 }
 
 impl Ids {
@@ -362,6 +365,7 @@ impl Ids {
             feedback: self.feedback,
             packs: self.packs,
             check: self.check,
+            slice: self.slice,
             words_full: self.words_full,
         }
     }
@@ -425,6 +429,8 @@ pub struct Studio<O> {
     mixer_drag: Option<mixer_effects::Held>,
     check_window: CheckWindow,
     checking: Option<checking::Checking>,
+    slice_window: SliceWindow,
+    slicing: Option<slicing::Slicing>,
     /// Where the song first went over full level when it was last played.
     over_at: Option<i64>,
     /// The songs whose muted tracks are not mentioned before an export.
@@ -575,6 +581,7 @@ impl<O: Output> Studio<O> {
         let mut rail = None;
         let mut pack_window = None;
         let mut check_window = None;
+        let mut slice_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -685,6 +692,7 @@ impl<O: Output> Studio<O> {
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
             check: check_window.insert(CheckWindow::new(&mut tree, root)).id(),
+            slice: slice_window.insert(SliceWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
             words_full: {
                 let panel = words_panel.expect("the panel was just added");
@@ -735,6 +743,8 @@ impl<O: Output> Studio<O> {
             mixer_drag: None,
             check_window: check_window.expect("the window was just added"),
             checking: None,
+            slice_window: slice_window.expect("the window was just added"),
+            slicing: None,
             over_at: None,
             unmentioned: muted_file::load(folder),
             option_held: false,
@@ -1180,6 +1190,11 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.check_window.asked(id, &action) {
                 self.follow_check_window(asked, text);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.slice_window.asked(&self.tree, id, &action) {
+                self.follow_slice_window(asked, text);
                 redraw = true;
                 continue;
             }
@@ -2153,6 +2168,7 @@ impl<O: Output> Studio<O> {
         self.mixer.clear_peaks(&mut self.tree);
         self.over_at = None;
         self.close_check();
+        self.close_slicing();
         self.choose_first();
         self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
@@ -3350,6 +3366,8 @@ mod set_take_tests;
 mod share_tests;
 #[cfg(test)]
 mod shortcut_tests;
+#[cfg(test)]
+mod slice_tests;
 #[cfg(test)]
 mod soften_tests;
 #[cfg(test)]

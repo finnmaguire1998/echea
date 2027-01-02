@@ -283,6 +283,10 @@ fn check_every_button(t: &mut Test) {
     left_out.extend(t.studio.pack_window.buttons());
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
+    // What the slicing window asks only means something while it is open.
+    let slicing = t.studio.slice_window();
+    left_out.extend([slicing.method, slicing.ending]);
+    left_out.extend([slicing.close, slicing.slice]);
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);

@@ -56,10 +56,7 @@ fn song(bpm: f64) -> Song {
     let range = song.loop_range();
     let off = LoopRange { on: false, ..range };
     let tempo = Tempo::new(bpm).expect("a good tempo");
-    for command in [
-        Command::SetTempo(tempo),
-        Command::SetLoop(off),
-    ] {
+    for command in [Command::SetTempo(tempo), Command::SetLoop(off)] {
         song.apply(command).expect("a good edit");
     }
     song
@@ -76,7 +73,9 @@ fn as_it_was(bpm: f64, source: &Loop, at: i64) -> Song {
     let mut song = song(bpm);
     let (id, clip) = (song.new_track_id(), song.new_clip_id());
     let mut sound = Sound::default();
-    sound.set_control(OWN_PITCH, Some(48.0)).expect("one control");
+    sound
+        .set_control(OWN_PITCH, Some(48.0))
+        .expect("one control");
     let mut zone = Zone::whole(source.sound.clone());
     (zone.start, zone.end) = (source.region.start, source.region.end);
     let track = Track::new(song.new_track_info(), song.new_device_id())
@@ -184,7 +183,10 @@ fn cuts_are_at_each_beat_half_quarter_or_equal_part() {
     assert_eq!(one_bar.cuts(Method::Beat, 120.0), [24_000, 48_000, 72_000]);
     assert_eq!(one_bar.cuts(Method::HalfBeat, 120.0).len(), 7);
     assert_eq!(one_bar.cuts(Method::QuarterBeat, 120.0).len(), 15);
-    assert_eq!(one_bar.cuts(Method::Equal(4), 77.0), [24_000, 48_000, 72_000]);
+    assert_eq!(
+        one_bar.cuts(Method::Equal(4), 77.0),
+        [24_000, 48_000, 72_000]
+    );
     assert!(one_bar.cuts(Method::Hits, 120.0).is_empty());
     assert_eq!(one_bar.pieces(&[48_000]), [0..48_000, 48_000..96_000]);
 }
@@ -223,7 +225,10 @@ fn a_piece_stops_at_its_own_end_or_plays_on() {
     // The last piece has nothing to play on to.
     assert_eq!(other_end(&own[1]), None);
     // Nor is a whole sound a piece.
-    assert_eq!(other_end(&Zone::whole(file("Loop.wav", RATE, 96_000))), None);
+    assert_eq!(
+        other_end(&Zone::whole(file("Loop.wav", RATE, 96_000))),
+        None
+    );
 }
 
 #[test]
@@ -257,4 +262,38 @@ fn more_pieces_than_pads_are_refused() {
     assert!(cuts.len() >= MOST);
     let refused = rack(&song(200.0), (&source, &cuts, false), 0, LEVELS);
     assert_eq!(refused.err(), Some(EditError::TooManyPads));
+}
+
+#[test]
+fn cuts_placed_by_hand_stay_when_the_others_change() {
+    let source = whole("Loop.wav", RATE, 96_000);
+    let mut marks = Marks::default();
+    marks.add(&source, 32_000);
+    assert_eq!(
+        marks.cuts(&source, &[24_000, 48_000]),
+        [24_000, 32_000, 48_000]
+    );
+    assert_eq!(marks.cuts(&source, &[72_000]), [32_000, 72_000]);
+    // One beside a hand-placed cut gives way to it.
+    assert_eq!(marks.cuts(&source, &[32_800]), [32_000]);
+    assert_eq!(marks.cuts(&source, &[]), [32_000]);
+}
+
+#[test]
+fn a_cut_can_be_taken_away_or_moved() {
+    let source = whole("Loop.wav", RATE, 96_000);
+    let auto = [24_000, 48_000];
+    let mut marks = Marks::default();
+    marks.remove(24_000);
+    assert_eq!(marks.cuts(&source, &auto), [48_000]);
+    // It does not come back when it is found a little elsewhere.
+    assert_eq!(marks.cuts(&source, &[24_480, 48_000]), [48_000]);
+    marks.shift(&source, 48_000, 64_000);
+    assert_eq!(marks.cuts(&source, &auto), [64_000]);
+    marks.shift(&source, 64_000, 72_000);
+    assert_eq!(marks.cuts(&source, &auto), [72_000]);
+    marks.remove(72_000);
+    assert!(marks.cuts(&source, &auto).is_empty());
+    marks.forget_removed();
+    assert_eq!(marks.cuts(&source, &auto), auto);
 }

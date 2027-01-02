@@ -1019,6 +1019,10 @@ impl SoundPanel {
                     cut: !info.cut_by.is_empty(),
                     no_room,
                     can_paste: self.pad_copied,
+                    plays_on: pad.zone().and_then(|zone| {
+                        crate::slicing::other_end(zone)?;
+                        Some(zone.end == zone.sound.frames)
+                    }),
                 }
             });
             let widget = tree.get_mut::<crate::pads::DrumPad>(id);
