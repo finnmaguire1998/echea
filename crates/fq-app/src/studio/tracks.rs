@@ -94,7 +94,7 @@ fn copy_name(song: &Song, name: &str) -> String {
 }
 
 /// The name with a number after it, cut so that both fit.
-pub(super) fn numbered(name: &str, number: u64) -> String {
+pub(crate) fn numbered(name: &str, number: u64) -> String {
     let number = format!(" {number}");
     let room = TrackInfo::MOST_NAME - number.len();
     let start: String = name.chars().take(room).collect();
@@ -102,7 +102,7 @@ pub(super) fn numbered(name: &str, number: u64) -> String {
 }
 
 /// This name, or with the first number from 2 that no track has.
-pub(super) fn free_name(song: &Song, name: &str) -> String {
+pub(crate) fn free_name(song: &Song, name: &str) -> String {
     let numbered = (2..).map(|number| numbered(name, number));
     let mut names = std::iter::once(name.to_owned()).chain(numbered);
     let is_free = |name: &String| song.tracks().all(|(_, track)| track.info().name != *name);

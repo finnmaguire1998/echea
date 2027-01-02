@@ -81,6 +81,7 @@ mod shell;
 mod soften_panel;
 mod song_area;
 mod song_check;
+mod slicing;
 mod sound;
 mod sound_history;
 mod sound_panel;

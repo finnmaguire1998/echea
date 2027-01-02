@@ -130,7 +130,7 @@ mod soloing;
 mod sound_clips;
 #[cfg(test)]
 mod start_tests;
-mod tracks;
+pub(crate) mod tracks;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;
