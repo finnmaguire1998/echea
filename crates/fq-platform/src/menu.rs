@@ -65,7 +65,7 @@ pub enum SystemItem {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::{ffi::c_void, ptr::NonNull};
+    use std::{cell::OnceCell, ffi::c_void, ptr::NonNull};
 
     use objc2::{
         ClassType, DeclaredClass, declare_class, msg_send_id,
@@ -83,6 +83,14 @@ mod macos {
     };
 
     use super::{Item, Menu, MenuKeys, SystemItem};
+    use crate::about_window::About;
+
+    struct Chosen {
+        /// Gets the id of a choice.
+        choice: Box<dyn Fn(usize)>,
+        /// What the app says about itself, if that is more than macOS knows.
+        about: OnceCell<About>,
+    }
 
     declare_class!(
         /// Hears which item was chosen.
@@ -97,17 +105,24 @@ mod macos {
         }
 
         impl DeclaredClass for Chooser {
-            type Ivars = Box<dyn Fn(usize)>;
+            type Ivars = Chosen;
         }
 
-        // SAFETY: The signature is the one that AppKit uses for actions.
+        // SAFETY: The signatures are the ones that AppKit uses for actions.
         unsafe impl Chooser {
             #[method(choose:)]
             fn choose(&self, item: &NSMenuItem) {
                 // SAFETY: Reading a number on the main thread has no conditions.
                 let id = unsafe { item.tag() };
                 if let Ok(id) = usize::try_from(id) {
-                    (self.ivars())(id);
+                    (self.ivars().choice)(id);
+                }
+            }
+
+            #[method(showAbout:)]
+            fn show_about(&self, _: &NSMenuItem) {
+                if let Some(about) = self.ivars().about.get() {
+                    about.show(MainThreadMarker::from(self));
                 }
             }
         }
@@ -176,7 +191,10 @@ mod macos {
             // SAFETY: The caller promises that this is a live view.
             let view: &NSView = unsafe { view.cast().as_ref() };
             let window = view.window()?;
-            let chooser = main.alloc::<Chooser>().set_ivars(Box::new(chosen));
+            let chooser = main.alloc::<Chooser>().set_ivars(Chosen {
+                choice: Box::new(chosen),
+                about: OnceCell::new(),
+            });
             // SAFETY: This is how `NSObject` is made.
             let chooser = unsafe { msg_send_id![super(chooser), init] };
             leave_out_extras(main);
@@ -187,6 +205,12 @@ mod macos {
                 shown: Vec::new(),
                 main,
             })
+        }
+
+        /// Has the About window say this. Otherwise it says what macOS knows about the app.
+        /// Only the first time counts, and only before [`show`](Self::show).
+        pub fn set_about(&mut self, about: About) {
+            let _ = self.chooser.ivars().about.set(about);
         }
 
         /// Shows these menus. It only touches the items that changed, so it is cheap to
@@ -303,7 +327,14 @@ mod macos {
             match item {
                 SystemItem::About => {
                     let name = format!("About {}", self.app);
-                    self.named(&name, sel!(orderFrontStandardAboutPanel:), None)
+                    if self.chooser.ivars().about.get().is_none() {
+                        return self.named(&name, sel!(orderFrontStandardAboutPanel:), None);
+                    }
+                    let made = self.named(&name, sel!(showAbout:), None);
+                    // SAFETY: We are on the main thread, the target has this action, and an
+                    // item forgets its target when the target goes away.
+                    unsafe { made.setTarget(Some(&self.chooser)) };
+                    made
                 }
                 SystemItem::Hide => {
                     self.named(&format!("Hide {}", self.app), sel!(hide:), key('h'))

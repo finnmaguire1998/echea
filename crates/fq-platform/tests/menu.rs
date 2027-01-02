@@ -8,20 +8,27 @@ fn main() {}
 fn main() {
     macos::menus_show_keys_but_leave_them_to_the_app();
     println!("the menus show keys, and leave them to the app");
+    macos::about_says_what_the_app_gave_it();
+    println!("About says what the app gave it, in one window");
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
     use std::{cell::RefCell, ptr::NonNull, rc::Rc};
 
-    use fq_platform::menu::{Item, Menu, MenuBar, MenuKeys, SystemItem};
-    use objc2::rc::Retained;
+    use fq_platform::{
+        about_window::About,
+        menu::{Item, Menu, MenuBar, MenuKeys, SystemItem},
+    };
+    use objc2::{ClassType, rc::Retained};
     use objc2_app_kit::{
-        NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
-        NSMenuItem, NSWindow, NSWindowStyleMask,
+        NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType,
+        NSLinkAttributeName, NSMenu, NSMenuItem, NSTextField, NSTextView, NSView, NSWindow,
+        NSWindowStyleMask,
     };
     use objc2_foundation::{
-        MainThreadMarker, NSCopying, NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString,
+        MainThreadMarker, NSCopying, NSDate, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSSize,
+        NSString, NSURL,
     };
 
     fn window(main: MainThreadMarker) -> Retained<NSWindow> {
@@ -239,5 +246,97 @@ mod macos {
             assert_ne!(edit.itemAtIndex(2).as_ref(), Some(&paste));
             assert!(edit.itemAtIndex(2).expect("Paste").isEnabled());
         }
+    }
+
+    /// All the text in a view, and the address of each link.
+    fn read(view: &NSView, text: &mut String, links: &mut Vec<String>) {
+        // SAFETY: We are on the main thread, and each cast follows a check of the class.
+        unsafe {
+            if view.is_kind_of::<NSTextField>() {
+                let field: Retained<NSTextField> = Retained::cast(view.retain());
+                text.push_str(&field.stringValue().to_string());
+                text.push('\n');
+            } else if view.is_kind_of::<NSTextView>() {
+                let words: Retained<NSTextView> = Retained::cast(view.retain());
+                text.push_str(&words.string().to_string());
+                text.push('\n');
+                let storage = words.textStorage().expect("the text");
+                for place in 0..storage.length() {
+                    let link = storage.attribute_atIndex_effectiveRange(
+                        NSLinkAttributeName,
+                        place,
+                        std::ptr::null_mut(),
+                    );
+                    let Some(link) = link else { continue };
+                    let link: Retained<NSURL> = Retained::cast(link);
+                    let link = link.absoluteString().expect("an address").to_string();
+                    if links.last() != Some(&link) {
+                        links.push(link);
+                    }
+                }
+            }
+            for inside in &view.subviews() {
+                read(inside, text, links);
+            }
+        }
+    }
+
+    pub fn about_says_what_the_app_gave_it() {
+        let main = MainThreadMarker::new().expect("this test runs on the main thread");
+        let app = NSApplication::sharedApplication(main);
+        let window = window(main);
+        let view = window.contentView().expect("a view");
+        // SAFETY: The view and its window are alive.
+        let bar = unsafe { MenuBar::new(NonNull::from(&*view).cast(), "Echea", |_| {}) };
+        let mut bar = bar.expect("the view has a window");
+        let link = |name: &str, to: &str| (name.to_owned(), to.to_owned());
+        bar.set_about(About {
+            name: "Echea".into(),
+            version: "1.2.3".into(),
+            build: "abc1234".into(),
+            line: "What the app is.".into(),
+            links: vec![
+                link("One", "https://example.com/one"),
+                link("Two", "https://example.com/two"),
+            ],
+            small_print: "The small print.".into(),
+        });
+        bar.show(menus(true));
+        // SAFETY: We are on the main thread, for everything here.
+        let panels = unsafe {
+            let bar = app.mainMenu().expect("a menu bar");
+            let menu = bar.itemAtIndex(0).and_then(|item| item.submenu());
+            let menu = menu.expect("the app's own menu");
+            menu.update();
+            assert_eq!(names(&menu), [("About Echea".to_owned(), true)]);
+            // The second time brings the same window to the front.
+            menu.performActionForItemAtIndex(0);
+            menu.performActionForItemAtIndex(0);
+            let windows = app.windows();
+            let panels = windows.iter().filter(|window| window.isVisible());
+            panels.map(|panel| panel.retain()).collect::<Vec<_>>()
+        };
+        assert_eq!(panels.len(), 1);
+        let (mut text, mut links) = (String::new(), Vec::new());
+        read(
+            &panels[0].contentView().expect("a view"),
+            &mut text,
+            &mut links,
+        );
+        println!("About: {text:?} {links:?}");
+        for part in [
+            "Echea",
+            "1.2.3 (abc1234)",
+            "What the app is.",
+            "One\u{2003}Two",
+            "The small print.",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        assert_eq!(
+            links,
+            ["https://example.com/one", "https://example.com/two"]
+        );
+        panels[0].close();
     }
 }
