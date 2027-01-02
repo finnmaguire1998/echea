@@ -109,6 +109,8 @@ use std::{
 };
 
 use fq_gfx::{Frame, Rect, Scene, TextSystem, WindowRenderer};
+#[cfg(target_os = "macos")]
+use fq_platform::promise;
 use fq_platform::{
     audio::SystemOutput,
     clock,
@@ -182,6 +184,9 @@ enum Message {
     Close,
     /// Listening to MIDI keyboards has started, or could not.
     Midi(Result<Box<dyn MidiInput + Send>, MidiError>),
+    /// Something that may be a promise of files is dragged over a window.
+    #[cfg(target_os = "macos")]
+    Promise(Place, promise::Drag),
 }
 
 struct App {
@@ -261,6 +266,8 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         self.watch_typing(&window);
+        #[cfg(target_os = "macos")]
+        self.watch_promises(&window, Place::Main);
         // Before the first frame, so that it is not in the other theme.
         if self.studio.follows_mac() {
             self.follows_mac = true;
@@ -311,6 +318,61 @@ impl App {
         // Waking only fails when the app is closing.
         let wake = move || drop(messages.send_event(Message::Text));
         self.typing.watch(window, wake);
+    }
+
+    /// Takes recordings that are dragged over a window from an app that makes each file only
+    /// once it is let go.
+    #[cfg(target_os = "macos")]
+    fn watch_promises(&self, window: &Window, place: Place) {
+        let Some(view) = fq_window::view(window) else {
+            return;
+        };
+        let messages = self.messages.clone();
+        // This only fails when the app is closing.
+        let hear = move |drag| drop(messages.send_event(Message::Promise(place, drag)));
+        // SAFETY: The view was just taken from a live `winit` window.
+        unsafe { promise::watch(view, hear) };
+    }
+
+    /// Follows such a drag, as `window_event` follows one from the Finder.
+    #[cfg(target_os = "macos")]
+    fn promised(&mut self, place: Place, drag: promise::Drag) -> bool {
+        use promise::Drag;
+        match drag {
+            Drag::Over { paths, promised } => {
+                self.files_in = place;
+                if promised {
+                    self.studio.hover_promise(paths);
+                } else {
+                    for path in paths {
+                        self.studio.hover_file(path);
+                    }
+                }
+            }
+            // The next frame asks where the pointer is.
+            Drag::Moved => {}
+            Drag::Left => return self.studio.leave_files(),
+            Drag::Files(paths) => {
+                self.files_in = place;
+                self.studio.drop_files(paths, self.files_at());
+                self.to_the_front(place);
+            }
+            Drag::Promised { id, names, folder } => {
+                self.files_in = place;
+                let at = self.files_at();
+                self.studio.drop_promise(id, names, folder, at);
+                self.to_the_front(place);
+            }
+            Drag::Fetched { id, file } => self.studio.promise_fetched(id, file),
+        }
+        true
+    }
+
+    /// The other app is still in front after a drop, and the letters should play this one.
+    fn to_the_front(&self, place: Place) {
+        if let Some(pane) = self.pane(place) {
+            pane.window.focus_window();
+        }
     }
 
     /// Lets a window follow the Mac again, and hears from it whether that is dark.
@@ -441,6 +503,8 @@ impl App {
         let gpu = gpu.beside(Arc::clone(&window), size.width, size.height)?;
         #[cfg(target_os = "macos")]
         self.watch_typing(&window);
+        #[cfg(target_os = "macos")]
+        self.watch_promises(&window, place);
         window.set_visible(true);
         window.request_redraw();
         self.panes.push(Pane::new(place, window, gpu));
@@ -568,10 +632,7 @@ impl App {
             return;
         };
         self.studio.drop_files(paths, at);
-        if let Some(pane) = self.pane(self.files_in) {
-            // The other app is still in front, and the letters should play this one.
-            pane.window.focus_window();
-        }
+        self.to_the_front(self.files_in);
         self.show_change();
     }
 
@@ -1124,6 +1185,8 @@ impl ApplicationHandler<Message> for App {
                 let input = input.map(|input| input as Box<dyn MidiInput>);
                 self.studio.midi_started(input)
             }
+            #[cfg(target_os = "macos")]
+            Message::Promise(place, drag) => self.promised(place, drag),
         };
         if redraw {
             self.show_change();

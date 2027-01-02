@@ -122,6 +122,9 @@ mod pads;
 mod panel;
 mod pasting;
 mod popping;
+// Only the Mac hears of a promise.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+mod promised;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
@@ -379,6 +382,7 @@ pub struct Studio<O> {
     windows: Windows,
     clipboard: Box<dyn Clipboard>,
     pasting: pasting::Pasting,
+    promised: promised::Promised,
     /// Why copying or pasting last failed, until the next key or click.
     clipboard_error: Option<String>,
     /// Why the last edit to the notes did not do all that was asked, until the next key or
@@ -703,6 +707,7 @@ impl<O: Output> Studio<O> {
             folder: folder.map(Path::to_path_buf),
             clipboard: Box::new(clipboard),
             pasting: Default::default(),
+            promised: Default::default(),
             clipboard_error: None,
             note_message: None,
             reading_clips: Vec::new(),
@@ -1026,6 +1031,15 @@ impl<O: Output> Studio<O> {
         if escaped && self.from_keyboard.is_waiting() {
             // Only the wait for a knob ends.
             self.from_keyboard.stop_waiting();
+            self.refresh();
+            return true;
+        }
+        if escaped
+            && self.promised.is_waiting()
+            && self.tree.popup().is_none()
+            && !self.is_in_text()
+        {
+            self.stop_fetching();
             self.refresh();
             return true;
         }
@@ -1496,6 +1510,7 @@ impl<O: Output> Studio<O> {
         self.keyboards.stop();
         self.settle_playing(text);
         self.files.close(self.history.song());
+        self.promised.empty_all();
         // This cancels it. The song comes first, because it matters more.
         self.export_wait = None;
         self.export = None;
@@ -2110,6 +2125,7 @@ impl<O: Output> Studio<O> {
         self.show_reshape_panel(false);
         self.loader
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
+        self.promised.stop();
         self.forget_preview();
         self.sound.start_another_song();
         // It may have an effect with the same id, whose picture is of the old song.
@@ -2601,6 +2617,7 @@ impl<O: Output> Studio<O> {
         let export = progress.or(waiting).or(exported);
         let reading = self.loader.reading();
         let reading = reading.map(|name| format!("Reading “{}”…", crate::drop::short(&name)));
+        let reading = reading.or_else(|| self.promised.message());
         let roll = self.roll();
         let (drums, hidden) = (roll.is_drums(), roll.hidden());
         let range = self.keys().range();
@@ -3293,6 +3310,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod promised_tests;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]

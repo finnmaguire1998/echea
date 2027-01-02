@@ -41,6 +41,8 @@ pub struct Hovering {
     /// `None` until the window says.
     point: Option<[f32; 2]>,
     sign: Option<Sign>,
+    /// They are only names yet: see [`super::promised`].
+    pub(super) promised: bool,
 }
 
 /// A track or pad that an export leaves out, because its sound cannot be played.
@@ -220,6 +222,7 @@ impl<O: Output> Studio<O> {
         let files = files.as_ref().unwrap_or(&hovering.files);
         let (mut plan, mut label) = drop::plan(self.song(), files, over, can_keep);
         if matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..))
+            && !hovering.promised
             && let Some(why) = self.why_too_much(&files.paths)
         {
             (plan, label) = (Plan::Nothing, why);
@@ -227,7 +230,7 @@ impl<O: Output> Studio<O> {
         if let Plan::Clip(..) | Plan::SoundTracks(..) = plan {
             // Until a file has been read, whether it fits and how long it is are not known.
             let unread = |path: &PathBuf| self.loader.length(path).is_none();
-            if files.paths.iter().any(unread) {
+            if !hovering.promised && files.paths.iter().any(unread) {
                 label = format!("{label}, if it fits · Reading…");
             }
             self.show_clip_outline(&plan, label, &mut hovering, text);
@@ -290,8 +293,8 @@ impl<O: Output> Studio<O> {
         let mut outlines = Vec::new();
         for (down, path) in hovering.files.paths.iter().enumerate() {
             // Until it is known, a bar.
-            let seconds = self.loader.length(path);
-            let ticks = seconds.map_or(fq_time::bar_start(1), |seconds| {
+            let seconds = (!hovering.promised).then(|| self.loader.length(path));
+            let ticks = seconds.flatten().map_or(fq_time::bar_start(1), |seconds| {
                 (seconds / tempo.samples_per_tick(1.0).max(f64::MIN_POSITIVE)).ceil() as i64
             });
             let area = self
@@ -461,7 +464,9 @@ impl<O: Output> Studio<O> {
             self.show_instrument();
         }
         self.start_export();
-        self.add_loaded() || changed
+        let added = self.add_loaded();
+        self.settle_promised();
+        added || changed
     }
 
     /// Starts the export that waited, once every sound is ready, missing or damaged.

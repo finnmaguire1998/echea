@@ -17,6 +17,9 @@ The first version. It runs on macOS.
 - Before an export, see a short list of what may be wrong, such as a forgotten solo or a muted track.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
+- Copy a sound file in the Finder and paste it into the song or on to a drum pad.
+- Drag a recording in from Voice Memos.
+- Files recorded at 96 or 192 kHz have the same length limits, in minutes, as any other.
 - Keep a song's words with it, tap each line in as it plays, and read them large as it goes.
 - Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 

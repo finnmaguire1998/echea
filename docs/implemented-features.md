@@ -91,6 +91,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 ## Timeline
 
 - Put a sound file on the timeline: drag it there, or choose "Sound file…" from "+ Add track". A label says where it will land before you let go.
+- Or copy the file in the Finder and paste it (⌘V) at the cursor. Several files get a track each.
+- Drag a recording in from Voice Memos. Echea says it is fetching it, and Escape stops the wait.
+- A file on the timeline can be ten minutes long and a song can have thirty minutes of sound, at any sample rate.
 - A clip of sound shows its waveform. Move it, also to another sound track, copy it and delete it. The Wave tab shows it in full.
 - If a clip's file is missing or damaged, the clip keeps its place, and "Find file…" brings it back.
 - See the whole song at a glance, with bar numbers, clips and a moving playhead.
@@ -249,6 +252,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Drop a sound file on an empty pad to play it there, or on a pad with a sound to replace that sound. The pad keeps its effects, volume, pan and notes.
 - Drop several files on a pad, and they fill the empty pads from there on. Drop them beside the pads, and they fill the first empty ones.
 - Or choose "Sound file…" on an empty pad, or "Replace" on one with a sound.
+- Or copy a sound file in the Finder, choose an empty pad and press ⌘V.
 - When you drop a closed hat and there is an open one, the app offers to let it cut off the open one.
 
 ## Effects
