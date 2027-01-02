@@ -172,6 +172,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
 - Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where. With three or four waves, choose any of them.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
+- While it plays, the Filter's picture shows the sound behind the curve: grey for what goes in, and the track's colour for what comes out. A thin line and a small dot show where the newest note is.
+- See what moves a sound. A faint second hand on Cutoff, Tuning and Fine tuning shows where each is now, and a dot goes along the picture of the note as it starts, holds and ends.
+- See the wave that the synth makes now, in the top line of its card. It changes shape as you turn a dial.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from two waves alone.
 - Play many notes at once, or one note at a time with glide (add Slide).
@@ -252,7 +255,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - "Copy" and "Copy all effects" are on an effect's menu. "Paste effect" adds them after the other effects of a track: it is in "+ Effect" and in the box that finds actions. Command C and Command V do the same while an effect's card has the keyboard.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
 - Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
-- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
+- **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu. While sound plays, it shows behind the curve, before and after the filter. Point at the picture to read the note there, such as "A2, 110 Hz".
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.

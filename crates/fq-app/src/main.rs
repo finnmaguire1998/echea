@@ -34,6 +34,7 @@ mod keys;
 mod knobs;
 mod label;
 mod level;
+mod live_sound;
 mod loader;
 mod loop_name;
 mod loudness;
@@ -86,6 +87,7 @@ mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
+mod wave_now;
 mod window_file;
 mod windows;
 

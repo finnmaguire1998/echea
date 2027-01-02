@@ -26,6 +26,7 @@ use crate::device::{
 use crate::meter::{Peak, Reading, Readings, Tap};
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
+use crate::scope::Scope;
 use crate::song_time::SongTime;
 use crate::spsc::{Consumer, Producer, channel};
 
@@ -100,6 +101,8 @@ pub struct EffectControls {
     descriptor: Arc<DeviceDescriptor>,
     /// Where the device reports what it does, if it does.
     readings: Option<Arc<Readings>>,
+    /// Where the device sends its sound, if it does.
+    scope: Option<Arc<Scope>>,
     latency: u32,
 }
 
@@ -163,6 +166,12 @@ impl EffectControls {
     /// says. Nothing while it is off, because it does not run then. Never busy.
     pub fn take_reading(&self) -> Option<Reading> {
         self.readings.as_ref().map(|readings| readings.take())
+    }
+
+    /// Where the device sends its sound for a picture. `None` if it never does. Nothing comes
+    /// while it is off, because it does not run then.
+    pub fn scope(&self) -> Option<&Arc<Scope>> {
+        self.scope.as_ref()
     }
 
     /// The device's description, for drawing its controls.
@@ -354,6 +363,7 @@ impl EffectNode {
             messages: messages_in,
             descriptor: device.descriptor(),
             readings: device.readings(),
+            scope: device.scope(),
             latency: device.latency_samples(),
         };
         let latency = controls.latency as usize;

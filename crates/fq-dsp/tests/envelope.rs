@@ -280,3 +280,28 @@ fn a_drawn_fall_is_the_one_that_is_heard() {
     assert_eq!([left_after(-1.0), left_after(0.0)], [1.0, 1.0]);
     assert_eq!([left_after(1.0), left_after(2.0)], [0.0, 0.0]);
 }
+
+#[test]
+fn a_note_says_how_far_it_is() {
+    let mut envelope = Envelope::new(1_000.0);
+    assert_eq!(envelope.place(), 4.0, "silent");
+    envelope.set(EnvelopeSettings {
+        attack: 0.1,
+        decay: 0.2,
+        sustain: 0.5,
+        release: 0.4,
+    });
+    let after = |envelope: &mut Envelope, samples: usize| {
+        (0..samples).for_each(|_| _ = envelope.next_sample());
+        envelope.place()
+    };
+    envelope.press();
+    assert_eq!(envelope.place(), 0.0);
+    for (samples, place) in [(50, 0.5), (50, 1.0), (100, 1.5), (100, 2.0), (500, 2.0)] {
+        assert!((after(&mut envelope, samples) - place).abs() < 1e-6);
+    }
+    envelope.release();
+    for (samples, place) in [(0, 3.0), (100, 3.25), (300, 4.0), (100, 4.0)] {
+        assert!((after(&mut envelope, samples) - place).abs() < 1e-6);
+    }
+}

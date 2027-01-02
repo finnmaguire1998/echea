@@ -539,6 +539,22 @@ impl Tree {
         self.node(id).rect
     }
 
+    /// What can be seen of a widget. Empty if its parents hide it, or moved it out of sight.
+    /// It can still be behind a menu.
+    pub fn seen(&self, id: WidgetId) -> Rect {
+        let (mut id, mut seen) = (id, self.rect(id));
+        while let Some(parent) = self.nodes.get(&id).and_then(|node| node.parent) {
+            if !self.is_shown(id) {
+                return Rect::new(0.0, 0.0, 0.0, 0.0);
+            }
+            if self.node(parent).clips_children {
+                seen = seen.intersect(self.rect(parent));
+            }
+            id = parent;
+        }
+        seen
+    }
+
     /// # Panics
     ///
     /// If the widget does not exist.
@@ -672,6 +688,11 @@ impl Tree {
         if std::mem::replace(&mut self.motion, motion) != motion {
             self.movements.get_mut().clear();
         }
+    }
+
+    /// What may move.
+    pub fn motion(&self) -> Motion {
+        self.motion
     }
 
     /// The time that the next frame shows.
@@ -2274,6 +2295,21 @@ mod tests {
             hide(&mut f, outer, &[]);
             assert!(!f.tree.is_dragging());
         }
+    }
+
+    #[test]
+    fn a_widget_is_seen_where_its_parents_show_it() {
+        let (mut f, [outer, child, grandchild]) = nested_panels();
+        let all = f.tree.rect(grandchild);
+        assert!(!all.is_empty());
+        assert_eq!(f.tree.seen(grandchild), all);
+        hide(&mut f, outer, &[child]);
+        assert!(f.tree.seen(grandchild).is_empty());
+        hide(&mut f, outer, &[]);
+        assert_eq!(f.tree.seen(grandchild), all);
+        f.tree.node_mut(child).clips_children = true;
+        f.tree.node_mut(child).rect.w = all.x - f.tree.rect(child).x + 1.0;
+        assert_eq!(f.tree.seen(grandchild), Rect { w: 1.0, ..all });
     }
 
     #[test]

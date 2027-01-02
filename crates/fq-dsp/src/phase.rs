@@ -28,6 +28,12 @@ impl Phase {
         }
     }
 
+    /// The current place, from 0 up to 1.
+    pub(crate) fn place(&self) -> f32 {
+        // Cut short, because rounding could reach 1.
+        (self.position >> 40) as f32 / 16_777_216.0
+    }
+
     /// The current place, where the whole range of a `u32` is one cycle. Then
     /// moves on by one sample.
     pub(crate) fn advance(&mut self) -> u32 {

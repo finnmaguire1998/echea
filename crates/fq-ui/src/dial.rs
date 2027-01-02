@@ -51,6 +51,12 @@ const SMALL: Shape = Shape {
     text: look::SMALL_TEXT,
 };
 
+/// How strong the mark for the sound is now, against the hand.
+const NOW: f32 = 0.45;
+
+/// Closer to the hand than this, as a part of the range, the mark is behind it.
+const HIDDEN: f32 = 1e-3;
+
 /// How much of a range one press of an arrow key moves, as a part of it.
 pub const ARROW: f64 = STEP;
 
@@ -140,6 +146,8 @@ pub struct Dial {
     value: f64,
     shape: &'static Shape,
     faint: bool,
+    /// Where the sound is now and how strongly that shows, while something moves it.
+    now: Option<(f64, f32)>,
     /// A knob is linked to it.
     linked: bool,
     drag: Option<Drag>,
@@ -183,6 +191,7 @@ impl Dial {
             value: range.nearest(range.default),
             shape: &LARGE,
             faint: false,
+            now: None,
             linked: false,
             drag: None,
             shaped_label: None,
@@ -235,6 +244,19 @@ impl Dial {
     /// is a change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Shows a second, faint hand where the sound is now, for something that moves this control
+    /// while it plays. The strength goes from 0 to 1. The dial itself stays as it is. Returns
+    /// whether that is a change.
+    pub fn show_now(&mut self, now: Option<(f64, f32)>) -> bool {
+        let now = now.filter(|(value, strength)| !value.is_nan() && *strength > 0.0);
+        std::mem::replace(&mut self.now, now) != now
+    }
+
+    /// What [`show_now`](Self::show_now) was last given.
+    pub fn now(&self) -> Option<(f64, f32)> {
+        self.now
     }
 
     fn change(&mut self, value: f64, ctx: &mut EventCtx) {
@@ -439,12 +461,22 @@ impl Widget for Dial {
             let used = [along.min(zero), along.max(zero)];
             Self::arc(scene, circle, used, accent);
         }
-        scene.push(Primitive::Line {
-            from: on_circle(circle, circle.w * 0.15, along),
-            to: on_circle(circle, circle.w * 0.33, along),
-            width: LINE,
-            color: ink,
-        });
+        let mut hand = |along, color| {
+            scene.push(Primitive::Line {
+                from: on_circle(circle, circle.w * 0.15, along),
+                to: on_circle(circle, circle.w * 0.33, along),
+                width: LINE,
+                color,
+            });
+        };
+        if let Some((value, strength)) = self.now {
+            let now = self.range.along(value) as f32;
+            // Under the hand it would only make that look thicker.
+            if (now - along).abs() > HIDDEN {
+                hand(now, ink.with_opacity(NOW * strength));
+            }
+        }
+        hand(along, ink);
         if self.linked {
             turn::mark(scene, theme, rect);
         }
@@ -518,6 +550,47 @@ mod tests {
 
     fn dial(range: DialRange) -> Dial {
         Dial::new("Dial", range, |value| value.to_string(), range.default)
+    }
+
+    /// Where each hand points, and how solid it is. The dial's own is the last.
+    fn hands(fixture: &mut Fixture) -> Vec<([f32; 2], f32)> {
+        fixture.layout();
+        let painted = fixture.painted();
+        let hands = painted.iter().filter_map(|part| match part {
+            Primitive::Line { to, color, .. } => Some((*to, color.0[3])),
+            _ => None,
+        });
+        hands.collect()
+    }
+
+    #[test]
+    fn a_faint_hand_shows_where_the_sound_is_now() {
+        let (mut f, id) = Fixture::with(dial(CUTOFF));
+        let alone = hands(&mut f);
+        assert_eq!(alone.len(), 1);
+        let show = |f: &mut Fixture, now| {
+            let dial = f.tree.get_mut::<Dial>(id).unwrap();
+            dial.show_now(now)
+        };
+        assert!(show(&mut f, Some((200.0, 1.0))));
+        assert!(!show(&mut f, Some((200.0, 1.0))), "nothing changed");
+        let two = hands(&mut f);
+        assert_eq!((two.len(), two[1]), (2, alone[0]), "the hand stays");
+        assert!((two[0].1 / two[1].1 - 0.45).abs() < 0.01);
+
+        // It points where the dial would if it was turned there.
+        f.tree.get_mut::<Dial>(id).unwrap().set_value(200.0);
+        let turned = hands(&mut f);
+        assert_eq!(turned.len(), 1, "it is behind the hand");
+        assert_eq!(turned[0].0, two[0].0);
+
+        // Past the end it waits there.
+        show(&mut f, Some((90_000.0, 1.0)));
+        let past = hands(&mut f)[0];
+        show(&mut f, Some((20_000.0, 1.0)));
+        assert_eq!(hands(&mut f)[0], past);
+        assert!(show(&mut f, Some((20_000.0, 0.0))));
+        assert_eq!(hands(&mut f).len(), 1);
     }
 
     #[test]

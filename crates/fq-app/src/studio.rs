@@ -45,6 +45,7 @@ use crate::{
     instruments::Instruments,
     keys::Keys,
     label::Label,
+    live_sound::LiveSound,
     loader::{Loader, Wait},
     midi::Keyboards,
     mixer::Mixer,
@@ -371,6 +372,8 @@ pub struct Studio<O> {
     score_stale: bool,
     /// Where the pointer is, while it is in the window.
     pointer_at: Option<[f32; 2]>,
+    /// What moves on the pictures of the filters.
+    live_sound: LiveSound,
     /// See [`take_input_method_reset`](Self::take_input_method_reset).
     resets_input_method: bool,
     /// The pointer's shape as last told to the window.
@@ -656,6 +659,7 @@ impl<O: Output> Studio<O> {
             crowding_stale: true,
             score_stale: true,
             pointer_at: None,
+            live_sound: LiveSound::default(),
             zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
             resets_input_method: false,
@@ -1055,7 +1059,8 @@ impl<O: Output> Studio<O> {
         };
         self.skip_other_tracks(event, &mut outcome, text);
         // What the box said may be gone, even if nothing else changed.
-        self.respond(event, outcome, text) || added || said || option_changed
+        let changed = self.respond(event, outcome, text);
+        self.name_places() || changed || added || said || option_changed
     }
 
     /// Whether Space must play or stop, even if what has the keyboard would use it. After
@@ -1560,6 +1565,7 @@ impl<O: Output> Studio<O> {
             || self.tree.is_moving(now)
             || self.sound_panel.is_drifting(&self.tree)
             || self.sound_panel.levels_move(&self.tree)
+            || self.live_sound.is_moving()
             || self.shows_mixer_panel() && self.mixer.is_moving(&self.tree)
             || self.tracks.list.timeline_scrolls()
             || self.roll_scrolls()
@@ -1612,13 +1618,24 @@ impl<O: Output> Studio<O> {
         self.sound
             .watch_levels(is_shown.then_some(self.tracks.chosen));
         if !is_shown {
-            return self.sound_panel.rest_levels(&mut self.tree) || mixed;
+            let rested = self.live_sound.rest(&mut self.tree);
+            return self.sound_panel.rest_levels(&mut self.tree) || rested || mixed;
         }
         let playing = self.is_playing();
         let listens = self.sound_panel.set_listening(
             &mut self.tree,
             self.sound.listening().map(|listen| listen.effect),
         );
+        let sound = &self.sound;
+        let moved = self.sound_panel.follow_sound(
+            &mut self.live_sound,
+            &mut self.tree,
+            now,
+            sound.rate(),
+            self.history.song(),
+            |device| sound.scope(device),
+        );
+        let named = self.name_places();
         // Each closure needs the sound in turn.
         let sound = std::cell::RefCell::new(&mut self.sound);
         let take = |device| sound.borrow_mut().take_device_peak(device);
@@ -1626,7 +1643,7 @@ impl<O: Output> Studio<O> {
         let heard = self
             .sound_panel
             .follow_levels(&mut self.tree, (now, playing), take, read);
-        heard || listens || mixed
+        heard || moved || named || listens || mixed
     }
 
     /// Does what a button of a compressor's card asks for.
@@ -1649,6 +1666,13 @@ impl<O: Output> Studio<O> {
                 self.history.end_step();
             }
         }
+    }
+
+    /// Names the note under the pointer on the picture of a filter. Returns whether anything
+    /// changed.
+    fn name_places(&mut self) -> bool {
+        self.sound_panel
+            .name_places(&mut self.tree, self.pointer_at)
     }
 
     fn song(&self) -> &Song {
@@ -3167,6 +3191,8 @@ mod lane_tests;
 mod layout_tests;
 #[cfg(test)]
 mod length_tests;
+#[cfg(test)]
+mod live_sound_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]

@@ -392,6 +392,9 @@ pub struct Sentence {
     /// The icons of the types, in their order.
     types: Vec<WidgetId>,
     shaped: Vec<[TextLayout; 2]>,
+    /// The note and the frequency that someone points at, at the right end.
+    place: Option<String>,
+    shaped_place: Option<TextLayout>,
 }
 
 impl Sentence {
@@ -402,7 +405,24 @@ impl Sentence {
             chosen: 0,
             types: Vec::new(),
             shaped: Vec::new(),
+            place: None,
+            shaped_place: None,
         }
+    }
+
+    /// Names a place on the picture, or nothing. Returns whether that is a change.
+    pub fn name_place(&mut self, place: Option<String>) -> bool {
+        let changed = self.place != place;
+        if changed {
+            (self.place, self.shaped_place) = (place, None);
+        }
+        changed
+    }
+
+    /// The place that it names.
+    #[cfg(test)]
+    pub fn place(&self) -> Option<&str> {
+        self.place.as_deref()
     }
 
     fn show(&mut self, chosen: usize, says: Vec<String>) -> bool {
@@ -440,6 +460,10 @@ impl Widget for Sentence {
             });
             self.shaped = shaped.collect();
         }
+        if let (Some(place), None) = (&self.place, &self.shaped_place) {
+            let shaped = ctx.text.layout(place, look::SMALL_TEXT, None);
+            self.shaped_place = Some(shaped);
+        }
         max
     }
 
@@ -458,6 +482,14 @@ impl Widget for Sentence {
         };
         let rest = Rect::new(x, area.y, (area.x + area.w - x).max(0.0), area.h);
         draw_text(scene, says, rest, theme.faint_text());
+        if let Some(place) = &self.shaped_place {
+            let spare = rest.w - says.width() - place.width();
+            if spare >= 2.0 * SPACE {
+                let x = area.x + area.w - place.width();
+                let end = Rect::new(x, area.y, place.width(), area.h);
+                draw_text(scene, place, end, theme.text());
+            }
+        }
     }
 
     fn access(&self, node: &mut accesskit::Node) {

@@ -45,8 +45,9 @@ pub struct Envelope {
     rate: f64,
     settings: EnvelopeSettings,
     stage: Stage,
-    /// Samples left in this stage.
+    /// Samples left in this stage, and how many it had.
     remaining: u64,
+    length: u64,
     /// The level is `target + distance * left`, where `left` goes from 1 to 0.
     target: f64,
     distance: f64,
@@ -74,6 +75,7 @@ impl Envelope {
             },
             stage: Stage::Release,
             remaining: 0,
+            length: 0,
             target: 0.0,
             distance: 0.0,
             left: 0.0,
@@ -125,6 +127,21 @@ impl Envelope {
     /// anything else.
     pub fn is_active(&self) -> bool {
         self.remaining > 0 || self.level() > 0.0
+    }
+
+    /// How far the note is, for drawing: the attack goes from 0 to 1, the decay from 1 to 2, and
+    /// the release from 3 to 4. A note that holds is at 2, and one that is silent at 4.
+    pub fn place(&self) -> f32 {
+        let start = match self.stage {
+            Stage::Attack => 0.0,
+            Stage::Decay => 1.0,
+            Stage::Sustain => return 2.0,
+            Stage::Release => 3.0,
+        };
+        if self.remaining == 0 {
+            return start + 1.0;
+        }
+        start + (1.0 - self.remaining as f64 / self.length as f64) as f32
     }
 
     /// From 0 to 1.
@@ -186,6 +203,7 @@ impl Envelope {
         self.target = target;
         self.left = 1.0;
         self.remaining = samples(seconds, self.rate);
+        self.length = self.remaining;
         self.remaining as f64
     }
 }
