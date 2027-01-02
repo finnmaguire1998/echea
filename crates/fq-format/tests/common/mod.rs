@@ -19,7 +19,7 @@ use fq_format::{Identity, OpenError, Opened, Project};
 use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
-    Recording, Song, Sound, SoundFile, Timing, Track, TrackInfo, Zone,
+    Recording, Song, Sound, SoundFile, Timing, Track, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -76,7 +76,18 @@ impl Random {
             .copied();
         let pad = pad.unwrap_or(song.new_pad_id());
         let pad_device = song.pad(pad).map(|pad| pad.instrument().0);
-        match self.below(45) {
+        match self.below(46) {
+            45 => {
+                let count = song.words().len() as u64;
+                let at = self.below(count + 1) as usize;
+                let remove = self.below(2).min(count - at as u64) as usize;
+                let word = |random: &mut Self| {
+                    let at = (random.below(3) > 0).then(|| random.below(64) as i64 * STEP);
+                    WordLine::new(["", "la", "\"notes\": [{", "über"][random.below(4) as usize], at)
+                };
+                let insert = (0..self.below(3)).map(|_| word(self)).collect();
+                Command::SpliceWords(Splice { at, remove, insert })
+            }
             43 | 44 => Command::SetTiming(clip, self.timing()),
             39..=41 => {
                 let kind = NoteMoveKind::ALL[self.below(3) as usize];
