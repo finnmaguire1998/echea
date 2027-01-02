@@ -87,6 +87,8 @@ fn a_file_on_the_timeline_plays_and_is_exported_as_it_was() {
     assert!(left == sound.left);
     assert!(Some(right) == sound.right);
 
+    // The menu bar and the box that finds actions ask this first.
+    assert_eq!(t.reason(ActionId::Export), None);
     t.export();
     t.export_to(folder.join("Tune.wav"));
     t.finish();
