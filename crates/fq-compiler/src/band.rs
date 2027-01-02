@@ -157,6 +157,7 @@ pub(crate) fn playback_with(
         part: None,
         open_ended: false,
         rubbing: false,
+        replacing: false,
         least_end: 0,
         old_news: VecDeque::new(),
         failed: Vec::new(),
@@ -230,6 +231,8 @@ pub struct Band {
     open_ended: bool,
     /// See [`set_rubbing`](Self::set_rubbing).
     rubbing: bool,
+    /// See [`set_replacing`](Self::set_replacing).
+    replacing: bool,
     /// The song does not end before this, so that it can stop at a bar line after being
     /// open-ended.
     least_end: i64,
@@ -1185,6 +1188,16 @@ impl Band {
         Ok(())
     }
 
+    /// While this is on, the first live note on a track silences its pattern, on every track,
+    /// also one added later. See [`PlayerControls::set_replacing`].
+    pub fn set_replacing(&mut self, on: bool) -> Result<(), PlayerBusy> {
+        for member in &mut self.members {
+            member.player.set_replacing(on)?;
+        }
+        self.replacing = on;
+        Ok(())
+    }
+
     /// Also plays the live notes from this queue on this track. If this fails, the queue goes
     /// back to its keeper. It also goes back once the engine lets go of the track.
     pub fn listen(&mut self, track: TrackId, notes: LiveReceiver) -> Result<(), PlayerBusy> {
@@ -1452,6 +1465,9 @@ impl Band {
         if self.rubbing {
             // Its queue is new, so there is room.
             let _ = player_controls.set_rubbing(true);
+        }
+        if self.replacing {
+            let _ = player_controls.set_replacing(true);
         }
         let note_device = player_controls.note_descriptor();
         let note_controls = note_device.map(|device| new_controls(&device.parameters));

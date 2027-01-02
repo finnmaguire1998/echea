@@ -9,8 +9,11 @@ use fq_platform::{
     midi::{MidiError, MidiFn, MidiInput},
 };
 
+mod keep_tempo;
+mod replacing;
 mod set_take;
 
+use replacing::Replacing;
 use set_take::SetTake;
 
 use super::*;
@@ -95,6 +98,8 @@ pub struct Live {
     run: u64,
     /// The undo step that holds the latest pass.
     step: Option<(Pass, StepId)>,
+    /// What recording over old notes is doing.
+    replacing: Replacing,
     /// Finished notes that are not in the song yet.
     finished: VecDeque<(Pass, Recorded)>,
     /// What the pedal and the wheels did where there was no clip. A later note of the same
@@ -200,6 +205,8 @@ impl Live {
             Some("Recording starts after the count.".into())
         } else if self.set.is_some() {
             Some("Recording. It stops by itself, and the bars go round.".into())
+        } else if self.is_recording() && self.replacing.is_on() {
+            Some("Recording. Old notes go as you play.".into())
         } else if self.is_recording() {
             Some("Recording. Each time round adds notes.".into())
         } else if self.shown && rack {
@@ -466,11 +473,17 @@ impl<O: Output> Studio<O> {
         self.new_run();
         self.live.added.clear();
         self.live.showing = self.tracks.clip;
+        if self.record_replaces {
+            self.start_replacing();
+        } else {
+            self.live.replacing.forget();
+        }
         let bars = self.record_bars;
         let from = if bars > 0 {
             Some(self.start_set_take(bars))
         } else {
             self.live.recorder.start(self.live.input_time);
+            self.sound.set_replacing(self.live.replacing.is_on());
             None
         };
         // If the view was moved, it goes back to where the notes will land.
@@ -493,6 +506,7 @@ impl<O: Output> Studio<O> {
         self.follow_set_take();
         self.end_full_set_take();
         self.end_set_take(false);
+        self.stop_replacing();
         self.live.recorder.stop(self.live.input_time);
         // Past the end, it stops at the next bar line.
         self.sound.set_open_ended(false, self.history.song());
@@ -504,6 +518,7 @@ impl<O: Output> Studio<O> {
         self.end_full_set_take();
         self.end_set_take(false);
         // The last input may have been long ago, and what was played since then counts.
+        self.stop_replacing();
         self.live.recorder.stop(now_nanos());
         self.stop_rubbing();
         self.end_midi();
@@ -536,6 +551,8 @@ impl<O: Output> Studio<O> {
                     let rubs = match played {
                         Played::Note { note, place } => self.live.rub.played(track, note, place),
                         Played::Stopped { place } => {
+                            self.replace_passed(Some(place.total));
+                            self.live.replacing.interrupt();
                             self.rubbing_stopped_at(place.total);
                             false
                         }
@@ -548,6 +565,11 @@ impl<O: Output> Studio<O> {
                     }
                     let recorder = &mut self.live.recorder;
                     recorder.played(track, played, repeat.clone(), now_nanos());
+                    if let Played::Note { note, place } = played
+                        && !rubs
+                    {
+                        self.replace_from(track, note, place);
+                    }
                     matches!(played, Played::Stopped { .. })
                 }
                 LiveNews::Restarted => {
@@ -557,6 +579,7 @@ impl<O: Output> Studio<O> {
                     self.live.memory.restarted(now_nanos(), tempo);
                     self.live.held.clear();
                     self.live.midi_held.clear();
+                    self.live.replacing.interrupt();
                     self.forget_rubbing();
                     if !self.sound.is_playing() {
                         self.end_set_take(false);
@@ -574,13 +597,15 @@ impl<O: Output> Studio<O> {
         self.end_full_set_take();
         self.live.recorder.catch_up(now_nanos());
         self.take_finished();
+        // Before new notes are added, so that an old one cannot cut a new one short.
+        let replaced = self.replace_passed(None);
         let rubbed = self.rub_out();
         let changed = self.add_finished();
         // Once its notes are in, a take that has ended is done with.
         if self.live.finished.is_empty() {
             self.live.ending = None;
         }
-        changed || rubbed
+        changed || rubbed || replaced
     }
 
     /// Keeps what was played for Keep, unless Record takes it.
@@ -645,6 +670,7 @@ impl<O: Output> Studio<O> {
     /// Returns whether the song changed.
     fn add_note(&mut self, pass: Pass, note: RecordedNote) -> bool {
         self.add_take_clip(pass, &note);
+        self.replace_same(pass, &note);
         let song = self.history.song();
         let mut added = self.live.added.iter();
         let own = added.find(|(track, _)| *track == note.track);
@@ -692,6 +718,8 @@ impl<O: Output> Studio<O> {
                 self.live.set = None;
                 self.live.recorder.clear();
                 self.live.finished.clear();
+                self.live.replacing.forget();
+                self.sound.set_replacing(false);
                 false
             }
             // The other errors cannot happen, and only cost the one note.
@@ -777,6 +805,8 @@ impl<O: Output> Studio<O> {
         self.forget_rubbing();
         self.live.set = None;
         self.live.ending = None;
+        self.live.replacing.forget();
+        self.sound.set_replacing(false);
         self.live.recorder.clear();
         self.live.recorder.release_controls();
         self.live.memory.clear();
@@ -793,6 +823,9 @@ impl<O: Output> Studio<O> {
         // A click on the button still counts as pressed here, so this asks what drags.
         if self.roll().is_dragging() || self.tracks.list.timeline().is_dragging() {
             return false;
+        }
+        if let Some(redraw) = self.keep_at_played_tempo(text) {
+            return redraw;
         }
         let from = self.start_place();
         let song = self.history.song();

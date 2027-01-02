@@ -58,7 +58,7 @@ impl Test {
         });
     }
 
-    fn act(&mut self, action: ActionId) {
+    pub(super) fn act(&mut self, action: ActionId) {
         self.studio.run(action, false, &mut self.text);
         self.studio.refresh();
         self.studio.layout(self.size, &mut self.text);

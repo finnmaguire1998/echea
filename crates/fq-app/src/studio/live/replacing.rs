@@ -1,0 +1,222 @@
+//! Recording over old notes: from the first new note on, the old notes of the track go as the
+//! playhead passes them. The engine leaves them out of the sound meanwhile.
+
+use std::{collections::HashSet, ops::Range};
+
+use fq_engine::player::{LiveAction, LiveNote, Place};
+use fq_model::{Command, Note, NoteId, Song, TrackId};
+use fq_time::TICKS_PER_SIXTEENTH;
+
+use super::*;
+use crate::studio::rubbing::{forward, passed, removals};
+
+/// Notes closer together than this were meant to be at the same time.
+const SAME_TIME: i64 = TICKS_PER_SIXTEENTH / 2;
+
+/// A track on which a new note has been played.
+struct Passing {
+    track: TrackId,
+    /// The old notes before this place in the song are gone.
+    tick: i64,
+    /// The same place in ticks since Play.
+    total: i64,
+    /// Where the first new note was.
+    from: i64,
+    /// The undo step that takes what goes here.
+    pass: Pass,
+    /// The take has a set length, so it ends here, in ticks since Play.
+    end: Option<i64>,
+    /// What started before the first new note is still to be cut short.
+    fresh: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Replacing {
+    /// The notes that were in the song when Record was pressed, while it is replacing them.
+    old: Option<HashSet<NoteId>>,
+    tracks: Vec<Passing>,
+}
+
+impl Replacing {
+    pub(super) fn is_on(&self) -> bool {
+        self.old.is_some()
+    }
+
+    pub(super) fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The song stopped or jumped, so the next note starts again.
+    pub(super) fn interrupt(&mut self) {
+        self.tracks.clear();
+    }
+
+    fn is_old(&self, id: NoteId) -> bool {
+        self.old.as_ref().is_some_and(|old| old.contains(&id))
+    }
+}
+
+/// The commands that end the old notes which start before `tick` and sound past it.
+fn cut_short(song: &Song, track: TrackId, tick: i64, old: &Replacing) -> Vec<Command> {
+    let mut commands = Vec::new();
+    let clips = song.track(track).into_iter().flat_map(|t| t.clips());
+    for (_, clip) in clips {
+        let times = clip.times();
+        for (id, heard) in clip.heard_notes() {
+            if !old.is_old(id) || !times.passes().any(|pass| {
+                let at = pass.at + (heard.start - pass.content.start);
+                pass.content.contains(&heard.start)
+                    && at < tick - SAME_TIME
+                    && at + heard.length > tick
+            }) {
+                continue;
+            }
+            let Some((_, note)) = clip.notes().find(|(other, _)| *other == id) else {
+                continue;
+            };
+            let at = times.passes().find_map(|pass| {
+                let at = pass.at + (heard.start - pass.content.start);
+                (pass.content.contains(&heard.start) && at < tick && at + heard.length > tick)
+                    .then_some(at)
+            });
+            if let Some(at) = at {
+                let length = tick - at;
+                commands.push(Command::ChangeNote(id, Note { length, ..note }));
+            }
+        }
+    }
+    commands
+}
+
+impl<O: Output> Studio<O> {
+    /// Record was pressed with "replace" chosen.
+    pub(super) fn start_replacing(&mut self) {
+        let old = self.history.song().notes().map(|(id, _)| id).collect();
+        self.live.replacing = Replacing {
+            old: Some(old),
+            tracks: Vec::new(),
+        };
+    }
+
+    /// Takes in a note that was played. The first one that is recorded on a track is where
+    /// its old notes start to go.
+    pub(super) fn replace_from(&mut self, track: TrackId, note: LiveNote, place: Option<Place>) {
+        let (LiveAction::Start { .. }, Some(place)) = (note.action, place) else {
+            return;
+        };
+        let replacing = &self.live.replacing;
+        if !replacing.is_on() || replacing.tracks.iter().any(|t| t.track == track) {
+            return;
+        }
+        let total = place.total.max(0);
+        let (tick, pass, end) = match self.live.set_window(place) {
+            Some((pass, window)) => {
+                let tick = place.tick.max(window.start);
+                (tick, pass, Some(total + (window.end - tick).max(0)))
+            }
+            None if self.live.is_set_take() => return,
+            None if self.live.recorder.takes(note.time_nanos, Some(place)) => {
+                let pass = Pass {
+                    run: self.live.run,
+                    pass: place.pass,
+                };
+                (place.tick, pass, None)
+            }
+            None => return,
+        };
+        self.live.replacing.tracks.push(Passing {
+            track,
+            tick,
+            total,
+            from: total,
+            pass,
+            end,
+            fresh: true,
+        });
+    }
+
+    /// Takes out the old notes that the playhead has passed, up to `total` ticks since Play,
+    /// or else to where it is. Returns whether the song changed.
+    pub(super) fn replace_passed(&mut self, total: Option<i64>) -> bool {
+        // A note must not go from under a drag.
+        if self.live.replacing.tracks.is_empty() || self.is_dragging() {
+            return false;
+        }
+        let place = self.sound.position();
+        let repeat = self.history.song().loop_range();
+        let mut changed = false;
+        let mut tracks = std::mem::take(&mut self.live.replacing.tracks);
+        for passing in &mut tracks {
+            if std::mem::take(&mut passing.fresh) {
+                let song = self.history.song();
+                let old = &self.live.replacing;
+                let mut commands = cut_short(song, passing.track, passing.tick, old);
+                // One that was meant to be where the new one is goes too.
+                let just = passing.tick - SAME_TIME..passing.tick;
+                commands.extend(self.old_removals(passing.track, &[just]));
+                changed |= self.replace_with(passing.pass, &commands);
+            }
+            let total = total.unwrap_or_else(|| {
+                let ahead = place.map_or(0, |place| forward(passing.tick, place, repeat));
+                // Far ahead means that the playhead is in fact a little behind.
+                let is_behind = repeat.on && ahead > repeat.length / 2;
+                passing.total + if is_behind { 0 } else { ahead.max(0) }
+            });
+            // Once round the loop, only new notes are left.
+            let once = repeat.on.then(|| passing.from + repeat.length);
+            let limit = passing.end.or(once).unwrap_or(i64::MAX);
+            let ticks = total.min(limit) - passing.total;
+            if ticks <= 0 {
+                continue;
+            }
+            let (places, tick) = passed(passing.tick, ticks, repeat);
+            for range in places {
+                let round = repeat.on && range.end == repeat.start + repeat.length;
+                let commands = self.old_removals(passing.track, &[range]);
+                changed |= self.replace_with(passing.pass, &commands);
+                if round && passing.end.is_none() {
+                    passing.pass.pass += 1;
+                }
+            }
+            (passing.tick, passing.total) = (tick, passing.total + ticks);
+        }
+        self.live.replacing.tracks = tracks;
+        if changed {
+            self.show_notes();
+        }
+        changed
+    }
+
+    fn old_removals(&self, track: TrackId, places: &[Range<i64>]) -> Vec<Command> {
+        let old = &self.live.replacing;
+        removals(self.history.song(), track, |id, _| old.is_old(id), places)
+    }
+
+    fn replace_with(&mut self, pass: Pass, commands: &[Command]) -> bool {
+        !commands.is_empty() && self.apply_recorded(pass, commands).is_ok()
+    }
+
+    /// Takes out an old note that a new one is about to be added on top of. Otherwise the new
+    /// one would be taken for the old one played again, and left out.
+    pub(super) fn replace_same(&mut self, pass: Pass, note: &RecordedNote) {
+        let places = [note.start - SAME_TIME + 1..note.start + SAME_TIME];
+        let old = &self.live.replacing;
+        if !old.is_on() {
+            return;
+        }
+        let commands = removals(
+            self.history.song(),
+            note.track,
+            |id, pitch| pitch == note.pitch && old.is_old(id),
+            &places,
+        );
+        self.replace_with(pass, &commands);
+    }
+
+    /// Recording is over.
+    pub(super) fn stop_replacing(&mut self) {
+        self.replace_passed(None);
+        self.live.replacing.forget();
+        self.sound.set_replacing(false);
+    }
+}

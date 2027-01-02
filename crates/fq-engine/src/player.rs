@@ -644,6 +644,8 @@ enum Message {
     Live(LiveNote),
     /// Whether live notes rub out from here on, in place of sounding.
     Rubbing(bool),
+    /// Whether live notes take the place of the pattern from here on.
+    Replacing(bool),
     EndLive {
         first: u64,
         last: u64,
@@ -870,6 +872,14 @@ impl PlayerControls {
         self.send_now(Message::Rubbing(on))
     }
 
+    /// While this is on, the first live note that starts silences the pattern, also the notes
+    /// of it that sound, for one time round the part that repeats, or from then on if nothing
+    /// repeats. A key that is down when this is turned on counts. Turning this off lets the
+    /// pattern be heard again.
+    pub fn set_replacing(&mut self, on: bool) -> Result<(), PlayerBusy> {
+        self.send_now(Message::Replacing(on))
+    }
+
     /// Ends every live note with a key in this range that was sent before now, and reports
     /// each `End` with this time. That includes notes from the queue that the player
     /// [listens](Self::listen) to, and those that only the pedal holds. If the pedal or a
@@ -1054,6 +1064,10 @@ pub struct Player {
     live: [Option<LiveSlot>; LIVE_NOTES],
     /// Live notes that start now rub out in place of sounding.
     rubbing: bool,
+    /// Live notes that start now silence the pattern. See [`PlayerControls::set_replacing`].
+    replacing: bool,
+    /// Where the first of them was, in ticks since Play, while the pattern may be silent.
+    replaced_from: Option<i64>,
     /// Who holds the pedal down.
     pedal: Option<LiveKey>,
     /// Who moved each wheel away from rest. While someone has, the device follows them.
@@ -1268,6 +1282,8 @@ impl Player {
             preview_samples: ((PREVIEW_SECONDS * sample_rate) as usize).max(1),
             live: [None; LIVE_NOTES],
             rubbing: false,
+            replacing: false,
+            replaced_from: None,
             pedal: None,
             bend: None,
             wheel: None,
@@ -1339,6 +1355,7 @@ impl Player {
                 Message::StopPhrase => self.end_phrase(rest),
                 Message::Live(note) => self.play_live(note, rest),
                 Message::Rubbing(on) => self.rubbing = on,
+                Message::Replacing(on) => self.set_replacing(on, rest),
                 Message::EndLive {
                     first,
                     last,
@@ -1415,6 +1432,7 @@ impl Player {
         self.cut_notes(rest);
         self.report_stopped();
         self.clock = None;
+        self.replaced_from = None;
         self.count = None;
         self.move_wheels(Wheels::default(), rest);
     }
@@ -1433,6 +1451,7 @@ impl Player {
             self.cut_notes(rest);
         }
         self.report_stopped();
+        self.replaced_from = None;
         self.clock = self.new_clock(from, count, self.pattern.as_deref());
         self.find_count(sounding, clicks);
         // If the rest of the song has already moved on, those notes are left out, as in `join`.
@@ -1522,6 +1541,11 @@ impl Player {
                         rubs,
                     });
                 }
+                if rubs.is_none() && self.replacing {
+                    let place = self.report_live(note);
+                    self.replace_from(place, rest);
+                    return;
+                }
             }
             LiveAction::End => {
                 let mut slots = self.live.iter_mut();
@@ -1549,8 +1573,43 @@ impl Player {
         self.report_live(note);
     }
 
-    /// Reports something played with the place that was heard at the time.
-    fn report_live(&mut self, note: LiveNote) {
+    fn set_replacing(&mut self, on: bool, rest: &mut Rest<'_>) {
+        self.replacing = on;
+        if !on {
+            self.replaced_from = None;
+        } else if self.live.iter().flatten().any(|live| !live.sustained) {
+            let pattern = self.pattern.as_deref();
+            let place = self.clock.as_mut().map(|clock| clock.place(pattern, 0.0));
+            self.replace_from(place, rest);
+        }
+    }
+
+    /// Silences the pattern from this place on, unless it is silent already.
+    fn replace_from(&mut self, place: Option<Place>, rest: &mut Rest<'_>) {
+        if let Some(place) = place
+            && self.replaced_from.is_none()
+        {
+            self.replaced_from = Some(place.total.max(0));
+            self.release(self.held, rest);
+        }
+    }
+
+    /// Whether the pattern's notes are left out because something replaces them.
+    fn is_replaced(&self) -> bool {
+        let (Some(from), Some(clock), Some(pattern)) =
+            (self.replaced_from, &self.clock, &self.pattern)
+        else {
+            return false;
+        };
+        let Some(repeat) = pattern.span.repeat() else {
+            return true;
+        };
+        // One tick short, so that what was just recorded is heard when the loop brings it back.
+        clock.course.total() < from.saturating_add(repeat.length() - 1) as f64
+    }
+
+    /// Reports something played with the place that was heard at the time, and returns it.
+    fn report_live(&mut self, note: LiveNote) -> Option<Place> {
         // Relaxed: this value stands alone.
         let block = self.block_nanos.load(Ordering::Relaxed);
         let samples = if block == 0 {
@@ -1564,6 +1623,7 @@ impl Player {
         let place = self.clock.as_mut().map(|c| c.place(pattern, samples));
         // The recorder copes without this news if nobody has read the rest.
         let _ = self.played.push(Played::Note { note, place });
+        place
     }
 
     /// Ends the oldest live note of this kind, and returns its place in `live`.
@@ -1885,7 +1945,7 @@ impl Player {
     fn hold(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) {
         // Only if `play_from` was given what sounds in another pattern. It must not stick.
         self.release(self.held & bit(pitch), rest);
-        if self.rubbed() & bit(pitch) != 0 {
+        if self.is_replaced() || self.rubbed() & bit(pitch) != 0 {
             return;
         }
         let key = self.start_key(pitch, velocity, rest);
@@ -3152,6 +3212,57 @@ mod tests {
                 self.block(64);
             }
         }
+    }
+
+    #[test]
+    fn nothing_of_the_song_is_silent_until_a_key_is_played_while_replacing() {
+        let mut recording = Recording::playing(pattern(&[note(38, 100, 10)], 1_000));
+        recording.controls.set_replacing(true).unwrap();
+        recording.block(256);
+        assert_eq!(recording.notes(), [(38, 100, Some(110))]);
+    }
+
+    #[test]
+    fn the_songs_notes_are_silent_from_the_first_key_while_replacing() {
+        let notes = [note(38, 10, 400), note(36, 300, 10), note(38, 500, 10)];
+        let mut recording = Recording::playing(pattern(&notes, 1_000));
+        recording.controls.set_replacing(true).unwrap();
+        recording.block(64);
+        recording.act(&[(1, start(60)), (1, LiveAction::End)]);
+        recording.block(512);
+        // The long one ends where the playing starts, and the later ones never sound.
+        assert_eq!(recording.notes(), [(38, 10, Some(64)), (60, 64, Some(128))]);
+    }
+
+    #[test]
+    fn the_song_is_heard_again_once_replacing_is_off() {
+        let mut recording = Recording::playing(pattern(&[note(38, 300, 10)], 1_000));
+        recording.controls.set_replacing(true).unwrap();
+        recording.act(&[(1, start(60)), (1, LiveAction::End)]);
+        recording.controls.set_replacing(false).unwrap();
+        recording.block(512);
+        assert!(recording.notes().contains(&(38, 300, Some(310))));
+    }
+
+    #[test]
+    fn a_key_already_down_counts_when_replacing_is_turned_on() {
+        let mut recording = Recording::playing(pattern(&[note(38, 300, 10)], 1_000));
+        recording.act(&[(1, start(60))]);
+        recording.controls.set_replacing(true).unwrap();
+        recording.block(512);
+        assert!(!recording.notes().iter().any(|(pitch, _, _)| *pitch == 38));
+    }
+
+    #[test]
+    fn once_round_the_loop_the_song_is_heard_again_while_replacing() {
+        let mut recording = Recording::playing(pattern(&[note(38, 300, 10)], 512));
+        recording.controls.set_replacing(true).unwrap();
+        recording.block(64);
+        recording.act(&[(1, start(60)), (1, LiveAction::End)]);
+        recording.block(512);
+        assert!(!recording.notes().iter().any(|(pitch, _, _)| *pitch == 38));
+        recording.block(512);
+        assert!(recording.notes().contains(&(38, 812, Some(822))));
     }
 
     #[test]

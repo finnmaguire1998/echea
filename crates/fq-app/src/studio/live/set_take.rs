@@ -4,6 +4,8 @@
 //! Where a note goes comes from where the engine says the song was, counted from the first of
 //! those bars. So the loop going round never moves a note.
 
+use std::ops::Range;
+
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Place};
 use fq_model::{Command, LoopRange, MoveKind, TrackId};
 use fq_platform::clock::now_nanos;
@@ -101,6 +103,13 @@ impl Live {
             .is_some_and(|(take, place)| take.offset(place).is_some())
     }
 
+    /// The undo step and the bars of a take of set length, if it records a note that starts here.
+    pub(super) fn set_window(&self, place: Place) -> Option<(Pass, Range<i64>)> {
+        let take = self.set.as_ref()?;
+        take.offset(place)?;
+        Some((take.pass, take.start..take.start + take.length))
+    }
+
     /// What the position says during a take of set length.
     pub fn bars_left(&self) -> Option<String> {
         match self.set.as_ref()?.bars_left()? {
@@ -148,6 +157,7 @@ impl<O: Output> Studio<O> {
             any: false,
         });
         if playing.is_none() {
+            self.sound.set_replacing(self.live.replacing.is_on());
             // So that the count leads into the loop.
             self.loop_the_take();
         }
@@ -201,6 +211,7 @@ impl<O: Output> Studio<O> {
                 self.live
                     .recorder
                     .start(now_nanos().saturating_sub(behind as u64));
+                self.sound.set_replacing(self.live.replacing.is_on());
                 // One that was stopped had its loop before the count.
                 if last.is_some() {
                     self.loop_the_take();
@@ -289,6 +300,9 @@ impl<O: Output> Studio<O> {
                 .finished
                 .push_back((take.pass, Recorded::Note(recorded)));
         }
+        // A whole take has passed all of its bars.
+        self.replace_passed(whole.then_some(i64::MAX));
+        self.stop_replacing();
         self.live.recorder.end_take(now_nanos());
         let window = take.start..take.start + take.length;
         while let Some(recorded) = self.live.recorder.next_recorded() {

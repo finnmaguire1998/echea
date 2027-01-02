@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Place};
-use fq_model::{Command, LoopRange, Song, StepId, TrackId};
+use fq_model::{Command, LoopRange, NoteId, Song, StepId, TrackId};
 use fq_time::TICKS_PER_SIXTEENTH;
 
 use super::*;
@@ -93,7 +93,7 @@ impl Rub {
 
 /// How far it is from one place in the song to another, going forwards. Negative if the second
 /// is behind the first.
-fn forward(from: i64, to: i64, repeat: LoopRange) -> i64 {
+pub(super) fn forward(from: i64, to: i64, repeat: LoopRange) -> i64 {
     let end = repeat.start + repeat.length;
     if to >= from {
         to - from
@@ -105,7 +105,7 @@ fn forward(from: i64, to: i64, repeat: LoopRange) -> i64 {
 }
 
 /// The places in the song that the playhead passes in this many ticks, and where it gets to.
-fn passed(mut from: i64, mut ticks: i64, repeat: LoopRange) -> (Vec<Range<i64>>, i64) {
+pub(super) fn passed(mut from: i64, mut ticks: i64, repeat: LoopRange) -> (Vec<Range<i64>>, i64) {
     let end = repeat.start + repeat.length;
     let mut ranges = Vec::new();
     if repeat.on && from < end {
@@ -127,9 +127,14 @@ fn passed(mut from: i64, mut ticks: i64, repeat: LoopRange) -> (Vec<Range<i64>>,
     (ranges, from)
 }
 
-/// The commands that remove the notes of this pitch on a track that are heard to start in one
-/// of these places.
-fn removals(song: &Song, track: TrackId, pitch: u8, places: &[Range<i64>]) -> Vec<Command> {
+/// The commands that remove the chosen notes on a track that are heard to start in one of these
+/// places. `chosen` is given the id and pitch of each.
+pub(super) fn removals(
+    song: &Song,
+    track: TrackId,
+    chosen: impl Fn(NoteId, u8) -> bool,
+    places: &[Range<i64>],
+) -> Vec<Command> {
     let clips = song
         .track(track)
         .into_iter()
@@ -138,7 +143,7 @@ fn removals(song: &Song, track: TrackId, pitch: u8, places: &[Range<i64>]) -> Ve
     for (_, clip) in clips {
         let times = clip.times();
         for (id, note) in clip.heard_notes() {
-            if note.pitch != pitch {
+            if !chosen(id, note.pitch) {
                 continue;
             }
             // A clip that repeats plays a note more than once.
@@ -221,7 +226,9 @@ impl<O: Output> Studio<O> {
             if ticks > 0 {
                 let (places, tick) = passed(key.tick, ticks, repeat);
                 (key.tick, key.total) = (tick, key.total + ticks);
-                let commands = removals(self.history.song(), key.track, key.pitch, &places);
+                let pitch = key.pitch;
+                let chosen = |_, other| other == pitch;
+                let commands = removals(self.history.song(), key.track, chosen, &places);
                 if !commands.is_empty()
                     && let Ok(step) = self.history.remove_in(key.step, &commands)
                 {

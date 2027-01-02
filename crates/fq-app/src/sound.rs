@@ -210,6 +210,10 @@ pub struct Sound<O> {
     /// Live notes rub out. And whether the engine has still to hear of a change to that.
     rubbing: bool,
     rubbing_unsent: bool,
+    /// Live notes silence the song from the first of them. And whether the engine has still
+    /// to hear of a change to that.
+    replacing: bool,
+    replacing_unsent: bool,
     /// The tracks to hear instead of all.
     solo: BTreeSet<TrackId>,
     /// Keep the device open, because someone may play at any moment.
@@ -357,6 +361,8 @@ impl<O: Output> Sound<O> {
             open_ended: false,
             rubbing: false,
             rubbing_unsent: false,
+            replacing: false,
+            replacing_unsent: false,
             solo: BTreeSet::new(),
             ready: false,
             dozing: false,
@@ -1344,6 +1350,24 @@ impl<O: Output> Sound<O> {
         }
     }
 
+    /// While true, the first live note on a track silences the song there. See
+    /// [`Band::set_replacing`].
+    pub fn set_replacing(&mut self, on: bool) {
+        if self.replacing != on {
+            self.replacing = on;
+            self.replacing_unsent = true;
+            self.send_replacing();
+        }
+    }
+
+    fn send_replacing(&mut self) {
+        if let Some(link) = &mut self.link
+            && self.replacing_unsent
+        {
+            self.replacing_unsent = link.band.set_replacing(self.replacing).is_err();
+        }
+    }
+
     /// While true, the song plays on past its end. See [`Band::set_open_ended`].
     pub fn set_open_ended(&mut self, open: bool, song: &Song) {
         if std::mem::replace(&mut self.open_ended, open) == open {
@@ -1442,6 +1466,7 @@ impl<O: Output> Sound<O> {
     /// device is open.
     pub fn update(&mut self, song: &Song) {
         self.send_rubbing();
+        self.send_replacing();
         self.stop_at_end(song);
         self.follow_output(song);
         if self.midi.lost_an_end() {
@@ -1584,6 +1609,7 @@ impl<O: Output> Sound<O> {
         band.set_open_ended(self.open_ended);
         // A new engine has no players yet, so there is nothing to refuse it.
         let _ = band.set_rubbing(self.rubbing);
+        let _ = band.set_replacing(self.replacing);
         band.set_solo(self.solo.clone());
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);
