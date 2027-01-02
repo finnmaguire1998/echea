@@ -140,7 +140,7 @@ fn a_damaged_clip_is_left_out_with_a_message() {
             "\"first_sample\": 18446744073709551615",
         ),
         ("\"first_sample\": 100", "\"first_sample\": -1"),
-        ("\"samples\": 44100", "\"samples\": 88200"),
+        ("\"samples\": 44100", "\"samples\": 18446744073709551615"),
         ("\"samples\": 44100", "\"samples\": 0"),
         ("\"frames\": 88200", "\"frames\": 999999999999"),
         ("\"sample_rate\": 44100", "\"sample_rate\": 0"),
