@@ -13,6 +13,7 @@ mod clip;
 mod effect;
 mod history;
 mod key;
+mod kit;
 mod moves;
 mod note_moves;
 mod pad;
@@ -37,6 +38,7 @@ pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
 pub use history::{History, StepId};
 pub use key::{Key, Scale, sharp_name};
+pub use kit::KitDials;
 pub use moves::MoveKind;
 pub use note_moves::{NoteMoveKind, NoteMoves};
 pub use pad::{Pad, PadId, PadInfo};
@@ -173,6 +175,8 @@ pub enum Command {
     /// Changes everything about a pad but its sound. To take its notes along when it
     /// changes note, make a [`ChangeNote`](Self::ChangeNote) for each in the same step.
     ChangePad(PadId, PadInfo),
+    /// Turns the dials that change every pad of a drum rack together.
+    SetKitDials(TrackId, KitDials),
 }
 
 /// Why a command was refused. The song has not changed.
@@ -847,6 +851,15 @@ impl Song {
                 pads.sort_by_key(|(_, pad)| pad.info.note);
                 Command::ChangePad(id, old)
             }
+            Command::SetKitDials(id, dials) => {
+                let place = self.index_of(id)?;
+                let dials = dials.checked()?;
+                if self.tracks[place].1.kind != Track::RACK {
+                    return Err(EditError::BadTrack);
+                }
+                let old = std::mem::replace(&mut self.tracks[place].1.kit, dials);
+                Command::SetKitDials(id, old)
+            }
         })
     }
 
@@ -865,6 +878,7 @@ impl Song {
             next_device = next_device.max(next(device.0)?);
         }
         track.info = track.info.checked()?;
+        track.kit = track.kit.checked()?;
         if !track::is_good_kind(&track.kind) {
             return Err(EditError::BadDevice);
         }

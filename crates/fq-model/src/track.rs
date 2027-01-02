@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Zone,
+    Clip, ClipId, DeviceId, EditError, Effect, KitDials, Pad, PadId, Recorded, Sound, SoundClip,
+    Zone,
 };
 
 /// Identifies a track for as long as the song exists. Ids are never reused.
@@ -112,6 +113,8 @@ pub struct Track {
     pub(crate) sound_clips: Vec<(ClipId, SoundClip)>,
     /// In order of their notes. Only a drum rack has any.
     pub(crate) pads: Vec<(PadId, Pad)>,
+    /// What changes all of them together. Only a rack hears it.
+    pub(crate) kit: KitDials,
 }
 
 impl Track {
@@ -141,6 +144,7 @@ impl Track {
             clips: Vec::new(),
             sound_clips: Vec::new(),
             pads: Vec::new(),
+            kit: KitDials::default(),
         }
     }
 
@@ -198,6 +202,18 @@ impl Track {
         let place = self.pads.partition_point(|(_, p)| p.info.note <= note);
         self.pads.insert(place, (id, pad));
         self
+    }
+
+    /// Turns the dials of a drum rack. For reading a saved song. Checked when the track joins
+    /// a song.
+    pub fn with_kit(mut self, dials: KitDials) -> Self {
+        self.kit = dials;
+        self
+    }
+
+    /// Where the dials that change every pad are.
+    pub fn kit(&self) -> KitDials {
+        self.kit
     }
 
     pub fn info(&self) -> &TrackInfo {

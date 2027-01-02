@@ -245,6 +245,9 @@ impl History {
             Command::ChangePad(id, info) => {
                 self.song.pad(*id).is_some_and(|pad| pad.info() == info)
             }
+            Command::SetKitDials(id, dials) => {
+                self.song.track(*id).is_some_and(|now| now.kit() == *dials)
+            }
             Command::AddEffect(..)
             | Command::RemoveEffect(_)
             | Command::AddNote(..)
@@ -347,6 +350,9 @@ fn covers(earlier: &Command, later: &Command) -> bool {
             a == b
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
+        (Command::SetKitDials(a, _) | Command::RemoveTrack(a), Command::SetKitDials(b, _)) => {
+            a == b
+        }
         (Command::SetTempo(_), Command::SetTempo(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,

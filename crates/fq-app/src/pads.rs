@@ -4,9 +4,11 @@
 
 use fq_devices::{drum_kit::PLACES, one_drum::DRUMS};
 use fq_gfx::{Rect, Scene, TextLayout};
+use fq_model::KitDials;
 use fq_ui::{
     accesskit,
     button::Button,
+    dial::{Dial, DialRange},
     look,
     menu::{MenuButton, MenuItem},
     tree::{
@@ -16,6 +18,7 @@ use fq_ui::{
 };
 
 use crate::{
+    control::shown,
     label::Label,
     rack::BANK,
     song_area::draw_text,
@@ -30,11 +33,16 @@ const GAP: f32 = 4.0;
 /// The line above the pads, and the one below.
 const TOP: f32 = 28.0;
 const BOTTOM: f32 = 22.0;
+/// The line of dials for the whole kit, below the top one.
+const KIT: f32 = 42.0;
 /// How far a press moves before it drags the pad.
 const DRAG: f32 = 6.0;
 /// The arrow buttons below the pads.
 const ARROW: f32 = 24.0;
 const ALL: &str = "All drums";
+const WHOLE_KIT: &str = "Whole kit";
+/// The dials of the whole kit: how wide each is.
+const KIT_DIAL: f32 = 44.0;
 
 /// What the menu of an empty pad has after the drums.
 const SOUND_FILE: &str = "Sound file…";
@@ -459,11 +467,50 @@ impl Widget for DrumPad {
     }
 }
 
+/// The dials of the whole kit, in the order of [`PadBoard::kit`].
+fn kit_dials() -> [Dial; 3] {
+    let range = |min: f32, max: f32, default: f32, exponential| DialRange {
+        min: min.into(),
+        max: max.into(),
+        default: default.into(),
+        exponential,
+        whole: false,
+    };
+    let (pitch, short, long) = (KitDials::MOST_PITCH, KitDials::SHORTEST, KitDials::LONGEST);
+    [
+        Dial::new(
+            "Pitch",
+            range(-pitch, pitch, 0.0, false),
+            |v| shown(v, "semitones", true),
+            0.0,
+        )
+        .about("Plays every pad of the kit higher or lower."),
+        Dial::new(
+            "Length",
+            range(short, long, 1.0, true),
+            |v| format!("×{v:.2}"),
+            1.0,
+        )
+        .about("Makes every pad of the kit shorter or longer."),
+        Dial::new(
+            "Punch",
+            range(-1.0, 1.0, 0.0, false),
+            |v| shown(v * 100.0, "%", true),
+            0.0,
+        )
+        .about("Makes the start of every drum softer or sharper."),
+    ]
+    .map(Dial::tiny)
+}
+
 /// The widgets around the pads.
 #[derive(Clone, Copy)]
 pub struct PadBoard {
     pub all: WidgetId,
     pub add: WidgetId,
+    pub kit_title: WidgetId,
+    /// Pitch, Length and Punch of the whole kit.
+    pub kit: [WidgetId; 3],
     /// From the bottom left, to the right and up.
     pub pads: [WidgetId; BANK as usize],
     pub before: WidgetId,
@@ -483,6 +530,8 @@ impl PadBoard {
         let holder = tree.add(parent, Board(Self::empty(parent)));
         let all = tree.add(holder, Tool::new(Face::Word, ALL));
         let add = tree.add(holder, MenuButton::new("+ Effect", add));
+        let kit_title = tree.add(holder, Label::new(WHOLE_KIT));
+        let kit = kit_dials().map(|dial| tree.add(holder, dial));
         // The top line of pads comes first in the order for Tab.
         let mut pads = [holder; BANK as usize];
         let order = (0..ACROSS)
@@ -497,6 +546,8 @@ impl PadBoard {
         let board = Self {
             all,
             add,
+            kit_title,
+            kit,
             pads,
             before,
             after,
@@ -513,6 +564,8 @@ impl PadBoard {
         Self {
             all: id,
             add: id,
+            kit_title: id,
+            kit: [id; 3],
             pads: [id; BANK as usize],
             before: id,
             after: id,
@@ -542,6 +595,8 @@ impl Widget for Board {
         let PadBoard {
             all,
             add,
+            kit_title,
+            kit,
             pads,
             before,
             after,
@@ -555,11 +610,21 @@ impl Widget for Board {
         let add_size = ctx.layout_child(add, room);
         ctx.place_child(add, max.w - SIDE - add_size.w, (TOP - add_size.h) / 2.0);
         let wide = (max.w - 2.0 * SIDE - GAP * (ACROSS - 1) as f32) / ACROSS as f32;
-        let high = (max.h - TOP - BOTTOM - GAP * (ACROSS - 1) as f32) / ACROSS as f32;
+        // Against the right edge, as "+ Effect" above them is.
+        let first = max.w - SIDE - KIT_DIAL * kit.len() as f32;
+        let room = Size::new((first - SIDE).max(0.0), KIT);
+        let title = ctx.layout_child(kit_title, room);
+        ctx.place_child(kit_title, SIDE, TOP + (KIT - title.h) / 2.0);
+        for (i, id) in kit.into_iter().enumerate() {
+            let size = ctx.layout_child(id, Size::new(KIT_DIAL, KIT));
+            ctx.place_child(id, first + KIT_DIAL * i as f32, TOP + (KIT - size.h) / 2.0);
+        }
+        let above = TOP + KIT;
+        let high = (max.h - above - BOTTOM - GAP * (ACROSS - 1) as f32) / ACROSS as f32;
         for (place, id) in pads.into_iter().enumerate() {
             let (column, up) = (place % ACROSS, place / ACROSS);
             let x = SIDE + column as f32 * (wide + GAP);
-            let y = TOP + (ACROSS - 1 - up) as f32 * (high + GAP);
+            let y = above + (ACROSS - 1 - up) as f32 * (high + GAP);
             ctx.layout_child(id, Size::new(wide.max(0.0), high.max(0.0)));
             ctx.place_child(id, x, y);
         }

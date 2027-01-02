@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track, TrackId,
-    TrackInfo, Zone,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, KitDials,
+    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
+    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track,
+    TrackId, TrackInfo, Zone,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -71,8 +71,9 @@ struct SongData {
     /// It is there from version 14 on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<String>,
-    /// The rows of the live grid. Always empty for now.
-    scenes: [(); 0],
+    /// The rows of the live grid. There are none yet, so it only holds marks for older
+    /// versions: see [`marks`].
+    scenes: Vec<&'static str>,
     tracks: Vec<TrackData>,
 }
 
@@ -105,6 +106,10 @@ pub struct InfoData {
 pub struct TrackData {
     #[serde(flatten)]
     info: InfoData,
+    /// The dials of the whole drum kit. Left out in the middle, and before the instrument, so
+    /// that a damaged file still gives it up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kit: Option<KitData>,
     /// Always there from version 3 on.
     instrument: Option<InstrumentData>,
     /// In the order that the sound travels. Always there from version 6 on. Together with
@@ -123,6 +128,34 @@ pub struct TrackData {
     lanes: Vec<LaneData>,
     /// Clips for live performance. Always empty for now.
     slots: Vec<Value>,
+}
+
+/// The three dials that change every pad of a drum rack.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct KitData {
+    /// In semitones.
+    pitch: f32,
+    /// How many times longer.
+    length: f32,
+    punch: f32,
+}
+
+impl KitData {
+    pub fn new(dials: KitDials) -> Self {
+        Self {
+            pitch: dials.pitch,
+            length: dials.length,
+            punch: dials.punch,
+        }
+    }
+
+    pub fn dials(self) -> KitDials {
+        KitDials {
+            pitch: self.pitch,
+            length: self.length,
+            punch: self.punch,
+        }
+    }
 }
 
 /// This comes before the notes, so that a file cut short is more likely to have it.
@@ -891,6 +924,7 @@ impl TrackData {
         let clips = track.clips();
         Self {
             info: InfoData::new(id, track.info()),
+            kit: (!track.kit().is_middle()).then(|| KitData::new(track.kit())),
             instrument: Some(InstrumentData::new(
                 track.instrument().0,
                 track.kind(),
@@ -933,6 +967,9 @@ impl TrackData {
             && self.slots.is_empty()
             && self.active_lane == lane.id;
         let mut track = instrument.track(info, new);
+        if let Some(kit) = self.kit {
+            track = track.with_kit(kit.dials());
+        }
         for effect in self.effects {
             let (id, effect) = effect.parts()?;
             track = track.with_effect(id, effect);
@@ -972,7 +1009,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .map(|key| key_text(Some(key)))
             .into_iter()
             .collect(),
-        scenes: [],
+        scenes: marks(song),
         tracks: song
             .tracks()
             .map(|(id, track)| TrackData::new(id, track))
@@ -981,6 +1018,16 @@ pub fn write(song: &Song, identity: &Identity) -> String {
     let mut text = layout::to_string(&data).expect("plain data always has a JSON form");
     text.push('\n');
     text
+}
+
+/// In the list of scenes when a kit's dials are turned. Older versions of the app open such a
+/// file without them, and say that some of the song was left out, as they do whenever that list
+/// is not empty. So the version number stays as it was.
+const KIT_DIALS: &str = "kit-dials";
+
+fn marks(song: &Song) -> Vec<&'static str> {
+    let turned = song.tracks().any(|(_, track)| !track.kit().is_middle());
+    turned.then_some(KIT_DIALS).into_iter().collect()
 }
 
 #[derive(Debug)]
@@ -1018,7 +1065,8 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            if value.get("scenes") != Some(&json!([])) {
+            let scenes = value.get("scenes");
+            if scenes != Some(&json!([])) && scenes != Some(&json!([KIT_DIALS])) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
                                it was left out.";
                 reader.problems.push(unknown.into());
@@ -1737,6 +1785,8 @@ struct Reader {
     has_loop: bool,
     /// A track that is not in the song yet, because its instrument comes later.
     started: Option<(TrackId, TrackInfo)>,
+    /// Its kit dials, as far as they could be read.
+    kit: KitDials,
     /// The instrument of that track.
     instrument: Option<Instrument>,
     /// The sound file of that instrument.
@@ -1931,6 +1981,17 @@ impl Reader {
         };
         let has_pan = self.has_pan || value.get("pan").is_some();
         let (info, bad) = read_info(value, usual, has_pan);
+        self.kit = KitDials::default();
+        if let Some(kit) = value.get("kit") {
+            let read = KitData::deserialize(kit).ok().map(KitData::dials);
+            match read.filter(|dials| dials.is_good()) {
+                Some(dials) => self.kit = dials,
+                None => self.problems.push(format!(
+                    "The kit dials of “{}” could not be read, so they are in the middle.",
+                    info.name
+                )),
+            }
+        }
         if !bad.is_empty() {
             self.problems.push(format!(
                 "“{}” is missing its {}, so it has the usual one.",
@@ -2447,7 +2508,9 @@ impl Reader {
             |id: Option<DeviceId>| id.or_else(|| new.next()).unwrap_or(DeviceId::new(next));
         instrument.id = Some(or_new(instrument.id));
         let name = info.name.clone();
-        let mut track = instrument.track(info, DeviceId::new(next));
+        let mut track = instrument
+            .track(info, DeviceId::new(next))
+            .with_kit(self.kit);
         for (id, effect) in effects {
             track = track.with_effect(or_new(id), effect);
         }

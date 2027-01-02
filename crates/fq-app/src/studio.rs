@@ -2849,6 +2849,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod kit_tests;
+#[cfg(test)]
 mod lane_key_tests;
 #[cfg(test)]
 mod lane_tests;

@@ -16,7 +16,7 @@ use fq_devices::{
     controls::{WAVE_1, WAVE_2_ON},
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, filter, kit_dials,
     presets::{self, Preset},
     reverb, sampler, tone, utility,
 };
@@ -29,7 +29,7 @@ use fq_model::{Effect, Pad as ModelPad, PadId, Recorded};
 use fq_ui::{
     accesskit,
     button::Button,
-    dial::ARROW,
+    dial::{ARROW, Dial},
     graph::{Drawing, Graph},
     menu::{MenuButton, MenuItem},
     tree::{Action, LayoutCtx, Size, Tree, Widget, WidgetId},
@@ -572,6 +572,7 @@ impl SoundPanel {
         let is_synth = self.is_synth();
         self.panels
             .retain(|panel| is_synth && synth_panels::state(*panel, sound) != State::Hidden);
+        changed |= self.show_kit(tree, shown, pad);
         if let (Some(id), Some(pad)) = (self.pad, pad) {
             let solo = self.solo.contains(&id);
             changed |= self.pad_card.show(tree, shown, (id, pad), solo);
@@ -637,6 +638,45 @@ impl SoundPanel {
         let no_room = song.tracks().count() >= Song::MOST_TRACKS;
         changed |= self.show_board(tree, shown, no_room);
         changed
+    }
+
+    /// Makes the dials of the whole kit agree with the track, and marks on the chosen pad's
+    /// dials where they take it. Returns whether anything changed.
+    fn show_kit(&self, tree: &mut Tree, track: &Track, pad: Option<&ModelPad>) -> bool {
+        let dials = track.kit();
+        let mut changed = false;
+        for (id, value) in self
+            .board
+            .kit
+            .into_iter()
+            .zip([dials.pitch, dials.length, dials.punch])
+        {
+            let dial = tree.get_mut::<Dial>(id).expect("this widget is a dial");
+            changed |= dial.set_value(value.into());
+        }
+        let Some(pad) = pad else {
+            return changed;
+        };
+        let sound = pad.instrument().1;
+        let own = |id| sound.control(ControlId(id));
+        let moved = (dials.pitch, dials.length, dials.punch);
+        let moved: Vec<_> = kit_dials::turned(pad.kind(), own, moved).collect();
+        for control in &self.instruments[self.shown].shown.controls {
+            let turned = moved.iter().find(|(id, _)| *id == control.parameter.id.0);
+            let turned = turned
+                .map(|(_, value)| *value)
+                .filter(|value| *value != control.value(sound));
+            if let Some(dial) = tree.get_mut::<Dial>(control.id) {
+                changed |= dial.set_shadow(turned.map(f64::from));
+            }
+        }
+        changed
+    }
+
+    /// The dials and lists of the instrument that shows.
+    #[cfg(test)]
+    pub fn shown_controls(&self) -> &[Control] {
+        &self.instruments[self.shown].shown.controls
     }
 
     /// Keeps the choice of pad to what the track has.
@@ -1313,6 +1353,18 @@ impl SoundPanel {
         (song, track): (&Song, TrackId),
     ) -> Vec<Command> {
         let shown = song.track(track).expect("the chosen track is in the song");
+        if let Action::ValueChanged(value) = *action
+            && let Some(which) = self.board.kit.iter().position(|dial| *dial == id)
+        {
+            let mut dials = shown.kit();
+            let value = value as f32;
+            match which {
+                0 => dials.pitch = value,
+                1 => dials.length = value,
+                _ => dials.punch = value,
+            }
+            return vec![Command::SetKitDials(track, dials)];
+        }
         let pad = self.pad.and_then(|id| Some((id, pad_of(shown, id)?)));
         if let Some((id_, pad)) = pad
             && let Some(edit) = self.pad_card.respond(id, action, id_, pad.info())
