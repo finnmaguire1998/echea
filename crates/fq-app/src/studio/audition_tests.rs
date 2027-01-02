@@ -220,13 +220,39 @@ fn the_arpeggiator_cannot_be_swapped_away_however_it_is_asked() {
     t.studio.run(add, false, &mut t.text);
     t.studio.refresh();
     t.studio.layout(t.size, &mut t.text);
-    let before = t.studio.song().clone();
-    t.studio.open_swap(0);
-    assert!(t.studio.tree.popup().is_none());
-    t.studio
-        .run(ActionId::Effect(Choice::Swap), false, &mut t.text);
-    assert!(t.studio.tree.popup().is_none());
-    assert_eq!(*t.studio.song(), before);
+    let effects = |t: &Test| {
+        let kinds = t.current().effects().map(|(_, e)| e.kind().to_owned());
+        kinds.collect::<Vec<_>>()
+    };
+    let before = effects(&t);
+    for by_find in [false, true] {
+        if by_find {
+            let swap = ActionId::Effect(Choice::Swap);
+            t.studio.run(swap, false, &mut t.text);
+        } else {
+            t.studio.open_swap(0);
+        }
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        assert!(t.studio.tree.popup().is_none());
+        t.press_down(1);
+        t.key(Key::Enter);
+        assert_eq!(effects(&t), before);
+    }
+}
+
+#[test]
+fn a_pad_s_sound_can_be_swapped_without_the_mouse() {
+    let mut t = super::pad_tests::rack();
+    t.tap_pad(38);
+    let (_, info) = t.pad_info(38);
+    let swap = ActionId::Pad(crate::pads::Choice::Swap);
+    t.studio.run(swap, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t.press_down(2);
+    t.key(Key::Enter);
+    assert_ne!(t.pad_info(38).1.name, info.name);
 }
 
 #[test]

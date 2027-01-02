@@ -677,6 +677,7 @@ impl<O: Output> Studio<O> {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),
                     PadChoice::Color => "Change the pad's colour".into(),
+                    PadChoice::Swap => "Swap the pad's sound".into(),
                     PadChoice::MoveOut => "Move the pad to its own track".into(),
                     PadChoice::CopyOut => "Copy the pad to its own track".into(),
                     _ => "Remove the pad".into(),
