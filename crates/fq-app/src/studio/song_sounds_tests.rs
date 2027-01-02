@@ -272,7 +272,7 @@ fn a_click_on_a_sound_of_a_pad_shows_that_pad() {
         .apply(Command::AddTrack(id, usize::MAX, Box::new(rack)));
     // The second, because a rack shows its first pad by itself.
     let mut pad = t.studio.song().new_pad_id();
-    for (note, name, zone) in [(36, "Empty", None), (38, "Boom", Some(Zone::whole(sound)))] {
+    for (note, name, zone) in [(36, "Empty", None), (90, "Boom", Some(Zone::whole(sound)))] {
         pad = t.studio.song().new_pad_id();
         let info = fq_model::PadInfo {
             note,
@@ -294,4 +294,6 @@ fn a_click_on_a_sound_of_a_pad_shows_that_pad() {
     t.click_on(words);
     assert_eq!(t.studio.tracks.chosen, id);
     assert_eq!(t.studio.sound_panel.pad(), Some(pad));
+    // It is among the sixteen that show.
+    assert_eq!(t.studio.sound_panel.bank(), crate::rack::bank_of(90));
 }

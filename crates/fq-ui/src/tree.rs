@@ -1110,7 +1110,9 @@ impl Tree {
 
     fn move_focus(&mut self, back: bool, services: &mut Services, outcome: &mut Outcome) {
         let mut order = Vec::new();
-        self.collect(self.tab_within.unwrap_or(ROOT), &mut order);
+        // A second window is not covered by it.
+        let within = self.tab_within.filter(|_| !self.second_in_front);
+        self.collect(within.unwrap_or(ROOT), &mut order);
         // Everything is counted, because the place may be a hidden widget.
         let index = |id| order.iter().position(|other| *other == id).unwrap_or(0);
         let (before, after) = match self.focused.map(Place::At).or(self.place) {

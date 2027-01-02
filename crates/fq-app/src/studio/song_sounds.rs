@@ -3,7 +3,7 @@
 use fq_model::SoundNote;
 
 use super::*;
-use crate::{song_sounds, sounds_window::Asked};
+use crate::{rack, song_sounds, sounds_window::Asked};
 
 impl<O: Output> Studio<O> {
     pub(super) fn open_song_sounds(&mut self, text: &mut TextSystem) {
@@ -73,6 +73,11 @@ impl<O: Output> Studio<O> {
                 self.show_song();
                 if pad.is_some() {
                     self.sound_panel.choose_pad(pad);
+                    // A rack shows sixteen pads at a time.
+                    if let Some(pad) = pad.and_then(|id| self.song().pad(id)) {
+                        let bank = rack::bank_of(pad.info().note);
+                        self.sound_panel.show_bank(bank);
+                    }
                     self.run(ActionId::ShowSound, false, text);
                     self.show_song();
                 }
