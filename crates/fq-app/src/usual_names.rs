@@ -8,7 +8,7 @@ use fq_devices::{
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
         VOLUME_SUSTAIN, WAVE_1, WAVE_2,
     },
-    drum_kit, echo, filter, reverb, sampler, synth,
+    drum_kit, echo, filter, reverb, sampler, synth, utility,
 };
 use fq_engine::device::ParameterId;
 
@@ -27,7 +27,7 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 14] = [
+const NAMES: [(&str, &[ParameterId], &str); 15] = [
     (
         synth::ID,
         &[LFO_WAVE, LFO_SPEED, SWEEP_WAVE, SWEEP_SPEED],
@@ -58,6 +58,11 @@ const NAMES: [(&str, &[ParameterId], &str); 14] = [
     (reverb::ID, &[reverb::AMOUNT], MIX),
     (reverb::ID, &[reverb::LENGTH], "Also called decay."),
     (reverb::ID, &[reverb::WAIT], "Also called pre-delay."),
+    (
+        utility::ID,
+        &[utility::FLIP],
+        "Also called phase invert or polarity.",
+    ),
 ];
 const FILTER_TYPES: &str = "Also called low-pass, high-pass and band-pass.";
 
@@ -82,7 +87,7 @@ pub fn also_called(device: &str, control: ParameterId) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{drum_kit, echo, filter, one_drum, reverb, sampler, synth};
+    use fq_devices::{drum_kit, echo, filter, one_drum, reverb, sampler, synth, utility};
 
     use super::*;
     use crate::{effect_row::EFFECTS, track_list::INSTRUMENTS};
@@ -134,6 +139,12 @@ mod tests {
             (reverb::ID, "", "Amount", MIX),
             (reverb::ID, "", "Length", "Also called decay."),
             (reverb::ID, "", "Wait", "Also called pre-delay."),
+            (
+                utility::ID,
+                "",
+                "Flip",
+                "Also called phase invert or polarity.",
+            ),
             (
                 filter::ID,
                 "",
