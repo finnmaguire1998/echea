@@ -540,7 +540,7 @@ impl Memory {
     }
 
     /// What was written this many samples ago and `later` more, which need not be whole.
-    fn read_between(&self, distance: usize, later: f32) -> [f32; 2] {
+    pub(crate) fn read_between(&self, distance: usize, later: f32) -> [f32; 2] {
         // Rounded down. `floor` is slow on some processors.
         let whole = later as isize - isize::from(later < 0.0);
         let part = later - whole as f32;
