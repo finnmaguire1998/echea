@@ -149,8 +149,8 @@ use crate::spsc::CacheLine;
 const SPINS: u32 = if cfg!(miri) { 20 } else { 4_000 };
 
 /// How many blocks in a row must be quick before the workers may sleep again. This is
-/// about a second. See [Small songs](self#small-songs).
-const CALM_BLOCKS: u32 = 200;
+/// about a second. Miri is far slower. See [Small songs](self#small-songs).
+const CALM_BLOCKS: u32 = if cfg!(miri) { 8 } else { 200 };
 
 /// When an engine with workers does without them. See [Small songs](self#small-songs).
 #[derive(Clone, Copy, Debug)]
@@ -1494,7 +1494,7 @@ mod tests {
                 thread::yield_now();
             }
             // A block may take 640, and this takes 400.
-            for _ in 0..50 {
+            for _ in 0..if cfg!(miri) { 3 } else { 50 } {
                 render(&mut engine, &mut out);
                 assert_eq!(pool(&engine), (false, false));
             }
