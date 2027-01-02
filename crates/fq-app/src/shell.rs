@@ -414,6 +414,12 @@ impl Shell {
                 item.gap = item.gap.min(parts.key.gap);
             }
         }
+        // And the last one too, if the key would still leave next to nothing.
+        if after(&items) + parts.key.width >= right - GAP
+            && let Some(last) = items.last_mut()
+        {
+            last.gap = last.gap.min(parts.key.gap);
+        }
         let whole = length(&items);
         let centred = ((width - whole) / 2.0).round();
         let mut middle = centred.min(right - LEAST_GAP - whole).max(left);

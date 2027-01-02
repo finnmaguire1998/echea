@@ -1,5 +1,6 @@
 //! Starting on the first note, playing slower and choosing the clicks, as a person would.
 
+use fq_model::{ClipId, Command, Note};
 use fq_time::{TICKS_PER_SIXTEENTH, bar_start};
 use fq_ui::{menu::MenuButton, tree::Key};
 
@@ -307,6 +308,60 @@ fn a_note_sounds_at_the_same_pitch_at_every_speed() {
     for percent in [90, 75, 50] {
         assert!(start(percent) == full, "{percent}%");
     }
+}
+
+#[test]
+fn changing_speed_while_it_plays_does_not_click_and_leaves_no_note_hanging() {
+    let mut t = Test::new();
+    // Held for a beat and a half, with silence after it.
+    let note = Note {
+        pitch: 60,
+        start: 0,
+        length: 6 * TICKS_PER_SIXTEENTH,
+        velocity: 100,
+    };
+    let id = t.studio.song().clone().new_note_id();
+    t.studio.apply(Command::AddNote(ClipId::new(0), id, note));
+    t.is_silent();
+    let steepest = |samples: &[f32]| {
+        let steps = samples.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        steps.fold(0.0_f32, f32::max)
+    };
+    let play = |t: &mut Test, change: bool| {
+        t.key(Key::Space);
+        let mut heard = Vec::new();
+        for block in 0..3 * BEAT / BLOCK {
+            if change && block % 16 == 1 {
+                let percent = [50, 100, 75, 90][block / 16 % 4];
+                t.do_it(ActionId::Speed(percent));
+            }
+            heard.extend(t.device.record(BLOCK).0);
+            t.studio.update();
+        }
+        t.key(Key::Space);
+        t.is_silent();
+        t.do_it(ActionId::Speed(100));
+        heard
+    };
+    let steady = play(&mut t, false);
+    let changed = play(&mut t, true);
+    assert!(steepest(&steady) > 0.0);
+    assert!(
+        steepest(&changed) <= steepest(&steady) * 1.1,
+        "{} against {}",
+        steepest(&changed),
+        steepest(&steady)
+    );
+    // The note has ended while the song still plays.
+    t.key(Key::Space);
+    for percent in [50, 100, 75, 50] {
+        t.do_it(ActionId::Speed(percent));
+        t.wait(BEAT / 4);
+    }
+    // At half speed, this is past the note's end and well before the loop goes round.
+    t.wait(3 * BEAT);
+    assert_eq!(t.listen(BEAT / 4), 0.0, "a note hangs");
+    assert!(t.studio.is_playing());
 }
 
 #[test]

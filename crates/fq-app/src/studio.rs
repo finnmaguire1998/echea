@@ -2365,8 +2365,15 @@ impl<O: Output> Studio<O> {
         let begun = self.sound.count_left().is_none() && !self.sound.is_waiting();
         let can_rub = rubbing || playing && begun;
         let folded = self.folded_record_items((rubbing, can_rub));
+        let faint = folded.as_ref().is_some_and(|folded| !folded.speed.1);
         let items = record_items(self.record_bars, folded);
         changed |= self.set_items(self.ids.record_menu, items);
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.record_menu);
+        menu.expect("this widget is a menu").set_about(if faint {
+            RECORD_ABOUT_FULL_SPEED
+        } else {
+            RECORD_ABOUT
+        });
         changed |= self.show_speed();
         if self.shows_rubbing != (rubbing, can_rub) {
             self.shows_rubbing = (rubbing, can_rub);
@@ -2618,8 +2625,13 @@ fn record_menu(bars: u8) -> MenuButton {
     MenuButton::new("Record for", record_items(bars, None))
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
-        .about("How long a recording goes on. After a set number of bars, they loop.")
+        .about(RECORD_ABOUT)
 }
+
+const RECORD_ABOUT: &str = "How long a recording goes on. After a set number of bars, they loop.";
+/// Where the menu beside Record has the speeds too, and they are faint.
+const RECORD_ABOUT_FULL_SPEED: &str = "How long a recording goes on. A song with sound files on a \
+     track can only play at full speed.";
 
 /// What the menu beside Record also has where the top bar has no room for it.
 struct Folded {

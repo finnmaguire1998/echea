@@ -570,7 +570,7 @@ fn the_empty_parts_of_the_top_bar_move_the_window() {
             // In a window of 1000 points, the menus beside Record and the tempo leave less room
             // after the key. The rest of the bar's empty room is as it was.
             let after_key = right == click.x && w == 1000.0;
-            let least = if after_key { 8.0 } else { 40.0 };
+            let least = if after_key { 16.0 } else { 40.0 };
             assert!(right - left > least, "{left} to {right}");
             for x in [left + 1.0, (left + right) / 2.0, right - 1.0] {
                 assert!(t.studio.moves_window([x, 26.0]), "{x}");

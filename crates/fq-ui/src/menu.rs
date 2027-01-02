@@ -541,6 +541,11 @@ impl MenuButton {
     }
 
     /// Changes what [`about`](Self::about) said.
+    /// What the button says it is for.
+    pub fn about_text(&self) -> &str {
+        &self.about
+    }
+
     pub fn set_about(&mut self, text: impl Into<Cow<'static, str>>) {
         self.about = text.into();
     }

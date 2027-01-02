@@ -32,13 +32,27 @@ pub enum Kind {
 /// The pitch of a click, where a beat is divided into `parts`, from 1 to [`MOST_PARTS`]. Every
 /// beat says how many, and clicks between beats are only heard if they agree with the last
 /// beat. So a new choice is heard from the next beat, even if its notes change between two.
+/// [`spare`] keeps the choice before it going until then.
 pub fn pitch(kind: Kind, parts: u8) -> u8 {
     FIRST + (parts.clamp(1, MOST_PARTS) - 1) * KINDS + kind as u8
 }
 
-/// What this pitch stands for, and the parts of a beat.
-fn meaning(pitch: u8) -> Option<(Kind, u8)> {
+/// The pitch of a click between beats of a choice that is no longer made. It is only heard
+/// after a beat that said `parts`, so that a beat which has begun is finished as it was.
+pub fn spare(parts: u8) -> u8 {
+    pitch(Kind::Between, parts) + SPARE
+}
+
+/// How far the spare pitches are above the others.
+const SPARE: u8 = MOST_PARTS * KINDS;
+
+/// What this pitch stands for, the parts of a beat, and whether it is a spare.
+fn meaning(pitch: u8) -> Option<(Kind, u8, bool)> {
     let from = pitch.checked_sub(FIRST)?;
+    let (from, spare) = match from.checked_sub(SPARE) {
+        Some(from) => (from, true),
+        None => (from, false),
+    };
     let parts = from / KINDS + 1;
     let kind = match from % KINDS {
         0 => Kind::Strong,
@@ -46,7 +60,8 @@ fn meaning(pitch: u8) -> Option<(Kind, u8)> {
         2 => Kind::Silent,
         _ => Kind::Between,
     };
-    (parts <= MOST_PARTS).then_some((kind, parts))
+    let known = parts <= MOST_PARTS && (!spare || kind == Kind::Between);
+    known.then_some((kind, parts, spare))
 }
 
 /// A click between beats is 9 dB quieter than a beat.
@@ -117,12 +132,13 @@ impl Click {
     }
 
     fn start(&mut self, pitch: u8, velocity: u8) {
-        let Some((kind, parts)) = meaning(pitch) else {
+        let Some((kind, parts, spare)) = meaning(pitch) else {
             return;
         };
         let (is_bar, loudness) = match kind {
             Kind::Between => {
-                if self.parts.is_some_and(|now| now != parts) {
+                // Before the first beat, only the choice that is made now is known.
+                if self.parts.map_or(spare, |now| now != parts) {
                     return;
                 }
                 (false, BETWEEN)
@@ -362,6 +378,12 @@ mod tests {
         ];
         let sound = play(&notes, 64, 4_000);
         assert!(peak(&sound[10..100]) > 0.01 && peak(&sound[2_010..2_100]) > 0.01);
+        // A spare finishes the beat that said its parts, and no other.
+        let notes = [(0, pitch(Kind::Silent, 2), 127), (10, spare(2), 127)];
+        assert!(peak(&play(&notes, 64, 2_000)[10..100]) > 0.01);
+        let notes = [(0, pitch(Kind::Silent, 3), 127), (10, spare(2), 127)];
+        assert!(play(&notes, 64, 2_000) == [0.0; 2_000]);
+        assert!(play(&[(0, spare(2), 127)], 64, 500) == [0.0; 500]);
         // Playing can begin between two beats.
         assert!(peak(&play(&[(0, thirds, 127)], 64, 500)) > 0.01);
     }

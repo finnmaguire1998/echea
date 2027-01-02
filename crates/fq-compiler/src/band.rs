@@ -204,6 +204,7 @@ pub(crate) fn playback_with(
         count: 0,
         metronome: false,
         click_pattern: ClickPattern::default(),
+        click_before: None,
         click_gain: 1.0,
         speed: 1.0,
         waits: false,
@@ -269,6 +270,8 @@ pub struct Band {
     count: i64,
     metronome: bool,
     click_pattern: ClickPattern,
+    /// The last choice with other parts of a beat, whose beat may still be going on.
+    click_before: Option<ClickPattern>,
     /// How loud its clicks are, where 1 is as they were made.
     click_gain: f32,
     /// How fast the song plays, where 1 is at its tempo.
@@ -487,19 +490,37 @@ impl Notes {
 
     /// The clicks of the whole song, or none if it is not `on`. The clicks of a count are not
     /// in here.
-    fn metronome(on: bool, clicks: ClickPattern, part: &Part, samples_per_tick: f64) -> Self {
+    ///
+    /// `before` is the choice of parts that this one took over from, if any. Its clicks between
+    /// beats are in here too, so that a beat which has begun is finished as it was.
+    fn metronome(
+        on: bool,
+        clicks: ClickPattern,
+        before: Option<ClickPattern>,
+        part: &Part,
+        samples_per_tick: f64,
+    ) -> Self {
         let end = if on { part.end } else { 0 };
+        let note = |pitch, start| PatternNote {
+            pitch,
+            velocity: 127,
+            start,
+            // The click takes no notice of this.
+            length: TICKS_PER_SIXTEENTH.min(end - start),
+        };
         let steps = (0..end).step_by(clicks.step() as usize).enumerate();
+        let mut notes: Vec<_> = steps
+            .map(|(nth, start)| note(clicks.pitch(nth as i64), start))
+            .collect();
+        if let Some(before) = before.filter(|before| before.parts() != clicks.parts()) {
+            let parts = before.parts() as u8;
+            let steps = (0..end).step_by(before.step() as usize).enumerate();
+            let between = steps.filter(|(nth, _)| *nth as i64 % before.parts() != 0);
+            notes.extend(between.map(|(_, start)| note(click::spare(parts), start)));
+            notes.sort_by_key(|note| note.start);
+        }
         Self {
-            notes: steps
-                .map(|(nth, start)| PatternNote {
-                    pitch: clicks.pitch(nth as i64),
-                    velocity: 127,
-                    start,
-                    // The click takes no notice of this.
-                    length: TICKS_PER_SIXTEENTH.min(end - start),
-                })
-                .collect(),
+            notes,
             slides: Vec::new(),
             moves: Vec::new(),
             has_pedal: false,
@@ -806,7 +827,8 @@ impl Band {
                 continue;
             } else if self.metronome || self.count > 0 {
                 member.channel.set_gain(self.click_gain);
-                Notes::metronome(self.metronome, self.click_pattern, &part, samples_per_tick)
+                let (on, now) = (self.metronome, self.click_pattern);
+                Notes::metronome(on, now, self.click_before, &part, samples_per_tick)
             } else {
                 continue;
             };
@@ -1021,6 +1043,9 @@ impl Band {
 
     /// What the metronome and a count-in click. The next [`update`](Self::update) sends it.
     pub fn set_click_pattern(&mut self, pattern: ClickPattern) {
+        if pattern.parts() != self.click_pattern.parts() {
+            self.click_before = Some(self.click_pattern);
+        }
         self.click_pattern = pattern;
     }
 
@@ -3214,6 +3239,41 @@ mod tests {
                     "{parts}: {apart} is not {step}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_new_choice_between_beats_is_heard_from_the_next_beat() {
+        for (before, after) in [(2, 1), (2, 3), (3, 4), (4, 2), (1, 2)] {
+            let song = note_on_every_beat();
+            let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+            let parts = |parts| ClickPattern {
+                parts,
+                ..ClickPattern::default()
+            };
+            playback.band.set_click_pattern(parts(before));
+            playback.band.set_metronome(true);
+            playback.band.play_from(0);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            let mut ears = Ears::default();
+            // Just after the second beat.
+            let old = every_part(&song, RATE, before.into(), 20);
+            let changed = old[usize::from(before)] as usize + 256;
+            while ears.heard < changed {
+                ears.hear(&mut playback, 256);
+            }
+            playback.band.set_click_pattern(parts(after));
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            let new = every_part(&song, RATE, after.into(), 20);
+            let third = new[2 * usize::from(after)] as usize;
+            let end = new[3 * usize::from(after)] as usize + 100;
+            while ears.heard < end {
+                ears.hear(&mut playback, 256);
+            }
+            let mut expected: Vec<_> = old[..2 * usize::from(before)].to_vec();
+            let rest = new.iter().copied();
+            expected.extend(rest.filter(|at| *at as usize >= third && *at as usize <= end));
+            assert_near(&ears.clicks, &expected);
         }
     }
 
