@@ -64,4 +64,8 @@ The first version. It runs on macOS.
 
 - A second app beside Echea turns recordings into instruments. Drop files or folders on it, see each one on a map above a piano, play them, put right what was found and add the instrument to Echea. Its name is a working one.
 
+### Mastering app
+
+- A second app beside Echea finishes songs. Drop them on it, see each one before and after, and switch between the original and the finished sound while it plays. It cannot export yet. Its name is a working one.
+
 [What you can do today](docs/implemented-features.md) has the whole list.
