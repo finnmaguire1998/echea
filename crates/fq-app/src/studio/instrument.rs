@@ -15,8 +15,10 @@ impl<O: Output> Studio<O> {
     pub(super) fn may_become(&self, kind: &str) -> bool {
         let recording = self.live.is_recording() && self.live.lit() != 0;
         self.song().track(self.tracks.chosen).is_some_and(|track| {
-            is_drums(track.kind()) == is_drums(kind)
-                || !recording && track.clips().all(|(_, clip)| clip.notes().next().is_none())
+            // A track of sound has no instrument.
+            !track.is_sound()
+                && (is_drums(track.kind()) == is_drums(kind)
+                    || !recording && track.clips().all(|(_, clip)| clip.notes().next().is_none()))
         })
     }
 

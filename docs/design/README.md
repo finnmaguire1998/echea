@@ -15,6 +15,7 @@ The project owner approved this look on 29 December 2026. Open [approved-look.ht
 - **Short, calm movement:** 120 to 250 ms, and none while dragging, typing, scrolling or editing notes.
 - **Things slide to make room.** When tracks or cards are added, moved or removed, and when the Instruments panel opens or closes, they travel to their places over 0.22 s and can be used at once. A new one fades in. With Reduce motion on, only the fade stays.
 - **Notes and clips may fade while the song plays.** Notes that are not heard dim by 30% and clips by 20%, over 0.25 s. What is heard returns to its normal colour over 0.15 s and dims again over 0.5 s, and everything is back within 0.4 s of Stop. Nothing gets brighter than it is when stopped, and chosen or dragged notes never change.
+- **The compressor's picture moves with the sound,** as [compressor.png](compressor.png) shows. It holds the last four seconds, which drift to the left while the song plays or while the card's level is up, and otherwise stand still. It is information, so it also moves with Reduce motion. Soft tints of the track's colour, and no glow or flashing.
 - **Levels move with the sound.** The coloured line beside a track rises at once with its loudness and sinks from full to nothing in 0.3 s, over a faint line of full height. Behind the notes of a clip, a soft shape in the track's colour (15% on Charcoal and Black, 25% on Light) keeps how loud each part was. A shape that no longer fits fades away in 0.16 s. Nothing glows or flashes.
 
 ## Sizes
