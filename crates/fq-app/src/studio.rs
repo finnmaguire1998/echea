@@ -34,6 +34,7 @@ use fq_ui::{
 };
 
 use crate::{
+    shortcut_panel::ShortcutPanel,
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
     crowded::{self, Crowding},
@@ -81,6 +82,9 @@ mod file_preview_tests;
 #[cfg(test)]
 mod fill_tests;
 mod go_to;
+mod held;
+#[cfg(test)]
+mod held_tests;
 #[cfg(test)]
 mod go_to_tests;
 mod instrument;
@@ -423,6 +427,12 @@ pub struct Studio<O> {
     /// Says which track has an instrument that this version does not have.
     unknown: Option<String>,
     shortcuts: Shortcuts,
+    /// The panel of shortcuts that shows while Command is held.
+    shortcut_panel: ShortcutPanel,
+    /// Whether people turned that off.
+    hides_held_shortcuts: bool,
+    /// What may move by itself.
+    motion: Motion,
     context: context::Context,
     finding: Finding,
     /// Whatever the box asks about someone's shortcuts.
@@ -637,6 +647,9 @@ impl<O: Output> Studio<O> {
             to_panel: true,
             unknown: None,
             shortcuts,
+            shortcut_panel: ShortcutPanel::default(),
+            hides_held_shortcuts: chosen.hides_held_shortcuts,
+            motion: Motion::Off,
             context: context::Context::default(),
             finding: Finding::default(),
             asking: Asking::default(),
@@ -714,6 +727,9 @@ impl<O: Output> Studio<O> {
     pub fn set_window_active(&mut self, active: bool) {
         self.tree.set_window_active(active);
         self.window_changed(active);
+        if !active {
+            self.shortcut_panel.dismiss();
+        }
         if active {
             self.files.look_for_recent();
             self.show_recent_in_finder();
@@ -723,6 +739,7 @@ impl<O: Output> Studio<O> {
     /// What may move by itself. Nothing does until this is called.
     pub fn set_motion(&mut self, motion: Motion) {
         self.tree.set_motion(motion);
+        self.motion = motion;
         let at_once = motion == Motion::Off;
         self.tracks.list.timeline().set_at_once(at_once);
         self.roll().set_at_once(at_once);
@@ -769,6 +786,7 @@ impl<O: Output> Studio<O> {
         self.focus_browser(text);
         self.focus_context(text);
         self.show_drop(text);
+        self.place_held_shortcuts(size, text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
         let to_panel = std::mem::take(&mut self.to_panel) || self.tree.focused().is_none();
@@ -789,6 +807,7 @@ impl<O: Output> Studio<O> {
     pub fn paint(&self, scene: &mut Scene) -> Option<Rect> {
         let caret = self.tree.paint(scene);
         self.paint_drop(scene);
+        self.shortcut_panel.paint(self.tree.theme(), scene);
         caret
     }
 
@@ -800,6 +819,12 @@ impl<O: Output> Studio<O> {
 
     /// Handles input. Returns whether to draw again.
     pub fn event(&mut self, event: &Event, text: &mut TextSystem) -> bool {
+        // First, so that a shortcut that is pressed takes the panel away and still works.
+        let went = self.shortcut_panel.follow(event);
+        self.handle_event(event, text) || went
+    }
+
+    fn handle_event(&mut self, event: &Event, text: &mut TextSystem) -> bool {
         match *event {
             Event::PointerMove { point } => self.pointer_at = Some(point),
             Event::PointerLeave => self.pointer_at = None,
@@ -1196,6 +1221,7 @@ impl<O: Output> Studio<O> {
         let request = self.files.next_request()?;
         // The window does not hear about keys while a dialog is open.
         self.release_keys();
+        self.shortcut_panel.dismiss();
         Some(request)
     }
 
@@ -1343,7 +1369,8 @@ impl<O: Output> Studio<O> {
         let size = self.tree.rect(self.ids.roll);
         let size = Size::new(size.w, size.h);
         scrolled |= self.roll().auto_scroll(size, Instant::now());
-        self.refresh() || changed || helped || drifted || heard || scrolled || listed
+        let held = self.follow_held_shortcuts();
+        self.refresh() || changed || helped || drifted || heard || scrolled || listed || held
     }
 
     pub fn wake(&self) -> Wake {
@@ -1361,6 +1388,7 @@ impl<O: Output> Studio<O> {
             || self.tracks.list.timeline_scrolls()
             || self.roll_scrolls()
             || self.is_fading()
+            || self.motion == Motion::Full && self.shortcut_panel.is_fading(now)
             // Nothing else says that the pointer moved.
             || self.hovering.is_some()
         {
@@ -1390,8 +1418,9 @@ impl<O: Output> Studio<O> {
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
+        let held = self.shortcut_panel.wake(now);
         let soonest = [
-            live, midi, sound, opening, export, notice, help, loading, output, reading,
+            live, midi, sound, opening, export, notice, help, loading, output, reading, held,
         ];
         let soonest = soonest.into_iter().flatten().min();
         soonest.map_or(Wake::Never, Wake::After)

@@ -57,7 +57,10 @@ const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomOut,
     ActionId::WindowZoomReset,
 ]];
-const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::SendFeedback]];
+const HELP: [&[ActionId]; 2] = [
+    &[ActionId::Find, ActionId::SendFeedback],
+    &[ActionId::HeldShortcuts],
+];
 
 /// Every choice in the menus. The id of each is its place here.
 pub fn choices() -> impl Iterator<Item = ActionId> {
@@ -80,6 +83,8 @@ pub fn chosen(id: usize) -> Option<ActionId> {
 pub struct Now<'a> {
     pub shortcuts: &'a Shortcuts,
     pub theme: Theme,
+    /// Whether shortcuts show while Command is held.
+    pub held_shortcuts: bool,
     pub exporting: bool,
     pub full_screen: bool,
     /// Something must be answered or closed first, so nearly everything is faint.
@@ -103,7 +108,8 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             _ => name(action, now.exporting),
         },
         keys: now.shortcuts.keys(action).and_then(shown_keys),
-        ticked: action == ActionId::Theme(now.theme),
+        ticked: action == ActionId::Theme(now.theme)
+            || action == ActionId::HeldShortcuts && now.held_shortcuts,
         enabled: !now.busy && can(action),
     };
     let mut groups = |groups: &[&[ActionId]]| {
@@ -203,6 +209,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::WindowZoomReset => "Actual size",
         ActionId::Find => "Find anything…",
         ActionId::SendFeedback => "Send feedback…",
+        ActionId::HeldShortcuts => "Show shortcuts while I hold ⌘",
         _ => unreachable!("no menu has this"),
     };
     name.into()
@@ -263,6 +270,7 @@ mod tests {
         Now {
             shortcuts,
             theme: Theme::Charcoal,
+            held_shortcuts: false,
             exporting: false,
             full_screen: false,
             busy: false,
@@ -361,7 +369,15 @@ mod tests {
                 ],
             ),
             ("Window", &["Minimise { keys: true }", "Zoom"]),
-            ("Help", &["Find anything… ⌘K", "Send feedback…"]),
+            (
+                "Help",
+                &[
+                    "Find anything… ⌘K",
+                    "Send feedback…",
+                    "-",
+                    "Show shortcuts while I hold ⌘",
+                ],
+            ),
         ];
         let expected = expected.map(|(title, items)| {
             let items = items.iter().map(|item| (*item).to_owned());

@@ -232,6 +232,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
+- Hold ⌘ for a second to see the shortcuts for where you are. Turn this off in the Help menu or from Find.
 - Send feedback from Help or Find: it opens a ready-filled email in your own email app, and shows exactly what will be sent.
 
 ## Window and appearance

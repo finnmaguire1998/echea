@@ -18,6 +18,7 @@ impl<O: Output> Studio<O> {
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,
             theme: self.theme(),
+            held_shortcuts: !self.hides_held_shortcuts,
             exporting: self.is_exporting(),
             full_screen,
         };
@@ -48,6 +49,7 @@ impl<O: Output> Studio<O> {
         let Some(action) = menu_bar::chosen(id) else {
             return false;
         };
+        self.shortcut_panel.dismiss();
         // A menu that is open in the window would swallow the key press, and nothing would
         // happen. Opening the Mac's own menu does not close it.
         let close = Event::KeyDown {

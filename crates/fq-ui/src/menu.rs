@@ -204,8 +204,8 @@ struct Shaped {
     shortcut: Option<TextLayout>,
 }
 
-/// The box of an open menu, with its shadow.
-pub(crate) fn raised(scene: &mut Scene, theme: Theme, rect: Rect) {
+/// The face of whatever floats above the rest, such as an open menu, with its shadow.
+pub fn raised(scene: &mut Scene, theme: Theme, rect: Rect) {
     scene.push(Primitive::Shadow {
         rect: Rect::new(rect.x, rect.y + SHADOW_DOWN, rect.w, rect.h),
         radius: look::RADIUS,

@@ -415,6 +415,14 @@ impl<O: Output> Studio<O> {
             ActionId::StartEmpty => "Start empty",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
+            ActionId::HeldShortcuts => {
+                let hides = self.hides_held_shortcuts;
+                return either(
+                    hides,
+                    "Show shortcuts while I hold ⌘",
+                    "Stop showing shortcuts while I hold ⌘",
+                );
+            }
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -1190,6 +1198,7 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::SendFeedback => return self.open_feedback(text),
+            ActionId::HeldShortcuts => self.toggle_held_shortcuts(),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;

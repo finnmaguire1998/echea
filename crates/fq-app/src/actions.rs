@@ -140,6 +140,8 @@ pub enum ActionId {
     StartEmpty,
     Find,
     SendFeedback,
+    /// Whether shortcuts show while Command is held.
+    HeldShortcuts,
     ShowNotes,
     ShowSound,
     ShowMixer,
@@ -281,6 +283,7 @@ pub fn all() -> Vec<ActionId> {
         StartEmpty,
         Find,
         SendFeedback,
+        HeldShortcuts,
         ShowNotes,
         ShowSound,
         ShowMixer,
@@ -429,6 +432,7 @@ impl ActionId {
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
+            Self::HeldShortcuts => "help.held_shortcuts",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -612,7 +616,7 @@ impl ActionId {
             | Self::WindowZoomReset
             | Self::Theme(_)
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback => "Help",
+            Self::SendFeedback | Self::HeldShortcuts => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -699,6 +703,7 @@ impl ActionId {
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
+            Self::HeldShortcuts => "help command key panel hint cheat sheet",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
@@ -1349,6 +1354,7 @@ mod tests {
             "song.start_empty",
             "view.find",
             "help.feedback",
+            "help.held_shortcuts",
             "view.notes",
             "view.sound",
             "view.mixer",
