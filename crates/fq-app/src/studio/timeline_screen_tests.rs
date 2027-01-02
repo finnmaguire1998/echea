@@ -528,6 +528,82 @@ fn another_file_takes_the_place_of_a_missing_one_in_every_clip_as_one_step() {
     assert!(!t.undo());
 }
 
+#[test]
+fn a_clip_is_copied_with_option_and_ignores_the_grid_with_command() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let first = t.sounds();
+    let from = t.over(1, 0);
+    let from = [from[0] + 20.0, from[1]];
+    let to = t.over(1, 4 * BAR);
+    let to = [to[0] + 20.0, to[1]];
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    t.down(from);
+    t.send(Event::PointerMove { point: to });
+    t.send(Event::ModifiersChanged(option));
+    t.send(Event::PointerUp { point: to });
+    assert_eq!(t.clip_starts(), named(&[("Vocal", &[0, 4 * BAR])]));
+    assert!(t.undo());
+    assert_eq!(t.sounds(), first);
+
+    let command = Modifiers {
+        command: true,
+        ..Modifiers::default()
+    };
+    t.down(from);
+    let to = [to[0] + 3.0, to[1]];
+    t.send(Event::PointerMove { point: to });
+    t.send(Event::ModifiersChanged(command));
+    t.send(Event::PointerUp { point: to });
+    let [(_, places)] = &t.sounds()[..] else {
+        panic!("one sound track");
+    };
+    let start = places[0].0;
+    assert!(start > 4 * BAR && start % TICKS_PER_QUARTER != 0, "{start}");
+}
+
+#[test]
+fn nothing_is_drawn_again_while_the_song_is_stopped() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    // Whatever was still on its way arrives.
+    for _ in 0..3 {
+        t.studio.update();
+    }
+    for _ in 0..10 {
+        assert!(!t.studio.update());
+    }
+}
+
+#[test]
+fn a_damaged_file_is_said_to_be() {
+    let folder = Folder::new();
+    let (project, file) = saved(&folder, &wav(48_000, &long(2)));
+    fs::write(project.join("media").join(&file), b"not a sound").unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    assert!(matches!(t.wave().state, FileState::Damaged));
+    assert_eq!(t.sound_clip_count(), 2);
+}
+
+#[test]
+fn a_song_past_thirty_minutes_of_sound_is_refused_with_the_limit() {
+    let (folder, mut t) = start();
+    for number in 0..4 {
+        let file = folder.join(&format!("{number}.wav"));
+        // Each one is a little under ten minutes, and no two are the same file.
+        fs::write(&file, silence(599 * 48_000 + number)).unwrap();
+        let point = t.under_all(0);
+        t.drop_sound(&file, point);
+    }
+    assert_eq!(t.sound_clip_count(), 3);
+    assert!(t.status().contains("30 minutes"), "{}", t.status());
+}
+
 /// A WAV of one byte a sample, all silent, so that a very long one stays small.
 fn silence(frames: u32) -> Vec<u8> {
     let mut file = wav(48_000, &[]);

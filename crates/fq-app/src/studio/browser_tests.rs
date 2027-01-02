@@ -335,6 +335,39 @@ fn plus_adds_a_track_even_beside_a_sampler() {
 }
 
 #[test]
+fn on_a_sound_track_put_in_the_song_uses_it_and_plus_makes_another() {
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    t.click_name("loop.wav");
+    t.press_key_and_wait(Key::Enter);
+    t.wait_for_sounds();
+    assert_eq!(t.track_count(), 2);
+    let later = t.studio.tracks.list.timeline().cursor() + fq_time::bar_start(8);
+    t.studio.move_cursor(later);
+    // "Put in the song", the first item of the menu of a file.
+    t.click_name("loop.wav");
+    t.send(Event::KeyDown {
+        key: Key::Enter,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        repeat: false,
+    });
+    for key in [Key::Down, Key::Enter] {
+        t.press_key_and_wait(key);
+    }
+    t.wait_for_sounds();
+    assert_eq!(t.track_count(), 2, "it went on the chosen sound track");
+    let point = t.file_row_point(t.place("loop.wav"), true);
+    t.move_to(point);
+    t.click_point(point);
+    t.wait_for_sounds();
+    assert_eq!(t.track_count(), 3);
+    assert_eq!(t.kind_of_chosen(), Track::SOUND);
+}
+
+#[test]
 fn a_file_is_dragged_onto_the_song_with_the_words_of_a_drop() {
     let sounds = Sounds::new();
     let mut t = sounds.with_folder();
