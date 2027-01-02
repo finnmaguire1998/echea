@@ -26,6 +26,7 @@ use fq_model::{
     Song, Track, TrackId, quantised, quantised_among,
 };
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start, grid::GridSize};
+pub use fq_ui::piano::{is_black, name};
 use fq_ui::{
     accesskit,
     look::{self, Theme},
@@ -49,12 +50,14 @@ mod actions;
 mod crowding;
 mod in_key;
 mod keyboard;
+mod lane_keys;
 mod lower_lane;
 mod note_drag;
 mod paint;
 mod part_end;
 mod rows;
 mod step_drag;
+mod stretch;
 #[cfg(test)]
 mod tests;
 mod widget;
@@ -194,6 +197,11 @@ pub enum NoteAction {
     SwitchOff,
     OctaveUp,
     OctaveDown,
+    /// The keyboard goes to the pedal or a wheel, in the lane below the notes.
+    EditLane,
+    /// Chosen notes with different starts take up a step of the grid more, or less.
+    StretchLonger,
+    StretchShorter,
     /// Chosen notes, or all of them, move on to the key.
     ToKey,
     Fit,
@@ -209,7 +217,7 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::ChooseAll,
         Self::Cut,
         Self::Copy,
@@ -221,6 +229,9 @@ impl NoteAction {
         Self::ClearMoves,
         Self::OctaveUp,
         Self::OctaveDown,
+        Self::StretchLonger,
+        Self::StretchShorter,
+        Self::EditLane,
         Self::ToKey,
         Self::OpenUp,
         Self::MarkCrowded,
@@ -386,6 +397,10 @@ pub struct PianoRoll {
     lane_moves: [move_lane::Points; 3],
     /// The same for one of them, being changed with the pointer.
     lane_drag: Option<LaneDrag>,
+    /// Where the keyboard is in that lane, while it works there.
+    lane_place: Option<i64>,
+    /// The step of a wheel's movement that it is inside.
+    lane_step: Option<i64>,
     /// How many ticks a point lasts when a line is drawn.
     move_step: i64,
     /// The instrument, and its control for how far it bends notes.
@@ -496,6 +511,8 @@ enum DragKind {
     End,
     /// Sets the length of a new note.
     Draw,
+    /// Makes the whole group longer or shorter, from this end, which stays.
+    Stretch(Edge),
 }
 
 /// What a press would take hold of.
@@ -582,6 +599,8 @@ impl PianoRoll {
             loudness: None,
             lane_moves: Default::default(),
             lane_drag: None,
+            lane_place: None,
+            lane_step: None,
             move_step: 1,
             kind: String::new(),
             bend_control: None,
@@ -611,6 +630,7 @@ impl PianoRoll {
             return;
         }
         self.cancel_drag();
+        self.lane_place = None;
         let new = View {
             rows: self.rows,
             steps: true,
@@ -939,6 +959,7 @@ impl PianoRoll {
     pub fn choose_lane(&mut self, lane: Lane) {
         if lane != self.lane {
             self.cancel_drag();
+            self.lane_place = None;
             self.lane = lane;
         }
     }
@@ -1490,7 +1511,8 @@ impl PianoRoll {
         if self.is_drums() {
             return None;
         }
-        if let Some(drag) = &self.drag {
+        let moved = self.drag.as_ref();
+        if let Some(drag) = moved.filter(|drag| !matches!(drag.kind, DragKind::Stretch(_))) {
             return self.rows.row(drag.now.pitch);
         }
         let inside = self.grid(size.area()).contains(self.pointer);
@@ -1562,7 +1584,7 @@ impl PianoRoll {
             PointerShape::Sideways
         } else if let Some(drag) = &self.drag {
             match drag.kind {
-                DragKind::Start | DragKind::End => PointerShape::Sideways,
+                DragKind::Start | DragKind::End | DragKind::Stretch(_) => PointerShape::Sideways,
                 DragKind::Move => PointerShape::Grabbing,
                 DragKind::Draw => PointerShape::Cross,
             }
@@ -1583,18 +1605,4 @@ impl PianoRoll {
             PointerShape::Usual
         }
     }
-}
-
-/// Whether a pitch is a black key of a piano.
-pub fn is_black(pitch: u8) -> bool {
-    matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
-}
-
-/// A pitch's name, where C4 is middle C.
-pub fn name(pitch: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
-    ];
-    let octave = i32::from(pitch / 12) - 1;
-    format!("{}{octave}", NAMES[usize::from(pitch % 12)])
 }

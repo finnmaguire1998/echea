@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use fq_format::pack;
+use fq_format::pack::{self, Changes};
 use fq_platform::download::DownloadError;
 use fq_ui::tree::Key;
 
@@ -197,6 +197,7 @@ impl Test {
 fn names(sounds: &Path) -> Vec<String> {
     let all = fs::read_dir(sounds).into_iter().flatten().flatten();
     all.map(|one| one.file_name().into_string().unwrap())
+        .filter(|name| name != ".lock")
         .collect()
 }
 
@@ -446,6 +447,41 @@ fn a_newer_choice_wins_over_a_recorded_instrument_that_is_being_read() {
         t.settle_packs();
         assert_eq!(t.first_track().kind(), Track::SYNTH, "{keep}");
     }
+}
+
+#[test]
+fn looking_at_the_list_makes_no_folder() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let server = Server::new(Does::Send);
+    let sounds = t.sounds_folder(&folder, &server);
+    t.open_window();
+    assert_eq!(t.pack_row().1, ["Get"]);
+    assert!(!sounds.exists());
+}
+
+#[test]
+fn a_download_waits_for_another_app_and_can_be_cancelled_meanwhile() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let server = Server::new(Does::Send);
+    let sounds = t.sounds_folder(&folder, &server);
+    t.open_window();
+    // As another app holds it while it adds a pack.
+    let theirs = Changes::wait(&sounds, &AtomicBool::new(false)).unwrap();
+    fs::write(sounds.join(".adding-theirs"), b"half").unwrap();
+    t.press_pack(Act::Get);
+    // The window carries on.
+    t.studio.update();
+    assert_eq!(t.pack_row().1, ["Cancel"]);
+    t.press_pack(Act::Cancel);
+    t.settle_packs();
+    assert_eq!(names(&sounds), [".adding-theirs"]);
+    assert_eq!(t.pack_row().1, ["Get"]);
+    drop(theirs);
+    t.press_pack(Act::Get);
+    t.settle_packs();
+    assert!(names(&sounds).contains(&"orchestra".to_owned()));
 }
 
 #[test]
