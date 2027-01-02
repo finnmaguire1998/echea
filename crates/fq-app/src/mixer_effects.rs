@@ -36,6 +36,8 @@ const LIFT: f32 = 4.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fx {
     pub id: DeviceId,
+    /// Ids start again in each song, so the kind is what tells two songs' effects apart.
+    pub kind: String,
     pub name: String,
     pub on: bool,
 }

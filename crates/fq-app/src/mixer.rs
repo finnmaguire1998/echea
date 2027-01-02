@@ -401,6 +401,11 @@ impl Mixer {
         self.strips[place].effects.names.get(row).copied()
     }
 
+    /// The menu that holds the effects past the last line.
+    pub fn effect_more(&self, place: usize) -> WidgetId {
+        self.strips[place].effects.more
+    }
+
     fn strip_of(&self, id: WidgetId) -> Option<(usize, &StripIds)> {
         let mut strips = self.strips.iter().enumerate();
         strips.find(|(_, strip)| strip.all().any(|other| other == id))
@@ -491,10 +496,9 @@ fn get<W: Widget>(tree: &mut Tree, id: WidgetId) -> &mut W {
 fn show_names(effects: &mut Vec<Fx>, track: &Track) {
     let row: Vec<_> = track.effects().collect();
     let same = effects.len() == row.len()
-        && effects
-            .iter()
-            .zip(&row)
-            .all(|(old, (id, effect))| old.id == *id && old.on == effect.is_on());
+        && effects.iter().zip(&row).all(|(old, (id, effect))| {
+            old.id == *id && old.kind == effect.kind() && old.on == effect.is_on()
+        });
     if same {
         return;
     }
@@ -504,6 +508,7 @@ fn show_names(effects: &mut Vec<Fx>, track: &Track) {
         .zip(names)
         .map(|(&(id, effect), name): (&(DeviceId, _), _)| Fx {
             id,
+            kind: effect.kind().to_owned(),
             name,
             on: effect.is_on(),
         })

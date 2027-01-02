@@ -1,6 +1,6 @@
 //! Each check finds its problem, and stays quiet without it.
 
-use fq_model::{Chain, ClipTimes, Command, Effect, LoopRange, Note, Song, TrackInfo};
+use fq_model::{Chain, Clip, ClipTimes, Command, Effect, LoopRange, Note, Song, Track, TrackInfo};
 use fq_time::{TICKS_PER_SIXTEENTH, bar_start};
 
 use super::*;
@@ -146,4 +146,38 @@ fn a_track_that_ends_after_the_loop_is_named() {
     let off = LoopRange { on: false, ..short };
     song.apply(Command::SetLoop(off)).unwrap();
     assert_eq!(past_the_loop(&song), None);
+}
+
+#[test]
+fn muted_drum_pads_with_notes_are_named() {
+    let mut song = Song::default();
+    let info = song.new_track_info();
+    let drums = Track::new(info, song.new_device_id()).with_kind(Track::RACK);
+    let track = song.new_track_id();
+    song.apply(Command::AddTrack(track, usize::MAX, Box::new(drums)))
+        .unwrap();
+    let clip = song.new_clip_id();
+    let new = Clip::new(ClipTimes::new(0, bar_start(1)));
+    song.apply(Command::AddClip(track, clip, Box::new(new)))
+        .unwrap();
+    let note = Note {
+        pitch: 36,
+        start: 0,
+        length: TICKS_PER_SIXTEENTH,
+        velocity: 100,
+    };
+    let id = song.new_note_id();
+    song.apply(Command::AddNote(clip, id, note)).unwrap();
+    let pad = song.new_pad_id();
+    let new = crate::rack::drum_pad(&song, 0, 36, 0, 0);
+    let mut info = new.info().clone();
+    song.apply(Command::AddPad(track, pad, Box::new(new)))
+        .unwrap();
+    assert_eq!(muted_pads(&song), None);
+    info.muted = true;
+    let name = info.name.clone();
+    song.apply(Command::ChangePad(pad, info)).unwrap();
+    let found = muted_pads(&song).expect("the pad is muted");
+    assert_eq!(found.words, format!("1 drum pad is muted: {name}"));
+    assert_eq!(found.go, Go::Pad(track, pad));
 }

@@ -390,3 +390,63 @@ fn time_of_the_mixer_with_16_strips() {
         println!("{size:?}: median {median:?}, slowest 1% {slowest:?}");
     }
 }
+
+#[test]
+fn another_effect_under_the_same_id_shows_its_own_name() {
+    // Ids start again in each song, so another song can hold this.
+    let mut t = Test::fx_mixing();
+    t.fx_give(0, &[echo()]);
+    assert_eq!(t.line_text(0, 0), "Echo");
+    let track = t.track_id(0);
+    let id = t
+        .studio
+        .song()
+        .track(track)
+        .unwrap()
+        .effects()
+        .next()
+        .unwrap()
+        .0;
+    let other = Box::new(Effect::new(utility()));
+    assert!(t.studio.change_sound(vec![
+        Command::RemoveEffect(id),
+        Command::AddEffect(Chain::Track(track), id, 0, other),
+    ]));
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(t.line_text(0, 0), "Utility");
+}
+
+#[test]
+fn the_whole_label_of_a_drag_can_be_read() {
+    let mut t = Test::fx_mixing();
+    t.fx_give(0, &[echo()]);
+    let other = t.middle(t.studio.mixer.strip(1).fader);
+    let from = t.middle(t.fx(0).names[0]);
+    t.down(from);
+    t.send(Event::PointerMove { point: other });
+    let label = t
+        .studio
+        .mixer_label()
+        .expect("a drag says where")
+        .to_owned();
+    let words = t
+        .text
+        .layout(&label, fq_ui::look::STRONG_TEXT, None)
+        .width();
+    let area = t.studio.mixer_label_area().unwrap();
+    assert!(area.w >= words, "{label}: {} for {words}", area.w);
+    assert!(area.x >= 0.0 && area.x + area.w <= t.size.w);
+}
+
+#[test]
+fn keys_stay_near_an_effect_that_moves_past_the_fourth_line() {
+    let mut t = Test::fx_mixing();
+    t.fx_give(1, &[tone(), echo(), utility(), tone(), echo()]);
+    let ids = t.fx(1);
+    t.focus_by_key(ids.names[3]);
+    t.fx_key(Key::Down, COMMAND);
+    let row = t.row_of(1);
+    assert_eq!(row, ["tone", "echo", "utility", "echo", "tone"]);
+    assert_eq!(t.focused(), Some(ids.more));
+}

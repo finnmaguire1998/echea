@@ -1,5 +1,7 @@
 //! Exports a song with something wrong, as a person would.
 
+use fq_model::{Chain, Command, Effect};
+
 use super::{file_tests::Folder, tests::Test, *};
 use crate::check_window::{MOST, TICK, View};
 
@@ -173,9 +175,48 @@ fn a_level_over_full_is_remembered_until_the_next_play() {
     let mut t = song(&folder);
     t.studio.note_level([1.2, 0.0]);
     assert_eq!(t.studio.over_at, None, "not while stopped");
-    t.key(Key::Character(' '));
+    let play_on = |t: &mut Test| {
+        t.listen(6_000);
+        t.studio.update();
+        t.studio.layout(t.size, &mut t.text);
+    };
+    t.key(Key::Space);
+    play_on(&mut t);
     t.studio.note_level([0.5, 0.5]);
-    assert_eq!(t.studio.over_at, None);
+    assert_eq!(t.studio.over_at, None, "not over");
+    t.studio.note_level([1.2, 0.0]);
+    let at = t.studio.over_at.expect("it went over");
+    t.key(Key::Space);
+    play_on(&mut t);
+    assert_eq!(t.studio.over_at, Some(at), "kept after stopping");
+    t.export();
+    let lines = t.check_view().unwrap().lines;
+    assert!(lines[0].starts_with("The song went over 0 dB at bar 1 "));
+    t.click_on(t.studio.check_window.line(0));
+    assert_eq!(t.check_view(), None);
+    t.key(Key::Space);
+    play_on(&mut t);
+    assert_eq!(t.studio.over_at, None, "a new play starts again");
+}
+
+#[test]
+fn a_line_about_an_effect_opens_its_card() {
+    let folder = Folder::new();
+    let mut t = song(&folder);
+    let track = t.studio.song().tracks().next().unwrap().0;
+    let id = t.studio.song().new_device_id();
+    let effect = Box::new(Effect::new(fq_devices::echo::ID));
+    let add = Command::AddEffect(Chain::Track(track), id, 0, effect);
+    assert!(t.studio.change_sound(vec![add]));
+    assert!(
+        t.studio
+            .change_sound(vec![Command::SwitchEffect(id, false)])
+    );
+    t.studio.refresh();
+    t.export();
+    t.click_on(t.studio.check_window.line(0));
+    assert_eq!(t.check_view(), None);
+    assert_eq!(t.studio.shell().shown_panel(), SOUND);
 }
 
 #[test]

@@ -104,7 +104,11 @@ impl<O: Output> Studio<O> {
         let song = self.song();
         let track = song.tracks().nth(place);
         let row = track.and_then(|(_, track)| track.effects().position(|(id, _)| id == effect));
-        let name = row.and_then(|row| self.mixer.effect_name(place, row));
+        let name = row.and_then(|row| {
+            let more = || self.mixer.effect_more(place);
+            let name = self.mixer.effect_name(place, row);
+            name.or_else(|| (row >= crate::mixer_effects::SHOWN).then(more))
+        });
         self.tracks.to_focus = name.or(Some(self.mixer.name(place)));
     }
 
@@ -189,7 +193,8 @@ impl<O: Output> Studio<O> {
             } else {
                 self.drop_label_for(held.effect, &held.name, to, self.option_held)
             };
-            let mut sign = Sign::new(label, self.mixer.strip_area(&self.tree, place));
+            let strip = self.mixer.strip_area(&self.tree, place);
+            let mut sign = Sign::over(label, strip, self.tree.rect(self.tree.root()).w, text);
             sign.shape(text);
             Some(sign)
         });
@@ -237,6 +242,12 @@ impl<O: Output> Studio<O> {
         let held = self.mixer_drag.as_ref().filter(|_| self.tree.is_dragging());
         held.and_then(|held| held.sign.as_ref())
             .map(|sign| sign.label.as_str())
+    }
+
+    #[cfg(test)]
+    pub(super) fn mixer_label_area(&self) -> Option<Rect> {
+        let sign = self.mixer_drag.as_ref()?.sign.as_ref()?;
+        Some(sign.area())
     }
 
     /// Whether an effect of this kind changes notes, and so is only for a synth.
