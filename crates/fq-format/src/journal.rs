@@ -15,9 +15,9 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
-        MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
-        TimingData, TrackData, ZoneData, key_of_text, key_text, pad_ids,
+        ClipData, ControlData, EffectData, InfoData, InstrumentData, ListensData, LoopData,
+        MovesData, MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData,
+        SoundClipData, TimingData, TrackData, ZoneData, key_of_text, key_text, pad_ids,
     },
 };
 
@@ -28,10 +28,10 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, and version
-/// 18 no clips of sound. Edits that follow
+/// 18 no clips of sound, and version 19 no effects that listen to another track. Edits that follow
 /// recovered ones go into the same file, so lines of this version can come after a first line
 /// that says an older one.
-const VERSION: u32 = 19;
+const VERSION: u32 = 20;
 
 #[derive(Serialize)]
 struct StartData<'a> {
@@ -149,6 +149,8 @@ enum Line {
     /// The effect, and its new place in its row.
     MoveEffect(u64, usize),
     SwitchEffect(u64, bool),
+    /// The effect, and what it listens to. `null` is its own track.
+    Listens(u64, Option<ListensData>),
     /// The instrument or effect, its control, and the new value. `null` is the default.
     Control(u64, u32, Option<f32>),
     /// The instrument or effect, and its preset.
@@ -282,6 +284,13 @@ impl Line {
             Self::RemoveEffect(id) => Command::RemoveEffect(DeviceId::new(id)),
             Self::MoveEffect(id, to) => Command::MoveEffect(DeviceId::new(id), to),
             Self::SwitchEffect(id, on) => Command::SwitchEffect(DeviceId::new(id), on),
+            Self::Listens(id, to) => {
+                let to = match to {
+                    Some(to) => Some(to.chain()?),
+                    None => None,
+                };
+                Command::SetListens(DeviceId::new(id), to)
+            }
             Self::Control(device, id, value) => {
                 Command::SetControl(DeviceId::new(device), ControlId(id), value)
             }
@@ -440,6 +449,7 @@ fn line(edit: &Command) -> Line {
         Command::RemoveEffect(id) => Line::RemoveEffect(id.number()),
         Command::MoveEffect(id, to) => Line::MoveEffect(id.number(), *to),
         Command::SwitchEffect(id, on) => Line::SwitchEffect(id.number(), *on),
+        Command::SetListens(id, to) => Line::Listens(id.number(), to.map(ListensData::new)),
         Command::SetControl(device, id, value) => Line::Control(device.number(), id.0, *value),
         Command::SetPreset(device, preset) => {
             Line::Preset(device.number(), preset.map(|preset| preset.0))

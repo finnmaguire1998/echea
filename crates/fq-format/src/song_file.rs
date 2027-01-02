@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track, TrackId,
-    TrackInfo, Zone,
+    Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key,
+    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
+    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Timing, Track,
+    TrackId, TrackInfo, Zone,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -32,8 +32,9 @@ const FORMAT: &str = "freequency";
 /// had no movements of the pedal and the wheels. In version 11 no pad had a sound file. In
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
-/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-const VERSION: u32 = 18;
+/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks. In
+/// version 18 every effect listened to its own track.
+const VERSION: u32 = 19;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -213,6 +214,38 @@ pub struct EffectData {
     on: bool,
     preset: Option<u32>,
     controls: BTreeMap<u32, f32>,
+    /// The track or pad that it listens to instead of its own track. It can be one that was
+    /// deleted, so that undo finds the link again. It is there from version 19 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    listens: Option<ListensData>,
+}
+
+/// A track or a pad. Exactly one of them is there.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct ListensData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    track: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<u64>,
+}
+
+impl ListensData {
+    pub fn new(chain: Chain) -> Self {
+        let (track, pad) = match chain {
+            Chain::Track(track) => (Some(track.number()), None),
+            Chain::Pad(pad) => (None, Some(pad.number())),
+        };
+        Self { track, pad }
+    }
+
+    /// `None` if this version cannot use it.
+    pub fn chain(self) -> Option<Chain> {
+        match (self.track, self.pad) {
+            (Some(track), None) => Some(Chain::Track(TrackId::new(track))),
+            (None, Some(pad)) => Some(Chain::Pad(PadId::new(pad))),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -771,6 +804,7 @@ impl EffectData {
             on: effect.is_on(),
             preset: sound.preset().map(|preset| preset.0),
             controls: controls(sound),
+            listens: effect.listens().map(ListensData::new),
         }
     }
 
@@ -779,7 +813,8 @@ impl EffectData {
     pub fn parts(self) -> Option<(DeviceId, Effect)> {
         let effect = Effect::new(self.kind)
             .with_sound(sound(self.preset, self.controls)?)
-            .with_on(self.on);
+            .with_on(self.on)
+            .with_listens(self.listens.and_then(ListensData::chain));
         (self.id < LARGEST_ID).then_some((DeviceId::new(self.id), effect))
     }
 }
@@ -1549,6 +1584,18 @@ fn read_info(value: &Value, usual: TrackInfo, has_pan: bool) -> (TrackInfo, Vec<
     (info, bad)
 }
 
+/// What an effect of a song file listens to. It is `None` for its own track.
+fn listens_of(value: &Value, bad: &mut Vec<String>) -> Option<Chain> {
+    let listens = value.get("listens").filter(|listens| !listens.is_null())?;
+    let chain = ListensData::deserialize(listens)
+        .ok()
+        .and_then(ListensData::chain);
+    if chain.is_none() {
+        bad.push("what it listens to".into());
+    }
+    chain
+}
+
 /// The preset and controls of an instrument or effect. Says what could not be read, which
 /// gets its usual value.
 fn sound_of(value: &Value, bad: &mut Vec<String>) -> Sound {
@@ -2141,7 +2188,8 @@ impl Reader {
         }
         let effect = Effect::new(kind)
             .with_sound(sound_of(value, &mut bad))
-            .with_on(on.unwrap_or(true));
+            .with_on(on.unwrap_or(true))
+            .with_listens(listens_of(value, &mut bad));
         if !bad.is_empty() {
             self.problems.push(format!(
                 "Part of effect {number} of {name} could not be read, so it has the usual \
