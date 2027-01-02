@@ -13,17 +13,17 @@ use std::{
 };
 
 use fq_devices::{
-    compressor,
+    cloud, compressor,
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, filter, halo,
     presets::{self, Preset},
-    reverb, sampler, tone, utility,
+    reverb, sampler, smear, tone, utility,
 };
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
-    meter::{Peak, Reading},
+    meter::{Peak, Piece, Reading},
 };
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
 use fq_model::{Effect, Pad as ModelPad, PadId, Recorded};
@@ -39,6 +39,7 @@ use fq_ui::{
 use crate::{
     card::{Body, Card, Drums, FileName, Header, Name},
     chain::Chain,
+    cloud_picture::CloudPicture,
     compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
@@ -72,7 +73,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 8] = [
+const PANEL_EFFECTS: [&str; 11] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -81,6 +82,9 @@ const PANEL_EFFECTS: [&str; 8] = [
     crush::ID,
     drive::ID,
     compressor::ID,
+    cloud::ID,
+    halo::ID,
+    smear::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -1068,14 +1072,15 @@ impl SoundPanel {
 
     /// Moves the meters that show, and the pictures of what was heard. `take` gives the
     /// highest level of a device since it was last asked, where `None` is the track's
-    /// instrument. `read` gives what an effect heard and did since then. Returns whether
-    /// anything changed.
+    /// instrument. `read` gives what an effect heard and did since then, and `pieces` the
+    /// pieces of sound that it started. Returns whether anything changed.
     pub fn follow_levels(
         &mut self,
         tree: &mut Tree,
         (now, playing): (Instant, bool),
         mut take: impl FnMut(Option<DeviceId>) -> Peak,
         mut read: impl FnMut(DeviceId) -> Option<Reading>,
+        mut pieces: impl FnMut(DeviceId) -> Vec<Piece>,
     ) -> bool {
         let mut changed = false;
         if self.has_instrument() {
@@ -1085,12 +1090,21 @@ impl SoundPanel {
             let card = &mut self.effects[*place];
             let Some(effect) = card.effect else { continue };
             changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
+            let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
+            // Both pictures ask even while they stand still, so that nothing old is left.
+            if let Some(cloud) = card.cloud {
+                let (reading, pieces) = (read(effect), pieces(effect));
+                let picture = tree.get_mut::<CloudPicture>(cloud);
+                let picture = picture.expect("this widget is the picture");
+                changed |= match reading.filter(|_| is_heard) {
+                    Some(reading) => picture.hear(reading, pieces, now),
+                    None => picture.pause(),
+                };
+            }
             let Some(parts) = &mut card.compressor else {
                 continue;
             };
-            // Asked for even while the picture stands still, so that nothing old is left.
             let reading = read(effect);
-            let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
             let picture = tree.get_mut::<HistoryPicture>(parts.picture);
             let picture = picture.expect("this widget is the picture");
             match reading.filter(|_| is_heard) {
@@ -2015,6 +2029,11 @@ impl SoundPanel {
         self.effects[self.row[place]].compressor.clone().unwrap()
     }
 
+    /// The picture of the cloud at this place.
+    pub fn cloud(&self, place: usize) -> WidgetId {
+        self.effects[self.row[place]].cloud.unwrap()
+    }
+
     /// Each picture of the effect at this place, and what the keyboard moves in it.
     #[cfg(test)]
     pub fn point_keys(&self, place: usize) -> Vec<(WidgetId, Vec<WidgetId>)> {
@@ -2313,7 +2332,7 @@ mod tests {
             let right = header.list.iter().chain(&header.words);
             ids.extend(right.chain(&header.menu));
             let cell = |cell: &Cell| match *cell {
-                Cell::Main(id) | Cell::Dial(id) => vec![id],
+                Cell::Main(id) | Cell::Dial(id) | Cell::Wide(id) => vec![id],
                 Cell::Menu { name, id } => vec![name, id],
             };
             match body {
@@ -2901,7 +2920,7 @@ mod tests {
             let area = test.tree.rect(card);
             assert!(area.x + area.w <= size.w, "{area:?}");
             for cell in &drums.cells[0] {
-                let (Cell::Main(id) | Cell::Dial(id)) = *cell else {
+                let (Cell::Main(id) | Cell::Dial(id) | Cell::Wide(id)) = *cell else {
                     panic!("a drum has only dials");
                 };
                 let dial = test.tree.rect(id);

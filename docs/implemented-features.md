@@ -231,6 +231,9 @@ A second app beside Echea. Its name is a working one.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
 - **Utility:** level, width and keeping the bass in the middle.
 - **Compressor:** evens out loud and quiet moments. Its picture shows the last four seconds and what is being turned down. Drag up or down on it to set where it starts, press Listen to hear only what sets it off, and Match loudness to compare it at the same volume.
+- **Cloud:** scatters the last moments of a sound into many tiny pieces, for soft pads and broken textures. Set how long the pieces are, how far back they come from, how many there are, how many play an octave away or backwards, and how wide they spread. Its picture shows the last two seconds, with the pieces as they play.
+- **Halo:** a long reverb whose tail climbs, or sinks, in octaves. Set how long it lasts, how much of it climbs, how bright it is, and where the bass stays out of it. Its picture shows the tail with a layer for each octave.
+- **Smear:** draws the hard start of every sound out into a short wash, and leaves the pitch alone. Set how far it spreads, how it drifts, how bright and how wide it is. Its picture shows one hit, before and after.
 - **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.

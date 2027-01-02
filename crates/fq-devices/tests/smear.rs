@@ -334,9 +334,8 @@ fn the_tail_is_honest_at_every_rate() {
 #[test]
 fn the_picture_shows_what_happens_to_a_hit() {
     for spread in [20.0, 400.0, LONGEST_MS] {
-        let seconds = 8.0 * spread / 1_000.0;
-        let picture = after_a_hit(spread, seconds, 40);
-        let frames = (f64::from(seconds) * RATE) as usize;
+        let picture = after_a_hit(8.0, 40);
+        let frames = (8.0 * f64::from(spread) / 1_000.0 * RATE) as usize;
         let out = wet(
             &[(SPREAD, spread), OPEN, (WIDTH, 0.0), (MOVEMENT, 0.0)],
             &click(frames),

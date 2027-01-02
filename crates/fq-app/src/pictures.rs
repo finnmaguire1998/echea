@@ -5,6 +5,7 @@
 //! (see [`synth_panels::view`](crate::synth_panels::view)).
 
 use std::f32::consts::TAU;
+use std::sync::LazyLock;
 
 use fq_devices::{
     arpeggiator::{self, Order},
@@ -15,7 +16,7 @@ use fq_devices::{
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
-    echo, filter, reverb,
+    echo, filter, halo, reverb, smear,
     synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
@@ -49,6 +50,10 @@ pub enum Picture {
     Bands,
     /// How the Reverb effect fades.
     Room,
+    /// How the Halo effect fades, with a layer for each octave.
+    Layers,
+    /// What the Smear effect makes of one hit.
+    Hit,
     /// The one at this place in [`PLACES`].
     Drum(usize),
 }
@@ -117,6 +122,19 @@ const ROOM_STEPS: usize = 60;
 /// How long the choices of [`reverb::WAIT_AS`] are after the first, in seconds. The picture
 /// does not know the tempo, so this is at 120 beats a minute.
 const ROOM_WAITS: [f32; 4] = [0.031_25, 0.062_5, 0.125, 0.25];
+/// How strong the colour of each layer of a halo is: the sound's own pitch, and one and two
+/// octaves away.
+const LAYERS: [f32; 3] = [0.5, 0.22, 0.0];
+
+/// How long the picture of one hit is, in seconds. The start has more space here too.
+const HIT_SECONDS: f32 = 4.0;
+/// It shows this many times Spread, in this many steps.
+const HIT_TIMES: f32 = 6.0;
+const HIT_STEPS: usize = 48;
+/// How long the hit itself is, in seconds. It is as loud as it can be at the top of the
+/// picture, and the bottom is this much quieter.
+const HIT_LONG: f32 = 0.03;
+const HIT_DB: f32 = 50.0;
 
 /// How long a drum's picture is, in seconds. The start of it is stretched, because that is
 /// where the most happens.
@@ -164,6 +182,8 @@ impl Picture {
             Self::Filter => ("What the filter keeps", ["Low", "High"]),
             Self::Bands => ("Lows, mids and highs", ["Low", "High"]),
             Self::Room => ("How the room fades", ["Now", "12 seconds later"]),
+            Self::Layers => ("The tail, octave by octave", ["Now", "12 seconds later"]),
+            Self::Hit => ("One hit, before and after", ["Now", "4 seconds later"]),
             Self::Drum(_) => ("The drum", ["Drag the points, or turn the dials", ""]),
         }
     }
@@ -192,7 +212,7 @@ impl Picture {
     /// The most points that it has.
     pub fn most_points(self) -> usize {
         match self {
-            Self::Wave(_) | Self::Steps => 0,
+            Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit => 0,
             Self::Kept | Self::Sweep | Self::Filter => 1,
             Self::Echo | Self::Room | Self::Drum(_) => 2,
             Self::Note | Self::NoteFilter | Self::Bands => 3,
@@ -203,7 +223,9 @@ impl Picture {
     /// has it both ways.
     pub fn arrows(self, point: usize) -> [ParameterId; 2] {
         let [across, up] = match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => unreachable!("it has no points"),
+            (Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit, _) => {
+                unreachable!("it has no points")
+            }
             (Self::Kept, _) => [Some(CUTOFF), Some(RESONANCE)],
             (Self::NoteFilter, 0) => [Some(FILTER_ATTACK), Some(SHAPE_AMOUNT)],
             (Self::NoteFilter, 1) => [Some(FILTER_DECAY), Some(FILTER_SUSTAIN)],
@@ -246,6 +268,8 @@ impl Picture {
             Self::Filter => filtered(value, |id| named(find(id), value(id))),
             Self::Bands => bands(value, |id| named(find(id), value(id))),
             Self::Room => room(value, words),
+            Self::Layers => (layers(value), Vec::new()),
+            Self::Hit => (one_hit(value), Vec::new()),
             Self::Drum(place) => {
                 let Some(hit) = hit else {
                     return (Drawing::Empty, Vec::new());
@@ -292,7 +316,7 @@ impl Picture {
             })
         };
         match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => {}
+            (Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit, _) => {}
             (Self::Kept, _) => {
                 set(CUTOFF, Some(hertz_at(x)));
                 let level = FLOOR_DB + y * (TOP_DB - FLOOR_DB);
@@ -412,7 +436,7 @@ impl Picture {
     /// The controls that a point changes.
     pub fn controls(self, point: usize) -> &'static [u32] {
         match (self, point) {
-            (Self::Wave(_) | Self::Steps, _) => &[],
+            (Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit, _) => &[],
             (Self::Kept, _) => &[CUTOFF.0, RESONANCE.0],
             (Self::NoteFilter, 0) => &[FILTER_ATTACK.0, SHAPE_AMOUNT.0],
             (Self::NoteFilter, 1) => &[FILTER_DECAY.0, FILTER_SUSTAIN.0],
@@ -932,6 +956,73 @@ fn room(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<P
     (Drawing::Line(line.collect()), points)
 }
 
+/// How loud a part of a sound is, from 0 to 1, as Mix makes it. Both effects mix so.
+fn mixed(mix: f32) -> f32 {
+    (mix / 100.0 * TAU / 4.0).sin()
+}
+
+/// As high as the whole tail is loud in dB, down to 60 dB below. Each octave has its share of
+/// the energy, and the lowest is at the bottom.
+fn layers(value: Values) -> Drawing {
+    let at = |seconds: f32| FIRST_AT + (LAST_AT - FIRST_AT) * (seconds / ROOM_SECONDS).sqrt();
+    let (length, climb) = (value(halo::LENGTH), value(halo::CLIMB) / 100.0);
+    let direction = value(halo::DIRECTION);
+    let both = direction == halo::BOTH;
+    let amount = mixed(value(halo::MIX));
+    // Which octave is at each place, from the lowest.
+    let order = if both {
+        [2, 0, 1]
+    } else if direction == halo::DOWN {
+        [2, 1, 0]
+    } else {
+        [0, 1, 2]
+    };
+    let mut lines = order.map(|octave| {
+        let strength = if both && octave == 2 { 1 } else { octave };
+        (vec![[at(0.0), 0.0]], LAYERS[strength])
+    });
+    for step in 0..=ROOM_STEPS {
+        let part = step as f32 / ROOM_STEPS as f32;
+        let now = part * length;
+        let energies = halo::layers(length, climb, both, now).map(|level| level * level);
+        let all = energies.iter().sum::<f32>().max(f32::MIN_POSITIVE);
+        let height = amount * (1.0 + 10.0 * all.log10() / 60.0).clamp(0.0, 1.0);
+        let mut below = 0.0;
+        for ((line, _), octave) in lines.iter_mut().zip(order) {
+            below += energies[octave] / all;
+            line.push([at(now), height * below]);
+        }
+    }
+    Drawing::Layers(lines.into())
+}
+
+/// One hit, dashed, and what the Smear effect makes of it.
+fn one_hit(value: Values) -> Drawing {
+    // It is the same for every Spread, only longer or shorter.
+    static AFTER: LazyLock<Vec<f32>> = LazyLock::new(|| smear::after_a_hit(HIT_TIMES, HIT_STEPS));
+    let at = |seconds: f32| {
+        let part = (seconds / HIT_SECONDS).min(1.0);
+        FIRST_AT + (LAST_AT - FIRST_AT) * part.sqrt()
+    };
+    let wet = mixed(value(smear::MIX));
+    let step = value(smear::SPREAD) / 1_000.0 * HIT_TIMES / HIT_STEPS as f32;
+    // How loud it is for as long as the hit was, and not in a step that Spread makes longer.
+    let long = (HIT_LONG / step).sqrt().min(1.0);
+    let height = |place: usize| {
+        // Each with those beside it, so that the line is calm.
+        let near = AFTER[place.saturating_sub(1)..(place + 2).min(HIT_STEPS)].iter();
+        let count = near.len() as f32;
+        let level = (near.map(|level| level * level).sum::<f32>() / count).sqrt();
+        (1.0 + 20.0 * (level * long * wet).log10() / HIT_DB).clamp(0.0, 1.0)
+    };
+    let after = (0..HIT_STEPS).map(|place| (place as f32 * step, height(place)));
+    let after = after.take_while(|(seconds, _)| *seconds <= HIT_SECONDS);
+    let after = after.map(|(seconds, height)| [at(seconds), height]);
+    let start = [[at(0.0), 0.0]];
+    let before = [[at(0.0), 0.0], [at(0.0), 1.0], [at(HIT_LONG), 0.0]];
+    Drawing::Two(start.into_iter().chain(after).collect(), before.into())
+}
+
 fn level_along(place: usize, value: Values, find: Find) -> f32 {
     let id = of_drum(place, LEVEL);
     let range = find(id).and_then(range);
@@ -1073,6 +1164,8 @@ mod tests {
                 Picture::Filter => filter::ID,
                 Picture::Bands => tone::ID,
                 Picture::Room => reverb::ID,
+                Picture::Layers => halo::ID,
+                Picture::Hit => smear::ID,
                 Picture::Drum(_) => drum_kit::ID,
             };
             let device = create(kind).unwrap().descriptor();
@@ -1316,6 +1409,9 @@ mod tests {
                             Drawing::Notes(notes) => {
                                 places.extend(notes.iter().map(|[x, y, _]| [*x, *y]));
                             }
+                            Drawing::Layers(layers) => {
+                                places.extend(layers.into_iter().flat_map(|(line, _)| line));
+                            }
                             Drawing::Empty => panic!("{picture:?} shows nothing"),
                         }
                         let inside = |part: &f32| (0.0..=1.0001).contains(part);
@@ -1364,6 +1460,64 @@ mod tests {
             assert!(notes.iter().all(|[x, y, w]| x + w <= 1.0001 && *y <= 1.0));
             assert!(notes.last().unwrap()[0] >= 0.7, "{speed}");
         }
+    }
+
+    #[test]
+    fn a_halo_has_a_layer_for_each_octave_that_ends_with_length() {
+        let mut test = Test::new(Picture::Layers);
+        for direction in [halo::UP, halo::DOWN, halo::BOTH] {
+            test.values.insert(halo::DIRECTION.0, direction);
+            for (length, climb, mix) in [(1.0, 0.0, 100.0), (5.0, 50.0, 35.0), (12.0, 100.0, 0.0)] {
+                test.values.insert(halo::LENGTH.0, length);
+                test.values.insert(halo::CLIMB.0, climb);
+                test.values.insert(halo::MIX.0, mix);
+                let Drawing::Layers(layers) = test.draw().0 else {
+                    panic!("it draws layers");
+                };
+                assert_eq!(layers.len(), 3);
+                // Each is on top of the one below it, and none sticks out.
+                for two in layers.windows(2) {
+                    let both = two[0].0.iter().zip(&two[1].0);
+                    assert!(both.into_iter().all(|(low, high)| low[1] <= high[1]));
+                }
+                let top = &layers[2].0;
+                assert!(top.iter().flatten().all(|at| (0.0..=1.0).contains(at)));
+                let end = FIRST_AT + (LAST_AT - FIRST_AT) * (length / ROOM_SECONDS).sqrt();
+                let [x, y] = top[top.len() - 1];
+                assert!((x - end).abs() < 1e-3 && y < 0.03, "{length}: {x} {y}");
+                let most = top.iter().fold(0.0, |most: f32, at| most.max(at[1]));
+                assert!((most - mixed(mix)).abs() < 0.01, "{mix}: {most}");
+                // Without Climb there is only the sound's own pitch.
+                let own = layers.iter().position(|(_, it)| *it == LAYERS[0]).unwrap();
+                let below = own.checked_sub(1).map_or(0.0, |it| layers[it].0[30][1]);
+                let others = top[30][1] - (layers[own].0[30][1] - below);
+                assert_eq!(others > 0.01, climb > 0.0 && mix > 0.0, "{others}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hit_is_drawn_out_as_far_as_spread() {
+        let mut test = Test::new(Picture::Hit);
+        let mut ends = Vec::new();
+        for spread in [20.0, 100.0, 400.0, 1_500.0] {
+            test.values.insert(smear::SPREAD.0, spread);
+            let Drawing::Two(after, before) = test.draw().0 else {
+                panic!("it draws two lines");
+            };
+            let all = after.iter().chain(&before).flatten();
+            assert!(all.into_iter().all(|at| (0.0..=1.0).contains(at)));
+            // Lower than the hit, and longer.
+            assert!(after.iter().all(|[_, y]| *y < 0.97), "{spread}");
+            let heard = after.iter().filter(|[_, y]| *y > 0.3);
+            ends.push(heard.fold(0.0, |end: f32, [x, _]| end.max(*x)));
+        }
+        assert!(ends.windows(2).all(|two| two[0] < two[1]), "{ends:?}");
+        test.values.insert(smear::MIX.0, 0.0);
+        let Drawing::Two(after, _) = test.draw().0 else {
+            panic!("it draws two lines");
+        };
+        assert!(after.iter().all(|[_, y]| *y == 0.0));
     }
 
     #[test]

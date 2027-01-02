@@ -3,9 +3,9 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    arpeggiator, compressor, crush, drive, echo,
+    arpeggiator, cloud, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    filter, reverb, tone, utility,
+    filter, halo, reverb, smear, tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
@@ -17,6 +17,7 @@ use fq_ui::{
 
 use crate::{
     card::{Body, Card, Header, Name, Switch},
+    cloud_picture::CloudPicture,
     compressor_panel,
     control::{Cell, Control},
     filter_panel::{self, Parts},
@@ -31,12 +32,12 @@ use crate::{
 const UNKNOWN: &str = "This version of Echea cannot play this effect. It is kept in your song.";
 pub const FULL: &str = "A track can have 8 effects for now.";
 /// Says the same as [`Song::MOST_ECHOES_AND_REVERBS`].
-pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
+pub const SONG_FULL: &str = "A song can have 128 Echoes, Reverbs, Clouds, Halos and Smears.";
 /// What the list calls a setting that this version does not have.
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 8] = [
+pub const EFFECTS: [(&str, &str); 11] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -45,6 +46,9 @@ pub const EFFECTS: [(&str, &str); 8] = [
     ("Crush", crush::ID),
     ("Drive", drive::ID),
     ("Compressor", compressor::ID),
+    ("Cloud", cloud::ID),
+    ("Halo", halo::ID),
+    ("Smear", smear::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -227,6 +231,8 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// The picture of a cloud.
+    pub cloud: Option<WidgetId>,
     /// The effect is on.
     pub on: bool,
 }
@@ -259,6 +265,7 @@ impl EffectCard {
         let mut shown = Shown::default();
         let mut panel = None;
         let mut compressor = None;
+        let mut cloud = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -276,10 +283,17 @@ impl EffectCard {
                     echo::ID => Some(Picture::Echo),
                     tone::ID => Some(Picture::Bands),
                     reverb::ID => Some(Picture::Room),
+                    halo::ID => Some(Picture::Layers),
+                    smear::ID => Some(Picture::Hit),
                     _ => None,
                 };
                 let pictures = picture.map(|picture| shown.add_picture(tree, card, picture));
-                let pictures = pictures.into_iter().collect();
+                let mut pictures: Vec<_> = pictures.into_iter().collect();
+                if &*device.id == cloud::ID {
+                    let picture = tree.add(card, CloudPicture::default());
+                    cloud = Some(picture);
+                    pictures.push(picture);
+                }
                 // Tone's three dials are the reason to have it, so they are large.
                 let large = &*device.id == tone::ID;
                 let cells = device.parameters.iter().map(|parameter| {
@@ -327,6 +341,7 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            cloud,
             on: true,
         }
     }
@@ -422,11 +437,19 @@ impl EffectCard {
         if let Some(parts) = &self.compressor {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
+        if let Some(picture) = self.cloud {
+            let picture = tree.get_mut::<CloudPicture>(picture);
+            changed |= picture.expect("this widget is the picture").show(color);
+        }
         changed
     }
 
     /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
     pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
+        if let Some(picture) = self.cloud {
+            let picture = tree.get_mut::<CloudPicture>(picture);
+            return picture.expect("this widget is the picture").clear();
+        }
         let Some(parts) = &mut self.compressor else {
             return false;
         };

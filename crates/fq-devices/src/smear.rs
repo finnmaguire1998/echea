@@ -79,11 +79,13 @@ fn delays(chain: usize, spread_ms: f32) -> [f64; STAGES] {
 }
 
 /// How loud what becomes of a single hit is, in each of this many equal parts of a time. The
-/// hit itself was 1. For the picture.
-pub fn after_a_hit(spread_ms: f32, seconds: f32, parts: usize) -> Vec<f32> {
+/// hit itself was 1. The time is as many times as long as Spread, which changes nothing else.
+/// For the picture, and not for the audio thread.
+pub fn after_a_hit(times: f32, parts: usize) -> Vec<f32> {
     // Enough to tell the parts of the picture apart.
     const RATE: f64 = 2_000.0;
-    let frames = (f64::from(seconds) * RATE) as usize;
+    let spread_ms = 250.0;
+    let frames = (f64::from(times * spread_ms) / 1_000.0 * RATE) as usize;
     let mut energy = vec![0.0; parts];
     for chain in 0..CHAINS {
         let mut stages = delays(chain, spread_ms).map(|delay| Stage::new(delay, RATE));
