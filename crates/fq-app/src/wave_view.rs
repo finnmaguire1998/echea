@@ -27,6 +27,8 @@ const MARGIN: f32 = 12.0;
 /// The row with the name, and the room below it.
 const INFO: f32 = 28.0;
 const GAP: f32 = 16.0;
+/// Between the button and the shape below it.
+const ROOM_UNDER: f32 = 4.0;
 const CURSOR: f32 = 1.0;
 
 /// The clip that is shown.
@@ -150,7 +152,7 @@ impl Widget for WaveView {
             return max;
         };
         if self.shown.as_ref().is_some_and(Shown::can_find) {
-            let size = ctx.layout_child(find, Size::new(max.w, INFO));
+            let size = ctx.layout_child(find, Size::new(max.w, INFO - ROOM_UNDER));
             ctx.place_child(find, (max.w - MARGIN - size.w).max(0.0), 0.0);
         }
         self.shape_area = Rect::new(

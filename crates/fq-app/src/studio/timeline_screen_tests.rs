@@ -332,6 +332,7 @@ fn a_chosen_clip_of_sound_has_a_wave_tab_and_no_instrument() {
     let folder = Folder::new();
     let mut t = Test::with_clip(&folder, 10);
     assert_eq!(t.tab_names(), ["Wave", "Sound", "Mixer"]);
+    assert_eq!(t.status(), "Drag a clip to move it. Press Space to play.");
     t.studio.show_panel(0, true);
     t.studio.layout(t.size, &mut t.text);
     let view = t.studio.tree.get::<wave_view::WaveView>(t.studio.ids.wave);

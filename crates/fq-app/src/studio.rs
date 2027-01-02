@@ -2262,6 +2262,7 @@ impl<O: Output> Studio<O> {
                 "Arrows move the chosen notes. Hold Shift to change their length or octave."
             }
             None if self.song().tracks().count() == Song::MOST_TRACKS => track_list::FULL,
+            None if self.holds_sound() => "Drag a clip to move it. Press Space to play.",
             None if self.song().notes().next().is_none() && steps => {
                 "Click a step to add a hit, then press Space to play."
             }
