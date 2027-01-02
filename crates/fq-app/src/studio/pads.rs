@@ -9,12 +9,13 @@ use fq_ui::text_field::TextField;
 use super::*;
 use crate::{
     drop::Over,
-    effect_row::{self, EFFECTS, Request as Asked},
+    effect_row,
     keys::RackKeys,
     pad_card::pad_name,
     pads::{Asked as PadAsked, Choice, DrumPad, Fill, Way, fill_at, place_beside},
     piano_roll,
     rack::{self, BANK, move_pad, step_bank},
+    sound_panel::added_from_menu,
     studio::tracks::free_name,
     track_list::{FULL, typed_name},
 };
@@ -95,7 +96,7 @@ impl<O: Output> Studio<O> {
         {
             self.sound_panel.choose_pad(None);
             self.show_sound();
-            self.change_effects(Asked::Add(EFFECTS[item].1), Some(event), text);
+            self.change_effects(added_from_menu(item), Some(event), text);
             return true;
         } else if (id == board.before || id == board.after) && *action == Action::Pressed {
             let bank = step_bank(self.sound_panel.bank(), id == board.after);
