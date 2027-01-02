@@ -33,9 +33,9 @@ use fq_engine::player::{
     BlockClock, Clicks, LiveAction, LiveNote, Pattern, PatternError, PatternMove, PatternNote,
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
-use fq_engine::sample::{Recordings, Run, Runs, Sample};
+use fq_engine::sample::{LAYERS, Recordings, Run, Runs, Sample};
 use fq_engine::workers::WorkerHandle;
-use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
+use fq_model::{ClipId, DeviceId, Effect, PadId, Song, TakeId, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
@@ -158,6 +158,7 @@ fn build(
         main_gain: 1.0,
         solo: BTreeSet::new(),
         solo_pads: BTreeSet::new(),
+        alone: None,
         plan_unsent: true,
         sent_nodes: Vec::new(),
         sent_plans: 0,
@@ -211,6 +212,8 @@ pub struct Band {
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
     solo_pads: BTreeSet<PadId>,
+    /// The take that a clip plays instead of what the song says.
+    alone: Option<(ClipId, TakeId)>,
     /// The engine does not have the latest list of nodes yet.
     plan_unsent: bool,
     /// The nodes in the last plan that was sent, in order of their numbers.
@@ -363,7 +366,7 @@ struct Notes {
     /// The pedal may have made some of the notes longer.
     has_pedal: bool,
     /// What a track of sound has instead of all that.
-    runs: Vec<Run>,
+    runs: [Vec<Run>; LAYERS],
     part: Part,
     samples_per_tick: f64,
 }
@@ -439,7 +442,7 @@ impl Notes {
         song: &Song,
         part: &Part,
         samples_per_tick: f64,
-        runs: Vec<Run>,
+        runs: [Vec<Run>; LAYERS],
     ) -> Self {
         let (notes, slides) = heard_notes(song, track);
         Self {
@@ -475,7 +478,7 @@ impl Notes {
             slides: Vec::new(),
             moves: Vec::new(),
             has_pedal: false,
-            runs: Vec::new(),
+            runs: Default::default(),
             part: part.clone(),
             samples_per_tick,
         }
@@ -513,7 +516,7 @@ impl Notes {
         )?;
         let pattern = pattern.with_moves(&self.moves)?;
         let mut pattern = pattern.with_slides(&self.slides)?;
-        if !self.runs.is_empty() {
+        if self.runs.iter().any(|layer| !layer.is_empty()) {
             let runs = Runs::new(self.runs.clone()).ok_or(PatternError::BadTiming)?;
             pattern = pattern.with_runs(runs);
         }
@@ -751,7 +754,8 @@ impl Band {
                 controlled &= row.controlled;
                 rows_done &= row.done;
                 self.plan_unsent |= row.changed;
-                let runs = runs(track, song.tempo(), sounds, self.sample_rate);
+                let (rate, alone) = (self.sample_rate, self.alone);
+                let runs = runs(track, song.tempo(), sounds, rate, alone);
                 Notes::new(id, song, &part, samples_per_tick, runs)
             } else if member.audition {
                 let Some(audition) = &mut self.audition else {
@@ -992,6 +996,13 @@ impl Band {
     /// The same for the pads of drum racks. This affects only racks that have any of them.
     pub fn set_solo_pads(&mut self, pads: BTreeSet<PadId>) {
         self.solo_pads = pads;
+    }
+
+    /// This clip plays this take alone, whatever the song says. Without such a clip or take, this
+    /// changes nothing. The next [`update`](Self::update) sends it. It is only for listening,
+    /// and no part of the song.
+    pub fn set_alone(&mut self, take: Option<(ClipId, TakeId)>) {
+        self.alone = take;
     }
 
     /// The highest level of this track since the last call, after its volume and pan. 1 is
@@ -1595,7 +1606,7 @@ impl Band {
                     moves: Vec::new(),
                     slides: Vec::new(),
                     has_pedal: false,
-                    runs: Vec::new(),
+                    runs: Default::default(),
                     part: part.clone(),
                     samples_per_tick,
                 };
@@ -1799,7 +1810,7 @@ pub(crate) fn check(song: &Song, sample_rate: u32) -> Result<(), PatternError> {
     let samples_per_tick = song.tempo().samples_per_tick(sample_rate.into());
     let part = Part::of(song);
     song.tracks().try_for_each(|(id, _)| {
-        Notes::new(id, song, &part, samples_per_tick, Vec::new())
+        Notes::new(id, song, &part, samples_per_tick, Default::default())
             .pattern()
             .map(drop)
     })
@@ -2660,7 +2671,7 @@ mod tests {
             let fits = |pair: &[PatternNote]| pair[0].start + pair[0].length <= pair[1].start;
             assert!(notes.windows(2).all(fits));
             left_out += written as usize - notes.len();
-            let notes = Notes::new(track, &song, &Part::of(&song), 0.3, Vec::new());
+            let notes = Notes::new(track, &song, &Part::of(&song), 0.3, Default::default());
             assert!(notes.pattern().is_ok(), "turn {turn}");
         }
         assert!(left_out > 100, "{left_out}");
@@ -3144,7 +3155,13 @@ mod tests {
             let synth = || Box::new(fq_devices::synth::Synth::new());
             let (mut player, mut controls) = Player::new(RATE.into(), 256, synth());
             let samples_per_tick = song.tempo().samples_per_tick(RATE.into());
-            let notes = Notes::new(track, &song, &Part::of(&song), samples_per_tick, Vec::new());
+            let notes = Notes::new(
+                track,
+                &song,
+                &Part::of(&song),
+                samples_per_tick,
+                Default::default(),
+            );
             controls.set_pattern(notes.pattern().unwrap()).unwrap();
             for (id, value) in preset.values {
                 controls.set_parameter(*id, *value).unwrap();

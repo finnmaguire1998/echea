@@ -405,6 +405,23 @@ impl LongSound {
     }
 }
 
+/// What happens at one end of a [`Run`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edge {
+    /// The sound itself begins or ends there.
+    Open,
+    /// The sound is cut there, so it fades for a moment.
+    Cut,
+    /// It fades for so many samples, while another run on the other layer takes over from it or
+    /// gives way to it.
+    Crossed {
+        samples: u32,
+        /// Both play the same sound at the same place, so their levels add up and not their
+        /// powers.
+        same: bool,
+    },
+}
+
 /// Where a stretch of a sound plays in a song. It starts and ends on whole samples.
 #[derive(Clone)]
 pub struct Run {
@@ -415,31 +432,36 @@ pub struct Run {
     pub end: i64,
     /// The first sample of the sound itself to play.
     pub from: u64,
-    /// The sound is cut where it starts, so it has to fade in there.
-    pub fades_in: bool,
-    /// The same for its end.
-    pub fades_out: bool,
+    /// What to multiply it by.
+    pub gain: f32,
+    pub first: Edge,
+    pub last: Edge,
 }
 
 impl PartialEq for Run {
     fn eq(&self, other: &Self) -> bool {
-        let rest = |r: &Self| (r.start, r.end, r.from, r.fades_in, r.fades_out);
+        let rest = |r: &Self| (r.start, r.end, r.from, r.gain, r.first, r.last);
         self.sound.is_same(&other.sound) && rest(self) == rest(other)
     }
 }
 
-/// Everything that a track of sound plays, in order. It never changes, and copies share it.
+/// How many [`Runs`] can play at once on a track.
+pub const LAYERS: usize = 2;
+
+/// Everything that a track of sound plays. Within each layer, the runs are in order, and one
+/// never starts before the one before it ends. It never changes, and copies share it.
 ///
 /// Copying and dropping one is real-time safe.
 #[derive(Clone)]
-pub struct Runs(Arc<Vec<Run>>);
+pub struct Runs(Arc<[Vec<Run>; LAYERS]>);
 
 impl Runs {
     /// `None` if one of them is empty, or starts before the one before it ends. Not for the
     /// audio thread.
-    pub fn new(all: Vec<Run>) -> Option<Self> {
-        let in_order = all.windows(2).all(|pair| pair[0].end <= pair[1].start);
-        if !in_order || !all.iter().all(|run| run.start < run.end) {
+    pub fn new(all: [Vec<Run>; LAYERS]) -> Option<Self> {
+        let in_order = |layer: &Vec<Run>| layer.windows(2).all(|pair| pair[0].end <= pair[1].start);
+        let good = |run: &Run| run.start < run.end && run.gain.is_finite();
+        if !all.iter().all(in_order) || !all.iter().flatten().all(good) {
             return None;
         }
         let all = Self(Arc::new(all));
@@ -447,19 +469,21 @@ impl Runs {
         Some(all)
     }
 
-    pub fn all(&self) -> &[Run] {
+    pub fn layers(&self) -> &[Vec<Run>; LAYERS] {
         &self.0
     }
 
-    /// The run that plays on this sample of the song, or the first one after it. Real-time safe.
-    pub fn at(&self, sample: i64) -> Option<&Run> {
-        self.0.get(self.0.partition_point(|run| run.end <= sample))
+    /// The run of this layer that plays on this sample of the song, or the first one after it.
+    /// Real-time safe.
+    pub fn at(&self, layer: usize, sample: i64) -> Option<&Run> {
+        let layer = self.0.get(layer)?;
+        layer.get(layer.partition_point(|run| run.end <= sample))
     }
 }
 
 impl fmt::Debug for Runs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} runs", self.0.len())
+        write!(f, "{} runs", self.0.iter().map(Vec::len).sum::<usize>())
     }
 }
 
@@ -712,8 +736,9 @@ mod tests {
             start,
             end,
             from: 0,
-            fades_in: false,
-            fades_out: false,
+            gain: 1.0,
+            first: Edge::Open,
+            last: Edge::Open,
         }
     }
 
@@ -721,12 +746,16 @@ mod tests {
     fn runs_come_one_after_another() {
         let sound = LongSound::new(1, vec![long(5, false)]).unwrap();
         let of = |places: &[(i64, i64)]| {
-            Runs::new(places.iter().map(|(a, b)| run(&sound, *a, *b)).collect())
+            let all = places.iter().map(|(a, b)| run(&sound, *a, *b));
+            Runs::new([all.collect(), vec![run(&sound, 4, 6)]])
         };
         let runs = of(&[(0, 5), (5, 8), (10, 12)]).unwrap();
-        let at = |sample| runs.at(sample).map(|run| run.start);
+        let at = |sample| runs.at(0, sample).map(|run| run.start);
         assert_eq!([at(0), at(4), at(5)], [Some(0), Some(0), Some(5)]);
         assert_eq!([at(8), at(11), at(12)], [Some(10), Some(10), None]);
+        // The other layer knows nothing of these.
+        assert_eq!(runs.at(1, 5).map(|run| run.start), Some(4));
+        assert!(runs.at(1, 6).is_none() && runs.at(2, 0).is_none());
         for bad in [&[(0, 5), (4, 8)][..], &[(3, 3)], &[(5, 4)]] {
             assert!(of(bad).is_none(), "{bad:?}");
         }
@@ -739,9 +768,9 @@ mod tests {
     #[test]
     fn only_free_unused_frees_runs_and_their_sounds() {
         let sound = LongSound::new(1, vec![long(5, false)]).unwrap();
-        let runs = Runs::new(vec![run(&sound, 0, 5)]).unwrap();
+        let runs = Runs::new([vec![run(&sound, 0, 5)], Vec::new()]).unwrap();
         let (data, list) = (Arc::downgrade(&sound.0), Arc::downgrade(&runs.0));
-        let voice = runs.all()[0].clone();
+        let voice = runs.layers()[0][0].clone();
         assert_eq!(heap_calls(|| drop((sound, runs))), 0);
         // What still plays keeps its sound.
         free_unused();

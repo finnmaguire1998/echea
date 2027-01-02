@@ -3,14 +3,18 @@
 //! It gets its sounds as [`Runs`], and works out from the time in the song what to play. So the
 //! same place in the song always gives the same samples, however it got there. Wherever a sound
 //! would begin or break off in the middle, it fades for [`FADE_SECONDS`].
+//!
+//! Each layer of its runs plays by itself. Two that cross are on different layers, and each
+//! knows from its own ends how loud it is.
 
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use fq_dsp::resample::{Reader, Stretch, halve, level};
 use fq_engine::device::{
     Device, DeviceDescriptor, DeviceKind, ProcessConfig, ProcessContext, Tail, Transport,
 };
-use fq_engine::sample::{LongLevel, LongSound, Run, Runs, Side};
+use fq_engine::sample::{Edge, LAYERS, LongLevel, LongSound, Run, Runs, Side};
 
 /// The same as in saved songs.
 pub const ID: &str = "freequency.sound";
@@ -57,8 +61,8 @@ pub struct SoundTrack {
     /// How many samples a fade lasts.
     fade: f32,
     runs: Option<Runs>,
-    /// What plays now.
-    voice: Option<Voice>,
+    /// What plays now, on each layer.
+    voices: [Option<Voice>; LAYERS],
     /// What still fades out.
     fading: [Option<Fading>; MOST_FADING],
     /// The sample of the song that comes next, while it plays.
@@ -129,17 +133,29 @@ impl Voice {
     /// How loud the run is on this sample, because it fades at its ends.
     fn edges(&self, sample: i64, fade: f32) -> f32 {
         let part = |samples: i64| (samples.max(0) as f32 / fade).min(1.0);
-        let start = if self.run.fades_in {
-            part(sample.saturating_sub(self.run.start))
-        } else {
-            1.0
+        let since = sample.saturating_sub(self.run.start);
+        let left = self.run.end.saturating_sub(sample);
+        // Both of two that cross count from the middle of the same sample, so that one is as
+        // far from its end as the other is from its start.
+        let crossed = |samples: u32, done: f32, same: bool| {
+            let share = (done / samples.max(1) as f32).clamp(0.0, 1.0);
+            if same || share == 1.0 {
+                share
+            } else {
+                (share * FRAC_PI_2).sin()
+            }
         };
-        let end = if self.run.fades_out {
-            part(self.run.end.saturating_sub(sample))
-        } else {
-            1.0
+        let first = match self.run.first {
+            Edge::Open => 1.0,
+            Edge::Cut => part(since),
+            Edge::Crossed { samples, same } => crossed(samples, since as f32 + 0.5, same),
         };
-        start.min(end)
+        let last = match self.run.last {
+            Edge::Open => 1.0,
+            Edge::Cut => part(left),
+            Edge::Crossed { samples, same } => crossed(samples, left as f32 - 0.5, same),
+        };
+        first.min(last) * self.run.gain
     }
 
     /// Whether going on with `other` from this sample would sound the same.
@@ -203,7 +219,7 @@ impl SoundTrack {
             sample_rate: 48_000.0,
             fade: 1.0,
             runs: None,
-            voice: None,
+            voices: [const { None }; LAYERS],
             fading: [const { None }; MOST_FADING],
             next: None,
             space: Box::new([[0.0; SPACE]; 2]),
@@ -225,9 +241,9 @@ impl SoundTrack {
         Some(next.unwrap_or(now))
     }
 
-    /// Breaks off what plays before this sample, so that it fades out.
-    fn break_off(&mut self, sample: i64) {
-        let Some(voice) = self.voice.take() else {
+    /// Breaks off what this layer plays before this sample, so that it fades out.
+    fn break_off(&mut self, layer: usize, sample: i64) {
+        let Some(voice) = self.voices.get_mut(layer).and_then(Option::take) else {
             return;
         };
         let gain = voice.opening * voice.edges(sample, self.fade);
@@ -249,11 +265,11 @@ impl SoundTrack {
         }
     }
 
-    /// Finds what plays on this sample. Returns how many samples it lasts.
-    fn follow(&mut self, sample: i64) -> usize {
-        let run = self.runs.as_ref().and_then(|runs| runs.at(sample));
+    /// Finds what this layer plays on this sample. Returns how many samples it lasts.
+    fn follow(&mut self, layer: usize, sample: i64) -> usize {
+        let run = self.runs.as_ref().and_then(|runs| runs.at(layer, sample));
         let Some(run) = run else {
-            self.break_off(sample);
+            self.break_off(layer, sample);
             return usize::MAX;
         };
         let until = |to: i64| {
@@ -263,27 +279,58 @@ impl SoundTrack {
         };
         if run.start > sample {
             let wait = until(run.start);
-            self.break_off(sample);
+            self.break_off(layer, sample);
             return wait;
         }
         let left = until(run.end);
-        if self.voice.as_ref().is_some_and(|voice| voice.run == *run) {
+        let old = self.voices.get(layer).and_then(Option::as_ref);
+        if old.is_some_and(|voice| voice.run == *run) {
             return left;
         }
         // One that begins where its run does needs no more than the run's own fade.
         let opening = if run.start == sample { 1.0 } else { 0.0 };
         let mut new = Voice::new(run, self.sample_rate, opening);
         let fade = self.fade;
-        let old = self.voice.as_ref();
         if let Some(old) = old.filter(|old| old.goes_on_as(&new, sample, fade)) {
             // Something else about the song has changed.
             new.opening = old.opening;
-            self.voice = Some(new);
         } else {
-            self.break_off(sample);
-            self.voice = Some(new);
+            self.break_off(layer, sample);
+        }
+        if let Some(voice) = self.voices.get_mut(layer) {
+            *voice = Some(new);
         }
         left
+    }
+
+    /// Adds what one layer plays from this sample of the song on.
+    fn add_layer(&mut self, layer: usize, first: i64, left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len());
+        let (mut sample, mut done) = (first, 0);
+        while done < frames {
+            let lasts = self.follow(layer, sample);
+            let end = lasts.saturating_add(done).min(frames);
+            let voice = self.voices.get_mut(layer).and_then(Option::as_mut);
+            if let Some(voice) = voice {
+                let (fade, mut opening) = (self.fade, voice.opening);
+                let gain = |sample| {
+                    let now = opening;
+                    opening = (opening + 1.0 / fade).min(1.0);
+                    now * voice.edges(sample, fade)
+                };
+                let part = (&mut left[done..end], &mut right[done..end]);
+                voice.add(sample, part, &mut self.space, gain);
+                voice.opening = opening;
+            }
+            sample = sample.saturating_add((end - done) as i64);
+            done = end;
+            if let Some(voice) = self.voices.get_mut(layer)
+                && voice.as_ref().is_some_and(|voice| voice.run.end <= sample)
+            {
+                // It has come to its end, so there is nothing to fade.
+                *voice = None;
+            }
+        }
     }
 }
 
@@ -323,34 +370,17 @@ impl Device for SoundTrack {
         if now.is_none() || now != self.next {
             // It stopped or jumped.
             if let Some(next) = self.next {
-                self.break_off(next);
+                for layer in 0..LAYERS {
+                    self.break_off(layer, next);
+                }
             }
         }
         self.next = now;
-        if let Some(mut sample) = now {
-            let mut done = 0;
-            while done < frames {
-                let end = self.follow(sample).saturating_add(done).min(frames);
-                if let Some(voice) = &mut self.voice {
-                    let (fade, mut opening) = (self.fade, voice.opening);
-                    let gain = |sample| {
-                        let now = opening;
-                        opening = (opening + 1.0 / fade).min(1.0);
-                        now * voice.edges(sample, fade)
-                    };
-                    let part = (&mut left[done..end], &mut right[done..end]);
-                    voice.add(sample, part, &mut self.space, gain);
-                    voice.opening = opening;
-                }
-                sample = sample.saturating_add((end - done) as i64);
-                done = end;
-                let is_over = |voice: &Voice| voice.run.end <= sample;
-                if self.voice.as_ref().is_some_and(is_over) {
-                    // It has come to its end, so there is nothing to fade.
-                    self.voice = None;
-                }
+        if let Some(sample) = now {
+            for layer in 0..LAYERS {
+                self.add_layer(layer, sample, left, right);
             }
-            self.next = Some(sample);
+            self.next = Some(sample.saturating_add(frames as i64));
         }
         for place in &mut self.fading {
             let Some(fading) = place else { continue };
@@ -371,7 +401,7 @@ impl Device for SoundTrack {
     }
 
     fn reset(&mut self) {
-        self.voice = None;
+        self.voices = [const { None }; LAYERS];
         self.fading = [const { None }; MOST_FADING];
         self.next = None;
     }

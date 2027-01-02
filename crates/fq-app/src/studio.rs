@@ -3316,6 +3316,8 @@ mod stretch_tests;
 #[cfg(test)]
 mod swing_tests;
 #[cfg(test)]
+mod take_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod theme_tests;
