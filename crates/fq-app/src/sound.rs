@@ -13,12 +13,12 @@ use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
     live::{LiveKeeper, LiveSender, live_queue},
-    meter::Peak,
+    meter::{Peak, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
 };
-use fq_model::{DeviceId, PadId, Song, Track, TrackId};
+use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
 use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, StreamStats};
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
@@ -74,7 +74,7 @@ pub mod fragile {
     use std::sync::Arc;
 
     use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
-    use fq_engine::sample::{Recordings, Sample};
+    use fq_engine::sample::{Recordings, Runs, Sample};
     use fq_model::{Track, TrackId};
 
     thread_local! {
@@ -117,6 +117,10 @@ pub mod fragile {
 
         fn set_recordings(&mut self, recordings: Option<Recordings>) {
             self.1.set_recordings(recordings);
+        }
+
+        fn set_runs(&mut self, runs: Option<Runs>) {
+            self.1.set_runs(runs);
         }
     }
 
@@ -172,6 +176,15 @@ pub enum LiveNews {
     Restarted,
 }
 
+/// Something of an effect that is only for the ear, such as a compressor's Listen. Songs never
+/// store it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Listen {
+    pub effect: DeviceId,
+    pub control: ControlId,
+    pub value: f32,
+}
+
 pub struct Sound<O> {
     output: O,
     /// Present while the sound device is open.
@@ -194,6 +207,8 @@ pub struct Sound<O> {
     count: i64,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// What is listened to, and its track. It is no part of the song.
+    listen: Option<(TrackId, Listen)>,
     /// The song plays on past its end.
     open_ended: bool,
     /// The tracks to hear instead of all.
@@ -346,6 +361,7 @@ impl<O: Output> Sound<O> {
             clicks: Clicks::default(),
             count: 0,
             watched: None,
+            listen: None,
             open_ended: false,
             solo: BTreeSet::new(),
             ready: false,
@@ -693,6 +709,9 @@ impl<O: Output> Sound<O> {
     pub fn choose_track(&mut self, track: TrackId, song: &Song) {
         self.chosen = Some(track);
         self.choose_live_track(song);
+        if self.listen.is_some_and(|(of, _)| of != track) {
+            self.send(song);
+        }
     }
 
     /// The first track, if none that is still there was chosen.
@@ -778,6 +797,55 @@ impl<O: Output> Sound<O> {
     pub fn take_device_peak(&mut self, device: Option<DeviceId>) -> Peak {
         let link = self.link.as_mut();
         link.map_or_else(Peak::default, |link| link.band.take_device_peak(device))
+    }
+
+    /// What this effect of the watched track heard and did since the last call. See
+    /// [`Band::take_device_reading`].
+    pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
+        self.link.as_mut()?.band.take_device_reading(device)
+    }
+
+    /// What is listened to, of an effect of the chosen track.
+    pub fn listening(&self) -> Option<Listen> {
+        self.listen.map(|(_, listen)| listen)
+    }
+
+    /// Hears this of an effect of the chosen track, or all as it is again for `None`. Another
+    /// track, turning the effect off or removing it, and another song end it too.
+    pub fn listen_to(&mut self, listen: Option<Listen>, song: &Song) {
+        let track = self.chosen_track(song);
+        self.listen = track.zip(listen);
+        if let Some(link) = &mut self.link {
+            link.unsent = true;
+        }
+        self.send(song);
+    }
+
+    /// Ends Listen if what it is for has gone.
+    fn forget_listen(&mut self, song: &Song) {
+        let chosen = self.chosen_track(song);
+        let keeps = |(track, listen): (TrackId, Listen)| {
+            chosen == Some(track) && song.effect(listen.effect).is_some_and(Effect::is_on)
+        };
+        if self.listen.is_some_and(|listen| !keeps(listen)) {
+            self.listen = None;
+            if let Some(link) = &mut self.link {
+                link.unsent = true;
+            }
+        }
+    }
+
+    /// The song as the engine is to hear it, if Listen makes that another one.
+    fn heard_instead(&self, song: &Song) -> Option<Song> {
+        let Listen {
+            effect,
+            control,
+            value,
+        } = self.listening()?;
+        let mut heard = song.clone();
+        // A song with no room for another value plays as it is.
+        let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
+        Some(heard)
     }
 
     /// Plays one short note.
@@ -1222,6 +1290,7 @@ impl<O: Output> Sound<O> {
     /// the old one is heard in it, even if their tracks have the same ids.
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
+        self.listen = None;
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1353,6 +1422,7 @@ impl<O: Output> Sound<O> {
 
     /// Sends the engine what it does not have yet, if the sound device is open.
     fn send(&mut self, song: &Song) {
+        self.forget_listen(song);
         // One whose track has gone since can never start.
         self.unsent_notes
             .retain(|(track, note)| note.action == LiveAction::End || song.track(*track).is_some());
@@ -1366,12 +1436,17 @@ impl<O: Output> Sound<O> {
         if self.is_ending_midi(song) {
             return;
         }
-        if let Some(link) = self.link.as_mut().filter(|link| link.unsent) {
-            if std::mem::take(&mut link.another_song) {
-                link.band.start_another_song();
+        if self.link.as_ref().is_some_and(|link| link.unsent) {
+            let heard = self.heard_instead(song);
+            if let Some(link) = &mut self.link {
+                if std::mem::take(&mut link.another_song) {
+                    link.band.start_another_song();
+                }
+                let result = link
+                    .band
+                    .update(heard.as_ref().unwrap_or(song), &self.sounds);
+                self.updated(result, song);
             }
-            let result = link.band.update(song, &self.sounds);
-            self.updated(result, song);
         }
         if fresh && !self.send_first_notes(song) {
             return;
