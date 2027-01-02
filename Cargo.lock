@@ -916,6 +916,7 @@ dependencies = [
  "fq-devices",
  "fq-dsp",
  "fq-engine",
+ "fq-format",
  "fq-gfx",
  "fq-master",
  "fq-media",

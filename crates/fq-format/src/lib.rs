@@ -24,6 +24,7 @@ mod settings;
 mod song_file;
 mod versions;
 pub mod wav;
+pub mod whole;
 
 use std::fmt;
 
