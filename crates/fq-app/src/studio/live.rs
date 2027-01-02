@@ -276,8 +276,8 @@ impl<O: Output> Studio<O> {
     /// What the MIDI thread should call. `None` after the first time.
     pub fn take_midi_receiver(&mut self) -> Option<MidiFn> {
         let plays = self.plays();
-        let sender = self.sound.take_midi_sender();
-        sender.map(|sender| midi::receiver(sender, plays))
+        let sender = self.sound.take_midi_sender()?;
+        Some(self.from_keyboard.receiver(sender, plays))
     }
 
     /// MIDI input has started, or could not. Returns whether to draw again.
@@ -292,7 +292,10 @@ impl<O: Output> Studio<O> {
         while let Some(change) = self.keyboards.next_change() {
             match change {
                 Change::Connected => self.sound.stay_ready(self.history.song()),
-                Change::Disconnected(id) => self.sound.end_midi(midi::keys_of(id), now_nanos()),
+                Change::Disconnected(id) => {
+                    self.sound.end_midi(midi::keys_of(id), now_nanos());
+                    self.from_keyboard.unplugged(id);
+                }
             }
             self.keep_ready();
         }
@@ -643,7 +646,12 @@ impl<O: Output> Studio<O> {
     /// Makes these changes in the undo step of this pass.
     fn apply_recorded(&mut self, pass: Pass, commands: &[Command]) -> Result<(), EditError> {
         let step = self.live.step.filter(|(other, _)| *other == pass);
-        let id = self.history.apply_to(step.map(|(_, id)| id), commands)?;
+        let step = step.map(|(_, id)| id);
+        // What a knob has turned stays one step, with these beneath it.
+        let id = match self.knob_step() {
+            Some(turn) => self.history.apply_beneath(turn, step, commands)?,
+            None => self.history.apply_to(step, commands)?,
+        };
         self.live.step = Some((pass, id));
         for command in commands {
             if let Command::AddNote(clip, ..)

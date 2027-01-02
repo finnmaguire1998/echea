@@ -29,6 +29,7 @@ pub mod text_area;
 pub mod text_field;
 pub mod timeline;
 pub mod tree;
+pub mod turn;
 
 /// Describes widgets to screen readers.
 pub use accesskit;

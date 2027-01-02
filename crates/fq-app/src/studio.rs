@@ -9,12 +9,13 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
-use fq_devices::{drum_kit, sampler};
+use fq_devices::{compressor, drum_kit, sampler};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, EditError, History, Song, StepId, Timing, Track, TrackId,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, History, Song,
+    StepId, Timing, Track, TrackId,
 };
 use fq_platform::audio::StreamStats;
 use fq_platform::outputs::OutputList;
@@ -36,6 +37,7 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
+    compressor_panel::Press,
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
@@ -55,12 +57,13 @@ use crate::{
     rail::Rail,
     reshape_panel,
     shell::{
-        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
+        self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
-    sound::{Output, Sound, known_instrument},
+    sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
     theme_file,
+    touch::Touch,
     track_list::{self, TrackList},
     usual_names,
     windows::{self, Place, Windows},
@@ -75,7 +78,10 @@ mod browser_tests;
 #[cfg(test)]
 mod chord_tests;
 mod context;
+mod share;
+pub use share::Share;
 mod dropping;
+mod effect_drag;
 mod effects;
 mod feedback;
 #[cfg(test)]
@@ -92,6 +98,7 @@ mod instrument;
 #[cfg(test)]
 mod interval_tests;
 mod kept;
+mod knobs;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
@@ -115,7 +122,7 @@ mod tracks;
 mod try_tests;
 mod typed_length;
 
-use actions::{Finding, key_items, note_items, song_items, timing_items};
+use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
 use go_to::{Going, Position};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
@@ -220,6 +227,9 @@ struct Ids {
     note_menu: WidgetId,
     /// The menu of what was right-clicked.
     context: WidgetId,
+    /// Beside the news of an export.
+    share: WidgetId,
+    share_menu: WidgetId,
     expand: WidgetId,
     /// Gives the Mixer a window of its own.
     mixer_window: WidgetId,
@@ -301,6 +311,8 @@ impl Ids {
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
+            share: self.share,
+            share_menu: self.share_menu,
             start_empty: self.start_empty,
             output: self.output,
             finder: self.finder,
@@ -349,6 +361,12 @@ pub struct Studio<O> {
     note_step: Option<StepId>,
     /// The same for the clips.
     clip_step: Option<StepId>,
+    /// The effects that were copied. They belong to the song, and go when it does.
+    copied_effects: Vec<Effect>,
+    /// A card that is held over another track.
+    effect_drag: Option<effect_drag::Held>,
+    /// Whether Option is held, which makes a dragged effect a copy.
+    option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
     /// The pointer's button is down, so there may be a drag.
@@ -356,6 +374,8 @@ pub struct Studio<O> {
     files: Files,
     /// The MIDI keyboards. This is dropped before the sound that they play.
     keyboards: Keyboards,
+    /// The touch of MIDI keyboards, and the knobs on them.
+    from_keyboard: knobs::FromKeyboard,
     sound: Sound<O>,
     /// The speakers and headphones, and which of them was chosen.
     outputs: Outputs,
@@ -442,8 +462,11 @@ pub struct Studio<O> {
     settings_message: Option<&'static str>,
     /// Had the keyboard before the box of Send feedback opened.
     feedback_back: Option<WidgetId>,
+    /// Whether Send feedback is offered. Tests of it turn this on.
+    has_address: bool,
     /// An email to open, until the window takes it.
     mail: Option<String>,
+    sharing: share::Sharing,
 }
 
 impl<O: Output> Studio<O> {
@@ -535,6 +558,7 @@ impl<O: Output> Studio<O> {
             note_menu: {
                 let mut items = note_items([false; 2], true, (false, false), |_| false, &shortcuts);
                 items.extend(timing_items(None, false, &shortcuts));
+                items.extend(touch_items(Touch::default(), &shortcuts));
                 let menu = more_menu(items);
                 let about = "Copy, paste and other things to do with the chosen notes.";
                 tree.add(root, menu.about(about))
@@ -559,6 +583,8 @@ impl<O: Output> Studio<O> {
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
             status: tree.add(root, Label::new("")),
+            share: tree.add(root, Button::new("Share").width(SHARE_WIDTH)),
+            share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
             output: tree.add(root, output_button()),
             // Last, so that it is on top of everything.
@@ -599,10 +625,14 @@ impl<O: Output> Studio<O> {
             history,
             note_step: None,
             clip_step: None,
+            copied_effects: Vec::new(),
+            effect_drag: None,
+            option_held: false,
             copied: Vec::new(),
             pressed: false,
             files,
             keyboards: Keyboards::default(),
+            from_keyboard: knobs::FromKeyboard::load(folder),
             sound: Sound::new(output),
             outputs: Outputs::new(folder),
             quiet: true,
@@ -654,7 +684,9 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            has_address: crate::feedback::has_address(),
             mail: None,
+            sharing: share::Sharing::default(),
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -784,6 +816,7 @@ impl<O: Output> Studio<O> {
         }
         self.focus_browser(text);
         self.focus_context(text);
+        self.focus_share(text);
         self.show_drop(text);
         // Something with the keyboard may have been hidden, such as a button
         // that no longer fits.
@@ -805,6 +838,7 @@ impl<O: Output> Studio<O> {
     pub fn paint(&self, scene: &mut Scene) -> Option<Rect> {
         let caret = self.tree.paint(scene);
         self.paint_drop(scene);
+        self.paint_effect_drag(scene);
         caret
     }
 
@@ -843,6 +877,12 @@ impl<O: Output> Studio<O> {
                 ..
             }
         );
+        if escaped && self.from_keyboard.is_waiting() {
+            // Only the wait for a knob ends.
+            self.from_keyboard.stop_waiting();
+            self.refresh();
+            return true;
+        }
         // Whatever else Escape does, except closing the menu of a sound.
         self.phrase_escaped = escaped && !self.context.is_about_a_sound() && self.stop_phrase();
         if self.follow_try(event) {
@@ -864,6 +904,7 @@ impl<O: Output> Studio<O> {
             self.silence();
             return true;
         }
+        let option_changed = self.follow_option(event, text);
         // A held key carries on with the same undo step. So does a drag,
         // whatever else arrives before it ends, such as scrolling.
         let continues = matches!(
@@ -891,6 +932,7 @@ impl<O: Output> Studio<O> {
             self.tracks.end_volume();
         }
         self.pressed |= down;
+        self.follow_knob_wait(event);
         if matches!(event, Event::PointerCancel) && self.roll().is_dragging() {
             // It is about the drag that this ends.
             self.note_message = None;
@@ -909,7 +951,7 @@ impl<O: Output> Studio<O> {
         };
         self.skip_other_tracks(event, &mut outcome, text);
         // What the box said may be gone, even if nothing else changed.
-        self.respond(event, outcome, text) || added || said
+        self.respond(event, outcome, text) || added || said || option_changed
     }
 
     /// Whether Space must play or stop, even if what has the keyboard would use it. After
@@ -971,6 +1013,10 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
                 self.change_effects(asked, Some(event), text);
+                redraw = true;
+                continue;
+            }
+            if self.follow_effect_drag(id, &action, event, text) {
                 redraw = true;
                 continue;
             }
@@ -1042,6 +1088,14 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            let compressor = self.sound_panel.compressor_press(&self.tree, id, &action);
+            if let Some((effect, press)) = compressor {
+                self.press_compressor(effect, press);
+                redraw = true;
+                // The keyboard stays where it is. Giving it back would bring the
+                // instrument's card into view, and take this one away.
+                continue;
+            }
             match action {
                 Action::ValueChanged(bpm) if id == self.ids.tempo => {
                     if let Some(tempo) = Tempo::new(bpm) {
@@ -1076,6 +1130,7 @@ impl<O: Output> Studio<O> {
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
+                _ if id == self.ids.share_menu => self.use_share(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
                     let edits = self.sound_panel.respond(id, &action, place);
@@ -1329,6 +1384,7 @@ impl<O: Output> Studio<O> {
     /// for when to call it.
     pub fn update(&mut self) -> bool {
         self.follow_keyboards();
+        let turned = self.follow_knobs();
         let helped = self.tree.update_help(Instant::now());
         let drifted = self.sound_panel.drift(&mut self.tree, Instant::now());
         // First, because a MIDI note that was just played keeps the sound device open.
@@ -1359,7 +1415,7 @@ impl<O: Output> Studio<O> {
         let size = self.tree.rect(self.ids.roll);
         let size = Size::new(size.w, size.h);
         scrolled |= self.roll().auto_scroll(size, Instant::now());
-        self.refresh() || changed || helped || drifted || heard || scrolled || listed
+        self.refresh() || turned || changed || helped || drifted || heard || scrolled || listed
     }
 
     pub fn wake(&self) -> Wake {
@@ -1401,7 +1457,9 @@ impl<O: Output> Studio<O> {
         let help = self.tree.help_due(now);
         let live = self.live.is_busy() || self.sound.owes_an_end();
         let live = live.then_some(FOLLOW_PLAYING);
-        let midi = self.keyboards.wake(self.live.shows_keys());
+        // Knobs move dials, which should keep up with the hand.
+        let follows_closely = self.live.shows_keys() || self.from_keyboard.wants_turns();
+        let midi = self.keyboards.wake(follows_closely);
         let loading = self.loader.is_busy() || self.export_wait.is_some() || self.packs.is_busy();
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
@@ -1424,9 +1482,41 @@ impl<O: Output> Studio<O> {
         if !is_shown {
             return self.sound_panel.rest_levels(&mut self.tree) || mixed;
         }
-        let sound = &mut self.sound;
-        let take = |device| sound.take_device_peak(device);
-        self.sound_panel.follow_levels(&mut self.tree, now, take) || mixed
+        let playing = self.is_playing();
+        let listens = self.sound_panel.set_listening(
+            &mut self.tree,
+            self.sound.listening().map(|listen| listen.effect),
+        );
+        // Each closure needs the sound in turn.
+        let sound = std::cell::RefCell::new(&mut self.sound);
+        let take = |device| sound.borrow_mut().take_device_peak(device);
+        let read = |effect| sound.borrow_mut().take_device_reading(effect);
+        let heard = self
+            .sound_panel
+            .follow_levels(&mut self.tree, (now, playing), take, read);
+        heard || listens || mixed
+    }
+
+    /// Does what a button of a compressor's card asks for.
+    fn press_compressor(&mut self, effect: DeviceId, press: Press) {
+        match press {
+            Press::Listen => {
+                let listen = Listen {
+                    effect,
+                    control: ControlId(compressor::LISTEN.0),
+                    value: 1.0,
+                };
+                // Pressed again, it stops.
+                let next = (self.sound.listening() != Some(listen)).then_some(listen);
+                self.sound.listen_to(next, self.history.song());
+                self.show_sound();
+            }
+            Press::Match(level) => {
+                self.history.end_step();
+                self.change_sound(vec![level]);
+                self.history.end_step();
+            }
+        }
     }
 
     fn song(&self) -> &Song {
@@ -1675,6 +1765,10 @@ impl<O: Output> Studio<O> {
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
         self.sound_panel.show(&mut self.tree, song, track, heard);
+        self.sound_panel.set_listening(
+            &mut self.tree,
+            self.sound.listening().map(|listen| listen.effect),
+        );
         self.show_pad_keys();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {
@@ -1727,12 +1821,18 @@ impl<O: Output> Studio<O> {
             export.cancel();
         } else if self.files.is_asking() {
             // One question at a time.
-        } else if self.song().notes().next().is_none() {
+        } else if !self.has_something_to_export() {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
         } else {
             self.files.ask_where_to_export();
         }
+    }
+
+    /// Whether the song has notes, or sound files on its timeline.
+    fn has_something_to_export(&self) -> bool {
+        let song = self.song();
+        song.notes().next().is_some() || song.timeline_files().next().is_some()
     }
 
     /// Whether an export runs, or waits for sounds.
@@ -1742,7 +1842,10 @@ impl<O: Output> Studio<O> {
 
     /// Tells the user how an export ended, once nothing else is being asked.
     fn follow_export(&mut self) {
-        if let Some(ended) = self.export.as_mut().and_then(Export::take_result) {
+        if let Some(export) = &mut self.export
+            && let Some(ended) = export.take_result()
+        {
+            self.sharing.ended = export.place().to_owned();
             self.export = None;
             self.export_ended = Some(ended);
         }
@@ -1756,6 +1859,7 @@ impl<O: Output> Studio<O> {
             Some(Ended::Done { length, level }) => {
                 let silent = dropping::exported_text(&self.export_silent);
                 let text = silent.unwrap_or_else(|| exported_text(length, level));
+                self.offer_share(&text);
                 self.exported = Some((text, Instant::now() + EXPORTED_TIME));
             }
             Some(Ended::Silent) => {
@@ -1788,8 +1892,11 @@ impl<O: Output> Studio<O> {
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
         self.sound.start_another_song();
-        // It may have an effect with the same id.
+        // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
+        self.copied_effects.clear();
+        self.sound_panel.can_paste = false;
+        self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
         self.mixer.clear_peaks(&mut self.tree);
@@ -1852,6 +1959,7 @@ impl<O: Output> Studio<O> {
         // The list is told, but what it answers is not heard here.
         self.dragged = None;
         self.cancel_file_drag();
+        self.effect_drag = None;
         self.tracks.list.show_drop(&mut self.tree, None);
         let mut services = Services {
             text,
@@ -2132,6 +2240,7 @@ impl<O: Output> Studio<O> {
         let can = |action| roll.can(action);
         let mut items = note_items(folded, marks, chords, can, &self.shortcuts);
         items.extend(timing_items(timing, usable, &self.shortcuts));
+        items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
     }
 
@@ -2219,6 +2328,7 @@ impl<O: Output> Studio<O> {
             let button = self.tree.get_mut(self.ids.export);
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
+        changed |= self.show_knob_marks();
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
@@ -2267,6 +2377,7 @@ impl<O: Output> Studio<O> {
             .or(self.files.message())
             // A song that is not safe matters more than a shortcut.
             .or(self.settings_message)
+            .or(self.from_keyboard.prompt())
             .or(self.keyboards.message());
         let hidden = hidden_text(hidden);
         // The hints show for as long as the keys do, so these must come first. What to know
@@ -2315,8 +2426,10 @@ impl<O: Output> Studio<O> {
                 "Drag a note or its edge. Right-click for more, or Option-right-click to cut it."
             }
         };
+        let offered = self.offers_share(status);
         let label = self.tree.get_mut::<Label>(self.ids.status);
         changed |= label.expect("this widget is a label").set(status);
+        self.shell().set_share(offered);
         self.shell().set_starter(is_starter);
         let (name, saved) = self.title();
         changed |= self.song_menu().show(name, !saved);
@@ -2698,6 +2811,7 @@ fn unknown_text(song: &Song) -> Option<String> {
             Track::RACK,
             sampler::ID,
             Track::RECORDED,
+            Track::SOUND,
         ]
         .contains(&kind)
             || known_instrument(kind).is_some()
@@ -2776,6 +2890,8 @@ mod change_key_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
+mod compressor_tests;
+#[cfg(test)]
 mod context_tests;
 #[cfg(test)]
 mod copy_track_tests;
@@ -2811,6 +2927,8 @@ mod keep_tests;
 mod kept_tests;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod knob_tests;
 #[cfg(test)]
 mod lane_key_tests;
 #[cfg(test)]
@@ -2864,6 +2982,8 @@ mod reshape_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]
+mod share_tests;
+#[cfg(test)]
 mod shortcut_tests;
 #[cfg(test)]
 mod sound_tests;
@@ -2877,6 +2997,8 @@ mod stretch_tests;
 mod tests;
 #[cfg(test)]
 mod theme_tests;
+#[cfg(test)]
+mod timeline_sound_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
