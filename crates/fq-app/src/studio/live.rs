@@ -289,7 +289,10 @@ impl<O: Output> Studio<O> {
         while let Some(change) = self.keyboards.next_change() {
             match change {
                 Change::Connected => self.sound.stay_ready(self.history.song()),
-                Change::Disconnected(id) => self.sound.end_midi(midi::keys_of(id), now_nanos()),
+                Change::Disconnected(id) => {
+                    self.sound.end_midi(midi::keys_of(id), now_nanos());
+                    self.from_keyboard.unplugged(id);
+                }
             }
             self.keep_ready();
         }
@@ -536,10 +539,10 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Adds finished notes and movements to the song, unless something is being dragged or a
-    /// knob is turning, whose step to undo they would split. Returns whether the song changed.
+    /// Adds finished notes and movements to the song, unless something is being dragged. Returns
+    /// whether the song changed.
     fn add_finished(&mut self) -> bool {
-        if self.live.finished.is_empty() || self.is_dragging() || self.is_knob_turning() {
+        if self.live.finished.is_empty() || self.is_dragging() {
             return false;
         }
         let mut changed = false;
@@ -636,7 +639,12 @@ impl<O: Output> Studio<O> {
     /// Makes these changes in the undo step of this pass.
     fn apply_recorded(&mut self, pass: Pass, commands: &[Command]) -> Result<(), EditError> {
         let step = self.live.step.filter(|(other, _)| *other == pass);
-        let id = self.history.apply_to(step.map(|(_, id)| id), commands)?;
+        let step = step.map(|(_, id)| id);
+        // What a knob has turned stays one step, with these beneath it.
+        let id = match self.knob_step() {
+            Some(turn) => self.history.apply_beneath(turn, step, commands)?,
+            None => self.history.apply_to(step, commands)?,
+        };
         self.live.step = Some((pass, id));
         for command in commands {
             if let Command::AddNote(clip, ..)

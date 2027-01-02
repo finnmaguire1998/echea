@@ -13,7 +13,7 @@ use std::{
 
 use fq_engine::{live::LiveSender, spsc};
 use fq_model::StepId;
-use fq_platform::midi::MidiFn;
+use fq_platform::midi::{MidiFn, MidiSourceId};
 use fq_ui::{slider::Slider, tree::WidgetId};
 
 use super::*;
@@ -94,6 +94,10 @@ impl FromKeyboard {
             true => "Connect a MIDI keyboard, then turn a knob. Esc stops.",
             false => "Turn a knob on your keyboard to connect it. Esc stops.",
         })
+    }
+
+    pub(super) fn unplugged(&mut self, source: MidiSourceId) {
+        self.links.unplugged(source);
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -261,11 +265,11 @@ impl<O: Output> Studio<O> {
         changed
     }
 
-    /// Whether a knob is partway through a turn that changes the song.
-    pub(super) fn is_knob_turning(&self) -> bool {
+    /// The step to undo of a knob that is partway through a turn.
+    pub(super) fn knob_step(&self) -> Option<StepId> {
         let now = self.playing_time();
-        let turning = self.from_keyboard.turning;
-        turning.is_some_and(|turning| now.duration_since(turning.at) < TURN_GAP)
+        let turning = self.from_keyboard.turning?;
+        (now.duration_since(turning.at) < TURN_GAP).then_some(turning.step)
     }
 
     fn follow_knob(&mut self, turned: Turned) -> bool {

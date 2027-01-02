@@ -346,8 +346,14 @@ fn links_outlast_the_keyboard_and_the_app() {
     midi.link(Target::MainVolume, 127);
     midi.disconnect(PIANO);
     midi.connect(PIANO, "Stage piano");
+    midi.turn(127);
     midi.turn(0);
     assert_eq!(midi.main_volume(), -60.0);
+    // It may have been turned while it was unplugged, so it must pass the value again.
+    midi.disconnect(PIANO);
+    midi.connect(PIANO, "Stage piano");
+    midi.turn(100);
+    assert_eq!(midi.main_volume(), -60.0, "nothing jumps");
     drop(midi);
     let mut midi = Midi::start(folder.launch());
     midi.connect(PIANO, "Stage piano");
@@ -402,10 +408,7 @@ fn notes_recorded_while_a_knob_turns_do_not_split_the_turn() {
     }
     midi.run(ActionId::Record);
     midi.t.wait(STEP);
-    assert_eq!(velocities(&midi.t).len(), before, "they wait for the turn");
-    midi.t.studio.pretend_time = Some(start + Duration::from_secs(2));
-    midi.t.studio.update();
-    assert!(velocities(&midi.t).len() > before);
+    assert_eq!(velocities(&midi.t).len(), before + 3, "they do not wait");
     let turned = midi.main_volume();
     for _ in 0..4 {
         midi.t.command_z(false);
