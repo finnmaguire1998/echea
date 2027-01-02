@@ -27,5 +27,9 @@ harness = false
 name = "rack"
 harness = false
 
+[[bench]]
+name = "sounds"
+harness = false
+
 [lints]
 workspace = true
