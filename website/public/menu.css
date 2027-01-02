@@ -1,0 +1,80 @@
+/* The header's menus and the map at the foot, in one file that every page shares. */
+header{--edge:max(12px,calc(50% - 590px))}
+header nav{display:flex;gap:clamp(0px,.8vw,8px)}
+header .top{display:flex;align-items:center;gap:7px;min-height:44px;padding:0 clamp(9px,1.2vw,13px);position:relative;isolation:isolate;white-space:nowrap;background:none;font-size:13px;font-weight:400;color:var(--faint);user-select:none;-webkit-user-select:none;transition:color .25s}
+header .top:active{transform:none}header .top:hover{background:none}
+header .top::before{content:"";position:absolute;inset:8px 0;z-index:-1;border-radius:99px;transition:background .25s}
+header .top:hover,header .top[aria-expanded=true],header .top.here{color:var(--ink)}
+header .top[aria-expanded=true]::before,header .top.here::before{background:var(--tile)}
+header .top:focus-visible{outline-offset:-5px}
+header .top svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .25s}
+header .top[aria-expanded=true] svg{transform:rotate(180deg)}
+/* One sheet sits behind every menu. It takes each menu's height as its contents pass across it. */
+.sheet,.panel{position:absolute;top:var(--bar);left:var(--edge);right:var(--edge)}
+.sheet,html:not(.js) .panel{border-radius:0 0 18px 18px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 40px 80px -30px light-dark(rgb(0 0 0/.3),rgb(0 0 0/.9))}
+.sheet{z-index:-1;height:0;opacity:0;visibility:hidden;transform:translateY(-10px);transition:height .3s cubic-bezier(.4,0,.2,1),opacity .3s,transform .3s,visibility 0s .3s}
+.panel{max-height:calc(100vh - var(--bar) - 12px);overflow:hidden auto;overscroll-behavior:contain;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s,clip-path .3s cubic-bezier(.4,0,.2,1),visibility 0s .5s}
+/* The contents move, and are shown only as far down as the sheet has reached. */
+html.js .panel{clip-path:inset(0 0 calc(100% - var(--h,100%)) 0)}
+.panel>*{transform:translateX(calc(var(--from,0)*56px));transition:transform .5s cubic-bezier(.4,0,.2,1)}
+.sheet.on,.panel.on{opacity:1;visibility:visible;pointer-events:auto}
+.sheet.on,.panel.on>*{transform:none}
+.sheet.on{transition:height .3s cubic-bezier(.4,0,.2,1),opacity .3s,transform .3s}
+.panel.on{transition:opacity .25s .05s,clip-path .3s cubic-bezier(.4,0,.2,1)}
+.still,.still>*,.still .panel,.still .panel>*,.still .sheet{transition:none!important}
+.veil{z-index:-2;position:fixed;top:var(--bar);left:0;right:0;height:100vh;background:color-mix(in srgb,var(--bg) 30%,transparent);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);opacity:0;visibility:hidden;transition:opacity .3s,visibility 0s .3s}
+header.showing .veil{opacity:1;visibility:visible;transition:opacity .3s}
+header.showing::before{background:var(--bg)}
+.panel .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:26px 10px 22px;columns:auto;margin:0}
+.panel .col{padding-inline:22px}.panel .col+.col{border-left:1px solid var(--line)}
+.panel .col>p{display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--faint);padding-bottom:10px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.panel .col>p::before{content:"";width:12px;height:8px;border-radius:3px;background:var(--c)}
+header .panel a{display:block;padding:8px 10px;margin-inline:-10px;border-radius:10px;line-height:1.35;font-size:14.5px;color:var(--ink)}
+.panel a b{display:table;position:relative;font-weight:600;color:var(--ac)}
+.panel a b::after{content:"\203A";position:absolute;left:100%;margin-left:6px;opacity:0;transform:translateX(-5px)}
+@media(prefers-reduced-motion:no-preference){.panel a b::after{transition:opacity .2s,transform .2s}}
+.panel a:hover b::after,.panel a:focus-visible b::after{opacity:1;transform:none}
+header .panel a:hover,header .panel a[aria-current]{background:var(--tile)}
+.panel small{display:block;font-size:13px;color:var(--faint)}
+header .panel a:focus-visible{outline-offset:-3px;border-radius:10px}
+.panel .all{border-top:1px solid var(--line);padding:8px 32px}
+header .panel .all a{display:inline-flex;align-items:center;min-height:44px;color:var(--ac);font-weight:600}
+@media(max-width:600px){
+.sheet,.veil{display:none}
+.js header nav{display:none}
+.js header.open nav{display:flex;flex-direction:column;gap:0;position:absolute;top:100%;left:0;right:0;height:calc(100vh - var(--bar));height:calc(100dvh - var(--bar));overflow-y:auto;overscroll-behavior:contain;padding:12px max(7vw,24px) 32px;background:var(--bg)}
+header.open::before{background:var(--bg)}
+.js header .group{flex:none;border-bottom:1px solid var(--line)}
+.js header .top{width:100%;justify-content:space-between;min-height:68px;padding:0;font-size:30px;font-weight:600;letter-spacing:-.025em;color:var(--ink);border-radius:0}
+.js header .top::before{display:none}.js header .top.here{color:var(--ac)}
+.js header .top svg{width:16px;height:16px;color:var(--faint)}
+.js header .panel{display:none;position:static;max-height:none;overflow:visible;clip-path:none;padding-bottom:14px}
+.js header .panel>*{transform:none}
+.js header .panel.on{display:block}
+.panel .cols{grid-template-columns:minmax(0,1fr);gap:18px;padding:0}
+.panel .col{padding:0}.panel .col+.col{border:0}
+.panel .col>p{margin-bottom:2px}
+header .panel a{padding-block:9px;font-size:17px;min-height:48px}
+.panel .all{padding:10px 0 0;margin-top:14px}
+/* Without scripts a menu opens across the whole screen. */
+html:not(.js) header .panel{--edge:8px}
+}
+/* Without scripts a menu opens under the mouse, and under the keyboard or a finger. */
+html:not(.js) .group:hover .panel,html:not(.js) .group:focus-within .panel{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .25s}
+/* Covers the space between a name and its menu, so that the mouse can cross it. */
+html:not(.js) header .top::after{content:"";position:absolute;top:100%;left:0;right:0;height:12px}
+html:not(.js) .panel>*{transform:none}
+.map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 24px;padding-block:40px 28px}
+.map p{font-weight:600;color:var(--ink);padding-bottom:6px}.map a{display:flex;align-items:center;min-height:36px}
+.end{display:flex;flex-wrap:wrap;align-items:center;gap:0 22px;padding-block:14px 30px;border-top:1px solid var(--line)}.end span{margin-right:auto;padding-block:12px}.end a{padding-block:12px}
+@media(max-width:700px){.map{grid-template-columns:repeat(2,minmax(0,1fr))}.map a{min-height:44px}}
+@media(prefers-reduced-motion:no-preference){
+/* On a phone each link of an opened menu arrives in turn. */
+@media(max-width:600px){header .panel.on .col{animation:land .36s cubic-bezier(.2,.8,.2,1) backwards}
+header .panel.on .col:nth-child(2){animation-delay:.05s}header .panel.on .col:nth-child(3){animation-delay:.1s}}
+.hero .mid>*{animation:rise .9s cubic-bezier(.2,.7,.2,1) backwards}
+.hero .mid>:nth-child(2){animation-delay:.08s}.hero .mid>:nth-child(3){animation-delay:.16s}.hero .mid>:nth-child(4){animation-delay:.24s}
+.used{animation:fill 1.2s .3s cubic-bezier(.2,.7,.2,1) backwards}
+@supports(animation-timeline:view()){.stage .win{animation:grow linear both;animation-timeline:view();animation-range:entry 0% cover 42%}}
+}
+@keyframes land{from{opacity:0;transform:translateX(-14px)}}
