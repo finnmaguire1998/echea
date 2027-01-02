@@ -3,7 +3,7 @@
 use fq_model::{DeviceId, Effect};
 
 use super::*;
-use crate::effect_row::{Choice, Request as Asked, names, place_of};
+use crate::effect_row::{self, Choice, Now, Request as Asked, names, place_of};
 
 impl<O: Output> Studio<O> {
     /// The effects whose cards show, those of the chosen pad or of the whole track.
@@ -26,6 +26,32 @@ impl<O: Output> Studio<O> {
         let effect = self.song().effect(id);
         let kind = effect.map(Effect::kind).unwrap_or_default();
         self.room_for(kind)
+    }
+
+    /// How this effect is now, for its menus.
+    pub(super) fn effect_now(&self, id: DeviceId) -> Now {
+        Now {
+            on: self.song().effect(id).is_some_and(Effect::is_on),
+            plays: effect_row::plays(self.song(), id),
+            hears_change: self.sound.change_of(self.song()) == Some(id),
+            room: self.room_for_another(id),
+        }
+    }
+
+    /// Says so while only what an effect changes is heard.
+    pub(super) fn change_text(&self) -> Option<String> {
+        let id = self.sound.change_of(self.song())?;
+        let track = self.song().track(self.tracks.chosen)?;
+        let after_synth = track.kind() == Track::SYNTH;
+        let pads = track
+            .pads()
+            .map(|(_, pad)| (pad.effects().collect(), false));
+        let mut rows = std::iter::once((track.effects().collect(), after_synth)).chain(pads);
+        rows.find_map(|(row, after_synth): (Vec<_>, bool)| {
+            let place = place_of(&row, id)?;
+            let name = names(&row, after_synth).into_iter().nth(place)?;
+            Some(format!("You hear only what {name} changes."))
+        })
     }
 
     /// Whether the song has room for an effect of this type.
@@ -107,6 +133,13 @@ impl<O: Output> Studio<O> {
                         let effect = self.song().effect(id);
                         let on = effect.is_some_and(Effect::is_on);
                         self.change_row(Command::SwitchEffect(id, !on), chosen);
+                    }
+                    Choice::HearChange => {
+                        // It is no edit, so there is nothing to undo.
+                        let song = self.history.song();
+                        let other = self.sound.change_of(song) != Some(id);
+                        self.sound.hear_change(other.then_some(id), song);
+                        self.show_sound();
                     }
                     Choice::Duplicate => {
                         let Some(effect) = self.song().effect(id) else {

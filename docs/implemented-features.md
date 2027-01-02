@@ -206,6 +206,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - A song can have 128 echoes and reverbs in all. A file with more opens and keeps them, but only the first 128 are heard.
 - Duplicate an effect with the same settings, from its "⋯" menu or by searching for it.
 - Right-click an effect's card to turn it off or on, duplicate it, move it or remove it.
+- Hear only what an effect changes, with "Hear the change" in its "⋯" menu. It is only for listening, so it is never saved or exported.
 - **Echo:** time in note lengths, number of repeats, amount, tone and side to side, with a picture of the repeats.
 - Hold an echo to keep it going round without fading, and play over it. Give the right side a time of its own, let the pitch of the repeats waver with Wow, or Nudge them a little before or after the beat.
 - **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
@@ -214,7 +215,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder.
-- **Utility:** level, width and keeping the bass in the middle.
+- **Utility:** level, width and keeping the bass in the middle. Flip turns the waveform upside down, on both sides or on one, for two recordings that sound thin together.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.
 

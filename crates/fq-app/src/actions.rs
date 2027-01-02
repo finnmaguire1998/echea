@@ -517,6 +517,7 @@ impl ActionId {
             Self::AddPanel(Panel::Slide) => "sound.add_slide",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
+                effect_row::Choice::HearChange => "effects.hear_change",
                 effect_row::Choice::Duplicate => "effects.duplicate",
                 effect_row::Choice::Earlier => "effects.earlier",
                 effect_row::Choice::Later => "effects.later",
@@ -792,6 +793,7 @@ impl ActionId {
             Self::AddPanel(Panel::Slide) => "glide portamento mono legato synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
+                effect_row::Choice::HearChange => "delta difference removed listen fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
                 effect_row::Choice::Remove => "delete erase fx",
@@ -1498,6 +1500,7 @@ mod tests {
             "sound.add_spread",
             "sound.add_slide",
             "effects.switch",
+            "effects.hear_change",
             "effects.duplicate",
             "effects.earlier",
             "effects.later",

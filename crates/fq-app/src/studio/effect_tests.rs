@@ -94,10 +94,11 @@ use By::{Keyboard, Mouse};
 
 const BOTH: [By; 2] = [Mouse, Keyboard];
 const SWITCH: usize = 0;
-const DUPLICATE: usize = 1;
-const EARLIER: usize = 2;
-const LATER: usize = 3;
-const REMOVE: usize = 4;
+const HEAR_CHANGE: usize = 1;
+const DUPLICATE: usize = 2;
+const EARLIER: usize = 3;
+const LATER: usize = 4;
+const REMOVE: usize = 5;
 
 impl Test {
     fn with_effects(count: usize) -> Self {
@@ -1315,6 +1316,7 @@ fn the_menu_of_an_effects_card() {
             names(&t),
             [
                 "Turn off".to_owned(),
+                "Hear the change".to_owned(),
                 "Duplicate".to_owned(),
                 "-".to_owned(),
                 faint("Move earlier", faint_earlier),
@@ -1387,6 +1389,7 @@ fn the_instruments_card_has_no_menu() {
     assert!(t.context().is_empty());
 }
 
+mod change_tests;
 mod filter_tests;
 mod synth_tests;
 

@@ -1657,6 +1657,7 @@ impl<O: Output> Studio<O> {
         let (song, track) = (self.history.song(), self.tracks.chosen);
         let loader = &self.loader;
         let heard = |file: &str| loader.heard(file);
+        self.sound_panel.change_of = self.sound.change_of(song);
         self.sound_panel.show(&mut self.tree, song, track, heard);
         self.show_pad_keys();
         let panel = self.sound_panel.panel();
@@ -2260,7 +2261,9 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let change = self.change_text();
+        let news = news.or(unkept).or(change.as_deref());
+        let news = news.or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);

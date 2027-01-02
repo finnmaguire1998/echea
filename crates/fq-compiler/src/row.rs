@@ -60,6 +60,8 @@ pub(crate) struct Tools<'a> {
     pub playing_plan: u64,
     /// The song's [`silent_effects`](fq_model::Song::silent_effects). None of them is made.
     pub silent: &'a BTreeSet<DeviceId>,
+    /// The effect of which only what it changes is heard.
+    pub change_of: Option<DeviceId>,
 }
 
 /// What an update did.
@@ -299,9 +301,11 @@ impl Row {
         };
         for (at, place) in self.places.iter_mut().enumerate() {
             let effect = wanted.iter().find(|(id, effect)| place.is(*id, effect));
-            let Some((_, effect)) = effect else {
+            let Some((id, effect)) = effect else {
                 continue;
             };
+            let hears = tools.change_of == Some(*id) && effect.is_on();
+            place.effect.hear_change(hears);
             let send = |id, value| place.effect.set_parameter(id, value).is_ok();
             let controlled = send_controls(&mut place.controls, effect.sound(), send);
             updated.controlled &= controlled;

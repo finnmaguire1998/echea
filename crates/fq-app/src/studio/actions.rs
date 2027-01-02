@@ -546,6 +546,12 @@ impl<O: Output> Studio<O> {
                     let off = effect.is_some_and(|effect| !effect.is_on());
                     return either(off, "Turn the effect on", "Turn the effect off");
                 }
+                effect_row::Choice::HearChange => {
+                    let effect = self.sound.change_of(self.song());
+                    let hears = effect.is_some() && effect == self.sound_panel.chosen();
+                    let only = "Hear only what the effect changes";
+                    return either(hears, "Hear everything again", only);
+                }
                 effect_row::Choice::Duplicate => "Duplicate effect",
                 effect_row::Choice::Earlier => "Move the effect earlier",
                 effect_row::Choice::Later => "Move the effect later",
@@ -809,6 +815,16 @@ impl<O: Output> Studio<O> {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
                     (None, _) => (false, "Show an effect first."),
+                    (Some(place), effect_row::Choice::HearChange) => {
+                        let now = self.effect_now(self.effect_ids()[place]);
+                        let off = "Turn the effect on first.";
+                        let why = if now.on {
+                            "The effect cannot be heard."
+                        } else {
+                            off
+                        };
+                        (now.plays, why)
+                    }
                     (Some(place), effect_row::Choice::Duplicate) => {
                         if count >= Track::MOST_EFFECTS {
                             (false, effect_row::FULL)

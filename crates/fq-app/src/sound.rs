@@ -25,7 +25,7 @@ use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
 use fq_time::bar_start;
 
-use crate::{click_file::Clicks, midi::MIDI_KEYS};
+use crate::{click_file::Clicks, effect_row::plays, midi::MIDI_KEYS};
 
 const CONFIG: StreamConfig = StreamConfig {
     sample_rate: 48_000,
@@ -190,6 +190,8 @@ pub struct Sound<O> {
     count: i64,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
+    /// The effect of which only the change is heard, and its track. It is no part of the song.
+    change_of: Option<(TrackId, DeviceId)>,
     /// The song plays on past its end.
     open_ended: bool,
     /// The tracks to hear instead of all.
@@ -309,6 +311,8 @@ struct Link {
     fresh: bool,
     /// The latest song is another one, and the engine does not know that yet.
     another_song: bool,
+    /// What the band was told last about the effect of which only the change is heard.
+    change_of: Option<DeviceId>,
 }
 
 impl Link {
@@ -335,6 +339,7 @@ impl<O: Output> Sound<O> {
             clicks: Clicks::default(),
             count: 0,
             watched: None,
+            change_of: None,
             open_ended: false,
             solo: BTreeSet::new(),
             ready: false,
@@ -623,6 +628,9 @@ impl<O: Output> Sound<O> {
     pub fn choose_track(&mut self, track: TrackId, song: &Song) {
         self.chosen = Some(track);
         self.choose_live_track(song);
+        if self.follow_change(song) {
+            self.send(song);
+        }
     }
 
     /// The first track, if none that is still there was chosen.
@@ -681,6 +689,37 @@ impl<O: Output> Sound<O> {
             link.unsent = true;
         }
         self.send(song);
+    }
+
+    /// Plays only what this effect of the chosen track, or of one of its pads, does to the
+    /// sound. `None` plays everything again. So does another track or song, and turning the
+    /// effect off or removing it.
+    pub fn hear_change(&mut self, of: Option<DeviceId>, song: &Song) {
+        self.change_of = self.chosen_track(song).zip(of);
+        if self.follow_change(song) {
+            self.send(song);
+        }
+    }
+
+    /// The effect of which only the change is heard.
+    pub fn change_of(&self, song: &Song) -> Option<DeviceId> {
+        let (track, effect) = self.change_of?;
+        let is_there = self.chosen_track(song) == Some(track) && plays(song, effect);
+        is_there.then_some(effect)
+    }
+
+    /// Hears everything again if the effect no longer plays. Returns whether the engine has to
+    /// hear of a change, with the next [`send`](Self::send).
+    fn follow_change(&mut self, song: &Song) -> bool {
+        let of = self.change_of(song);
+        self.change_of = self.change_of.filter(|_| of.is_some());
+        let Some(link) = self.link.as_mut().filter(|link| link.change_of != of) else {
+            return false;
+        };
+        link.change_of = of;
+        link.band.hear_change(of);
+        link.unsent = true;
+        true
     }
 
     /// The highest level of this track since the last call, after its volume and pan.
@@ -1152,6 +1191,7 @@ impl<O: Output> Sound<O> {
     /// the old one is heard in it, even if their tracks have the same ids.
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
+        self.change_of = None;
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1271,6 +1311,7 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.unsent = true;
         }
+        self.follow_change(song);
         self.send(song);
         self.explain_fault(self.fault(), song);
     }
@@ -1503,7 +1544,9 @@ impl<O: Output> Sound<O> {
             unsent: true,
             fresh: true,
             another_song: false,
+            change_of: None,
         });
+        self.follow_change(song);
         self.start_file();
         self.send(song);
     }

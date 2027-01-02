@@ -28,6 +28,8 @@ pub const HEADER: f32 = 40.0;
 const LINE: f32 = 1.0;
 /// The edge of a card that is lit, which lines stop at.
 const EDGE: f32 = 1.5;
+/// The edge while only what the effect changes is heard.
+const HEARS_EDGE: f32 = 3.0;
 /// On each side of what a card holds.
 pub const SIDE: f32 = 16.0;
 const ABOVE: f32 = 10.0;
@@ -147,6 +149,8 @@ pub struct Card {
     pub meter: Option<WidgetId>,
     /// It is the effect that was chosen last.
     pub lit: bool,
+    /// Only what the effect changes is heard.
+    pub hears_change: bool,
     /// Measured from the card's top left corner.
     pub lines: Vec<Rect>,
 }
@@ -210,6 +214,11 @@ fn lay_cells(ctx: &mut LayoutCtx, cells: &[Cell], columns: &[f32], area: Rect, r
 }
 
 impl Card {
+    /// How thick the blue edge is, if it has one.
+    fn edge(&self) -> f32 {
+        if self.hears_change { HEARS_EDGE } else { EDGE }
+    }
+
     /// Puts the top line in place, in a card this wide. Without a width, only returns how
     /// much it wants.
     fn lay_header(&self, ctx: &mut LayoutCtx, card: Option<f32>) -> f32 {
@@ -528,23 +537,25 @@ impl Widget for Card {
         if let Some(meter) = self.meter {
             let top = HEADER + ABOVE;
             let size = Size::new(level::WIDTH, max.h - top - BELOW);
-            let x = width - level::WIDTH - EDGE;
+            let x = width - level::WIDTH - self.edge();
             drop_in(ctx, meter, size, x, top);
         }
+        let edge = self.edge();
         self.lines
-            .push(Rect::new(EDGE, HEADER - LINE, width - 2.0 * EDGE, LINE));
+            .push(Rect::new(edge, HEADER - LINE, width - 2.0 * edge, LINE));
         Size::new(width, max.h)
     }
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
         let area = ctx.rect();
+        let is_blue = self.lit || self.hears_change;
         scene.push(Primitive::Quad {
             rect: area,
             radius: RADIUS,
             fill: theme.card(),
-            border: if self.lit { EDGE } else { 1.0 },
-            border_color: if self.lit {
+            border: if is_blue { self.edge() } else { 1.0 },
+            border_color: if is_blue {
                 theme.accent()
             } else {
                 theme.bar_line()

@@ -3,7 +3,7 @@
 //! shortcut does.
 
 use fq_devices::drum_kit;
-use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
+use fq_model::{ClipId, ClipTimes, DeviceId, NoteId, Song, Track, TrackId};
 use fq_time::bar_start;
 use fq_ui::menu::{MenuButton, MenuItem};
 
@@ -333,8 +333,7 @@ impl<O: Output> Studio<O> {
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
                 let place = ids.iter().position(|other| *other == id).unwrap_or(0);
-                let on = self.song().effect(id).is_some_and(Effect::is_on);
-                let room = self.room_for_another(id);
+                let now = self.effect_now(id);
                 for choice in effect_row::Choice::ALL {
                     if matches!(
                         choice,
@@ -342,9 +341,10 @@ impl<O: Output> Studio<O> {
                     ) {
                         menu.line();
                     }
-                    let (name, can) = choice.item(place, ids.len(), on, room);
+                    let (name, can) = choice.item(place, ids.len(), now);
                     let action = Some(ActionId::Effect(choice));
                     menu.add(name, Does::Effect(choice), action, can);
+                    menu.tick(choice == effect_row::Choice::HearChange && now.hears_change);
                 }
             }
             Subject::Sound(item) => {

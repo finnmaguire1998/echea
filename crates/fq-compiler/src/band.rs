@@ -133,6 +133,7 @@ pub(crate) fn playback_with(
         main_gain: 1.0,
         solo: BTreeSet::new(),
         solo_pads: BTreeSet::new(),
+        change_of: None,
         plan_unsent: true,
         sent_nodes: Vec::new(),
         sent_plans: 0,
@@ -185,6 +186,8 @@ pub struct Band {
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
     solo_pads: BTreeSet<PadId>,
+    /// The effect of which only what it changes is heard.
+    change_of: Option<DeviceId>,
     /// The engine does not have the latest list of nodes yet.
     plan_unsent: bool,
     /// The nodes in the last plan that was sent, in order of their numbers.
@@ -646,6 +649,7 @@ impl Band {
                     next_node: &mut self.next_node,
                     playing_plan,
                     silent: &silent,
+                    change_of: self.change_of,
                 };
                 if let Some(rack) = &mut member.rack {
                     let (solo, make) = (&self.solo_pads, &mut self.make_pad);
@@ -900,6 +904,14 @@ impl Band {
     /// The same for the pads of drum racks. This affects only racks that have any of them.
     pub fn set_solo_pads(&mut self, pads: BTreeSet<PadId>) {
         self.solo_pads = pads;
+    }
+
+    /// Only what this effect of a track or a pad changes is heard in its place, or everything
+    /// again for `None`. It counts from the next [`update`](Self::update) on, and only while the
+    /// effect is on. Like [`set_solo`](Self::set_solo), it is only for listening, and no part of
+    /// the song.
+    pub fn hear_change(&mut self, of: Option<DeviceId>) {
+        self.change_of = of;
     }
 
     /// The highest level of this track since the last call, after its volume and pan. 1 is
@@ -4041,6 +4053,83 @@ mod tests {
             playback.band.take_device_peak(Some(effect)),
             Peak::default()
         );
+    }
+
+    /// Every built-in effect that can leave the sound as it is, set so that it does.
+    #[test]
+    fn the_change_of_an_effect_at_rest_is_silent() {
+        use fq_devices::{compressor, crush, drive, echo, equaliser, reverb, tone, utility};
+
+        for (kind, control, value) in [
+            (utility::ID, utility::LEVEL, 0.0),
+            (tone::ID, tone::LOW, 0.0),
+            (equaliser::ID, equaliser::LISTEN, 0.0),
+            (compressor::ID, compressor::BLEND, 0.0),
+            (crush::ID, crush::MIX, 0.0),
+            (echo::ID, echo::AMOUNT, 0.0),
+            (reverb::ID, reverb::AMOUNT, 0.0),
+            // This one is late.
+            (drive::ID, drive::MIX, 0.0),
+        ] {
+            let (mut song, bass, melody) = two_tracks();
+            song.apply(Command::RemoveTrack(melody)).unwrap();
+            let effect = add_effect(&mut song, bass, kind);
+            let set = |song: &mut Song, control: fq_engine::device::ParameterId, value| {
+                let control = ControlId(control.0);
+                song.apply(Command::SetControl(effect, control, Some(value)))
+                    .unwrap();
+            };
+            set(&mut song, control, value);
+            let mut playback = playback(RATE, 256, synth);
+            playback.band.play_from(0);
+            let heard = peak(&hear(&mut playback, &song));
+            assert!(heard > 0.01, "{kind}: {heard}");
+            playback.band.hear_change(Some(effect));
+            // Past the fades at the start.
+            hear(&mut playback, &song);
+            let change = peak(&hear(&mut playback, &song));
+            // −120 dB.
+            assert!(change < 1e-6, "{kind}: {change}");
+        }
+    }
+
+    #[test]
+    fn only_what_one_effect_changes_is_heard_on_its_track() {
+        use fq_devices::utility;
+
+        let (mut song, bass, melody) = two_tracks();
+        let effect = add_effect(&mut song, bass, utility::ID);
+        let level = ControlId(utility::LEVEL.0);
+        song.apply(Command::SetControl(effect, level, Some(-6.0)))
+            .unwrap();
+        let make = |_, _: &Track| Box::new(Level(0.25)) as Box<dyn Device>;
+        let mut playback = playback(RATE, 256, make);
+        let mut heard = |song: &Song, of| {
+            playback.band.hear_change(of);
+            hear(&mut playback, song);
+            let sound = hear(&mut playback, song);
+            assert!(sound.iter().all(|sample| *sample == sound[0]));
+            sound[0].abs()
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-6, "{a} and {b}");
+        let quieter = 0.25 * 10.0_f32.powf(-6.0 / 20.0);
+        // The other track always plays.
+        near(heard(&song, None), 0.25 + quieter);
+        near(heard(&song, Some(effect)), 0.25 + 0.25 - quieter);
+        // It follows the dial.
+        song.apply(Command::SetControl(effect, level, Some(-60.0)))
+            .unwrap();
+        near(heard(&song, Some(effect)), 0.25 + 0.25);
+        // Everything is heard while the effect is off.
+        song.apply(Command::SwitchEffect(effect, false)).unwrap();
+        near(heard(&song, Some(effect)), 0.5);
+        song.apply(Command::SwitchEffect(effect, true)).unwrap();
+        near(heard(&song, None), 0.25);
+        // One that is in no song does nothing.
+        near(heard(&song, Some(song.new_device_id())), 0.25);
+        // Other tracks stay as they are.
+        change(&mut song, melody, |info| info.muted = true);
+        near(heard(&song, Some(effect)), 0.25);
     }
 
     #[test]
