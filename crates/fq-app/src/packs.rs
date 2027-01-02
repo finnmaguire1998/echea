@@ -20,7 +20,7 @@ use fq_format::pack::{self, Changes, Listed, Pack, PackError};
 use fq_model::{Recorded, Recording, SoundFile, Track};
 use fq_platform::download::{self, DownloadError};
 
-use crate::{drop::short, instruments::Item};
+use crate::{drop::short, instruments::Item, song_sounds::Origin};
 
 /// The list of packs, which is kept beside them.
 const LIST_ADDRESS: &str =
@@ -701,6 +701,30 @@ impl Library {
             self.message = message;
         }
         true
+    }
+
+    /// The pack that a recorded instrument came from: one whose recordings include all of its
+    /// own. A whole section is made of several instruments of one pack.
+    pub fn origin(&self, recorded: &Recorded) -> Option<Origin> {
+        let mark =
+            |key: u8, cents: f32, rate: u32, frames: u64| (key, cents.to_bits(), rate, frames);
+        let pack = self.packs.iter().find(|pack| {
+            let zones = pack.instruments.iter().flat_map(|one| &one.zones);
+            let there: BTreeSet<_> = zones
+                .map(|z| mark(z.key, z.cents, z.sample_rate, z.frames))
+                .collect();
+            recorded.recordings.iter().all(|one| {
+                let sound = &one.sound;
+                there.contains(&mark(one.key, one.cents, sound.sample_rate, sound.frames))
+            })
+        })?;
+        let known = KNOWN.iter().find(|(known, _, _)| *known == pack.id);
+        let name = pack.name.as_deref();
+        let name = name.or(known.map(|(_, name, _)| *name)).unwrap_or(&pack.id);
+        Some(Origin {
+            pack: name.to_owned(),
+            licence: pack.licence.clone(),
+        })
     }
 
     /// The line under the packs.

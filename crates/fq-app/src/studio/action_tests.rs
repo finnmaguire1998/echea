@@ -277,6 +277,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.keep_button());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
+    // Those of the window of sounds only work inside it.
+    left_out.extend(t.studio.sounds_window.buttons());
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);

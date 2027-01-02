@@ -60,8 +60,10 @@ use crate::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts, SHARE_WIDTH,
         START_EMPTY_WIDTH, Shell, SongMenu,
     },
+    song_sounds::Used,
     sound::{Listen, Output, Sound, known_instrument},
     sound_panel::SoundPanel,
+    sounds_window::SoundsWindow,
     theme_file,
     touch::Touch,
     track_list::{self, TrackList},
@@ -110,6 +112,7 @@ mod pads;
 mod panel;
 mod reshaping;
 mod shortcuts;
+mod song_sounds;
 #[cfg(test)]
 mod start_tests;
 mod tracks;
@@ -245,6 +248,8 @@ struct Ids {
     finder: WidgetId,
     /// The box of Send feedback.
     feedback: WidgetId,
+    /// The window of the sounds in the song.
+    sounds: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
 }
@@ -312,6 +317,7 @@ impl Ids {
             output: self.output,
             finder: self.finder,
             feedback: self.feedback,
+            sounds: self.sounds,
             packs: self.packs,
         }
     }
@@ -383,6 +389,13 @@ pub struct Studio<O> {
     /// The packs of recorded instruments.
     packs: Library,
     pack_window: PackWindow,
+    sounds_window: SoundsWindow,
+    /// What the window of sounds lists, in its order.
+    sounds_listed: Vec<Used>,
+    /// The file that is being typed about, and the undo step that the typing is in.
+    sound_typing: Option<(String, StepId)>,
+    /// Had the keyboard before the window of sounds opened.
+    sounds_back: Option<WidgetId>,
     /// The instrument that is being copied into the song.
     coming: Option<packs::Coming>,
     packs_token: u64,
@@ -487,6 +500,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut sounds_window = None;
         let panel_file::Left {
             open,
             width: panel_width,
@@ -581,6 +595,9 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            sounds: sounds_window
+                .insert(SoundsWindow::new(&mut tree, root))
+                .id(),
             feedback: tree.add(root, feedback::feedback_box()),
         };
         let shell = tree.get_mut::<Shell>(root);
@@ -632,6 +649,10 @@ impl<O: Output> Studio<O> {
             instruments: instruments.expect("the panel was just added"),
             packs: Library::new(),
             pack_window: pack_window.expect("the window was just added"),
+            sounds_window: sounds_window.expect("the window was just added"),
+            sounds_listed: Vec::new(),
+            sound_typing: None,
+            sounds_back: None,
             coming: None,
             packs_token: 0,
             try_once_read: None,
@@ -983,6 +1004,11 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.pack_window.asked(&self.tree, id, &action) {
                 self.follow_pack_window(asked);
+                redraw = true;
+                continue;
+            }
+            if let Some(asked) = self.sounds_window.asked(&self.tree, id, &action) {
+                self.follow_sounds_window(asked, text);
                 redraw = true;
                 continue;
             }
@@ -2963,6 +2989,8 @@ mod row_tests;
 mod share_tests;
 #[cfg(test)]
 mod shortcut_tests;
+#[cfg(test)]
+mod song_sounds_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]

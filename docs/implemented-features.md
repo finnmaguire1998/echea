@@ -26,6 +26,12 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - "Same as the Mac" follows the output in System Settings. A chosen output is remembered. While it is unplugged the Mac's is used, and the sound goes back to it once it returns and nothing is playing.
 - Unplugging the output in use stops the song.
 
+## Sounds in a song
+
+- "Sounds in this song…", in the File menu or Find, lists each sound file and recorded instrument once, with its length and the tracks and pads that play it. Anything missing is at the top.
+- A sound of your own can have a source and a licence typed beside it, which are saved with the song. A recorded instrument shows its pack and the pack's licence, or "Not known".
+- Click a sound to go to its track or pad, and "Copy as text" to paste the whole list somewhere else.
+
 ## MIDI files
 
 - Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.

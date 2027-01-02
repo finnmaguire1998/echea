@@ -6,7 +6,8 @@
 //! by halves.
 
 use fq_model::{
-    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundTimes, TrackId,
+    Chain, ClipId, Command, ControlId, DeviceId, NoteId, PadId, PresetId, Song, SoundNote,
+    SoundTimes, TrackId,
 };
 use fq_time::Tempo;
 use serde::{Deserialize, Serialize};
@@ -136,6 +137,11 @@ enum Line {
     Key(String),
     /// The clip, and its own key. `null` follows the song's.
     PartKey(u64, Option<String>),
+    SoundNote {
+        file: String,
+        source: String,
+        licence: String,
+    },
     /// In the row of a track, or of a pad. Exactly one of them is there.
     AddEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -265,6 +271,11 @@ impl Line {
                 Command::SetPartKey(ClipId::new(clip), key)
             }
             Self::Loop(range) => Command::SetLoop(range.range()),
+            Self::SoundNote {
+                file,
+                source,
+                licence,
+            } => Command::SetSoundNote(file, SoundNote { source, licence }),
             Self::AddEffect {
                 track,
                 pad,
@@ -423,6 +434,11 @@ fn line(edit: &Command) -> Line {
             Line::Timing(clip.number(), timing.map(TimingData::new))
         }
         Command::SetKey(key) => Line::Key(key_text(*key)),
+        Command::SetSoundNote(file, note) => Line::SoundNote {
+            file: file.clone(),
+            source: note.source.clone(),
+            licence: note.licence.clone(),
+        },
         Command::SetPartKey(clip, key) => Line::PartKey(clip.number(), key.map(key_text)),
         Command::SetLoop(range) => Line::Loop(LoopData::new(*range)),
         Command::AddEffect(chain, id, at, effect) => Line::AddEffect {
