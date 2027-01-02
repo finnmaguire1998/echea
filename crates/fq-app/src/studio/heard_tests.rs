@@ -191,3 +191,40 @@ fn the_strip_fits_the_smallest_window() {
     let song_alone = t.studio.tree.rect(t.studio.ids.song);
     assert!(song_alone.y < song.y);
 }
+
+#[test]
+fn dragging_the_part_onto_a_pad_fills_it() {
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    t.do_it(ActionId::AddTrack(Track::RACK));
+    t.play_something();
+    t.do_it(ActionId::ShowSound);
+    t.run_heard();
+    let strip = t.studio.tree.rect(t.studio.heard_strip.id());
+    let view = t.studio.heard_strip.view(&t.studio.tree).clone();
+    let middle = (view.part[0] + view.part[1]) / 2.0;
+    let from = [strip.x + 12.0 + middle * (strip.w - 24.0), strip.y + 65.0];
+    let pad = t.studio.tree.rect(t.studio.sound_panel.board.pads[0]);
+    t.drag(from, [pad.x + pad.w / 2.0, pad.y + pad.h / 2.0]);
+    assert!(!t.is_looking(), "{:?}", t.studio.note_message);
+    t.load();
+    let track = t.studio.tracks.chosen;
+    let track = t.studio.song().track(track).unwrap();
+    assert_eq!(track.pads().count(), 1);
+    assert_eq!(t.sound_tracks(), 0);
+}
+
+#[test]
+fn return_with_a_sampler_chosen_gives_it_the_part() {
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    t.do_it(ActionId::AddTrack(sampler::ID));
+    t.play_something();
+    t.run_heard();
+    t.key(Key::Enter);
+    assert!(!t.is_looking(), "{:?}", t.studio.note_message);
+    t.load();
+    let track = t.studio.tracks.chosen;
+    let track = t.studio.song().track(track).unwrap();
+    assert_eq!(track.zone().unwrap().sound.frames, 96_000);
+}
