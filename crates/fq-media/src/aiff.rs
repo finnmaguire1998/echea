@@ -3,9 +3,9 @@
 
 use crate::parts::Parts;
 use crate::samples::{Format, Numbers};
-use crate::{Audio, Refused};
+use crate::{LongAudio, Refused};
 
-pub fn read(file: &[u8], names_its_kind: bool) -> Result<Audio, Refused> {
+pub fn read(file: &[u8], names_its_kind: bool, most: usize) -> Result<LongAudio, Refused> {
     let mut format = None;
     let mut sound = None;
     for part in Parts::new(file, u32::from_be_bytes).ok_or(Refused::Damaged)? {
@@ -23,11 +23,11 @@ pub fn read(file: &[u8], names_its_kind: bool) -> Result<Audio, Refused> {
                 0 => sound,
                 frames => &sound[..sound.len().min(frames.saturating_mul(format.frame()))],
             };
-            return format.read(sound);
+            return format.read(sound, most);
         }
     }
     // An AIFF without sound may leave its part out.
-    format.ok_or(Refused::Damaged)?.0.read(&[])
+    format.ok_or(Refused::Damaged)?.0.read(&[], most)
 }
 
 /// The first number says how many bytes to skip. The second is only for the writer.
