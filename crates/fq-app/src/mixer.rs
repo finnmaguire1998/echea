@@ -21,8 +21,7 @@ use fq_ui::{
 };
 
 use crate::{
-    control,
-    effect_row,
+    control, effect_row,
     mixer_effects::{self as fx, Chosen, Fx, FxIds},
     shell::{MARGIN, Panel},
     song_area::draw_text,
@@ -388,7 +387,9 @@ impl Mixer {
     /// Where the strip at this place is, as far as it shows.
     pub fn strip_area(&self, tree: &Tree, place: usize) -> Rect {
         let area = tree.rect(self.strips_area);
-        let scroll = tree.get::<Strips>(self.strips_area).map_or(0.0, |s| s.scroll);
+        let scroll = tree
+            .get::<Strips>(self.strips_area)
+            .map_or(0.0, |s| s.scroll);
         let left = area.x + place as f32 * PITCH - scroll;
         let from = left.max(area.x);
         let width = ((left + STRIP).min(area.x + area.w) - from).max(0.0);

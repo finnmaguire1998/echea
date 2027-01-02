@@ -118,7 +118,10 @@ fn empty_bars_at_the_start_are_counted_from_where_the_file_begins() {
     let (song, _) = song_with_a_note(0);
     assert_eq!(empty_start(&song), None);
     let (song, _) = song_with_a_note(1);
-    assert_eq!(empty_start(&song).unwrap().words, "1 empty bar at the start");
+    assert_eq!(
+        empty_start(&song).unwrap().words,
+        "1 empty bar at the start"
+    );
     // A clip that begins later takes the file with it, so there is no silence.
     let (mut song, track) = song_with_a_note(0);
     let clip = song.tracks().next().unwrap().1.clips().next().unwrap().0;

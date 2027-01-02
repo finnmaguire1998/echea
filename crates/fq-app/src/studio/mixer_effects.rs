@@ -226,10 +226,7 @@ impl<O: Output> Studio<O> {
 
     pub(super) fn paint_mixer_drag(&self, scene: &mut Scene) {
         // One that was cut short, such as by Undo, has nothing to say.
-        let held = self
-            .mixer_drag
-            .as_ref()
-            .filter(|_| self.tree.is_dragging());
+        let held = self.mixer_drag.as_ref().filter(|_| self.tree.is_dragging());
         if let Some(sign) = held.and_then(|held| held.sign.as_ref()) {
             sign.paint(self.tree.theme(), scene);
         }
@@ -237,10 +234,7 @@ impl<O: Output> Studio<O> {
 
     #[cfg(test)]
     pub(super) fn mixer_label(&self) -> Option<&str> {
-        let held = self
-            .mixer_drag
-            .as_ref()
-            .filter(|_| self.tree.is_dragging());
+        let held = self.mixer_drag.as_ref().filter(|_| self.tree.is_dragging());
         held.and_then(|held| held.sign.as_ref())
             .map(|sign| sign.label.as_str())
     }

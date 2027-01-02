@@ -163,14 +163,16 @@ pub fn muted_pads(song: &Song) -> Option<Finding> {
 }
 
 /// The effects of heard tracks and their pads that pass `is_one`, with where they are.
-fn effects_where<'a>(
-    song: &'a Song,
+fn effects_where(
+    song: &Song,
     is_one: impl Fn(&fq_model::Effect) -> bool,
-) -> Vec<(TrackId, DeviceId, &'a str)> {
+) -> Vec<(TrackId, DeviceId, &str)> {
     let mut found = Vec::new();
     for (id, track) in heard_tracks(song) {
         let pads = track.pads().filter(|(_, pad)| !pad.info().muted);
-        let all = track.effects().chain(pads.flat_map(|(_, pad)| pad.effects()));
+        let all = track
+            .effects()
+            .chain(pads.flat_map(|(_, pad)| pad.effects()));
         let ones = all.filter(|(_, effect)| is_one(effect));
         found.extend(ones.map(|(device, _)| (id, device, track.info().name.as_str())));
     }

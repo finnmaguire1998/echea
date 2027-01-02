@@ -17,10 +17,10 @@ use crate::effect_row::ON_NOTES;
 
 use super::*;
 use crate::{
-    mixer::Asked as InStrip,
     actions::{Entry, Keys, RECENT, all, find},
     drop::Over,
     effect_row::{self, Request as AskedOfRow},
+    mixer::Asked as InStrip,
     mixer::Request,
     recent_file,
     reshape::ToolKind,

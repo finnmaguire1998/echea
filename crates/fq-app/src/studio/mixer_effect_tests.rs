@@ -51,11 +51,7 @@ impl Test {
         let track = self.studio.song().track(self.track_id(place)).unwrap();
         let effects = track.effects().map(|(_, effect)| {
             let kind = effect.kind().rsplit('.').next().unwrap().to_owned();
-            if effect.is_on() {
-                kind
-            } else {
-                kind + " off"
-            }
+            if effect.is_on() { kind } else { kind + " off" }
         });
         effects.collect()
     }
@@ -198,7 +194,10 @@ fn a_name_dragged_to_another_strip_moves_and_with_option_is_copied() {
     t.send(Event::ModifiersChanged(Modifiers::default()));
     t.send(Event::PointerUp { point: other });
     assert_eq!(t.studio.mixer_label(), None);
-    assert_eq!((t.row_of(0), t.row_of(2)), (vec!["tone".into()], vec!["echo".into()]));
+    assert_eq!(
+        (t.row_of(0), t.row_of(2)),
+        (vec!["tone".into()], vec!["echo".into()])
+    );
     t.undo();
     assert_eq!(t.row_of(0), ["echo", "tone"]);
     assert!(t.row_of(2).is_empty());
@@ -354,7 +353,11 @@ fn the_effect_on_notes_stays_first_and_only_goes_to_a_synth() {
 fn time_of_the_mixer_with_16_strips() {
     let mut t = Test::new();
     while t.studio.song().tracks().count() < fq_model::Song::MOST_TRACKS {
-        t.studio.run(ActionId::AddTrack(fq_model::Track::SYNTH), false, &mut t.text);
+        t.studio.run(
+            ActionId::AddTrack(fq_model::Track::SYNTH),
+            false,
+            &mut t.text,
+        );
     }
     let ids: Vec<_> = t.studio.song().tracks().map(|(id, _)| id).collect();
     for id in ids {

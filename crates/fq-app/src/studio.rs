@@ -35,8 +35,8 @@ use fq_ui::{
 };
 
 use crate::{
-    check_window::CheckWindow,
     actions::{ActionId, Shortcuts},
+    check_window::CheckWindow,
     click_file::{self, Clicks},
     compressor_panel::Press,
     crowded::{self, Crowding},
@@ -49,9 +49,9 @@ use crate::{
     midi::Keyboards,
     mixer::Mixer,
     move_lane::Lane,
+    muted_file,
     new_sound_file::{self, NewSound},
     outputs::Outputs,
-    muted_file,
     pack_window::PackWindow,
     packs::Library,
     panel_file, part_length,
@@ -76,11 +76,10 @@ mod arrange;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
+mod checking;
 mod context;
 mod dropping;
 mod effect_drag;
-mod mixer_effects;
-mod checking;
 mod effects;
 mod feedback;
 #[cfg(test)]
@@ -101,6 +100,7 @@ mod menus;
 #[cfg(test)]
 mod midi_file_tests;
 mod midi_files;
+mod mixer_effects;
 mod mixing;
 mod new_sound;
 #[cfg(test)]

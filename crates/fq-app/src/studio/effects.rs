@@ -120,7 +120,12 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why an effect cannot go on to another track, if it cannot.
-    pub(super) fn send_refusal(&self, effect: &Effect, to: TrackId, copy: bool) -> Option<&'static str> {
+    pub(super) fn send_refusal(
+        &self,
+        effect: &Effect,
+        to: TrackId,
+        copy: bool,
+    ) -> Option<&'static str> {
         if copy {
             return self.no_room_on(to, std::slice::from_ref(effect));
         }

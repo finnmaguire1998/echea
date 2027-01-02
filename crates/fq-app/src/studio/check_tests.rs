@@ -1,10 +1,6 @@
 //! Exports a song with something wrong, as a person would.
 
-use super::{
-    file_tests::Folder,
-    tests::Test,
-    *,
-};
+use super::{file_tests::Folder, tests::Test, *};
 use crate::check_window::{MOST, TICK, View};
 
 /// Three tracks with a note on each, and no loop to end after.
@@ -118,7 +114,11 @@ fn a_song_can_be_told_not_to_mention_muted_tracks() {
 fn a_press_on_a_line_goes_there() {
     let folder = Folder::new();
     let mut t = song(&folder);
-    t.studio.run(ActionId::AddTrack(fq_model::Track::SYNTH), false, &mut t.text);
+    t.studio.run(
+        ActionId::AddTrack(fq_model::Track::SYNTH),
+        false,
+        &mut t.text,
+    );
     t.studio.refresh();
     assert_eq!(t.chosen_track(), 1);
     t.mute_track(0);
@@ -216,10 +216,23 @@ fn time_of_the_check_opening() {
     let folder = Folder::new();
     let mut t = song(&folder);
     while t.studio.song().tracks().count() < fq_model::Song::MOST_TRACKS {
-        t.studio
-            .run(ActionId::AddTrack(fq_model::Track::SYNTH), false, &mut t.text);
+        t.studio.run(
+            ActionId::AddTrack(fq_model::Track::SYNTH),
+            false,
+            &mut t.text,
+        );
     }
-    let clip = t.studio.song().tracks().next().unwrap().1.clips().next().unwrap().0;
+    let clip = t
+        .studio
+        .song()
+        .tracks()
+        .next()
+        .unwrap()
+        .1
+        .clips()
+        .next()
+        .unwrap()
+        .0;
     let mut edits = Vec::new();
     let mut song = t.studio.song().clone();
     for i in 0..20_000 {
