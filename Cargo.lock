@@ -906,6 +906,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fq-mastering"
+version = "0.1.0"
+dependencies = [
+ "fq-dsp",
+ "fq-engine",
+ "fq-gfx",
+ "fq-master",
+ "fq-media",
+ "fq-platform",
+ "fq-shell",
+ "fq-ui",
+ "fq-window",
+ "winit",
+]
+
+[[package]]
 name = "fq-media"
 version = "0.1.0"
 dependencies = [

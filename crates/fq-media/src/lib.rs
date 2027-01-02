@@ -38,7 +38,13 @@ pub const MOST_BYTES: u64 = 512 << 20;
 
 /// Reads a whole file. Looks at what is in it, never at its name.
 pub fn read(file: &[u8]) -> Result<Audio, Refused> {
-    let sound = read_within(file, MOST_FRAMES)?;
+    read_up_to(file, MOST_FRAMES)
+}
+
+/// As [`read`], for a sound with up to this many samples on each side. Nothing is reserved
+/// for samples that are not there.
+pub fn read_up_to(file: &[u8], most_frames: usize) -> Result<Audio, Refused> {
+    let sound = read_within(file, most_frames)?;
     Ok(Audio {
         sample_rate: sound.sample_rate,
         left: sound.left.into_decimals(),

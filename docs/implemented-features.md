@@ -180,6 +180,16 @@ A second app beside Echea. Its name is a working one.
 - See them in a list and on a map above a piano, and play them with the mouse, the computer's letters or a MIDI keyboard.
 - Add and remove recordings, with undo and redo.
 
+## Mastering app
+
+A second app beside Echea, which finishes songs. Its name is a working one.
+
+- Drop sound files or folders on its window, up to 30 songs in a release. Your files are never changed.
+- Each song is brought to the same loudness: choose Gentle, Balanced or Loud.
+- See each song before and after, play it, click to move, and press B to compare the original with the finished sound. "Equally loud" makes the comparison fair.
+- Reorder and remove songs, with undo and redo. The release is kept as you go, and the last ten can be opened again.
+- It cannot export songs yet.
+
 ## Your own sounds
 
 - Drag a sound file into the window, or choose "Sound file…" from "+ Add track", and play it from the keyboard.
