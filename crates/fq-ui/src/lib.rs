@@ -19,6 +19,7 @@ pub mod menu;
 pub mod meter;
 mod motion;
 pub mod number;
+pub mod piano;
 pub mod scroll;
 pub mod slider;
 pub mod tabs;

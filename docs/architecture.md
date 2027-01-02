@@ -47,7 +47,9 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
 | `window` | Passes a window's input, typed text and the clipboard to `ui` | no |
+| `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files | no |
 | `app` | The studio itself: tracks, piano roll, sound controls, and the panel of instruments and your own sound files. Planned: mixer | planned for M8 |
+| `instrument-maker` | A second app, which will turn recordings into instruments. So far it opens its window and its empty screen. A working name | no |
 | `cli` | Planned: rendering and checking projects without a window, and running tests | no |
 | `plugin-host`, `plugin-sandbox` | Planned for M4: plugin formats and the isolated child process | no |
 
@@ -86,6 +88,8 @@ MySong.echea/
 - **A project is locked** while it is open, so two windows cannot change it at once. Some network drives do not support this.
 - **Projects from other people are not trusted.** Links and special files inside a project are refused, because they could lead to the user's own files. File sizes and the number of notes have limits.
 - **If its folder is moved or deleted** while it is open, the song becomes an unsaved one and the app says so.
+
+**The library** is `Music/Echea Library`, a folder that people can see, back up and share, and that Echea and the apps beside it use. So far it holds `Packs`, the recorded instruments. A song keeps its own copy of each recording it uses, so it sounds the same if the library changes. One app at a time changes the packs: it holds a lock on a file there, which the system lets go of if the app stops. A run with `--data-folder` keeps its packs inside that folder instead.
 
 ## Audio engine
 
