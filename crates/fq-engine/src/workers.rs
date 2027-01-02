@@ -87,8 +87,9 @@
 //! should sleep. So three things differ after a silent block. The shares in brackets are
 //! those of the app, where the time given is 20% of the time there is.
 //!
-//! - The thread may work alone for three times as long (60%). What is left is enough to call
-//!   for help and finish on time, also when Play makes a silent song loud at once.
+//! - The thread may work alone for three times as long (60%). It calls sooner if another track
+//!   like the longest of this block would take it past that. So what is left is enough to
+//!   finish with help, also when Play makes a silent song loud at once.
 //! - If it does call, the next block still starts alone, unless this one took more than four
 //!   times as long (80%). So one slow block does not keep the workers awake.
 //! - Any block counts as quick while the workers help, because only trying shows whether the
@@ -144,7 +145,7 @@
 //! So a worker that wakes late finds nothing to claim and goes back to sleep. The
 //! engine never has to wait for it.
 
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::hint;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
@@ -417,11 +418,9 @@ impl Pool {
         }: Alone,
     ) {
         let start = clock();
-        let is_over = move |times: f64| {
-            // Too large a number becomes the largest there is, and one that is not a number 0.
-            let limit = (frames as f64 * nanos_per_frame * times) as u64;
-            clock().saturating_sub(start) > limit
-        };
+        // Too large a number becomes the largest there is, and one that is not a number 0.
+        let limit = |times: f64| (frames as f64 * nanos_per_frame * times) as u64;
+        let is_over = |times| clock().saturating_sub(start) > limit(times);
         if !self.helped {
             let patience = match (self.silent, self.trial) {
                 (false, _) => 1.0,
@@ -429,8 +428,17 @@ impl Pool {
                 (true, true) => SILENT_TRIAL,
             };
             self.trial = false;
+            // When the thread last looked at the clock, and the longest time between two looks.
+            let (last, longest) = (Cell::new(start), Cell::new(0));
+            let silent = self.silent;
+            let must_call = || {
+                let now = clock();
+                longest.set(longest.get().max(now.saturating_sub(last.replace(now))));
+                let next = if silent { longest.get() } else { 0 };
+                now.saturating_sub(start).saturating_add(next) > limit(patience)
+            };
             // SAFETY: the caller promises the same.
-            unsafe { self.team.render(block, count, Some(&|| is_over(patience))) };
+            unsafe { self.team.render(block, count, Some(&must_call)) };
             self.helped =
                 self.team.calls.load(Ordering::Relaxed) && (!self.silent || is_over(SILENT_SLOW));
             return;
@@ -1651,6 +1659,40 @@ mod tests {
         playing.store(true, Ordering::Relaxed);
         block(190);
         assert_eq!(block(190), (true, true));
+    }
+
+    #[test]
+    fn a_silent_block_calls_before_a_long_track_could_make_it_late() {
+        /// Takes 27% of the time there is, if the time given is 20%. Notes whether anyone had
+        /// called for help when it started.
+        struct Long(Arc<Team>, mpsc::Sender<bool>);
+        impl Node for Long {
+            fn process(&mut self, _: &[Stereo<'_>], out: StereoMut<'_>) {
+                PRETEND.set(PRETEND.get() + 864);
+                self.1.send(self.0.calls.load(Ordering::Relaxed)).unwrap();
+                out.both(|out| out.fill(1.0));
+            }
+        }
+        let (handle, _worker) = WorkerHandle::for_this_thread();
+        let (mut engine, mut control) = Engine::with_workers(64, vec![handle]);
+        engine.set_alone(ALONE);
+        let mut out = [0.0; 64];
+        let team = Arc::clone(&engine.pool().unwrap().team);
+        let silence: Added = vec![(NodeId(9), Box::new(Mix::new(1.0)))];
+        submit(&mut control, vec![(NodeId(9), vec![])], NodeId(9), silence);
+        for _ in 0..3 {
+            render(&mut engine, &mut out);
+        }
+        // Someone presses Play. Alone, the third would end at 81%, with the fourth still to do.
+        let (noted, notes) = mpsc::channel();
+        fan(&mut control, 4, |_| {
+            Box::new(Long(Arc::clone(&team), noted.clone()))
+        });
+        render(&mut engine, &mut out);
+        assert_eq!(
+            notes.try_iter().collect::<Vec<_>>(),
+            [false, false, true, true]
+        );
     }
 
     #[test]
