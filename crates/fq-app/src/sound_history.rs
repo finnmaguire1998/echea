@@ -526,6 +526,21 @@ mod tests {
     }
 
     #[test]
+    fn the_words_name_a_turn_of_a_tenth_or_more_and_change_twice_a_second_at_most() {
+        let start = Instant::now();
+        let mut picture = HistoryPicture::default();
+        let mut hear = |millis: u64, down_db: f32| {
+            picture.hear(reading(0.5, down_db), start + Duration::from_millis(millis));
+            picture.held().to_owned()
+        };
+        assert_eq!(hear(0, 0.05), "");
+        assert_eq!(hear(20, 3.0), "Up to 3.0 dB held back");
+        assert_eq!(hear(120, 6.0), "Up to 3.0 dB held back");
+        assert_eq!(hear(500, 6.0), "Up to 3.0 dB held back");
+        assert_eq!(hear(540, 6.0), "Up to 6.0 dB held back");
+    }
+
+    #[test]
     fn neighbouring_bars_overlap_so_that_no_seam_shows_between_them() {
         let (first, next) = (bar(0.0, 0.25), bar(0.25, 0.5));
         let (x, width) = first.span(10.0, 101.0);

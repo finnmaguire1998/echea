@@ -8,7 +8,7 @@ use fq_devices::{
     effect_presets::effect_presets,
 };
 use fq_model::{Chain, ControlId, DeviceId, Effect};
-use fq_ui::{button::Button, dial::Dial, tree::Key};
+use fq_ui::tree::Key;
 
 use super::{file_tests::Folder, tests::Test, *};
 use crate::{actions::ActionId, compressor_panel::Parts, sound_history::HistoryPicture};
@@ -263,7 +263,6 @@ fn match_loudness_sets_level_once_and_is_one_step() {
     // Faint and of no use while the picture is empty.
     c.press(c.parts().matching);
     assert_eq!(c.value(LEVEL), None);
-    assert!(!c.t.studio.tree.get::<Button>(c.parts().matching).is_none());
     c.hold_a_note();
     c.press(c.parts().matching);
     let level = c.value(LEVEL).expect("Level was set");
@@ -331,15 +330,6 @@ fn listen_stops_with_another_track_the_effect_off_or_gone_and_another_song() {
     c.press(c.parts().listen);
     c.t.command('n', false);
     assert_eq!(listened(&c), None);
-}
-
-#[test]
-fn release_is_faint_while_auto_release_is_on_and_still_turns() {
-    let mut c = With::new();
-    let release = c.parts().cells[3].1;
-    assert!(c.t.studio.tree.get::<Dial>(release).is_some());
-    c.set(RELEASE, 200.0);
-    assert_eq!(c.value(RELEASE), Some(200.0));
 }
 
 #[test]
@@ -415,4 +405,167 @@ fn listen_never_reaches_an_export() {
     c.press(c.parts().listen);
     assert_eq!(listened(&c), Some(c.id));
     assert!(export(&mut c, "With.wav") == without);
+}
+
+/// The words painted inside a widget, each with its width and colour.
+fn painted_words(c: &With, id: WidgetId) -> Vec<(f32, fq_gfx::Color)> {
+    let area = c.t.studio.tree.rect(id);
+    let mut scene = Scene::default();
+    c.t.studio.paint(&mut scene);
+    let words = scene.items().filter_map(|(item, _)| match item {
+        fq_gfx::Primitive::Text {
+            layout,
+            origin,
+            color,
+        } if area.contains(*origin) => Some((layout.width(), *color)),
+        _ => None,
+    });
+    words.collect()
+}
+
+fn colors(c: &With, id: WidgetId) -> Vec<fq_gfx::Color> {
+    painted_words(c, id)
+        .into_iter()
+        .map(|word| word.1)
+        .collect()
+}
+
+fn help_over(c: &mut With, id: WidgetId) -> Option<String> {
+    c.t.reach(id);
+    let point = c.middle(id);
+    c.t.send(Event::PointerLeave);
+    c.t.move_to(point);
+    c.t.rest();
+    // The box starts with the button's name.
+    let help = c.t.help()?;
+    let name = ["Listen ", "Match loudness "];
+    let words = name.iter().find_map(|name| help.strip_prefix(name));
+    Some(words.unwrap_or(&help).to_owned())
+}
+
+#[test]
+fn the_buttons_say_what_they_do_and_match_loudness_is_faint_until_there_is_sound() {
+    let mut c = With::new();
+    let parts = c.parts();
+    assert_eq!(
+        help_over(&mut c, parts.listen).as_deref(),
+        Some("Hear only the sound that sets it off")
+    );
+    assert_eq!(
+        help_over(&mut c, parts.matching).as_deref(),
+        Some("Play the song first")
+    );
+    c.t.leave();
+    let faint = colors(&c, parts.matching);
+    c.hold_a_note();
+    c.t.leave();
+    assert_ne!(colors(&c, parts.matching), faint);
+    assert_eq!(
+        help_over(&mut c, parts.matching).as_deref(),
+        Some("Set Level so that it is as loud as without the compressor")
+    );
+}
+
+#[test]
+fn an_empty_picture_says_to_play() {
+    let mut c = With::new();
+    let picture = c.parts().picture;
+    c.t.reach(picture);
+    let words = "Play to see the sound here";
+    let width =
+        c.t.text
+            .layout(words, fq_ui::look::SMALL_TEXT, None)
+            .width();
+    let says_it = |c: &With| painted_words(c, picture).iter().any(|word| word.0 == width);
+    assert!(says_it(&c));
+    c.hold_a_note();
+    assert!(!says_it(&c));
+}
+
+#[test]
+fn release_is_faint_only_while_auto_release_is_on_and_turns_all_the_same() {
+    let mut c = With::new();
+    let release = c.parts().cells[3].1;
+    c.t.reach(release);
+    c.t.leave();
+    let faint = colors(&c, release);
+    let from = c.middle(release);
+    c.t.drag(from, [from[0], from[1] - 40.0]);
+    assert!(c.value(RELEASE).is_some_and(|value| value > 120.0));
+    c.set(RELEASE, 120.0);
+    c.t.reach(release);
+    c.t.leave();
+    c.set(fq_devices::compressor::AUTO_RELEASE, 0.0);
+    assert_ne!(colors(&c, release), faint);
+}
+
+#[test]
+fn listen_is_blue_only_while_it_is_on() {
+    let mut c = With::new();
+    let listen = c.parts().listen;
+    c.t.reach(listen);
+    let blue = |c: &With| {
+        let button = c.t.studio.tree.rect(listen);
+        let accent = fq_ui::look::Theme::Charcoal.accent();
+        super::tests::drawn(&c.t, accent).contains(&button)
+    };
+    assert!(!blue(&c));
+    // So that the colour changes at once.
+    c.t.studio.tree.set_motion(fq_ui::tree::Motion::Off);
+    c.press(listen);
+    c.t.leave();
+    assert!(blue(&c));
+    c.press(listen);
+    c.t.leave();
+    assert!(!blue(&c));
+}
+
+#[test]
+fn the_picture_drifts_while_the_song_plays_and_stands_still_after_stop() {
+    let mut c = With::new();
+    c.t.studio.run(ActionId::Play, false, &mut c.t.text);
+    c.frames(30);
+    // Nothing is in the song, and it drifts all the same.
+    let playing = c.picture().history.len();
+    assert!(playing >= 20, "{playing}");
+    c.t.studio.run(ActionId::Play, false, &mut c.t.text);
+    c.frames(5);
+    let stopped = c.picture().history.len();
+    c.frames(30);
+    assert_eq!(c.picture().history.len(), stopped);
+    assert_ne!(c.t.studio.wake(), Wake::NextFrame);
+}
+
+#[test]
+fn the_picture_stands_still_once_the_effect_is_off() {
+    let mut c = With::new();
+    c.hold_a_note();
+    c.t.studio.apply(Command::SwitchEffect(c.id, false));
+    c.t.studio.show_sound();
+    c.look();
+    let still = c.picture().history.len();
+    c.frames(30);
+    assert_eq!(c.picture().history.len(), still);
+}
+
+#[test]
+fn pressing_a_button_of_the_card_leaves_it_where_it_is() {
+    let mut c = With::new();
+    let parts = c.parts();
+    c.hold_a_note();
+    for button in [parts.listen, parts.matching] {
+        c.t.reach(button);
+        let before = c.t.studio.tree.rect(button);
+        c.press(button);
+        assert_eq!(c.t.studio.tree.rect(button), before);
+    }
+}
+
+#[test]
+fn space_still_plays_after_a_press_of_listen() {
+    let mut c = With::new();
+    c.press(c.parts().listen);
+    c.t.key(Key::Space);
+    assert!(c.t.studio.sound.is_playing());
+    assert_eq!(listened(&c), Some(c.id));
 }
