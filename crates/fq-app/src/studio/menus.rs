@@ -13,6 +13,7 @@ impl<O: Output> Studio<O> {
         let recent = crate::recent_file::names(self.files.recent());
         let now = menu_bar::Now {
             recent: &recent,
+            start: self.files.has_start(),
             busy: self.shell().is_finder_open() || self.files.is_asking(),
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,

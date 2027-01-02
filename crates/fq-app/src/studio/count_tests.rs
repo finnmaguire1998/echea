@@ -27,7 +27,7 @@ impl Test {
 
     fn position(&self) -> &str {
         let id = self.studio.ids.position;
-        self.studio.tree.get::<Label>(id).unwrap().text()
+        self.studio.tree.get::<Position>(id).unwrap().text()
     }
 
     fn set_cursor(&mut self, at: i64) {

@@ -13,6 +13,8 @@ The first version. It runs on macOS.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- Start new songs from your own starting song.
+- Drop in MIDI files, and save a clip or a whole song as one.
 
 ### Instruments and sounds
 
@@ -38,7 +40,9 @@ The first version. It runs on macOS.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
 - Move or copy a drum pad to a track of its own.
+- Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
+- Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 
 ### The app
