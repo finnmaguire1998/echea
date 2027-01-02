@@ -66,7 +66,7 @@ A test, `crates/fq-format/tests/boundaries.rs`, checks all but the first.
 
 ## Document, undo and files
 
-- Tracks, clips, notes and devices have stable unique IDs. References use IDs, never positions. Automation lanes will too (planned).
+- Tracks, clips, notes and devices have stable unique IDs. References use IDs, never positions. A line of automation has a permanent address: who owns the control (a track, a pad or a device) and the control's ID. It is stored with its owner, in real units such as Hz or dB.
 - A song has a permanent ID and a creation time. Copying its folder keeps the ID. Save As gives the copy a new one, and remembers the old.
 - Every edit is one or more small **commands**. Applying one gives the command that reverses it, and undo applies those. Commands that belong together are undone in one step. The same commands feed the crash journal, and could later feed collaboration.
 - A track holds clips placed along the song. **Session slots** are planned for M5. They are not in the file format yet, so adding them will need a new version of it.
@@ -101,7 +101,8 @@ MySong.echea/
 - **Drum racks:** a rack is a track whose instrument is a silent **dealer**. It takes the track's notes, whether from the song or played live, and passes each one to the pad for its pitch. Every pad is a node of its own, with its own instrument, effects, volume and pan. The pads are added together, and then go through the track's own effects and volume. A pad's instrument is one of the drums, or a sampler with a sound file of its own; a new file reaches it through a lock-free queue, so the song keeps playing. So pads can run in parallel, and one faulty pad does not silence the others. When a pad is hit, the dealer also tells the pads it cuts off to stop, on the same sample.
 - **Sound tracks:** a track of sound is a player whose device, `sound_track`, plays stretches of files instead of notes. They travel with the pattern, so they change on the same sample as the tempo and the loop. The device works out what to play from the place in the song, so the same place always gives the same samples. The compiler joins clips that carry straight on from each other into one stretch, so a cut that changes nothing is never heard. Where a clip, a jump or an edit cuts into the sound, it fades for 3 ms.
 - **Arpeggiator:** it works on notes, not sound. A track's notes, live and from the song, pass through it inside the track's player, and the instrument gets the notes that it makes. In the song file it is an ordinary effect of the track. Previews and metronome clicks go straight to the instrument. Stopping, jumping, or turning it off ends every note that it started. Every track but a drum rack has one that waits, turned off, so adding it changes nothing else that plays.
-- Blocks split at loop points and transport jumps. Notes are sample-accurate. Automation is planned to be too.
+- Blocks split at loop points and transport jumps. Notes are sample-accurate.
+- **The value of a control** is the one that someone set by hand, or else that of its line of automation at this place in the song, or else the one that the song stores. The three are kept apart. What was set by hand is part of playback and never of the document, so a song always opens with every line active, and exports leave it out. Lines are worked out on the control's own scale, so a sweep in Hz sounds even. Devices only ever get the final value. Modulation is planned to be added after this, and then limited to the control's range.
 - The engine can render independent tracks in parallel. On macOS, `platform` can give the workers real-time scheduling and add them to the audio device's **workgroup**, which Apple provides for coordinating such threads. The app starts up to three workers with each engine, and never more than the Mac's fast cores less one. They end with the engine, and move to the new workgroup when the device changes. A worker that cannot get the audio thread's priority stays asleep. To save energy, the workers sleep while the audio thread needs less than a fifth of a block's time by itself, or two fifths once the song is silent. If a block takes longer, it wakes them to help with the rest. Exports and the instrument maker use one thread.
 - 32-bit float audio, with 64-bit internals where filters need the precision.
 - **Real-time code never** allocates, frees, locks, does file I/O, logs or panics. Tests check part of this, and an ordinary debug build checks none of it:
@@ -125,7 +126,7 @@ pub trait Device: Send {
 }
 ```
 
-Parameters declare range, unit, curve and smoothing once. The app's controls read that declaration, and saved songs refer to parameters by its permanent IDs. Automation, modulation and MIDI learn are planned to read it too.
+Parameters declare range, unit, curve and smoothing once. The app's controls read that declaration, and saved songs refer to parameters by its permanent IDs. Automation reads it too, so every control of a new device can have a line without more code. Modulation is planned to do the same.
 
 ## Media
 

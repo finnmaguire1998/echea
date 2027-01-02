@@ -102,6 +102,18 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Double-click an empty place to add a clip. Move, trim, repeat or delete clips by mouse or keyboard.
 - Choose several clips and move them together, or copy, cut, paste and duplicate them. Split a clip at the cursor (⌘T).
 
+## Automation
+
+- "Automation" above the tracks shows lines that move controls during the song. The line follows the control you touched last: volume, pan, and every dial, list and switch of an instrument, effect or drum pad. Or right-click a control and choose "Show automation".
+- Double-click to add a point or take it away, and drag points to move them. Drag the small handle between two points, or hold Option and drag, to bend the line.
+- Drag across empty space to choose a part of a line, and drag its edges to stretch it.
+- Fill a part with a sine, triangle, saw, square or ramp from the Shape menu. It makes ordinary points.
+- With the keyboard: the arrows go from point to point and change values, Option with the arrows moves and bends, Enter adds a point at the cursor and ⌫ takes one away.
+- Copy a line, or a part of it, and paste it on another control.
+- Pin lines to keep them in view, or show every line, or only the lines that change something.
+- Move a control by hand, and only its own line pauses. The status line names it, and "Resume" lets it go on. With several, the list beside it resumes them one by one. "Resume when I let go" does it by itself, if you turn that on.
+- Controls with a line have a small mark, with another shape while the line is paused, and they move as the song plays.
+
 ## Words
 
 - Type or paste the words of a song in the Words panel, found with Find. Each line of text is a line of the song, and they are saved with it, with undo.
@@ -265,7 +277,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Filter:** one large picture to drag from anywhere, three icons for cutting highs, cutting lows or keeping the middle, and dials for cutoff and resonance. A sentence says what it is doing. Its ready-made settings and "Put everything back" are in the ⋯ menu.
 - Tab reaches the points of every picture, and the arrow keys move them.
 - **Tone:** turn the low, middle and high parts up or down, and cut rumble.
-- **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture.
+- **Reverb:** puts a sound in a room, from small to very large. Set how long it lasts, how bright and wide it is, and how long it waits, also as a length of note. Drag the points on its picture. "Hold the tail" keeps the room sounding as it is, until you turn it off.
 - **Crush:** makes a sound crunchy, as early digital samplers did. Set how often it is sampled, how many steps of loudness it has and how uneven its timing is, soften the top, and mix it with the original.
 - **Drive:** makes a sound warmer, fuller or ragged. Choose Warm, Strong or Fuzz, how hard to push it, how dark or bright it is, and how much of it you hear. It can leave the bass clean, and pushing harder does not by itself make it much louder. Turn up Growl to feed the sound back into itself, until it snarls and rings. Drive and Tone change the growl.
 - **Utility:** level, width and keeping the bass in the middle.
