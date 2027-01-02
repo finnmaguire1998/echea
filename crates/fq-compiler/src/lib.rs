@@ -5,6 +5,7 @@
 
 mod align;
 mod band;
+mod chances;
 mod file;
 #[cfg(test)]
 mod large_song;
@@ -21,6 +22,7 @@ use fq_engine::player::PatternError;
 use fq_model::{Command, LoopRange, Song, Track, TrackId};
 
 pub use band::{Band, Fault, Playback, TrackError, playback, playback_with_workers, track_notes};
+pub use chances::silent_notes;
 pub use file::{FileLoop, FilePlay, FileStart};
 pub use moves::track_moves;
 pub use sounds::Sounds;

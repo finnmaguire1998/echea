@@ -46,6 +46,7 @@ pub(crate) fn add_slides(heard: &Heard, moves: &NoteMoves, slides: &mut Vec<Patt
             from: 0.0,
             to: 0.0,
             note_end,
+            note: 0,
         };
         // Only where the note is cut, the value lies between two points.
         let at = |tick: i64, point: (i64, i16)| {

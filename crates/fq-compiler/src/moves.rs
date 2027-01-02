@@ -18,15 +18,17 @@ pub(crate) fn uses_pedal(track: &Track) -> bool {
 }
 
 /// The notes of a clip as they sound, where each that ends while the pedal is down goes on
-/// until the pedal comes up, or the next note of the same pitch starts. Nothing here knows of
-/// the end of the clip, so a note may go on for ever.
+/// until the pedal comes up, or the next note of the same pitch starts. One that may not play
+/// does not count as the next, so a note can go on while it starts. Nothing here knows of the
+/// end of the clip, so a note may go on for ever.
 pub(crate) fn held_notes(track: &Track, clip: &Clip, timed: &[(NoteId, Note)]) -> Vec<Note> {
     let mut notes: Vec<_> = timed.iter().map(|(_, note)| *note).collect();
     let pedal: Vec<_> = clip.moves(MoveKind::Pedal).collect();
     if pedal.is_empty() || !has_pedal(track) {
         return notes;
     }
-    let mut starts: Vec<_> = notes.iter().map(|note| (note.pitch, note.start)).collect();
+    let always = timed.iter().filter(|(id, _)| clip.chance(*id) >= 100);
+    let mut starts: Vec<_> = always.map(|(_, note)| (note.pitch, note.start)).collect();
     starts.sort_unstable();
     for note in &mut notes {
         // The first change after the note ends.

@@ -20,6 +20,7 @@ use std::ops::{Range, RangeInclusive};
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
 use fq_engine::align::{Align, AlignControls};
+use fq_engine::chance::Chance;
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
 use fq_engine::conductor::{Conductor, ConductorControls};
 use fq_engine::dealer::Dealer;
@@ -39,6 +40,7 @@ use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
 use crate::align::{Stop, waits};
+use crate::chances::chance_of;
 use crate::file::{self, FilePlay, HeardFile};
 use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
@@ -356,6 +358,8 @@ impl Part {
 #[derive(Clone, PartialEq)]
 struct Notes {
     notes: Vec<PatternNote>,
+    /// Of each note. Empty if all of them always play.
+    chances: Vec<Chance>,
     /// How single notes move.
     slides: Vec<PatternSlide>,
     /// Of both wheels.
@@ -377,22 +381,35 @@ struct Notes {
 /// next note of the same pitch.
 ///
 /// Last of all, the [`Swing`](fq_model::Swing) of the song moves both ends of each.
+///
+/// Notes that only play on some passes are all here, but not those that never do. One of them
+/// can start while the pedal still holds another of its pitch.
 pub fn track_notes(song: &Song, track: TrackId) -> Vec<PatternNote> {
     heard_notes(song, track).0
 }
 
 /// As [`track_notes`], and how these notes move by themselves.
 pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec<PatternSlide>) {
-    let (mut heard, mut slides) = (Vec::new(), Vec::new());
+    let (notes, slides, _) = notes_by_chance(song, track);
+    (notes, slides)
+}
+
+/// The same, with the chance of each note. There are no chances if every note always plays.
+fn notes_by_chance(
+    song: &Song,
+    track: TrackId,
+) -> (Vec<PatternNote>, Vec<PatternSlide>, Vec<Chance>) {
+    let (mut heard, mut slides, mut chances) = (Vec::new(), Vec::new(), Vec::new());
     let swing = song.swing();
     let Some(track) = song.track(track) else {
-        return (heard, slides);
+        return (heard, slides, chances);
     };
     for (_, clip) in track.clips() {
         // Before the clip cuts any, so that its edges do not change where the others go.
-        let timed = clip.heard_notes();
+        let mut timed = clip.heard_notes();
+        timed.retain(|(id, _)| clip.chance(*id) > 0);
         let notes = held_notes(track, clip, &timed);
-        for pass in clip.times().passes() {
+        for (repeat, pass) in clip.times().passes().enumerate() {
             for (note, (id, own)) in notes.iter().zip(&timed) {
                 let start = note.start.max(pass.content.start);
                 let length = note.end().min(pass.content.end) - start;
@@ -405,6 +422,8 @@ pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec
                 let swung = swing.heard(at)..swing.heard(at + length.max(0));
                 // Swing may leave nothing of a very short one.
                 if length >= shortest && !swung.is_empty() {
+                    let place = heard.len() as u32;
+                    chances.push(chance_of(song, clip, *id, repeat));
                     heard.push(PatternNote {
                         pitch: note.pitch,
                         velocity: note.velocity,
@@ -424,13 +443,17 @@ pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec
                             slide.tick = swing.heard(slide.tick);
                             slide.until = swing.heard(slide.until);
                             slide.note_end = swung.end;
+                            slide.note = place;
                         }
                     }
                 }
             }
         }
     }
-    (heard, slides)
+    if chances.iter().all(Chance::is_always) {
+        chances.clear();
+    }
+    (heard, slides, chances)
 }
 
 impl Notes {
@@ -441,9 +464,10 @@ impl Notes {
         samples_per_tick: f64,
         runs: Vec<Run>,
     ) -> Self {
-        let (notes, slides) = heard_notes(song, track);
+        let (notes, slides, chances) = notes_by_chance(song, track);
         Self {
             notes,
+            chances,
             slides,
             moves: track_moves(song, track),
             has_pedal: song.track(track).is_some_and(uses_pedal),
@@ -472,6 +496,7 @@ impl Notes {
                     length: TICKS_PER_SIXTEENTH.min(end - start),
                 })
                 .collect(),
+            chances: Vec::new(),
             slides: Vec::new(),
             moves: Vec::new(),
             has_pedal: false,
@@ -484,12 +509,26 @@ impl Notes {
     /// The same notes and movements in another part of the song and at another tempo, as far as
     /// they fit.
     fn moved(&self, part: &Part, samples_per_tick: f64) -> Self {
-        let fits = |note: &&PatternNote| note.start + note.length <= part.end;
+        let fits = |note: &PatternNote| note.start + note.length <= part.end;
+        let stays = || self.notes.iter().map(fits);
+        // Where each note goes, if it stays.
+        let places = stays().scan(0, |next, stays| {
+            let place = *next;
+            *next += u32::from(stays);
+            Some(place)
+        });
+        let places: Vec<u32> = places.collect();
+        let slides = (self.slides.iter()).filter(|slide| slide.note_end <= part.end);
         Self {
-            notes: self.notes.iter().filter(fits).copied().collect(),
-            slides: (self.slides.iter())
-                .filter(|slide| slide.note_end <= part.end)
-                .copied()
+            notes: self.notes.iter().copied().filter(fits).collect(),
+            chances: (self.chances.iter().zip(stays()))
+                .filter_map(|(chance, stays)| stays.then_some(*chance))
+                .collect(),
+            slides: slides
+                .map(|slide| PatternSlide {
+                    note: places.get(slide.note as usize).copied().unwrap_or(0),
+                    ..*slide
+                })
                 .collect(),
             moves: (self.moves.iter())
                 .filter(|new| new.tick <= part.end)
@@ -504,13 +543,13 @@ impl Notes {
     }
 
     fn pattern(&self) -> Result<Pattern, PatternError> {
-        let pattern = Pattern::new(
-            &self.notes,
-            self.part.end,
-            self.part.repeat.clone(),
-            self.samples_per_tick,
-            TICKS_PER_QUARTER,
-        )?;
+        let (end, repeat) = (self.part.end, self.part.repeat.clone());
+        let (speed, quarter) = (self.samples_per_tick, TICKS_PER_QUARTER);
+        let pattern = if self.chances.is_empty() {
+            Pattern::new(&self.notes, end, repeat, speed, quarter)?
+        } else {
+            Pattern::with_chances(&self.notes, &self.chances, end, repeat, speed, quarter)?
+        };
         let pattern = pattern.with_moves(&self.moves)?;
         let mut pattern = pattern.with_slides(&self.slides)?;
         if !self.runs.is_empty() {
@@ -1593,6 +1632,7 @@ impl Band {
                 let nothing = Notes {
                     notes: Vec::new(),
                     moves: Vec::new(),
+                    chances: Vec::new(),
                     slides: Vec::new(),
                     has_pedal: false,
                     runs: Vec::new(),
@@ -2664,6 +2704,36 @@ mod tests {
             assert!(notes.pattern().is_ok(), "turn {turn}");
         }
         assert!(left_out > 100, "{left_out}");
+    }
+
+    #[test]
+    fn a_shorter_part_keeps_the_chance_and_the_movements_of_each_note() {
+        let mut song = Song::default();
+        let track = first(&song);
+        let ids = [(20, 4), (0, 2), (4, 2), (24, 2), (8, 2)]
+            .map(|(start, length)| add_note(&mut song, track, 60, start, length));
+        for (id, chance) in ids.into_iter().zip([10, 100, 30, 40, 50]) {
+            song.apply(Command::SetChance(id, chance)).unwrap();
+            let bend = vec![(0, i16::from(chance))];
+            let bend = Command::SetNoteMoves(id, NoteMoveKind::Pitch, bend);
+            song.apply(bend).unwrap();
+        }
+        let long = Part::of(&song);
+        let short = Part {
+            end: bar_start(1),
+            repeat: None,
+        };
+        let notes = Notes::new(track, &song, &long, 0.3, Vec::new());
+        let moved = notes.moved(&short, 0.3);
+        assert!(moved.pattern().is_ok());
+        let clip = song.clip(clip(&song, track)).unwrap();
+        let chances = [1, 2, 4].map(|i| chance_of(&song, clip, ids[i], 0));
+        assert_eq!(moved.chances, chances);
+        let bends: Vec<_> = (moved.slides.iter())
+            .map(|slide| (moved.notes[slide.note as usize].start, slide.to))
+            .collect();
+        let at = |step: i64| step * TICKS_PER_SIXTEENTH;
+        assert_eq!(bends, [(at(0), 1.0), (at(4), 0.3), (at(8), 0.5)]);
     }
 
     #[test]
