@@ -367,24 +367,29 @@ fn the_sounds_of_the_synth_are_as_new_afterwards() {
     }
 }
 
+fn add_pad(song: &mut Song, track: TrackId, pitch: u8, kind: &str) -> PadId {
+    let id = song.new_pad_id();
+    let info = PadInfo {
+        note: pitch,
+        name: "Pad".into(),
+        color: 0,
+        volume_db: 0.0,
+        pan: 0.0,
+        muted: false,
+        cut_by: [].into(),
+    };
+    let pad = Pad::new(info, song.new_device_id()).with_kind(kind);
+    song.apply(Command::AddPad(track, id, Box::new(pad)))
+        .unwrap();
+    id
+}
+
 /// A rack with a snare that has an echo, and an open hat.
 fn rack_song() -> Song {
     let mut song = song_with(Track::RACK);
     let track = first(&song);
     for (place, pitch) in [(2, 36), (5, 38)] {
-        let id = song.new_pad_id();
-        let info = PadInfo {
-            note: pitch,
-            name: "Pad".into(),
-            color: 0,
-            volume_db: 0.0,
-            pan: 0.0,
-            muted: false,
-            cut_by: [].into(),
-        };
-        let pad = Pad::new(info, song.new_device_id()).with_kind(one_drum::IDS[place].1);
-        song.apply(Command::AddPad(track, id, Box::new(pad)))
-            .unwrap();
+        let id = add_pad(&mut song, track, pitch, one_drum::IDS[place].1);
         add_effect(&mut song, Chain::Pad(id), echo::ID);
     }
     song
@@ -636,10 +641,8 @@ fn solos_stay() {
     assert!(peak(&listen(&mut playback, &song, 9_600, BLOCK)) > 0.1);
 }
 
-/// Run with `cargo test --release -p fq-compiler emptying -- --ignored --nocapture`.
-#[test]
-#[ignore = "a measurement, which needs a release build"]
-fn emptying_a_full_song_takes_about_as_long_as_playing_it() {
+/// A track with every effect there is room for, 15 times, beside a plain one.
+fn full_song() -> Song {
     let mut song = song_with(Track::SYNTH);
     for i in 0..Song::MOST_TRACKS - 1 {
         let id = song.new_track_id();
@@ -651,6 +654,43 @@ fn emptying_a_full_song_takes_about_as_long_as_playing_it() {
             add_effect(&mut song, Chain::Track(id), kind);
         }
     }
+    song
+}
+
+/// As many pads as a song can have, all hit at once.
+fn full_racks() -> Song {
+    let mut song = song_with(Track::SYNTH);
+    for _ in 0..Song::MOST_PADS / Track::MOST_PADS {
+        let (id, clip) = (song.new_track_id(), song.new_clip_id());
+        let track = Track::new(song.new_track_info(), song.new_device_id())
+            .with_kind(Track::RACK)
+            .with_clip(clip, Clip::new(ClipTimes::new(0, bar_start(1))));
+        song.apply(Command::AddTrack(id, usize::MAX, Box::new(track)))
+            .unwrap();
+        for pitch in 0..Track::MOST_PADS as u8 {
+            add_pad(&mut song, id, pitch, one_drum::IDS[4].1);
+            let note = Note {
+                pitch,
+                velocity: 100,
+                start: 0,
+                length: 240,
+            };
+            song.apply(Command::AddNote(clip, song.new_note_id(), note))
+                .unwrap();
+        }
+    }
+    song
+}
+
+/// Run with `cargo test --release -p fq-compiler emptying -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, which needs a release build"]
+fn emptying_a_full_song_takes_about_as_long_as_playing_it() {
+    measure("effects", &full_song());
+    measure("pads", &full_racks());
+}
+
+fn measure(what: &str, song: &Song) {
     let tracks: Vec<_> = song.tracks().map(|(id, _)| id).collect();
     for block in [64, BLOCK] {
         let mut playback = playback(RATE, block, real);
@@ -658,11 +698,11 @@ fn emptying_a_full_song_takes_about_as_long_as_playing_it() {
         let (mut left, mut right) = (vec![0.0; block], vec![0.0; block]);
         for _ in 0..40 {
             playback.band.play_from(0);
-            listen(&mut playback, &song, 1_024, block);
+            listen(&mut playback, song, 1_024, block);
             for (track, key) in tracks.iter().zip(0..) {
                 playback.band.play_live(*track, live(key, PRESS)).unwrap();
             }
-            listen(&mut playback, &song, 16_384, block);
+            listen(&mut playback, song, 16_384, block);
             playback.band.silence();
             while playback.band.is_silencing() {
                 let began = Instant::now();
@@ -680,7 +720,7 @@ fn emptying_a_full_song_takes_about_as_long_as_playing_it() {
         for (name, mut times) in [("playing", playing), ("emptying", emptying)] {
             times.sort_by(f64::total_cmp);
             let (middle, worst) = (times[times.len() / 2], times[times.len() - 1]);
-            println!("{block} samples, {name}: middle {middle:.0} µs, worst {worst:.0} µs");
+            println!("{what}, {block} samples, {name}: middle {middle:.0} µs, worst {worst:.0} µs");
         }
     }
 }

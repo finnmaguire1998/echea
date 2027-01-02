@@ -8,6 +8,7 @@ impl PianoRoll {
         match self.lane_for_keys().control() {
             None => self.change_loudness(up, heard),
             Some(_) if self.is_dragging() => {}
+            Some(kind) if self.lane_place.is_some() => self.step_lane_value(kind, up, false),
             Some(MoveKind::Pedal) => self.hold_pedal(up),
             Some(kind) => self.move_wheel(kind, up),
         }

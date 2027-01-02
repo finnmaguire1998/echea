@@ -77,6 +77,8 @@ pub struct Align {
     kept: [Vec<f32>; 2],
     /// Where the oldest sample is, which the next one replaces.
     next: usize,
+    /// How many of the last samples count, up to `KEPT`. Any before those are silence.
+    known: usize,
     wait: usize,
     change: Option<Change>,
     /// How many samples a fade takes, which is never 0.
@@ -115,6 +117,7 @@ impl Align {
             shared: Arc::clone(&shared),
             kept,
             next: 0,
+            known: 0,
             wait: wait as usize,
             change: None,
             fade: ((FADE_SECONDS * sample_rate).round() as usize).max(1),
@@ -134,6 +137,8 @@ impl Align {
             let (before, after) = old.split_at_mut(old.len().min(KEPT - from));
             before.copy_from_slice(&kept[from..][..before.len()]);
             after.copy_from_slice(&kept[..after.len()]);
+            let forgotten = self.wait.saturating_sub(self.known).min(old.len());
+            old[..forgotten].fill(0.0);
             new.copy_from_slice(&input[..new.len()]);
 
             let (before, after) = input.split_at(frames.min(KEPT - self.next));
@@ -141,13 +146,15 @@ impl Align {
             kept[..after.len()].copy_from_slice(after);
         }
         self.next = (self.next + frames) % KEPT;
+        self.known = (self.known + frames).min(KEPT);
     }
 
     /// Plays one sample, and moves on with a change.
     fn step(&mut self, input: [f32; 2]) -> [f32; 2] {
-        let next = self.next;
+        let (next, known) = (self.next, self.known);
         let late = |kept: &[f32], now, wait| match wait {
             0 => now,
+            _ if wait > known => 0.0,
             // This is read before the new sample replaces the oldest.
             _ => kept[(next + KEPT - wait) % KEPT],
         };
@@ -165,6 +172,7 @@ impl Align {
             kept[next] = now;
         }
         self.next = (next + 1) % KEPT;
+        self.known = (known + 1).min(KEPT);
         if let Some(change) = &mut self.change {
             change.done += 1;
         }
@@ -247,13 +255,9 @@ impl Node for Align {
     }
 
     fn silence(&mut self) {
-        // Once this much silence came in, nothing else is left.
-        if self.quiet < KEPT {
-            for side in &mut self.kept {
-                side.fill(0.0);
-            }
-            self.quiet = KEPT;
-        }
+        // Quick, because it leaves the old sound where it is. A song can have hundreds of these.
+        self.known = 0;
+        self.quiet = KEPT;
         // Relaxed: this value stands alone.
         self.shared.silent.store(true, Ordering::Relaxed);
     }
@@ -344,6 +348,33 @@ mod tests {
             let frames = random.below(1_001) as usize;
             let sound = random.noise(frames);
             assert_eq!(play(&mut align, &sound), sound);
+        }
+    }
+
+    #[test]
+    fn silence_is_the_same_as_if_only_silence_had_come_in() {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15);
+        let (mut align, controls) = Align::new(RATE, 500);
+        let (mut cleared, same) = Align::new(RATE, 500);
+        for round in 0..if cfg!(miri) { 5 } else { 2_000 } {
+            if random.below(8) == 0 {
+                let wait = random.wait();
+                controls.set_wait(wait);
+                same.set_wait(wait);
+            }
+            if random.below(8) == 0 {
+                align.silence();
+                assert!(controls.is_silent());
+                for side in &mut cleared.kept {
+                    side.fill(0.0);
+                }
+            }
+            let frames = random.below(1_001) as usize;
+            let sound = random.noise(frames);
+            assert!(
+                play(&mut align, &sound) == play(&mut cleared, &sound),
+                "{round}"
+            );
         }
     }
 

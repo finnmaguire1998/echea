@@ -2800,6 +2800,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod lane_key_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod layout_tests;
@@ -2859,6 +2861,8 @@ mod starter_tests;
 mod step_tests;
 #[cfg(test)]
 mod stop_all_tests;
+#[cfg(test)]
+mod stretch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
