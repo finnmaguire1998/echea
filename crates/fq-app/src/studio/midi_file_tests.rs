@@ -249,3 +249,21 @@ fn there_is_nothing_to_save_without_notes() {
     t.click(60, 0);
     assert_eq!(faint(&mut t), [false, false]);
 }
+
+#[test]
+fn an_import_is_kept_from_a_crash_at_once() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let path = file(
+        &folder.join("Tune.mid"),
+        100.0,
+        &[part("Lead", false, &[note(60, 0, QUARTER)])],
+    );
+    // Straight in, with no key or pointer after it.
+    t.studio.import_midi(&path, None);
+    let imported = t.studio.song().clone();
+    drop(t);
+    let mut t = folder.start();
+    t.press("unsaved song", "Restore");
+    assert_eq!(*t.studio.song(), imported);
+}

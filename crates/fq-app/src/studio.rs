@@ -455,6 +455,8 @@ pub struct Studio<O> {
     pack_window: PackWindow,
     /// The instrument that is being copied into the song.
     coming: Option<packs::Coming>,
+    /// MIDI files that wait for their sound.
+    coming_midi: Vec<packs::ComingMidi>,
     packs_token: u64,
     /// The instrument to let be heard once it has been read.
     try_once_read: Option<fq_devices::presets::PresetId>,
@@ -744,6 +746,7 @@ impl<O: Output> Studio<O> {
             packs: Library::new(),
             pack_window: pack_window.expect("the window was just added"),
             coming: None,
+            coming_midi: Vec::new(),
             packs_token: 0,
             try_once_read: None,
             rail: rail.expect("the rail was just added"),
@@ -2099,6 +2102,7 @@ impl<O: Output> Studio<O> {
         self.cancel_drag(text);
         self.trying = None;
         self.coming = None;
+        self.coming_midi.clear();
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);

@@ -147,3 +147,79 @@ fn shift_and_enter_opens_the_menu_of_a_sound_by_keyboard() {
         "the keyboard is back where it was"
     );
 }
+
+fn midi_file(folder: &Folder, parts: &[(&str, bool)]) -> std::path::PathBuf {
+    let note = fq_model::Note {
+        pitch: 36,
+        start: 0,
+        length: fq_time::TICKS_PER_QUARTER,
+        velocity: 90,
+    };
+    let parts = parts
+        .iter()
+        .map(|(name, drums)| fq_format::midi_file::Part {
+            name: (*name).into(),
+            drums: *drums,
+            notes: vec![note],
+        });
+    let midi = fq_format::midi_file::Midi {
+        tempo: None,
+        parts: parts.collect(),
+    };
+    let path = folder.join("Tune.mid");
+    fs::write(&path, fq_format::midi_file::write(&midi).unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn tracks_from_a_midi_file_have_the_chosen_sound() {
+    for dropped in [false, true] {
+        let folder = Folder::new();
+        let mut t = folder.start();
+        t.resize((1280.0, 800.0));
+        let before = t.studio.song().clone();
+        t.on_menu_of(BASS, USE);
+        let chosen = {
+            t.add_synth_track();
+            let sound = t.sound_of_chosen();
+            t.undo();
+            sound
+        };
+        let path = midi_file(&folder, &[("Lead", false), ("Beat", true), ("Pad", false)]);
+        if dropped {
+            t.drop_files(&[path]);
+        } else {
+            t.studio.import_midi(&path, None);
+        }
+        let tracks: Vec<_> = t.studio.song().tracks().map(|(_, track)| track).collect();
+        assert_eq!(tracks.len(), 3);
+        for track in [tracks[0], tracks[2]] {
+            assert_eq!(crate::sound_panel::sound_name(track), chosen);
+        }
+        assert_eq!(tracks[1].kind(), Track::RACK, "the drum part stays drums");
+        assert!(t.undo(), "one step");
+        assert_eq!(*t.studio.song(), before);
+    }
+}
+
+#[test]
+fn a_chosen_sound_that_has_gone_is_said_and_midi_tracks_have_the_usual_one() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.add_synth_track();
+    let usual = t.sound_of_chosen();
+    t.undo();
+    t.studio.new_sound = Some(NewSound {
+        id: fq_devices::presets::PresetId(9_999),
+        name: "Flute, plain".into(),
+    });
+    let path = midi_file(&folder, &[("Lead", false)]);
+    t.studio.import_midi(&path, None);
+    t.studio.refresh();
+    assert_eq!(t.studio.song().tracks().count(), 1);
+    assert_eq!(t.sound_of_chosen(), usual);
+    assert_eq!(
+        t.status(),
+        "“Flute, plain” is not here any more, so the new track has the usual sound."
+    );
+}

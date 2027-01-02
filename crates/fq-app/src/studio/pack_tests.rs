@@ -624,3 +624,44 @@ fn looking_again_takes_little_time_when_nothing_changed() {
     println!("looking again at 40 packs took {fastest:?}");
     assert!(fastest < Duration::from_millis(5), "{fastest:?}");
 }
+
+#[test]
+fn tracks_from_a_midi_file_take_a_chosen_instrument_of_a_pack() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.resize((1280.0, 800.0));
+    t.sounds_folder(&folder, &Server::new(Does::Send));
+    let file = folder.join("orchestra.zip");
+    fs::write(&file, orchestra()).unwrap();
+    t.studio.drop_files(vec![file], None);
+    t.settle_packs();
+    t.studio.choose_new_sound(t.recorded_item("Flute, plain"));
+    let before = t.studio.song().clone();
+    let note = fq_model::Note {
+        pitch: 60,
+        start: 0,
+        length: fq_time::TICKS_PER_QUARTER,
+        velocity: 90,
+    };
+    let midi = fq_format::midi_file::Midi {
+        tempo: None,
+        parts: ["One", "Two"]
+            .map(|name| fq_format::midi_file::Part {
+                name: name.into(),
+                drums: false,
+                notes: vec![note],
+            })
+            .into(),
+    };
+    let path = folder.join("Tune.mid");
+    fs::write(&path, fq_format::midi_file::write(&midi).unwrap()).unwrap();
+    t.studio.import_midi(&path, None);
+    t.settle_packs();
+    let tracks: Vec<_> = t.studio.song().tracks().map(|(_, track)| track).collect();
+    assert_eq!(tracks.len(), 2);
+    for track in tracks {
+        assert_eq!(track.recorded().unwrap().name, "Flute, plain");
+    }
+    assert!(t.undo(), "one step");
+    assert_eq!(*t.studio.song(), before);
+}

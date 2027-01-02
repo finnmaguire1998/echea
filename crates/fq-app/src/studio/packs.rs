@@ -2,9 +2,13 @@
 
 use std::path::Path;
 
+use fq_format::midi_file::Midi;
 use fq_model::{ControlId, Instrument, Sound as Controls, Track, TrackId};
 
-use super::*;
+use super::{
+    midi_files::{self, Import, NewTrack},
+    *,
+};
 use crate::{
     drop,
     instruments::Item,
@@ -28,6 +32,14 @@ pub struct Coming {
     tried: bool,
     /// The step of the try before it, which was kept while this one was being read.
     over: Option<StepId>,
+}
+
+/// A MIDI file that comes in once its tracks' sound has been copied into the song.
+pub struct ComingMidi {
+    token: u64,
+    item: Item,
+    import: Import,
+    midi: Midi,
 }
 
 impl<O: Output> Studio<O> {
@@ -73,7 +85,7 @@ impl<O: Output> Studio<O> {
     /// Another app may have added, changed or removed instruments.
     pub(super) fn look_for_new_instruments(&mut self) {
         // While one is being copied, this waits for the next time the window comes forward.
-        if self.coming.is_none() && self.packs.look_again() {
+        if self.coming.is_none() && self.coming_midi.is_empty() && self.packs.look_again() {
             self.show_new_instruments();
             if self.shell().is_packs_open() {
                 self.show_pack_window();
@@ -107,6 +119,10 @@ impl<O: Output> Studio<O> {
         while !self.pressed
             && let Some((token, result)) = self.loader.take_brought()
         {
+            if self.finish_midi(token, &result) {
+                *text_changed = true;
+                continue;
+            }
             let Some(coming) = self.coming.take_if(|coming| coming.token == token) else {
                 continue;
             };
@@ -203,9 +219,53 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    fn put_on_track(&mut self, coming: &Coming, files: Vec<String>) {
-        let Some(playable) = self.packs.find(coming.item.id) else {
+    /// Copies the recordings of the sound that the tracks of a MIDI file are to have. The
+    /// file comes in once that is done.
+    pub(super) fn bring_for_midi(&mut self, item: Item, import: Import, midi: Midi) {
+        let Some(media) = self.files.media() else {
+            self.finish_import(&import, &midi, None, Some(drop::NOWHERE.into()));
             return;
+        };
+        let Some(playable) = self.packs.find(item.id) else {
+            let gone = midi_files::usual_instead(item.name);
+            self.finish_import(&import, &midi, None, Some(gone));
+            return;
+        };
+        let files = playable.files();
+        self.packs_token += 1;
+        self.coming_midi.push(ComingMidi {
+            token: self.packs_token,
+            item,
+            import,
+            midi,
+        });
+        self.loader.bring(self.packs_token, files, &media);
+        self.note_message = Some(format!("Reading “{}”…", item.name));
+    }
+
+    /// Whether these were the recordings that a MIDI file was waiting for, which it now has.
+    fn finish_midi(&mut self, token: u64, result: &Result<Vec<String>, String>) -> bool {
+        let Some(place) = self.coming_midi.iter().position(|one| one.token == token) else {
+            return false;
+        };
+        let ComingMidi {
+            item, import, midi, ..
+        } = self.coming_midi.remove(place);
+        let sound = match result {
+            Ok(files) => self.recorded_sound(item, files.clone()),
+            Err(why) => Err(why.clone()),
+        };
+        match sound {
+            Ok(sound) => self.finish_import(&import, &midi, Some(&sound), None),
+            Err(why) => self.finish_import(&import, &midi, None, Some(why)),
+        }
+        true
+    }
+
+    /// The instrument of a recorded sound, once the song has its files under these names.
+    fn recorded_sound(&self, item: Item, files: Vec<String>) -> Result<NewTrack, String> {
+        let Some(playable) = self.packs.find(item.id) else {
+            return Err(midi_files::usual_instead(item.name));
         };
         let recorded = std::sync::Arc::new(playable.recorded(files));
         let mut controls = Controls::default();
@@ -214,6 +274,23 @@ impl<O: Output> Studio<O> {
             let set = controls.set_control(RELEASE, Some(release));
             debug_assert!(set.is_ok(), "one control always fits");
         }
+        Ok(NewTrack {
+            kind: Track::RECORDED,
+            sound: controls,
+            recorded: Some(recorded),
+        })
+    }
+
+    fn put_on_track(&mut self, coming: &Coming, files: Vec<String>) {
+        // Removed meanwhile.
+        let Ok(NewTrack {
+            sound: controls,
+            recorded: Some(recorded),
+            ..
+        }) = self.recorded_sound(coming.item, files)
+        else {
+            return;
+        };
         match coming.on {
             None => {
                 if self.song().tracks().count() >= Song::MOST_TRACKS {

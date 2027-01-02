@@ -1,13 +1,17 @@
 //! MIDI files on their way into the song, and out of it.
 
-use std::{fs, io, ops::Range, path::Path};
+use std::{
+    fs, io,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use fq_format::midi_file::{self, Midi, Part};
-use fq_model::{NoteId, TrackId};
+use fq_model::{NoteId, Recorded, Sound, TrackId};
 use fq_time::bar_at;
 
-use super::{tracks::free_name, *};
-use crate::{drop, rack};
+use super::{instrument::first_sound, tracks::free_name, *};
+use crate::{drop, instruments::items, rack};
 
 /// Why a file is not used or not made, without its name.
 const NO_NOTES: &str = "it has no notes";
@@ -16,13 +20,73 @@ const TOO_MANY_TRACKS: &str = "it would need more than 16 tracks";
 impl<O: Output> Studio<O> {
     /// Brings a MIDI file in, as one step to undo. `over` is the track that it is for, which
     /// only a file with one part can use. If it cannot be used, says why and changes nothing.
+    /// New synth tracks get the sound that new tracks start with, which for a recorded one
+    /// means waiting until it has been copied into the song.
     pub(super) fn import_midi(&mut self, path: &Path, over: Option<TrackId>) {
         let cursor = self.tracks.list.timeline().cursor();
-        let start = bar_start(bar_at(cursor));
-        let made = read(path)
-            .and_then(|midi| brought_in(self.song(), &midi, &drop::track_name(path), over, start));
+        let import = Import {
+            path: path.to_owned(),
+            over,
+            start: bar_start(bar_at(cursor)),
+        };
+        let midi = match read(path) {
+            Ok(midi) => midi,
+            Err(reason) => {
+                self.note_message = Some(refused(path, &reason));
+                return;
+            }
+        };
+        let Some(chosen) = self.new_sound.clone() else {
+            self.finish_import(&import, &midi, None, None);
+            return;
+        };
+        let found = items(&self.packs.items())
+            .into_iter()
+            .find(|item| item.id == chosen.id && item.kind != drum_kit::ID);
+        let Some(item) = found else {
+            let gone = usual_instead(&chosen.name);
+            self.finish_import(&import, &midi, None, Some(gone));
+            return;
+        };
+        if item.kind != Track::RECORDED {
+            let sound = NewTrack {
+                kind: item.kind,
+                sound: first_sound(item.kind, Some(item.id)),
+                recorded: None,
+            };
+            self.finish_import(&import, &midi, Some(&sound), None);
+            return;
+        }
+        // Recordings are only copied in if a track is going to use them.
+        let would = brought_in(self.song(), &midi, "", over, import.start, None);
+        if would.is_ok_and(|made| made.synths) {
+            self.bring_for_midi(item, import, midi);
+        } else {
+            self.finish_import(&import, &midi, None, None);
+        }
+    }
+
+    /// Puts a file that has been read into the song. `sound` is what new synth tracks get,
+    /// and `instead` is said if they cannot have the one that was chosen.
+    pub(super) fn finish_import(
+        &mut self,
+        import: &Import,
+        midi: &Midi,
+        sound: Option<&NewTrack>,
+        instead: Option<String>,
+    ) {
+        let path = &import.path;
+        // The track may have gone while a sound was being read.
+        let over = import.over.filter(|id| self.song().track(*id).is_some());
+        let name = drop::track_name(path);
+        let made = brought_in(self.song(), midi, &name, over, import.start, sound);
         match made {
-            Ok((edits, track, clip)) => {
+            Ok(Made {
+                edits,
+                track,
+                clip,
+                synths,
+            }) => {
                 self.keep_typed_names();
                 // As before any other edit that is not about the notes.
                 self.keep_reshape();
@@ -32,11 +96,13 @@ impl<O: Output> Studio<O> {
                     return;
                 }
                 self.history.end_step();
-                self.note_message = None;
+                self.note_message = instead.filter(|_| synths);
                 self.set_chosen(track);
                 self.tracks.clip = Some(clip);
                 self.tracks.reveal = true;
                 self.show_song();
+                // Nothing else may happen before the app closes by itself.
+                self.record();
             }
             Err(reason) => self.note_message = Some(refused(path, &reason)),
         }
@@ -109,6 +175,36 @@ impl<O: Output> Studio<O> {
     }
 }
 
+/// A MIDI file that is on its way in.
+pub(super) struct Import {
+    path: PathBuf,
+    /// The track that it is for.
+    over: Option<TrackId>,
+    /// Where its music starts.
+    start: i64,
+}
+
+/// The instrument of the synth tracks that a file adds.
+pub(super) struct NewTrack {
+    pub kind: &'static str,
+    pub sound: Sound,
+    pub recorded: Option<std::sync::Arc<Recorded>>,
+}
+
+/// What [`brought_in`] makes.
+struct Made {
+    edits: Vec<Command>,
+    /// The track and clip to show after them.
+    track: TrackId,
+    clip: ClipId,
+    /// Whether they add a synth track.
+    synths: bool,
+}
+
+pub(super) fn usual_instead(name: &str) -> String {
+    format!("“{name}” is not here any more, so the new track has the usual sound.")
+}
+
 fn refused(path: &Path, reason: &str) -> String {
     let name = drop::short(&drop::file_name(path));
     format!("“{name}” could not be used: {reason}.")
@@ -162,14 +258,16 @@ fn clip_of(song: &Song, part: &Part, start: i64) -> Result<Clip, String> {
     Ok(Clip::new(ClipTimes::new(start, length)).with_notes(notes))
 }
 
-/// The edits that bring these parts in at `start`, and the track and clip to show after them.
+/// The edits that bring these parts in at `start`, and what to show after them. New synth
+/// tracks get `sound`, or the usual one.
 fn brought_in(
     before: &Song,
     midi: &Midi,
     file: &str,
     over: Option<TrackId>,
     start: i64,
-) -> Result<(Vec<Command>, TrackId, ClipId), String> {
+    sound: Option<&NewTrack>,
+) -> Result<Made, String> {
     let mut song = before.clone();
     let mut edits = Vec::new();
     let mut edit = |song: &mut Song, command: Command| {
@@ -207,7 +305,12 @@ fn brought_in(
             }
             let clip_id = song.new_clip_id();
             edit(&mut song, Command::AddClip(id, clip_id, Box::new(clip)))?;
-            return Ok((edits, id, clip_id));
+            return Ok(Made {
+                edits,
+                track: id,
+                clip: clip_id,
+                synths: false,
+            });
         }
     }
 
@@ -216,6 +319,7 @@ fn brought_in(
         .then(|| before.tracks().next().map(|(id, _)| id))
         .flatten();
     let mut first = None;
+    let mut synths = false;
     for part in &midi.parts {
         let id = song.new_track_id();
         let clip_id = song.new_clip_id();
@@ -230,6 +334,14 @@ fn brought_in(
         let mut track = Track::new(info, song.new_device_id()).with_clip(clip_id, clip);
         if part.drums {
             track = rack::new_rack(&song, track, None);
+        } else {
+            synths = true;
+            if let Some(new) = sound {
+                track = track
+                    .with_kind(new.kind)
+                    .with_sound(new.sound.clone())
+                    .with_recorded(new.recorded.clone());
+            }
         }
         // Taken out just before a song would have too many.
         if song.tracks().count() == Song::MOST_TRACKS
@@ -247,7 +359,12 @@ fn brought_in(
         edit(&mut song, Command::RemoveTrack(old))?;
     }
     let (track, clip) = first.ok_or(NO_NOTES)?;
-    Ok((edits, track, clip))
+    Ok(Made {
+        edits,
+        track,
+        clip,
+        synths,
+    })
 }
 
 /// What is heard of a track in this stretch of the song, with times from its start.
