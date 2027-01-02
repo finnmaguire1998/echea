@@ -177,6 +177,9 @@ pub struct DrumPad {
     letter: Option<TextLayout>,
 }
 
+/// Beside what would need another track, when the song has the most.
+pub const NO_ROOM: &str = "64 tracks";
+
 fn menu_items(face: &PadFace) -> Vec<MenuItem> {
     if face.name.is_none() {
         return fills().map(|(item, _)| item).collect();
@@ -199,7 +202,7 @@ fn menu_items(face: &PadFace) -> Vec<MenuItem> {
             // Why they are faint stands where a shortcut would.
             match choice {
                 Choice::MoveOut | Choice::CopyOut if face.no_room => {
-                    item.shortcut("16 tracks").disabled()
+                    item.shortcut(NO_ROOM).disabled()
                 }
                 _ => item,
             }

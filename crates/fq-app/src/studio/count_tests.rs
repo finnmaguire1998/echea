@@ -331,6 +331,7 @@ fn the_menu_changes_the_clicks_and_they_are_remembered() {
         count_in: 2,
         level: 0.9,
         only_recording: true,
+        output: 0,
     };
     assert_eq!(t.studio.sound.clicks(), expected);
     assert!(*t.studio.song() == song);
@@ -359,6 +360,7 @@ fn an_export_is_the_same_whatever_the_clicks_are() {
                 count_in: 2,
                 level: 2.0,
                 only_recording: false,
+                output: 3,
             },
         ),
         (
@@ -367,6 +369,7 @@ fn an_export_is_the_same_whatever_the_clicks_are() {
                 count_in: 0,
                 level: 0.0,
                 only_recording: true,
+                output: 0,
             },
         ),
     ]

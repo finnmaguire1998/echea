@@ -13,7 +13,7 @@
 //! The metronome is one more player and channel, while it is on or counts in. A file that is
 //! being heard before it is used has some nodes of its own. See [`file`](crate::file).
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
 
@@ -28,7 +28,7 @@ use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
 use fq_engine::live::LiveReceiver;
 use fq_engine::meter::{Peak, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
-use fq_engine::plan::{GraphSpec, Node, NodeId, compile};
+use fq_engine::plan::{GraphSpec, Node, NodeId, compile_with_more};
 use fq_engine::player::{
     BlockClock, Clicks, LiveAction, LiveNote, Pattern, PatternError, PatternMove, PatternNote,
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
@@ -168,6 +168,10 @@ fn build(
         count: 0,
         metronome: false,
         click_gain: 1.0,
+        click_output: 0,
+        uses_more: false,
+        routed_for: None,
+        outputs: BTreeMap::new(),
         audition: None,
         phrase: None,
         files: Vec::new(),
@@ -230,6 +234,14 @@ pub struct Band {
     metronome: bool,
     /// How loud its clicks are, where 1 is as they were made.
     click_gain: f32,
+    /// The pair of outputs that it goes to.
+    click_output: u8,
+    /// See [`use_more_outputs`](Self::use_more_outputs).
+    uses_more: bool,
+    /// How many further pairs the device had when the last update chose where tracks go.
+    routed_for: Option<usize>,
+    /// The node of each further pair that was ever used. They stay in every plan after that.
+    outputs: BTreeMap<u8, NodeId>,
     /// The sound that was tried last. Its instrument stays in the engine.
     audition: Option<Audition>,
     /// The player that has the last phrase.
@@ -268,6 +280,19 @@ struct Audition {
     play: Option<Play>,
 }
 
+/// Going to another pair of outputs. The sound fades out and in around it, so that neither
+/// pair clicks.
+#[derive(Clone, Copy, PartialEq)]
+enum Moving {
+    No,
+    /// It fades out on the old pair.
+    Out,
+    /// It is silent until the engine has the next plan.
+    Unsent,
+    /// It is silent until the engine plays this plan.
+    Sent(u64),
+}
+
 /// What shows how a sound is.
 #[derive(Clone, Copy)]
 enum Play {
@@ -297,6 +322,9 @@ struct Member {
     align: AlignControls,
     /// The wait that `align` was last given.
     wait: u32,
+    /// The pair of outputs that it plays on, in the last plan or the next. 0 is the first.
+    output: u8,
+    moving: Moving,
     /// Those of the instrument.
     controls: Controls,
     /// The part of a sound that the instrument has.
@@ -609,6 +637,11 @@ impl Member {
     fn is_in_engine(&self) -> bool {
         self.nodes.is_empty()
     }
+
+    /// This volume, or silence while it goes to another pair of outputs.
+    fn unless_moving(&self, gain: f32) -> f32 {
+        if self.moving == Moving::No { gain } else { 0.0 }
+    }
 }
 
 /// The whole graph with these members and files. The main output is last, and reads them in
@@ -672,6 +705,7 @@ impl Band {
         self.find_members(song);
         self.find_files();
         let playing_plan = self.sent_plans - self.waiting_plans.len() as u64;
+        self.find_outputs(song, playing_plan);
         let mut rows_done = true;
         let mut changes = Vec::new();
         let mut problem = None;
@@ -688,7 +722,8 @@ impl Band {
                 let Some(track) = song.track(id) else {
                     continue;
                 };
-                member.channel.set_gain(gain(&self.solo, song, id, track));
+                let gain = gain(&self.solo, song, id, track);
+                member.channel.set_gain(member.unless_moving(gain));
                 member.channel.set_pan(track.info().pan);
                 let player = &mut member.player;
                 let send = |id, value| player.set_parameter(id, value).is_ok();
@@ -766,7 +801,9 @@ impl Band {
                 controlled &= sent;
                 continue;
             } else if self.metronome || self.count > 0 {
-                member.channel.set_gain(self.click_gain);
+                member
+                    .channel
+                    .set_gain(member.unless_moving(self.click_gain));
                 Notes::metronome(self.metronome, &part, samples_per_tick)
             } else {
                 continue;
@@ -809,8 +846,9 @@ impl Band {
         self.files.iter().for_each(HeardFile::fade_old);
         // The effects were told just now, so all of it happens together.
         self.set_waits();
-        let settled = self.members.iter().all(|member| !member.leaving)
-            && self.files.iter().all(HeardFile::is_settled);
+        let is_settled = |member: &Member| !member.leaving && member.moving == Moving::No;
+        let settled =
+            self.members.iter().all(is_settled) && self.files.iter().all(HeardFile::is_settled);
         let done = sent && cued && planned && rows_done && settled;
         match problem {
             Some(problem) if done => Err(problem),
@@ -857,6 +895,7 @@ impl Band {
     pub fn fault(&self) -> Option<Fault> {
         if [CONDUCTOR, MAIN]
             .iter()
+            .chain(self.outputs.values())
             .any(|id| self.controller.has_failed(*id))
         {
             return Some(Fault::Everything);
@@ -959,6 +998,25 @@ impl Band {
             // The next one is new, even if it is wanted before the next update.
             self.failed.retain(|(track, _)| track.is_some());
         }
+    }
+
+    /// Whether tracks and the clicks go to the outputs that were chosen for them, as far as the
+    /// device has them. If not, everything goes to the first pair, and it starts that way. The
+    /// next [`update`](Self::update) sends it.
+    pub fn use_more_outputs(&mut self, on: bool) {
+        self.uses_more = on;
+    }
+
+    /// The pair of outputs for the clicks, as [`TrackInfo::output`](fq_model::TrackInfo). The
+    /// next [`update`](Self::update) sends it.
+    pub fn set_click_output(&mut self, output: u8) {
+        self.click_output = output;
+    }
+
+    /// Whether the device has other outputs than at the last [`update`](Self::update), which
+    /// then has something to send. Call this regularly.
+    pub fn outputs_changed(&self) -> bool {
+        self.uses_more && self.controller.more_pairs() != self.routed_for
     }
 
     /// How loud the clicks are, where 1 is as they were made. The next
@@ -1397,6 +1455,49 @@ impl Band {
         self.plan_unsent |= self.members.len() != before;
     }
 
+    /// Lets each track and the metronome go to the outputs that were chosen for it, or to the
+    /// first pair if the device has no such others.
+    fn find_outputs(&mut self, song: &Song, playing_plan: u64) {
+        self.routed_for = self.controller.more_pairs();
+        // Before the first block, nobody knows. The chosen ones are the best guess.
+        let pairs = self.routed_for.unwrap_or(usize::MAX);
+        let exists = |output: u8| usize::from(output) <= pairs;
+        for member in &mut self.members {
+            if member.leaving || member.audition {
+                continue;
+            }
+            let chosen = match member.track {
+                Some(id) => song.track(id).map_or(0, |track| track.info().output),
+                None => self.click_output,
+            };
+            let wanted = if self.uses_more && exists(chosen) {
+                chosen
+            } else {
+                0
+            };
+            if wanted != member.output {
+                let silent = member.channel.is_silent() && member.align.is_silent();
+                if !member.is_in_engine() || !exists(member.output) {
+                    member.moving = Moving::No;
+                } else if silent {
+                    member.moving = Moving::Unsent;
+                } else {
+                    member.moving = Moving::Out;
+                    continue;
+                }
+                member.output = wanted;
+                self.plan_unsent = true;
+            } else if member.moving == Moving::Out {
+                // Someone chose the old pair again.
+                member.moving = Moving::No;
+            } else if let Moving::Sent(plan) = member.moving
+                && playing_plan >= plan
+            {
+                member.moving = Moving::No;
+            }
+        }
+    }
+
     /// Sends each file where it should go, and lets go of those that have faded out.
     fn find_files(&mut self) {
         let mut files = std::mem::take(&mut self.files);
@@ -1491,6 +1592,8 @@ impl Band {
             channel: channel_controls,
             align: align_controls,
             wait: 0,
+            output: 0,
+            moving: Moving::No,
             notes: None,
             wish: 0,
             leaving: false,
@@ -1656,6 +1759,41 @@ impl Band {
         }
     }
 
+    /// Takes what goes to further pairs of outputs away from the first, and adds a node for
+    /// each of those pairs. The waits are worked out as if everything went to the first, so
+    /// that all pairs are in time with each other.
+    fn split_outputs(&mut self, nodes: &mut Vec<(NodeId, Vec<NodeId>)>) {
+        let members = self.members.iter().filter(|member| member.output > 0);
+        let moved: HashMap<_, _> = members.map(|m| (m.align_id, m.output)).collect();
+        for output in moved.values() {
+            if !self.outputs.contains_key(output) {
+                let id = NodeId(self.next_node);
+                self.next_node += 1;
+                self.outputs.insert(*output, id);
+                // It keeps within full level too, but the song's volume is not for it.
+                let (node, _) = MainOutput::new(self.sample_rate.into(), 1.0);
+                self.fixed.push((id, Box::new(node)));
+            }
+        }
+        let main = nodes.iter_mut().find(|(id, _)| *id == MAIN);
+        let Some((_, inputs)) = main.filter(|_| !self.outputs.is_empty()) else {
+            return;
+        };
+        let all = std::mem::take(inputs);
+        *inputs = all
+            .iter()
+            .copied()
+            .filter(|id| !moved.contains_key(id))
+            .collect();
+        for (output, id) in &self.outputs {
+            let own = all
+                .iter()
+                .copied()
+                .filter(|id| moved.get(id) == Some(output));
+            nodes.push((*id, own.collect()));
+        }
+    }
+
     /// Sends the list of nodes, if it has changed. Returns whether the engine has it.
     fn send_plan(&mut self) -> bool {
         if !self.plan_unsent {
@@ -1664,14 +1802,20 @@ impl Band {
         self.collect_plans();
         self.set_first_waits();
         let stops = graph(self.members.iter(), &self.files, true).into_iter();
-        let nodes: Vec<_> = stops.map(|stop| (stop.id, stop.inputs)).collect();
+        let mut nodes: Vec<_> = stops.map(|stop| (stop.id, stop.inputs)).collect();
+        self.split_outputs(&mut nodes);
         let mut ids: Vec<_> = nodes.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable_by_key(|id| id.0);
         let spec = GraphSpec {
             nodes,
             output: MAIN,
         };
-        let plan = compile(&spec, self.max_frames).expect("this graph has no cycles");
+        let pairs = self.outputs.iter();
+        let more: Vec<_> = pairs
+            .map(|(output, id)| (usize::from(*output) - 1, *id))
+            .collect();
+        let plan = compile_with_more(&spec, &more, self.max_frames);
+        let plan = plan.expect("this graph has no cycles");
         let mut added = std::mem::take(&mut self.fixed);
         for member in &mut self.members {
             added.append(&mut member.nodes);
@@ -1694,6 +1838,9 @@ impl Band {
             self.sent_nodes = ids;
             for member in &mut self.members {
                 member.row.sent(self.sent_plans);
+                if member.moving == Moving::Unsent {
+                    member.moving = Moving::Sent(self.sent_plans);
+                }
                 if let Some(rack) = &mut member.rack {
                     rack.sent(self.sent_plans);
                 }
@@ -1908,6 +2055,173 @@ mod tests {
         assert!(render(&swapped, 256) == together);
         for block in [1, 64, 1_000] {
             assert!(render(&song, block) == together, "blocks of {block}");
+        }
+    }
+
+    fn send_to(song: &mut Song, track: TrackId, output: u8) {
+        change(song, track, |info| info.output = output);
+    }
+
+    /// Plays from the start, and uses whatever outputs the device has.
+    fn playing_on_pairs(song: &Song) -> Playback {
+        let mut playback = playback(RATE, 256, synth);
+        playback.band.use_more_outputs(true);
+        playback.band.play_from(0);
+        playback.band.update(song, &Sounds::default()).unwrap();
+        playback
+    }
+
+    /// The left of Main and then of each further pair, for this many blocks.
+    fn hear_pairs(
+        playback: &mut Playback,
+        song: &Song,
+        pairs: usize,
+        blocks: usize,
+    ) -> Vec<Vec<f32>> {
+        let mut heard = vec![Vec::new(); pairs + 1];
+        for _ in 0..blocks {
+            let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+            let mut more = vec![9.0; pairs * 512];
+            playback.engine.render_all(&mut left, &mut right, &mut more);
+            assert_eq!(left, right);
+            heard[0].extend(left);
+            for (heard, pair) in heard[1..].iter_mut().zip(more.chunks(512)) {
+                let (left, right) = pair.split_at(256);
+                assert_eq!(left, right);
+                heard.extend(left);
+            }
+            playback.band.collect_garbage();
+            playback.band.update(song, &Sounds::default()).unwrap();
+        }
+        heard
+    }
+
+    const BLOCKS: usize = 400;
+
+    #[test]
+    fn a_track_on_other_outputs_is_heard_there_alone_and_in_time() {
+        let (mut song, bass, melody) = two_tracks();
+        // It makes everything else wait, on every pair.
+        let drive = add_effect(&mut song, melody, fq_devices::drive::ID);
+        let mix = ControlId(fq_devices::drive::MIX.0);
+        let set = Command::SetControl(drive, mix, Some(0.0));
+        song.apply(set).unwrap();
+        let alone = |other| {
+            let mut song = song.clone();
+            song.apply(Command::RemoveTrack(other)).unwrap();
+            render(&song, 256).0
+        };
+        let (only_bass, only_melody) = (alone(melody), alone(bass));
+        send_to(&mut song, bass, 2);
+        let mut playback = playing_on_pairs(&song);
+        let heard = hear_pairs(&mut playback, &song, 3, BLOCKS);
+        let late = playback.band.latency_samples() as usize;
+        assert!(late > 0);
+        let length = heard[0].len() - late;
+        assert!(heard[2][late..] == only_bass[..length]);
+        assert!(heard[0][late..] == only_melody[..length]);
+        for pair in [1, 3] {
+            assert!(heard[pair].iter().all(|sample| *sample == 0.0));
+        }
+        // Its own controls still work, and the volume of the song is not for it.
+        song.apply(Command::SetMainVolume(-60.0)).unwrap();
+        hear_pairs(&mut playback, &song, 3, 10);
+        let heard = hear_pairs(&mut playback, &song, 3, BLOCKS);
+        assert!(heard[0].iter().all(|sample| *sample == 0.0));
+        assert!(heard[2].iter().any(|sample| *sample != 0.0));
+        change(&mut song, bass, |info| info.muted = true);
+        hear_pairs(&mut playback, &song, 3, 10);
+        let heard = hear_pairs(&mut playback, &song, 3, BLOCKS);
+        assert!(heard[2].iter().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn everything_is_on_main_without_those_outputs_and_in_a_file() {
+        let (mut song, bass, _) = two_tracks();
+        let usual = render(&song, 256).0;
+        send_to(&mut song, bass, 2);
+        assert!(render(&song, 256).0 == usual, "as an export has it");
+        let mut playback = playing_on_pairs(&song);
+        // The first block says how many pairs there are.
+        let heard = hear_pairs(&mut playback, &song, 1, 1);
+        assert!(heard[1].iter().all(|sample| *sample == 0.0));
+        assert!(!playback.band.outputs_changed());
+        playback.band.play_from(0);
+        playback.band.update(&song, &Sounds::default()).unwrap();
+        hear_pairs(&mut playback, &song, 1, 20);
+        playback.band.play_from(0);
+        playback.band.update(&song, &Sounds::default()).unwrap();
+        let heard = hear_pairs(&mut playback, &song, 1, BLOCKS);
+        let loudest = |sound: &[f32]| sound.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+        assert!(loudest(&heard[0]) > 0.1);
+        assert_eq!(loudest(&heard[1]), 0.0);
+    }
+
+    #[test]
+    fn the_clicks_go_to_their_own_outputs() {
+        let (song, _, _) = two_tracks();
+        let usual = render(&song, 256).0;
+        let mut playback = playback(RATE, 256, synth);
+        playback.band.use_more_outputs(true);
+        playback.band.set_metronome(true);
+        playback.band.set_click_output(1);
+        playback.band.play_from(0);
+        playback.band.update(&song, &Sounds::default()).unwrap();
+        let heard = hear_pairs(&mut playback, &song, 1, BLOCKS);
+        assert!(heard[0] == usual[..heard[0].len()]);
+        assert!(heard[1].iter().any(|sample| sample.abs() > 0.2));
+    }
+
+    #[test]
+    fn a_track_changes_outputs_while_it_plays_without_a_click() {
+        let mut song = Song::default();
+        let track = first(&song);
+        let length = song.loop_length();
+        add_note(&mut song, track, 40, 0, length / TICKS_PER_SIXTEENTH);
+        let mut playback = playing_on_pairs(&song);
+        let before = hear_pairs(&mut playback, &song, 1, 60);
+        let usual = steepest(&before[0]);
+        assert!(usual > 0.0);
+        let (mut main, mut other) = (before[0].clone(), before[1].clone());
+        for output in [1, 0, 1] {
+            send_to(&mut song, track, output);
+            playback.band.update(&song, &Sounds::default()).unwrap();
+            let after = hear_pairs(&mut playback, &song, 1, 60);
+            main.extend(&after[0]);
+            other.extend(&after[1]);
+            // In the end it is heard in its new place alone.
+            let end = |sound: &[f32]| steepest(&sound[sound.len() - 2_000..]);
+            let (here, there) = (
+                end(&after[output as usize]),
+                end(&after[1 - output as usize]),
+            );
+            assert!(here > 0.3 * usual, "{here}");
+            assert_eq!(there, 0.0);
+        }
+        for sound in [main, other] {
+            assert!(
+                steepest(&sound) < 1.2 * usual,
+                "{} {usual}",
+                steepest(&sound)
+            );
+        }
+    }
+
+    #[test]
+    fn a_track_goes_to_main_when_its_outputs_go_and_back_when_they_return() {
+        let mut song = Song::default();
+        let track = first(&song);
+        let length = song.loop_length();
+        add_note(&mut song, track, 40, 0, length / TICKS_PER_SIXTEENTH);
+        send_to(&mut song, track, 3);
+        let mut playback = playing_on_pairs(&song);
+        let is_heard = |sound: &[f32]| sound[sound.len() - 2_000..].iter().any(|s| *s != 0.0);
+        for pairs in [3, 1, 0, 3, 2, 7] {
+            let heard = hear_pairs(&mut playback, &song, pairs, 60);
+            let places: Vec<_> = heard.iter().map(|sound| is_heard(sound)).collect();
+            let place = if pairs >= 3 { 3 } else { 0 };
+            let expected: Vec<_> = (0..=pairs).map(|pair| pair == place).collect();
+            assert_eq!(places, expected, "{pairs}");
         }
     }
 

@@ -40,6 +40,8 @@ pub(super) trait Hardware: Sync {
     fn set_sample_rate(&self, device: AudioObjectID, rate: u32) -> Result<(), AudioError>;
     /// Whether every output stream takes interleaved 32-bit floats.
     fn takes_floats(&self, device: AudioObjectID) -> Result<bool, AudioError>;
+    /// How many channels of sound it takes, in all its streams. 0 if it does not say.
+    fn channels(&self, device: AudioObjectID) -> u32;
     fn buffer_frames(&self, device: AudioObjectID) -> Result<u32, AudioError>;
     fn buffer_frames_range(&self, device: AudioObjectID)
     -> Result<RangeInclusive<u32>, AudioError>;
@@ -239,6 +241,18 @@ impl Hardware for CoreAudio {
             }
         }
         Ok(!streams.is_empty())
+    }
+
+    fn channels(&self, device: AudioObjectID) -> u32 {
+        let streams = get_all(device, output(kAudioDevicePropertyStreams));
+        let streams: Vec<AudioObjectID> = streams.unwrap_or_default();
+        let formats = streams.iter().filter_map(|stream| {
+            let format = get(*stream, global(kAudioStreamPropertyVirtualFormat));
+            format.ok()
+        });
+        formats
+            .map(|format: AudioStreamBasicDescription| format.mChannelsPerFrame)
+            .fold(0, u32::saturating_add)
     }
 
     fn buffer_frames(&self, device: AudioObjectID) -> Result<u32, AudioError> {
@@ -548,6 +562,8 @@ mod tests {
         assert!(CoreAudio.outputs().contains(&device));
         assert!(!CoreAudio.name(device).expect("it has a name").is_empty());
         assert_eq!(CoreAudio.name(kAudioObjectUnknown), None);
+        assert!(CoreAudio.channels(device) > 0);
+        assert_eq!(CoreAudio.channels(kAudioObjectUnknown), 0);
     }
 
     /// Always there, even on a Mac with no sound device.

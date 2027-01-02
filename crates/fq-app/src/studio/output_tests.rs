@@ -22,6 +22,7 @@ fn id(name: &str) -> OutputId {
 /// The first is the Mac's own choice.
 fn list(names: &[&str]) -> OutputList {
     let device = |name: &&str| OutputDevice {
+        channels: 2,
         id: id(name),
         name: (*name).into(),
     };

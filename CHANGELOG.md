@@ -31,7 +31,7 @@ The first version. It runs on macOS.
 
 ### Writing and recording
 
-- Up to 16 synth and drum tracks, with clips on a timeline and a loop.
+- Up to 64 synth and drum tracks, with clips on a timeline and a loop.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
 - Stretch a phrase by its ends, keeping the spacing of its notes.
 - Move and change the pedal and the wheels from the keyboard.
@@ -47,6 +47,7 @@ The first version. It runs on macOS.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
+- Send the click or a track to other outputs of a sound interface.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 

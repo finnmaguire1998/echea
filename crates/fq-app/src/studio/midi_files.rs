@@ -11,7 +11,7 @@ use crate::{drop, rack};
 
 /// Why a file is not used or not made, without its name.
 const NO_NOTES: &str = "it has no notes";
-const TOO_MANY_TRACKS: &str = "it would need more than 16 tracks";
+pub(super) const TOO_MANY_TRACKS: &str = "it would need more than 64 tracks";
 
 impl<O: Output> Studio<O> {
     /// Brings a MIDI file in, as one step to undo. `over` is the track that it is for, which

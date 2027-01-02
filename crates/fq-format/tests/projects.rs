@@ -108,6 +108,7 @@ fn the_file_can_be_read_and_compared() {
       "volume_db": 0.0,
       "pan": 0.0,
       "muted": false,
+      "output": "main",
       "instrument": {
         "id": 0,
         "type": "freequency.synth",
@@ -117,7 +118,6 @@ fn the_file_can_be_read_and_compared() {
       },
       "effects": [],
       "parent": null,
-      "output": "main",
       "active_lane": 0,
       "lanes": [
         {
@@ -713,7 +713,7 @@ fn the_journal_is_written_in_a_form_that_people_can_read() {
     let (id, made_from) = (identity.id, identity.made_from.unwrap());
     let expected = [
         format!(
-            "{{\"journal\":19,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
+            "{{\"journal\":20,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
              \"created\":1798571825,\"made_from\":\"{made_from}\"}}\n"
         ),
         "{\"edits\":[{\"remove\":1},{\"tempo\":150.0}]}\n".into(),
@@ -901,7 +901,7 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["19", "999999999999999999999999", "18.5"] {
+    for version in ["20", "999999999999999999999999", "19.5"] {
         let newer = text().replacen(r#""version": 18"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
@@ -924,7 +924,7 @@ fn a_newer_journal_is_kept_but_not_used() {
     drop(project);
     let journal = path.join("journal.log");
     let text = fs::read_to_string(&journal).unwrap();
-    fs::write(&journal, text.replacen(":19,", ":20,", 1)).unwrap();
+    fs::write(&journal, text.replacen(":20,", ":21,", 1)).unwrap();
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.unsaved, None);
     assert!(
@@ -1257,7 +1257,7 @@ fn a_link_to_a_project_can_be_opened() {
 
 #[test]
 fn files_that_are_far_too_big_are_refused_and_left_alone() {
-    for (name, megabytes) in [("project.json", 17), ("journal.log", 33)] {
+    for (name, megabytes) in [("project.json", 65), ("journal.log", 33)] {
         let folder = Folder::new();
         let path = saved(&folder, &song());
         // This takes no space on most disks.
@@ -1431,7 +1431,7 @@ fn every_volume_comes_back_exactly() {
     let last = volumes.last().unwrap().to_bits();
     assert_eq!(read(&opened.unsaved.unwrap()), [last]);
 
-    // Through the file, sixteen at a time.
+    // Through the file, as many at a time as a song can have.
     let path = folder.join("Volumes.echea");
     for volumes in volumes.chunks(Song::MOST_TRACKS).take(40) {
         let tracks = volumes.iter().zip(0..).map(|(volume_db, number)| {
@@ -1441,6 +1441,7 @@ fn every_volume_comes_back_exactly() {
                 volume_db: *volume_db,
                 pan: 0.0,
                 muted: false,
+                output: 0,
             };
             (
                 TrackId::new(number),
@@ -1986,7 +1987,8 @@ fn a_file_with_far_too_many_tracks_opens_with_some_of_them() {
         assert_eq!(opened.song.notes().count(), Song::MOST_TRACKS);
         assert!(opened.problems.len() <= 2, "{}", opened.problems.len());
         let problem = opened.problems.last().unwrap();
-        assert!(problem.contains("1984"), "{problem}");
+        let left_out = (2_000 - Song::MOST_TRACKS).to_string();
+        assert!(problem.contains(&left_out), "{problem}");
         assert!(opened.project.is_none(), "the original is not replaced");
     }
 }
@@ -2528,6 +2530,7 @@ fn largest_song() -> Song {
         volume_db: -12.345_678,
         pan: -0.123_456_78,
         muted: false,
+        output: 0,
     };
     let mut song = None::<Song>;
     let per_track = Song::MOST_CLIPS / Song::MOST_TRACKS;
@@ -2638,7 +2641,7 @@ fn the_largest_song_can_be_saved_and_opened() {
     assert_eq!(opened.problems, [""; 0]);
     assert!(opened.song == song);
     // The app refuses to read more.
-    assert!(bytes < 16 << 20, "{bytes} bytes");
+    assert!(bytes < 64 << 20, "{bytes} bytes");
 
     // It also comes back from a journal.
     let edits: Vec<_> = song
@@ -3161,7 +3164,7 @@ fn pan_and_the_main_volume_are_written_in_a_form_that_people_can_read() {
         [entry(&[
             concat!(
                 r#"{"change_track":{"id":0,"name":"Track 1","color":0,"volume_db":0.0,"#,
-                r#""pan":-0.35,"muted":false}}"#
+                r#""pan":-0.35,"muted":false,"output":"main"}}"#
             ),
             r#"{"main_volume":-3.0}"#,
         ])]
@@ -3173,6 +3176,54 @@ fn pan_and_the_main_volume_are_written_in_a_form_that_people_can_read() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     assert!(text.contains("\n  \"main_volume_db\": -3.0,\n"), "{text}");
     assert!(text.contains("\n      \"pan\": -0.35,\n"), "{text}");
+}
+
+#[test]
+fn the_outputs_of_a_track_come_back_from_the_file_and_the_journal() {
+    let folder = Folder::new();
+    let mut song = three_tracks();
+    let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
+    let path = saved(&folder, &song);
+    let edits: Vec<_> = [1, 31]
+        .iter()
+        .zip(&ids)
+        .map(|(output, id)| {
+            let mut info = song.track(*id).unwrap().info().clone();
+            info.output = *output;
+            Command::ChangeTrack(*id, info)
+        })
+        .collect();
+    let mut project = Project::open(&path).unwrap().project.unwrap();
+    project.record(&edits).unwrap();
+    drop(project);
+    for edit in edits {
+        song.apply(edit).unwrap();
+    }
+    let opened = Project::open(&path).unwrap();
+    assert_eq!(opened.unsaved.as_ref(), Some(&song));
+    opened.project.unwrap().save(&song).unwrap();
+    let text = fs::read_to_string(path.join("project.json")).unwrap();
+    for output in ["3-4", "63-64", "main"] {
+        let line = format!("\n      \"output\": \"{output}\",\n");
+        assert_eq!(text.matches(&line).count(), 1, "{text}");
+    }
+    let opened = Project::open(&path).unwrap();
+    assert_eq!(opened.problems, [""; 0]);
+    assert!(opened.song == song);
+
+    // Only a song that uses other outputs is closed to versions that know of none.
+    assert!(text.contains("\"version\": 19,"), "{text}");
+    assert!(text_of(&three_tracks()).contains("\"version\": 18,"));
+
+    // A pair that no song can have becomes Main, and the rest stays.
+    let damaged = open_text(&text.replacen("\"63-64\"", "\"65-66\"", 1)).unwrap();
+    assert_eq!(damaged.problems.len(), 1);
+    let outputs: Vec<_> = damaged
+        .song
+        .tracks()
+        .map(|(_, t)| t.info().output)
+        .collect();
+    assert_eq!(outputs, [1, 0, 0]);
 }
 
 #[test]
@@ -3266,7 +3317,10 @@ fn a_project_from_before_song_ids_still_opens() {
     );
     let text = text.replace(",\n        \"zones\": []", "");
     let text = text.replace("\"timing\": null,\n              ", "");
-    assert_eq!(text, PROJECT.replacen("\"version\": 7,", &lines, 1));
+    // A track's outputs have moved to the things that people can change.
+    let without = |text: &str| text.replace("\n      \"output\": \"main\",", "");
+    let older = PROJECT.replacen("\"version\": 7,", &lines, 1);
+    assert_eq!(without(&text), without(&older));
     assert_eq!(Project::open(&path).unwrap().identity, identity);
 }
 
@@ -3826,7 +3880,7 @@ fn a_new_instrument_comes_back_from_the_journal() {
     drop(opened);
 
     // The version before had every line but this one, so its journals still open.
-    let older = whole.replacen(r#"{"journal":19,"#, r#"{"journal":10,"#, 1);
+    let older = whole.replacen(r#"{"journal":20,"#, r#"{"journal":10,"#, 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

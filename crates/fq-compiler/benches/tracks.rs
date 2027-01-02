@@ -25,6 +25,8 @@ const BLOCK: usize = 256;
 const BLOCKS: usize = 940;
 const RUNS: usize = 5;
 const NOTES: u8 = 16;
+/// What one thread has to manage. `full_song` in `fq-devices` measures 64 tracks, on several.
+const TRACKS: usize = 16;
 
 fn main() {
     let available = BLOCK as f64 / f64::from(RATE) * 1e6;
@@ -75,11 +77,11 @@ fn main() {
     }
 }
 
-/// As many tracks as a song can have, with 16 notes that last the whole loop, and this many
+/// A song with 16 tracks, and 16 notes that last the whole loop, and this many
 /// echoes.
 fn full_song(values: &[(ParameterId, f32)], echoes: usize) -> Song {
     let mut song = Song::default();
-    while song.tracks().count() < Song::MOST_TRACKS {
+    while song.tracks().count() < TRACKS {
         let clip = Clip::new(ClipTimes::new(0, song.loop_length()));
         let track = Track::new(song.new_track_info(), song.new_device_id());
         let track = track.with_clip(song.new_clip_id(), clip);

@@ -182,6 +182,8 @@ pub struct RenderPlan {
     schedule: Box<Schedule>,
     /// The slot to listen to.
     output: usize,
+    /// Further outputs, each with its number and the slot to listen to.
+    more: Box<[(usize, usize)]>,
     max_frames: usize,
 }
 
@@ -246,6 +248,17 @@ pub(crate) const EMPTY: usize = usize::MAX;
 /// Nodes that the output does not depend on still run, so that they keep time
 /// with the rest.
 pub fn compile(spec: &GraphSpec, max_frames: usize) -> Result<RenderPlan, CompileError> {
+    compile_with_more(spec, &[], max_frames)
+}
+
+/// As [`compile`], for a device with more than one pair of outputs. Each of `more` is the
+/// number of a further pair, from 0, and the node to listen to there.
+/// [`Engine::render_all`](crate::engine::Engine::render_all) plays them.
+pub fn compile_with_more(
+    spec: &GraphSpec,
+    more: &[(usize, NodeId)],
+    max_frames: usize,
+) -> Result<RenderPlan, CompileError> {
     // Until the nodes are in order, they are known by their place in `spec`.
     let mut places = HashMap::with_capacity(spec.nodes.len());
     for (place, (id, _)) in spec.nodes.iter().enumerate() {
@@ -259,6 +272,11 @@ pub fn compile(spec: &GraphSpec, max_frames: usize) -> Result<RenderPlan, Compil
     };
 
     let output = find(&spec.output)?;
+    let more: Result<Vec<_>, _> = more
+        .iter()
+        .map(|(pair, id)| Ok((*pair, find(id)?)))
+        .collect();
+    let more = more?;
     let mut readers = vec![Vec::new(); spec.nodes.len()];
     for (place, (_, inputs)) in spec.nodes.iter().enumerate() {
         for input in inputs {
@@ -313,6 +331,10 @@ pub fn compile(spec: &GraphSpec, max_frames: usize) -> Result<RenderPlan, Compil
         steps,
         schedule,
         output: slots[output],
+        more: more
+            .into_iter()
+            .map(|(pair, place)| (pair, slots[place]))
+            .collect(),
         max_frames,
     })
 }
@@ -364,6 +386,42 @@ impl RenderPlan {
                 // Both have the same length, so this cannot panic.
                 Some(buffer) => output.copy_from_slice(buffer),
                 None => output.fill(0.0),
+            }
+        }
+    }
+
+    /// Whether this is so for both sides of each further output, in the first `frames` samples
+    /// of the block that was just rendered. It counts those that the device lacks too.
+    pub(crate) fn all_more(&self, frames: usize, is_so: impl Fn(&[f32]) -> bool) -> bool {
+        self.more.iter().all(|&(_, slot)| {
+            let buffer = self.steps.get(slot).map(|step| &step.buffer);
+            buffer.is_none_or(|buffer| {
+                let sides = [&buffer.left, &buffer.right];
+                sides.into_iter().all(|side| {
+                    let side = side.get(..frames);
+                    side.is_none_or(&is_so)
+                })
+            })
+        })
+    }
+
+    /// Copies `frames` samples of each further output that was just rendered. `more` holds the
+    /// pairs one after another: `length` samples for the left of the first, as many for its
+    /// right, and so on. They go to `start` and after in each. Samples that have no room are
+    /// left out, and nothing else in `more` changes.
+    pub(crate) fn copy_more(&self, more: &mut [f32], length: usize, start: usize, frames: usize) {
+        for &(pair, slot) in &self.more {
+            let Some(Step { buffer, .. }) = self.steps.get(slot) else {
+                continue;
+            };
+            let sides = more.chunks_exact_mut(length.max(1));
+            // A pair that is far too high finds no sides.
+            let sides = sides.skip(pair.saturating_mul(2));
+            for (side, buffer) in sides.zip([&buffer.left, &buffer.right]) {
+                let samples = side.iter_mut().skip(start).take(frames);
+                for (sample, from) in samples.zip(buffer) {
+                    *sample = *from;
+                }
             }
         }
     }

@@ -155,6 +155,6 @@ fn it_is_in_the_tracks_menu_and_faint_when_the_song_is_full() {
     assert_eq!(t.studio.song().tracks().count(), Song::MOST_TRACKS);
     assert_eq!(
         t.studio.refusal(DUPLICATE),
-        Some("A song can have 16 tracks.")
+        Some("A song can have 64 tracks.")
     );
 }

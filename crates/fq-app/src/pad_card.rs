@@ -202,5 +202,6 @@ pub fn pad_name(info: &PadInfo) -> String {
         volume_db: info.volume_db,
         pan: info.pan,
         muted: info.muted,
+        output: 0,
     })
 }

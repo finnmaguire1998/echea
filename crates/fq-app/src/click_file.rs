@@ -3,7 +3,10 @@
 
 use std::{fs, path::Path};
 
-/// Holds the bars of the count-in, the level in percent, and one of the words below.
+use fq_model::TrackInfo;
+
+/// Holds the bars of the count-in, the level in percent, one of the words below, and the pair of
+/// outputs, which older versions left out.
 const FILE: &str = "click.txt";
 const ALWAYS: &str = "always";
 const RECORDING: &str = "recording";
@@ -17,6 +20,8 @@ pub struct Clicks {
     pub level: f32,
     /// The metronome is silent unless something records. The count-in is always heard.
     pub only_recording: bool,
+    /// The pair of outputs that the clicks go to, as `TrackInfo::output`.
+    pub output: u8,
 }
 
 impl Clicks {
@@ -30,6 +35,7 @@ impl Default for Clicks {
             count_in: 1,
             level: 1.0,
             only_recording: false,
+            output: 0,
         }
     }
 }
@@ -50,12 +56,20 @@ fn parse(text: &str) -> Option<Clicks> {
         RECORDING => true,
         _ => return None,
     };
+    let output = match words.next() {
+        None => 0,
+        Some(word) => word
+            .parse()
+            .ok()
+            .filter(|output| *output < TrackInfo::OUTPUTS)?,
+    };
     let is_right =
         words.next().is_none() && count_in <= Clicks::MOST_BARS && level <= Clicks::MOST_LEVEL;
     is_right.then_some(Clicks {
         count_in,
         level,
         only_recording,
+        output,
     })
 }
 
@@ -73,7 +87,10 @@ pub fn save(folder: Option<&Path>, clicks: Clicks) {
                 ALWAYS
             };
             let percent = (clicks.level * 100.0).round();
-            fs::write(&new, format!("{} {percent} {word}", clicks.count_in))
+            let Clicks {
+                count_in, output, ..
+            } = clicks;
+            fs::write(&new, format!("{count_in} {percent} {word} {output}"))
         })
         .and_then(|()| fs::rename(&new, &file));
 }
@@ -100,12 +117,14 @@ mod tests {
             (usual.count_in, usual.level, usual.only_recording),
             (1, 1.0, false)
         );
-        for (count_in, level, only_recording) in [(0, 0.0, true), (2, 2.0, false), (1, 0.35, true)]
+        for (count_in, level, only_recording, output) in
+            [(0, 0.0, true, 0), (2, 2.0, false, 1), (1, 0.35, true, 31)]
         {
             let left = Clicks {
                 count_in,
                 level,
                 only_recording,
+                output,
             };
             save(Some(&folder), left);
             assert_eq!(load(Some(&folder)), left);
@@ -122,7 +141,11 @@ mod tests {
         assert_eq!(load(None), Clicks::default());
         let folder = folder("damaged");
         fs::create_dir_all(&folder).unwrap();
-        let damaged: [&[u8]; 8] = [
+        // From before the clicks had outputs.
+        fs::write(folder.join(FILE), "2 50 recording").unwrap();
+        let older = load(Some(&folder));
+        assert_eq!((older.count_in, older.output), (2, 0));
+        let damaged: [&[u8]; 10] = [
             b"",
             b"\xFF\xFE2 50 always",
             b"3 100 always",
@@ -130,7 +153,9 @@ mod tests {
             b"2 -5 always",
             b"2 NaN always",
             b"2 50 never",
-            b"2 50 always 1",
+            b"2 50 always 32",
+            b"2 50 always -1",
+            b"2 50 always 1 1",
         ];
         for bytes in damaged {
             fs::write(folder.join(FILE), bytes).unwrap();

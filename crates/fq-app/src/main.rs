@@ -41,6 +41,7 @@ mod memory;
 mod menu_bar;
 mod midi;
 mod mixer;
+mod more_outputs;
 mod move_lane;
 mod new_sound_file;
 mod note_edits;

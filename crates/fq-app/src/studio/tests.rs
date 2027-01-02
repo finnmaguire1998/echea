@@ -8,7 +8,7 @@ use fq_devices::synth::Synth;
 use fq_gfx::Primitive;
 use fq_model::{Command, Note};
 use fq_platform::audio::{
-    AudioError, AudioEvent, AudioOutput, RateChange, RenderFn, StreamConfig, StreamStats,
+    AudioError, AudioEvent, AudioOutput, Extra, RateChange, RenderFn, StreamConfig, StreamStats,
     frames_to_nanos,
 };
 use fq_platform::control;
@@ -42,6 +42,8 @@ pub struct Device {
     pub events: VecDeque<AudioEvent>,
     /// Every output that it was told to use.
     pub chosen: Vec<Option<OutputId>>,
+    /// How many pairs of outputs it has after the first.
+    pub more: usize,
 }
 
 impl Device {
@@ -98,17 +100,32 @@ impl AudioOutput for FakeOutput {
 impl FakeOutput {
     /// The next samples for the left and right, or silence if nothing plays.
     pub fn record(&self, frames: usize) -> (Vec<f32>, Vec<f32>) {
+        let (left, right, _) = self.record_all(frames);
+        (left, right)
+    }
+
+    /// As `record`, and then the left of each further pair.
+    pub fn record_all(&self, frames: usize) -> (Vec<f32>, Vec<f32>, Vec<Vec<f32>>) {
         let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        let mut others = vec![Vec::new(); self.0.borrow().more];
         let device = &mut *self.0.borrow_mut();
         if let Some(render) = &mut device.render {
             for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
-                render(left, right, device.time);
+                let mut more = vec![0.0; device.more * 2 * left.len()];
+                let extra = Extra {
+                    time: device.time,
+                    more: &mut more,
+                };
+                render(left, right, extra);
+                for (other, pair) in others.iter_mut().zip(more.chunks(2 * left.len())) {
+                    other.extend(&pair[..left.len()]);
+                }
                 if device.time > 0 {
                     device.time += frames_to_nanos(left.len() as u64, 48_000);
                 }
             }
         }
-        (left, right)
+        (left, right, others)
     }
 }
 

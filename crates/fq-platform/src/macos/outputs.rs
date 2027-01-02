@@ -225,6 +225,7 @@ fn list(hardware: &dyn Hardware) -> OutputList {
         devices.push(OutputDevice {
             id: OutputId(uid),
             name,
+            channels: hardware.channels(device),
         });
     }
     let default = hardware.default_output();
@@ -260,6 +261,7 @@ mod tests {
         OutputDevice {
             id: OutputId(uid.into()),
             name: name.into(),
+            channels: 2,
         }
     }
 
@@ -272,6 +274,15 @@ mod tests {
             default: Some(OutputId("a".into())),
         };
         assert_eq!(list(fake), expected);
+    }
+
+    #[test]
+    fn the_list_says_how_many_channels_each_has() {
+        let mut interface = named(7, "b", "Interface");
+        interface.channels = 8;
+        let devices = list(Fake::new([interface, named(3, "a", "Headphones")])).devices;
+        let channels: Vec<_> = devices.iter().map(|device| device.channels).collect();
+        assert_eq!(channels, [8, 2]);
     }
 
     #[test]

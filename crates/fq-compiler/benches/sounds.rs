@@ -15,6 +15,8 @@ use fq_devices::sound_track::prepare;
 use fq_engine::sample::Side;
 use fq_model::{Command, Song, SoundClip, SoundFile, SoundTimes, Track};
 
+/// What one thread has to manage.
+const TRACKS: usize = 16;
 const RATE: u32 = 48_000;
 const FILE_RATE: u32 = 44_100;
 const BLOCK: usize = 128;
@@ -64,13 +66,13 @@ fn main() {
     }
 }
 
-/// As many tracks as a song can have, each with a file of its own that lasts the whole time.
+/// 16 tracks, each with a file of its own that lasts the whole time.
 fn full_song(is_small: bool) -> (Song, Sounds) {
     let (mut song, mut sounds) = (Song::default(), Sounds::default());
     let first = song.tracks().next().unwrap().0;
     let frames = 12 * FILE_RATE as usize;
-    for number in 0..Song::MOST_TRACKS {
-        if number + 1 == Song::MOST_TRACKS {
+    for number in 0..TRACKS {
+        if number + 1 == TRACKS {
             song.apply(Command::RemoveTrack(first)).unwrap();
         }
         let side = |speed: f32| {

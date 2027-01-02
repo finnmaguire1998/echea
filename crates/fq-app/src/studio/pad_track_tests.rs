@@ -223,7 +223,7 @@ fn a_solo_of_the_pad_goes_with_its_copy() {
 }
 
 #[test]
-fn with_16_tracks_both_are_faint_and_say_why() {
+fn in_a_full_song_both_are_faint_and_say_why() {
     let mut t = beat();
     let drums = t.studio.tracks.chosen;
     while t.studio.song().tracks().count() < Song::MOST_TRACKS {
@@ -235,7 +235,7 @@ fn with_16_tracks_both_are_faint_and_say_why() {
     let pad = t.pad(SNARE);
     let items = t.studio.tree.get::<DrumPad>(pad).unwrap().listed();
     for name in ["Move to its own track", "Copy to its own track"] {
-        let faint = MenuItem::new(name).shortcut("16 tracks").disabled();
+        let faint = MenuItem::new(name).shortcut("64 tracks").disabled();
         assert!(items.contains(&faint), "{name}: {items:?}");
     }
     t.tap_pad(SNARE);

@@ -385,8 +385,8 @@ impl Song {
     pub const MOST_NOTE_MOVES: usize = 65_536;
     /// Counting repeats, like `MOST_HEARD`.
     pub const MOST_NOTE_MOVES_HEARD: usize = 262_144;
-    /// More tracks than this could be too many to play in time.
-    pub const MOST_TRACKS: usize = 16;
+    /// The engine was designed, and its speed measured, for this many.
+    pub const MOST_TRACKS: usize = 64;
     /// 15 minutes at 48,000 samples a second, counting each file once.
     pub const MOST_SOUND: u64 = 43_200_000;
     /// The most samples in a file on the timeline: 10 minutes at 48,000 a second.
@@ -1592,11 +1592,11 @@ pub(crate) mod tests {
         while song.tracks().count() < Song::MOST_TRACKS {
             add_track(&mut song);
         }
-        assert_eq!(names(&song)[14..], ["Track 15", "Track 16"]);
+        assert_eq!(names(&song)[62..], ["Track 63", "Track 64"]);
         let mut colors: Vec<_> = song.tracks().map(|(_, t)| t.info().color).collect();
         assert_eq!(colors[..9], [0, 1, 2, 3, 4, 5, 6, 7, 0]);
         colors.sort();
-        assert_eq!(colors[..3], [0, 0, 1], "each is used twice");
+        assert_eq!(colors[7..9], [0, 1], "each is used eight times");
         let one_more = Command::AddTrack(song.new_track_id(), 0, track(&song));
         assert_eq!(song.apply(one_more), Err(EditError::TooManyTracks));
 

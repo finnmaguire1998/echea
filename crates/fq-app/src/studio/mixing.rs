@@ -8,6 +8,7 @@ use crate::windows::{self, Place};
 use crate::{
     control,
     mixer::Request,
+    more_outputs,
     track_list::{Request as Asked, short_name},
 };
 
@@ -33,6 +34,14 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(Asked::Volume(place, volume_db), Some(event), text);
             }
             Request::Pan(place, pan) => self.set_pan(place, pan),
+            Request::Output(place, output) => {
+                self.change_info(place, |info| info.output = output);
+                let track = self.song().tracks().nth(place);
+                self.note_message = track.map(|(_, track)| {
+                    let to = more_outputs::name(track.info().output);
+                    format!("{}: {to}", short_name(track.info()))
+                });
+            }
             Request::MainVolume(volume_db) => {
                 self.apply(Command::SetMainVolume(volume_db));
                 // A double click joins the step of the click before it.
@@ -77,13 +86,33 @@ impl<O: Output> Studio<O> {
     /// Makes the Mixer agree with the song.
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
-        self.mixer.show(&mut self.tree, song, chosen, &self.solo);
+        let (more, why) = (self.outputs.more_pairs(), self.outputs.why_no_more());
+        self.mixer
+            .show(&mut self.tree, song, chosen, &self.solo, more, why);
         let panel = self.mixer.panel();
         if panel.focus != self.ids.mixer.focus {
             self.ids.mixer = panel;
             let parts = self.ids.parts();
             self.shell().set_parts(parts);
         }
+    }
+
+    /// Makes the lists of outputs and the sound agree with the device in use.
+    pub(super) fn show_more_outputs(&mut self) {
+        let song = self.history.song().clone();
+        self.sound.set_main_only(self.outputs.is_main_only());
+        self.show_strips(&song);
+        let items = click_items(self.sound.clicks(), &self.outputs);
+        self.set_items(self.ids.click_menu, items);
+    }
+
+    /// Tells the outputs how many pairs the song and the clicks need, so that they can say if
+    /// those are gone.
+    pub(super) fn count_outputs(&mut self) {
+        let tracks = self.history.song().tracks();
+        let most = tracks.map(|(_, track)| track.info().output).max();
+        let most = most.unwrap_or(0).max(self.sound.clicks().output);
+        self.outputs.set_needed(most);
     }
 
     /// Shows the Mixer's tab, or brings its own window to the front.

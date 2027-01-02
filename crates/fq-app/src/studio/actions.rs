@@ -811,7 +811,7 @@ impl<O: Output> Studio<O> {
                         let id = self.tracks.chosen;
                         match self.song().room_to_copy(id) {
                             Ok(()) => (true, ""),
-                            Err(EditError::TooManyTracks) => (false, "A song can have 16 tracks."),
+                            Err(EditError::TooManyTracks) => (false, track_list::FULL),
                             Err(EditError::TooManyClips) => {
                                 (false, "The song has no room for more clips.")
                             }
@@ -982,7 +982,7 @@ impl<O: Output> Studio<O> {
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => Some(ActionId::ClickOnlyRecording),
+                _ => (item < CLICK_OUTPUTS).then_some(ActionId::ClickOnlyRecording),
             },
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)

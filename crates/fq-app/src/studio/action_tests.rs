@@ -267,6 +267,9 @@ fn check_every_button(t: &mut Test) {
     left_out.push(t.studio.instruments.add_folder());
     // The sound output is a list of values too, of whatever is plugged in.
     left_out.push(t.studio.ids.output);
+    // And so is where each track plays.
+    let strips = 0..t.names().len();
+    left_out.extend(strips.map(|place| t.studio.mixer.strip(place).output));
     // How that tab plays files.
     let instruments = &t.studio.instruments;
     // How the files are heard is chosen in their own menu.
@@ -327,6 +330,11 @@ fn check_every_button(t: &mut Test) {
         }
         for action in actions {
             let meaning = t.studio.meaning(id, &action);
+            // Where the clicks play is a list of values as well.
+            if matches!(action, Action::Chosen(CLICK_OUTPUTS..)) && id == t.studio.ids.click_menu {
+                assert_eq!(meaning, None);
+                continue;
+            }
             let is_title = |(menu, item)| (id, &action) == (menu, &Action::Chosen(item));
             if titles.iter().copied().any(is_title) {
                 assert_eq!(meaning, None);
@@ -527,13 +535,27 @@ fn a_full_song_can_still_move_and_delete_tracks() {
     t.key(Key::Escape);
     let ids = t.ids();
     assert!(t.choose_in_box(ActionId::Track(Choice::Up)));
-    assert_eq!((t.ids()[14], t.chosen_track()), (ids[15], 14));
+    let last = Song::MOST_TRACKS - 1;
+    assert_eq!((t.ids()[last - 1], t.chosen_track()), (ids[last], last - 1));
     assert!(t.choose_in_box(ActionId::Track(Choice::Delete)));
     assert_eq!(t.names().len(), Song::MOST_TRACKS - 1);
     assert_eq!(t.reason(ActionId::AddTrack(SongTrack::SYNTH)), None);
 }
 
 // Reasons.
+
+#[test]
+fn each_message_about_the_most_tracks_names_the_real_number() {
+    let real = Song::MOST_TRACKS.to_string();
+    for text in [
+        crate::track_list::FULL,
+        crate::pads::NO_ROOM,
+        midi_files::TOO_MANY_TRACKS,
+    ] {
+        assert!(text.contains(&real), "{text}");
+        assert!(!text.contains("16"), "{text}");
+    }
+}
 
 #[test]
 fn every_reason_comes_and_goes() {
@@ -569,7 +591,7 @@ fn every_reason_comes_and_goes() {
         Some("The starter loop is not open.")
     );
     let mut full = full();
-    let reason = Some("A song can have 16 tracks for now.");
+    let reason = Some("A song can have 64 tracks.");
     assert_eq!((full.reason(synth), new.reason(synth)), (reason, None));
     // The window's height.
     let rename = Track(Choice::Rename);
