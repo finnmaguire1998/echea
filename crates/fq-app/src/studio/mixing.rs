@@ -86,9 +86,9 @@ impl<O: Output> Studio<O> {
     /// Makes the Mixer agree with the song.
     pub(super) fn show_strips(&mut self, song: &Song) {
         let chosen = self.tracks.chosen;
-        let more = self.outputs.more_pairs();
+        let (more, why) = (self.outputs.more_pairs(), self.outputs.why_no_more());
         self.mixer
-            .show(&mut self.tree, song, chosen, &self.solo, more);
+            .show(&mut self.tree, song, chosen, &self.solo, more, why);
         let panel = self.mixer.panel();
         if panel.focus != self.ids.mixer.focus {
             self.ids.mixer = panel;
@@ -97,11 +97,12 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Makes the lists of outputs agree with the device in use.
+    /// Makes the lists of outputs and the sound agree with the device in use.
     pub(super) fn show_more_outputs(&mut self) {
         let song = self.history.song().clone();
+        self.sound.set_main_only(self.outputs.is_main_only());
         self.show_strips(&song);
-        let items = click_items(self.sound.clicks(), self.outputs.more_pairs());
+        let items = click_items(self.sound.clicks(), &self.outputs);
         self.set_items(self.ids.click_menu, items);
     }
 

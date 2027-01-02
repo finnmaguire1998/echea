@@ -1629,7 +1629,7 @@ impl<O: Output> Studio<O> {
     fn change_clicks(&mut self, clicks: Clicks) {
         self.sound.set_clicks(clicks, self.history.song());
         click_file::save(self.folder.as_deref(), clicks);
-        let items = click_items(clicks, self.outputs.more_pairs());
+        let items = click_items(clicks, &self.outputs);
         self.set_items(self.ids.click_menu, items);
     }
 
@@ -2532,29 +2532,33 @@ fn click_button(on: bool, shortcuts: &Shortcuts) -> Button {
 
 /// Beside the metronome's button.
 fn click_menu(clicks: Clicks) -> MenuButton {
-    MenuButton::new("Count-in and click", click_items(clicks, 0))
-        .level(
-            "Click level",
-            f64::from(Clicks::MOST_LEVEL),
-            clicks.level.into(),
-        )
-        .arrow_only()
-        .width(CLICK_MENU_WIDTH)
-        .about("Bars of clicks before a recording, how loud the clicks are, and where they go.")
+    MenuButton::new(
+        "Count-in and click",
+        click_items(clicks, &Outputs::new(None)),
+    )
+    .level(
+        "Click level",
+        f64::from(Clicks::MOST_LEVEL),
+        clicks.level.into(),
+    )
+    .arrow_only()
+    .width(CLICK_MENU_WIDTH)
+    .about("Bars of clicks before a recording, how loud the clicks are, and where they go.")
 }
 
 /// Where the outputs begin in the menu of the clicks.
 const CLICK_OUTPUTS: usize = Clicks::MOST_BARS as usize + 2;
 
-/// `more` is how many pairs of outputs there are after Main.
-fn click_items(clicks: Clicks, more: u8) -> Vec<MenuItem> {
+fn click_items(clicks: Clicks, outputs: &Outputs) -> Vec<MenuItem> {
     let bars = 0..=Clicks::MOST_BARS;
     let bars = bars
         .map(|bars| MenuItem::new(actions::count_in_name(bars)).ticked(bars == clicks.count_in));
     let only = MenuItem::new("Click only while recording")
         .ticked(clicks.only_recording)
         .line_above();
-    let mut outputs = more_outputs::items("Click goes to ", clicks.output, more).into_iter();
+    let (more, why) = (outputs.more_pairs(), outputs.why_no_more());
+    let outputs = more_outputs::items("Click goes to ", clicks.output, more, why);
+    let mut outputs = outputs.into_iter();
     let main = outputs.next().map(MenuItem::line_above);
     bars.chain([only]).chain(main).chain(outputs).collect()
 }

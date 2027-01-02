@@ -6,7 +6,9 @@ use fq_platform::outputs::OutputDevice;
 use fq_ui::menu::MenuItem;
 
 /// Stands below Main when there is nothing else to choose.
-const NO_MORE: &str = "This sound output has no others";
+pub const NO_MORE: &str = "This sound output has no others";
+/// The same, while the output only stands in for one that was unplugged.
+pub const STANDS_IN: &str = "Choose this sound output to use its others";
 
 /// Such as "3 and 4", as they are numbered on a sound interface.
 pub fn name(output: u8) -> String {
@@ -33,8 +35,8 @@ pub fn more_pairs(device: &OutputDevice) -> u8 {
 }
 
 /// A list where the place of each item is its pair. What is chosen has a tick, even if the
-/// device does not have it now. Each starts with `before`.
-pub fn items(before: &str, chosen: u8, more: u8) -> Vec<MenuItem> {
+/// device does not have it now. Each starts with `before`. `why` says why there is only Main.
+pub fn items(before: &str, chosen: u8, more: u8, why: &str) -> Vec<MenuItem> {
     let item = |output| {
         let item = MenuItem::new(format!("{before}{}", name(output)));
         item.ticked(output == chosen)
@@ -45,7 +47,7 @@ pub fn items(before: &str, chosen: u8, more: u8) -> Vec<MenuItem> {
         items.push(MenuItem::new(missing).ticked(true).disabled());
     }
     if more == 0 {
-        items.push(MenuItem::new(NO_MORE).disabled());
+        items.push(MenuItem::new(why).disabled());
     }
     items
 }
@@ -73,10 +75,13 @@ mod tests {
     fn the_list_has_every_pair_and_says_why_there_is_only_main() {
         let item = MenuItem::new;
         let main = || item("Main").ticked(true);
-        assert_eq!(items("", 0, 0), [main(), item(NO_MORE).disabled()]);
-        assert_eq!(items("", 0, 2), [main(), item("3 and 4"), item("5 and 6")]);
+        assert_eq!(items("", 0, 0, NO_MORE), [main(), item(NO_MORE).disabled()]);
+        assert_eq!(
+            items("", 0, 2, NO_MORE),
+            [main(), item("3 and 4"), item("5 and 6")]
+        );
         let missing = item("To 5 and 6 (not connected)").ticked(true).disabled();
         let expected = [item("To Main"), item("To 3 and 4"), missing];
-        assert_eq!(items("To ", 2, 1), expected);
+        assert_eq!(items("To ", 2, 1, NO_MORE), expected);
     }
 }

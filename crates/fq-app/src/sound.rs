@@ -216,6 +216,8 @@ pub struct Sound<O> {
     metronome: bool,
     /// How it clicks, and for how long before a recording.
     clicks: Clicks,
+    /// Everything plays on Main, whatever else the device has.
+    main_only: bool,
     /// How many ticks to count before the song starts, or 0 once that is over. See
     /// [`count_left`](Self::count_left).
     count: i64,
@@ -367,6 +369,7 @@ impl<O: Output> Sound<O> {
             stopped_at: None,
             metronome: false,
             clicks: Clicks::default(),
+            main_only: false,
             count: 0,
             watched: None,
             listen: None,
@@ -454,6 +457,18 @@ impl<O: Output> Sound<O> {
     pub fn choose(&mut self, output: Option<OutputId>) {
         self.output.choose(output);
         self.problem.take_if(|problem| problem != FAULT);
+    }
+
+    /// Whether tracks and the clicks all play on Main, wherever they were sent. This is for a
+    /// device that only stands in for theirs.
+    pub fn set_main_only(&mut self, on: bool) {
+        if self.main_only != on {
+            self.main_only = on;
+            if let Some(link) = &mut self.link {
+                link.band.use_more_outputs(!on);
+                link.unsent = true;
+            }
+        }
     }
 
     /// A chosen output that the stream could not use, since this was last asked.
@@ -1577,7 +1592,7 @@ impl<O: Output> Sound<O> {
             return;
         };
         self.problem = None;
-        band.use_more_outputs();
+        band.use_more_outputs(!self.main_only);
         band.set_click_output(self.clicks.output);
         band.set_metronome(self.clicks_with_song());
         band.set_click_gain(self.clicks.level);

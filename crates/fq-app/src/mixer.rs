@@ -195,6 +195,7 @@ impl Mixer {
         chosen: TrackId,
         solo: &BTreeSet<TrackId>,
         more_pairs: u8,
+        why_no_more: &str,
     ) {
         let ids: Vec<_> = song.tracks().map(|(id, _)| id).collect();
         if ids != self.ids {
@@ -214,7 +215,7 @@ impl Mixer {
             *get::<Button>(tree, strip.mute) = mute;
             *get::<Button>(tree, strip.solo) = solo_button(solo.contains(&id));
             get::<Fader>(tree, strip.fader).set_value(info.volume_db.into());
-            let items = more_outputs::items("", info.output, more_pairs);
+            let items = more_outputs::items("", info.output, more_pairs, why_no_more);
             let menu = get::<MenuButton>(tree, strip.output);
             if menu.items() != items {
                 menu.set_items(items);

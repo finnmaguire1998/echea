@@ -84,7 +84,7 @@ fn the_file_can_be_read_and_compared() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let expected = r#"{
   "format": "freequency",
-  "version": 19,
+  "version": 18,
   "song_id": "ID",
   "created": 1798571825,
   "made_from": null,
@@ -902,7 +902,7 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
     for version in ["20", "999999999999999999999999", "19.5"] {
-        let newer = text().replacen(r#""version": 19"#, &format!(r#""version": {version}"#), 1);
+        let newer = text().replacen(r#""version": 18"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
             let error = open_text(&text).err().unwrap();
@@ -3211,6 +3211,10 @@ fn the_outputs_of_a_track_come_back_from_the_file_and_the_journal() {
     assert_eq!(opened.problems, [""; 0]);
     assert!(opened.song == song);
 
+    // Only a song that uses other outputs is closed to versions that know of none.
+    assert!(text.contains("\"version\": 19,"), "{text}");
+    assert!(text_of(&three_tracks()).contains("\"version\": 18,"));
+
     // A pair that no song can have becomes Main, and the rest stays.
     let damaged = open_text(&text.replacen("\"63-64\"", "\"65-66\"", 1)).unwrap();
     assert_eq!(damaged.problems.len(), 1);
@@ -3308,7 +3312,7 @@ fn a_project_from_before_song_ids_still_opens() {
     drop(project);
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let lines = format!(
-        "\"version\": 19,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
+        "\"version\": 18,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
         identity.id
     );
     let text = text.replace(",\n        \"zones\": []", "");

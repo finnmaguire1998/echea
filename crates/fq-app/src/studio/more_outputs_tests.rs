@@ -230,6 +230,83 @@ fn everything_is_on_main_while_the_desk_is_away_and_it_says_so_once() {
 }
 
 #[test]
+fn it_says_so_when_the_macs_own_output_is_unplugged_while_nothing_plays() {
+    let mut t = Test::with_desk();
+    t.plug_only(SPEAKERS, 2);
+    assert!(!t.status().contains("disconnected"), "nothing needed it");
+    t.plug_only(DESK, 8);
+    t.choose_by_key(t.strip(1).output, 1);
+    t.plug_only(SPEAKERS, 2);
+    let message = "Desk was disconnected. Everything plays on Main for now.";
+    assert_eq!(t.status(), message);
+    t.studio.outputs.finish_message();
+    t.plug_only("Headphones", 2);
+    assert_ne!(t.status(), message, "once is enough");
+}
+
+#[test]
+fn everything_is_on_main_of_the_next_output_even_if_it_has_others() {
+    for chosen in [false, true] {
+        for playing in [false, true] {
+            let mut t = Test::with_desk();
+            t.choose_by_key(t.strip(1).output, 1);
+            t.studio.toggle_solo(1);
+            if chosen {
+                t.studio.outputs.choose(1);
+            }
+            if playing {
+                t.studio.toggle_playing();
+                t.listen_for(STEP);
+            }
+            t.plug_only("Box", 4);
+            if playing {
+                let message = "Desk was disconnected. Press Play to hear everything on Main.";
+                assert_eq!(t.status(), message);
+            }
+            let missing = MenuItem::new("3 and 4 (not connected)");
+            let items = [
+                MenuItem::new("Main"),
+                missing.ticked(true).disabled(),
+                MenuItem::new("Choose this sound output to use its others").disabled(),
+            ];
+            assert_eq!(t.items_of(t.strip(1).output), items);
+            t.studio.toggle_playing();
+            assert_eq!(t.heard_on(), [true, false], "{chosen} {playing}");
+
+            // The desk has its own outputs again.
+            t.studio.toggle_playing();
+            t.plug_only(DESK, 8);
+            t.studio.toggle_playing();
+            assert_eq!(t.heard_on(), [false, true, false, false]);
+            t.studio.toggle_playing();
+
+            // So has the other one, for someone who chooses it.
+            t.plug_only("Box", 4);
+            t.choose_by_key(t.studio.ids.output, 1);
+            assert_eq!(t.items_of(t.strip(1).output).len(), 2);
+            t.studio.toggle_playing();
+            assert_eq!(t.heard_on(), [false, true]);
+        }
+    }
+}
+
+#[test]
+fn pan_works_on_other_outputs() {
+    let mut t = Test::with_desk();
+    t.choose_by_key(t.strip(1).output, 1);
+    t.studio.toggle_solo(1);
+    t.studio.toggle_playing();
+    // The pretend device keeps the left side of each further pair.
+    for (pan, heard) in [(-1.0, true), (1.0, false)] {
+        let id = t.studio.song().tracks().nth(1).unwrap().0;
+        let mut info = t.infos()[1].clone();
+        info.pan = pan;
+        t.studio.apply(Command::ChangeTrack(id, info));
+        assert_eq!(t.heard_on(), [false, heard, false, false], "{pan}");
+    }
+}
+
+#[test]
 fn an_export_is_the_same_wherever_the_tracks_play() {
     let folder = Folder::new();
     let mut t = folder.start();

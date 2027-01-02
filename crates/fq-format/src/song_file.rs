@@ -35,6 +35,9 @@ const FORMAT: &str = "freequency";
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks. In
 /// version 18 every track played on the first pair of outputs.
 const VERSION: u32 = 19;
+/// What a song says while every track plays on the first pair, so that the version before can
+/// open it too.
+const MAIN_ONLY_VERSION: u32 = 18;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -978,9 +981,14 @@ impl TrackData {
 
 /// The text of a file that holds this song.
 pub fn write(song: &Song, identity: &Identity) -> String {
+    let main_only = song.tracks().all(|(_, track)| track.info().output == 0);
     let data = SongData {
         format: FORMAT,
-        version: VERSION,
+        version: if main_only {
+            MAIN_ONLY_VERSION
+        } else {
+            VERSION
+        },
         identity: IdentityData::new(identity),
         tempo: song.tempo().bpm(),
         main_volume_db: song.main_volume_db(),

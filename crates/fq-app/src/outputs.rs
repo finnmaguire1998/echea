@@ -41,6 +41,10 @@ pub struct Outputs {
     message: Option<(String, Instant)>,
     /// The furthest pair of outputs that anything is to play on. 0 is the first.
     needed: u8,
+    /// The output that went while something played on its further pairs. Until it is back or
+    /// someone chooses another, everything plays on Main, because the further pairs of the
+    /// next one may lead anywhere.
+    lost: Option<OutputId>,
 }
 
 impl Outputs {
@@ -56,12 +60,31 @@ impl Outputs {
             used: None,
             message: None,
             needed: 0,
+            lost: None,
         }
     }
 
-    /// How many pairs of outputs there are after the first.
+    /// How many pairs of outputs there are to use after the first.
     pub fn more_pairs(&self) -> u8 {
+        if self.is_main_only() {
+            return 0;
+        }
         self.device_in_use().map_or(0, more_outputs::more_pairs)
+    }
+
+    /// Whether everything has to play on Main, whatever else the output in use has.
+    pub fn is_main_only(&self) -> bool {
+        self.lost.is_some()
+    }
+
+    /// Why there are no pairs after the first, if there are none.
+    pub fn why_no_more(&self) -> &'static str {
+        let device = self.device_in_use().filter(|_| self.is_main_only());
+        if device.is_some_and(|device| more_outputs::more_pairs(device) > 0) {
+            more_outputs::STANDS_IN
+        } else {
+            more_outputs::NO_MORE
+        }
     }
 
     /// Call this before the devices or the choice change.
@@ -96,9 +119,16 @@ impl Outputs {
             && used
                 .as_ref()
                 .is_some_and(|used| self.listed(&used.id).is_none());
-        if gone && playing {
-            let name = used.as_ref().map_or("", |used| &used.name);
-            self.say(disconnected_while_playing(name, self.lacks_outputs()));
+        if let Some(used) = used.filter(|_| gone) {
+            let before = self.lost.is_some();
+            if more_outputs::more_pairs(&used) > 0 {
+                self.lose(&used.id);
+            }
+            if playing {
+                self.say(disconnected_while_playing(&used.name, self.lacks_outputs()));
+            } else if !before && self.is_main_only() {
+                self.say(disconnected(&short(&used.name), true));
+            }
         }
         if let Some(chosen) = self.chosen.clone() {
             match self.listed(&chosen.id).cloned() {
@@ -120,6 +150,9 @@ impl Outputs {
                 }
                 None => {
                     let before = self.away.replace(Away::Gone);
+                    if before.is_none() {
+                        self.lose(&chosen.id);
+                    }
                     let name = short(&chosen.name);
                     if first && before.is_none() {
                         let where_to = plays_on(self.lacks_outputs());
@@ -135,7 +168,7 @@ impl Outputs {
                 }
             }
         }
-        self.used = self.device_in_use().cloned();
+        self.follow_device();
         gone
     }
 
@@ -152,6 +185,7 @@ impl Outputs {
             Some(_) => Away::Unseen,
             None => Away::Gone,
         });
+        self.lose(id);
         if playing {
             self.say(disconnected_while_playing(
                 &chosen.name,
@@ -160,7 +194,7 @@ impl Outputs {
         } else {
             self.say(disconnected(&short(&chosen.name), self.lacks_outputs()));
         }
-        self.used = self.device_in_use().cloned();
+        self.follow_device();
         true
     }
 
@@ -178,6 +212,7 @@ impl Outputs {
         };
         self.chosen = chosen;
         self.away = None;
+        self.lost = None;
         self.message = None;
         self.used = self.device_in_use().cloned();
         if self.list.is_some() && self.lacks_outputs() {
@@ -199,7 +234,7 @@ impl Outputs {
         };
         let name = short(&found.name);
         self.away = None;
-        self.used = self.device_in_use().cloned();
+        self.follow_device();
         // One that was never seen to go has not come back. This only tries it again.
         if away == Away::Back {
             self.say(format!("Sound plays on {name} again."));
@@ -295,6 +330,21 @@ impl Outputs {
         let chosen = self.chosen.as_ref().filter(|_| self.away.is_none());
         let chosen = chosen.and_then(|chosen| self.listed(&chosen.id));
         chosen.or_else(|| self.listed(self.list.as_ref()?.default.as_ref()?))
+    }
+
+    /// This output is not there any more. If something played on its further pairs, that is
+    /// on Main from now on.
+    fn lose(&mut self, id: &OutputId) {
+        if self.needed > 0 && self.lost.is_none() {
+            self.lost = Some(id.clone());
+        }
+    }
+
+    /// Notes what is in use now.
+    fn follow_device(&mut self) {
+        self.used = self.device_in_use().cloned();
+        let used = self.used.as_ref().map(|used| &used.id);
+        self.lost.take_if(|lost| used == Some(&*lost));
     }
 
     fn say(&mut self, text: String) {

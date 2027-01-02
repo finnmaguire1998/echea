@@ -1000,10 +1000,11 @@ impl Band {
         }
     }
 
-    /// From now on, tracks and the clicks go to the outputs that were chosen for them, as far
-    /// as the device has them. Until then, everything goes to the first pair.
-    pub fn use_more_outputs(&mut self) {
-        self.uses_more = true;
+    /// Whether tracks and the clicks go to the outputs that were chosen for them, as far as the
+    /// device has them. If not, everything goes to the first pair, and it starts that way. The
+    /// next [`update`](Self::update) sends it.
+    pub fn use_more_outputs(&mut self, on: bool) {
+        self.uses_more = on;
     }
 
     /// The pair of outputs for the clicks, as [`TrackInfo::output`](fq_model::TrackInfo). The
@@ -2064,7 +2065,7 @@ mod tests {
     /// Plays from the start, and uses whatever outputs the device has.
     fn playing_on_pairs(song: &Song) -> Playback {
         let mut playback = playback(RATE, 256, synth);
-        playback.band.use_more_outputs();
+        playback.band.use_more_outputs(true);
         playback.band.play_from(0);
         playback.band.update(song, &Sounds::default()).unwrap();
         playback
@@ -2161,7 +2162,7 @@ mod tests {
         let (song, _, _) = two_tracks();
         let usual = render(&song, 256).0;
         let mut playback = playback(RATE, 256, synth);
-        playback.band.use_more_outputs();
+        playback.band.use_more_outputs(true);
         playback.band.set_metronome(true);
         playback.band.set_click_output(1);
         playback.band.play_from(0);
