@@ -953,6 +953,10 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            if self.follow_wave(id) {
+                redraw = true;
+                continue;
+            }
             if self.follow_pads(id, &action, event, text) {
                 redraw = true;
                 continue;
@@ -2779,6 +2783,8 @@ mod theme_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod track_tests;
+#[cfg(test)]
+mod waveform_tests;
 #[cfg(test)]
 mod window_tests;
 #[cfg(test)]

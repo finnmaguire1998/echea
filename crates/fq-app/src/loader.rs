@@ -22,7 +22,7 @@ use fq_compiler::Sounds;
 use fq_devices::{recorded, sampler};
 use fq_engine::sample::{SmallSound, SoundData, free_unused};
 use fq_format::Media;
-use fq_media::{Audio, Refused};
+use fq_media::{Audio, Refused, peaks::Peaks};
 use fq_model::{Song, SoundFile};
 
 use crate::{
@@ -46,10 +46,17 @@ impl Trouble {
     }
 }
 
+/// A sound that is ready to play, and what its picture is drawn from. Copies share both.
+#[derive(Clone)]
+pub struct Prepared {
+    pub data: SoundData,
+    pub peaks: Arc<Peaks>,
+}
+
 /// A file that was read and kept, and is not in the song yet.
 pub struct Added {
     pub sound: SoundFile,
-    pub data: SoundData,
+    pub data: Prepared,
     /// For its track or pad.
     pub name: String,
     /// The whole file, in case it has to be kept somewhere else after all.
@@ -87,14 +94,14 @@ type Key = (String, Form);
 /// A file that is ready to play, in the form that was asked for. Copies share it.
 #[derive(Clone)]
 enum Ready {
-    Sampler(SoundData),
+    Sampler(Prepared),
     Recording(Option<(u64, u64)>, SmallSound),
 }
 
 impl Ready {
     fn add_to(self, sounds: &mut Sounds, file: String) {
         match self {
-            Self::Sampler(data) => sounds.insert(file, data),
+            Self::Sampler(sound) => sounds.insert(file, sound.data),
             Self::Recording(repeat, sound) => sounds.insert_recording(file, repeat, sound),
         }
     }
@@ -102,7 +109,7 @@ impl Ready {
     /// Its length, as [`Song::MOST_SOUND`] counts it.
     fn frames(&self) -> u64 {
         match self {
-            Self::Sampler(data) => data.frames() as u64,
+            Self::Sampler(sound) => sound.data.frames() as u64,
             Self::Recording(_, sound) => (sound.frames() as u64).div_ceil(2),
         }
     }
@@ -169,6 +176,8 @@ pub struct Loader {
     /// The sounds of the song that are being read, and what to call them.
     loading: BTreeMap<Key, String>,
     sounds: Sounds,
+    /// For the picture of each sound of a sampler in `sounds`.
+    peaks: BTreeMap<String, Arc<Peaks>>,
     /// Every sound in `sounds` and its length, from the oldest.
     known: Vec<(Key, u64)>,
     troubles: BTreeMap<Key, Trouble>,
@@ -193,6 +202,7 @@ impl Loader {
             brought: VecDeque::new(),
             loading: BTreeMap::new(),
             sounds: Sounds::default(),
+            peaks: BTreeMap::new(),
             known: Vec::new(),
             troubles: BTreeMap::new(),
             #[cfg(test)]
@@ -217,9 +227,14 @@ impl Loader {
             whole.is_some_and(|level| level.right.is_some())
         });
         let stereo = stereo.or_else(|| self.sounds.is_recording_stereo(file));
+        let sound = self.sounds.get(file).zip(self.peaks.get(file));
         Heard {
             stereo,
             trouble: self.trouble(file),
+            sound: sound.map(|(data, peaks)| Prepared {
+                data: data.clone(),
+                peaks: Arc::clone(peaks),
+            }),
         }
     }
 
@@ -289,16 +304,19 @@ impl Loader {
     }
 
     /// A sound is in the song now, or was found again.
-    pub fn insert(&mut self, file: String, data: SoundData) {
+    pub fn insert(&mut self, file: String, sound: Prepared) {
         // If it was missing, other forms of it can be read now too.
         self.troubles.retain(|(other, _), _| *other != file);
-        self.add_ready((file, Form::Sampler), Ready::Sampler(data));
+        self.add_ready((file, Form::Sampler), Ready::Sampler(sound));
     }
 
     fn add_ready(&mut self, key: Key, ready: Ready) {
         self.troubles.remove(&key);
         self.known.retain(|(other, _)| *other != key);
         self.known.push((key.clone(), ready.frames()));
+        if let Ready::Sampler(sound) = &ready {
+            self.peaks.insert(key.0.clone(), Arc::clone(&sound.peaks));
+        }
         ready.add_to(&mut self.sounds, key.0);
     }
 
@@ -359,7 +377,10 @@ impl Loader {
                 let ((file, form), frames) = known;
                 total -= frames;
                 match form {
-                    Form::Sampler => self.sounds.remove(file),
+                    Form::Sampler => {
+                        self.sounds.remove(file);
+                        self.peaks.remove(file);
+                    }
                     Form::Recording(repeat) => self.sounds.remove_recording(file, *repeat),
                 }
             }
@@ -372,6 +393,7 @@ impl Loader {
     pub fn forget_all(&mut self) {
         self.known.clear();
         self.sounds = Sounds::default();
+        self.peaks.clear();
     }
 
     /// Another song was opened. Forgets everything about the last one, but still reads what
@@ -388,6 +410,7 @@ impl Loader {
         self.troubles.clear();
         self.known.clear();
         self.sounds = Sounds::default();
+        self.peaks.clear();
         free_unused();
     }
 
@@ -658,7 +681,7 @@ fn add(path: &Path, media: &Media, is_open: impl Fn() -> bool) -> Option<Result<
                 file,
                 name: file_name(path),
                 sample_rate,
-                frames: data.frames() as u64,
+                frames: data.data.frames() as u64,
             },
             data,
             name: track_name(path),
@@ -706,15 +729,18 @@ pub fn other_side(left: &[f32], right: Option<Vec<f32>>) -> Option<Vec<f32>> {
     right.filter(|right| right != left)
 }
 
-fn decode(bytes: &[u8]) -> Result<(u32, SoundData), Refused> {
+fn decode(bytes: &[u8]) -> Result<(u32, Prepared), Refused> {
     let audio = fq_media::read(bytes)?;
     let sample_rate = audio.sample_rate;
     Ok((sample_rate, prepare(audio).ok_or(Refused::Empty)?))
 }
 
-fn prepare(audio: Audio) -> Option<SoundData> {
+fn prepare(audio: Audio) -> Option<Prepared> {
     let right = other_side(&audio.left, audio.right);
-    sampler::prepare(audio.sample_rate, audio.left, right)
+    let data = sampler::prepare(audio.sample_rate, audio.left, right)?;
+    let whole = data.levels().first()?;
+    let peaks = Arc::new(Peaks::new(&whole.left, whole.right.as_deref()));
+    Some(Prepared { data, peaks })
 }
 
 fn not_kept(error: &io::Error) -> String {
@@ -801,10 +827,10 @@ mod tests {
                 panic!("it was asked for a sampler")
             };
             for data in [added, opened] {
-                for level in data.levels() {
+                for level in data.data.levels() {
                     assert_eq!(level.right.is_some(), is_stereo);
                 }
-                assert_eq!(data.frames(), 1_000);
+                assert_eq!(data.data.frames(), 1_000);
             }
         }
         project.close().unwrap();
