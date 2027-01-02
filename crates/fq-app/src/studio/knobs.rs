@@ -98,6 +98,7 @@ impl FromKeyboard {
     fn share(&self) {
         let button = matches!(self.waiting, Some(Wanted::Button(_)));
         self.taken.set(self.links.codes(), button);
+        self.taken.set_linking(self.waiting.is_some());
     }
 
     /// What the MIDI thread should call.

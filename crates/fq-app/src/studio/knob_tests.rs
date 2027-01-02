@@ -789,3 +789,45 @@ fn the_list_fits_the_smallest_window_and_has_pages() {
     assert!(shown(&midi, window.controls(0)[2]));
     assert_eq!(window.rows(&midi.t.studio.tree).len(), 5);
 }
+
+/// How loud a note on the piano is, after the level has had time to glide.
+fn loudness_of_a_note(midi: &mut Midi) -> f32 {
+    midi.down_on(PIANO, 0, 60, 100);
+    midi.t.wait(STEP);
+    let peak = midi.t.listen(4_096);
+    midi.up_on(PIANO, 0, 60);
+    midi.t.wait(8 * STEP);
+    peak
+}
+
+#[test]
+fn connecting_a_volume_or_expression_pedal_does_not_leave_the_track_quiet() {
+    for controller in [7, 11] {
+        // One that has not moved, and one that was used to turn the track down first.
+        // And one that sends a single message, as a button does.
+        for (used, values) in [
+            (false, &[0, 40, 80][..]),
+            (true, &[0, 40, 80]),
+            (false, &[1]),
+        ] {
+            let mut midi = Midi::new();
+            let usual = loudness_of_a_note(&mut midi);
+            if used {
+                midi.control_on(PIANO, controller, 0);
+                midi.t.wait(STEP);
+                assert!(loudness_of_a_note(&mut midi) < usual / 4.0);
+            }
+            midi.t.studio.connect_knob(cutoff());
+            for &value in values {
+                midi.control_on(PIANO, controller, value);
+                midi.t.studio.update();
+                midi.t.wait(STEP);
+            }
+            let after = loudness_of_a_note(&mut midi);
+            assert!(
+                after > usual / 2.0,
+                "{controller} {values:?}: {after} {usual}"
+            );
+        }
+    }
+}

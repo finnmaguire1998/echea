@@ -145,6 +145,8 @@ pub struct Router {
 pub fn queues() -> (Router, Vec<LiveKeeper>, Shared) {
     let (senders, keepers) = live_queues(SLOTS);
     let shared = Shared::default();
+    // On macOS the first lock of a `Mutex` takes memory, which the MIDI thread must not.
+    drop(shared.lock());
     let router = Router {
         senders,
         shared: Arc::clone(&shared),

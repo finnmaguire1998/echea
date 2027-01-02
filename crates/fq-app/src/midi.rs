@@ -130,6 +130,43 @@ impl Translator {
     }
 }
 
+/// The volume and expression pedals, which move the level of a track.
+const LEVEL_CONTROLS: [u8; 2] = [7, 11];
+
+/// The level controls that are below full, each with the message that puts it back. A place
+/// with no code is free. It does not allocate.
+#[derive(Default)]
+struct Lowered([(u64, Option<MidiMessage>); 32]);
+
+impl Lowered {
+    fn note(&mut self, code: u64, value: u8, message: MidiMessage) {
+        let MidiMessage::ControlChange {
+            channel,
+            controller,
+            ..
+        } = message
+        else {
+            return;
+        };
+        let full = (value < 127).then_some(MidiMessage::ControlChange {
+            channel,
+            controller,
+            value: 127,
+        });
+        self.forget(code);
+        if full.is_some()
+            && let Some(free) = self.0.iter_mut().find(|(other, _)| *other == 0)
+        {
+            *free = (code, full);
+        }
+    }
+
+    fn forget(&mut self, code: u64) -> Option<MidiMessage> {
+        let place = self.0.iter_mut().find(|(other, _)| *other == code)?;
+        std::mem::take(place).1
+    }
+}
+
 /// What to give to `MidiInput::start`. It is real-time safe. Notes are played as `shared`
 /// says, and go to the engine with the loudness that `touch` gives them, which is a place in
 /// [`Touch::ALL`]. Knobs and buttons go to `heard`, and what is in `taken` goes nowhere else.
@@ -141,12 +178,25 @@ pub fn receiver(
     taken: Arc<Taken>,
 ) -> MidiFn {
     let mut translator = Translator::new(shared);
-    Box::new(move |event| {
+    let mut lowered = Lowered::default();
+    Box::new(move |mut event| {
         // If there is no room, the window is far behind, and a later turn will tell it.
         if let Some(turned) = knobs::turned(event) {
             let _ = heard.push(Heard::Turned(turned));
-            if taken.holds(turned.knob.button()) {
+            let button = turned.knob.button();
+            let level = LEVEL_CONTROLS.contains(&turned.knob.controller);
+            if taken.holds(button) {
+                // A control that lowered the level before it was linked would leave the
+                // track there, so it is put back to full, once.
+                let Some(full) = lowered.forget(button.code()) else {
+                    return;
+                };
+                event.message = full;
+            } else if level && taken.is_linking() {
+                // It may be the control that is about to be linked.
                 return;
+            } else if level {
+                lowered.note(button.code(), turned.value, event.message);
             }
         }
         // Letting go of a key still ends a note that was held before it became a button.

@@ -217,6 +217,8 @@ pub struct Taken {
     codes: [AtomicU64; MOST_TAKEN],
     /// A button is waited for, so no key plays.
     waiting: AtomicBool,
+    /// A knob or a button is waited for, so no control moves a track's level.
+    linking: AtomicBool,
 }
 
 impl Default for Taken {
@@ -224,6 +226,7 @@ impl Default for Taken {
         Self {
             codes: std::array::from_fn(|_| AtomicU64::new(0)),
             waiting: AtomicBool::new(false),
+            linking: AtomicBool::new(false),
         }
     }
 }
@@ -242,6 +245,15 @@ impl Taken {
         let code = button.code();
         let mut codes = self.codes.iter();
         codes.any(|slot| slot.load(Ordering::Relaxed) == code)
+    }
+
+    pub fn set_linking(&self, linking: bool) {
+        self.linking.store(linking, Ordering::Relaxed);
+    }
+
+    /// Real-time safe.
+    pub fn is_linking(&self) -> bool {
+        self.linking.load(Ordering::Relaxed)
     }
 
     /// Real-time safe.
