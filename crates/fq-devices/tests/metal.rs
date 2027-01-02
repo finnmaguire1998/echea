@@ -1,6 +1,7 @@
 //! Checks that Metal moves a sound by the hertz that it says, follows the notes, never grows
 //! without end, and cannot harm the audio thread.
 
+#[allow(dead_code)]
 mod common;
 
 use common::{RATE, RATES, Sound, check_safety, db, noise, prepare, run, set, sine, size_of};
@@ -228,4 +229,17 @@ fn sweeping_the_pitch_and_the_switches_does_not_click() {
     let steps = out.0.windows(2).map(|pair| (pair[1] - pair[0]).abs());
     // The fastest that the sound can be is 0.5 at 600 Hz, which moves by 0.04 a sample.
     assert!(steps.fold(0.0, f32::max) < 0.06);
+}
+
+#[test]
+fn the_repeats_die_away_to_nothing_at_all() {
+    let mut sound = (noise(12 * 48_000, 1), noise(12 * 48_000, 2));
+    sound.0[4_800..].fill(0.0);
+    sound.1[4_800..].fill(0.0);
+    for what in [0.0, SHIFT] {
+        let values = [(WHAT, what), (ECHO, 85.0), (ECHO_TIME, 20.0), (MIX, 100.0)];
+        let out = play(&values, &sound, RATE);
+        let gone = |side: &[f32]| side[11 * 48_000..].iter().all(|s| *s == 0.0);
+        assert!(gone(&out.0) && gone(&out.1), "{what}");
+    }
 }

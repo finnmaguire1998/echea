@@ -381,6 +381,10 @@ impl Timed<CONTROLS> for Sound {
                 let shifted = first * cos - way * second * sin;
                 let out = ring + shift * (shifted - ring);
                 made[side] = out.clamp(-1e30, 1e30) as f32;
+                // Too quiet to hear. WebAssembly would slow down working with it.
+                if made[side].abs() < 1e-15 {
+                    made[side] = 0.0;
+                }
             }
             self.memory.write(made);
             if mix > 0.0 {

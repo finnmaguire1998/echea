@@ -1,6 +1,7 @@
 //! Checks that Pulse dips and moves the level in time with the song, never clicks, and cannot
 //! harm the audio thread.
 
+#[allow(dead_code)]
 mod common;
 
 use common::{RATE, Sound, check_safety, noise, play_from, prepare, run, sine};

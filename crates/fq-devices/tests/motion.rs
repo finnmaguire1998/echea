@@ -1,6 +1,7 @@
 //! Checks that Motion moves the sound as its mode says, leaves what it should alone, never
 //! clicks, and cannot harm the audio thread.
 
+#[allow(dead_code)]
 mod common;
 
 use common::{RATE, Sound, check_safety, noise, play_from, prepare, run, set, sine};
@@ -187,4 +188,27 @@ fn below_the_bass_setting_the_level_stays() {
         }
     }
     println!("at most {most} dB");
+}
+
+#[test]
+fn one_enormous_sample_does_not_silence_it() {
+    let tone = sine(3 * 48_000, 440.0, RATE);
+    let mut sound = (tone.clone(), tone);
+    (sound.0[100], sound.1[100]) = (f32::MAX, f32::MAX);
+    for mode in MODES {
+        let out = play(&[(MODE, mode), (BASS, 20.0), (FEEDBACK, 50.0)], &sound);
+        assert!(rms(&out.0[2 * 48_000..]) > 0.1, "{mode}");
+    }
+}
+
+#[test]
+fn the_repeats_die_away_to_nothing_at_all() {
+    let mut sound = (noise(12 * 48_000, 1), noise(12 * 48_000, 2));
+    sound.0[4_800..].fill(0.0);
+    sound.1[4_800..].fill(0.0);
+    for mode in MODES {
+        let out = play(&[(MODE, mode), (FEEDBACK, 90.0), (MIX, 100.0)], &sound);
+        let tiny = |side: &[f32]| side[11 * 48_000..].iter().all(|s| *s == 0.0);
+        assert!(tiny(&out.0) && tiny(&out.1), "{mode}");
+    }
 }

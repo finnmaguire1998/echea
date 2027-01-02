@@ -495,14 +495,16 @@ impl Timed<CONTROLS> for Sound {
                 self.splits.iter_mut().for_each(|split| split.set(hertz));
             }
             let dry = [*left, *right];
+            // Far past anything heard, yet small enough for the sums below to stay finite.
+            let limited = dry.map(|side| side.clamp(-1e30, 1e30));
             let mut low = [0.0; 2];
-            let mut high = dry;
+            let mut high = limited;
             // Nothing runs while the bass is not left alone.
             if split > 0.0 {
                 for (side, filters) in self.splits.iter_mut().enumerate() {
                     let [lows, highs] = filters.next(dry[side]);
                     low[side] = split * lows;
-                    high[side] = dry[side] + split * (highs - dry[side]);
+                    high[side] = limited[side] + split * (highs - limited[side]);
                 }
             }
             let wet = self.effect(high, turn, depth, width);
@@ -510,7 +512,9 @@ impl Timed<CONTROLS> for Sound {
             let heard = self.heard as f32;
             for side in 0..2 {
                 // It fades with the mode, so that what goes round never stops short.
-                self.back[side] = (wet[side] * feedback * heard).clamp(-16.0, 16.0);
+                let back = (wet[side] * feedback * heard).clamp(-16.0, 16.0);
+                // Too quiet to hear. WebAssembly would slow down working with it.
+                self.back[side] = if back.abs() < 1e-15 { 0.0 } else { back };
             }
             // The split turns the sound a little, so it only comes in with Mix.
             let joined = (mix * 20.0).min(1.0);
