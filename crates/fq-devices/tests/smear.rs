@@ -173,11 +173,12 @@ fn cents(values: &[(ParameterId, f32)], hertz: f64) -> f64 {
 
 #[test]
 fn a_held_tone_stays_at_its_pitch() {
-    // At the first five, the two chains nearly cancel at one Spread or another.
-    const TONES: [f64; 10] = [
-        80.0, 307.0, 382.0, 419.0, 495.0, 110.0, 440.0, 1_000.0, 2_088.0, 3_000.0,
+    // At all but the last five, the two chains nearly cancel at one Spread or another.
+    const TONES: [f64; 13] = [
+        80.0, 307.0, 382.0, 419.0, 495.0, 631.3, 637.5, 1_018.1, 110.0, 440.0, 1_000.0, 2_088.0,
+        3_000.0,
     ];
-    let settings = [20.0, 400.0, 1_500.0]
+    let settings = [20.0, 400.0, 1_100.0, 1_500.0]
         .into_iter()
         .flat_map(|spread| [0.0, 100.0].map(|width| (spread, width)));
     thread::scope(|scope| {

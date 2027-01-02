@@ -44,15 +44,13 @@ const SHORTEST: f64 = 0.05;
 const UNEVEN: [[f64; 4]; CHAINS] = [[1.0, 1.05, 0.96, 1.02], [1.06, 0.95, 1.03, 0.97]];
 /// The second chain at most, next to a whole. Less than half of the energy, so that little is
 /// lost when both speakers are added together.
-const WIDEST: f32 = 0.55;
+const WIDEST: f32 = 0.45;
 /// How many of the longest delays drift, and how far at most.
 ///
-/// One delay bends a tone by at most half of this, times `TAU`, times how often it goes round
-/// each second, times `(1 + GAIN) / (1 - GAIN)`. Where the two chains nearly cancel, at the
-/// full Width, that counts up to three times for the first and twice for the second. With
-/// these numbers, all of it together is 4.7 cents.
+/// Where the two chains nearly cancel, at the full Width, a tone bends several times as far as
+/// in either of them. So these are small, and found by measuring.
 const DRIFTING: usize = 2;
-const DRIFT_MS: f32 = 0.3;
+const DRIFT_MS: f32 = 0.18;
 /// How long Movement takes to get to a new value. Any faster would bend the pitch.
 const DRIFT_SECONDS: f32 = 2.0;
 /// Whatever moves slowly is worked out once for this many samples.
