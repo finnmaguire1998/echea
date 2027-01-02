@@ -587,6 +587,7 @@ fn the_tools_sit_beside_expand() {
         length,
         grid,
         draw,
+        draw_movement,
         snap,
         quantise,
         reshape,
@@ -594,19 +595,31 @@ fn the_tools_sit_beside_expand() {
         expand,
         ..
     } = t.studio.ids;
-    let tools = [length, grid, draw, snap, quantise, reshape, note_menu];
+    let tools = [
+        length,
+        grid,
+        draw,
+        draw_movement,
+        snap,
+        quantise,
+        reshape,
+        note_menu,
+    ];
     // There is something to quantise.
     t.click(60, 0);
     for (size, expands) in [((1280.0, 800.0), true), (SMALLEST, false)] {
         t.resize(size);
         let rect = |id| t.studio.tree.rect(id);
-        // The smallest window has no room for Reshape beside the tabs, so it is in More.
+        // The smallest window has no room for Draw movement and Reshape beside the tabs, so
+        // they are in More.
         let mut shown = tools.to_vec();
-        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 28.0];
+        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 28.0, 70.0, 72.0, 28.0];
         if !expands {
-            shown.remove(5);
-            widths.remove(5);
-            assert!(!t.is_visible(reshape));
+            for place in [6, 3] {
+                shown.remove(place);
+                widths.remove(place);
+            }
+            assert!(!t.is_visible(reshape) && !t.is_visible(draw_movement));
         }
         assert_eq!(
             shown.iter().map(|id| rect(*id).w).collect::<Vec<_>>(),
@@ -644,32 +657,35 @@ fn the_tools_sit_beside_expand() {
         (close, 316.0),
         (usual, 394.0),
         (usual, 474.0),
+        (usual, 510.0),
     ]
     .map(width);
-    let [one, two, three, four, five, six, all] = widths;
-    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6].map(|i| &shown[i..=i] == "x");
+    let [one, two, three, four, five, six, seven, all] = widths;
+    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6, 7].map(|i| &shown[i..=i] == "x");
     for (width, shown) in [
-        (all, "xxxxxxx"),
-        (all - 1.0, "xxxxx.x"),
-        (six, "xxxxx.x"),
-        (six - 1.0, "xxxx..x"),
-        (five, "xxxx..x"),
-        (five - 1.0, "xxxx..."),
-        (four, "xxxx..."),
-        (four - 1.0, "xxx...."),
-        (three, "xxx...."),
-        (three - 1.0, "xx....."),
-        (two, "xx....."),
-        (two - 1.0, "x......"),
-        (one, "x......"),
-        (one - 1.0, "......."),
-        (all, "xxxxxxx"),
+        (all, "xxxxxxxx"),
+        (all - 1.0, "xxx.xxxx"),
+        (seven, "xxx.xxxx"),
+        (seven - 1.0, "xxx.xx.x"),
+        (six, "xxx.xx.x"),
+        (six - 1.0, "xxx.x..x"),
+        (five, "xxx.x..x"),
+        (five - 1.0, "xxx.x..."),
+        (four, "xxx.x..."),
+        (four - 1.0, "xxx....."),
+        (three, "xxx....."),
+        (three - 1.0, "xx......"),
+        (two, "xx......"),
+        (two - 1.0, "x......."),
+        (one, "x......."),
+        (one - 1.0, "........"),
+        (all, "xxxxxxxx"),
     ] {
         let shown = shows(shown);
         t.resize((width, 420.0));
         assert_eq!(tools.map(|id| t.is_visible(id)), shown, "{width}");
         let menu = t.studio.tree.get::<MenuButton>(note_menu).unwrap();
-        let items = NoteAction::ALL.len() + usize::from(!shown[4]) + usize::from(!shown[5]);
+        let items = NoteAction::ALL.len() + usize::from(!shown[5]) + usize::from(!shown[6]);
         // And the four for Timing and the four for a MIDI keyboard's touch.
         assert_eq!(menu.items().len(), items + 8, "{width}");
     }
@@ -1279,6 +1295,7 @@ fn tab_visits_everything_in_order() {
         tabs,
         grid,
         draw,
+        draw_movement,
         snap,
         quantise,
         reshape,
@@ -1335,6 +1352,7 @@ fn tab_visits_everything_in_order() {
         length,
         grid,
         draw,
+        draw_movement,
         snap,
         quantise,
         reshape,

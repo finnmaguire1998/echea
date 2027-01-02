@@ -284,6 +284,7 @@ fn check_every_button(t: &mut Test) {
     left_out.extend([panel.melody.shortest, panel.melody.longest]);
     left_out.push(panel.melody.dice);
     left_out.extend([panel.follow.outline, panel.follow.each]);
+    left_out.extend([t.studio.movement_bar.kind, t.studio.movement_bar.done]);
     let movements = &panel.movements;
     left_out.extend([movements.what, movements.shape]);
     left_out.extend([movements.speed, movements.triplet]);

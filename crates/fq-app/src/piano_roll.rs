@@ -52,6 +52,7 @@ mod in_key;
 mod keyboard;
 mod lane_keys;
 mod lower_lane;
+mod movement;
 mod note_drag;
 mod paint;
 mod part_end;
@@ -65,6 +66,8 @@ mod widget;
 
 use keyboard::is_edit;
 use lower_lane::{bend_control, loudness_text};
+use movement::Movement;
+pub use movement::OPENS_ONE;
 use note_drag::{Taken, beneath, earliest, keep_apart};
 use paint::Look;
 pub use paint::{grid_lines, shape_numbers};
@@ -195,6 +198,11 @@ pub enum NoteAction {
     Join,
     /// Takes off how notes bend and change by themselves.
     ClearMoves,
+    /// Opens the chosen note to draw its movement, or closes it.
+    DrawMovement,
+    /// How one note moves, to give to others.
+    CopyMovement,
+    PasteMovement,
     /// Chosen notes are no longer heard, or are again if all of them are off.
     SwitchOff,
     OctaveUp,
@@ -219,7 +227,7 @@ pub enum NoteAction {
 
 impl NoteAction {
     /// What is always in the menu, in its order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::ChooseAll,
         Self::Cut,
         Self::Copy,
@@ -229,6 +237,9 @@ impl NoteAction {
         Self::SwitchOff,
         Self::Join,
         Self::ClearMoves,
+        Self::DrawMovement,
+        Self::CopyMovement,
+        Self::PasteMovement,
         Self::OctaveUp,
         Self::OctaveDown,
         Self::StretchLonger,
@@ -412,6 +423,14 @@ pub struct PianoRoll {
     bend_range: f32,
     /// A shape that is drawn for a tool.
     shape: ShapeDraw,
+    /// The note whose movement is being drawn.
+    movement: Option<Movement>,
+    /// Command is held while a point of it is dragged.
+    movement_free: bool,
+    /// Notes to play as they are at a point of their movement.
+    heard_moving: Vec<(u8, u8, [f32; 3])>,
+    /// The movements that were copied.
+    copied_movement: Option<NoteMoves>,
 }
 
 /// A scroll bar that is being dragged, and how far from its start it is held.
@@ -610,6 +629,10 @@ impl PianoRoll {
             bend_control: None,
             bend_range: 0.0,
             shape: ShapeDraw::default(),
+            movement: None,
+            movement_free: false,
+            heard_moving: Vec::new(),
+            copied_movement: None,
             ghosts: Vec::new(),
             crowding: Crowding::default(),
             marks_crowded: true,
@@ -635,6 +658,7 @@ impl PianoRoll {
             return;
         }
         self.cancel_drag();
+        self.close_movement();
         self.lane_place = None;
         let new = View {
             rows: self.rows,
@@ -688,6 +712,7 @@ impl PianoRoll {
         let (shows_lane, lane) = (self.shows_lane, self.lane);
         let marks = self.marks_crowded;
         let copied = std::mem::take(&mut self.copied);
+        let copied_movement = self.copied_movement.take();
         let copied_moves = std::mem::take(&mut self.copied_moves);
         let mut playing = std::mem::take(&mut self.playing);
         playing.forget();
@@ -696,6 +721,7 @@ impl PianoRoll {
         (self.snap, self.draws) = (snap, draws);
         (self.copied, self.shows_lane, self.lane) = (copied, shows_lane, lane);
         self.copied_moves = copied_moves;
+        self.copied_movement = copied_movement;
         self.marks_crowded = marks;
         self.set_grid(grid);
         self.auto = auto;
@@ -789,6 +815,7 @@ impl PianoRoll {
             let ids: BTreeSet<_> = self.reachable().map(|(id, _)| *id).collect();
             self.chosen.retain(|id| ids.contains(id));
         }
+        self.follow_movement();
     }
 
     /// Shows other rows, if the instrument has them, from where they begin.

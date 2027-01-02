@@ -635,6 +635,8 @@ enum Message {
     Preview {
         pitch: u8,
         velocity: u8,
+        /// Where the note's own controls are held.
+        moved: [f32; 3],
     },
     /// Takes the place of any other.
     Phrase(Phrasing),
@@ -774,9 +776,28 @@ impl PlayerControls {
     /// Plays one short note, whether or not the pattern is playing. It replaces
     /// the last preview.
     pub fn preview(&mut self, pitch: u8, velocity: u8) -> Result<(), PlayerBusy> {
+        self.preview_moving(pitch, velocity, [0.0; 3])
+    }
+
+    /// As [`preview`](Self::preview), with the note held at these values of its own
+    /// controls, in the order of [`NoteControl::ALL`].
+    pub fn preview_moving(
+        &mut self,
+        pitch: u8,
+        velocity: u8,
+        moved: [f32; 3],
+    ) -> Result<(), PlayerBusy> {
+        let mut held = [0.0; 3];
+        for ((held, moved), control) in held.iter_mut().zip(moved).zip(NoteControl::ALL) {
+            let values = control.values();
+            if !moved.is_nan() {
+                *held = moved.clamp(*values.start(), *values.end());
+            }
+        }
         self.send_now(Message::Preview {
             pitch: pitch.min(127),
             velocity: velocity.min(127),
+            moved: held,
         })
     }
 
@@ -1324,8 +1345,12 @@ impl Player {
                 } => self.play(from, sounding, count, clicks, rest),
                 Message::Join => self.join(rest),
                 Message::Stop => self.stop(rest),
-                Message::Preview { pitch, velocity } => {
-                    self.start_preview(pitch, velocity, rest);
+                Message::Preview {
+                    pitch,
+                    velocity,
+                    moved,
+                } => {
+                    self.start_preview(pitch, velocity, moved, rest);
                 }
                 Message::Phrase(phrase) => {
                     self.end_phrase(rest);
@@ -1962,12 +1987,25 @@ impl Player {
         }
     }
 
-    fn start_preview(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) {
+    fn start_preview(&mut self, pitch: u8, velocity: u8, moved: [f32; 3], rest: &mut Rest<'_>) {
         self.end_preview(rest);
+        let key = self.start_note(pitch, velocity, rest);
         self.preview = Some(Preview {
-            key: self.start_note(pitch, velocity, rest),
+            key,
             samples_left: self.preview_samples,
         });
+        for (control, value) in NoteControl::ALL.into_iter().zip(moved) {
+            if value != 0.0 {
+                let event = DeviceEvent::MoveNote {
+                    key,
+                    control,
+                    from: value,
+                    to: value,
+                    samples: 0.0,
+                };
+                self.add(event, rest);
+            }
+        }
     }
 
     fn end_preview(&mut self, rest: &mut Rest<'_>) {
@@ -3723,6 +3761,33 @@ mod tests {
         assert_eq!(notes, [(60, 0, None), (72, 0, None)]);
         let wheel = |(_, event): &(_, _)| matches!(event, DeviceEvent::Wheel { .. });
         assert!(recording.events().iter().any(wheel));
+    }
+
+    #[test]
+    fn a_preview_is_held_where_its_note_has_moved_to() {
+        let mut recording = Recording::new(Vec::new());
+        let moved = [1.5, 0.0, -9.0];
+        recording.controls.preview_moving(60, 100, moved).unwrap();
+        recording.block(64);
+        let events = recording.events();
+        let DeviceEvent::NoteOn { key, .. } = events[0].1 else {
+            panic!("{events:?}");
+        };
+        // Nothing for what is at rest, and nothing past the furthest.
+        let held = |control, value| DeviceEvent::MoveNote {
+            key,
+            control,
+            from: value,
+            to: value,
+            samples: 0.0,
+        };
+        assert_eq!(
+            events[1..],
+            [
+                (0, held(NoteControl::Pitch, 1.5)),
+                (0, held(NoteControl::Loudness, -1.0)),
+            ]
+        );
     }
 
     #[test]

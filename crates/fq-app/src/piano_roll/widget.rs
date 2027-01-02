@@ -38,6 +38,11 @@ impl Widget for PianoRoll {
                 Handled::No
             };
         }
+        if let Some(handled) = self.movement_event(ctx.size(), event) {
+            ctx.request_focus();
+            ctx.redraw();
+            return handled;
+        }
         if let Some(handled) = self.shape_event(ctx.size(), event) {
             ctx.request_focus();
             ctx.redraw();
@@ -305,6 +310,7 @@ impl Widget for PianoRoll {
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
         }
+        self.paint_movement(grid, ctx.shows_ring(), theme, scene);
         self.paint_shape(grid, theme, scene);
         scene.pop_clip();
         self.paint_lane(lane, right, theme, scene);
@@ -316,7 +322,7 @@ impl Widget for PianoRoll {
             scene.fill(edge, 0.0, theme.field_edge());
         }
         self.paint_lane_place(lane, theme, scene);
-        if ctx.shows_ring() && self.lane_place().is_none() {
+        if ctx.shows_ring() && self.lane_place().is_none() && self.movement.is_none() {
             let step = self.tick..self.tick + self.grid.ticks();
             let here = self.area(roll, self.pitch, step);
             // Room for the whole ring at the edges, but only if the step shows.
@@ -401,6 +407,11 @@ impl Widget for PianoRoll {
         node.set_description(
             "Arrow keys move around the grid. Enter adds or removes a note. Space plays and stops.",
         );
+        if let Some(words) = self.movement_words() {
+            node.set_value(words);
+            node.add_action(accesskit::Action::Focus);
+            return;
+        }
         node.set_value(format!(
             "{}, bar {}, step {}, {}",
             self.rows

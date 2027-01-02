@@ -24,6 +24,14 @@ impl PianoRoll {
                 .target_moves()
                 .iter()
                 .any(|(_, moves)| moves.count() > 0),
+            NoteAction::DrawMovement => self.movement.is_some() || self.note_to_open().is_some(),
+            NoteAction::CopyMovement => matches!(
+                self.target_moves()[..],
+                [(_, ref moves)] if moves.count() > 0 && self.targets().len() == 1
+            ),
+            NoteAction::PasteMovement => {
+                self.copied_movement.is_some() && !self.is_drums() && self.has_target()
+            }
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
             NoteAction::OpenUp => {
@@ -128,6 +136,18 @@ impl PianoRoll {
                     self.commands.extend(kinds.map(clear));
                 }
             }
+            NoteAction::DrawMovement => {
+                if self.movement.is_some() {
+                    self.close_movement();
+                } else {
+                    self.open_movement();
+                }
+            }
+            NoteAction::CopyMovement => {
+                let moves = self.target_moves().into_iter().next();
+                self.copied_movement = moves.map(|(_, moves)| NoteMoves::clone(&moves));
+            }
+            NoteAction::PasteMovement => self.paste_movement(),
             NoteAction::OctaveUp => self.nudge_octave(true),
             NoteAction::OctaveDown => self.nudge_octave(false),
             NoteAction::Fit => self.fit(),
@@ -139,6 +159,32 @@ impl PianoRoll {
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
             // The studio does this.
             NoteAction::Reshape => {}
+        }
+    }
+
+    /// Gives the target notes the movement that was copied, in place of their own.
+    fn paste_movement(&mut self) {
+        let Some(copied) = self.copied_movement.clone() else {
+            return;
+        };
+        let targets = self.targets();
+        let stored = |id: &NoteId| self.moves.get(id).map_or(0, |moves| moves.count());
+        let old: usize = targets.iter().map(|(id, _)| stored(id)).sum();
+        if (copied.count() * targets.len()).saturating_sub(old) > self.spare_moves {
+            self.message = Some(FULL_OF_MOVES.into());
+            return;
+        }
+        for (id, _) in targets {
+            for kind in NoteMoveKind::ALL {
+                let points = copied.points(kind).to_vec();
+                let had = self
+                    .moves
+                    .get(&id)
+                    .map_or(&[][..], |moves| moves.points(kind));
+                if had != points {
+                    self.commands.push(Command::SetNoteMoves(id, kind, points));
+                }
+            }
         }
     }
 

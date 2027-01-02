@@ -1154,8 +1154,21 @@ impl Band {
 
     /// Plays one short note on this track.
     pub fn preview(&mut self, track: TrackId, pitch: u8, velocity: u8) -> Result<(), PlayerBusy> {
+        self.preview_moving(track, pitch, velocity, [0.0; 3])
+    }
+
+    /// As [`preview`](Self::preview), with the note held at these values of its own pitch,
+    /// brightness and loudness, as the engine takes them.
+    pub fn preview_moving(
+        &mut self,
+        track: TrackId,
+        pitch: u8,
+        velocity: u8,
+        moved: [f32; 3],
+    ) -> Result<(), PlayerBusy> {
         let member = self.member(track).filter(|member| !member.leaving);
-        member.ok_or(PlayerBusy)?.player.preview(pitch, velocity)
+        let player = &mut member.ok_or(PlayerBusy)?.player;
+        player.preview_moving(pitch, velocity, moved)
     }
 
     /// Starts or ends a live note on this track. The end of a note must go to the track that

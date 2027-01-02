@@ -1974,6 +1974,9 @@ fn more_shows_what_can_be_used() {
         Join,
         ToKey,
         ClearMoves,
+        // And so there is none to copy, and none was copied.
+        CopyMovement,
+        PasteMovement,
         OpenUp,
         // No lane shows.
         EditLane,
@@ -2007,6 +2010,9 @@ fn every_item_in_more_works_like_its_keys() {
             NoteAction::Join
             | NoteAction::ToKey
             | NoteAction::ClearMoves
+            | NoteAction::DrawMovement
+            | NoteAction::CopyMovement
+            | NoteAction::PasteMovement
             | NoteAction::StretchLonger
             | NoteAction::StretchShorter
             | NoteAction::EditLane
@@ -2030,6 +2036,9 @@ fn every_item_in_more_works_like_its_keys() {
                 | NoteAction::EditLane
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
+                | NoteAction::DrawMovement
+                | NoteAction::CopyMovement
+                | NoteAction::PasteMovement
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
         ) {
