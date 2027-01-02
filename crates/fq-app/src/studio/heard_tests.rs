@@ -177,7 +177,7 @@ fn the_buttons_work_by_mouse() {
 fn the_strip_fits_the_smallest_window() {
     let mut t = Test::new();
     t.play_something();
-    t.resize(crate::SMALLEST_WINDOW.into());
+    t.resize(crate::SMALLEST_WINDOW);
     t.run_heard();
     let strip = t.studio.tree.rect(t.studio.heard_strip.id());
     let [listen, add, close] = t.studio.heard_strip.buttons();
