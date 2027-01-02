@@ -266,6 +266,10 @@ pub enum ActionId {
     Solo,
     /// Forget the highest level in the Mixer.
     ClearPeak,
+    /// Show the effects on the whole song on the Sound tab.
+    ShowMain,
+    /// Turn all of the effects on the whole song off or on, to compare.
+    CompareMain,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
     /// How tall the chosen track's row is.
@@ -377,6 +381,8 @@ pub fn all() -> Vec<ActionId> {
         NotesWindow,
         SoundWindow,
         ClearPeak,
+        ShowMain,
+        CompareMain,
         Expand,
         ShowKeys,
         Instruments,
@@ -562,6 +568,8 @@ impl ActionId {
             Self::NotesWindow => "view.notes_window",
             Self::SoundWindow => "view.sound_window",
             Self::ClearPeak => "view.clear_peak",
+            Self::ShowMain => "view.main_effects",
+            Self::CompareMain => "song.compare_main",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
             Self::Instruments => "view.instruments",
@@ -766,6 +774,8 @@ impl ActionId {
             | Self::NotesWindow
             | Self::SoundWindow
             | Self::ClearPeak
+            | Self::ShowMain
+            | Self::CompareMain
             | Self::Expand
             | Self::ShowKeys
             | Self::Instruments
@@ -888,6 +898,8 @@ impl ActionId {
                 "separate second screen pop out detach float dock"
             }
             Self::ClearPeak => "meter reset loud clip",
+            Self::ShowMain => "bus whole song effects",
+            Self::CompareMain => "bypass before after whole song",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
             Self::Instruments => "panel browser sounds library presets",
@@ -1611,6 +1623,8 @@ mod tests {
             "view.notes_window",
             "view.sound_window",
             "view.clear_peak",
+            "view.main_effects",
+            "song.compare_main",
             "view.expand",
             "view.keys",
             "view.instruments",

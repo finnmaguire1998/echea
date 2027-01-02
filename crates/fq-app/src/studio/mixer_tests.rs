@@ -316,7 +316,11 @@ fn tab_goes_through_the_chosen_strip_and_then_main() {
     let strip = t.strip(1);
     let main = t.studio.mixer.main();
     let [add, pan, mute] = [strip.effects.add, strip.pan, strip.mute];
-    for id in [add, pan, mute, strip.solo, strip.fader, main.fader] {
+    let chosen = [add, pan, mute, strip.solo, strip.fader];
+    for id in chosen
+        .into_iter()
+        .chain([main.name, main.compare, main.fader])
+    {
         t.key(Key::Tab);
         assert_eq!(t.focused(), Some(id));
     }

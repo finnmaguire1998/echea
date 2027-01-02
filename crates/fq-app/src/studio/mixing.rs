@@ -10,6 +10,8 @@ use crate::{
     track_list::{Request as Asked, short_name},
 };
 
+pub(super) const NOTHING_ON_MAIN: &str = "Main has no effects yet.";
+
 impl<O: Output> Studio<O> {
     pub(super) fn follow_mixer(&mut self, asked: Request, event: &Event, text: &mut TextSystem) {
         match asked {
@@ -34,7 +36,10 @@ impl<O: Output> Studio<O> {
             Request::Pan(place, pan) => self.set_pan(place, pan),
             Request::MainVolume(volume_db) => self.set_main_volume(volume_db),
             Request::ChooseMain => self.choose_main(),
-            Request::CompareMain => self.compare_main(event, text),
+            Request::CompareMain => {
+                self.compare_main();
+                self.free_space(event, text);
+            }
             Request::ClearPeak => {
                 self.mixer.clear_peak(&mut self.tree);
                 self.free_space(event, text);
@@ -67,8 +72,18 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Whether there are effects on the whole song to turn off, or to turn on again.
+    pub(super) fn can_compare_main(&self) -> bool {
+        let song = self.song();
+        !song.main_effects_on() || song.main_effects().next().is_some()
+    }
+
     /// Lets the sound pass all of the effects on the whole song, or go through them again.
-    pub(super) fn compare_main(&mut self, event: &Event, text: &mut TextSystem) {
+    pub(super) fn compare_main(&mut self) {
+        if !self.can_compare_main() {
+            self.note_message = Some(NOTHING_ON_MAIN.into());
+            return;
+        }
         let on = !self.song().main_effects_on();
         self.history.end_step();
         self.change_sound(vec![Command::SwitchMainEffects(on)]);
@@ -78,7 +93,6 @@ impl<O: Output> Studio<O> {
             false => "All of Main's effects are off, to compare.",
         };
         self.note_message = Some(message.into());
-        self.free_space(event, text);
     }
 
     pub(super) fn set_main_volume(&mut self, volume_db: f32) {

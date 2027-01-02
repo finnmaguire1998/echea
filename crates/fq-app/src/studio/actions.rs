@@ -519,6 +519,11 @@ impl<O: Output> Studio<O> {
                 );
             }
             ActionId::ClearPeak => "Clear the peak",
+            ActionId::ShowMain => "Show Main's effects",
+            ActionId::CompareMain => {
+                let on = self.song().main_effects_on();
+                return either(!on, "Turn Main's effects on", "Turn Main's effects off");
+            }
             ActionId::Solo => {
                 let soloed = self.solo.contains(&self.tracks.chosen);
                 return either(soloed, "Stop soloing the track", "Solo the track");
@@ -719,6 +724,7 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::CompareMain => (self.can_compare_main(), mixing::NOTHING_ON_MAIN),
             ActionId::RubOut => (
                 self.live.rub.is_on() || self.sound.is_playing(),
                 "Play the song first.",
@@ -828,6 +834,8 @@ impl<O: Output> Studio<O> {
                 self.may_become(Track::RECORDED),
                 "This track has notes for drums.",
             ),
+            // Choosing it goes back to the chosen track first, which says then whether it can.
+            ActionId::Preset(_) if self.sound_panel.shows_main() => return None,
             ActionId::Preset(id) => (
                 self.sound_panel.has_preset(id),
                 if KITS.iter().any(|kit| kit.id == id) {
@@ -1062,6 +1070,8 @@ impl<O: Output> Studio<O> {
             });
         }
         match self.mixer.respond(id, action) {
+            Some(Request::ChooseMain) => return Some(ActionId::ShowMain),
+            Some(Request::CompareMain) => return Some(ActionId::CompareMain),
             Some(Request::Mute(_)) => return Some(ActionId::MuteTrack),
             Some(Request::Solo(_)) => return Some(ActionId::Solo),
             Some(Request::Effect(place, asked)) => {
@@ -1339,6 +1349,10 @@ impl<O: Output> Studio<O> {
             self.change_effects(asked, None, text);
             return true;
         }
+        // A sound, and the instrument itself, are the chosen track's.
+        if matches!(action, ActionId::Preset(_) | ActionId::ShowInstrument) {
+            self.leave_main();
+        }
         let explains = matches!(
             action,
             // Undo also ends a drag or a name that is being typed.
@@ -1482,6 +1496,8 @@ impl<O: Output> Studio<O> {
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
+            ActionId::ShowMain => self.choose_main(),
+            ActionId::CompareMain => self.compare_main(),
             ActionId::Expand => {
                 let expanded = self.shell().is_expanded();
                 self.set_expanded(!expanded);
