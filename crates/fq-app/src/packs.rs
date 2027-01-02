@@ -30,6 +30,10 @@ const LIST_ADDRESS: &str =
 const FROM_A_PACK: u32 = 1 << 31;
 /// What a recorded instrument's two words are, unless its map says.
 const RECORDED: &str = "Recorded";
+/// What every recorded instrument is also found by.
+const ALSO: &str = "recorded instrument";
+/// And every texture, in the list of sounds and in "Find".
+const TEXTURE_ALSO: &str = "recorded instrument preset texture textures ambient atmosphere rain";
 
 pub const NEEDS_CONNECTION: &str = "The list of packs needs a connection to the internet.";
 pub const NOT_AVAILABLE: &str = "Not available yet.";
@@ -41,11 +45,12 @@ pub const NO_FOLDER: &str = "There is nowhere to keep sound packs.";
 
 /// The packs that are known without a list, in the order that they show, with their names
 /// and the first of their instruments, which tells a dropped file apart.
-const KNOWN: [(&str, &str, &str); 4] = [
+const KNOWN: [(&str, &str, &str); 5] = [
     ("orchestra", "Orchestra", "violins-long"),
     ("pianos-and-organs", "Pianos and organs", "grand-bright"),
     ("guitars-and-basses", "Guitars and basses", "guitar-nylon"),
     ("classic-synths", "Classic synths", "mini-bass"),
+    ("textures", "Textures", "long-tide"),
 ];
 
 /// The whole sections of the orchestra. Each plays a part of the keyboard with one of the
@@ -155,6 +160,7 @@ fn group_of(id: &str, group: &str) -> Category {
         "Woodwind" => Category::Woodwind,
         "Pluck" => Category::Pluck,
         "Bells" | "Mallets and bells" => Category::Bells,
+        "Texture" => Category::Texture,
         _ => Category::Effects,
     }
 }
@@ -291,7 +297,10 @@ fn playable(
             name: keep(name),
             category,
             about: keep(about),
-            also: "recorded instrument",
+            also: match category {
+                Category::Texture => TEXTURE_ALSO,
+                _ => ALSO,
+            },
         };
         let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
         seen.insert(item.id.0, item);
@@ -862,4 +871,23 @@ fn get(
     };
     let _ = fs::remove_file(to);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_texture_goes_to_textures_and_the_other_groups_stay() {
+        for (id, group, category) in [
+            ("wet-window", "Texture", Category::Texture),
+            ("long-tide", "Pad", Category::Pad),
+            ("siren", "Effects", Category::Effects),
+            ("riser", "Something new", Category::Effects),
+            ("ebass-finger", "Guitar", Category::Bass),
+            ("harp-folk", "Pluck", Category::Pluck),
+        ] {
+            assert_eq!(group_of(id, group), category, "{id} {group}");
+        }
+    }
 }
