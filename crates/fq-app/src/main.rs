@@ -437,12 +437,34 @@ impl App {
     /// other notes of a chord, wait for the display.
     fn show_change(&mut self) {
         self.changed = true;
-        // The leader draws the others with it.
-        if self.panes.iter().all(|pane| pane.next_draw.is_none())
-            && let Some(leader) = self.leader()
-        {
-            leader.window.request_redraw();
+        self.ask_to_draw(None);
+    }
+
+    /// Asks for a frame in each window that sets its own beat and is not waiting to draw,
+    /// apart from `but`. The leader draws the rest.
+    fn ask_to_draw(&mut self, but: Option<Place>) {
+        let with_leader = self.with_leader();
+        for pane in &self.panes {
+            let leads = pane.place == self.leader;
+            let own = leads || !with_leader.contains(&pane.place);
+            if own && pane.next_draw.is_none() && but != Some(pane.place) {
+                pane.window.request_redraw();
+            }
         }
+    }
+
+    /// The windows that the leader draws, with itself among them. It also takes the lead
+    /// from a window that has closed.
+    fn with_leader(&mut self) -> Vec<Place> {
+        if self.pane(self.leader).is_none() {
+            self.leader = Place::Main;
+        }
+        let screens: Vec<_> = self
+            .panes
+            .iter_mut()
+            .map(|pane| (pane.place, pane.frame_time()))
+            .collect();
+        windows::drawn_with(self.leader, &screens)
     }
 
     fn send(&mut self, event: &Event) {
@@ -652,23 +674,20 @@ impl App {
         }
     }
 
-    /// The window that sets when every window draws next. It is the main one, unless that
-    /// one could not be drawn the last time.
-    fn leader(&self) -> Option<&Pane> {
-        self.pane(self.leader).or(self.panes.first())
-    }
-
-    /// Draws the window that asked to be drawn. The leader draws the others straight after
-    /// itself, so that they all keep to the screen's beat, and only one of them waits for
-    /// the screen.
+    /// Draws the window that asked to be drawn. The leader draws those on screens with the
+    /// same rate straight after itself, so that they keep to the screen's beat and only one
+    /// of them waits for it. A window on a screen with another rate keeps its own beat.
+    ///
+    /// The leader is the main window, unless that one could not be drawn the last time.
     fn draw(&mut self, event_loop: &ActiveEventLoop, place: Place) {
-        if self.leader().is_none_or(|leader| leader.place != place) {
-            self.draw_one(event_loop, place, false, false);
+        let with_leader = self.with_leader();
+        if place != self.leader {
+            let own = !with_leader.contains(&place);
+            self.draw_one(event_loop, place, false, own);
             return;
         }
-        let places: Vec<Place> = self.panes.iter().map(|pane| pane.place).collect();
         let mut paced = false;
-        for place in places {
+        for place in with_leader {
             if self.draw_one(event_loop, place, true, !paced) && !paced {
                 (paced, self.leader) = (true, place);
             }
@@ -676,7 +695,7 @@ impl App {
     }
 
     /// Draws one of the windows, which may have closed meanwhile. `together` is whether
-    /// every window is being drawn, and `paces` whether this one is to set when they are
+    /// the leader is drawing it with others, and `paces` whether it is to set when it is
     /// drawn next. Says whether it was drawn.
     fn draw_one(
         &mut self,
@@ -696,9 +715,10 @@ impl App {
             self.panes.len() > 1 && !self.changed && (together && !paces || windows::is_fresh(age))
         });
         if painted.is_none() {
-            // Drawing them all together shows the change in the others too.
+            // Those drawn together show the change anyway.
             if self.studio.update() && !together {
-                self.show_change();
+                self.changed = true;
+                self.ask_to_draw(Some(place));
             }
             if self.studio.has_files_over() {
                 self.studio.move_files(self.files_at());

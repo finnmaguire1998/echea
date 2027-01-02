@@ -225,10 +225,40 @@ pub fn soonest(times: impl IntoIterator<Item = Option<Instant>>) -> Option<Insta
     times.into_iter().flatten().min()
 }
 
+/// Which windows the leader draws with itself: those whose screens show each frame for as
+/// long as the leader's does. The others have to draw at their own screen's rate. `screens`
+/// has every window with that time, if its screen says.
+pub fn drawn_with(leader: Place, screens: &[(Place, Option<Duration>)]) -> Vec<Place> {
+    let beat = screens.iter().find(|(place, _)| *place == leader);
+    let beat = beat.map(|(_, frame)| *frame);
+    let same = screens
+        .iter()
+        .filter(|(_, frame)| beat.is_none_or(|beat| *frame == beat));
+    same.map(|(place, _)| *place).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use fq_ui::tree::Modifiers;
+
+    #[test]
+    fn the_leader_draws_only_windows_on_screens_of_its_own_rate() {
+        let slow = Some(Duration::from_micros(16_667));
+        let fast = Some(Duration::from_micros(8_333));
+        let screens = [
+            (Place::Main, slow),
+            (Place::Notes, fast),
+            (Place::Mixer, slow),
+        ];
+        assert_eq!(
+            drawn_with(Place::Main, &screens),
+            [Place::Main, Place::Mixer]
+        );
+        assert_eq!(drawn_with(Place::Notes, &screens), [Place::Notes]);
+        // A leader that has gone leaves no beat to keep to.
+        assert_eq!(drawn_with(Place::Sound, &screens).len(), 3);
+    }
 
     #[test]
     fn points_from_the_mixers_window_are_in_its_area() {
