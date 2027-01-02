@@ -560,6 +560,33 @@ fn command_and_full_stop_stops_all_sound_at_the_welcome_and_at_a_stop() {
 }
 
 #[test]
+fn the_list_before_an_export_works_at_the_stop_that_shares_the_song() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.click(60, 0);
+    t.studio.change_info(0, |info| info.muted = true);
+    t.studio.refresh();
+    t.start_tour();
+    t.go_to_stop("Share it");
+    let open = |t: &Test| {
+        let root = t.studio.tree.root();
+        let shell = t.studio.tree.get::<crate::shell::Shell>(root).unwrap();
+        shell.is_check_open()
+    };
+    t.click_on(t.studio.ids.export);
+    assert!(open(&t));
+    // Escape closes the list, and not the tour.
+    t.key(Key::Escape);
+    assert!(!open(&t));
+    assert_eq!(t.heading(), "Share it");
+    t.click_on(t.studio.ids.export);
+    let [_, cancel, _] = t.studio.check_window.buttons();
+    t.click_on(cancel);
+    assert!(!open(&t));
+    assert_eq!(t.heading(), "Share it");
+}
+
+#[test]
 fn recording_can_be_started_where_the_record_button_is_outlined() {
     let mut t = Test::new();
     t.start_tour();

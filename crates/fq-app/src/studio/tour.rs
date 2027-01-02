@@ -290,7 +290,8 @@ impl<O: Output> Studio<O> {
     /// Starts at the first stop. Returns whether it did.
     pub(super) fn start_tour(&mut self, text: &mut TextSystem) -> bool {
         let shell = self.shell();
-        if shell.is_feedback_open() || shell.is_packs_open() || self.tree.is_dragging() {
+        let covered = shell.is_feedback_open() || shell.is_packs_open() || shell.is_check_open();
+        if covered || self.tree.is_dragging() {
             return false;
         }
         self.finish_renaming(true);
@@ -694,7 +695,10 @@ impl<O: Output> Studio<O> {
         }
         let welcome = self.tour.on.as_ref()?.at.is_none();
         let shell = self.shell();
-        let covered = shell.is_finder_open() || shell.is_feedback_open() || shell.is_packs_open();
+        let covered = shell.is_finder_open()
+            || shell.is_feedback_open()
+            || shell.is_packs_open()
+            || shell.is_check_open();
         // A menu takes every press until it closes, and a drag goes on wherever it goes.
         if covered || self.tree.popup().is_some() || self.tree.is_dragging() {
             return None;

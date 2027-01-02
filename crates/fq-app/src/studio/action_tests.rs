@@ -280,6 +280,9 @@ fn check_every_button(t: &mut Test) {
     // The card of the tour moves around the window, and does nothing to the song.
     let guide = t.studio.ids.guide;
     left_out.extend([guide.close, guide.back, guide.next, guide.other]);
+    // The list before an export is about what it found, and the actions have "Check the song".
+    left_out.extend(t.studio.check_window.buttons());
+    left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);

@@ -111,7 +111,7 @@ A ticket is closed when a pull request that meets all its acceptance criteria me
 | Measurements | Result, limit, commit, build, machine and number of runs | When the ticket sets a limit |
 | Not checked | Anything not tried or measured, or "Nothing" | Yes |
 | Notes for reviewers | Choices made, where to look first and effects on other work | Optional |
-| Checklist | Checks pass, commits signed off, documents updated, own changes read | Yes, all ticked unless it is a draft |
+| Checklist | Checks pass, commits signed off, documents updated, own changes read | Yes, all ticked unless it is a draft. "Checks pass" may stay unticked, because GitHub's `App` check shows it |
 
 Describe what someone can now do, not each file. Give evidence, not promises. Report failed runs and missed limits, and keep the description up to date as the review changes the work. Screenshots may be kept on a branch whose name starts `pictures/`.
 

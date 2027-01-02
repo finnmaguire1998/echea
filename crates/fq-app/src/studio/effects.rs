@@ -65,7 +65,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why these effects cannot all be added to a track, if they cannot.
-    fn no_room_on(&self, track: TrackId, effects: &[Effect]) -> Option<&'static str> {
+    pub(super) fn no_room_on(&self, track: TrackId, effects: &[Effect]) -> Option<&'static str> {
         let there = self.song().track(track).map_or(0, |t| t.effects().count());
         if there + effects.len() > Track::MOST_EFFECTS {
             return Some(FULL);
@@ -122,11 +122,19 @@ impl<O: Output> Studio<O> {
     }
 
     /// Why an effect cannot go on to another track, if it cannot.
-    fn send_refusal(&self, effect: &Effect, to: TrackId, copy: bool) -> Option<&'static str> {
+    pub(super) fn send_refusal(
+        &self,
+        effect: &Effect,
+        to: TrackId,
+        copy: bool,
+    ) -> Option<&'static str> {
         if copy {
             return self.no_room_on(to, std::slice::from_ref(effect));
         }
         // A move leaves the song with as many as before.
+        if Self::is_on_notes(effect) {
+            return self.no_room_on(to, std::slice::from_ref(effect));
+        }
         let there = self.song().track(to).map_or(0, |t| t.effects().count());
         (there >= Track::MOST_EFFECTS).then_some(FULL)
     }
@@ -162,7 +170,9 @@ impl<O: Output> Studio<O> {
         if !copy {
             // Before the add, so that a song full of Echoes has room for it.
             edits.push(Command::RemoveEffect(id));
-            self.sound_panel.choose(None);
+            if self.sound_panel.chosen() == Some(id) {
+                self.sound_panel.choose(None);
+            }
         }
         edits.push(Command::AddEffect(
             Chain::Track(to),
@@ -470,6 +480,8 @@ impl<O: Output> Studio<O> {
     fn show_copied(&mut self) {
         self.sound_panel.can_paste = !self.copied_effects.is_empty();
         self.show_sound();
+        let song = self.song().clone();
+        self.show_strips(&song);
     }
 
     /// Shows the controls of this effect, or of the instrument.

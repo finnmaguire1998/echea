@@ -9,7 +9,7 @@ use fq_devices::{
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
         VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
     },
-    drive, drum_kit, echo, filter, halo, reverb, sampler, synth, utility,
+    drive, drum_kit, echo, filter, halo, limiter, reverb, sampler, synth, utility,
 };
 use fq_engine::device::ParameterId;
 
@@ -29,7 +29,7 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 28] = [
+const NAMES: [(&str, &[ParameterId], &str); 30] = [
     (arpeggiator::ID, &[arpeggiator::LENGTH], "Also called gate."),
     (
         arpeggiator::ID,
@@ -102,6 +102,8 @@ const NAMES: [(&str, &[ParameterId], &str); 28] = [
         &[utility::FLIP],
         "Also called phase invert or polarity.",
     ),
+    (limiter::ID, &[limiter::LOUDER], "Also called input gain."),
+    (limiter::ID, &[limiter::RECOVER], "Also called release."),
 ];
 const FILTER_TYPES: &str = "Also called low-pass, high-pass and band-pass.";
 
@@ -127,8 +129,8 @@ pub fn also_called(device: &str, control: ParameterId) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use fq_devices::{
-        cloud, compressor, drive, drum_kit, echo, filter, halo, one_drum, reverb, sampler, synth,
-        utility,
+        cloud, compressor, drive, drum_kit, echo, filter, halo, limiter, one_drum, reverb, sampler,
+        synth, utility,
     };
 
     use super::*;
@@ -206,6 +208,8 @@ mod tests {
             ),
             (compressor::ID, "", "Blend", MIX),
             (compressor::ID, "", "Level", "Also called make-up gain."),
+            (limiter::ID, "", "Louder", "Also called input gain."),
+            (limiter::ID, "", "Recover", "Also called release."),
             (
                 utility::ID,
                 "",

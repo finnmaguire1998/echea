@@ -5,7 +5,7 @@
 use fq_devices::{
     arpeggiator, cloud, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    equaliser, filter, halo, reverb, smear,
+    equaliser, filter, halo, limiter, reverb, smear,
     soften_s::{self, HEAR_WHAT_GOES},
     tone, utility,
 };
@@ -27,6 +27,7 @@ use crate::{
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
+    limiter_panel,
     pictures::Picture,
     soften_panel,
     sound_history::HistoryPicture,
@@ -45,7 +46,7 @@ const MOST_CELLS: usize = 9;
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 13] = [
+pub const EFFECTS: [(&str, &str); 14] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -54,6 +55,7 @@ pub const EFFECTS: [(&str, &str); 13] = [
     ("Crush", crush::ID),
     ("Drive", drive::ID),
     ("Compressor", compressor::ID),
+    ("Limiter", limiter::ID),
     ("Equaliser", equaliser::ID),
     ("Soften S", soften_s::ID),
     ("Cloud", cloud::ID),
@@ -278,6 +280,8 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// A limiter's picture.
+    pub limiter: Option<limiter_panel::Parts>,
     /// The picture and button of Soften S.
     pub soften: Option<soften_panel::Parts>,
     /// The picture of a cloud.
@@ -317,6 +321,7 @@ impl EffectCard {
         );
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
+        let mut limiter = None;
         let (mut panel, mut points) = (None, None);
         let (mut compressor, mut soften) = (None, None);
         let (mut cloud, mut dimming) = (None, None);
@@ -336,6 +341,11 @@ impl EffectCard {
                 let parts = compressor_panel::Parts::new(tree, card, device, &mut shown);
                 compressor = Some(parts.clone());
                 Body::Compressor(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == limiter::ID => {
+                let parts = limiter_panel::Parts::new(tree, card, device, &mut shown);
+                limiter = Some(parts.clone());
+                Body::Limiter(Box::new(parts))
             }
             (Some(device), None) if &*device.id == soften_s::ID => {
                 let parts = soften_panel::Parts::new(tree, card, device, &mut shown);
@@ -415,6 +425,7 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            limiter,
             soften,
             cloud,
             dimming,
@@ -518,6 +529,9 @@ impl EffectCard {
         if let Some(parts) = &self.compressor {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
+        if let Some(parts) = &self.limiter {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
         if let Some(points) = &mut self.points {
             changed |= points.show(tree, &self.shown, effect.sound(), color);
             let card = tree.get_mut::<Card>(self.card);
@@ -536,7 +550,9 @@ impl EffectCard {
     /// The picture of what was heard, if it has one.
     pub fn heard_picture(&self) -> Option<WidgetId> {
         let compressor = self.compressor.as_ref().map(|parts| parts.picture);
-        compressor.or_else(|| self.soften.as_ref().map(|parts| parts.picture))
+        let limiter = || self.limiter.as_ref().map(|parts| parts.picture);
+        let soften = || self.soften.as_ref().map(|parts| parts.picture);
+        compressor.or_else(limiter).or_else(soften)
     }
 
     /// Empties the picture of what was heard, if it has one, and lights up one that was dim.
@@ -560,7 +576,9 @@ impl EffectCard {
     /// Makes what depends on the picture agree with it. Returns whether that is a change.
     pub fn follow_picture(&mut self, tree: &mut Tree) -> bool {
         let parts = self.compressor.as_mut();
-        parts.is_some_and(|parts| parts.follow_picture(tree))
+        let changed = parts.is_some_and(|parts| parts.follow_picture(tree));
+        let limiter = self.limiter.as_ref();
+        changed | limiter.is_some_and(|parts| parts.follow_picture(tree))
     }
 
     /// Makes the button blue that lets people hear only a part of the sound, while that is on.
@@ -604,6 +622,9 @@ impl EffectCard {
     /// Where the keyboard starts in this card.
     pub fn first(&self) -> Option<WidgetId> {
         if let Some(parts) = &self.compressor {
+            return Some(parts.picture);
+        }
+        if let Some(parts) = &self.limiter {
             return Some(parts.picture);
         }
         if let Some(parts) = &self.soften {
@@ -664,6 +685,15 @@ impl EffectCard {
             value.map_or(parameter.default_value(), |(_, value)| *value)
         };
         if let Some(parts) = &self.compressor {
+            let shown = (&self.shown, sound);
+            let edit = parts.respond(id, action, shown, effect, |id| {
+                self.shown.parameter(id).map(usual)
+            });
+            if let Some(edit) = edit {
+                return vec![edit];
+            }
+        }
+        if let Some(parts) = &self.limiter {
             let shown = (&self.shown, sound);
             let edit = parts.respond(id, action, shown, effect, |id| {
                 self.shown.parameter(id).map(usual)
