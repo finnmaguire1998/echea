@@ -224,6 +224,12 @@ fn setting_items(
     settings.chain(others).collect()
 }
 
+/// Whether an effect of this kind can be swapped for another. The one that changes the
+/// notes, and those from another version, stay as they are.
+pub fn can_swap(kind: &str) -> bool {
+    EFFECTS.iter().any(|(_, other)| *other == kind)
+}
+
 /// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
 fn menu_items(at: (usize, usize), on: bool, room: (bool, bool)) -> Vec<MenuItem> {
     let items = Choice::ALL.map(|choice| {
@@ -471,9 +477,7 @@ impl EffectCard {
         changed |= std::mem::replace(&mut switch.on, on) != on;
         let mut items = menu_items((place, count), on, room);
         // The one that changes the notes, and those from another version, stay as they are.
-        let swaps = EFFECTS
-            .iter()
-            .any(|(_, kind)| Some(*kind) == self.kind.as_deref());
+        let swaps = self.kind.as_deref().is_some_and(can_swap);
         if !swaps && let Some(swap) = items.pop() {
             items.push(swap.disabled());
         }

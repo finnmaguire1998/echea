@@ -168,10 +168,16 @@ impl Library {
         let Some(path) = folder.map(|folder| folder.join(FILE)) else {
             return Self::default();
         };
-        if fs::metadata(&path).is_ok_and(|data| data.len() > LARGEST_FILE) {
-            return Self::default();
-        }
-        let text = fs::read_to_string(path).unwrap_or_default();
+        let too_big = fs::metadata(&path).is_ok_and(|data| data.len() > LARGEST_FILE);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) if !too_big => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            // It is moved aside, so that the next mark does not write over it.
+            _ => {
+                let _ = fs::rename(&path, path.with_extension("txt.unread"));
+                String::new()
+            }
+        };
         Self::from_text(&text)
     }
 
@@ -307,6 +313,19 @@ mod tests {
         assert_eq!(library, Library::default());
         let text = "half a line\nfile /a.wav\ta\t\t\t\nnokind\tb\tstar\t\t\n";
         assert_eq!(Library::from_text(text), Library::default());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let folder = std::env::temp_dir().join(format!("fq-marks-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(FILE);
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        let library = Library::load(Some(&folder));
+        library.save(Some(&folder));
+        let kept = fs::read(path.with_extension("txt.unread")).unwrap();
+        assert_eq!(kept, [0xff, 0xfe, 0x00]);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

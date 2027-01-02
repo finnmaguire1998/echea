@@ -10,7 +10,10 @@ use fq_ui::{
 };
 
 use super::*;
-use crate::{effect_row::EFFECTS, rack};
+use crate::{
+    effect_row::{self, EFFECTS},
+    rack,
+};
 
 /// What the picker swaps.
 #[derive(Clone, Copy)]
@@ -141,6 +144,10 @@ impl<O: Output> Studio<O> {
         }) else {
             return;
         };
+        // However it was asked for.
+        if !effect_row::can_swap(&kind) {
+            return;
+        }
         let current = EFFECTS.iter().position(|(_, other)| *other == kind);
         let items = EFFECTS.map(|(name, other)| {
             let item = MenuItem::new(name).ticked(other == kind);

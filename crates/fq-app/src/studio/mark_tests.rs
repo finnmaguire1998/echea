@@ -114,3 +114,44 @@ fn a_file_takes_a_star_too_and_is_found_by_it() {
     t.wait_for_files();
     assert_eq!(t.rows(), ["Kick 2.wav in Samples / Kicks"]);
 }
+
+#[test]
+fn the_menus_the_buttons_and_the_field_fit_in_the_narrowest_panel() {
+    let size = (crate::instruments::LEAST_WINDOW, crate::SMALLEST_WINDOW.1);
+    let sounds = Sounds::new();
+    let mut t = sounds.with_folder();
+    t.resize(size);
+    let narrow = crate::instruments::LEAST_WIDTH;
+    t.studio.shell().set_instruments_width(narrow);
+    t.studio.layout(t.size, &mut t.text);
+    t.search("kick");
+    t.wait_for_files();
+    let inside = |rect: fq_gfx::Rect, what: &str| {
+        assert!(rect.w > 0.0 && rect.x >= 0.0, "{what}: {rect:?}");
+        assert!(rect.x + rect.w <= size.0, "{what}: {rect:?}");
+        assert!(
+            rect.y >= 0.0 && rect.y + rect.h <= size.1,
+            "{what}: {rect:?}"
+        );
+    };
+    for button in t.studio.instruments.trail() {
+        let rect = t.studio.tree.rect(button);
+        inside(rect, "back and forward");
+        // Beside the button that puts the panel away, and clear of it.
+        let close = t.studio.tree.rect(t.studio.instruments.close());
+        assert!(rect.x + rect.w <= close.x, "{rect:?} {close:?}");
+    }
+    let place = t.place("Kick 2.wav");
+    let point = t.file_row_point(place, false);
+    t.secondary(point);
+    inside(t.studio.tree.popup().expect("a menu").1, "a file's menu");
+    t.pick_menu("Tags…");
+    let field = t.studio.instruments.tags_field();
+    inside(t.studio.tree.rect(field), "the field for tags");
+    t.key(Key::Escape);
+    t.click_tab(INSTRUMENTS_TAB);
+    let name = t.sound_names()[0];
+    let point = t.studio.instruments.point(&t.studio.tree, name, 0);
+    t.secondary(point);
+    inside(t.studio.tree.popup().expect("a menu").1, "a sound's menu");
+}

@@ -456,7 +456,7 @@ impl Widget for Dial {
             } => {
                 ctx.request_focus();
                 // A click on the value while typing carries on.
-                if self.typing.is_some() && Self::is_on_value(ctx.size(), point) {
+                if clicks == 1 && self.typing.is_some() && Self::is_on_value(ctx.size(), point) {
                     return Handled::Yes;
                 }
                 self.stop_typing(ctx);
@@ -663,6 +663,20 @@ mod tests {
         f.key(Key::Escape, NONE);
         assert!(f.tree.get::<Dial>(id).unwrap().typing().is_none());
         assert_near(value(&f, id), -20.0);
+    }
+
+    #[test]
+    fn a_double_click_on_the_value_puts_the_dial_back() {
+        let (mut f, id) = Fixture::with(dial(LEVEL));
+        let rect = f.tree.rect(id);
+        let on_value = [rect.x + rect.w / 2.0, rect.y + rect.h - 4.0];
+        f.tree.get_mut::<Dial>(id).unwrap().set_value(-20.0);
+        f.down(on_value, 1, NONE);
+        f.up(on_value);
+        f.down(on_value, 2, NONE);
+        f.up(on_value);
+        assert_near(value(&f, id), -6.0);
+        assert!(f.tree.get::<Dial>(id).unwrap().typing().is_none());
     }
 
     #[test]

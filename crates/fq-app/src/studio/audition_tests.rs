@@ -212,3 +212,31 @@ fn the_sound_of_a_pad_is_swapped_where_it_sits_and_keeps_its_effects() {
     assert!(t.undo());
     assert_eq!(*t.studio.song(), before);
 }
+
+#[test]
+fn the_arpeggiator_cannot_be_swapped_away_however_it_is_asked() {
+    let mut t = Test::wide();
+    let add = ActionId::AddEffect(fq_devices::arpeggiator::ID);
+    t.studio.run(add, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    let before = t.studio.song().clone();
+    t.studio.open_swap(0);
+    assert!(t.studio.tree.popup().is_none());
+    t.studio
+        .run(ActionId::Effect(Choice::Swap), false, &mut t.text);
+    assert!(t.studio.tree.popup().is_none());
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn the_lists_of_sounds_to_swap_to_fit_in_the_smallest_window() {
+    let mut t = super::pad_tests::rack();
+    t.resize(crate::SMALLEST_WINDOW);
+    t.show_sound_tab();
+    t.pad_menu(38, Swap);
+    let (_, popup) = t.studio.tree.popup().expect("the list is open");
+    let (wide, high) = crate::SMALLEST_WINDOW;
+    assert!(popup.x >= 0.0 && popup.x + popup.w <= wide, "{popup:?}");
+    assert!(popup.y >= 0.0 && popup.y + popup.h <= high, "{popup:?}");
+}

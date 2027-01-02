@@ -684,6 +684,20 @@ mod tests {
         // Nothing more is asked for what is known.
         keeper.measure(&measurer);
         assert_eq!(wanted.try_iter().count(), 0);
+        // By date, the newest is first.
+        let view = View {
+            sort: Sort::Date,
+            ..keeper.view.clone()
+        };
+        keeper.take_in(Message::Show(3, view), &looker);
+        keeper.measure(&measurer);
+        assert_eq!(wanted.try_iter().count(), 4);
+        for (place, value) in [(0, 2.0), (1, 4.0), (2, 1.0), (3, 3.0)] {
+            let path = root.join(&files[place]);
+            let message = Message::Measured(Sort::Date, path, Some(value));
+            keeper.take_in(message, &looker);
+        }
+        assert_eq!(names(&keeper), ["d.wav", "b.wav", "a.wav", "c.wav"]);
     }
 
     #[test]
