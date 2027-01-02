@@ -252,8 +252,14 @@ fn a_download_shows_how_far_it_is_and_can_be_cancelled() {
     t.open_window();
     server.set(Does::Stall);
     t.press_pack(Act::Get);
-    thread::sleep(Duration::from_millis(50));
-    t.studio.update();
+    // The download has its own thread, which a busy machine can be slow to run.
+    for _ in 0..2_000 {
+        t.studio.update();
+        if t.pack_row().0 != "Downloading, 0%" {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     let (status, buttons) = t.pack_row();
     assert!(
         status.starts_with("Downloading, ") && status != "Downloading, 0%",
