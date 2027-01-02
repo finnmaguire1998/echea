@@ -415,3 +415,15 @@ fn a_bend_at_the_start_of_an_overlapping_note_does_not_jump_the_slide() {
     assert!((55.0..90.0).contains(&start), "{start}");
     assert!(cents(hertz(&sound[48_000..], RATE), of_pitch(57)).abs() < 2.0);
 }
+
+#[test]
+fn a_note_that_has_ended_leaves_no_numbers_too_small_to_work_with_quickly() {
+    // WebAssembly cannot flush them to zero, and arithmetic on them is slow.
+    let events = [on(0, 1, 33), off(100, 1)];
+    let sound = play(&mut bass(&[(LENGTH, 0.1)], RATE), 24_000, &events, &[256]).0;
+    assert!(
+        sound
+            .iter()
+            .all(|sample| *sample == 0.0 || sample.is_normal())
+    );
+}

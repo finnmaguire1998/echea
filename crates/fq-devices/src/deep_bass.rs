@@ -54,6 +54,11 @@ const FLUSH: usize = 4_800;
 /// How many keys are remembered.
 const KEYS: usize = 16;
 
+/// Zero in place of a number too small to hear and slow to work with.
+fn without_tiny(value: f32) -> f32 {
+    if value.abs() < 1e-20 { 0.0 } else { value }
+}
+
 fn descriptor() -> DeviceDescriptor {
     let number =
         |id, name: &'static str, unit: &'static str, range: [f32; 3], curve, help: &'static str| {
@@ -627,6 +632,8 @@ impl Playing {
             let [first, second] = &mut self.low;
             *first += pace * (*sample - *first);
             *second += pace * (*first - *second);
+            // These two feed back on themselves, so they would shrink for ever.
+            (*first, *second) = (without_tiny(*first), without_tiny(*second));
             *sample = *second * self.level.next_sample();
         }
     }
