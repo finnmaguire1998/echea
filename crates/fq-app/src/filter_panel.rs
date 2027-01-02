@@ -493,7 +493,8 @@ impl Widget for TypeRow {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         let types = ctx.children();
         let count = types.len().max(1) as f32;
-        let each = (max.w - GAP * (count - 1.0)) / count;
+        // In quarters of a point, which add up exactly. Five of them would not otherwise.
+        let each = ((max.w - GAP * (count - 1.0)) / count * 4.0).floor() / 4.0;
         for (i, id) in types.into_iter().enumerate() {
             let x = i as f32 * (each + GAP);
             drop_in(ctx, id, Size::new(each, max.h), x, 0.0);

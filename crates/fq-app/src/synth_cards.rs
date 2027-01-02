@@ -48,25 +48,40 @@ const SINE: Curve = &[
 ];
 const TRIANGLE: Curve = &[[1.0, 8.0], [7.0, 2.0], [19.0, 14.0], [25.0, 8.0]];
 const FALLING: Curve = &[[2.0, 14.0], [2.0, 2.0], [24.0, 14.0], [24.0, 2.0]];
-const SQUARE: Curve = &[
+const SQUARE_CURVE: Curve = &[
     [2.0, 14.0],
     [2.0, 2.0],
     [13.0, 2.0],
     [13.0, 14.0],
     [24.0, 14.0],
 ];
-const WAVES: [(&str, Curve); 4] = [
+const HISS: Curve = &[
+    [2.0, 8.0],
+    [4.0, 3.0],
+    [6.0, 12.0],
+    [8.0, 6.0],
+    [10.0, 14.0],
+    [12.0, 2.0],
+    [14.0, 9.0],
+    [16.0, 4.0],
+    [18.0, 13.0],
+    [20.0, 7.0],
+    [22.0, 11.0],
+    [24.0, 8.0],
+];
+const WAVES: [(&str, Curve); 5] = [
     ("Sine", SINE),
     ("Triangle", TRIANGLE),
     ("Saw", FALLING),
-    ("Square", SQUARE),
+    ("Square", SQUARE_CURVE),
+    ("Noise", HISS),
 ];
 /// The sweeps of the filter, and what each does.
 const SWEEPS: [(&str, Curve, &str); 4] = [
     ("Sine", SINE, "smooth, up and down"),
     ("Triangle", TRIANGLE, "even, up and down"),
     ("Falling", FALLING, "jumps up, then falls"),
-    ("Square", SQUARE, "jumps between two places"),
+    ("Square", SQUARE_CURVE, "jumps between two places"),
 ];
 /// In the order of [`NOTE_SHAPES`].
 const NOTE_CURVES: [Curve; 5] = [
@@ -182,8 +197,9 @@ pub struct Wave {
     pub title: WidgetId,
     /// Turns it off and on. Wave 1 does not have it.
     pub switch: Option<WidgetId>,
-    /// Turns it off or takes it away. Only those that were added have it.
-    pub menu: Option<WidgetId>,
+    /// Copies, pastes and swaps its settings. Those that were added can also be turned off or
+    /// taken away with it.
+    pub menu: WidgetId,
     pub picture: WidgetId,
     /// The four shapes as buttons, and as a list where those have no room.
     pub row: WidgetId,
@@ -193,6 +209,9 @@ pub struct Wave {
     pub shape: WidgetId,
     /// Tuning, Fine tuning and Level.
     pub dials: [WidgetId; 3],
+    /// The Width of a square, which shows for no other shape.
+    pub width: WidgetId,
+    pub is_square: bool,
 }
 
 /// The widgets of the card that is always there.
@@ -203,8 +222,8 @@ pub struct Core {
     pub there: Waves,
     pub title: WidgetId,
     pub picture: WidgetId,
-    /// Softness, Length, Touch, Level and Bend range.
-    pub dials: [WidgetId; 5],
+    /// Softness, Length, Touch, Level, Bend range and Variation.
+    pub dials: [WidgetId; 6],
 }
 
 /// A small picture of a wave's shape.
@@ -261,7 +280,9 @@ impl Wave {
         let name = WAVE_NAMES[place];
         let title = tree.add(card, Label::value(name));
         let switch = (place > 0).then(|| tree.add(card, Switch::new(true)));
-        let menu = (place > 1).then(|| tree.add(card, more_menu()));
+        let items = wave_items(place, [true, true, false, false], false, false);
+        let menu = MenuButton::new(format!("Copy or swap {name}"), items);
+        let menu = tree.add(card, menu.icon_only(Icon::More));
         let picture = shown.add_picture(tree, card, Picture::Wave(place));
         set_wave(tree, picture, place);
         let ids = WAVE_CONTROLS[place];
@@ -282,6 +303,9 @@ impl Wave {
             shown.controls.push(control);
             cell.id()
         });
+        let parameter = parameter(ids[4]);
+        let (cell, control) = Cell::named(tree, card, synth::ID, parameter, &parameter.name);
+        shown.controls.push(control);
         Self {
             title,
             switch,
@@ -292,6 +316,8 @@ impl Wave {
             list,
             shape: small,
             dials,
+            width: cell.id(),
+            is_square: false,
         }
     }
 
@@ -305,22 +331,17 @@ impl Wave {
         let is_low = form == Form::Low;
         // A low card has the level beside the name.
         let end = if is_low { width / 2.0 } else { width };
-        let end = if is_low && self.menu.is_some() {
-            width - LOW_LEVEL
-        } else {
-            end
-        };
-        let menu = self.menu.map_or(0.0, |_| MENU);
-        let room = end - menu - self.switch.map_or(0.0, |_| SWITCH);
+        // The one that was added has more to say in its name's line.
+        let end = if is_low { width - LOW_LEVEL } else { end };
+        let room = end - MENU - self.switch.map_or(0.0, |_| SWITCH);
         drop_in(ctx, self.title, Size::new(room, TITLE), x, top);
         if let Some(switch) = self.switch {
             let size = Size::new(SWITCH, TITLE);
             drop_in(ctx, switch, size, x + room, top);
         }
-        if let Some(id) = self.menu {
-            drop_in(ctx, id, Size::new(MENU, TITLE), x + end - MENU, top);
-        }
+        drop_in(ctx, self.menu, Size::new(MENU, TITLE), x + end - MENU, top);
         let [tuning, fine, level] = self.dials;
+        let width_dial = self.is_square.then_some(self.width);
         let last = top + inside - CELL;
         match form {
             Form::Low => {
@@ -330,7 +351,8 @@ impl Wave {
                 let list = Size::new(level_at + GAP, TITLE + GAP);
                 drop_in(ctx, self.list, list, x - GAP, top + TITLE + GAP);
                 centre(ctx, level, Size::new(LOW_LEVEL, CELL), x + level_at, top);
-                lay_dials(ctx, &[tuning, fine], [x, last, width]);
+                let bottom: Vec<_> = [tuning, fine].into_iter().chain(width_dial).collect();
+                lay_dials(ctx, &bottom, [x, last, width]);
             }
             Form::Narrow => {
                 let level_at = last - GAP - CELL;
@@ -343,7 +365,8 @@ impl Wave {
                 drop_in(ctx, self.shape, size, x, list + down);
                 let size = Size::new(width - SHAPE, look::CONTROL_HEIGHT);
                 drop_in(ctx, self.list, size, x + SHAPE, list);
-                lay_dials(ctx, &[level], [x, level_at, width]);
+                let middle: Vec<_> = [level].into_iter().chain(width_dial).collect();
+                lay_dials(ctx, &middle, [x, level_at, width]);
                 lay_dials(ctx, &[tuning, fine], [x, last, width]);
             }
             Form::Wide => {
@@ -352,7 +375,8 @@ impl Wave {
                 let size = Size::new(width, row - GAP - picture);
                 drop_in(ctx, self.picture, size, x, picture);
                 drop_in(ctx, self.row, Size::new(width, NAMED), x, row);
-                lay_dials(ctx, &self.dials, [x, last, width]);
+                let all: Vec<_> = self.dials.into_iter().chain(width_dial).collect();
+                lay_dials(ctx, &all, [x, last, width]);
             }
         }
     }
@@ -369,6 +393,7 @@ impl Core {
             ("Touch", TOUCH_VOLUME),
             ("Level", OUTPUT_LEVEL),
             ("Bend range", BEND_RANGE),
+            ("Variation", VARIATION),
         ];
         let dials = dials.map(|(name, id)| {
             let (cell, control) = Cell::named(tree, card, synth::ID, parameter(id), name);
@@ -407,12 +432,13 @@ impl Core {
             x += LINE + beside;
         }
         let last = top + inside - CELL;
-        let [softness, length, touch, level, bend] = self.dials;
+        let [softness, length, touch, level, bend, variation] = self.dials;
         if is_low {
             // Its picture says what it is.
-            let picture = Size::new(note - LOW_DIAL - GAP, last - GAP - top);
+            let picture = Size::new(note - 2.0 * LOW_DIAL - GAP, last - GAP - top);
             drop_in(ctx, self.picture, picture, x, top);
             let size = Size::new(LOW_DIAL, CELL);
+            centre(ctx, variation, size, x + note - 2.0 * LOW_DIAL, top);
             centre(ctx, bend, size, x + note - LOW_DIAL, top);
             lay_dials(ctx, &[softness, length, touch, level], [x, last, note]);
         } else {
@@ -423,8 +449,7 @@ impl Core {
             drop_in(ctx, self.picture, size, x, picture);
             lay_dials(ctx, &[softness, length, touch], [x, first, note]);
             // Below the ones above.
-            let two = note * 2.0 / 3.0;
-            lay_dials(ctx, &[level, bend], [x + (note - two) / 2.0, last, two]);
+            lay_dials(ctx, &[level, bend, variation], [x, last, note]);
         }
         x + note + SIDE
     }
@@ -453,17 +478,59 @@ pub struct SynthCards {
     pub pages: [Parts; 3],
     /// Which of them shows. It is not part of the song.
     pub page: usize,
+    /// Whether a wave has been copied, so that "Paste" can be chosen.
+    pub can_paste: bool,
 }
 
 const TURN_OFF: usize = 0;
 const REMOVE: usize = 1;
+
+/// What each item of a wave's menu asks for, in the order of the items.
+fn wave_requests(place: usize, there: Waves) -> Vec<Request> {
+    let others = (0..MOST_WAVES).filter(|other| *other != place && there[*other]);
+    let mut requests = vec![Request::CopyWave(place), Request::PasteWave(place)];
+    requests.extend(others.map(|other| Request::SwapWaves(place, other)));
+    // Only those that were added can go.
+    if place > 1 {
+        requests.extend([Request::SwitchWave(place), Request::RemoveWave(place)]);
+    }
+    requests
+}
+
+/// The items of a wave's menu. `can_paste` is whether a wave has been copied.
+fn wave_items(place: usize, there: Waves, on: bool, can_paste: bool) -> Vec<MenuItem> {
+    let mut previous = None;
+    let items = wave_requests(place, there).into_iter().map(|request| {
+        let item = match request {
+            Request::CopyWave(_) => MenuItem::new("Copy"),
+            Request::PasteWave(_) if can_paste => MenuItem::new("Paste"),
+            Request::PasteWave(_) => MenuItem::new("Paste").disabled(),
+            Request::SwapWaves(_, other) => {
+                MenuItem::new(format!("Swap with {}", WAVE_NAMES[other]))
+            }
+            Request::SwitchWave(_) => MenuItem::new(if on { "Turn off" } else { "Turn on" }),
+            _ => MenuItem::new("Remove"),
+        };
+        // A line between each kind of thing.
+        let kind = match request {
+            Request::CopyWave(_) | Request::PasteWave(_) => 0,
+            Request::SwapWaves(..) => 1,
+            _ => 2,
+        };
+        let starts = previous
+            .replace(kind)
+            .is_some_and(|previous| previous != kind);
+        if starts { item.line_above() } else { item }
+    });
+    items.collect()
+}
 
 fn panel_items(on: bool) -> Vec<MenuItem> {
     let switch = if on { "Turn off" } else { "Turn on" };
     vec![MenuItem::new(switch), MenuItem::new("Remove").line_above()]
 }
 
-/// The menu of a panel or a wave.
+/// The menu of a panel.
 fn more_menu() -> MenuButton {
     let menu = MenuButton::new("Turn on or off, or remove", panel_items(true));
     menu.icon_only(Icon::More)
@@ -589,12 +656,25 @@ impl SynthCards {
         let panels = Panel::ALL.map(|panel| PanelCard::new(tree, parent, panel));
         let [movement, filter, spread, slide] = &panels;
         for (panel, ids) in [
-            (movement, [VIBRATO, LFO_SPEED, LFO_WAVE]),
-            (spread, [THICKNESS, WIDTH, SPREAD]),
+            (
+                movement,
+                &[
+                    VIBRATO,
+                    LFO_SPEED,
+                    LFO_WAVE,
+                    VIBRATO_AFTER,
+                    PULSE_SWEEP,
+                    SWOOP,
+                    SWOOP_TIME,
+                ][..],
+            ),
+            (spread, &[THICKNESS, WIDTH, SPREAD, COPIES, APART]),
         ] {
-            fill_with_dials(tree, panel, &ids, shown);
+            let picture = (panel.panel == Panel::Movement)
+                .then(|| shown.add_picture(tree, panel.card, Picture::Pitch));
+            fill_with_dials(tree, panel, ids, picture, shown);
         }
-        fill_with_dials(tree, slide, &[GLIDE, ALWAYS_GLIDE], shown);
+        fill_with_dials(tree, slide, &[GLIDE, ALWAYS_GLIDE], None, shown);
 
         let card = filter.card;
         let tabs = tree.add(
@@ -647,6 +727,7 @@ impl SynthCards {
             tabs,
             pages,
             page: 0,
+            can_paste: false,
         };
         (cards, body)
     }
@@ -681,8 +762,14 @@ impl SynthCards {
     ) -> bool {
         let mut changed = false;
         let there = synth_panels::waves_there(sound);
-        if self.core.there != there {
+        let squares: [bool; MOST_WAVES] =
+            array::from_fn(|place| value(sound, WAVE_CONTROLS[place][0]) == SQUARE);
+        let was_square = self.core.waves.each_ref().map(|wave| wave.is_square);
+        if self.core.there != there || was_square != squares {
             self.core.there = there;
+            for (wave, is_square) in self.core.waves.iter_mut().zip(squares) {
+                wave.is_square = is_square;
+            }
             let card = tree.get_mut::<Card>(self.card);
             let card = card.expect("this widget is a card");
             card.body = Body::Core(Box::new(self.core.clone()));
@@ -698,15 +785,15 @@ impl SynthCards {
             changed |= panel.show_waves(tree, sound, color, state == State::Off);
         }
         let [movement, filter, spread, slide] = states.map(|state| state == State::Off);
-        let apart = spread || !synth_panels::hears_pair(sound);
+        let apart = spread || !(synth_panels::hears_pair(sound) || synth_panels::has_copies(sound));
         let mut dim = |ids: &[ParameterId], faint| {
             let found = shown.controls.iter();
             for control in found.filter(|control| ids.contains(&control.parameter.id)) {
                 changed |= control.set_faint(tree, faint);
             }
         };
-        dim(&[VIBRATO, LFO_SPEED, LFO_WAVE], movement);
-        dim(&[THICKNESS], spread);
+        dim(&Panel::Movement.controls()[..7], movement);
+        dim(&[THICKNESS, COPIES, APART], spread);
         dim(&[WIDTH, SPREAD], apart);
         dim(&[GLIDE, ALWAYS_GLIDE], slide);
         let of_filter = [
@@ -740,8 +827,8 @@ impl SynthCards {
         if let Some(switch) = wave.switch {
             changed |= show_switch(tree, switch, !is_off);
         }
-        if let Some(menu) = wave.menu.and_then(|id| tree.get_mut::<MenuButton>(id)) {
-            let items = panel_items(!is_off);
+        if let Some(menu) = tree.get_mut::<MenuButton>(wave.menu) {
+            let items = wave_items(place, self.core.there, !is_off, self.can_paste);
             if menu.items() != items {
                 menu.set_items(items);
                 changed = true;
@@ -752,13 +839,18 @@ impl SynthCards {
         }
         changed |= dim_picture(tree, wave.picture, is_off);
         changed |= dim_types(tree, &wave.types, is_off);
+        // Noise has no pitch to tune.
+        let no_pitch = value(sound, WAVE_CONTROLS[place][0]) == NOISE;
         let own = WAVE_CONTROLS[place];
+        let [_, tuning, fine, ..] = own;
         let own = shown
             .controls
             .iter()
             .filter(|c| own.contains(&c.parameter.id));
         own.fold(changed, |changed, control| {
-            changed | control.set_faint(tree, is_off)
+            let id = control.parameter.id;
+            let faint = is_off || no_pitch && (id == tuning || id == fine);
+            changed | control.set_faint(tree, faint)
         })
     }
 
@@ -816,10 +908,9 @@ impl SynthCards {
         of_panel.or_else(|| {
             waves.find_map(|(place, wave)| match *action {
                 Action::Pressed if wave.switch == Some(id) => Some(Request::SwitchWave(place)),
-                Action::Chosen(TURN_OFF) if wave.menu == Some(id) => {
-                    Some(Request::SwitchWave(place))
+                Action::Chosen(item) if wave.menu == id => {
+                    wave_requests(place, self.core.there).get(item).copied()
                 }
-                Action::Chosen(REMOVE) if wave.menu == Some(id) => Some(Request::RemoveWave(place)),
                 _ => None,
             })
         })
@@ -879,7 +970,13 @@ impl SynthCards {
     }
 }
 
-fn fill_with_dials(tree: &mut Tree, panel: &PanelCard, ids: &[ParameterId], shown: &mut Shown) {
+fn fill_with_dials(
+    tree: &mut Tree,
+    panel: &PanelCard,
+    ids: &[ParameterId],
+    picture: Option<WidgetId>,
+    shown: &mut Shown,
+) {
     let cells = ids.iter().map(|id| {
         let parameter = parameter(*id);
         let (cell, control) = Cell::named(tree, panel.card, synth::ID, parameter, &parameter.name);
@@ -888,7 +985,7 @@ fn fill_with_dials(tree: &mut Tree, panel: &PanelCard, ids: &[ParameterId], show
     });
     let body = Body::Controls {
         cells: cells.collect(),
-        pictures: Vec::new(),
+        pictures: picture.into_iter().collect(),
         blocks: Vec::new(),
         more: false,
     };

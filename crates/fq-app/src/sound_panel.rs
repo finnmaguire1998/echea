@@ -143,6 +143,9 @@ pub struct SoundPanel {
     lift: Option<Lift>,
     /// Whether an effect has been copied, so that "Paste effect" can be chosen.
     pub can_paste: bool,
+    /// The settings of a wave that were copied. They are for every synth, and stay when
+    /// another song opens.
+    copied_wave: Option<synth_panels::WaveCopy>,
     /// One for each kind of instrument that has been shown.
     instruments: Vec<Instrument>,
     /// Which of them is shown.
@@ -487,6 +490,7 @@ impl SoundPanel {
             reveal: false,
             lift: None,
             can_paste: false,
+            copied_wave: None,
             instruments: Vec::new(),
             shown: 0,
             item: None,
@@ -605,7 +609,8 @@ impl SoundPanel {
         let sound = pad.map_or(shown.instrument().1, |pad| pad.instrument().1);
         let color = pad.map_or(color, |pad| pad.info().color);
         let (item, shown_changed) = if self.has_instrument() {
-            self.instruments[self.shown].show(tree, sound, color)
+            let can_paste_wave = self.copied_wave.is_some();
+            self.instruments[self.shown].show(tree, sound, color, can_paste_wave)
         } else {
             (None, false)
         };
@@ -872,9 +877,30 @@ impl SoundPanel {
             Request::AddWave => synth_panels::add_wave(&mut after),
             Request::SwitchWave(wave) => synth_panels::switch_wave(&mut after, wave),
             Request::RemoveWave(wave) => synth_panels::remove_wave(&mut after, wave),
+            Request::PasteWave(wave) => {
+                if let Some(copy) = self.copied_wave {
+                    synth_panels::paste_wave(&mut after, wave, copy);
+                }
+            }
+            Request::SwapWaves(first, second) => {
+                synth_panels::swap_waves(&mut after, first, second);
+            }
             _ => {}
         }
         synth_panels::commands(sound, &after, device)
+    }
+
+    /// Keeps the settings of a wave of the synth, to paste. Returns whether there is a synth.
+    /// Show the song afterwards.
+    pub fn copy_wave(&mut self, wave: usize, (song, track): (&Song, TrackId)) -> bool {
+        if !self.is_synth() {
+            return false;
+        }
+        let shown = song.track(track).expect("the chosen track is in the song");
+        let pad = self.pad.and_then(|id| pad_of(shown, id));
+        let (_, sound) = pad.map_or_else(|| shown.instrument(), |pad| pad.instrument());
+        self.copied_wave = Some(synth_panels::copy_wave(sound, wave));
+        true
     }
 
     /// Whether the synth shows this panel.
@@ -1731,7 +1757,13 @@ impl Instrument {
 
     /// Makes the card agree with the sound. Returns where that is in the list, and whether
     /// anything changed.
-    fn show(&mut self, tree: &mut Tree, sound: &Sound, color: u8) -> (Option<usize>, bool) {
+    fn show(
+        &mut self,
+        tree: &mut Tree,
+        sound: &Sound,
+        color: u8,
+        can_paste_wave: bool,
+    ) -> (Option<usize>, bool) {
         let mut changed = false;
         if let Body::Drums(drums) = &mut card(tree, self.card).body {
             changed |= std::mem::replace(&mut drums.chosen, self.drum) != self.drum;
@@ -1740,6 +1772,7 @@ impl Instrument {
             }
         }
         if let Some(synth) = &mut self.synth {
+            synth.can_paste = can_paste_wave;
             let view = synth_panels::view(sound);
             changed |= self.shown.show(tree, &view, color);
             changed |= synth.show(tree, (sound, &view), color, &self.shown);
@@ -2423,13 +2456,14 @@ mod tests {
                     let waves = core.waves.iter().zip(core.there);
                     for (wave, _) in waves.filter(|(_, there)| *there) {
                         ids.push(wave.title);
-                        ids.extend(wave.switch.into_iter().chain(wave.menu));
+                        ids.extend(wave.switch.into_iter().chain([wave.menu]));
                         ids.extend(match (is_low, is_narrow) {
                             (true, _) => vec![wave.list],
                             (false, true) => vec![wave.picture, wave.shape, wave.list],
                             (false, false) => vec![wave.picture, wave.row],
                         });
                         ids.extend(wave.dials);
+                        ids.extend(wave.is_square.then_some(wave.width));
                     }
                     ids.extend((!is_low).then_some(core.title));
                     ids.push(core.picture);
@@ -2643,7 +2677,7 @@ mod tests {
         test.show();
         assert_eq!(test.dial(CUTOFF), 20_000.0);
         let menu = test.tree.get::<MenuButton>(test.control(WAVE_1)).unwrap();
-        assert_eq!(menu.chosen(), Some(3));
+        assert_eq!(menu.chosen(), Some(4), "the last shape, which is noise");
     }
 
     #[test]
@@ -2838,7 +2872,7 @@ mod tests {
                     for _ in 0..effects.min(2) {
                         test.ask(Request::AddWave);
                     }
-                    for [wave, tuning, fine, level] in synth_panels::WAVE_CONTROLS {
+                    for [wave, tuning, fine, level, _] in synth_panels::WAVE_CONTROLS {
                         test.set(wave.0, 1.0);
                         test.set(level.0, -59.9);
                         test.set(tuning.0, -24.0);
@@ -3097,6 +3131,30 @@ mod tests {
                         // It is only used with a wave of its own.
                         test.set(SWEEP_WAVE.0, 1.0);
                     }
+                    let widths = [
+                        (PULSE_WIDTH_1, WAVE_1),
+                        (PULSE_WIDTH_2, WAVE_2),
+                        (PULSE_WIDTH_3, WAVE_3),
+                        (PULSE_WIDTH_4, WAVE_4),
+                    ];
+                    if let Some((_, shape)) = widths.iter().find(|(id, _)| *id == parameter.id) {
+                        // Its dial is there only for a square.
+                        test.set(WAVE_3_STATE.0, WAVE_ON);
+                        test.set(WAVE_4_STATE.0, WAVE_ON);
+                        test.set(shape.0, SQUARE);
+                        test.show();
+                        let other = look(&mut test);
+                        test.set(parameter.id.0, default);
+                        test.show();
+                        let name = &parameter.name;
+                        let id = parameter.id.0;
+                        assert_ne!(
+                            look(&mut test),
+                            other,
+                            "{name} ({id}) at {value} in {size:?}"
+                        );
+                        continue;
+                    }
                     let wave = [(WAVE_3, WAVE_3_STATE), (WAVE_4, WAVE_4_STATE)];
                     let wave = wave
                         .iter()
@@ -3124,14 +3182,15 @@ mod tests {
                         assert_eq!(look(&mut test) == other, is_every, "{value}");
                         continue;
                     }
-                    if parameter.id == MOVEMENT_WAVES {
-                        // Its buttons are on a panel that is not there without this.
-                        test.set(VIBRATO.0, 20.0);
+                    let needs = [(MOVEMENT_WAVES, VIBRATO), (SWOOP_TIME, SWOOP)];
+                    if let Some((_, panel)) = needs.iter().find(|(id, _)| *id == parameter.id) {
+                        // Its dial is on a panel that is not there without this.
+                        test.set(panel.0, 20.0);
                         test.show();
                         let other = look(&mut test);
-                        test.set(MOVEMENT_WAVES.0, default);
+                        test.set(parameter.id.0, default);
                         test.show();
-                        assert_ne!(look(&mut test), other);
+                        assert_ne!(look(&mut test), other, "{}", parameter.name);
                         continue;
                     }
                     test.show();

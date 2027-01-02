@@ -25,13 +25,45 @@ static SYNTH: LazyLock<Arc<DeviceDescriptor>> = LazyLock::new(|| Synth::new().de
 /// Something for each wave.
 pub type Waves = [bool; MOST_WAVES];
 
-/// Wave, Tuning, Fine tuning and Level of each wave.
-pub const WAVE_CONTROLS: [[ParameterId; 4]; MOST_WAVES] = [
-    [WAVE_1, TUNING_1, FINE_1, LEVEL_1],
-    [WAVE_2, TUNING_2, FINE_2, LEVEL_2],
-    [WAVE_3, TUNING_3, FINE_3, LEVEL_3],
-    [WAVE_4, TUNING_4, FINE_4, LEVEL_4],
+/// Wave, Tuning, Fine tuning, Level and Width of each wave: every setting that belongs to it.
+/// What says whether it is there, and what it is connected to, are not among them.
+pub const WAVE_CONTROLS: [[ParameterId; 5]; MOST_WAVES] = [
+    [WAVE_1, TUNING_1, FINE_1, LEVEL_1, PULSE_WIDTH_1],
+    [WAVE_2, TUNING_2, FINE_2, LEVEL_2, PULSE_WIDTH_2],
+    [WAVE_3, TUNING_3, FINE_3, LEVEL_3, PULSE_WIDTH_3],
+    [WAVE_4, TUNING_4, FINE_4, LEVEL_4, PULSE_WIDTH_4],
 ];
+
+/// The settings of a wave, to give to another one, in this synth or any other. In the order of
+/// [`WAVE_CONTROLS`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaveCopy([f32; 5]);
+
+pub fn copy_wave(sound: &Sound, wave: usize) -> WaveCopy {
+    WaveCopy(WAVE_CONTROLS[wave].map(|id| value(sound, id)))
+}
+
+/// Gives a wave that is there the copied settings.
+pub fn paste_wave(sound: &mut Sound, wave: usize, copy: WaveCopy) {
+    if wave_state(wave, sound) == State::Hidden {
+        return;
+    }
+    for (id, value) in WAVE_CONTROLS[wave].into_iter().zip(copy.0) {
+        set(sound, id, value);
+    }
+}
+
+/// Two waves change places. Each stays on or off, and connected to what it was.
+pub fn swap_waves(sound: &mut Sound, first: usize, second: usize) {
+    let (a, b) = (copy_wave(sound, first), copy_wave(sound, second));
+    if [first, second]
+        .iter()
+        .all(|wave| wave_state(*wave, sound) != State::Hidden)
+    {
+        paste_wave(sound, first, b);
+        paste_wave(sound, second, a);
+    }
+}
 pub const WAVE_NAMES: [&str; MOST_WAVES] = ["Wave 1", "Wave 2", "Wave 3", "Wave 4"];
 /// What says whether each wave is on. Wave 1 always is, so its place has nothing of use.
 const WAVE_SWITCHES: [ParameterId; MOST_WAVES] = [WAVE_1, WAVE_2_ON, WAVE_3_STATE, WAVE_4_STATE];
@@ -91,7 +123,16 @@ impl Panel {
     /// simple dial, [`remove`] sees to that part.
     pub(crate) fn controls(self) -> &'static [ParameterId] {
         match self {
-            Self::Movement => &[VIBRATO, LFO_SPEED, LFO_WAVE, MOVEMENT_WAVES],
+            Self::Movement => &[
+                VIBRATO,
+                LFO_SPEED,
+                LFO_WAVE,
+                PULSE_SWEEP,
+                SWOOP,
+                SWOOP_TIME,
+                VIBRATO_AFTER,
+                MOVEMENT_WAVES,
+            ],
             Self::Filter => &[
                 BRIGHTNESS,
                 CUTOFF,
@@ -108,7 +149,7 @@ impl Panel {
                 WOBBLE,
                 FILTER_WAVES,
             ],
-            Self::Spread => &[THICKNESS, WIDTH, SPREAD],
+            Self::Spread => &[THICKNESS, WIDTH, SPREAD, COPIES, APART],
             Self::Slide => &[ONE_NOTE, GLIDE, ALWAYS_GLIDE],
         }
     }
@@ -165,7 +206,10 @@ pub fn state(panel: Panel, sound: &Sound) -> State {
         || match panel {
             Panel::Filter => true,
             // The speed and the wave may be there only for a sweep of the filter.
-            Panel::Movement => listen(sound).vibrato > 0.0,
+            Panel::Movement => {
+                let others = [PULSE_SWEEP, SWOOP, VIBRATO_AFTER];
+                listen(sound).vibrato > 0.0 || others.iter().any(|id| !is_default(sound, *id))
+            }
             Panel::Spread | Panel::Slide => {
                 let mut controls = panel.controls().iter();
                 controls.any(|id| !is_default(sound, *id))
@@ -527,6 +571,11 @@ pub fn choose_note_shape(sound: &mut Sound, place: usize) {
     }
 }
 
+/// Whether there is more than one copy of each wave, which Stereo spread can move apart.
+pub fn has_copies(sound: &Sound) -> bool {
+    value(sound, COPIES) > 0.0
+}
+
 /// Whether two waves are heard that Spread can move apart: Waves 1 and 2, or Waves 3 and 4.
 pub fn hears_pair(sound: &Sound) -> bool {
     let waves = listen(sound).waves;
@@ -572,6 +621,45 @@ mod tests {
 
     use State::{Hidden, Off, On};
 
+    /// Goes through every control of the synth, so that one added to a wave later cannot be
+    /// left out of Paste.
+    #[test]
+    fn a_pasted_wave_is_equal_in_every_setting() {
+        let of_wave = |wave: usize| -> Vec<_> {
+            let states = [WAVE_2_ON, WAVE_3_STATE, WAVE_4_STATE];
+            let mine = parameters()
+                .iter()
+                .filter(|p| p.group == WAVE_NAMES[wave] && !states.contains(&p.id));
+            mine.collect()
+        };
+        for from in 0..MOST_WAVES {
+            for to in (0..MOST_WAVES).filter(|to| *to != from) {
+                let mut sound = sound(&[(WAVE_3_STATE, WAVE_ON), (WAVE_4_STATE, WAVE_ON)]);
+                for parameter in of_wave(from) {
+                    let value = match &parameter.kind {
+                        ParameterKind::Number { min, max, .. } => {
+                            if *min == parameter.default_value() {
+                                *max
+                            } else {
+                                *min
+                            }
+                        }
+                        _ => 1.0,
+                    };
+                    set(&mut sound, parameter.id, value);
+                }
+                let copy = copy_wave(&sound, from);
+                paste_wave(&mut sound, to, copy);
+                let (from, to) = (of_wave(from), of_wave(to));
+                assert_eq!(from.len(), to.len());
+                for (a, b) in from.iter().zip(&to) {
+                    assert_eq!(a.name, b.name);
+                    assert_eq!(value(&sound, a.id), value(&sound, b.id), "{}", a.name);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_new_sound_has_only_the_filter() {
         assert_eq!(states(&Sound::default()), [Hidden, On, Hidden, Hidden]);
@@ -591,7 +679,10 @@ mod tests {
                 _ => Off,
             };
             let filter = when(preset.name != "Plain waves");
-            let expected = [when(heard.vibrato > 0.0), filter, when(spreads), slide];
+            // Some move in other ways than vibrato.
+            let moves = [PULSE_SWEEP, SWOOP, VIBRATO_AFTER].map(|id| !is_default(&sound, id));
+            let movement = when(heard.vibrato > 0.0 || moves.contains(&true));
+            let expected = [movement, filter, when(spreads), slide];
             assert_eq!(states(&sound), expected, "{}", preset.name);
         }
     }
@@ -608,8 +699,10 @@ mod tests {
             let found = states(&sound(&[(id, other)]));
             let mut expected = [Hidden, On, Hidden, Hidden];
             match id {
-                MOVEMENT | VIBRATO | MOVEMENT_PANEL => expected[0] = On,
-                THICKNESS | WIDTH | SPREAD | SPREAD_PANEL => expected[2] = On,
+                MOVEMENT | VIBRATO | MOVEMENT_PANEL | PULSE_SWEEP | SWOOP | VIBRATO_AFTER => {
+                    expected[0] = On;
+                }
+                THICKNESS | WIDTH | SPREAD | SPREAD_PANEL | COPIES | APART => expected[2] = On,
                 ONE_NOTE => expected[3] = On,
                 // It was never heard, so it is off.
                 GLIDE | ALWAYS_GLIDE | SLIDE_PANEL => expected[3] = Off,

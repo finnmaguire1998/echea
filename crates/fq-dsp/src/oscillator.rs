@@ -111,15 +111,56 @@ impl Oscillator {
         self.phase.reset(phase);
     }
 
+    /// Plays `other`'s waveform at `times` its frequency, with the table that suits `other`.
+    /// This costs far less than [`set_frequency`](Self::set_frequency), so it suits copies
+    /// that are within a semitone of each other. Up to there, what the table holds above half
+    /// the sample rate comes back above 20 kHz at 48 kHz.
+    pub fn play_like(&mut self, other: &Self, times: f32) {
+        self.waveform = other.waveform;
+        self.table = other.table;
+        self.phase.set_step_like(&other.phase, times);
+    }
+
+    /// The same as [`next_sample`](Self::next_sample) for each place, but quicker.
+    pub fn fill(&mut self, out: &mut [f32]) {
+        let table = self.table;
+        self.phase
+            .run(out, |place, _, out| *out = look_up(table, place));
+    }
+
+    /// The same as [`next_pulse`](Self::next_pulse) for each place, with a width for each, but
+    /// quicker.
+    pub fn fill_pulse(&mut self, out: &mut [f32], widths: &[f32]) {
+        let table = self.table;
+        let frames = out.len().min(widths.len());
+        self.phase.run(&mut out[..frames], |place, i, out| {
+            // `i` is less than `frames`.
+            *out = look_up(table, place) - look_up(table, place.wrapping_add(turn(widths[i])));
+        });
+    }
+
+    /// Goes to a part of a cycle, from 0 up to 1, ahead of where another one is.
+    pub fn follow(&mut self, other: &Self, ahead: f32) {
+        self.phase.follow(&other.phase, ahead);
+    }
+
     /// The next sample. Peaks are close to -1 and 1.
     pub fn next_sample(&mut self) -> f32 {
         let place = self.phase.advance();
-        // The top bits choose a point, and are always less than `POINTS`. The
-        // rest say how far it is to the next point.
-        let point = (place >> (32 - BITS)) as usize;
-        let between = (place << BITS) as f32 / 4_294_967_296.0;
-        let (a, b) = (self.table[point], self.table[point + 1]);
-        a + (b - a) * between
+        self.at(place)
+    }
+
+    /// The next sample of a pulse, which is high for `width` of each cycle and then low, without
+    /// audible aliasing. A width of 0.5 is the square. **Set the waveform to [`Waveform::Saw`]
+    /// first**, because the pulse is one saw minus another that starts later.
+    pub fn next_pulse(&mut self, width: f32) -> f32 {
+        let place = self.phase.advance();
+        self.at(place) - self.at(place.wrapping_add(turn(width)))
+    }
+
+    /// The waveform at a place in the cycle, where the range of a `u32` is one cycle.
+    fn at(&self, place: u32) -> f32 {
+        look_up(self.table, place)
     }
 
     /// Moves on by this many samples without working them out.
@@ -143,6 +184,22 @@ impl Oscillator {
         // harmonics up to the most, with places in these lists.
         self.table = &shape[self.tables.brightest[harmonics]];
     }
+}
+
+/// A part of a cycle as a distance in a `u32`. One out of range wraps around, which does no
+/// harm.
+fn turn(part: f32) -> u32 {
+    (f64::from(part) * 4_294_967_296.0) as u64 as u32
+}
+
+/// The value of a table at a place in the cycle.
+fn look_up(table: &Table, place: u32) -> f32 {
+    // The top bits choose a point, and are always less than `POINTS`. The
+    // rest say how far it is to the next point.
+    let point = (place >> (32 - BITS)) as usize;
+    let between = (place << BITS) as f32 / 4_294_967_296.0;
+    let (a, b) = (table[point], table[point + 1]);
+    a + (b - a) * between
 }
 
 #[derive(Debug)]

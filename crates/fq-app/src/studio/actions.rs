@@ -1034,6 +1034,9 @@ impl<O: Output> Studio<O> {
                 | AskedOfRow::ShowWave(_)
                 | AskedOfRow::SwitchWave(_)
                 | AskedOfRow::RemoveWave(_)
+                | AskedOfRow::CopyWave(_)
+                | AskedOfRow::PasteWave(_)
+                | AskedOfRow::SwapWaves(..)
                 | AskedOfRow::SwitchPanel(_)
                 | AskedOfRow::RemovePanel(_) => return None,
                 AskedOfRow::Add(kind) => ActionId::AddEffect(kind),

@@ -66,11 +66,15 @@ impl Test {
         [0, 1, 2, 3].map(|wave| synth_panels::wave_state(wave, self.sound()))
     }
 
-    /// The menu of a wave that was added.
+    /// The menu of a wave.
     fn wave_menu(&self, wave: usize) -> WidgetId {
-        self.studio.sound_panel.synth().core.waves[wave]
-            .menu
-            .unwrap()
+        self.studio.sound_panel.synth().core.waves[wave].menu
+    }
+
+    /// Where "Turn off" or "Remove" is in the menu of a wave that was added. They are last.
+    fn wave_item(&self, wave: usize, what: usize) -> usize {
+        let menu = self.studio.tree.get::<MenuButton>(self.wave_menu(wave));
+        menu.expect("this widget is a menu").items().len() - 2 + what
     }
 
     /// Does something that has to be one step, and undoes and redoes it.
@@ -515,16 +519,16 @@ fn a_wave_can_be_added_changed_turned_off_and_removed() {
             let used = t.sound().clone();
             t.one_step(|t| t.press_it(wave.switch.unwrap(), by));
             assert_eq!(t.states()[2], State::Off);
-            t.one_step(|t| t.pick(t.wave_menu(2), SWITCH, by));
+            t.one_step(|t| t.pick(t.wave_menu(2), t.wave_item(2, SWITCH), by));
             assert_eq!(*t.sound(), used, "it kept its settings");
 
-            t.one_step(|t| t.pick(t.wave_menu(2), REMOVE, by));
+            t.one_step(|t| t.pick(t.wave_menu(2), t.wave_item(2, REMOVE), by));
             assert_eq!(t.waves(), [true, true, false, true]);
             match by {
                 Mouse => assert!(t.focused().is_some()),
                 Keyboard => assert_eq!(t.focused(), Some(add)),
             }
-            t.one_step(|t| t.pick(t.wave_menu(3), REMOVE, by));
+            t.one_step(|t| t.pick(t.wave_menu(3), t.wave_item(3, REMOVE), by));
             assert_eq!(*t.sound(), plain);
         }
     }
@@ -570,7 +574,7 @@ fn a_panel_can_be_for_any_waves() {
             t.press_it(buttons[1], by);
             assert_eq!(*t.studio.song(), before, "the last one stays");
             // A wave that goes takes its button along.
-            t.pick(t.wave_menu(2), REMOVE, by);
+            t.pick(t.wave_menu(2), t.wave_item(2, REMOVE), by);
             t.studio.layout(t.size, &mut t.text);
             let card = t.studio.sound_panel.synth().panel(Panel::Filter).card;
             let card = t.studio.tree.get::<crate::card::Card>(card).unwrap();
@@ -662,4 +666,64 @@ fn a_ready_made_sound_brings_its_own_waves() {
         t.studio.run(clear, false, &mut t.text);
     });
     assert_eq!(t.waves(), [true, true, false, false]);
+}
+
+#[test]
+fn a_wave_is_copied_pasted_and_swapped_from_its_menu() {
+    const COPY: usize = 0;
+    const PASTE: usize = 1;
+    const SWAP: usize = 2;
+    for size in [crate::SMALLEST_WINDOW, LARGE] {
+        for by in BOTH {
+            let mut t = with_sound("Plain waves", size);
+            let faint = |t: &Test, wave| {
+                let menu = t.studio.tree.get::<MenuButton>(t.wave_menu(wave));
+                menu.expect("this widget is a menu").items()[PASTE].is_disabled()
+            };
+            let wave = |t: &Test, wave: usize| {
+                let sound = t.sound().clone();
+                synth_panels::copy_wave(&sound, wave)
+            };
+            assert!(faint(&t, 1), "nothing is copied yet");
+            // A wide card has the shapes side by side, and a narrow one has them in a list.
+            let shape = |t: &mut Test, wave: usize, item: usize| {
+                let wave = t.studio.sound_panel.synth().core.waves[wave].clone();
+                if size == LARGE {
+                    t.press_it(wave.types[item], by);
+                } else {
+                    t.pick(wave.list, item, by);
+                }
+            };
+            t.one_step(|t| shape(t, 0, 3));
+            t.studio.layout(t.size, &mut t.text);
+            let before = t.studio.song().clone();
+            t.pick(t.wave_menu(0), COPY, by);
+            assert_eq!(*t.studio.song(), before, "copying changes nothing");
+            assert_eq!(t.studio.note_message.as_deref(), Some("Wave 1 copied."));
+            t.studio.layout(t.size, &mut t.text);
+            assert!(!faint(&t, 1));
+
+            let first = wave(&t, 0);
+            assert_ne!(wave(&t, 1), first);
+            t.one_step(|t| t.pick(t.wave_menu(1), PASTE, by));
+            assert_eq!(wave(&t, 1), first);
+            assert_eq!(wave(&t, 0), first);
+            // Changing one afterwards leaves the other.
+            t.one_step(|t| shape(t, 1, 0));
+            assert_eq!(wave(&t, 0), first);
+            let second = wave(&t, 1);
+            t.one_step(|t| t.pick(t.wave_menu(0), SWAP, by));
+            assert_eq!((wave(&t, 0), wave(&t, 1)), (second, first));
+
+            // It stays copied for another track.
+            let add = ActionId::AddTrack(Track::SYNTH);
+            t.studio.run(add, false, &mut t.text);
+            t.studio.history.end_step();
+            t.show_sound_tab();
+            t.studio.layout(t.size, &mut t.text);
+            assert!(!faint(&t, 1));
+            t.one_step(|t| t.pick(t.wave_menu(1), PASTE, by));
+            assert_eq!(wave(&t, 1), first);
+        }
+    }
 }

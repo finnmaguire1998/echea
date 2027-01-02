@@ -303,7 +303,7 @@ fn check_every_button(t: &mut Test) {
     if row.is_synth() {
         let synth = row.synth();
         left_out.extend(synth.panels.iter().map(|panel| panel.menu));
-        left_out.extend(synth.core.waves.iter().filter_map(|wave| wave.menu));
+        left_out.extend(synth.core.waves.iter().map(|wave| wave.menu));
         // The three titles in this list do nothing.
         let buttons = row.add_panel();
         titles.extend(

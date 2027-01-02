@@ -285,7 +285,12 @@ fn the_block_size_changes_nothing() {
         assert!(peak(&plain.0) > 0.01, "{} is silent", preset.name);
         for block in [1, 7, 64, 1_000] {
             let parts = play(preset.values, RATE, block, 45_300, &events);
-            assert!(parts == whole, "{}: blocks of {block}", preset.name);
+            let first = parts.0.iter().zip(&whole.0).position(|(a, b)| a != b);
+            assert!(
+                parts == whole,
+                "{}: blocks of {block}, from {first:?}",
+                preset.name
+            );
         }
     }
 }
@@ -850,7 +855,7 @@ fn touch_makes_soft_notes_quieter() {
 
 #[test]
 fn bad_values_are_limited_or_ignored() {
-    let good = [(CUTOFF, 20_000.0), (WAVE_1, 3.0)];
+    let good = [(CUTOFF, 20_000.0), (WAVE_1, NOISE)];
     let bad = [
         (CUTOFF, 1e9),
         (WAVE_1, 77.0),
@@ -1694,4 +1699,270 @@ fn waves_3_and_4_spread_the_other_way_round() {
             assert!(left == right && peak(&left) > 0.001, "{state:?}");
         }
     }
+}
+
+/// How loud both sides are together, in dB.
+fn loudness(sound: &(Vec<f32>, Vec<f32>)) -> f64 {
+    10.0 * (power(&sound.0) + power(&sound.1)).log10()
+}
+
+/// Two held notes for four seconds.
+fn held_long(values: &[(ParameterId, f32)]) -> (Vec<f32>, Vec<f32>) {
+    let events = [on(0, 0, 45, 100), on(0, 1, 64, 100)];
+    play(values, RATE, 512, 192_000, &events)
+}
+
+#[test]
+fn copies_and_their_distance_hardly_change_the_loudness() {
+    for (wave, spread) in [(SINE, 0.0), (SAW, 0.0), (SQUARE, 0.0), (SAW, 100.0)] {
+        let values = with(&plain(wave), &[(SPREAD, spread)]);
+        let one = loudness(&held_long(&values));
+        for copies in [1.0, 2.0, 3.0] {
+            for apart in [0.0, 5.0, 25.0, 50.0, 100.0] {
+                let more = [(COPIES, copies), (APART, apart)];
+                let found = loudness(&held_long(&with(&values, &more)));
+                let change = found - one;
+                println!("wave {wave}, spread {spread}, choice {copies}, {apart}%: {change:.2} dB");
+                assert!(
+                    change.abs() < 3.0,
+                    "{wave} {spread} {copies} {apart}: {change}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn one_copy_is_the_sound_as_it_was_whatever_apart_says() {
+    let events = [on(0, 0, 45, 100), off(20_000, 0)];
+    let plain = play(&[], RATE, 128, 24_000, &events);
+    let apart = play(&[(APART, 100.0)], RATE, 128, 24_000, &events);
+    assert!(plain == apart);
+}
+
+#[test]
+fn copies_of_both_waves_sound_wider_and_the_same_every_time() {
+    let values = [(COPIES, 3.0), (APART, 60.0), (SPREAD, 100.0)];
+    let events = [on(0, 0, 57, 100), off(40_000, 0)];
+    let first = play(&values, RATE, 128, 48_000, &events);
+    assert!(first == play(&values, RATE, 128, 48_000, &events));
+    assert!(first.0 != first.1, "the copies are from left to right");
+    // The lowest notes stay near the middle.
+    let sides = |pitch| {
+        let events = [on(0, 0, pitch, 100)];
+        let (left, right) = play(&values, RATE, 128, 96_000, &events);
+        let side: Vec<f32> = left.iter().zip(&right).map(|(l, r)| l - r).collect();
+        power(&side) / (power(&left) + power(&right))
+    };
+    assert!(sides(28) < sides(76) / 3.0, "{} {}", sides(28), sides(76));
+}
+
+#[test]
+fn changing_copies_apart_width_or_swoop_during_a_note_does_not_click() {
+    let sines = [(WAVE_1, SINE), (WAVE_2, SINE), (CUTOFF, 20_000.0)];
+    let square = [(WAVE_1, SQUARE), (WAVE_2_ON, 0.0), (CUTOFF, 20_000.0)];
+    let check = |name: &str, values: &[(ParameterId, f32)], id, low: f32, high: f32| {
+        let events = [
+            on(0, 0, 45, 100),
+            set(14_405, id, high),
+            set(28_811, id, low),
+            off(43_000, 0),
+        ];
+        let values = with(values, &[(id, low)]);
+        let (left, right) = play(&values, RATE, 128, 48_000, &events);
+        let found = click(&left).max(click(&right));
+        println!("{name}: {found:.1} dB");
+        found
+    };
+    for choice in [1.0, 2.0, 3.0] {
+        let found = check("copies", &sines, COPIES, 0.0, choice);
+        assert!(found <= -40.0, "{choice} copies: {found}");
+    }
+    let more = with(&sines, &[(COPIES, 3.0)]);
+    assert!(check("apart", &more, APART, 0.0, 100.0) <= -40.0);
+    // A square is bright itself, so compare with holding it still.
+    let still = [on(0, 0, 45, 100), off(43_000, 0)];
+    let (left, _) = play(&square, RATE, 128, 48_000, &still);
+    let limit = click(&left) + 3.0;
+    let found = check("width", &square, PULSE_WIDTH_1, 50.0, 5.0);
+    let narrow = with(&square, &[(PULSE_WIDTH_1, 5.0)]);
+    let (left, _) = play(&narrow, RATE, 128, 48_000, &still);
+    assert!(found <= limit.max(click(&left) + 3.0), "{found}");
+    for (choice, id) in [(24.0, SWOOP), (-24.0, SWOOP)] {
+        let values = with(&sines, &[(SWOOP_TIME, 5.0), (id, choice)]);
+        let (left, _) = play(&values, RATE, 128, 48_000, &[on(0, 0, 45, 100)]);
+        let found = click(&left);
+        assert!(found <= -40.0, "swoop of {choice}: {found}");
+    }
+}
+
+#[test]
+fn noise_is_wide_has_no_pitch_and_is_the_same_every_time() {
+    let values = with(&plain(NOISE), &[(LEVEL_2, -60.0)]);
+    let events = [on(0, 0, 45, 100), on(0, 1, 52, 100)];
+    let first = play(&values, RATE, 128, 48_000, &events);
+    assert!(first == play(&values, RATE, 128, 48_000, &events));
+    let (left, right) = &first;
+    let together: f64 = left.iter().zip(right).map(|(l, r)| f64::from(l * r)).sum();
+    let alike = together / (power(left) * power(right)).sqrt() / left.len() as f64;
+    assert!(alike.abs() < 0.1, "{alike}");
+    // Tuning and width make no difference.
+    let tuned = with(
+        &values,
+        &[(TUNING_1, 12.0), (FINE_1, 50.0), (PULSE_WIDTH_1, 5.0)],
+    );
+    assert!(first == play(&tuned, RATE, 128, 48_000, &events));
+    // It is about as loud as a saw, whatever the sample rate.
+    let loud = |wave, rate: f64| {
+        let values = with(&one_tone(wave), &[(CUTOFF, 20_000.0)]);
+        loudness(&play(
+            &values,
+            rate,
+            128,
+            rate as usize,
+            &[on(0, 0, 57, 100)],
+        ))
+    };
+    let difference = loud(NOISE, 48_000.0) - loud(SAW, 48_000.0);
+    assert!(difference.abs() < 4.0, "{difference}");
+}
+
+#[test]
+fn a_thin_square_sounds_different_and_as_loud() {
+    let square = loudness(&held_long(&one_tone(SQUARE)));
+    for width in [40.0, 25.0, 10.0, 5.0] {
+        let values = with(&one_tone(SQUARE), &[(PULSE_WIDTH_1, width)]);
+        let found = loudness(&held_long(&values));
+        assert!((found - square).abs() < 3.0, "{width}: {}", found - square);
+    }
+    let thin = held_long(&with(&one_tone(SQUARE), &[(PULSE_WIDTH_1, 10.0)]));
+    assert!(difference(&thin.0, &held_long(&one_tone(SQUARE)).0) > -10.0);
+}
+
+#[test]
+fn movement_can_change_the_width_of_a_square() {
+    let values = with(&one_tone(SQUARE), &[(LFO_SPEED, 3.0)]);
+    let still = held_long(&values);
+    let moving = with(&values, &[(PULSE_SWEEP, 80.0)]);
+    let events = [on(0, 0, 45, 100), on(0, 1, 64, 100)];
+    let moved = play(&moving, RATE, 512, 192_000, &events);
+    assert!(difference(&moved.0, &still.0) > -10.0);
+    assert!(moved == play(&moving, RATE, 1, 192_000, &events));
+    // With the panel off, it is still.
+    let off = with(&moving, &[(MOVEMENT_PANEL, PANEL_OFF)]);
+    assert!(held_long(&off) == still);
+}
+
+#[test]
+fn a_swoop_starts_away_from_the_note_and_arrives_in_its_time() {
+    let values = with(&one_tone(SINE), &[(SWOOP, -12.0), (SWOOP_TIME, 500.0)]);
+    let (left, _) = play(&values, RATE, 128, 96_000, &[on(0, 0, 69, 127)]);
+    assert!(
+        pitch_of(&left[0..2_000]) < 260.0,
+        "{}",
+        pitch_of(&left[0..2_000])
+    );
+    let cents = 1_200.0 * (pitch_of(&left[24_100..90_000]) / 440.0).log2();
+    assert!(cents.abs() < 1.0, "{cents}");
+}
+
+#[test]
+fn a_note_that_slides_from_another_does_not_swoop() {
+    let values = [(ONE_NOTE, 1.0), (ALWAYS_GLIDE, 1.0), (GLIDE, 100.0)];
+    let values = with(&one_tone(SINE), &values);
+    let swoops = with(&values, &[(SWOOP, 12.0), (SWOOP_TIME, 300.0)]);
+    let events = [on(0, 0, 57, 127), off(24_000, 0), on(48_000, 1, 69, 127)];
+    let (left, _) = play(&swoops, RATE, 128, 72_000, &events);
+    let found = pitch_of(&left[54_000..60_000]);
+    assert!((found / 440.0 - 1.0).abs() < 0.002, "{found}");
+}
+
+#[test]
+fn vibrato_can_come_in_late() {
+    let values = with(&one_tone(SINE), &[(VIBRATO, 200.0), (LFO_SPEED, 5.0)]);
+    let late = with(&values, &[(VIBRATO_AFTER, 2_000.0)]);
+    let (left, _) = play(&late, RATE, 128, 144_000, &[on(0, 0, 69, 127)]);
+    // How far the pitch of each tenth of a second is from the note, at most, in cents.
+    let furthest = |part: &[f32]| {
+        part.chunks(2_400)
+            .map(|piece| (1_200.0 * (pitch_of(piece) / 440.0).log2()).abs())
+            .fold(0.0, f64::max)
+    };
+    let (start, end) = (furthest(&left[..9_600]), furthest(&left[96_000..]));
+    assert!(start < 40.0 && end > 120.0, "{start} {end}");
+}
+
+/// A synth that plays one note while the song is at `quarters`, or stands still.
+fn note_at(synth: &mut Synth, quarters: Option<f64>, frame: usize) -> Vec<f32> {
+    let (mut left, mut right) = (vec![0.0; 4_800], vec![0.0; 4_800]);
+    synth.process(ProcessContext {
+        inputs: &[],
+        output: StereoMut {
+            left: &mut left,
+            right: &mut right,
+        },
+        events: &[on(frame, 0, 57, 100)],
+        sent: &mut EventBuffer::new(16),
+        transport: Transport {
+            playing: quarters.is_some(),
+            bpm: 120.0,
+            position: quarters.unwrap_or(0.0),
+        },
+    });
+    left.split_off(frame)
+}
+
+#[test]
+fn a_note_varies_by_its_place_in_the_song() {
+    let values = [(VARIATION, 100.0)];
+    let first = |quarters, frame| note_at(&mut ready(&values, RATE, 4_800), quarters, frame);
+    // 4 quarters is 96,000 samples. The same place, reached from two starts, the second 160
+    // samples before it, which is a whole number of steps.
+    let here = first(Some(4.0), 0);
+    let there = first(Some(4.0 - 160.0 / 24_000.0), 160);
+    assert!(here[..4_000] == there[..4_000]);
+    assert!(here != first(Some(5.0), 0), "another place differs");
+}
+
+#[test]
+fn repeats_of_a_key_while_the_song_stands_still_are_not_alike() {
+    let mut synth = ready(&[(VARIATION, 100.0)], RATE, 4_800);
+    let mut heard: Vec<Vec<f32>> = Vec::new();
+    for _ in 0..20 {
+        let note = note_at(&mut synth, None, 0);
+        let cut = TimedEvent {
+            frame: 0,
+            event: DeviceEvent::Cut,
+        };
+        let (mut left, mut right) = ([0.0; 1_000], [0.0; 1_000]);
+        process(&mut synth, &mut left, &mut right, &[cut]);
+        assert!(heard.iter().all(|other| *other != note));
+        heard.push(note);
+    }
+}
+
+#[test]
+fn at_0_percent_notes_do_not_differ_wherever_they_are() {
+    let first = |quarters| note_at(&mut ready(&[], RATE, 4_800), quarters, 0);
+    assert!(first(Some(0.0)) == first(Some(7.0)) && first(None) == first(Some(3.0)));
+}
+
+#[test]
+fn a_second_wave_keeps_its_place_beside_a_thin_square() {
+    // The thin square takes the other way of playing the waves.
+    let values = [
+        (WAVE_1, SQUARE),
+        (PULSE_WIDTH_1, 20.0),
+        (FILTER_PANEL, PANEL_REMOVED),
+    ];
+    let note = on(0, 0, 57, 100);
+    let stayed = play(&values, RATE, 128, 24_000, &[note]);
+    let off_and_on = [set(0, WAVE_2_ON, 0.0), note, set(4_800, WAVE_2_ON, WAVE_ON)];
+    let came_back = play(&values, RATE, 128, 24_000, &off_and_on);
+    // Wave 1 is a little louder and in the middle without it, until it has faded in.
+    let apart = stayed.0[19_200..]
+        .iter()
+        .zip(&came_back.0[19_200..])
+        .fold(0.0_f32, |most, (a, b)| most.max((a - b).abs()));
+    assert!(apart < 0.001, "{apart}");
 }
