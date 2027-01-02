@@ -812,11 +812,13 @@ impl Widget for SongMenu {
 pub struct NotesPanel {
     pub show_keys: bool,
     pub show_reshape: bool,
+    /// The chosen track holds sound, so its shape takes the place of all of them.
+    pub show_wave: bool,
 }
 
 impl Widget for NotesPanel {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [grid, keys, reshape] = ctx.children()[..] else {
+        let [grid, keys, reshape, wave] = ctx.children()[..] else {
             return max;
         };
         let mut height = max.h;
@@ -825,6 +827,11 @@ impl Widget for NotesPanel {
             let size = ctx.layout_child(keys, Size::new(width, max.h));
             height = (max.h - size.h - KEYS_GAP).max(0.0);
             ctx.place_child(keys, MARGIN, max.h - size.h);
+        }
+        if self.show_wave {
+            ctx.layout_child(wave, Size::new(max.w, height));
+            ctx.place_child(wave, 0.0, 0.0);
+            return max;
         }
         let mut width = max.w;
         if self.show_reshape {

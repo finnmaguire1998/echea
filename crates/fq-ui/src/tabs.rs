@@ -112,6 +112,11 @@ impl Tabs {
         self.marks.contains(&index)
     }
 
+    /// The names, in order.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
     /// Changes the words on the tabs. There must be as many as before.
     pub fn set_names(&mut self, names: &[&str]) {
         debug_assert_eq!(names.len(), self.names.len());

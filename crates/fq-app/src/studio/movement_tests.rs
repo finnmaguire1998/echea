@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use fq_gfx::{Color, Primitive, Rect, Scene};
 use fq_model::{Note, NoteId};
 use fq_time::TICKS_PER_SIXTEENTH;
-use fq_ui::tree::Motion;
+use fq_ui::{tabs::Tabs, tree::Motion};
 
-use super::{tests::Test, *};
+use super::{file_tests::Folder, tests::Test, *};
 
 /// A studio that moves, at a time of the test's own.
 pub(super) struct Moving {
@@ -721,18 +721,56 @@ fn a_note_deleted_on_its_way_fades_where_it_was_drawn() {
 }
 
 #[test]
-fn a_paste_on_another_track_comes_from_its_row_only_if_that_is_on_screen() {
-    for (size, shown) in [(None, true), (Some(Size::new(640.0, 420.0)), false)] {
-        let mut t = Test::new();
-        t.studio.add_track(Track::SYNTH, &mut t.text);
-        if let Some(size) = size {
-            t.size = size;
-        }
-        let mut m = Moving::new(t);
-        m.settle();
-        assert_eq!(m.t.studio.tracks.list.is_shown(&m.t.studio.tree), shown);
-        assert_eq!(m.t.studio.tracks.list.shows_row(&m.t.studio.tree, 0), shown);
+fn a_paste_from_a_track_off_screen_fades_in_on_its_own_row() {
+    let mut m = Moving::new(Test::new());
+    m.t.click_clip(0);
+    m.t.shortcut('c');
+    for _ in 0..11 {
+        m.t.studio.add_track(Track::SYNTH, &mut m.t.text);
     }
+    m.settle();
+    assert!(!m.t.studio.tracks.list.shows_row(&m.t.studio.tree, 0));
+    let list = &m.t.studio.tracks.list;
+    let area = list.clip_area(&m.t.studio.tree, 11, bar_start(2)..bar_start(4));
+    let area = area.expect("the last track is in view");
+    // The box of a clip over those bars of the last track.
+    let there = |scene: &Scene| {
+        let found = quads(scene).find(|(rect, fill)| {
+            fill.0[3] > 0.0
+                && (rect.w - area.w).abs() < 4.0
+                && (rect.x - area.x).abs() < 4.0
+                && rect.y >= area.y - 1.0
+                && rect.y + rect.h <= area.y + area.h + 1.0
+                && rect.h > area.h / 2.0
+        });
+        found.map(|(_, fill)| fill.0[3])
+    };
+    let clips_before =
+        m.t.studio
+            .song()
+            .tracks()
+            .nth(11)
+            .unwrap()
+            .1
+            .clips()
+            .count();
+    m.t.studio.paste_clips_at(bar_start(2), 11);
+    let clips_after =
+        m.t.studio
+            .song()
+            .tracks()
+            .nth(11)
+            .unwrap()
+            .1
+            .clips()
+            .count();
+    assert_eq!([clips_before, clips_after], [1, 2]);
+    m.frame(0);
+    let scene = m.frame(60);
+    let between = there(&scene).expect("it is on its own row from the start");
+    let scene = m.settle();
+    let settled = there(&scene).expect("the copy");
+    assert!(between < settled, "{between} {settled}");
 }
 
 #[test]
@@ -753,4 +791,101 @@ fn notes_glide_in_a_window_of_their_own() {
     let scene = m.settle();
     assert!(notes(&m, &scene, 101)[0].0.x < off);
     assert!(!m.is_moving());
+}
+
+#[test]
+fn the_notes_view_takes_a_moment_to_fit() {
+    let mut m = Moving::new(Test::new());
+    add_note(&mut m, TICKS_PER_SIXTEENTH * 4, 101);
+    m.t.click(64, 0);
+    for _ in 0..3 {
+        m.t.studio.roll().zoom(true);
+    }
+    m.settle();
+    let [_, near] = seen(&mut m);
+    m.t.studio
+        .run(ActionId::Note(NoteAction::Fit), false, &mut m.t.text);
+    m.frame(0);
+    assert_eq!(seen(&mut m)[1], near, "not in one frame");
+    m.frame(80);
+    let [_, between] = seen(&mut m);
+    m.settle();
+    let [_, all] = seen(&mut m);
+    let [near, between, all] = [near, between, all].map(|seen| seen.end - seen.start);
+    assert!(near < between && between < all, "{near} {between} {all}");
+}
+
+#[test]
+fn the_playhead_in_the_note_grid_fades_too() {
+    let mut m = Moving::new(Test::new());
+    m.settle();
+    let grid = m.t.grid();
+    let playhead = |m: &Moving, scene: &Scene| {
+        let color = m.t.studio.theme().playhead();
+        let lines = quads(scene)
+            .filter(|(rect, _)| rect.w <= 2.0 && grid.contains([rect.x + 0.5, rect.y + 1.0]));
+        let strengths = lines.filter_map(|(_, fill)| strength_of(fill, color));
+        strengths.fold(0.0, f32::max)
+    };
+    m.t.key(Key::Space);
+    m.t.listen(4096);
+    let scene = m.frame(0);
+    assert_eq!(playhead(&m, &scene), 1.0);
+    m.t.key(Key::Space);
+    m.frame(0);
+    let scene = m.frame(100);
+    let strength = playhead(&m, &scene);
+    assert!(strength > 0.0 && strength < 1.0, "{strength}");
+    let scene = m.settle();
+    assert_eq!(playhead(&m, &scene), 0.0);
+}
+
+/// Where the name of a clip of sound is written.
+fn names_written(scene: &Scene, row: Rect) -> Vec<f32> {
+    let texts = scene.items().filter_map(|(item, _)| match item {
+        Primitive::Text { origin, .. } if row.contains(*origin) => Some(origin[0]),
+        _ => None,
+    });
+    let mut texts: Vec<f32> = texts.collect();
+    texts.sort_by(f32::total_cmp);
+    texts
+}
+
+#[test]
+fn a_duplicate_clip_of_sound_slides_out_with_its_name() {
+    let folder = Folder::new();
+    let mut m = Moving::new(Test::with_clip(&folder, 2));
+    m.settle();
+    let list = &m.t.studio.tracks.list;
+    let clip = list.clip_area(&m.t.studio.tree, 1, 0..bar_start(1));
+    let clip = clip.expect("the sound track is in view");
+    let row = Rect::new(clip.x, clip.y, 4.0 * clip.w, clip.h);
+    let scene = m.settle();
+    assert_eq!(names_written(&scene, row).len(), 1);
+    run(&mut m, ActionId::Note(NoteAction::Duplicate));
+    let scene = m.frame(60);
+    let between = names_written(&scene, row);
+    assert_eq!(between.len(), 2, "the copy keeps its name on the way");
+    let scene = m.settle();
+    let there = names_written(&scene, row);
+    assert!(between[1] < there[1], "{between:?} {there:?}");
+}
+
+#[test]
+fn the_words_tab_stays_when_the_chosen_track_holds_sound() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 1);
+    let names = |t: &Test| {
+        let tabs = t.studio.tree.get::<Tabs>(t.studio.ids.tabs);
+        tabs.expect("this widget is the tabs").names().to_vec()
+    };
+    t.studio.run(ActionId::ShowWords, false, &mut t.text);
+    assert_eq!(names(&t), ["Wave", "Sound", "Mixer", "Words"]);
+    t.studio.run(ActionId::ShowMixer, false, &mut t.text);
+    assert_eq!(names(&t), ["Wave", "Sound", "Mixer"]);
+    // A track with notes, and the words again.
+    t.click_on(t.row(0)[0]);
+    assert_eq!(names(&t), ["Notes", "Sound", "Mixer"]);
+    t.studio.run(ActionId::ShowWords, false, &mut t.text);
+    assert_eq!(names(&t), ["Notes", "Sound", "Mixer", "Words"]);
 }

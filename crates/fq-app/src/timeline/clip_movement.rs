@@ -190,6 +190,15 @@ impl Timeline {
             });
             row.lane
                 .paint_moved(at, lane_times(times), &view, looks, shade, scene);
+            // So do the picture and the name of a clip of sound.
+            if let Some(sound) = row.sounds.get(at) {
+                let chosen = self.is_chosen(id);
+                let mut picture = self.drawn_sound(row, sound, times, chosen, theme, hush);
+                picture.wave = faded(picture.wave);
+                picture.words = faded(picture.words);
+                picture.edge = picture.edge.map(faded);
+                picture.paint(&view, Lane::area_of(lane_times(times), &view), scene);
+            }
             // Outside the loop it is as dim as it will be when it arrives.
             let shown = Lane::area_of(lane_times(times), &view);
             scene.push_clip(shown);
