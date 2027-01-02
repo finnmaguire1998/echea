@@ -132,7 +132,7 @@ impl Media {
         made: &mut Vec<String>,
     ) -> io::Result<()> {
         let used: BTreeSet<_> = song.sound_files().map(|sound| &sound.file).collect();
-        let sampled: BTreeSet<_> = song.zone_files().map(|sound| &sound.file).collect();
+        let large: BTreeSet<_> = large_files(song).collect();
         lock(&self.shared.held).retain(|file, _| used.contains(file));
         for file in used {
             if !check && lock(&self.shared.held).contains_key(file) {
@@ -143,7 +143,7 @@ impl Media {
             if !is_good && self.fetch(file, check)? && !had {
                 made.push(file.clone());
             }
-            if sampled.contains(file) {
+            if large.contains(file) {
                 self.hold(file);
             } else {
                 self.hold_recording(file);
@@ -267,8 +267,8 @@ impl Media {
 
     /// Holds on to every sound of this song too, if it is there.
     pub(crate) fn hold_all(&self, song: &Song) {
-        for sound in song.zone_files() {
-            self.hold(&sound.file);
+        for file in large_files(song) {
+            self.hold(file);
         }
         for recording in song.recordings() {
             self.hold_recording(&recording.sound.file);
@@ -430,4 +430,9 @@ fn is_lost(error: &io::Error) -> bool {
 fn too_big(name: &str) -> io::Error {
     let reason = format!("“{name}” is far too big");
     io::Error::new(ErrorKind::InvalidData, reason)
+}
+/// The files that are held open and never in memory: all of them but recordings.
+fn large_files(song: &Song) -> impl Iterator<Item = &String> {
+    let sounds = song.zone_files().chain(song.timeline_files());
+    sounds.map(|sound| &sound.file)
 }

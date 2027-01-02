@@ -33,7 +33,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Free and open source, under the GNU General Public License, version 3 or later.</string>
+	<string>Free software under the GNU General Public License, version 3 or later. It comes with no warranty.</string>
 	<!-- macOS shows these when Echea first looks in one of these places. -->
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Echea opens and saves your songs and sounds here.</string>
