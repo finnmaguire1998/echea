@@ -63,9 +63,12 @@ pub struct Item {
 }
 
 impl Item {
-    /// How much of an instrument's room it takes: see [`SoundFile::counted`].
+    /// How much of an instrument's room it takes: the samples that it would have at 48,000 a
+    /// second, so that the room is in minutes. A song from before may hold more of a lower
+    /// rate than this allows, but a project's recordings are restored whatever their room.
     pub fn counted(&self) -> u64 {
-        SoundFile::count_at(self.sample_rate, self.frames)
+        let rate = u64::from(self.sample_rate.clamp(1, 192_000));
+        (self.frames.saturating_mul(48_000)).div_ceil(rate)
     }
 }
 

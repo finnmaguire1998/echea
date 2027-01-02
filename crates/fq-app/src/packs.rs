@@ -372,7 +372,7 @@ impl Fetch for Github {
 
 /// What a recording is, if it can be read.
 fn check(bytes: &[u8]) -> Option<(u32, u64)> {
-    let audio = fq_media::read(bytes).ok()?;
+    let audio = fq_media::read_saved(bytes).ok()?;
     let frames = audio.left.len() as u64;
     (frames > 0 && audio.sample_rate > 0).then_some((audio.sample_rate, frames))
 }
@@ -853,4 +853,33 @@ fn get(
     };
     let _ = fs::remove_file(to);
     result
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::check;
+
+    /// A pack that was published before limits were in minutes may hold this.
+    #[test]
+    fn a_recording_of_over_five_minutes_at_a_low_rate_still_loads() {
+        let samples = 310 * 44_100_u32;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + samples).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        for (value, bytes) in [
+            (16, 4),
+            (1, 2),
+            (1, 2),
+            (44_100, 4),
+            (44_100, 4),
+            (1, 2),
+            (8, 2),
+        ] {
+            wav.extend(&u32::to_le_bytes(value)[..bytes]);
+        }
+        wav.extend(b"data");
+        wav.extend(samples.to_le_bytes());
+        wav.resize(wav.len() + samples as usize, 128);
+        assert_eq!(check(&wav), Some((44_100, u64::from(samples))));
+    }
 }

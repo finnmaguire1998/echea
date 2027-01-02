@@ -201,8 +201,13 @@ fn an_empty_drum_pad_plays_the_pasted_file() {
 fn a_text_box_still_pastes_text() {
     let (folder, mut t) = start();
     t.pasteboard.copy(&[tone(&folder, "Vocal.wav")]);
-    t.click_on(t.studio.ids.tempo);
+    // A file was copied, and text after it.
+    t.pasteboard.copy_text("Lead");
+    t.double_click(t.row(0)[0]);
+    t.shortcut('a');
     t.paste();
+    t.key(Key::Enter);
+    assert_eq!(t.infos()[0].name, "Lead");
     assert!(t.clip_starts_by_name().is_empty());
 }
 

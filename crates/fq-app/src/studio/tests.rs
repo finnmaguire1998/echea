@@ -159,13 +159,21 @@ impl FakeMidi {
 /// What is on the clipboard that all apps share: how often something was copied, and the
 /// files, if that is what was last copied.
 #[derive(Clone, Default)]
-pub struct Pasteboard(Rc<RefCell<(u64, Vec<PathBuf>)>>);
+pub struct Pasteboard(Rc<RefCell<Held>>);
+
+/// How many copies there have been, and the files or text of the last.
+type Held = (u64, Vec<PathBuf>, Option<String>);
 
 impl Pasteboard {
     /// As when files are copied in the Finder, or text anywhere, with no files.
     pub fn copy(&self, files: &[PathBuf]) {
         let mut board = self.0.borrow_mut();
-        *board = (board.0 + 1, files.to_vec());
+        *board = (board.0 + 1, files.to_vec(), None);
+    }
+
+    pub fn copy_text(&self, text: &str) {
+        let mut board = self.0.borrow_mut();
+        *board = (board.0 + 1, Vec::new(), Some(text.into()));
     }
 }
 
@@ -181,7 +189,7 @@ impl Clipboard for FakeClipboard {
     }
 
     fn read(&mut self) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok((self.0).0.borrow().2.clone())
     }
 
     fn write(&mut self, _: &str) -> Result<(), String> {

@@ -70,7 +70,7 @@ impl Test {
         self.drag(point, point);
     }
 
-    fn double_click(&mut self, id: WidgetId) {
+    pub fn double_click(&mut self, id: WidgetId) {
         let point = self.middle(id);
         for clicks in [1, 2] {
             self.send(Event::PointerDown {

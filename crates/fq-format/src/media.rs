@@ -17,7 +17,7 @@ use crate::{Fingerprint, project::sync_folder, safe_file};
 
 const FOLDER: &str = "media";
 /// The largest file, in bytes. The app cannot read sound from a larger one.
-const MOST_BYTES: u64 = 512 << 20;
+const MOST_BYTES: u64 = 1 << 30;
 /// How much of a file is copied at a time.
 const PIECE: usize = 1 << 20;
 /// How many bytes of recordings are held in memory, for a song that is moved or deleted. Its

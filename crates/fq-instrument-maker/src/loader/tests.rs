@@ -89,3 +89,16 @@ fn a_recording_at_a_high_rate_takes_no_more_room() {
     assert_eq!((items.len(), refused.len()), (1, 0), "{refused:?}");
     assert_eq!((items[0].frames, items[0].counted()), (48_000, 24_000));
 }
+
+/// Nor does a second at a lower rate take less.
+#[test]
+fn a_recording_at_44_100_takes_as_much_room_for_each_second() {
+    let folder = Folder::new("low rate");
+    let mut bytes = wav(&sine(69, 1.0));
+    bytes[24..28].copy_from_slice(&44_100_u32.to_le_bytes());
+    bytes[28..32].copy_from_slice(&88_200_u32.to_le_bytes());
+    let path = folder.write("tone.wav", &bytes);
+    // Its 48,000 samples last longer than a second here.
+    let (_, items, _) = all(vec![path], (256, 60_000));
+    assert_eq!((items[0].frames, items[0].counted()), (48_000, 52_245));
+}

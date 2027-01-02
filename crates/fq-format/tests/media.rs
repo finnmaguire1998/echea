@@ -543,3 +543,14 @@ fn saving_never_puts_a_sound_back_through_a_link() {
     assert!(fs::symlink_metadata(&media).unwrap().is_symlink());
     assert_eq!(contents(&outside), []);
 }
+
+/// Ten minutes of 24-bit stereo sound at 192,000 a second is about 691 MB.
+#[test]
+fn ten_minutes_of_sound_at_the_highest_rate_can_be_kept_and_read_back() {
+    let folder = Folder::new();
+    let project = create(&folder.join("Song.echea"), &Song::default()).unwrap();
+    let sound = vec![0; 691_200_044];
+    let media = project.media();
+    let file = media.add(&sound, "wav").unwrap();
+    assert_eq!(media.read(&file).unwrap().len(), sound.len());
+}
