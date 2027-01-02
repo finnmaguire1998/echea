@@ -3,7 +3,7 @@
 //! so that renaming one, or its group, changes nothing here.
 
 use fq_devices::{
-    compressor,
+    arpeggiator, compressor,
     controls::{
         FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, FOLLOW_PITCH, GLIDE,
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
@@ -28,7 +28,13 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 19] = [
+const NAMES: [(&str, &[ParameterId], &str); 21] = [
+    (arpeggiator::ID, &[arpeggiator::LENGTH], "Also called gate."),
+    (
+        arpeggiator::ID,
+        &[arpeggiator::KEEP_GOING],
+        "Also called latch or hold.",
+    ),
     (
         synth::ID,
         &[LFO_WAVE, LFO_SPEED, SWEEP_WAVE, SWEEP_SPEED],
@@ -150,6 +156,13 @@ mod tests {
                 "Play",
                 "Also called one-shot (Hit) and gate (Hold).",
             ),
+            (arpeggiator::ID, "", "Note length", "Also called gate."),
+            (
+                arpeggiator::ID,
+                "",
+                "Keep going",
+                "Also called latch or hold.",
+            ),
             (echo::ID, "", "Repeats", "Also called feedback."),
             (echo::ID, "", "Side to side", "Also called ping-pong."),
             (echo::ID, "", "Amount", MIX),
@@ -191,6 +204,7 @@ mod tests {
         let effects = EFFECTS.map(|(_, kind)| kind);
         let drums = one_drum::IDS.map(|(_, id)| id);
         let all = instruments.into_iter().chain(effects).chain(drums);
+        let all = all.chain([arpeggiator::ID]);
         // The synth is listed by the name of its track.
         let mut all: Vec<_> = all.chain([synth::ID, sampler::ID]).collect();
         all.sort_unstable();

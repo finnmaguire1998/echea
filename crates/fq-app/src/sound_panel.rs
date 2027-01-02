@@ -40,7 +40,7 @@ use crate::{
     chain::Chain,
     compressor_panel::Press,
     control::{Block, Cell, Control, dial_range},
-    effect_row::{self, EFFECTS, EffectCard, Request},
+    effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     equaliser_panel::Followed,
     label::Label,
     level::Level,
@@ -64,7 +64,8 @@ const UNKNOWN_SOUND: &str = "Unknown sound";
 const PUT_BACK: &str = "Put back";
 const ADD: &str = "+ Effect";
 const ADD_PANEL: &str = "+ Add panel";
-/// The two groups of what it adds.
+/// The three groups of what it adds.
+const CHANGE_THE_NOTES: &str = "Change the notes";
 const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
@@ -146,6 +147,8 @@ pub struct SoundPanel {
     effects: Vec<EffectCard>,
     /// Which of them each effect of the track has, in order.
     row: Vec<usize>,
+    /// Where the effect is that changes the notes, whose card is before the instrument.
+    notes: Option<usize>,
     add: WidgetId,
     /// Takes the place of `add` when there is no room for more.
     full: WidgetId,
@@ -454,6 +457,7 @@ impl SoundPanel {
             item: None,
             effects: Vec::new(),
             row: Vec::new(),
+            notes: None,
             add: tree.add(chain, MenuButton::new(ADD, items.into())),
             full: tree.add(chain, Button::new(ADD).disabled()),
             add_panel: [map_add, tree.add(chain, add_panel())],
@@ -583,19 +587,22 @@ impl SoundPanel {
         changed |= self.instruments[self.shown].show_file(tree, file, sound, heard);
 
         self.row = EffectCard::deal(&mut self.effects, tree, self.chain, &row);
+        // A rack gives each pad an instrument, and has nothing before them.
+        self.notes = effect_row::on_notes(&row).filter(|_| !self.is_rack);
         let names = effect_row::names(&row, self.is_synth());
         let effects = row.iter().zip(&names);
         let full = song.echoes_and_reverbs() >= Song::MOST_ECHOES_AND_REVERBS;
+        let has_room = row.len() < Track::MOST_EFFECTS;
         for (place, ((id, effect), name)) in effects.enumerate() {
             let card = &mut self.effects[self.row[place]];
             let lit = self.chosen == Some(*id);
-            let at = (place, self.row.len());
-            let room = !(full && effect.is_echo_or_reverb());
+            let at = effect_row::standing(&row, place);
+            let is_notes = self.notes == Some(place);
+            let room = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
             changed |= card.show(tree, effect, name, at, (color, lit), room);
         }
         self.put_in_order(tree);
         let cards = self.cards_shown();
-        let has_room = self.row.len() < Track::MOST_EFFECTS;
         let add = match has_room {
             _ if self.is_synth() => self.add_panel[1],
             true => self.add,
@@ -608,10 +615,14 @@ impl SoundPanel {
         changed |= self.show_area(tree);
         let place = self.chosen_place();
         let lead = self.lead();
-        let is_synth = self.is_synth();
-        let chain = self.chain(tree);
         // On a rack, the first card always stays.
-        changed |= chain.show(cards, add, if is_synth { lead } else { 1 });
+        let fixed = if self.is_synth() || self.notes.is_some() {
+            lead
+        } else {
+            1
+        };
+        let chain = self.chain(tree);
+        changed |= chain.show(cards, add, fixed);
         if is_other {
             chain.rewind();
         }
@@ -620,9 +631,9 @@ impl SoundPanel {
             let panel = self
                 .at_panel
                 .and_then(|panel| self.panels.iter().position(|p| *p == panel));
-            let first = panel.map_or(0, |panel| panel + 1);
-            self.chain(tree)
-                .reveal(place.map_or(first, |place| place + lead));
+            let first = usize::from(self.notes.is_some()) + panel.map_or(0, |panel| panel + 1);
+            let card = place.map_or(first, |place| self.card_place(place));
+            self.chain(tree).reveal(card);
             changed = true;
         }
         let no_room = song.tracks().count() >= Song::MOST_TRACKS;
@@ -673,15 +684,17 @@ impl SoundPanel {
                 wave: synth_panels::only_wave(*panel, sound),
             }
         });
-        let effects = names.iter().zip(row);
-        let effects = effects.map(|(name, (_, effect))| Stop {
+        let notes = self.notes.and_then(|place| Some(row.get(place)?.1.is_on()));
+        let effects = names.iter().zip(row).enumerate();
+        let effects = effects.filter(|(place, _)| self.notes != Some(*place));
+        let effects = effects.map(|(_, (name, (_, effect)))| Stop {
             name: name.clone(),
             on: effect.is_on(),
             wave: None,
         });
         let stops: Vec<_> = panels.chain(effects).collect();
         let wave_2 = synth_panels::value(sound, WAVE_2_ON) != 0.0;
-        RouteMap::show(tree, self.map, color, wave_2, &stops)
+        RouteMap::show(tree, self.map, (color, notes), wave_2, &stops)
     }
 
     /// Makes both lists of what can be added agree with what is there. Returns whether anything
@@ -705,8 +718,15 @@ impl SoundPanel {
                 item.disabled()
             }
         });
-        let items: Vec<_> = [title(SHAPE_EACH_NOTE)]
+        let notes = MenuItem::new(ON_NOTES.0);
+        let notes = match self.notes {
+            Some(_) => notes.disabled().shortcut(ALREADY_ADDED),
+            None if has_room => notes,
+            None => notes.disabled(),
+        };
+        let items: Vec<_> = [title(CHANGE_THE_NOTES), notes]
             .into_iter()
+            .chain([title(SHAPE_EACH_NOTE).line_above()])
             .chain(panels)
             .chain([title(EFFECTS_TITLE).line_above()])
             .chain(effects)
@@ -735,7 +755,10 @@ impl SoundPanel {
     fn added_by(item: usize) -> Option<Request> {
         let panels = synth_panels::Panel::ALL;
         // The titles are items too.
-        let place = item.checked_sub(1)?;
+        if item == 1 {
+            return Some(Request::Add(ON_NOTES.1));
+        }
+        let place = item.checked_sub(3)?;
         if let Some(panel) = panels.get(place) {
             return Some(Request::AddPanel(*panel));
         }
@@ -750,7 +773,7 @@ impl SoundPanel {
         };
         match self.panels.get(stop) {
             Some(panel) => Request::ShowPanel(*panel),
-            None => Request::Show(stop - self.panels.len()),
+            None => Request::Show(self.row_place(stop - self.panels.len())),
         }
     }
 
@@ -823,10 +846,37 @@ impl SoundPanel {
         !self.is_rack || self.pad.is_some()
     }
 
-    /// How many cards come before the effects.
+    /// The place in the row of an effect that is counted without the one on notes.
+    fn row_place(&self, place: usize) -> usize {
+        place + usize::from(self.notes.is_some_and(|notes| notes <= place))
+    }
+
+    /// Which card the effect at this place of the row has.
+    fn card_place(&self, place: usize) -> usize {
+        match self.notes {
+            Some(notes) if notes == place => 0,
+            notes => self.lead() + place - usize::from(notes.is_some_and(|notes| notes < place)),
+        }
+    }
+
+    /// How many cards come before the effects that change the sound.
     fn lead(&self) -> usize {
-        let first = usize::from(self.pad.is_some()) + usize::from(self.has_instrument());
+        let first = usize::from(self.notes.is_some())
+            + usize::from(self.pad.is_some())
+            + usize::from(self.has_instrument());
         first + self.panels.len()
+    }
+
+    /// The card of the effect on notes, and those of the others.
+    fn effect_cards(&self) -> (Option<WidgetId>, Vec<WidgetId>) {
+        let card = |place: &usize| self.effects[*place].card;
+        let row = self.row.iter().enumerate();
+        let others = row.filter(|(place, _)| self.notes != Some(*place));
+        let notes = self.notes.and_then(|place| self.row.get(place));
+        (
+            notes.map(card),
+            others.map(|(_, place)| card(place)).collect(),
+        )
     }
 
     fn cards_shown(&self) -> Vec<WidgetId> {
@@ -837,8 +887,8 @@ impl SoundPanel {
         let synth = self.now().synth.as_ref();
         let panels = self.panels.iter();
         let panels = panels.filter_map(|panel| Some(synth?.panel(*panel).card));
-        let effects = self.row.iter().map(|place| self.effects[*place].card);
-        let first = pad.into_iter().chain(instrument);
+        let (notes, effects) = self.effect_cards();
+        let first = notes.into_iter().chain(pad).chain(instrument);
         first.chain(panels).chain(effects).collect()
     }
 
@@ -1024,9 +1074,9 @@ impl SoundPanel {
 
     /// Makes Tab follow the order on the screen.
     fn put_in_order(&self, tree: &mut Tree) {
-        let instruments = std::iter::once(self.pad_card.card)
-            .chain(self.instruments.iter().map(|instrument| instrument.card));
-        let effects = self.row.iter().map(|place| self.effects[*place].card);
+        let (notes, effects) = self.effect_cards();
+        let first = notes.into_iter().chain([self.pad_card.card]);
+        let instruments = first.chain(self.instruments.iter().map(|instrument| instrument.card));
         let synths = self.instruments.iter().filter_map(|i| i.synth.as_ref());
         let panels = synths.flat_map(|synth| synth.panels.iter().map(|panel| panel.card));
         let ends = [self.add, self.full, self.add_panel[1]];
@@ -1073,6 +1123,9 @@ impl SoundPanel {
             Action::Chosen(item) if self.add_panel.contains(&id) => return Self::added_by(*item),
             Action::Pressed if self.is_synth() => {
                 let map = tree.get::<RouteMap>(self.map);
+                if map.is_some_and(|map| map.notes() == id) {
+                    return self.notes.map(Request::Show);
+                }
                 if let Some(place) = map.and_then(|map| map.place_of(id)) {
                     return Some(self.asked_of_map(place));
                 }
@@ -1110,7 +1163,7 @@ impl SoundPanel {
             Action::Lifted(x) => {
                 let x = tree.rect(id).x + x - tree.rect(self.chain).x;
                 let last = self.lift.map_or_else(Instant::now, |lift| lift.last);
-                let card = from + self.lead();
+                let card = self.card_place(from);
                 self.lift = Some(Lift { card, x, last });
                 self.chain(tree).lift(card, x);
                 Some(None)
@@ -1119,12 +1172,9 @@ impl SoundPanel {
                 self.lift = None;
                 let before = self.chain(tree).drop_it();
                 let to = before.filter(|_| done).map(|before| {
-                    let lead = self.lead();
-                    if before > from + lead {
-                        before.saturating_sub(lead + 1)
-                    } else {
-                        before.saturating_sub(lead)
-                    }
+                    let is_after = before > self.card_place(from);
+                    let to = before.saturating_sub(self.lead() + usize::from(is_after));
+                    self.row_place(to)
                 });
                 Some(to.map(|to| Request::Move(from, to)))
             }
@@ -2517,7 +2567,11 @@ mod tests {
             test.show_tab(page);
             let mut order = Vec::new();
             if size == LARGE {
-                order.extend(test.tree.children(test.panel.map()));
+                // The name of what changes the notes is hidden, as the track has nothing there.
+                let map = test.panel.map();
+                let hidden = test.tree.get::<RouteMap>(map).unwrap().notes();
+                let names = test.tree.children(map).iter().copied();
+                order.extend(names.filter(|id| *id != hidden));
             }
             for card in test.panel.cards_shown() {
                 let widgets = test.inside(card);

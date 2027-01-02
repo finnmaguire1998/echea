@@ -30,6 +30,8 @@ const FILL: f32 = 0.26;
 const BESIDE: f32 = 0.1;
 /// Two points that are this close to being as near as each other are in the same place.
 const SAME: f32 = 1.0;
+/// How thick a mark for a note is.
+const NOTE: f32 = 5.0;
 
 /// What a picture shows. Places go from 0 to 1, from the bottom left.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +50,9 @@ pub enum Drawing {
     Wave(Vec<f32>),
     /// Each has its middle and its height.
     Bars(Vec<[f32; 2]>),
+    /// Flat marks, as notes are drawn. Each has where it starts, its middle from bottom to top,
+    /// and its length.
+    Notes(Vec<[f32; 3]>),
 }
 
 /// A point to drag.
@@ -775,6 +780,15 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
                 scene.fill(bar, 3.0_f32.min(width / 2.0).min(tall / 2.0), color);
             }
         }
+        Drawing::Notes(notes) => {
+            let tall = NOTE.min(area.h);
+            for [start, middle, length] in notes {
+                let y = bottom - middle * (area.h - tall) - tall;
+                let long = (length * area.w).max(1.0);
+                let note = Rect::new(area.x + start * area.w, y, long, tall);
+                scene.fill(note, 2.0_f32.min(long / 2.0), line);
+            }
+        }
     }
 }
 
@@ -1142,6 +1156,8 @@ mod tests {
             Drawing::Wave(vec![1.0, 0.0, 0.5]),
             Drawing::Bars(vec![]),
             Drawing::Bars(vec![[0.0, 1.0], [0.5, 0.0]]),
+            Drawing::Notes(vec![]),
+            Drawing::Notes(vec![[0.0, 0.0, 0.5], [0.5, 1.0, 0.0]]),
         ];
         for drawing in drawings {
             let (mut f, id) = graph();

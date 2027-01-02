@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    compressor, crush, drive,
+    arpeggiator, compressor, crush, drive,
     drum::DrumKind,
     drum_kit, echo, equaliser, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
@@ -373,6 +373,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
         AddEffect(equaliser::ID),
+        AddEffect(arpeggiator::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -522,6 +523,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
             Self::AddEffect(kind) if kind == equaliser::ID => "effects.add_equaliser",
             // It needs a permanent id of its own here.
+            Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
@@ -806,6 +808,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
             }
+            Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
@@ -1527,6 +1530,7 @@ mod tests {
             "effects.add_drive",
             "effects.add_compressor",
             "effects.add_equaliser",
+            "effects.add_arpeggiator",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",
