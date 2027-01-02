@@ -584,13 +584,18 @@ impl SoundPanel {
         done.map_or_else(Vec::new, |done| done.hand_back(song, device))
     }
 
-    /// What was last done to the file that this sampler has now.
+    /// What was last done to the file that this sampler has now. A copy of a sampler, such
+    /// as that of a duplicated track, has what was done to the one it came from.
     fn record(&self, song: &Song, device: DeviceId) -> Option<&Record> {
         let zone = song.zone(device)?;
-        let all = self.ready.get(&device)?;
-        let mut newest = all.iter().rev();
-        let exact = newest.find(|record| record.is_of(zone));
-        exact.or_else(|| all.iter().rev().find(|record| record.is_about(zone)))
+        let own = self.ready.get(&device).map_or(&[][..], Vec::as_slice);
+        let exact = own.iter().rev().find(|record| record.is_of(zone));
+        let same_file = || own.iter().rev().find(|record| record.is_about(zone));
+        let copied = || {
+            let mut all = self.ready.values().flatten();
+            all.find(|record| record.is_as_left(song, device))
+        };
+        exact.or_else(same_file).or_else(copied)
     }
 
     /// Another song was opened.

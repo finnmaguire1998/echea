@@ -199,10 +199,7 @@ fn hit_with(device: &mut dyn Device, pitch: u8, dials: &[(ParameterId, f32)]) ->
             left: &mut left,
             right: &mut right,
         },
-        events: &[TimedEvent {
-            frame: 0,
-            event: on,
-        }],
+        events: &events,
         sent: &mut sent,
         transport: Transport {
             playing: true,

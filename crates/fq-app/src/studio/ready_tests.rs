@@ -205,3 +205,18 @@ fn a_replaced_sound_does_not_keep_the_tuning_of_the_one_before() {
     let [_, own, fine] = sampler(&t).1;
     assert_eq!((own, fine), (None, None));
 }
+
+#[test]
+fn a_duplicated_track_knows_what_was_done_to_its_sound() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let first = write(&folder.join("Aah.wav"), &note());
+    t.drop_files(&[first]);
+    t.wait_for_sounds();
+    t.do_it(ActionId::Track(crate::track_list::Choice::Duplicate));
+    assert_eq!(about(&t), "Trimmed, and tuned from A2");
+    assert!(t.studio.sound_panel.as_it_was().is_some());
+    drop_on_card(&mut t, write(&folder.join("Hiss.wav"), &burst(1)));
+    let [_, own, fine] = sampler(&t).1;
+    assert_eq!((own, fine), (None, None));
+}
