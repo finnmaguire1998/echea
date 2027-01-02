@@ -24,7 +24,8 @@ pub const NO_PADS_ABOVE: &str = "There are not enough empty pads from here on.";
 
 /// The most characters of a file's or a track's name in a sentence.
 const NAME_IN_WORDS: usize = 40;
-const NAME_BESIDE_SHARE: usize = 24;
+/// The letters of a name beside the Share button, in the widths of `width_of`.
+const WIDTH_BESIDE_SHARE: i32 = 120;
 /// What a file or track is called if its name has nothing to show.
 const NO_NAME: &str = "Sound";
 
@@ -163,9 +164,25 @@ pub fn short(name: &str) -> String {
     cut(name, NAME_IN_WORDS)
 }
 
-/// Shorter still, for what is said beside the Share button, which leaves less room.
+/// Shorter still, for what is said beside the Share button, which leaves less room. It
+/// allows for how wide the letters are, so that the widest names are cut soonest.
 pub fn shorter(name: &str) -> String {
-    cut(name, NAME_BESIDE_SHARE)
+    let mut room = WIDTH_BESIDE_SHARE;
+    let kept = name.chars().take_while(|&letter| {
+        room -= width_of(letter);
+        room >= 0
+    });
+    cut(name, kept.count())
+}
+
+/// About how wide a letter is, in fifths of a small one.
+fn width_of(letter: char) -> i32 {
+    match letter {
+        'W' | 'M' | 'm' | 'w' | '@' | '%' => 9,
+        _ if letter.is_uppercase() || letter.is_ascii_digit() || letter == '_' => 7,
+        _ if letter.is_ascii() => 5,
+        _ => 10,
+    }
 }
 
 fn cut(name: &str, most: usize) -> String {

@@ -658,7 +658,7 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
     Some(match silent {
         [one] if files > 0 => format!(
             "Exported without “{}”, because it is {word}.",
-            drop::short(&one.name)
+            drop::shorter(&one.name)
         ),
         _ if files == silent.len() => {
             format!("Exported without {files} sound files, because they are {word}.")

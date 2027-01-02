@@ -273,11 +273,23 @@ fn the_song_keeps_playing_while_the_menu_is_open() {
 
 #[test]
 fn what_share_says_fits_the_smallest_window() {
+    // Narrow letters, then the widest there are, in the shapes that names come in.
+    for name in [
+        "A very long name of a song, second take.wav",
+        "KICK_HARD_PUNCHY_SUB_LAYER_FINAL_02.wav",
+        "Warm Rhodes chord progression in Dm 90.wav",
+        "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.wav",
+        "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.wav",
+        "夜明けの海と静かな街の歌、二回目の録音、最後の版.wav",
+    ] {
+        what_is_said_of_it_fits(name);
+    }
+}
+
+fn what_is_said_of_it_fits(name: &str) {
     let folder = Folder::new();
     let mut t = start(&folder);
     t.resize(crate::SMALLEST_WINDOW);
-    // As long as a name can be shown, and then some.
-    let name = "A very long name of a song, second take.wav";
     export(&mut t, &folder, name);
     assert!(t.shows_share());
     let beside = t.studio.tree.rect(t.studio.ids.status).w;
