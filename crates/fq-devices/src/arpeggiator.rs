@@ -26,6 +26,37 @@ pub const SPEED: ParameterId = ParameterId(2);
 pub const OCTAVES: ParameterId = ParameterId(3);
 pub const LENGTH: ParameterId = ParameterId(4);
 pub const KEEP_GOING: ParameterId = ParameterId(5);
+/// Plays the pattern below in place of [`ORDER`]. It is a switch of its own, so that an older
+/// version of the app, which does not know it, plays the order that is set.
+pub const OWN: ParameterId = ParameterId(6);
+/// How many steps the pattern has, as a choice from 1 to [`PATTERN_STEPS`].
+pub const PATTERN_LENGTH: ParameterId = ParameterId(7);
+
+/// The most steps that a pattern can have.
+pub const PATTERN_STEPS: usize = 16;
+/// The highest note of the chord that a step can name.
+pub const HIGHEST_NOTE: u8 = 8;
+/// How many steps a new pattern has.
+const USUAL_STEPS: usize = 8;
+
+/// Which note of the chord a step plays, from 1 for the lowest. 0 is a rest.
+pub const fn note_id(step: usize) -> ParameterId {
+    ParameterId(100 + step as u32)
+}
+
+/// How loud a step is, compared with how its key was played.
+pub const fn loudness_id(step: usize) -> ParameterId {
+    ParameterId(200 + step as u32)
+}
+
+/// Whether the note of a step lasts through the next one.
+pub const fn join_id(step: usize) -> ParameterId {
+    ParameterId(300 + step as u32)
+}
+
+/// The controls before those of the steps, and all of them.
+const BEFORE_STEPS: usize = 7;
+const CONTROLS: usize = BEFORE_STEPS + 3 * PATTERN_STEPS;
 
 /// How long a step of each speed lasts, in quarter notes.
 pub const STEPS: [f64; 7] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0];
@@ -132,8 +163,8 @@ impl Chord {
         self.count = kept;
     }
 
-    /// The pitch and velocity that play at this step, if any do.
-    fn at(&self, step: usize, order: Order, octaves: usize) -> Option<(u8, u8)> {
+    /// The pitch and velocity of each note, as they were played, and how many there are.
+    fn notes(&self) -> ([(u8, u8); KEYS], usize) {
         // The pattern and someone who plays along can hold the same pitch. It plays once.
         let mut notes = [(0_u8, 0_u8); KEYS];
         let mut count = 0;
@@ -146,6 +177,27 @@ impl Chord {
                 count += 1;
             }
         }
+        (notes, count)
+    }
+
+    /// The note with this number, counted from 1 for the lowest. A number past the last one
+    /// goes on an octave higher. `up` is how many octaves higher still.
+    fn numbered(&self, number: usize, up: usize) -> Option<(u8, u8)> {
+        let (mut notes, count) = self.notes();
+        let notes = notes.get_mut(..count).filter(|notes| !notes.is_empty())?;
+        notes.sort_unstable();
+        let place = number.checked_sub(1)?;
+        let (pitch, velocity) = *notes.get(place % notes.len())?;
+        let pitch = usize::from(pitch) + 12 * (place / notes.len() + up);
+        let pitch = u8::try_from(pitch)
+            .ok()
+            .filter(|pitch| *pitch <= HIGHEST_PITCH)?;
+        Some((pitch, velocity))
+    }
+
+    /// The pitch and velocity that play at this step, if any do.
+    fn at(&self, step: usize, order: Order, octaves: usize) -> Option<(u8, u8)> {
+        let (mut notes, count) = self.notes();
         let notes = notes.get_mut(..count)?;
         if order != Order::AsPlayed {
             // This never uses the heap.
@@ -242,7 +294,7 @@ impl Played {
 
 /// An arpeggiator: it plays the notes of a chord one after another.
 pub struct Arpeggiator {
-    controls: Controls<5>,
+    controls: Controls<CONTROLS>,
     sample_rate: f64,
     chord: Chord,
     /// How many steps the chord has played.
@@ -287,7 +339,7 @@ impl Arpeggiator {
     }
 
     fn settings(&self, bpm: f64) -> Settings {
-        let [order, speed, octaves, length, _] = self.controls.values;
+        let [order, speed, octaves, length, ..] = self.controls.values;
         // `limit` keeps the choice in the list.
         let quarters = STEPS.get(speed as usize).copied().unwrap_or(0.25);
         Settings {
@@ -350,7 +402,7 @@ impl Arpeggiator {
     }
 
     fn keeps_going(&self) -> bool {
-        let [.., keep_going] = self.controls.values;
+        let [_, _, _, _, keep_going, ..] = self.controls.values;
         keep_going >= 0.5
     }
 
@@ -371,14 +423,47 @@ impl Arpeggiator {
         }
     }
 
-    /// Plays the next note of the chord.
-    fn play(&mut self, settings: &Settings, frame: usize, sent: &mut EventBuffer) {
-        self.end(frame, sent);
-        let note = self.chord.at(self.step, settings.order, settings.octaves);
-        self.step = self.step.wrapping_add(1);
-        let Some((pitch, velocity)) = note.filter(|_| self.sounding.is_none()) else {
-            return;
+    /// The value of a control of a step.
+    fn of_step(&self, kind: usize, step: usize) -> f32 {
+        let place = BEFORE_STEPS + kind * PATTERN_STEPS + step;
+        self.controls.values.get(place).copied().unwrap_or(0.0)
+    }
+
+    fn joined(&self, step: usize) -> bool {
+        self.of_step(2, step) >= 0.5
+    }
+
+    /// Plays what is next. Returns how many steps the note that began lasts, or `None` if
+    /// none began.
+    fn play(&mut self, settings: &Settings, frame: usize, sent: &mut EventBuffer) -> Option<f64> {
+        let [.., own, steps] = self.first_controls();
+        let (note, steps) = if own >= 0.5 {
+            let steps = (steps as usize + 1).min(PATTERN_STEPS);
+            let place = self.step % steps;
+            let up = self.step / steps % settings.octaves.max(1);
+            self.step = self.step.wrapping_add(1);
+            // The note before lasts through this step, and ends by itself.
+            if place > 0 && self.joined(place - 1) {
+                return None;
+            }
+            let mut joins = 0;
+            while place + joins + 1 < steps && self.joined(place + joins) {
+                joins += 1;
+            }
+            let number = self.of_step(0, place) as usize;
+            let loudness = self.of_step(1, place) / 100.0;
+            let note = self.chord.numbered(number, up).map(|(pitch, velocity)| {
+                let velocity = (f32::from(velocity) * loudness).round();
+                (pitch, velocity.clamp(1.0, 127.0) as u8)
+            });
+            (note, joins as f64 + settings.length)
+        } else {
+            let note = self.chord.at(self.step, settings.order, settings.octaves);
+            self.step = self.step.wrapping_add(1);
+            (note, settings.length)
         };
+        self.end(frame, sent);
+        let (pitch, velocity) = note.filter(|_| self.sounding.is_none())?;
         let key = own_key(self.next_key);
         self.next_key = self.next_key.wrapping_add(1);
         let event = DeviceEvent::NoteOn {
@@ -386,21 +471,36 @@ impl Arpeggiator {
             pitch,
             velocity,
         };
-        if sent.push(TimedEvent { frame, event }).is_ok() {
-            let left = (settings.length * settings.samples).round() as usize;
-            let left = left.max(1);
-            self.sounding = Some(Sounding { key, left });
+        sent.push(TimedEvent { frame, event }).ok()?;
+        let left = (steps * settings.samples).round() as usize;
+        let left = left.max(1);
+        self.sounding = Some(Sounding { key, left });
+        Some(steps)
+    }
+
+    fn first_controls(&self) -> [f32; BEFORE_STEPS] {
+        let mut first = [0.0; BEFORE_STEPS];
+        for (to, from) in first.iter_mut().zip(&self.controls.values) {
+            *to = *from;
         }
+        first
     }
 
     /// With swing, the note that has just begun at this place ends where swing puts its end.
-    fn swing_end(&mut self, place: f64, frame: usize, settings: &Settings, song: &Transport) {
+    /// `steps` is how long the note lasts.
+    fn swing_end(
+        &mut self,
+        (place, steps): (f64, f64),
+        frame: usize,
+        settings: &Settings,
+        song: &Transport,
+    ) {
         if let Some(note) = &mut self.sounding
             // Otherwise there was no room, and this is the note before.
             && note.left > 0
             && !self.swing.is_straight()
         {
-            let end = place + settings.length * settings.quarters;
+            let end = place + steps * settings.quarters;
             let end = sample_of(end, &self.swing, settings, song) as usize;
             note.left = end.saturating_sub(frame).max(1);
         }
@@ -495,9 +595,11 @@ impl Device for Arpeggiator {
                     let (mut next, place) =
                         next_on_grid(&settings, grid, &transport, from.max(done));
                     if next == done {
-                        self.play(&settings, done, sent);
+                        let began = self.play(&settings, done, sent);
                         self.played.step = place;
-                        self.swing_end(place, done, &settings, &transport);
+                        if let Some(steps) = began {
+                            self.swing_end((place, steps), done, &settings, &transport);
+                        }
                         from = done + 1;
                         let grid = (&swing, &self.played);
                         (next, _) = next_on_grid(&settings, grid, &transport, from);
@@ -556,19 +658,19 @@ impl Device for Arpeggiator {
 }
 
 fn descriptor() -> DeviceDescriptor {
-    let parameter = |id, name: &'static str, help: &'static str, kind| ParameterDescriptor {
+    let parameter = |id, name: &str, help: &str, kind| ParameterDescriptor {
         id,
-        name: name.into(),
+        name: name.to_owned().into(),
         group: "".into(),
         main: false,
-        help: Some(help.into()),
+        help: Some(help.to_owned().into()),
         kind,
     };
     let choice = |names: &[&'static str], default| ParameterKind::Choice {
         names: names.iter().map(|name| (*name).into()).collect(),
         default,
     };
-    DeviceDescriptor {
+    let mut descriptor = DeviceDescriptor {
         id: ID.into(),
         name: "Arpeggiator".into(),
         kind: DeviceKind::Notes,
@@ -624,6 +726,66 @@ fn descriptor() -> DeviceDescriptor {
                  song or turn this off.",
                 ParameterKind::Switch { default: false },
             ),
+            parameter(
+                OWN,
+                "Your own",
+                "Plays your pattern of steps in place of the order.",
+                ParameterKind::Switch { default: false },
+            ),
+            parameter(
+                PATTERN_LENGTH,
+                "Steps",
+                "How many steps your pattern has before it starts again.",
+                ParameterKind::Choice {
+                    names: (1..=PATTERN_STEPS).map(|n| n.to_string().into()).collect(),
+                    default: USUAL_STEPS - 1,
+                },
+            ),
         ],
-    }
+    };
+    // In the order of the places that `of_step` works out.
+    let steps = 0..PATTERN_STEPS;
+    let notes = steps.clone().map(|step| {
+        let names = (0..=HIGHEST_NOTE).map(|note| match note {
+            0 => "Rest".into(),
+            note => note.to_string().into(),
+        });
+        parameter(
+            note_id(step),
+            &format!("Step {} note", step + 1),
+            "Which note of the chord this step plays. 1 is the lowest.",
+            ParameterKind::Choice {
+                names: names.collect(),
+                // It goes up, and starts again after the usual steps.
+                default: step % USUAL_STEPS + 1,
+            },
+        )
+    });
+    let loudness = steps.clone().map(|step| {
+        parameter(
+            loudness_id(step),
+            &format!("Step {} loudness", step + 1),
+            "How loud this step is, compared with how the key was played.",
+            ParameterKind::Number {
+                unit: "%".into(),
+                min: 10.0,
+                max: 200.0,
+                default: 100.0,
+                curve: Curve::Linear,
+                smoothing_ms: 0.0,
+            },
+        )
+    });
+    let joins = steps.map(|step| {
+        parameter(
+            join_id(step),
+            &format!("Step {} join", step + 1),
+            "Makes the note of this step last through the next one.",
+            ParameterKind::Switch { default: false },
+        )
+    });
+    let mut parameters = descriptor.parameters;
+    parameters.extend(notes.chain(loudness).chain(joins));
+    descriptor.parameters = parameters;
+    descriptor
 }

@@ -5382,6 +5382,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_pattern_with_every_step_changed_reaches_the_arpeggiator_at_once() {
+        let (mut chord, _) = chord_and_steps();
+        let track = first(&chord);
+        let (effect, _) = chord.track(track).unwrap().effects().next().unwrap();
+        let mut set = |id: fq_engine::device::ParameterId, value: f32| {
+            let set = Command::SetControl(effect, ControlId(id.0), Some(value));
+            chord.apply(set).unwrap();
+        };
+        set(arpeggiator::OWN, 1.0);
+        set(arpeggiator::PATTERN_LENGTH, 15.0);
+        // More changes than a player takes in one go. Only the first and last steps sound.
+        for step in 0..arpeggiator::PATTERN_STEPS {
+            let sounds = step == 0 || step == 15;
+            set(arpeggiator::note_id(step), if sounds { 3.0 } else { 0.0 });
+            set(arpeggiator::loudness_id(step), 50.0);
+            set(arpeggiator::join_id(step), 0.0);
+        }
+        let (mut playback, logs) = recording(1_024);
+        playback.band.play_from(0);
+        while !playback.band.update(&chord, &Sounds::default()).unwrap() {
+            block(&mut playback, 1);
+        }
+        for _ in 0..375 {
+            block(&mut playback, 256);
+        }
+        let log = log_of(&logs, track);
+        let starts = log.lock().unwrap().starts.clone();
+        // A sixteenth is 60 / 173 / 4 seconds here, and the last step is 15 of them later.
+        let pitches: Vec<_> = starts.iter().take(2).map(|start| start.1).collect();
+        assert_eq!(pitches, [67, 67], "{starts:?}");
+        assert_eq!(starts[1].0 - starts[0].0, 62_428, "{starts:?}");
+    }
+
     /// Every swing that the app offers.
     const SWINGS: [(GridSize, i64); 8] = [
         (GridSize::Sixteenth, 1_613),

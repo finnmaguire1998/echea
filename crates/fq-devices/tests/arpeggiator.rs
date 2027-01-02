@@ -1,7 +1,8 @@
 //! What the arpeggiator sends. Whole songs with it are tested in `fq-compiler`.
 
 use fq_devices::arpeggiator::{
-    Arpeggiator, ID, KEEP_GOING, LENGTH, OCTAVES, ORDER, Order, SPEED, STEPS,
+    Arpeggiator, ID, KEEP_GOING, LENGTH, OCTAVES, ORDER, OWN, Order, PATTERN_LENGTH, PATTERN_STEPS,
+    SPEED, STEPS, join_id, loudness_id, note_id,
 };
 use fq_engine::device::{
     Device, DeviceEvent, DeviceKind, EventBuffer, NoteKey, ParameterId, ParameterKind,
@@ -165,9 +166,18 @@ fn it_describes_itself() {
     assert_eq!(descriptor.kind, DeviceKind::Notes);
     let names: Vec<_> = descriptor.parameters.iter().map(|p| &*p.name).collect();
     assert_eq!(
-        names,
-        ["Order", "Speed", "Range", "Note length", "Keep going"]
+        names[..7],
+        [
+            "Order",
+            "Speed",
+            "Range",
+            "Note length",
+            "Keep going",
+            "Your own",
+            "Steps"
+        ]
     );
+    assert_eq!(names.len(), 7 + 3 * PATTERN_STEPS);
     let speed = &descriptor.parameters[1].kind;
     assert!(matches!(speed, ParameterKind::Choice { names, .. } if names.len() == STEPS.len()));
 }
@@ -545,4 +555,130 @@ fn no_number_of_keys_or_events_leaves_a_note() {
         assert_eq!(test.sounding(), 0);
     }
     assert!(!test.started.is_empty());
+}
+
+/// An arpeggiator that plays these notes of the chord, each for all of its step.
+fn with_pattern(song: Option<usize>, notes: &[u8]) -> Test {
+    let mut test = Test::new(song);
+    test.set(OWN, 1.0);
+    test.set(LENGTH, 100.0);
+    test.set(PATTERN_LENGTH, notes.len() as f32 - 1.0);
+    for (step, note) in notes.iter().enumerate() {
+        test.set(note_id(step), f32::from(*note));
+    }
+    test
+}
+
+fn hold(test: &mut Test, pitches: [u8; 3]) {
+    for pitch in pitches {
+        test.press(pitch);
+    }
+}
+
+#[test]
+fn a_new_pattern_goes_up_through_eight_steps() {
+    let mut test = Test::new(None);
+    test.set(OWN, 1.0);
+    hold(&mut test, [67, 60, 64]);
+    test.run(9 * STEP, 512);
+    assert_eq!(test.pitches(), [60, 64, 67, 72, 76, 79, 84, 88, 60]);
+}
+
+#[test]
+fn a_step_names_a_note_of_the_chord_and_goes_on_an_octave_higher() {
+    let mut test = with_pattern(None, &[3, 1, 4, 8]);
+    // "As played" does not count in a pattern of your own.
+    test.set(ORDER, 3.0);
+    hold(&mut test, [67, 60, 64]);
+    test.run(5 * STEP, 512);
+    assert_eq!(test.pitches(), [67, 60, 72, 88, 67]);
+}
+
+#[test]
+fn an_empty_step_is_a_rest() {
+    let mut test = with_pattern(None, &[1, 0, 2, 0]);
+    hold(&mut test, [60, 64, 67]);
+    test.run(5 * STEP, 512);
+    assert_eq!(test.starts(), [0, 2 * STEP, 4 * STEP]);
+    assert_eq!(test.pitches(), [60, 64, 60]);
+}
+
+#[test]
+fn each_step_is_louder_or_softer_than_the_key() {
+    let mut test = with_pattern(None, &[1, 1, 1, 1]);
+    test.set(loudness_id(1), 50.0);
+    test.set(loudness_id(2), 200.0);
+    test.set(loudness_id(3), 10.0);
+    // The key is pressed with its pitch and 20.
+    test.press(100);
+    test.run(4 * STEP, 512);
+    let loud: Vec<_> = test.started.iter().map(|(.., v, _)| *v).collect();
+    assert_eq!(loud, [120, 60, 127, 12]);
+}
+
+#[test]
+fn a_joined_note_lasts_through_the_next_step() {
+    for song in [None, Some(0)] {
+        let mut test = with_pattern(song, &[1, 2, 3, 1]);
+        test.set(join_id(0), 1.0);
+        test.set(join_id(1), 1.0);
+        // There is no step after the last one to join it to.
+        test.set(join_id(3), 1.0);
+        test.set(LENGTH, 50.0);
+        hold(&mut test, [60, 64, 67]);
+        test.run(5 * STEP, 512);
+        assert_eq!(test.starts(), [0, 3 * STEP, 4 * STEP]);
+        assert_eq!(test.pitches(), [60, 60, 60]);
+        let ends: Vec<_> = test.ended.iter().map(|(at, _)| *at).collect();
+        assert_eq!(ends[..2], [2 * STEP + STEP / 2, 3 * STEP + STEP / 2]);
+    }
+}
+
+#[test]
+fn the_whole_pattern_plays_once_in_each_octave() {
+    let mut test = with_pattern(None, &[2, 1]);
+    test.set(OCTAVES, 2.0);
+    hold(&mut test, [60, 64, 67]);
+    test.run(7 * STEP, 512);
+    assert_eq!(test.pitches(), [64, 60, 76, 72, 88, 84, 64]);
+}
+
+#[test]
+fn every_step_of_a_pattern_starts_on_its_sample_at_any_block_size() {
+    for block in [1, 64, 256, MOST] {
+        let mut test = with_pattern(Some(0), &[1, 0, 2, 3, 1]);
+        test.set(join_id(2), 1.0);
+        hold(&mut test, [60, 64, 67]);
+        test.run(10 * STEP, block);
+        let expected = [0, 2, 4, 5, 7, 9].map(|step| step * STEP);
+        assert_eq!(test.starts(), expected, "{block}");
+    }
+}
+
+#[test]
+fn changing_the_pattern_while_it_plays_leaves_no_note_hanging() {
+    let mut test = with_pattern(Some(0), &[1; 16]);
+    hold(&mut test, [60, 64, 67]);
+    let mut random = 7_u32;
+    let mut below = |limit: u32| {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (random >> 16) % limit
+    };
+    for _ in 0..10_000 {
+        let step = below(PATTERN_STEPS as u32) as usize;
+        match below(5) {
+            0 => test.set(note_id(step), below(9) as f32),
+            1 => test.set(join_id(step), below(2) as f32),
+            2 => test.set(PATTERN_LENGTH, below(16) as f32),
+            3 => test.set(OWN, below(2) as f32),
+            _ => test.set(loudness_id(step), 10.0 + below(190) as f32),
+        }
+        test.run(below(2_000) as usize + 1, 256);
+        assert!(test.sounding() <= 1);
+    }
+    for pitch in [60, 64, 67] {
+        test.let_go(pitch);
+    }
+    test.run(1, 1);
+    assert_eq!(test.sounding(), 0);
 }
