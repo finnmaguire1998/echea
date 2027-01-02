@@ -1,4 +1,4 @@
-//! Operating system integration: audio output, MIDI input, real-time threads,
+//! Operating system integration: audio output and input, MIDI input, real-time threads,
 //! the clipboard, dialogs, downloads, dates,
 //! which Mac this is, sharing a file, text input, the title bar and the setting for less movement.
 
@@ -21,6 +21,7 @@ pub mod midi;
 mod motion;
 pub mod outputs;
 pub mod share;
+mod slot;
 pub mod text_input;
 pub mod title_bar;
 

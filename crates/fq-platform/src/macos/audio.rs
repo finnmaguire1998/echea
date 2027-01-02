@@ -12,13 +12,12 @@
 //! The watcher takes `render` away from the old device before a new one starts,
 //! so only one audio thread ever uses it.
 
-use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::mem;
 use std::ops::{ControlFlow, RangeInclusive};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle, Thread};
@@ -35,6 +34,7 @@ use crate::audio::{
 };
 use crate::audio_group::AudioGroup;
 use crate::outputs::OutputId;
+use crate::slot::Slot;
 
 /// macOS may deliver change reports through the main thread's event loop, which
 /// a program might not run. The watcher also looks for itself this often.
@@ -47,8 +47,6 @@ const FIRST_BLOCK_INTERVAL: Duration = Duration::from_millis(50);
 const RATE_CHANGE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The buffer sizes that can be right, in samples. We allocate this much memory.
 const BUFFER_FRAMES: RangeInclusive<u32> = 1..=16_384;
-/// How long to wait for a last callback to finish. It should take one block.
-const CALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a device may go without asking for samples. Bluetooth devices can
 /// take over a second to begin, and must not be restarted while they do.
 const STALL_TIME: Duration = Duration::from_secs(3);
@@ -351,92 +349,7 @@ struct Renderer {
 }
 
 /// Hands the renderer to the audio thread without locks.
-///
-/// Whoever moves `state` from `READY` to `BUSY` has sole use of the renderer.
-/// The audio thread tries once and plays silence if it fails. Other threads
-/// wait, which takes at most one callback.
-struct RendererSlot {
-    state: AtomicU8,
-    renderer: UnsafeCell<Option<Renderer>>,
-}
-
-/// There is no renderer, and the audio thread must not look.
-const EMPTY: u8 = 0;
-const READY: u8 = 1;
-const BUSY: u8 = 2;
-
-// SAFETY: `state` gives one thread at a time access to `renderer`, whose
-// contents may move between threads because `RenderFn` is `Send`.
-unsafe impl Sync for RendererSlot {}
-
-impl RendererSlot {
-    fn new() -> Self {
-        Self {
-            state: AtomicU8::new(EMPTY),
-            renderer: UnsafeCell::new(None),
-        }
-    }
-
-    /// Runs `action` with the renderer unless it is missing or in use.
-    /// Real-time safe if `action` is, and it must not panic.
-    fn try_with(&self, action: impl FnOnce(&mut Renderer)) -> bool {
-        // Acquire pairs with the Release stores below, so this thread sees
-        // everything the last user did to the renderer.
-        let claim = self
-            .state
-            .compare_exchange(READY, BUSY, Ordering::Acquire, Ordering::Relaxed);
-        if claim.is_err() {
-            return false;
-        }
-        // SAFETY: this thread moved `state` to BUSY, so no other thread uses
-        // the renderer until the store below.
-        if let Some(renderer) = unsafe { &mut *self.renderer.get() } {
-            action(renderer);
-        }
-        self.state.store(READY, Ordering::Release);
-        true
-    }
-
-    /// Puts a renderer in. Only the thread that owns the output calls this.
-    /// It fails if `remove` gave up on a callback that never finished.
-    fn install(&self, renderer: Renderer) -> Result<(), AudioError> {
-        // Acquire pairs with the Release in `remove`.
-        if self.state.load(Ordering::Acquire) != EMPTY {
-            return Err(AudioError::System {
-                operation: "stop the last stream",
-                status: -1,
-            });
-        }
-        // SAFETY: the audio thread does not touch an EMPTY slot, and only the
-        // owner of the output fills or empties it.
-        unsafe { *self.renderer.get() = Some(renderer) };
-        // Release publishes the renderer written above.
-        self.state.store(READY, Ordering::Release);
-        Ok(())
-    }
-
-    /// Takes the renderer out and drops it, waiting for a callback in progress.
-    fn remove(&self) {
-        let deadline = Instant::now() + CALLBACK_TIMEOUT;
-        loop {
-            match self
-                .state
-                .compare_exchange(READY, BUSY, Ordering::Acquire, Ordering::Relaxed)
-            {
-                Ok(_) => break,
-                Err(EMPTY) => return,
-                // Rather leave the renderer in place, unfreed, than free it
-                // while a stuck callback is using it.
-                Err(_) if Instant::now() > deadline => return,
-                Err(_) => thread::sleep(Duration::from_micros(100)),
-            }
-        }
-        // SAFETY: this thread moved `state` to BUSY, as in `try_with`.
-        let renderer = unsafe { (*self.renderer.get()).take() };
-        self.state.store(EMPTY, Ordering::Release);
-        drop(renderer);
-    }
-}
+type RendererSlot = Slot<Renderer>;
 
 /// CoreAudio calls this on the device's audio thread for each block.
 ///
@@ -545,7 +458,7 @@ unsafe extern "C-unwind" fn io_proc(
 }
 
 /// Frames that fit in a buffer. Real-time safe.
-fn frames_in(buffer: &AudioBuffer) -> usize {
+pub(super) fn frames_in(buffer: &AudioBuffer) -> usize {
     let samples = buffer.mDataByteSize as usize / size_of::<f32>();
     samples
         .checked_div(buffer.mNumberChannels as usize)
@@ -558,7 +471,7 @@ fn frames_in(buffer: &AudioBuffer) -> usize {
 ///
 /// `buffer` must be null or point to `mDataByteSize` bytes of 32-bit floats
 /// that nothing else uses while the result lives.
-unsafe fn samples_in(buffer: &mut AudioBuffer) -> &mut [f32] {
+pub(super) unsafe fn samples_in(buffer: &mut AudioBuffer) -> &mut [f32] {
     if buffer.mData.is_null() {
         return &mut []; // The device's stream is turned off.
     }
@@ -1293,6 +1206,7 @@ pub(super) mod tests {
     use std::sync::atomic::AtomicPtr;
 
     use crate::macos::hardware::{HardwareState, whole_rate};
+    use crate::slot::EMPTY;
 
     /// Counts allocations and frees on threads that ask for it.
     struct CountingAllocator;
