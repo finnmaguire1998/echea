@@ -45,6 +45,7 @@ use crate::{
     control::{Block, Cell, Control, dial_range, shown},
     effect_row::{self, EFFECTS, EffectCard, ON_NOTES, Request},
     filter_panel::Sentence,
+    knobs::Target,
     label::Label,
     level::Level,
     live_sound::{InSight, LiveSound, Moved, Part},
@@ -1531,6 +1532,54 @@ impl SoundPanel {
         let mut places = self.now().order.iter();
         let place = places.find(|place| self.now().presets[**place].id == id);
         place.map_or(Vec::new(), |place| self.now().choose_preset(device, *place))
+    }
+
+    /// The dials that a knob can be linked to, and what each means. Those of the chosen
+    /// effect come before those of others.
+    /// Whether this is a control of a panel or a wave that the synth's sound does not have.
+    fn is_taken_out(&self, id: ParameterId) -> bool {
+        let mut panels = synth_panels::Panel::ALL.into_iter();
+        let mut waves = synth_panels::WAVE_CONTROLS.iter().zip(self.waves);
+        self.is_synth()
+            && (panels.any(|p| !self.panels.contains(&p) && p.controls().contains(&id))
+                || waves.any(|(controls, there)| !there && controls.contains(&id)))
+    }
+
+    pub fn knob_targets(&self, song: &Song) -> Vec<(WidgetId, Target)> {
+        let mut targets = Vec::new();
+        if self.pad.is_some() {
+            targets.push((self.pad_card.volume, Target::PadVolume));
+            targets.push((self.pad_card.pan, Target::PadPan));
+        }
+        let mut add = |controls: &mut dyn Iterator<Item = &Control>,
+                       device: &dyn Fn(u32) -> Target| {
+            let found = controls.map(|control| (control.id, device(control.parameter.id.0)));
+            targets.extend(found);
+        };
+        let instrument = self.now();
+        if let Some(kind) = instrument.kind.as_ref().filter(|_| self.has_instrument()) {
+            // The synth keeps the dials of the panels and waves that a sound does not have,
+            // and a knob must not bring those back or change them unheard.
+            let there = |control: &&Control| !self.is_taken_out(control.parameter.id);
+            let mut controls = instrument.shown.controls.iter().filter(there);
+            add(&mut controls, &|control| Target::Instrument {
+                kind: kind.clone(),
+                control,
+            });
+        }
+        let cards = self.row.iter().map(|place| &self.effects[*place]);
+        let chosen = |card: &&EffectCard| card.effect == self.chosen;
+        let (first, others): (Vec<_>, Vec<_>) = cards.partition(chosen);
+        for card in first.into_iter().chain(others) {
+            let effect = card.effect.and_then(|id| song.effect(id));
+            if let Some(effect) = effect {
+                add(&mut card.controls().iter(), &|control| Target::Effect {
+                    kind: effect.kind().to_owned(),
+                    control,
+                });
+            }
+        }
+        targets
     }
 
     /// The edits that an action asks for, in the order to make them. Empty if
