@@ -348,7 +348,15 @@ fn controls_do_not_click() {
             set(28_811, id, low),
             off(43_000, 0),
         ];
-        let start = with(&sines, &[(id, low)]);
+        // Waves 3 and 4 are there only for their own controls.
+        let added = [
+            (WAVE_3, SINE),
+            (WAVE_3_STATE, WAVE_ON),
+            (WAVE_4, SINE),
+            (WAVE_4_STATE, WAVE_ON),
+        ];
+        let added = if id.0 >= 100 { &added[..] } else { &[] };
+        let start = with(&with(&sines, added), &[(id, low)]);
         let (left, right) = play(&start, RATE, 128, 48_000, &events);
         let click = click(&left).max(click(&right));
         let name = format!("{}: {}", parameter.group, parameter.name);
@@ -1186,9 +1194,19 @@ fn notes_that_move_by_themselves_do_not_click() {
     assert!(worst <= -40.0, "{worst:.1} dB");
 }
 
-const NEW: [(ParameterId, f32); 9] = [
-    (FILTER_WAVES, BOTH_WAVES),
-    (MOVEMENT_WAVES, BOTH_WAVES),
+const NEW: [(ParameterId, f32); 19] = [
+    (WAVE_3, SINE),
+    (TUNING_3, -12.0),
+    (FINE_3, 0.0),
+    (LEVEL_3, -6.0),
+    (WAVE_3_STATE, WAVE_NOT_ADDED),
+    (WAVE_4, SAW),
+    (TUNING_4, 12.0),
+    (FINE_4, 0.0),
+    (LEVEL_4, -12.0),
+    (WAVE_4_STATE, WAVE_NOT_ADDED),
+    (FILTER_WAVES, EVERY_WAVE),
+    (MOVEMENT_WAVES, EVERY_WAVE),
     (WAVE_2_ON, 1.0),
     (FILTER_PANEL, PANEL_AS_CONTROLS),
     (MOVEMENT_PANEL, PANEL_AS_CONTROLS),
@@ -1215,8 +1233,12 @@ fn phrase(values: &[(ParameterId, f32)]) -> (Vec<f32>, Vec<f32>) {
 fn a_panel_that_is_on_changes_no_sound() {
     for preset in PRESETS.iter().filter(|p| p.name != "Plain waves") {
         let before = phrase(preset.values);
+        // A few sounds use some of them.
+        let is_used = |id| preset.values.iter().any(|(other, _)| *other == id);
+        let mut unused = NEW.to_vec();
+        unused.retain(|(id, _)| !is_used(*id));
         assert!(
-            phrase(&with(preset.values, &NEW)) == before,
+            phrase(&with(preset.values, &unused)) == before,
             "{}",
             preset.name
         );
@@ -1311,7 +1333,7 @@ fn wave_2_can_go_without_a_change_to_wave_1() {
             let find = |id| values.iter().rev().find(|(other, _)| *other == id);
             heard(|id| find(id).map(|(_, value)| *value)).waves
         };
-        let ([before, _], [after, silent]) = (loud(&values.to_vec()), loud(&off));
+        let ([before, ..], [after, silent, ..]) = (loud(&values.to_vec()), loud(&off));
         assert!((before - after).abs() < 1e-6, "{before} to {after}");
         assert_eq!(silent, 0.0);
     }
@@ -1356,6 +1378,7 @@ fn turning_a_panel_or_wave_2_on_and_off_does_not_click() {
         (VIBRATO, 20.0),
         (SPREAD, 60.0),
         (SHAPE_AMOUNT, 0.0),
+        (WAVE_4, SINE),
     ];
     let chord = [on(0, 0, 45, 100), on(0, 1, 52, 100)];
     for (id, off) in [
@@ -1369,6 +1392,8 @@ fn turning_a_panel_or_wave_2_on_and_off_does_not_click() {
         (FILTER_WAVES, ONLY_WAVE_2),
         (MOVEMENT_WAVES, ONLY_WAVE_1),
         (MOVEMENT_WAVES, ONLY_WAVE_2),
+        (WAVE_3_STATE, WAVE_ON),
+        (WAVE_4_STATE, WAVE_ON),
     ] {
         let first = if id == WAVE_2_ON {
             1.0
@@ -1383,7 +1408,7 @@ fn turning_a_panel_or_wave_2_on_and_off_does_not_click() {
     }
 }
 
-const CHOICES: [f32; 3] = [BOTH_WAVES, ONLY_WAVE_1, ONLY_WAVE_2];
+const CHOICES: [f32; 3] = [EVERY_WAVE, ONLY_WAVE_1, ONLY_WAVE_2];
 
 /// Two different waves that can be told apart, with a filter and vibrato that are easy to hear.
 fn two_waves() -> Values {
@@ -1400,16 +1425,17 @@ fn two_waves() -> Values {
     ]
 }
 
-/// The loudest sample of the first sound less the sum of the other two, in dBFS.
-fn apart(whole: &(Vec<f32>, Vec<f32>), parts: [&(Vec<f32>, Vec<f32>); 2]) -> f64 {
-    let side = |whole: &[f32], a: &[f32], b: &[f32]| {
-        let both = a.iter().zip(b).map(|(a, b)| a + b);
-        let rest = whole.iter().zip(both).map(|(whole, both)| whole - both);
-        peak(&rest.collect::<Vec<_>>())
-    };
-    let [a, b] = parts;
-    let most = side(&whole.0, &a.0, &b.0).max(side(&whole.1, &a.1, &b.1));
-    decibels(f64::from(most).max(1e-12))
+/// The loudest sample of the first sound less the sum of the others, in dBFS.
+fn apart(whole: &(Vec<f32>, Vec<f32>), parts: &[(Vec<f32>, Vec<f32>)]) -> f64 {
+    let mut rest = whole.clone();
+    for (left, right) in parts {
+        for (rest, part) in [(&mut rest.0, left), (&mut rest.1, right)] {
+            for (rest, part) in rest.iter_mut().zip(part) {
+                *rest -= part;
+            }
+        }
+    }
+    decibels(f64::from(peak(&rest.0).max(peak(&rest.1))).max(1e-12))
 }
 
 #[test]
@@ -1436,10 +1462,10 @@ fn each_wave_goes_its_own_way() {
                     };
                     let first = alone(LEVEL_2, ONLY_WAVE_2);
                     let second = alone(LEVEL_1, ONLY_WAVE_1);
-                    let most = apart(&whole, [&first, &second]);
+                    let most = apart(&whole, &[first, second]);
                     println!("filter {filter}, movement {movement}: {most:.1} dBFS");
                     assert!(most < -100.0, "{filter} {movement}: {most}");
-                    if filter != BOTH_WAVES {
+                    if filter != EVERY_WAVE {
                         assert!(whole != phrase(&values), "it is heard");
                     }
                 }
@@ -1483,7 +1509,7 @@ fn the_modulation_wheel_bends_both_waves() {
         play(&values, RATE, 512, 20_000, &events)
     };
     for choice in [ONLY_WAVE_1, ONLY_WAVE_2] {
-        assert!(sound(choice) == sound(BOTH_WAVES));
+        assert!(sound(choice) == sound(EVERY_WAVE));
     }
 }
 
@@ -1499,16 +1525,20 @@ fn changing_the_choices_during_a_chord_makes_no_jump() {
         (SPREAD, 60.0),
         (SHAPE_AMOUNT, 0.0),
         (OUTPUT_LEVEL, -6.0),
+        (WAVE_4, SINE),
+        (TUNING_4, 5.0),
     ];
     let mut random = Random(5);
     let mut events = vec![on(0, 0, 45, 100), on(0, 1, 52, 100), on(0, 2, 57, 100)];
+    let ids = [FILTER_WAVES, MOVEMENT_WAVES, WAVE_3_STATE, WAVE_4_STATE];
     for i in 1..40 {
-        let id = [FILTER_WAVES, MOVEMENT_WAVES][random.below(2)];
+        let id = ids[random.below(4)];
+        let many = if id.0 > 100 { 3 } else { 16 };
         // Some follow before the last change is over.
         let frame = i * 1_100 + random.below(1_100);
-        events.push(set(frame, id, random.below(3) as f32));
+        events.push(set(frame, id, random.below(many) as f32));
         if random.below(3) == 0 {
-            events.push(set(frame + 60, id, random.below(3) as f32));
+            events.push(set(frame + 60, id, random.below(many) as f32));
         }
     }
     events.sort_by_key(|event| event.frame);
@@ -1519,5 +1549,149 @@ fn changing_the_choices_during_a_chord_makes_no_jump() {
     for block in [1, 7, 64, 1_000] {
         let parts = play(&sines, RATE, block, 48_000, &events);
         assert!(parts == whole, "blocks of {block}");
+    }
+}
+
+/// Each with a level and a tuning of its own.
+fn four_waves() -> Values {
+    with(
+        &two_waves(),
+        &[
+            (WAVE_3, SINE),
+            (WAVE_3_STATE, WAVE_ON),
+            (WAVE_4, 1.0),
+            (TUNING_4, 19.0),
+            (FINE_4, -8.0),
+            (WAVE_4_STATE, WAVE_ON),
+        ],
+    )
+}
+
+const LEVELS: [ParameterId; MOST_WAVES] = [LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4];
+
+/// Each of the four waves by itself. Those outside a set do not go through that panel.
+fn each_alone(values: &Values, filter: u32, movement: u32) -> Vec<(Vec<f32>, Vec<f32>)> {
+    let waves = 0..MOST_WAVES;
+    let alone = waves.map(|wave| {
+        let others = LEVELS.iter().enumerate().filter(|(i, _)| *i != wave);
+        let silent: Vec<_> = others.map(|(_, id)| (*id, -60.0)).collect();
+        let mut one = with(values, &silent);
+        for (set, panel) in [(filter, FILTER_PANEL), (movement, MOVEMENT_PANEL)] {
+            if set & (1 << wave) == 0 {
+                one.push((panel, PANEL_OFF));
+            }
+        }
+        phrase(&one)
+    });
+    alone.collect()
+}
+
+#[test]
+fn four_waves_are_the_sum_of_each_alone() {
+    let none = [(FILTER_PANEL, PANEL_OFF), (MOVEMENT_PANEL, PANEL_OFF)];
+    let values = with(&four_waves(), &none);
+    let most = apart(&phrase(&values), &each_alone(&values, 0, 0));
+    println!("without panels: {most:.1} dBFS");
+    assert!(most < -100.0, "{most}");
+}
+
+#[test]
+fn a_panel_changes_any_set_of_waves() {
+    let values = with(&four_waves(), &[(VIBRATO, 60.0), (WOBBLE, 1.0)]);
+    let every = phrase(&values);
+    for filter in 1..16 {
+        // Every set comes up for Movement too.
+        let movement = filter * 7 % 16;
+        let sets = [
+            (FILTER_WAVES, filter as f32),
+            (MOVEMENT_WAVES, movement as f32),
+        ];
+        let whole = phrase(&with(&values, &sets));
+        let most = apart(&whole, &each_alone(&values, filter, movement));
+        println!("filter {filter}, movement {movement}: {most:.1} dBFS");
+        assert!(most < -100.0, "{filter} {movement}: {most}");
+        assert_eq!(whole == every, filter == 15 && movement == 15, "{filter}");
+    }
+    let all = [(FILTER_WAVES, 15.0), (MOVEMENT_WAVES, 15.0)];
+    assert!(phrase(&with(&values, &all)) == every);
+}
+
+#[test]
+fn a_wave_that_is_off_or_not_added_makes_no_sound() {
+    for (state, level) in [(WAVE_3_STATE, LEVEL_3), (WAVE_4_STATE, LEVEL_4)] {
+        let silent = phrase(&with(&four_waves(), &[(level, -60.0)]));
+        assert!(silent != phrase(&four_waves()));
+        for choice in [WAVE_NOT_ADDED, WAVE_OFF] {
+            assert!(phrase(&with(&four_waves(), &[(state, choice)])) == silent);
+        }
+    }
+    // Back after a while, it is as loud as it was.
+    let note = on(0, 0, 50, 100);
+    let quiet = with(&four_waves(), &[(LEVEL_1, -60.0), (LEVEL_2, -60.0)]);
+    let turns = [
+        note,
+        set(4_800, WAVE_3_STATE, WAVE_OFF),
+        set(4_800, WAVE_4_STATE, WAVE_OFF),
+        set(9_601, WAVE_3_STATE, WAVE_ON),
+        set(9_601, WAVE_4_STATE, WAVE_ON),
+    ];
+    let (stays, _) = play(&quiet, RATE, 512, 96_000, &[note]);
+    let (back, _) = play(&quiet, RATE, 512, 96_000, &turns);
+    // The filter rings on for a moment.
+    assert!(peak(&back[7_200..9_600]) < 1e-6);
+    let change = decibels((power(&back[48_000..]) / power(&stays[48_000..])).sqrt());
+    assert!(change.abs() < 0.1, "{change}");
+}
+
+#[test]
+fn with_more_waves_a_panel_changes_exactly_its_own() {
+    let values = with(&four_waves(), &[(WAVE_4_STATE, WAVE_NOT_ADDED)]);
+    // Wave 2 is off, and the filter still has only that one.
+    let off = with(&values, &[(WAVE_2_ON, 0.0)]);
+    let none = phrase(&with(&off, &[(FILTER_PANEL, PANEL_OFF)]));
+    let only = phrase(&with(&off, &[(FILTER_WAVES, ONLY_WAVE_2)]));
+    assert!(apart(&only, &[none]) < -100.0);
+    // Without any that is there, it has them all, as a song from elsewhere may ask for.
+    let every = phrase(&values);
+    assert!(phrase(&with(&values, &[(FILTER_WAVES, 8.0)])) == every);
+    assert!(phrase(&with(&two_waves(), &[(FILTER_WAVES, 12.0)])) == phrase(&two_waves()));
+    // One that is not there makes no difference.
+    let choice = |sum| phrase(&with(&values, &[(FILTER_WAVES, sum)]));
+    assert!(choice(4.0) == choice(12.0));
+}
+
+#[test]
+fn waves_3_and_4_spread_the_other_way_round() {
+    let power = |values: &Values| {
+        let (left, right) = held(values);
+        [power(&left), power(&right)]
+    };
+    let same = [
+        (WAVE_3, SAW),
+        (TUNING_3, 0.0),
+        (LEVEL_3, 0.0),
+        (WAVE_3_STATE, WAVE_ON),
+        (WAVE_4, SAW),
+        (TUNING_4, 0.0),
+        (LEVEL_4, -6.0),
+        (WAVE_4_STATE, WAVE_ON),
+        (FINE_2, 0.0),
+        (SPREAD, 100.0),
+        (FILTER_PANEL, PANEL_REMOVED),
+        (OUTPUT_LEVEL, -12.0),
+    ];
+    let alone = |more: &[(ParameterId, f32)]| power(&with(&same, more));
+    let no_first = [(LEVEL_1, -60.0), (LEVEL_2, -60.0)];
+    let no_second = [(WAVE_3_STATE, WAVE_OFF), (WAVE_4_STATE, WAVE_OFF)];
+    let ([a, b], [c, d]) = (alone(&no_second), alone(&no_first));
+    println!("waves 1 and 2: {a:.6} {b:.6}, waves 3 and 4: {c:.6} {d:.6}");
+    assert!(((a / d) - 1.0).abs() < 1e-3 && ((b / c) - 1.0).abs() < 1e-3);
+    assert!((a / b - 1.0).abs() > 0.01, "they can be told apart");
+    // Without its partner, each stays in the middle.
+    for state in [WAVE_3_STATE, WAVE_4_STATE] {
+        for choice in [WAVE_NOT_ADDED, WAVE_OFF] {
+            let (left, right) = held(&with(&with(&same, &no_first), &[(state, choice)]));
+            assert!(left == right && peak(&left) > 0.001, "{state:?}");
+        }
     }
 }
