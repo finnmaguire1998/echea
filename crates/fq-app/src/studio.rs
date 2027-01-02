@@ -2800,6 +2800,8 @@ mod note_tests;
 #[cfg(test)]
 mod output_tests;
 #[cfg(test)]
+mod pad_key_tests;
+#[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
 mod pad_track_tests;

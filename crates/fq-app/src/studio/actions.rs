@@ -24,7 +24,10 @@ use crate::{
     row_height::Height,
     track_list::{Choice, Request as Asked, short_name},
 };
-use crate::{effect_row::EFFECTS, pads::Choice as PadChoice};
+use crate::{
+    effect_row::EFFECTS,
+    pads::{Choice as PadChoice, Way},
+};
 
 /// The box that finds actions, and what it found.
 #[derive(Default)]
@@ -563,11 +566,18 @@ impl<O: Output> Studio<O> {
                 return match choice {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),
+                    PadChoice::Color => "Change the pad's colour".into(),
                     PadChoice::MoveOut => "Move the pad to its own track".into(),
                     PadChoice::CopyOut => "Copy the pad to its own track".into(),
                     _ => "Remove the pad".into(),
                 };
             }
+            ActionId::MovePad(way) => match way {
+                Way::Left => "Move the pad left",
+                Way::Right => "Move the pad right",
+                Way::Up => "Move the pad up",
+                Way::Down => "Move the pad down",
+            },
             ActionId::Preset(id) if crate::packs::seen(id).is_some() => {
                 let name = crate::packs::seen(id).map_or("", |item| item.name);
                 return format!("Sound: {name}");
@@ -665,6 +675,13 @@ impl<O: Output> Studio<O> {
                 (count < Song::MOST_TRACKS, track_list::FULL)
             }
             ActionId::Pad(_) => (self.sound_panel.pad().is_some(), "Choose a pad first."),
+            ActionId::MovePad(way) => match self.sound_panel.pad() {
+                Some(pad) => (
+                    self.pad_beside(pad, way).is_some(),
+                    "The pad is at the edge.",
+                ),
+                None => (false, "Choose a pad first."),
+            },
             // Any track can take one, unless its notes are for drums.
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
                 self.may_become(Track::RECORDED),
@@ -1329,6 +1346,11 @@ impl<O: Output> Studio<O> {
             ActionId::Pad(choice) => {
                 if let Some(pad) = self.sound_panel.pad() {
                     self.do_to_pad(pad, choice, text);
+                }
+            }
+            ActionId::MovePad(way) => {
+                if let Some(pad) = self.sound_panel.pad() {
+                    self.move_pad_by(pad, way);
                 }
             }
             ActionId::Preset(id) if self.packs.find(id).is_some() => {
