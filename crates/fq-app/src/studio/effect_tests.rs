@@ -1,6 +1,6 @@
 //! Adds and shapes effects as a person would.
 
-use fq_devices::{echo, effect_presets::effect_presets, filter, reverb, utility};
+use fq_devices::{echo, effect_presets::effect_presets, equaliser, filter, reverb, utility};
 use fq_model::{Chain, ControlId, DeviceId, Effect, Pad, PadInfo, Song, Track};
 use fq_ui::{dial::Dial, tree::Key};
 
@@ -230,7 +230,7 @@ impl Test {
         // The controls are those of the chosen device, with its values.
         let place = self.shown_place();
         let count = self.studio.sound_panel.controls().count();
-        assert_eq!(count == 9, place.is_some());
+        assert_eq!(count == 11, place.is_some());
         if let Some(place) = place {
             let controls = self.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.clone())).collect();
@@ -789,7 +789,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 7] = [
+const OTHERS: [(usize, &[&str], &str, &str); 12] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -804,7 +804,7 @@ const OTHERS: [(usize, &[&str], &str, &str); 7] = [
     ),
     (
         3,
-        &["Add a tone effect", "equaliser", "treble", "eq"],
+        &["Add a tone effect", "treble", "mids", "rumble"],
         "Tone",
         "freequency.tone",
     ),
@@ -832,6 +832,31 @@ const OTHERS: [(usize, &[&str], &str, &str); 7] = [
         &["Add a compressor", "squash", "punch", "glue", "dynamics"],
         "Compressor",
         "freequency.compressor",
+    ),
+    (
+        8,
+        &["Add an equaliser", "equaliser", "harsh", "bell", "notch"],
+        "Equaliser",
+        "freequency.equaliser",
+    ),
+    (
+        9,
+        &["Add Soften S", "de-esser", "deesser", "sibilance"],
+        "Soften S",
+        "freequency.soften_s",
+    ),
+    (
+        10,
+        &["Add a cloud", "granular", "grains"],
+        "Cloud",
+        "freequency.cloud",
+    ),
+    (11, &["Add a halo", "shimmer"], "Halo", "freequency.halo"),
+    (
+        12,
+        &["Add a smear", "diffusion", "blur"],
+        "Smear",
+        "freequency.smear",
     ),
 ];
 
@@ -874,14 +899,21 @@ fn other_effects_are_added_from_the_row_and_from_find() {
 #[test]
 fn each_control_of_the_other_effects_works() {
     for (item, _, _, kind) in OTHERS {
+        // Its dials are about one point at a time. See `equaliser_tests`.
+        if kind == equaliser::ID {
+            continue;
+        }
         for by in BOTH {
             let mut t = Test::with_effects(0);
             t.add_kind(EFFECTS[item].1, by);
             let device = fq_devices::create(kind).unwrap().descriptor();
             let shown: Vec<_> = t.studio.sound_panel.controls().map(|(_, p)| p.id).collect();
-            // A compressor's Listen is a button, which songs never store.
-            let listen =
-                (kind == fq_devices::compressor::ID).then_some(fq_devices::compressor::LISTEN);
+            // What lets people hear only a part is a button, which songs never store.
+            let listen = match kind {
+                fq_devices::compressor::ID => Some(fq_devices::compressor::LISTEN),
+                fq_devices::soften_s::ID => Some(fq_devices::soften_s::HEAR_WHAT_GOES),
+                _ => None,
+            };
             let parameters = device.parameters.iter().map(|p| p.id);
             let expected: Vec<_> = parameters.filter(|id| Some(*id) != listen).collect();
             assert_eq!(shown, expected);
@@ -1004,25 +1036,33 @@ fn no_words_of_the_other_effects_are_cut_in_the_smallest_window() {
 }
 
 #[test]
-fn every_control_of_an_echo_works_in_the_smallest_window() {
-    for by in BOTH {
-        let mut t = Test::with_effects(1);
+fn every_control_of_the_fullest_cards_works_in_the_smallest_window() {
+    let kinds = [echo::ID, fq_devices::reverb::ID, fq_devices::drive::ID];
+    for (kind, by) in kinds.into_iter().flat_map(|kind| BOTH.map(|by| (kind, by))) {
+        let mut t = Test::with_effects(0);
+        t.add_kind(kind, Mouse);
         t.resize(crate::SMALLEST_WINDOW);
         for (widget, is_dial) in t.controls() {
             let before = t.effects();
             t.reach(widget);
             assert!(t.is_visible(widget));
+            // Some start at an end, and come back to it.
+            let mut changes = 0;
             match (is_dial, by) {
                 (true, Mouse) => {
                     for up in [-5_000.0, 60.0, 5_000.0] {
                         t.turn(widget, up);
                         t.words_fit(widget);
+                        changes += usize::from(t.effects() != before);
                     }
                 }
                 (true, Keyboard) => {
                     t.focus(widget);
-                    t.key(Key::Up);
-                    t.words_fit(widget);
+                    for key in [Key::Up, Key::Down, Key::Down] {
+                        t.key(key);
+                        t.words_fit(widget);
+                        changes += usize::from(t.effects() != before);
+                    }
                 }
                 (false, _) => {
                     let list = t.studio.tree.get::<MenuButton>(widget).unwrap();
@@ -1030,10 +1070,11 @@ fn every_control_of_an_echo_works_in_the_smallest_window() {
                         t.pick(widget, choice, by);
                         assert_eq!(t.value_of(widget), choice as f32);
                         t.words_fit(widget);
+                        changes += usize::from(t.effects() != before);
                     }
                 }
             }
-            assert_ne!(t.effects(), before);
+            assert!(changes > 0);
         }
     }
 }
@@ -1065,8 +1106,8 @@ fn each_effects_card_fits_in_the_smallest_window() {
 #[test]
 fn a_ready_made_setting_sets_the_dials_in_one_step() {
     for (item, kind) in EFFECTS.into_iter().map(|e| e.1).enumerate() {
-        // The filter has its settings in its menu. See `filter_tests`.
-        if kind == fq_devices::filter::ID {
+        // These have their settings in the menu. See `filter_tests` and `equaliser_tests`.
+        if [filter::ID, equaliser::ID].contains(&kind) {
             continue;
         }
         let presets = effect_presets(kind);
@@ -1149,8 +1190,8 @@ fn a_setting_is_the_same_after_saving_quitting_and_opening() {
 #[test]
 fn every_settings_name_fits_in_the_smallest_window() {
     for (item, (name, kind)) in EFFECTS.into_iter().enumerate() {
-        // The filter has its settings in its menu. See `filter_tests`.
-        if kind == fq_devices::filter::ID {
+        // These have their settings in the menu. See `filter_tests` and `equaliser_tests`.
+        if [filter::ID, equaliser::ID].contains(&kind) {
             continue;
         }
         let mut t = Test::with_effects(0);
@@ -1429,6 +1470,7 @@ fn the_instruments_card_has_no_menu() {
 
 mod arpeggiator_tests;
 mod change_tests;
+mod equaliser_tests;
 mod filter_tests;
 mod synth_tests;
 

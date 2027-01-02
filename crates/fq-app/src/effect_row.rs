@@ -3,9 +3,11 @@
 //! Nothing here changes the song. It turns what people do into [`Request`]s.
 
 use fq_devices::{
-    arpeggiator, compressor, crush, drive, echo,
+    arpeggiator, cloud, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    filter, reverb, tone, utility,
+    equaliser, filter, halo, reverb, smear,
+    soften_s::{self, HEAR_WHAT_GOES},
+    tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Song, Sound, Track};
@@ -17,12 +19,16 @@ use fq_ui::{
 
 use crate::{
     card::{Body, Card, Header, Name, Switch},
-    compressor_panel,
+    cloud_picture::CloudPicture,
+    compressor_panel::{self, Press},
     control::{Cell, Control},
+    dimming::Dimming,
+    equaliser_panel::{self, Followed},
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
     pictures::Picture,
+    soften_panel,
     sound_history::HistoryPicture,
     sound_panel::Shown,
     synth_panels::Panel,
@@ -31,12 +37,15 @@ use crate::{
 const UNKNOWN: &str = "This version of Echea cannot play this effect. It is kept in your song.";
 pub const FULL: &str = "A track can have 8 effects for now.";
 /// Says the same as [`Song::MOST_ECHOES_AND_REVERBS`].
-pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
+pub const SONG_FULL: &str = "A song can have 128 Echoes, Reverbs, Clouds, Halos and Smears.";
+/// Three lines of three. With more controls than this, two lists that follow each other share
+/// the room of one, from the last, so that the card is no wider.
+const MOST_CELLS: usize = 9;
 /// What the list calls a setting that this version does not have.
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 8] = [
+pub const EFFECTS: [(&str, &str); 13] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -45,6 +54,11 @@ pub const EFFECTS: [(&str, &str); 8] = [
     ("Crush", crush::ID),
     ("Drive", drive::ID),
     ("Compressor", compressor::ID),
+    ("Equaliser", equaliser::ID),
+    ("Soften S", soften_s::ID),
+    ("Cloud", cloud::ID),
+    ("Halo", halo::ID),
+    ("Smear", smear::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -213,13 +227,22 @@ pub fn place_of(effects: &Row, id: DeviceId) -> Option<usize> {
 
 /// The ready-made settings of a card whose menu has them, with a tick at the chosen one, and
 /// then "Put everything back".
-fn setting_items(presets: &[EffectPreset], chosen: Option<usize>) -> Vec<MenuItem> {
+fn setting_items(
+    presets: &[EffectPreset],
+    chosen: Option<usize>,
+    has_points: bool,
+) -> Vec<MenuItem> {
     let settings = presets
         .iter()
         .enumerate()
         .map(|(place, preset)| MenuItem::new(preset.name).ticked(chosen == Some(place)));
-    let put_back = std::iter::once(MenuItem::new(PUT_BACK).line_above());
-    settings.chain(put_back).collect()
+    let (add, put_back) = (MenuItem::new(equaliser_panel::ADD), MenuItem::new(PUT_BACK));
+    let others = if has_points {
+        vec![add.line_above(), put_back]
+    } else {
+        vec![put_back.line_above()]
+    };
+    settings.chain(others).collect()
 }
 
 /// One for each of [`Choice::ALL`]. Those that cannot be used now are faint.
@@ -255,8 +278,16 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// The picture and button of Soften S.
+    pub soften: Option<soften_panel::Parts>,
+    /// The picture of a cloud.
+    pub cloud: Option<WidgetId>,
+    /// Dims the picture of an Echo or a Reverb while it makes way.
+    pub dimming: Option<Dimming>,
     /// The effect is on.
     pub on: bool,
+    /// The panel of an equaliser, which has its settings in the menu too.
+    pub points: Option<equaliser_panel::Panel>,
 }
 
 impl EffectCard {
@@ -274,7 +305,8 @@ impl EffectCard {
             .filter(|device| &*device.id == filter::ID)
             .map(|_| &filter_panel::EFFECT);
         // A panel has its settings in the menu.
-        let list = (!presets.is_empty() && description.is_none()).then(|| {
+        let has_points = device.is_some_and(|device| &*device.id == equaliser::ID);
+        let list = (!presets.is_empty() && description.is_none() && !has_points).then(|| {
             let items = presets.iter().map(|preset| MenuItem::new(preset.name));
             let list = MenuButton::choice(UNKNOWN_SETTING, items.collect(), None);
             tree.add(card, list)
@@ -285,12 +317,19 @@ impl EffectCard {
         );
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
-        let mut panel = None;
-        let mut compressor = None;
+        let (mut panel, mut points) = (None, None);
+        let (mut compressor, mut soften) = (None, None);
+        let (mut cloud, mut dimming) = (None, None);
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
                 panel = Some(parts.clone());
+                Body::Panel(Box::new(parts))
+            }
+            (Some(device), None) if has_points => {
+                let panel = equaliser_panel::Panel::new(tree, card, device, &mut shown);
+                let parts = panel.parts.clone();
+                points = Some(panel);
                 Body::Panel(Box::new(parts))
             }
             (Some(device), None) if &*device.id == compressor::ID => {
@@ -298,16 +337,31 @@ impl EffectCard {
                 compressor = Some(parts.clone());
                 Body::Compressor(Box::new(parts))
             }
+            (Some(device), None) if &*device.id == soften_s::ID => {
+                let parts = soften_panel::Parts::new(tree, card, device, &mut shown);
+                soften = Some(parts.clone());
+                Body::Soften(Box::new(parts))
+            }
             (Some(device), None) => {
                 let picture = match &*device.id {
                     arpeggiator::ID => Some(Picture::Steps),
                     echo::ID => Some(Picture::Echo),
                     tone::ID => Some(Picture::Bands),
                     reverb::ID => Some(Picture::Room),
+                    halo::ID => Some(Picture::Layers),
+                    smear::ID => Some(Picture::Hit),
                     _ => None,
                 };
                 let pictures = picture.map(|picture| shown.add_picture(tree, card, picture));
-                let pictures = pictures.into_iter().collect();
+                if let Some(Picture::Echo | Picture::Room) = picture {
+                    dimming = pictures.map(Dimming::new);
+                }
+                let mut pictures: Vec<_> = pictures.into_iter().collect();
+                if &*device.id == cloud::ID {
+                    let picture = tree.add(card, CloudPicture::default());
+                    cloud = Some(picture);
+                    pictures.push(picture);
+                }
                 // Tone's three dials are the reason to have it, so they are large.
                 let large = &*device.id == tone::ID;
                 let cells = device.parameters.iter().map(|parameter| {
@@ -319,8 +373,14 @@ impl EffectCard {
                     shown.controls.push(control);
                     cell
                 });
+                let mut cells: Vec<_> = cells.collect();
+                for first in (0..cells.len()).rev() {
+                    if cells.len() > MOST_CELLS {
+                        Cell::pair(&mut cells, first);
+                    }
+                }
                 Body::Controls {
-                    cells: cells.collect(),
+                    cells,
                     pictures,
                     blocks: Vec::new(),
                     more: false,
@@ -355,7 +415,11 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            soften,
+            cloud,
+            dimming,
             on: true,
+            points,
         }
     }
 
@@ -389,6 +453,9 @@ impl EffectCard {
                 let meter = tree.get_mut::<Level>(cards[place].meter);
                 meter.expect("this widget is a meter").clear();
                 cards[place].forget_picture(tree);
+                if let Some(points) = &mut cards[place].points {
+                    points.forget();
+                }
             }
             cards[place].effect = Some(id);
             places.push(place);
@@ -415,12 +482,12 @@ impl EffectCard {
         let switch = switch.expect("this widget is a switch");
         changed |= std::mem::replace(&mut switch.on, on) != on;
         let mut items = menu_items((place, count), now);
-        if self.panel.is_some() {
+        if self.settings_in_menu() > 0 {
             let chosen = self.place_of(effect.sound().preset());
             let mut first = items.remove(0);
             first = first.line_above();
             items.insert(0, first);
-            let settings = setting_items(self.presets, chosen);
+            let settings = setting_items(self.presets, chosen, self.points.is_some());
             items.splice(0..0, settings);
         }
         let menu = tree.get_mut::<MenuButton>(self.menu);
@@ -451,22 +518,87 @@ impl EffectCard {
         if let Some(parts) = &self.compressor {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
+        if let Some(points) = &mut self.points {
+            changed |= points.show(tree, &self.shown, effect.sound(), color);
+            let card = tree.get_mut::<Card>(self.card);
+            card.expect("this widget is a card").body = Body::Panel(Box::new(points.parts.clone()));
+        }
+        if let Some(parts) = &self.soften {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
+        if let Some(picture) = self.cloud {
+            let picture = tree.get_mut::<CloudPicture>(picture);
+            changed |= picture.expect("this widget is the picture").show(color);
+        }
         changed
     }
 
-    /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
+    /// The picture of what was heard, if it has one.
+    pub fn heard_picture(&self) -> Option<WidgetId> {
+        let compressor = self.compressor.as_ref().map(|parts| parts.picture);
+        compressor.or_else(|| self.soften.as_ref().map(|parts| parts.picture))
+    }
+
+    /// Empties the picture of what was heard, if it has one, and lights up one that was dim.
+    /// Returns whether that is a change.
     pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
-        let Some(parts) = &mut self.compressor else {
+        if let Some(dimming) = &mut self.dimming {
+            return dimming.rest(tree);
+        }
+        if let Some(picture) = self.cloud {
+            let picture = tree.get_mut::<CloudPicture>(picture);
+            return picture.expect("this widget is the picture").clear();
+        }
+        let Some(picture) = self.heard_picture() else {
             return false;
         };
-        let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+        let picture = tree.get_mut::<HistoryPicture>(picture);
         let had = picture.expect("this widget is the picture").clear();
-        parts.follow_picture(tree) || had
+        self.follow_picture(tree) || had
+    }
+
+    /// Makes what depends on the picture agree with it. Returns whether that is a change.
+    pub fn follow_picture(&mut self, tree: &mut Tree) -> bool {
+        let parts = self.compressor.as_mut();
+        parts.is_some_and(|parts| parts.follow_picture(tree))
+    }
+
+    /// Makes the button blue that lets people hear only a part of the sound, while that is on.
+    /// Returns whether that is a change.
+    pub fn set_listening(&mut self, tree: &mut Tree, on: bool) -> bool {
+        if let Some(parts) = &mut self.compressor {
+            return parts.set_listening(tree, on);
+        }
+        if let Some(points) = &mut self.points {
+            return points.set_listening(tree, on);
+        }
+        let parts = self.soften.as_mut();
+        parts.is_some_and(|parts| parts.set_listening(tree, on))
+    }
+
+    /// What a press on a button of a compressor or of Soften S asks for.
+    pub fn press(
+        &self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+        effect: DeviceId,
+    ) -> Option<Press> {
+        if let Some(parts) = &self.compressor {
+            return parts.press(tree, id, action, &self.shown, effect);
+        }
+        let hear = self.soften.as_ref()?.hear;
+        (id == hear && *action == Action::Pressed).then_some(Press::Listen(HEAR_WHAT_GOES))
     }
 
     /// How many items of the menu come before [`Choice::ALL`].
     fn settings_in_menu(&self) -> usize {
-        self.panel.as_ref().map_or(0, |_| self.presets.len() + 1)
+        let others = match (&self.panel, &self.points) {
+            (Some(_), _) => 1,
+            (None, Some(_)) => 2,
+            (None, None) => return 0,
+        };
+        self.presets.len() + others
     }
 
     /// Where the keyboard starts in this card.
@@ -474,9 +606,13 @@ impl EffectCard {
         if let Some(parts) = &self.compressor {
             return Some(parts.picture);
         }
-        match &self.panel {
-            Some(panel) => panel.first(),
-            None => self.controls().first().map(|control| control.id),
+        if let Some(parts) = &self.soften {
+            return Some(parts.hear);
+        }
+        match (&self.panel, &self.points) {
+            (Some(panel), _) => panel.first(),
+            (None, Some(points)) => Some(points.first()),
+            (None, None) => self.controls().first().map(|control| control.id),
         }
     }
 
@@ -505,14 +641,15 @@ impl EffectCard {
         {
             return self.choose(effect, item);
         }
+        if let Action::Chosen(item) = *action
+            && id == self.menu
+            && item < self.settings_in_menu()
+        {
+            // "Put everything back" is the first setting, which has no values.
+            let item = if item < self.presets.len() { item } else { 0 };
+            return self.choose(effect, item);
+        }
         if let Some(panel) = &self.panel {
-            if let Action::Chosen(item) = *action
-                && id == self.menu
-            {
-                // "Put everything back" is the first setting, which has no values.
-                let item = if item < self.presets.len() { item } else { 0 };
-                return self.choose(effect, item);
-            }
             let description = &filter_panel::EFFECT;
             let edit = panel.respond(id, action, description, &self.shown, effect);
             if let Some(edit) = edit {
@@ -539,6 +676,23 @@ impl EffectCard {
         shown.respond(id, action, sound, effect, |control| {
             usual(&control.parameter)
         })
+    }
+
+    /// What an action on the points of an equaliser asks for. `None` if it is about something
+    /// else. Show the song afterwards, even if there are no edits.
+    pub fn follow_points(
+        &mut self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+        (sound, effect): (&Sound, DeviceId),
+    ) -> Option<Followed> {
+        let points = self.points.as_mut()?;
+        let now = (&self.shown, sound);
+        if id == self.menu && *action == Action::Chosen(self.presets.len()) {
+            return Some(points.add_beside(tree, now, effect));
+        }
+        points.follow(id, action, (tree, now.0, now.1), effect)
     }
 
     /// Where a setting is in the list, if this version has it. A new effect has the first.

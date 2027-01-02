@@ -247,12 +247,14 @@ fn hearing_a_change_and_listen_end_each_other() {
     let mut t = with_utility((1280.0, 800.0));
     t.add_kind(compressor::ID, Mouse);
     let compressor = t.effects()[1].0;
-    t.studio.press_compressor(compressor, Press::Listen);
+    t.studio
+        .press_effect(compressor, Press::Listen(compressor::LISTEN));
     assert!(t.studio.sound.listening().is_some());
     t.do_to(0, HEAR_CHANGE, Mouse);
     assert!(t.studio.sound.change_of(t.studio.song()).is_some());
     assert_eq!(t.studio.sound.listening(), None);
-    t.studio.press_compressor(compressor, Press::Listen);
+    t.studio
+        .press_effect(compressor, Press::Listen(compressor::LISTEN));
     assert!(t.studio.sound.listening().is_some());
     assert_eq!(t.studio.sound.change_of(t.studio.song()), None);
     t.studio.refresh();
