@@ -2584,10 +2584,14 @@ fn length_items(usable: bool, can_double: bool) -> Vec<MenuItem> {
 fn grid_button(chosen: GridSize) -> MenuButton {
     let sizes = GridSize::ALL.iter().map(|size| {
         let item = MenuItem::new(size.name());
-        if *size == GridSize::QuarterTriplet {
-            item.line_above()
-        } else {
-            item
+        match size {
+            GridSize::QuarterTriplet => item.line_above().under("Triplets"),
+            GridSize::EighthTriplet | GridSize::SixteenthTriplet => item.under("Triplets"),
+            GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted => {
+                item.under("Dotted")
+            }
+            GridSize::Five | GridSize::Seven => item.under("Five or seven"),
+            _ => item,
         }
     });
     let automatic = Auto::ALL.iter().map(|auto| {

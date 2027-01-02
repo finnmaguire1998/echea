@@ -1145,7 +1145,7 @@ impl PianoRoll {
 
     /// Scrolls to the keyboard's place.
     fn reveal_keyboard(&mut self) {
-        self.reveal(self.pitch, self.tick..self.tick + self.grid.ticks());
+        self.reveal(self.pitch, self.tick..self.grid.after(self.tick));
     }
 
     /// Zooms time around the keyboard's place, or the middle if that is out of sight.
@@ -1495,7 +1495,7 @@ impl PianoRoll {
     /// The note at the keyboard's place. If several touch its step, the one that starts first.
     /// A hit belongs only to the step that it starts in, however late it was played.
     fn note_here(&self) -> Option<(NoteId, Note)> {
-        let end = self.tick + self.grid.ticks();
+        let end = self.grid.after(self.tick);
         let here = self.reachable().filter(|(_, note)| {
             let reaches = note.end() > self.tick;
             let starts = note.start >= self.tick;

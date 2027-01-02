@@ -388,7 +388,7 @@ fn turn_by_grid(places: &mut [i64], notes: &[(NoteId, Note)], chosen: &Chosen, t
     let from = chosen.grid.before(first);
     let mut to = chosen.grid.before(last.unwrap_or(first));
     if to < last.unwrap_or(first) {
-        to += step;
+        to = chosen.grid.after(to);
     }
     let span = (to.min(chosen.end) - from).max(1);
     for place in places {

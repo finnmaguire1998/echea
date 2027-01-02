@@ -136,7 +136,7 @@ impl PianoRoll {
                 return None;
             }
             // One that was played late in the step before can cover the line. It is shortened.
-            (line, self.grid.ticks().min(HIT))
+            (line, (self.grid.after(line) - line).min(HIT))
         } else {
             // A shorter note can cover the line.
             (line.max(room.start), length)
@@ -372,7 +372,7 @@ impl PianoRoll {
         let fills = |note: &Note| {
             let start = self.grid.before(note.start);
             if self.shows_steps() {
-                start..start + self.grid.ticks()
+                start..self.grid.after(start)
             } else {
                 note.start..note.end()
             }
@@ -417,7 +417,7 @@ impl PianoRoll {
                 if changes_time && !self.is_drums() {
                     let at = (at as i64).clamp(note.start, self.length - 1);
                     // The step under the pointer belongs to it.
-                    let step = self.grid.before(at) + self.grid.ticks();
+                    let step = self.grid.after(at);
                     now = self.end_at(note, if free { at } else { step }, free);
                 }
                 vec![(drag.id, now)]
@@ -537,7 +537,7 @@ impl PianoRoll {
         if free {
             return start - held.start;
         }
-        let first_line = self.grid.before(first + self.grid.ticks() - 1);
+        let first_line = self.grid.at_or_after(first);
         let last_line = self.grid.before(last);
         if first_line > last_line {
             // There is no line that it can reach.
@@ -614,7 +614,7 @@ impl PianoRoll {
         } else {
             let end = end.clamp(0, self.length);
             // The first line that leaves enough.
-            let first = self.grid.before(first - 1) + self.grid.ticks();
+            let first = self.grid.at_or_after(first);
             self.grid.nearest(end).max(first.min(note.end()))
         };
         let end = end.min(self.room(note.pitch, note.start).end);

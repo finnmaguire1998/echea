@@ -311,7 +311,7 @@ impl Widget for PianoRoll {
         }
         self.paint_lane_place(lane, theme, scene);
         if ctx.shows_ring() && self.lane_place().is_none() {
-            let step = self.tick..self.tick + self.grid.ticks();
+            let step = self.tick..self.grid.after(self.tick);
             let here = self.area(roll, self.pitch, step);
             // Room for the whole ring at the edges, but only if the step shows.
             let shown = !here.intersect(grid).is_empty();
@@ -401,7 +401,7 @@ impl Widget for PianoRoll {
                 .row(self.pitch)
                 .map_or(String::new(), |row| self.row_name(row)),
             bar + 1,
-            (self.tick - bar_start(bar)) / self.grid.ticks() + 1,
+            self.grid.index(self.tick) - self.grid.index(bar_start(bar)) + 1,
             if self.note_here().is_some() {
                 "note"
             } else {

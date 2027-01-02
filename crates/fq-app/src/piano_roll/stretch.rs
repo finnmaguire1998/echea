@@ -165,7 +165,7 @@ impl PianoRoll {
         let group = self.stretchable()?;
         let span = note_edits::span(&group);
         let line = if longer {
-            self.grid.before(span.end) + self.grid.ticks()
+            self.grid.after(span.end)
         } else {
             self.grid.before(span.end - 1)
         };

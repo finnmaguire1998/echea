@@ -329,13 +329,13 @@ fn edges(split: &Split, chosen: &Chosen, start: i64, length: i64) -> (Vec<i64>, 
     match split.cuts {
         Cuts::GridLines => {
             let mut edges = vec![start];
-            let mut line = chosen.grid.before(start) + chosen.grid.ticks();
+            let mut line = chosen.grid.after(start);
             while line < end {
                 let before = edges.last().copied().unwrap_or(start);
                 if line - before >= SHORTEST_PART && end - line >= SHORTEST_PART {
                     edges.push(line);
                 }
-                line += chosen.grid.ticks();
+                line = chosen.grid.after(line);
             }
             edges.push(end);
             (edges, false)

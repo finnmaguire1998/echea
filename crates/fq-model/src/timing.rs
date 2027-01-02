@@ -253,7 +253,7 @@ mod tests {
         let mut random = |limit: i64| below(limit as u64) as i64;
         let (mut moved, mut hidden) = (0, 0);
         for turn in 0..10_000 {
-            let grid = GridSize::ALL[turn % 9];
+            let grid = GridSize::ALL[turn % GridSize::ALL.len()];
             let end = LOOP - random(2) * random(LOOP / 2);
             // Newer notes can come before older ones.
             let mut played = Vec::new();
@@ -479,7 +479,7 @@ mod tests {
         let mut below = random_numbers(0x1234_5678_9ABC_DEF1);
         let mut random = |limit: i64| below(limit as u64) as i64;
         for turn in 0..10_000 {
-            let size = GridSize::ALL[random(9) as usize];
+            let size = GridSize::ALL[random(GridSize::ALL.len() as i64) as usize];
             let mut played = Vec::new();
             for pitch in [60, 61, 64] {
                 let mut at = 0;

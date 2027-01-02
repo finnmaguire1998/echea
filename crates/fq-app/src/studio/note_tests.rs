@@ -189,9 +189,25 @@ impl Test {
     fn choose_grid(&mut self, size: GridSize) {
         let index = GridSize::ALL.iter().position(|other| *other == size);
         let index = index.unwrap();
+        let menu = self.studio.tree.get::<MenuButton>(self.studio.ids.grid);
+        let lists: Vec<_> = menu.unwrap().items().iter().map(MenuItem::list).collect();
+        // Each list is one row until it is opened.
+        let starts = |at: usize| at == 0 || lists[at].is_none() || lists[at - 1] != lists[at];
+        let row = (0..index).filter(|at| starts(*at)).count();
+        let first = lists.iter().position(|list| *list == lists[index]);
+        let first = first.unwrap();
         self.click_on(self.studio.ids.grid);
         self.key(Key::Home);
-        (0..index).for_each(|_| self.key(Key::Down));
+        if lists[index].is_none() {
+            (0..row).for_each(|_| self.key(Key::Down));
+        } else {
+            let row = (0..first).filter(|at| starts(*at)).count();
+            (0..row).for_each(|_| self.key(Key::Down));
+            self.key(Key::Right);
+            self.key(Key::Home);
+            // The first row goes back.
+            (0..=index - first).for_each(|_| self.key(Key::Down));
+        }
         self.key(Key::Enter);
         // The grid gets the keyboard back.
         let mut services = Services {
@@ -606,7 +622,8 @@ fn a_new_note_starts_after_one_that_ends_in_its_step() {
 
 #[test]
 fn notes_line_up_with_every_grid() {
-    for size in GridSize::ALL {
+    // Dotted lines are not evenly spaced, so they have a test of their own.
+    for size in GridSize::ALL.into_iter().filter(|size| !is_dotted(*size)) {
         let mut t = Test::new();
         t.choose_grid(size);
         let grid = size.ticks();
@@ -636,6 +653,33 @@ fn notes_line_up_with_every_grid() {
     }
 }
 
+fn is_dotted(size: GridSize) -> bool {
+    matches!(
+        size,
+        GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted
+    )
+}
+
+#[test]
+fn notes_line_up_with_dotted_grids_on_both_sides_of_a_bar() {
+    for size in GridSize::ALL.into_iter().filter(|size| is_dotted(*size)) {
+        let mut t = Test::new();
+        t.choose_grid(size);
+        // The last whole line of the first bar, and the first two of the second.
+        let bar = size.index(16 * STEP);
+        let [last, first, second] = [bar - 1, bar, bar + 1].map(|line| size.line(line));
+        assert_eq!(first, 16 * STEP, "{}", size.name());
+        t.drag(t.at(60, last + 500), t.at(60, second - 500));
+        assert_eq!(t.ticks(), [(60, last, second)], "{}", size.name());
+        // The keyboard walks the same lines.
+        t.key(Key::Home);
+        (0..bar).for_each(|_| t.key(Key::Right));
+        t.key(Key::Up);
+        t.key(Key::Enter);
+        assert!(t.ticks().iter().any(|(_, start, _)| *start == first));
+    }
+}
+
 #[test]
 fn the_lines_follow_the_grid() {
     let mut t = Test::new();
@@ -655,7 +699,11 @@ fn the_lines_follow_the_grid() {
     let bar = f64::from(t.cell(60, 0).w) * 16.0;
     for size in GridSize::ALL {
         t.choose_grid(size);
-        let expected = bar * size.ticks() as f64 / (16 * STEP) as f64;
+        let mut expected = bar * size.ticks() as f64 / (16 * STEP) as f64;
+        // Lines this close are left out, and only the beats are drawn.
+        if expected < 6.0 {
+            expected = bar / 4.0;
+        }
         assert!((lines(&t) - expected).abs() < 0.1, "{}", size.name());
     }
 }
@@ -2516,7 +2564,7 @@ fn random_gestures_keep_the_screen_and_the_song_together() {
     let grid = t.studio.tree.rect(t.studio.ids.roll);
     for turn in 0..400 {
         if turn % 40 == 0 {
-            t.choose_grid(GridSize::ALL[random(9)]);
+            t.choose_grid(GridSize::ALL[random(GridSize::ALL.len())]);
             t.click_on(t.studio.ids.snap);
         }
         // A few rows near the middle, so that notes meet.
