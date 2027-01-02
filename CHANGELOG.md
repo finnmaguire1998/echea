@@ -49,5 +49,6 @@ The first version. It runs on macOS.
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
 - Send feedback from the app, as a ready-filled email.
+- Choose how steady the sound is, and be told when it breaks up.
 
 [What you can do today](docs/implemented-features.md) has the whole list.
