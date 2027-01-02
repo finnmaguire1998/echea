@@ -208,7 +208,7 @@ impl<O: Output> Studio<O> {
     /// Where the song is, or where it would start.
     pub(super) fn shown_place(&self) -> i64 {
         let cursor = self.tracks.list.timeline().cursor();
-        self.sound.position().unwrap_or(cursor)
+        self.playing_at().unwrap_or(cursor)
     }
 
     pub(super) fn position(&mut self) -> &mut Position {

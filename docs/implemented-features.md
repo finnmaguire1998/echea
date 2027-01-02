@@ -49,6 +49,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
 - See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
 - Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
+- Give the whole song a swing from the menu beside the metronome: straight, or light, medium, strong and triplet for 1/16 or 1/8 notes. It changes when notes are heard and not where they are written, and what you record is heard back as you played it.
 - Turn the loop on and off (⌘L), or put it around the chosen clip (⇧⌘L).
 - Move the loop along by its own length, make it twice or half as long, and set where it starts and ends at the playing place or the cursor, from Find or shortcuts of your own.
 - While the song plays, you can see which notes, drum hits and clips you hear: the rest dim a little.
@@ -119,6 +120,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
 - Tick "Move notes with the key" in the Key menu, and choosing another note or scale moves the notes of every synth and sampled part with it, as one step to undo. Drums stay where they are.
 - "Keep notes in key" makes new and dragged notes land on the key, and "Show only the key's notes" hides the other rows. "Move to the key" mends notes that are outside it. Reshape then counts in steps of the key too.
+- "Find the key from my notes", in the Key menu and in Find, offers up to three major and minor keys, each saying how many notes fall outside it. Drum tracks are left out, and longer notes count for more.
+- "Place whole chords", in "More" beside the notes: one click adds a chord that fits the key, with three to five notes, turned upside down or spread if you like. A row along the top lets you hear the key's chords before placing one.
+- Chords whose notes start together are named above them. Click a name to change the chord's type, inversion or spread.
 - A thin line marks low notes that sit so close together that they can sound muddy, in one clip or on two synth tracks. Resting the pointer on one says which note it is close to, and "Open up low notes" moves the upper one up an octave. The marks can be hidden.
 - Turn Snap on or off, or hold ⌘ while dragging to ignore the grid.
 - Quantise notes, which moves them on to the grid (⌘U).
@@ -147,6 +151,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 ## Playing and recording
 
+- "Play in key", in the Key menu: letters, the on-screen keys and a music keyboard play only the notes of the song's key, and what is recorded is what you heard.
+- "One key plays a chord": every key plays a chord of the key, named on the on-screen keys, with three to five notes, spread out or moving smoothly from one to the next. "Show what fits next" marks the keys of the chords that often follow.
 - Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
@@ -188,6 +194,22 @@ A second app beside Echea. Its name is a working one.
 - Drop recordings or folders on its window, and each is placed on the key that it was played at, as loud or soft.
 - See them in a list and on a map above a piano, and play them with the mouse, the computer's letters or a MIDI keyboard.
 - Add and remove recordings, with undo and redo.
+- Fix what was found: move a recording to another key, move it between soft and loud, and tune it or make it louder.
+- Drag the edges of a recording's picture to cut off silence at its start and end.
+- Even out the loudness of all the loud recordings, and of all the soft ones.
+- The unfinished instrument is there when the app opens again. Your own files are never changed.
+- "Add to Echea" puts it in the Instruments list under the group you pick. Press it again after a change to update it.
+- Open any instrument you made to change it, or take it out of Echea.
+
+## Mastering app
+
+A second app beside Echea, which finishes songs. Its name is a working one.
+
+- Drop sound files or folders on its window, up to 30 songs in a release. Your files are never changed.
+- Each song is brought to the same loudness: choose Gentle, Balanced or Loud.
+- See each song before and after, play it, click to move, and press B to compare the original with the finished sound. "Equally loud" makes the comparison fair.
+- Reorder and remove songs, with undo and redo. The release is kept as you go, and the last ten can be opened again.
+- It cannot export songs yet.
 
 ## Your own sounds
 

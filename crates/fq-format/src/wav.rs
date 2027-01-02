@@ -5,8 +5,6 @@ use std::io::{self, Error, ErrorKind, Write};
 const CHANNELS: u16 = 2;
 /// Each sample takes three bytes.
 const SAMPLE_BITS: u16 = 24;
-/// The bytes of one sample for the left and one for the right.
-const FRAME: u16 = CHANNELS * SAMPLE_BITS / 8;
 const HEADER: usize = 44;
 /// What a sample of 1 is stored as, if it fits. Sound files that are read count in the same way,
 /// so what came from one is stored exactly as it was.
@@ -40,13 +38,67 @@ pub fn write_stereo(
     Ok(())
 }
 
+/// Writes a WAV that holds these 16-bit samples exactly, with one channel, or two if there is
+/// a right one.
+pub fn write_16_bits(
+    out: &mut impl Write,
+    sample_rate: u32,
+    left: &[i16],
+    right: Option<&[i16]>,
+) -> io::Result<()> {
+    let sides = sides(left, right)?;
+    out.write_all(&header_of(sample_rate, sides.len(), 16, left.len())?)?;
+    for at in 0..left.len() {
+        for side in &sides {
+            out.write_all(&side[at].to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// As [`write_16_bits`], for samples where 1 is full level, which are kept as they are.
+pub fn write_decimals(
+    out: &mut impl Write,
+    sample_rate: u32,
+    left: &[f32],
+    right: Option<&[f32]>,
+) -> io::Result<()> {
+    let sides = sides(left, right)?;
+    out.write_all(&header_of(sample_rate, sides.len(), 32, left.len())?)?;
+    for at in 0..left.len() {
+        for side in &sides {
+            out.write_all(&side[at].to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+fn sides<'a, T>(left: &'a [T], right: Option<&'a [T]>) -> io::Result<Vec<&'a [T]>> {
+    if right.is_some_and(|right| right.len() != left.len()) {
+        return Err(refused("the left and right differ in length"));
+    }
+    Ok([Some(left), right].into_iter().flatten().collect())
+}
+
 fn header(sample_rate: u32, frames: usize) -> io::Result<[u8; HEADER]> {
+    header_of(sample_rate, CHANNELS.into(), SAMPLE_BITS, frames)
+}
+
+/// `bits` of 32 means samples with decimals, and fewer mean whole numbers.
+fn header_of(
+    sample_rate: u32,
+    channels: usize,
+    bits: u16,
+    frames: usize,
+) -> io::Result<[u8; HEADER]> {
     let too_long = || refused("the sound is too long for a WAV");
-    let data = frames.checked_mul(FRAME.into()).ok_or_else(too_long)?;
+    let channels = u16::try_from(channels).map_err(|_| refused("too many channels"))?;
+    let frame = channels * bits / 8;
+    let data = frames.checked_mul(frame.into()).ok_or_else(too_long)?;
     let data = u32::try_from(data).map_err(|_| too_long())?;
     // Everything after these first two fields.
     let rest = data.checked_add(HEADER as u32 - 8).ok_or_else(too_long)?;
-    let bytes_a_second = sample_rate.checked_mul(FRAME.into());
+    let bytes_a_second = sample_rate.checked_mul(frame.into());
     let bytes_a_second = bytes_a_second.ok_or_else(|| refused("the sample rate is too high"))?;
 
     let mut header = [0; HEADER];
@@ -60,13 +112,13 @@ fn header(sample_rate: u32, frames: usize) -> io::Result<[u8; HEADER]> {
     put(b"WAVEfmt ");
     // How long the description of the format is.
     put(&16_u32.to_le_bytes());
-    // Plain samples.
-    put(&1_u16.to_le_bytes());
-    put(&CHANNELS.to_le_bytes());
+    // Plain samples, or samples with decimals.
+    put(&(if bits == 32 { 3_u16 } else { 1 }).to_le_bytes());
+    put(&channels.to_le_bytes());
     put(&sample_rate.to_le_bytes());
     put(&bytes_a_second.to_le_bytes());
-    put(&FRAME.to_le_bytes());
-    put(&SAMPLE_BITS.to_le_bytes());
+    put(&frame.to_le_bytes());
+    put(&bits.to_le_bytes());
     put(b"data");
     put(&data.to_le_bytes());
     Ok(header)

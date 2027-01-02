@@ -6,7 +6,7 @@ use std::{
 
 use fq_engine::player::LiveKey;
 use fq_gfx::Primitive;
-use fq_ui::tree::{Clipboard, Modifiers};
+use fq_ui::tree::Modifiers;
 
 use super::*;
 use crate::testing::{Device, Folder, Pretend, sine, tone, wav};
@@ -15,17 +15,9 @@ use crate::testing::{Device, Folder, Pretend, sine, tone, wav};
 const FIRST: Size = Size::new(1280.0, 800.0);
 const SMALLEST: Size = Size::new(SMALLEST_WINDOW.0, SMALLEST_WINDOW.1);
 
-struct NoClipboard;
-
-impl Clipboard for NoClipboard {
-    fn read(&mut self) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-
-    fn write(&mut self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
+mod adding;
+mod editing;
+mod keeping;
 
 /// A new folder that does not exist yet.
 fn folder(name: &str) -> PathBuf {

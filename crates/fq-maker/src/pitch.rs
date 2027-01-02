@@ -9,8 +9,9 @@
 
 use std::f64::consts::TAU;
 
+use fq_dsp::spectrum::Spectrum;
+
 use crate::level::sample;
-use crate::spectrum::Spectrum;
 
 /// The pitches that it tries, in keys.
 const LOWEST: f64 = 11.0;
