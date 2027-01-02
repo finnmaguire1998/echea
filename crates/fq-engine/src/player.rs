@@ -2219,6 +2219,7 @@ impl Player {
             };
             events = notes.run(events, part.reborrow(), transport);
         }
+        self.song_time.add_notes(events, frames);
         self.device.process(ProcessContext {
             inputs: &[],
             output: part.reborrow(),
@@ -2278,6 +2279,7 @@ impl Node for Player {
         let mut rest = Rest { output, done: 0 };
         let block = rest.output.len();
         self.queue_left = LIVE_QUEUE;
+        self.song_time.start_notes();
         // Messages go first. A note played just after Play then finds the song playing.
         self.read_messages(&mut rest);
         self.read_queue(&mut rest);

@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::device::{
-    Device, DeviceDescriptor, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext,
-    TimedEvent,
+    Device, DeviceDescriptor, DeviceEvent, EventBuffer, NoteKey, ParameterId, ProcessConfig,
+    ProcessContext, TimedEvent,
 };
 use crate::meter::{Peak, Piece, Reading, Readings, Tap};
 use crate::nodes::check_sample_rate;
@@ -314,6 +314,9 @@ pub struct EffectNode {
     /// Changes to controls, for the start of the block.
     events: EventBuffer,
     sent: EventBuffer,
+    /// For a device that follows notes, what it gets in one part of a block. `None` for the
+    /// others.
+    part: Option<EventBuffer>,
     fade: Fade,
     /// Whether the device has played anything since it was last silent.
     running: bool,
@@ -365,7 +368,10 @@ impl EffectNode {
         };
         let latency = controls.latency as usize;
         let length = ((FADE_SECONDS * sample_rate).round() as usize).max(1);
+        let follows = device.follows_notes();
+        let part = follows.then(|| EventBuffer::new(MESSAGE_QUEUE + SongTime::MOST_NOTES));
         let node = EffectNode {
+            part,
             device,
             time,
             shared,
@@ -415,10 +421,35 @@ impl EffectNode {
                 right: input.right.get(done..end).unwrap_or(&[]),
             };
             self.sent.clear();
+            let events_here = match &mut self.part {
+                Some(part) => {
+                    part.clear();
+                    // There is room for all of them.
+                    for event in events {
+                        let _ = part.push(*event);
+                    }
+                    let first = done;
+                    for (frame, pitch) in self.time.notes() {
+                        // A note on the very end belongs to the last part.
+                        let here = frame >= first && (frame < end || end == frames);
+                        if here {
+                            let event = DeviceEvent::NoteOn {
+                                key: NoteKey(u32::MAX),
+                                pitch,
+                                velocity: 100,
+                            };
+                            let frame = frame.min(end) - first;
+                            let _ = part.push(TimedEvent { frame, event });
+                        }
+                    }
+                    part.events()
+                }
+                None => events,
+            };
             self.device.process(ProcessContext {
                 inputs: &[input],
                 output: output.take(end - done),
-                events,
+                events: events_here,
                 sent: &mut self.sent,
                 transport,
             });

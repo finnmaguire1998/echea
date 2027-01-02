@@ -41,6 +41,10 @@ pub trait Device: Send {
     /// next `process`. Real-time safe. Only a track of sound plays them, by the time in
     /// [`ProcessContext::transport`].
     fn set_runs(&mut self, _runs: Option<Runs>) {}
+    /// Whether an effect wants to hear when the notes of its track start. It is asked once.
+    fn follows_notes(&self) -> bool {
+        false
+    }
     /// Where it reports what it does to the sound, if it does. Always the same one. Not for
     /// the audio thread.
     fn readings(&self) -> Option<Arc<Readings>> {

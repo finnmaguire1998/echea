@@ -1,11 +1,11 @@
-//! Tells the effects of a track what time it is in the song.
+//! Tells the effects of a track what time it is in the song, and which notes start.
 //!
 //! Only a track's player knows this. It is the first node of its track, so it writes the
 //! time at the start of each block, and the effects that run after it read the same time.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::device::Transport;
+use crate::device::{DeviceEvent, TimedEvent, Transport};
 
 /// The time before a player has written any.
 const START: Transport = Transport {
@@ -22,6 +22,12 @@ pub struct SongTime {
     /// How many of the parts are in use.
     count: AtomicUsize,
     parts: [Part; Self::MOST_PARTS],
+    /// How many notes start in this block, up to [`Self::MOST_NOTES`].
+    notes: AtomicUsize,
+    /// Each is where it starts in the block, then its pitch in the lowest 8 bits.
+    starts: [AtomicU64; Self::MOST_NOTES],
+    /// How much of the block the player has rendered.
+    rendered: AtomicUsize,
 }
 
 struct Part {
@@ -50,12 +56,62 @@ impl SongTime {
     /// block.
     pub const MOST_PARTS: usize = 8;
 
+    /// The most notes of one block that the effects hear of. With more, the last one that
+    /// they hear is still the last one that started.
+    pub const MOST_NOTES: usize = 16;
+
     /// Stopped, at the beginning.
     pub fn new() -> Self {
         Self {
             count: AtomicUsize::new(1),
             parts: std::array::from_fn(|_| Part::new()),
+            notes: AtomicUsize::new(0),
+            starts: std::array::from_fn(|_| AtomicU64::new(0)),
+            rendered: AtomicUsize::new(0),
         }
+    }
+
+    /// Forgets the notes of the last block. Real-time safe.
+    pub(crate) fn start_notes(&self) {
+        // Relaxed: see `SongTime`.
+        self.notes.store(0, Ordering::Relaxed);
+        self.rendered.store(0, Ordering::Relaxed);
+    }
+
+    /// Takes the notes that start in the next `frames` samples of the block, from what the
+    /// instrument is given. Real-time safe.
+    pub(crate) fn add_notes(&self, events: &[TimedEvent], frames: usize) {
+        // Relaxed: see `SongTime`. This also applies to everything below.
+        let before = self.rendered.load(Ordering::Relaxed);
+        self.rendered.store(before + frames, Ordering::Relaxed);
+        for TimedEvent { frame, event } in events {
+            let DeviceEvent::NoteOn {
+                pitch, velocity, ..
+            } = event
+            else {
+                continue;
+            };
+            if *velocity == 0 {
+                continue;
+            }
+            let count = self.notes.load(Ordering::Relaxed);
+            let place = count.min(Self::MOST_NOTES - 1);
+            if let Some(start) = self.starts.get(place) {
+                let frame = (before + frame) as u64;
+                start.store(frame << 8 | u64::from(*pitch), Ordering::Relaxed);
+                self.notes.store(place + 1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Where each note starts in the block, and its pitch, in order. Real-time safe.
+    pub(crate) fn notes(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        // Relaxed: see `SongTime`.
+        let count = self.notes.load(Ordering::Relaxed);
+        self.starts.iter().take(count).map(|start| {
+            let start = start.load(Ordering::Relaxed);
+            ((start >> 8) as usize, start as u8)
+        })
     }
 
     /// Starts a new block, with its first part. Real-time safe.
@@ -108,13 +164,13 @@ mod tests {
 
     use super::*;
     use crate::device::{
-        Device, DeviceDescriptor, DeviceKind, ProcessConfig, ProcessContext, Tail,
+        Device, DeviceDescriptor, DeviceKind, NoteKey, ProcessConfig, ProcessContext, Tail,
     };
     use crate::effect::{EffectNode, EffectState};
     use crate::engine::Engine;
     use crate::engine::tests::heap_calls;
     use crate::plan::{GraphSpec, NodeId, compile};
-    use crate::player::{Pattern, Player, Sounding};
+    use crate::player::{Pattern, PatternNote, Player, Sounding};
     use crate::workers::WorkerHandle;
 
     const RATE: f64 = 48_000.0;
@@ -183,6 +239,111 @@ mod tests {
 
         fn tail(&self) -> Tail {
             Tail::Samples(0)
+        }
+    }
+
+    #[test]
+    fn a_block_keeps_the_notes_that_start_in_it_and_the_last_of_too_many() {
+        let time = SongTime::new();
+        let on = |frame, pitch, velocity| TimedEvent {
+            frame,
+            event: DeviceEvent::NoteOn {
+                key: NoteKey(1),
+                pitch,
+                velocity,
+            },
+        };
+        let calls = heap_calls(|| {
+            time.start_notes();
+            time.add_notes(&[on(3, 60, 100), on(4, 61, 0)], 10);
+            time.add_notes(&[on(2, 62, 1)], 10);
+        });
+        assert_eq!(calls, 0);
+        assert!(time.notes().eq([(3, 60), (12, 62)]));
+        for pitch in 0..40 {
+            time.add_notes(&[on(0, pitch, 100)], 0);
+        }
+        assert_eq!(time.notes().count(), SongTime::MOST_NOTES);
+        assert_eq!(time.notes().last(), Some((20, 39)));
+        time.start_notes();
+        assert_eq!(time.notes().count(), 0);
+    }
+
+    /// Writes down where each note that it hears of starts.
+    struct Follower(Arc<Mutex<Vec<(usize, u8)>>>, usize, bool);
+
+    impl Device for Follower {
+        fn descriptor(&self) -> Arc<DeviceDescriptor> {
+            Recorder(Arc::default()).descriptor()
+        }
+
+        fn prepare(&mut self, _: &ProcessConfig) {}
+
+        fn process(&mut self, context: ProcessContext<'_>) {
+            let frames = context.output.left.len();
+            context.output.both(|output| output.fill(0.0));
+            for event in context.events {
+                if let DeviceEvent::NoteOn { pitch, .. } = event.event {
+                    let mut log = self.0.lock().unwrap();
+                    log.push((self.1 + event.frame, pitch));
+                }
+            }
+            self.1 += frames;
+        }
+
+        fn reset(&mut self) {}
+
+        fn latency_samples(&self) -> u32 {
+            0
+        }
+
+        fn tail(&self) -> Tail {
+            Tail::Samples(0)
+        }
+
+        fn follows_notes(&self) -> bool {
+            self.2
+        }
+    }
+
+    #[test]
+    fn an_effect_that_follows_notes_hears_each_one_on_its_sample() {
+        let notes = [(0, 60), (500, 64), (900, 67)].map(|(start, pitch)| PatternNote {
+            start,
+            length: 100,
+            pitch,
+            velocity: 100,
+        });
+        for (block, follows) in [(1, true), (64, true), (1_000, true), (64, false)] {
+            let (mut engine, mut controller) = Engine::new(block);
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let silent = Box::new(Follower(Arc::default(), 0, false));
+            let (player, mut controls) = Player::new(RATE, block, silent);
+            let device = Box::new(Follower(Arc::clone(&log), 0, follows));
+            let time = player.song_time();
+            let effect = EffectNode::new(RATE, block, device, time, EffectState::On).0;
+            let spec = GraphSpec {
+                nodes: vec![(NodeId(0), vec![]), (NodeId(1), vec![NodeId(0)])],
+                output: NodeId(1),
+            };
+            let nodes = vec![
+                (NodeId(0), Box::new(player) as Box<_>),
+                (NodeId(1), Box::new(effect) as Box<_>),
+            ];
+            controller
+                .submit(compile(&spec, block).unwrap(), nodes)
+                .unwrap();
+            let pattern = Pattern::new(&notes, 2_000, None, 1.0, 2_500).unwrap();
+            controls.set_pattern(pattern).unwrap();
+            controls.play_from(0, Sounding::default()).unwrap();
+            let (mut left, mut right) = (vec![0.0; 2_000], vec![0.0; 2_000]);
+            engine.render(&mut left, &mut right);
+            let heard = std::mem::take(&mut *log.lock().unwrap());
+            if follows {
+                assert_eq!(heard, [(0, 60), (500, 64), (900, 67)], "{block}");
+            } else {
+                assert_eq!(heard, []);
+            }
         }
     }
 
