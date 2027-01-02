@@ -79,6 +79,7 @@ mod window_file;
 mod windows;
 
 use std::{
+    path::PathBuf,
     process::ExitCode,
     sync::Arc,
     thread,
