@@ -223,6 +223,8 @@ struct ClipDrag {
     with: Vec<(ClipId, usize, ClipTimes)>,
     /// Option is held, so copies are moved.
     copy: bool,
+    /// Option and Shift were held, so the notes slide inside the clip, whose edges stay.
+    slips: bool,
     /// Without a move, only this one stays chosen.
     alone_on_click: bool,
 }
@@ -1080,8 +1082,9 @@ impl Timeline {
                 (None, Part::End, ClipTimes::new(at, ClipTimes::SHORTEST))
             }
         };
+        let slips = modifiers.word && modifiers.shift && part == Part::Body && id.is_some();
         // Only a body takes the other chosen ones along.
-        let among = id.filter(|id| part == Part::Body && self.is_chosen(*id));
+        let among = id.filter(|id| !slips && part == Part::Body && self.is_chosen(*id));
         let with = among.map_or(Vec::new(), |held| {
             let chosen = self.chosen.into_iter();
             let all = chosen.chain(self.others.iter().copied());
@@ -1095,7 +1098,8 @@ impl Timeline {
         self.clip_drag = Some(ClipDrag {
             alone_on_click: !with.is_empty(),
             with,
-            copy: modifiers.word,
+            copy: modifiers.word && !slips,
+            slips,
             id,
             part,
             from: row,
@@ -1141,6 +1145,18 @@ impl Timeline {
         let [dx, dy] = [point[0] - drag.at[0], point[1] - drag.at[1]];
         drag.moved |= dx.abs().max(dy.abs()) >= SLACK;
         if !drag.moved {
+            return;
+        }
+        if drag.slips {
+            let by = (at - drag.tick).round() as i64;
+            let from = drag.old.start;
+            // By whole steps of the grid, unless Command is held.
+            let by = if drag.free {
+                by
+            } else {
+                grid.nearest((from + by).max(0)) - from
+            };
+            drag.now = drag.old.slipped(by).unwrap_or(drag.now);
             return;
         }
         drag.now = match drag.id {
@@ -1742,7 +1758,7 @@ impl Widget for RowView {
                     return used;
                 };
                 let id = timeline.rows[row].ids[place];
-                if modifiers.shift {
+                if modifiers.shift && !(modifiers.word && part == Part::Body) {
                     let mut all = timeline.selection();
                     let had = all.contains(&id);
                     all.retain(|other| *other != id);
@@ -1809,7 +1825,7 @@ impl Widget for RowView {
                 let Some(drag) = &mut timeline.clip_drag else {
                     return Handled::No;
                 };
-                (drag.free, drag.copy) = (modifiers.command, modifiers.word);
+                (drag.free, drag.copy) = (modifiers.command, modifiers.word && !drag.slips);
                 let point = drag.point;
                 timeline.drag_clip_to(point, self.place.is_none());
             }

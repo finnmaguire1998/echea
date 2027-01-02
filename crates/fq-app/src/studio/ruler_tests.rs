@@ -197,3 +197,31 @@ fn the_actions_work_without_the_pointer() {
     run(&mut t, PartEdit::Time(TimeEdit::Insert));
     assert_eq!(times(&t).loop_length, bar_start(2));
 }
+
+#[test]
+fn option_shift_drag_slides_the_notes_inside_the_clip() {
+    let mut t = two_notes();
+    let (before, notes, old) = (t.studio.song().clone(), t.notes(), times(&t));
+    let from = t.row_point(0, bar_start(1) / 2);
+    let to = t.row_point(0, bar_start(3) / 2);
+    let held = Modifiers {
+        shift: true,
+        word: true,
+        ..NONE
+    };
+    t.send(Event::PointerDown {
+        point: from,
+        clicks: 1,
+        modifiers: held,
+    });
+    t.send(Event::PointerMove { point: to });
+    assert_eq!(*t.studio.song(), before);
+    t.send(Event::PointerUp { point: to });
+    let now = times(&t);
+    assert_eq!((now.start, now.length), (old.start, old.length));
+    // A bar later, so the clip begins with its second bar.
+    assert_eq!(now.offset, bar_start(1));
+    assert_eq!(t.notes(), notes);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+}
