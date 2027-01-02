@@ -788,7 +788,7 @@ fn everything_still_works_after_adding_in_one_press() {
 
 /// The place in "Add effect", what to type to find it, and the name and type of each effect
 /// after the echo.
-const OTHERS: [(usize, &[&str], &str, &str); 13] = [
+const OTHERS: [(usize, &[&str], &str, &str); 16] = [
     (
         1,
         &["Add a filter", "cutoff", "low pass", "sweep"],
@@ -862,6 +862,24 @@ const OTHERS: [(usize, &[&str], &str, &str); 13] = [
         &["Add a smear", "diffusion", "blur"],
         "Smear",
         "freequency.smear",
+    ),
+    (
+        14,
+        &["Add a motion effect", "chorus", "flanger", "phaser"],
+        "Motion",
+        "freequency.motion",
+    ),
+    (
+        15,
+        &["Add a pulse effect", "tremolo", "pumping", "throb"],
+        "Pulse",
+        "freequency.pulse",
+    ),
+    (
+        16,
+        &["Add a metal effect", "robot", "ring modulator"],
+        "Metal",
+        "freequency.metal",
     ),
 ];
 

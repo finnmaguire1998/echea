@@ -5,11 +5,11 @@
 use fq_devices::{
     arpeggiator, cloud, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    equaliser, filter, halo, limiter, reverb, smear,
+    equaliser, filter, halo, limiter, metal, motion, pulse, reverb, smear,
     soften_s::{self, HEAR_WHAT_GOES},
     tone, utility,
 };
-use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
+use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor, ParameterId};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
 use fq_ui::{
     icon::Icon,
@@ -46,7 +46,7 @@ const MOST_CELLS: usize = 9;
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 14] = [
+pub const EFFECTS: [(&str, &str); 17] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -61,6 +61,9 @@ pub const EFFECTS: [(&str, &str); 14] = [
     ("Cloud", cloud::ID),
     ("Halo", halo::ID),
     ("Smear", smear::ID),
+    ("Motion", motion::ID),
+    ("Pulse", pulse::ID),
+    ("Metal", metal::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -258,6 +261,10 @@ pub struct EffectCard {
     pub soften: Option<soften_panel::Parts>,
     /// The picture of a cloud.
     pub cloud: Option<WidgetId>,
+    /// The picture of Motion, which moves with its sweep.
+    pub motion: Option<WidgetId>,
+    /// What Motion was last shown with, to move its picture.
+    last_shown: Option<(Sound, u8)>,
     /// Dims the picture of an Echo or a Reverb while it makes way.
     pub dimming: Option<Dimming>,
     /// The effect is on.
@@ -297,6 +304,7 @@ impl EffectCard {
         let (mut panel, mut points) = (None, None);
         let (mut compressor, mut soften) = (None, None);
         let (mut cloud, mut dimming) = (None, None);
+        let mut motion = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -332,11 +340,17 @@ impl EffectCard {
                     reverb::ID => Some(Picture::Room),
                     halo::ID => Some(Picture::Layers),
                     smear::ID => Some(Picture::Hit),
+                    motion::ID => Some(Picture::Motion),
+                    pulse::ID => Some(Picture::Pulse),
+                    metal::ID => Some(Picture::Metal),
                     _ => None,
                 };
                 let pictures = picture.map(|picture| shown.add_picture(tree, card, picture));
                 if let Some(Picture::Echo | Picture::Room) = picture {
                     dimming = pictures.map(Dimming::new);
+                }
+                if let Some(Picture::Motion) = picture {
+                    motion = pictures;
                 }
                 let mut pictures: Vec<_> = pictures.into_iter().collect();
                 if &*device.id == cloud::ID {
@@ -400,6 +414,8 @@ impl EffectCard {
             limiter,
             soften,
             cloud,
+            motion,
+            last_shown: None,
             dimming,
             on: true,
             points,
@@ -493,6 +509,10 @@ impl EffectCard {
         let card = card.expect("this widget is a card");
         changed |= std::mem::replace(&mut card.lit, lit) != lit;
         changed |= self.shown.show(tree, effect.sound(), color);
+        if self.motion.is_some() {
+            self.last_shown = Some((effect.sound().clone(), color));
+        }
+        changed |= self.show_unused(tree, effect.kind(), effect.sound());
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
@@ -516,6 +536,37 @@ impl EffectCard {
             changed |= picture.expect("this widget is the picture").show(color);
         }
         changed
+    }
+
+    /// Moves the picture of Motion to where its sweep is. Returns whether it changed.
+    pub fn show_sweep(&mut self, tree: &mut Tree, sweep: f32) -> bool {
+        if self.shown.sweep == sweep {
+            return false;
+        }
+        self.shown.sweep = sweep;
+        let Some((sound, color)) = &self.last_shown else {
+            return false;
+        };
+        self.shown.show(tree, sound, *color)
+    }
+
+    /// Makes the controls that do nothing at the moment look faint.
+    fn show_unused(&self, tree: &mut Tree, kind: &str, sound: &Sound) -> bool {
+        let value = |id| self.shown.value(sound, id);
+        let is_used = |id: ParameterId| match kind {
+            motion::ID => {
+                let mode = value(motion::MODE);
+                let is_free = value(motion::TIME) == 0.0;
+                motion::is_used(mode, id) && (id != motion::SPEED || is_free)
+            }
+            pulse::ID => id != pulse::SPEED || value(pulse::TIME) == 0.0,
+            metal::ID => metal::is_used(value, id),
+            _ => true,
+        };
+        let controls = self.shown.controls.iter();
+        controls.fold(false, |changed, control| {
+            changed | control.set_faint(tree, !is_used(control.parameter.id))
+        })
     }
 
     /// The picture of what was heard, if it has one.

@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use fq_devices::crush::FULL_HERTZ;
+use fq_devices::{crush::FULL_HERTZ, metal::PITCH_UNIT};
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterKind};
 use fq_model::{Command, ControlId, DeviceId, Sound};
 use fq_ui::{
@@ -401,6 +401,15 @@ pub fn shown(value: f64, unit: &str, silent: bool) -> String {
         "dB" => format!("{} dB", number(value, 1)),
         "octaves" | "oct" => format!("{} oct", number(value, 1)),
         KEY => piano_roll::name(value.round() as u8),
+        // A pitch also says which note it is nearest to.
+        PITCH_UNIT => {
+            let note = 69.0 + 12.0 * (value / 440.0).log2();
+            let hertz = shown(value, "Hz", false);
+            match u8::try_from(note.round() as i32) {
+                Ok(note) if note < 128 => format!("{hertz}, {}", piano_roll::name(note)),
+                _ => hertz,
+            }
+        }
         _ => format!("{} {unit}", number(value, 0)),
     }
 }

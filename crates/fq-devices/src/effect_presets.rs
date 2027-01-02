@@ -8,8 +8,8 @@ use fq_engine::device::ParameterId;
 use crate::equaliser::{self, frequency, gain, on, shape, width};
 use crate::presets::PresetId;
 use crate::{
-    cloud, compressor, crush, drive, echo, filter, halo, limiter, reverb, smear, soften_s, tone,
-    utility,
+    cloud, compressor, crush, drive, echo, filter, halo, limiter, metal, motion, pulse, reverb,
+    smear, soften_s, tone, utility,
 };
 
 #[derive(Debug)]
@@ -511,6 +511,154 @@ const SOFTEN_S: &[EffectPreset] = &[
     ),
 ];
 
+const MOTION: &[EffectPreset] = &[
+    preset(1, "Soft chorus", &[]),
+    preset(
+        2,
+        "Thick ensemble",
+        &[(motion::MODE, motion::ENSEMBLE), (motion::DEPTH, 60.0)],
+    ),
+    preset(
+        3,
+        "Gentle vibrato",
+        &[
+            (motion::MODE, motion::VIBRATO),
+            (motion::SPEED, 5.0),
+            (motion::DEPTH, 25.0),
+            (motion::MIX, 100.0),
+        ],
+    ),
+    preset(
+        4,
+        "Jet flanger",
+        &[
+            (motion::MODE, motion::FLANGER),
+            (motion::SPEED, 0.15),
+            (motion::DEPTH, 90.0),
+            (motion::FEEDBACK, 70.0),
+        ],
+    ),
+    preset(
+        5,
+        "Slow phaser",
+        &[
+            (motion::MODE, motion::PHASER),
+            (motion::SPEED, 0.25),
+            (motion::DEPTH, 80.0),
+            (motion::FEEDBACK, 45.0),
+        ],
+    ),
+];
+
+const PULSE: &[EffectPreset] = &[
+    preset(1, "Gentle throb", &[]),
+    preset(
+        2,
+        "Slow drift",
+        &[
+            (pulse::WHAT, pulse::SIDE_TO_SIDE),
+            (pulse::TIME, 16.0),
+            (pulse::DEPTH, 60.0),
+        ],
+    ),
+    preset(
+        3,
+        "Hard chop",
+        &[
+            (pulse::TIME, 3.0),
+            (pulse::DEPTH, 100.0),
+            (pulse::SHAPE, 100.0),
+        ],
+    ),
+    preset(
+        4,
+        "Pumping",
+        &[(pulse::TIME, 9.0), (pulse::DEPTH, 85.0), (pulse::PUMP, 1.0)],
+    ),
+    preset(
+        5,
+        "Nervous flutter",
+        &[
+            (pulse::TIME, 0.0),
+            (pulse::SPEED, 9.0),
+            (pulse::DEPTH, 40.0),
+        ],
+    ),
+    preset(
+        6,
+        "Wandering hat",
+        &[
+            (pulse::WHAT, pulse::SIDE_TO_SIDE),
+            (pulse::TIME, 15.0),
+            (pulse::DEPTH, 70.0),
+            (pulse::KEEP_HITS, 1.0),
+        ],
+    ),
+];
+
+const METAL: &[EffectPreset] = &[
+    preset(1, "Robot voice", &[]),
+    preset(2, "Bell", &[(metal::PITCH, 587.33), (metal::MIX, 70.0)]),
+    preset(
+        3,
+        "Follow along",
+        &[(metal::FOLLOW, 1.0), (metal::MIX, 60.0)],
+    ),
+    preset(
+        4,
+        "Slow detune",
+        &[
+            (metal::WHAT, metal::SHIFT),
+            (metal::PITCH, 1.5),
+            (metal::WIDTH, 60.0),
+            (metal::MIX, 50.0),
+        ],
+    ),
+    preset(
+        5,
+        "Climbing echoes",
+        &[
+            (metal::WHAT, metal::SHIFT),
+            (metal::PITCH, 70.0),
+            (metal::ECHO, 60.0),
+            (metal::MIX, 45.0),
+        ],
+    ),
+    preset(
+        6,
+        "Falling echoes",
+        &[
+            (metal::WHAT, metal::SHIFT),
+            (metal::PITCH, 45.0),
+            (metal::DOWN, 1.0),
+            (metal::ECHO, 65.0),
+            (metal::ECHO_TIME, 380.0),
+            (metal::MIX, 45.0),
+        ],
+    ),
+    preset(
+        7,
+        "Broken receiver",
+        &[
+            (metal::PITCH, 900.0),
+            (metal::DRIFT, 45.0),
+            (metal::DRIFT_SPEED, 2.0),
+        ],
+    ),
+    preset(
+        8,
+        "Wide shimmer",
+        &[
+            (metal::WHAT, metal::SHIFT),
+            (metal::PITCH, 5.0),
+            (metal::WIDTH, 100.0),
+            (metal::ECHO, 40.0),
+            (metal::ECHO_TIME, 60.0),
+            (metal::MIX, 40.0),
+        ],
+    ),
+];
+
 const LIMITER: &[EffectPreset] = &[
     preset(1, "Catch peaks", &[]),
     preset(2, "Gentle", &[(limiter::LOUDER, 4.0)]),
@@ -535,6 +683,9 @@ pub fn effect_presets(kind: &str) -> &'static [EffectPreset] {
         halo::ID => HALO,
         smear::ID => SMEAR,
         limiter::ID => LIMITER,
+        motion::ID => MOTION,
+        pulse::ID => PULSE,
+        metal::ID => METAL,
         _ => &[],
     }
 }

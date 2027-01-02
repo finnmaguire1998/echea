@@ -16,7 +16,7 @@ use fq_devices::{
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
-    echo, filter, halo, reverb, smear,
+    echo, filter, halo, metal, motion, pulse, reverb, smear,
     synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
@@ -56,6 +56,12 @@ pub enum Picture {
     Hit,
     /// The one at this place in [`PLACES`].
     Drum(usize),
+    /// The notches or the copies that Motion makes, where its sweep is.
+    Motion,
+    /// One turn of the movement of Pulse, for each speaker.
+    Pulse,
+    /// The overtones of a note before and after Metal.
+    Metal,
 }
 
 /// Where 100 Hz, 1 kHz and 10 kHz are from left to right.
@@ -185,6 +191,12 @@ impl Picture {
             Self::Layers => ("The tail, octave by octave", ["Now", "12 seconds later"]),
             Self::Hit => ("One hit, before and after", ["Now", "4 seconds later"]),
             Self::Drum(_) => ("The drum", ["Drag the points, or turn the dials", ""]),
+            Self::Motion => ("What Motion does to the sound", ["", ""]),
+            Self::Pulse => ("One turn, left and right", ["Left filled", "Right dashed"]),
+            Self::Metal => (
+                "A note, before and after",
+                ["Before dashed", "After filled"],
+            ),
         }
     }
 
@@ -212,7 +224,13 @@ impl Picture {
     /// The most points that it has.
     pub fn most_points(self) -> usize {
         match self {
-            Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit => 0,
+            Self::Wave(_)
+            | Self::Steps
+            | Self::Layers
+            | Self::Hit
+            | Self::Motion
+            | Self::Pulse
+            | Self::Metal => 0,
             Self::Kept | Self::Sweep | Self::Filter => 1,
             Self::Echo | Self::Room | Self::Drum(_) => 2,
             Self::Note | Self::NoteFilter | Self::Bands => 3,
@@ -223,7 +241,16 @@ impl Picture {
     /// has it both ways.
     pub fn arrows(self, point: usize) -> [ParameterId; 2] {
         let [across, up] = match (self, point) {
-            (Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit, _) => {
+            (
+                Self::Wave(_)
+                | Self::Steps
+                | Self::Layers
+                | Self::Hit
+                | Self::Motion
+                | Self::Pulse
+                | Self::Metal,
+                _,
+            ) => {
                 unreachable!("it has no points")
             }
             (Self::Kept, _) => [Some(CUTOFF), Some(RESONANCE)],
@@ -270,6 +297,9 @@ impl Picture {
             Self::Room => room(value, words),
             Self::Layers => (layers(value), Vec::new()),
             Self::Hit => (one_hit(value), Vec::new()),
+            Self::Motion => (movement(value), Vec::new()),
+            Self::Pulse => (one_turn(value), Vec::new()),
+            Self::Metal => (overtones(value), Vec::new()),
             Self::Drum(place) => {
                 let Some(hit) = hit else {
                     return (Drawing::Empty, Vec::new());
@@ -316,7 +346,16 @@ impl Picture {
             })
         };
         match (self, point) {
-            (Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit, _) => {}
+            (
+                Self::Wave(_)
+                | Self::Steps
+                | Self::Layers
+                | Self::Hit
+                | Self::Motion
+                | Self::Pulse
+                | Self::Metal,
+                _,
+            ) => {}
             (Self::Kept, _) => {
                 set(CUTOFF, Some(hertz_at(x)));
                 let level = FLOOR_DB + y * (TOP_DB - FLOOR_DB);
@@ -436,7 +475,16 @@ impl Picture {
     /// The controls that a point changes.
     pub fn controls(self, point: usize) -> &'static [u32] {
         match (self, point) {
-            (Self::Wave(_) | Self::Steps | Self::Layers | Self::Hit, _) => &[],
+            (
+                Self::Wave(_)
+                | Self::Steps
+                | Self::Layers
+                | Self::Hit
+                | Self::Motion
+                | Self::Pulse
+                | Self::Metal,
+                _,
+            ) => &[],
             (Self::Kept, _) => &[CUTOFF.0, RESONANCE.0],
             (Self::NoteFilter, 0) => &[FILTER_ATTACK.0, SHAPE_AMOUNT.0],
             (Self::NoteFilter, 1) => &[FILTER_DECAY.0, FILTER_SUSTAIN.0],
@@ -958,6 +1006,121 @@ fn mixed(mix: f32) -> f32 {
     (mix / 100.0 * TAU / 4.0).sin()
 }
 
+/// Not a control: where the sweep of Motion is, from 0 up to 1.
+pub const SWEEP_AT: ParameterId = ParameterId(u32::MAX);
+/// The longest delay that the picture of Motion shows, in seconds.
+const COPIES_SECONDS: f64 = 0.022;
+const NOTCH_STEPS: usize = 160;
+
+/// Chorus, Ensemble and Vibrato show the sound and its copies, later to the right. Flanger
+/// and Phaser show what they keep, from low to high, with its notches.
+fn movement(value: Values) -> Drawing {
+    let mode = value(motion::MODE);
+    let depth = f64::from(value(motion::DEPTH)) / 100.0;
+    let mix = value(motion::MIX) / 100.0;
+    let turn = f64::from(value(SWEEP_AT));
+    if mode == motion::FLANGER || mode == motion::PHASER {
+        let feedback = value(motion::FEEDBACK) / 100.0;
+        // Where the moved sound is turned to at this frequency, in radians.
+        let turned = |hertz: f64| {
+            if mode == motion::FLANGER {
+                let (delays, _) = motion::voices(mode, depth, turn, 0.0);
+                -std::f64::consts::TAU * hertz * delays[0]
+            } else {
+                let at = motion::phaser_octaves(depth, turn, 0.0).exp2();
+                -12.0 * (hertz / at).atan()
+            }
+        };
+        let line = (0..=NOTCH_STEPS).map(|step| {
+            let x = step as f32 / NOTCH_STEPS as f32;
+            let angle = turned(f64::from(hertz_at(x))) as f32;
+            let (sin, cos) = angle.sin_cos();
+            // The moved sound with its feedback, mixed with the sound as it is.
+            let below = 1.0 - 2.0 * feedback * cos + feedback * feedback;
+            let softer = (1.0 - 0.5 * feedback) / below;
+            let real = 1.0 - mix + mix * softer * (cos - feedback);
+            let imaginary = mix * softer * sin;
+            let size = real.hypot(imaginary).max(1e-3);
+            let level = 20.0 * size.log10();
+            [x, ((level + 30.0) / 45.0).clamp(0.0, 1.0)]
+        });
+        Drawing::Line(line.collect())
+    } else {
+        let (delays, level) = motion::voices(mode, depth, turn, 0.0);
+        let at = |seconds: f64| {
+            (FIRST_AT + (LAST_AT - FIRST_AT) * (seconds / COPIES_SECONDS) as f32).min(1.0)
+        };
+        let dry = [at(0.0), 0.9 * (1.0 - mix)];
+        let copies = delays.into_iter().filter(|delay| *delay > 0.0);
+        let copies = copies.map(|delay| [at(delay), 0.9 * mix * level as f32]);
+        Drawing::Bars(std::iter::once(dry).chain(copies).collect())
+    }
+}
+
+/// The level of each speaker through one turn of Pulse.
+fn one_turn(value: Values) -> Drawing {
+    let depth = f64::from(value(pulse::DEPTH)) / 100.0;
+    let shape = f64::from(value(pulse::SHAPE)) / 100.0;
+    let pump = value(pulse::PUMP) >= 0.5;
+    let sides = f64::from(value(pulse::WHAT));
+    let lines = [0, 1].map(|side| {
+        let line = (0..=NOTCH_STEPS).map(|step| {
+            let x = step as f64 / NOTCH_STEPS as f64;
+            let level = pulse::levels(x % 1.0, depth, shape, pump, 0.01, sides)[side];
+            [x as f32, (level * 0.65) as f32]
+        });
+        line.collect()
+    });
+    let [left, right] = lines;
+    Drawing::Two(left, right)
+}
+
+/// A spike for each overtone of a note, before and after Metal. Ring gives the sum and the
+/// difference of each with the pitch, and Shift moves each by it.
+fn overtones(value: Values) -> Drawing {
+    const NOTE: f32 = 220.0;
+    const LOW: f32 = 30.0;
+    const HIGH: f32 = 16_000.0;
+    let mut pitch = value(metal::PITCH);
+    if value(metal::WHOLE_NOTES) >= 0.5 {
+        pitch = metal::nearest_note(pitch.into()) as f32;
+    }
+    if value(metal::FOLLOW) >= 0.5 {
+        pitch = NOTE;
+    }
+    let mix = value(metal::MIX) / 100.0;
+    let shift = value(metal::WHAT) == metal::SHIFT;
+    let way = if value(metal::DOWN) >= 0.5 { -1.0 } else { 1.0 };
+    let before: Vec<[f32; 2]> = (1..=5).map(|n| [NOTE * n as f32, 0.9 / n as f32]).collect();
+    let mut after = Vec::new();
+    for &[hertz, high] in &before {
+        after.push([hertz, high * (1.0 - mix)]);
+        if shift {
+            after.push([(hertz + way * pitch).abs(), high * mix]);
+        } else {
+            for made in [hertz + pitch, (hertz - pitch).abs()] {
+                after.push([made, high * mix / 2.0]);
+            }
+        }
+    }
+    let spikes = |mut all: Vec<[f32; 2]>| {
+        all.retain(|[hertz, high]| *hertz >= LOW && *hertz <= HIGH && *high > 0.0);
+        all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut line = vec![[0.0, 0.0]];
+        let mut last = 0.0_f32;
+        for [hertz, high] in all {
+            let x = (hertz / LOW).ln() / (HIGH / LOW).ln();
+            let start = (x - 0.008).max(last);
+            line.extend([[start, 0.0], [x.max(start), high]]);
+            last = (x + 0.008).min(1.0).max(x);
+            line.push([last, 0.0]);
+        }
+        line.push([1.0, 0.0]);
+        line
+    };
+    Drawing::Two(spikes(after), spikes(before))
+}
+
 /// As high as the whole tail is loud in dB, down to 60 dB below. Each octave has its share of
 /// the energy, and the lowest is at the bottom.
 fn layers(value: Values) -> Drawing {
@@ -1164,6 +1327,9 @@ mod tests {
                 Picture::Layers => halo::ID,
                 Picture::Hit => smear::ID,
                 Picture::Drum(_) => drum_kit::ID,
+                Picture::Motion => motion::ID,
+                Picture::Pulse => pulse::ID,
+                Picture::Metal => metal::ID,
             };
             let device = create(kind).unwrap().descriptor();
             Self {
@@ -1669,6 +1835,69 @@ mod tests {
                 (&*find(LENGTH).name, &*find(LENGTH).group),
                 ("Length", drum.name)
             );
+        }
+    }
+
+    #[test]
+    fn motion_shows_copies_or_notches_that_move_with_its_sweep() {
+        let mut test = Test::new(Picture::Motion);
+        let at = |test: &mut Test, turn: f32| {
+            test.values.insert(SWEEP_AT.0, turn);
+            test.draw().0
+        };
+        for mode in [
+            0.0,
+            motion::ENSEMBLE,
+            motion::VIBRATO,
+            motion::FLANGER,
+            motion::PHASER,
+        ] {
+            test.values.insert(motion::MODE.0, mode);
+            let first = at(&mut test, 0.0);
+            assert_ne!(at(&mut test, 0.25), first, "{mode}");
+        }
+        test.values.insert(motion::MODE.0, motion::ENSEMBLE);
+        let Drawing::Bars(bars) = at(&mut test, 0.0) else {
+            panic!("copies are bars")
+        };
+        assert_eq!(bars.len(), 4);
+    }
+
+    #[test]
+    fn pulse_shows_one_turn_for_each_speaker() {
+        let mut test = Test::new(Picture::Pulse);
+        let Drawing::Two(left, right) = test.draw().0 else {
+            panic!("two lines")
+        };
+        assert_eq!(left, right);
+        test.values.insert(pulse::WHAT.0, pulse::SIDE_TO_SIDE);
+        let Drawing::Two(left, right) = test.draw().0 else {
+            panic!("two lines")
+        };
+        assert_ne!(left, right);
+        assert!(
+            left.iter()
+                .chain(&right)
+                .all(|[_, y]| (0.0..=1.0).contains(y))
+        );
+    }
+
+    #[test]
+    fn metal_shows_a_note_before_and_after() {
+        let mut test = Test::new(Picture::Metal);
+        for what in [metal::RING, metal::SHIFT] {
+            for pitch in [0.1, 440.0, 5_000.0] {
+                test.values.insert(metal::WHAT.0, what);
+                test.values.insert(metal::PITCH.0, pitch);
+                let Drawing::Two(after, before) = test.draw().0 else {
+                    panic!("two lines")
+                };
+                assert!(after != before, "{what} {pitch}");
+                for line in [after, before] {
+                    assert!(line.windows(2).all(|two| two[0][0] <= two[1][0]));
+                    assert!(line.iter().all(|[_, y]| (0.0..=1.0).contains(y)));
+                }
+            }
         }
     }
 }

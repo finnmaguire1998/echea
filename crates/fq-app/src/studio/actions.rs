@@ -643,6 +643,9 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::cloud::ID => "Add a cloud",
             ActionId::AddEffect(kind) if kind == fq_devices::halo::ID => "Add a halo",
             ActionId::AddEffect(kind) if kind == fq_devices::smear::ID => "Add a smear",
+            ActionId::AddEffect(kind) if kind == fq_devices::motion::ID => "Add a motion effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::pulse::ID => "Add a pulse effect",
+            ActionId::AddEffect(kind) if kind == fq_devices::metal::ID => "Add a metal effect",
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 => "Add an arpeggiator",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {

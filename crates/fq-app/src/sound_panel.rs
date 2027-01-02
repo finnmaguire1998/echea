@@ -17,9 +17,9 @@ use fq_devices::{
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, equaliser, filter, halo, limiter,
+    echo, equaliser, filter, halo, limiter, metal, motion,
     presets::{self, Preset},
-    reverb, sampler, smear, soften_s, tone, utility,
+    pulse, reverb, sampler, smear, soften_s, tone, utility,
 };
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
@@ -52,7 +52,7 @@ use crate::{
     pad::Pad,
     pad_card::PadCard,
     pads::{Asked, PadBoard, PadFace},
-    pictures::{Picture, Shape},
+    pictures::{self, Picture, Shape},
     rack::{self, BANK},
     route_map::{self, Place, RouteMap, Stop},
     shell::Panel,
@@ -76,7 +76,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 14] = [
+const PANEL_EFFECTS: [&str; 17] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -91,6 +91,9 @@ const PANEL_EFFECTS: [&str; 14] = [
     cloud::ID,
     halo::ID,
     smear::ID,
+    motion::ID,
+    pulse::ID,
+    metal::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -209,6 +212,8 @@ pub struct Shown {
     keys: Vec<(WidgetId, WidgetId, usize)>,
     /// Each drum's sound, and the values that it was made from.
     hits: Vec<(Vec<f32>, Shape)>,
+    /// Where the sweep of Motion is, from 0 up to 1.
+    pub sweep: f32,
 }
 
 impl Shown {
@@ -309,7 +314,10 @@ impl Shown {
         self.hear_drums(sound);
         for (id, picture) in &self.pictures {
             let (drawing, points) = picture.draw(
-                &|id| self.value(sound, id),
+                &|id| match id {
+                    pictures::SWEEP_AT => self.sweep,
+                    _ => self.value(sound, id),
+                },
                 &|id| Some(&self.find(id)?.parameter),
                 self.hit(*picture),
             );
@@ -1126,6 +1134,12 @@ impl SoundPanel {
                     Some(reading) => picture.hear(reading, pieces, now),
                     None => picture.pause(),
                 };
+            }
+            if card.motion.is_some() {
+                // It stays where it was while nothing plays.
+                if let Some(reading) = read(effect).filter(|_| is_heard) {
+                    changed |= card.show_sweep(tree, reading.level);
+                }
             }
             let Some(picture) = card.heard_picture() else {
                 continue;

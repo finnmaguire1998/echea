@@ -9,9 +9,9 @@ use crate::auto_grid::Auto;
 use fq_devices::{
     arpeggiator, cloud, compressor, crush, drive,
     drum::DrumKind,
-    drum_kit, echo, equaliser, filter, halo, limiter, one_drum,
+    drum_kit, echo, equaliser, filter, halo, limiter, metal, motion, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
-    reverb, smear, soften_s, tone, utility,
+    pulse, reverb, smear, soften_s, tone, utility,
 };
 use fq_model::Scale;
 use fq_model::{DeviceId, Track as SongTrack, TrackId};
@@ -477,6 +477,9 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(cloud::ID),
         AddEffect(halo::ID),
         AddEffect(smear::ID),
+        AddEffect(motion::ID),
+        AddEffect(pulse::ID),
+        AddEffect(metal::ID),
         AddEffect(arpeggiator::ID),
         PasteEffect,
         ShowInstrument,
@@ -658,6 +661,9 @@ impl ActionId {
             Self::AddEffect(kind) if kind == cloud::ID => "effects.add_cloud",
             Self::AddEffect(kind) if kind == halo::ID => "effects.add_halo",
             Self::AddEffect(kind) if kind == smear::ID => "effects.add_smear",
+            Self::AddEffect(kind) if kind == motion::ID => "effects.add_motion",
+            Self::AddEffect(kind) if kind == pulse::ID => "effects.add_pulse",
+            Self::AddEffect(kind) if kind == metal::ID => "effects.add_metal",
             // It needs a permanent id of its own here.
             Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             // It needs a permanent id of its own here.
@@ -1007,6 +1013,15 @@ impl ActionId {
                 "diffusion blur soft wash ambient texture fx"
             }
             Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
+            Self::AddEffect(kind) if kind == motion::ID => {
+                "chorus ensemble vibrato flanger phaser wide modulation fx"
+            }
+            Self::AddEffect(kind) if kind == pulse::ID => {
+                "tremolo pan pumping sidechain chop gate throb fx"
+            }
+            Self::AddEffect(kind) if kind == metal::ID => {
+                "ring modulator frequency shifter robot metallic bell fx"
+            }
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
@@ -1784,6 +1799,9 @@ mod tests {
             "effects.add_cloud",
             "effects.add_halo",
             "effects.add_smear",
+            "effects.add_motion",
+            "effects.add_pulse",
+            "effects.add_metal",
             "effects.add_arpeggiator",
             "effects.paste",
             "effects.show_instrument",

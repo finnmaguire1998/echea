@@ -19,10 +19,13 @@ mod level;
 pub mod limiter;
 mod lines;
 pub mod make_way;
+pub mod metal;
+pub mod motion;
 pub mod one_drum;
 mod percussion;
 pub mod phrases;
 pub mod presets;
+pub mod pulse;
 pub mod recorded;
 pub mod reverb;
 pub mod sampler;
@@ -31,6 +34,7 @@ pub mod smear;
 pub mod soften_s;
 pub mod sound_track;
 pub mod synth;
+mod timed;
 pub mod tone;
 pub mod utility;
 pub mod voices;
@@ -59,6 +63,9 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         cloud::ID => Box::new(cloud::Cloud::new()),
         halo::ID => Box::new(halo::Halo::new()),
         smear::ID => Box::new(smear::Smear::new()),
+        motion::ID => Box::new(motion::Motion::new()),
+        pulse::ID => Box::new(pulse::Pulse::new()),
+        metal::ID => Box::new(metal::Metal::new()),
         arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
@@ -91,6 +98,9 @@ mod tests {
             halo::ID,
             smear::ID,
             arpeggiator::ID,
+            motion::ID,
+            pulse::ID,
+            metal::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);

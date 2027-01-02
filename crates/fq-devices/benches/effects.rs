@@ -1,5 +1,6 @@
 //! Measures how long Filter, Utility, Tone, Equaliser, Reverb, Crush, Drive, Compressor, Limiter,
-//! Soften S, Cloud, Halo and Smear take for a block of 256 samples at 48 kHz.
+//! Soften S, Cloud, Halo, Smear, Motion, Pulse and Metal take for a block of 256 samples at
+//! 48 kHz.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench effects
@@ -12,8 +13,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use fq_devices::{
-    cloud, compressor, crush, drive, equaliser, filter, halo, limiter, reverb, smear, soften_s,
-    tone, utility,
+    cloud, compressor, crush, drive, equaliser, filter, halo, limiter, metal, motion, pulse,
+    reverb, smear, soften_s, tone, utility,
 };
 use fq_engine::device::{
     Device, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext, TimedEvent,
@@ -128,6 +129,32 @@ fn main() {
         (limiter::RECOVER, [10.0, 1_000.0]),
         (limiter::AUTO_RECOVER, [0.0, 1.0]),
     ];
+    let motion_values = [
+        (motion::MODE, [0.0, 4.0]),
+        (motion::SPEED, [0.02, 10.0]),
+        (motion::DEPTH, [0.0, 100.0]),
+        (motion::FEEDBACK, [0.0, 90.0]),
+        (motion::WIDTH, [0.0, 100.0]),
+        (motion::BASS, [30.0, 1_000.0]),
+        (motion::MIX, [10.0, 100.0]),
+    ];
+    let pulse_values = [
+        (pulse::WHAT, [0.0, 1.0]),
+        (pulse::TIME, [0.0, 17.0]),
+        (pulse::DEPTH, [10.0, 100.0]),
+        (pulse::SHAPE, [0.0, 100.0]),
+        (pulse::PUMP, [0.0, 1.0]),
+        (pulse::KEEP_HITS, [0.0, 1.0]),
+    ];
+    let metal_values = [
+        (metal::WHAT, [0.0, 1.0]),
+        (metal::PITCH, [0.1, 5_000.0]),
+        (metal::DRIFT, [10.0, 100.0]),
+        (metal::ECHO, [10.0, 85.0]),
+        (metal::ECHO_TIME, [20.0, 500.0]),
+        (metal::WIDTH, [0.0, 100.0]),
+        (metal::MIX, [10.0, 100.0]),
+    ];
     let mut eight = Vec::new();
     for place in 0..equaliser::POINTS {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
@@ -198,6 +225,26 @@ fn main() {
         measure(&format!("Halo, {name}"), &mut device, halo_values, moving);
         let mut device = smear::Smear::new();
         measure(&format!("Smear, {name}"), &mut device, smear_values, moving);
+        // Ensemble with the bass left alone costs the most.
+        let mut device =
+            motion::Motion::with_values(&[(motion::MODE, motion::ENSEMBLE), (motion::BASS, 300.0)]);
+        measure(
+            &format!("Motion, {name}"),
+            &mut device,
+            motion_values,
+            moving,
+        );
+        let mut device = pulse::Pulse::with_values(&[
+            (pulse::WHAT, pulse::SIDE_TO_SIDE),
+            (pulse::KEEP_HITS, 1.0),
+        ]);
+        measure(&format!("Pulse, {name}"), &mut device, pulse_values, moving);
+        let mut device = metal::Metal::with_values(&[
+            (metal::WHAT, metal::SHIFT),
+            (metal::DRIFT, 50.0),
+            (metal::ECHO, 60.0),
+        ]);
+        measure(&format!("Metal, {name}"), &mut device, metal_values, moving);
         // Every shape costs the same.
         let mut device = drive::Drive::with_values(&[
             (drive::SHAPE, 2.0),
