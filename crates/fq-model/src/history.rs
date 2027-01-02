@@ -210,6 +210,7 @@ impl History {
                 clip.is_some_and(|clip| clip.timing() == *timing)
             }
             Command::SetKey(key) => self.song.key() == *key,
+            Command::SetDetails(details) => self.song.details() == &**details,
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)

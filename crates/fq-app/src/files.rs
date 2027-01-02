@@ -1483,6 +1483,7 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
     edit(&mut song, Command::SetTempo(to.tempo()));
     edit(&mut song, Command::SetKey(to.key()));
     edit(&mut song, Command::SetMainVolume(to.main_volume_db()));
+    edit(&mut song, Command::SetDetails(Box::new(to.details().clone())));
     edit(&mut song, Command::SetLoop(to.loop_range()));
     debug_assert!(song == *to, "the edits led to another song");
     edits

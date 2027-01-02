@@ -10,6 +10,7 @@ mod arrange;
 mod arrange_sound;
 mod change_key;
 mod clip;
+mod details;
 mod effect;
 mod history;
 mod key;
@@ -34,6 +35,7 @@ pub use arrange::{Placed, What};
 pub use arrange_sound::{PlacedSound, WhatSound};
 pub use change_key::{OutOfRange, change_key, semitones};
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
+pub use details::{Cover, Details, MOST_CHARACTERS};
 pub use effect::Effect;
 pub use history::{History, StepId};
 pub use key::{Key, Scale, sharp_name};
@@ -144,6 +146,8 @@ pub enum Command {
     SetPartKey(ClipId, Option<Option<Key>>),
     /// Changes the volume of the whole song, in decibels. The limits are those of a track.
     SetMainVolume(f32),
+    /// Replaces the title, artist, album, year and cover that exported files carry.
+    SetDetails(Box<Details>),
     SetLoop(LoopRange),
     /// Adds an effect before the one at this place, or puts back one that was removed, with
     /// everything in it. A place past the end means last. The id comes from
@@ -203,6 +207,8 @@ pub enum EditError {
     BadTrack,
     /// The volume of the whole song is not allowed.
     BadVolume,
+    /// A title, artist, album, year or cover that a song cannot have.
+    BadDetails,
     /// The type of an instrument or effect is empty, longer than [`Track::MOST_KIND`], or
     /// has control characters.
     BadDevice,
@@ -277,6 +283,7 @@ impl fmt::Display for EditError {
             Self::LastTrack => "a song needs at least one track",
             Self::BadTrack => "a track cannot have that name, colour, volume or pan",
             Self::BadVolume => "a song cannot have that volume",
+            Self::BadDetails => "a song cannot have those details",
             Self::BadDevice => "an instrument or effect cannot be of that type",
             Self::TooManyEffects => "the track has no room for more effects",
             Self::TooManyEchoesAndReverbs => "the song has no room for more echoes and reverbs",
@@ -317,6 +324,7 @@ pub struct Song {
     tempo: Tempo,
     key: Option<Key>,
     main_volume_db: f32,
+    details: Details,
     loop_range: LoopRange,
     /// From top to bottom. Never empty.
     tracks: Vec<(TrackId, Track)>,
@@ -337,6 +345,7 @@ impl PartialEq for Song {
         self.tempo == other.tempo
             && self.key == other.key
             && self.main_volume_db == other.main_volume_db
+            && self.details == other.details
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
     }
@@ -352,6 +361,7 @@ impl Default for Song {
             key: None,
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
             main_volume_db: 0.0,
+            details: Details::default(),
             loop_range: LoopRange {
                 start: 0,
                 length,
@@ -427,6 +437,10 @@ impl Song {
     }
 
     /// The part that repeats while the song plays.
+    pub fn details(&self) -> &Details {
+        &self.details
+    }
+
     pub fn key(&self) -> Option<Key> {
         self.key
     }
@@ -755,6 +769,13 @@ impl Song {
             Command::SetMainVolume(volume_db) => {
                 let new = track::checked_volume(volume_db).ok_or(EditError::BadVolume)?;
                 Command::SetMainVolume(std::mem::replace(&mut self.main_volume_db, new))
+            }
+            Command::SetDetails(details) => {
+                if !details.is_allowed() {
+                    return Err(EditError::BadDetails);
+                }
+                let old = std::mem::replace(&mut self.details, *details);
+                Command::SetDetails(Box::new(old))
             }
             Command::SetLoop(range) => {
                 if !range.is_allowed() {

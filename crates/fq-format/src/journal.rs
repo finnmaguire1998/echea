@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
+        ClipData, ControlData, DetailsData, EffectData, InfoData, InstrumentData, LoopData, MovesData,
         MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
         TimingData, TrackData, ZoneData, key_of_text, key_text, pad_ids,
     },
@@ -82,6 +82,7 @@ enum Line {
     },
     Tempo(f64),
     MainVolume(f32),
+    Details(DetailsData),
     AddTrack {
         at: usize,
         track: TrackData,
@@ -196,6 +197,7 @@ impl Line {
             }
             Self::Tempo(bpm) => Command::SetTempo(Tempo::new(bpm)?),
             Self::MainVolume(volume_db) => Command::SetMainVolume(volume_db),
+            Self::Details(details) => Command::SetDetails(Box::new(details.details())),
             Self::AddTrack { at, track } => {
                 let (id, track) = track.parts(new)?;
                 Command::AddTrack(id, at, Box::new(track))
@@ -370,6 +372,7 @@ fn line(edit: &Command) -> Line {
         Command::ChangeNote(id, note) => Line::Change(NoteData::new(*id, *note)),
         Command::SetTempo(tempo) => Line::Tempo(tempo.bpm()),
         Command::SetMainVolume(volume_db) => Line::MainVolume(*volume_db),
+        Command::SetDetails(details) => Line::Details(DetailsData::new(details)),
         Command::AddTrack(id, at, track) => Line::AddTrack {
             at: *at,
             track: TrackData::new(*id, track),
