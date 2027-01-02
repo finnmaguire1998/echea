@@ -129,7 +129,12 @@ impl Track {
         } else {
             self.sound_clips.is_empty()
         };
-        good.then_some(()).ok_or(EditError::NotesOrSound)
+        good.then_some(()).ok_or(EditError::NotesOrSound)?;
+        let good = self
+            .frozen
+            .as_ref()
+            .is_none_or(|f| !self.is_sound() && f.is_good());
+        good.then_some(()).ok_or(EditError::BadSoundClip)
     }
 }
 
@@ -142,13 +147,14 @@ impl Song {
 
     /// The file of every clip of sound. A damaged song can say two things about one file.
     pub fn all_timeline_files(&self) -> impl Iterator<Item = &SoundFile> + '_ {
-        self.all_sound_clips().map(|(_, clip)| &clip.sound)
+        let clips = self.all_sound_clips().map(|(_, clip)| &clip.sound);
+        clips.chain(self.frozen_files())
     }
 
     /// Every file that is on the timeline, once. They are not those of instruments.
     pub fn timeline_files(&self) -> impl Iterator<Item = &SoundFile> + '_ {
         let mut seen = BTreeSet::new();
-        let sounds = self.all_sound_clips().map(|(_, clip)| &clip.sound);
+        let sounds = self.all_timeline_files();
         sounds.filter(move |sound| seen.insert(&sound.file))
     }
 

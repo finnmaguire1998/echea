@@ -112,6 +112,8 @@ pub struct Track {
     pub(crate) sound_clips: Vec<(ClipId, SoundClip)>,
     /// In order of their notes. Only a drum rack has any.
     pub(crate) pads: Vec<(PadId, Pad)>,
+    /// The sound that it plays instead of all of the above, while it is frozen.
+    pub(crate) frozen: Option<Box<crate::Frozen>>,
 }
 
 impl Track {
@@ -141,6 +143,7 @@ impl Track {
             clips: Vec::new(),
             sound_clips: Vec::new(),
             pads: Vec::new(),
+            frozen: None,
         }
     }
 

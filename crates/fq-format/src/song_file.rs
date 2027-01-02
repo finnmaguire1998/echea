@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, WordLine, Zone, words::Splice,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Frozen, Key,
+    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
+    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing,
+    Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,8 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, version 19 no words, and version 20 no frozen tracks.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -172,6 +172,10 @@ pub struct TrackData {
     /// The pads of a drum rack. Left out if there are none, and always before the lanes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pads: Vec<PadData>,
+    /// What it plays while it is frozen. Left out for a track that is not, and before the
+    /// lanes. It is there from version 21 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frozen: Option<FrozenData>,
     /// The group it belongs to. Always `null` for now.
     parent: Option<u64>,
     output: String,
@@ -300,6 +304,47 @@ pub struct SoundClipData {
     /// The first sample that it plays, and how many. Samples of the file itself.
     first_sample: u64,
     samples: u64,
+}
+
+/// The names are not those of something else in the file, so that a damaged file can still
+/// be read.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FrozenData {
+    frozen_file: String,
+    frozen_name: String,
+    frozen_rate: u32,
+    frozen_frames: u64,
+    /// In ticks.
+    frozen_start: i64,
+    /// See [`Frozen::fingerprint`].
+    frozen_print: u64,
+}
+
+impl FrozenData {
+    fn new(frozen: &Frozen) -> Self {
+        Self {
+            frozen_file: frozen.sound.file.clone(),
+            frozen_name: frozen.sound.name.clone(),
+            frozen_rate: frozen.sound.sample_rate,
+            frozen_frames: frozen.sound.frames,
+            frozen_start: frozen.start,
+            frozen_print: frozen.fingerprint,
+        }
+    }
+
+    /// Checked when its track joins a song.
+    fn frozen(self) -> Frozen {
+        Frozen {
+            sound: SoundFile {
+                file: self.frozen_file,
+                name: self.frozen_name,
+                sample_rate: self.frozen_rate,
+                frames: self.frozen_frames,
+            },
+            start: self.frozen_start,
+            fingerprint: self.frozen_print,
+        }
+    }
 }
 
 impl SoundClipData {
@@ -962,6 +1007,7 @@ impl TrackData {
                 .pads()
                 .map(|(id, pad)| PadData::new(id, pad))
                 .collect(),
+            frozen: track.frozen().map(FrozenData::new),
             parent: None,
             output: MAIN_OUTPUT.into(),
             active_lane: 0,
@@ -1006,6 +1052,7 @@ impl TrackData {
             let (id, clip) = clip.parts()?;
             track = track.with_sound_clip(id, clip);
         }
+        track = track.with_frozen(self.frozen.map(FrozenData::frozen));
         known.then_some((id, track))
     }
 }
@@ -1829,6 +1876,8 @@ struct Reader {
     instrument: Option<Instrument>,
     /// The sound file of that instrument.
     zone: Option<Zone>,
+    /// What that track plays, if it is frozen.
+    frozen: Option<Frozen>,
     /// How many sound files that instrument had in the file so far.
     zones: usize,
     /// What that instrument is called, if it is made of recordings.
@@ -1956,6 +2005,14 @@ impl Reader {
         let lanes = value.get("lanes").and_then(Value::as_array);
         let sounds = lanes.and_then(|lanes| lanes.first()?.get("sounds")?.as_array());
         self.has_sound = sounds.is_some_and(|sounds| !sounds.is_empty());
+        self.frozen = value.get("frozen").and_then(|frozen| {
+            let read = FrozenData::deserialize(frozen).ok().map(FrozenData::frozen);
+            if read.is_none() {
+                let problem = "A frozen track could not be read, so it was unfrozen.";
+                self.problems.push(problem.into());
+            }
+            read
+        });
         self.finish_track();
         fn list<'a>(value: Option<&'a Value>, name: &str) -> Option<&'a Vec<Value>> {
             value?.get(name)?.as_array()
@@ -2011,6 +2068,7 @@ impl Reader {
         self.has_sound = false;
         (self.zone, self.zones) = (None, 0);
         self.recorded = None;
+        self.frozen = None;
         self.recordings.clear();
         self.bad_recordings = 0;
         self.notes = 0;
@@ -2551,6 +2609,8 @@ impl Reader {
         // Those of the pads that have none come after these.
         let next = new.next().map_or(next, DeviceId::number);
         let (track, zones) = self.add_pads(track, next);
+        let frozen = self.frozen.take();
+        let with_frozen = track.clone().with_frozen(frozen.clone());
         let mut add = |track: Track| match &mut self.song {
             Some(song) => {
                 let add = Command::AddTrack(id, usize::MAX, Box::new(track));
@@ -2558,7 +2618,19 @@ impl Reader {
             }
             None => Song::with_track(id, track).map(|song| self.song = Some(song)),
         };
-        let result = match add(track.clone()) {
+        // A frozen sound that the song cannot take is given up, and the track is kept.
+        let first = match frozen {
+            Some(_) => match add(with_frozen) {
+                Err(_) => {
+                    let problem = format!("“{name}” could not stay frozen, so it was unfrozen.");
+                    self.problems.push(problem);
+                    add(track.clone())
+                }
+                ok => ok,
+            },
+            None => add(track.clone()),
+        };
+        let result = match first {
             Err(error @ (EditError::TooMuchSound | EditError::TooManySounds)) => {
                 self.problems.push(match track.recorded() {
                     Some(_) => format!(
