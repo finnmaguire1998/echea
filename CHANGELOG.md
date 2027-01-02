@@ -43,6 +43,7 @@ The first version. It runs on macOS.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
+- Hear one track alone with Option and a click on Solo, clear every solo or mute at once, and see every effect in the song on one page.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 

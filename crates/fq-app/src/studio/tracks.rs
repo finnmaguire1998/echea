@@ -228,7 +228,21 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Mute(place) => {
-                self.change_info(place, |info| info.muted = !info.muted);
+                // Without an event it was a shortcut or Find, where Option means nothing.
+                let option = event.is_some() && self.option_held;
+                self.press_mute(place, option);
+                if let Some(event) = event {
+                    self.free_space(event, text);
+                }
+            }
+            Asked::ClearSolo => {
+                self.clear_solo();
+                if let Some(event) = event {
+                    self.free_space(event, text);
+                }
+            }
+            Asked::ClearMutes => {
+                self.clear_mutes();
                 if let Some(event) = event {
                     self.free_space(event, text);
                 }

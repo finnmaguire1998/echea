@@ -26,6 +26,7 @@ use fq_ui::{
 
 use crate::loudness::Line;
 use crate::{
+    clears::Clears,
     mixer::is_heard,
     row_height::{Height, Heights},
     shell::{MARGIN, STRIP},
@@ -116,6 +117,8 @@ pub enum Request {
         keep: bool,
     },
     Mute(usize),
+    ClearSolo,
+    ClearMutes,
     Volume(usize, f32),
     ResetVolume(usize),
     /// The row's arrow.
@@ -169,6 +172,7 @@ pub struct TrackList {
     strip_menu: WidgetId,
     strip_clips: WidgetId,
     turn_loop: WidgetId,
+    clears: Clears,
     timeline: Shared,
     /// What is shown.
     infos: Vec<TrackInfo>,
@@ -184,6 +188,7 @@ impl TrackList {
         let timeline = Shared::new(Timeline::new().into());
         let song = tree.add(parent, SongArea::new(timeline.clone()));
         let turn_loop = tree.add(song, turn_loop);
+        let clears = Clears::new(tree, song);
         let ruler = tree.add(song, Ruler(timeline.clone()));
         let scroll = tree.add(song, ScrollArea::new("Tracks"));
         let rows_area = tree.add(scroll, Rows::new(timeline.clone()));
@@ -209,6 +214,7 @@ impl TrackList {
         let area = tree.get_mut::<SongArea>(song);
         area.expect("this widget is the song area").parts = Some(Parts {
             turn_loop,
+            clears: [clears.solo, clears.mutes],
             ruler,
             list: scroll,
             menu: strip_menu,
@@ -225,6 +231,7 @@ impl TrackList {
             strip_menu,
             strip_clips,
             turn_loop,
+            clears,
             timeline,
             infos: Vec::new(),
             solo: BTreeSet::new(),
@@ -243,6 +250,21 @@ impl TrackList {
 
     pub fn turn_loop(&self) -> WidgetId {
         self.turn_loop
+    }
+
+    /// Lights "Clear solo" and "Clear mutes" above the tracks.
+    pub fn show_clears(&mut self, tree: &mut Tree, lit: [bool; 2]) {
+        self.clears.show(tree, lit);
+    }
+
+    #[cfg(test)]
+    pub fn clears(&self) -> [WidgetId; 2] {
+        [self.clears.solo, self.clears.mutes]
+    }
+
+    #[cfg(test)]
+    pub fn lit(&self) -> [bool; 2] {
+        self.clears.lit()
     }
 
     /// What the ruler and the clips show. Do not keep this while the tree is used.
@@ -374,6 +396,8 @@ impl TrackList {
     pub fn respond(&self, id: WidgetId, action: &Action) -> Option<Request> {
         let renamed = |keep| Some(Request::Renamed { keep });
         match action {
+            Action::Pressed if id == self.clears.solo => return Some(Request::ClearSolo),
+            Action::Pressed if id == self.clears.mutes => return Some(Request::ClearMutes),
             Action::Chosen(item) if id == self.add => {
                 let kind = INSTRUMENTS.get(*item).map(|(_, kind)| Request::Add(kind));
                 return Some(kind.unwrap_or(Request::AddSound));

@@ -197,8 +197,11 @@ pub enum ActionId {
     MuteTrack,
     /// Hear only the tracks that have this on. It is the chosen track here.
     Solo,
+    ClearSolo,
+    ClearMutes,
     /// Forget the highest level in the Mixer.
     ClearPeak,
+    AllEffects,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
     /// How tall the chosen track's row is.
@@ -286,6 +289,7 @@ pub fn all() -> Vec<ActionId> {
         ShowMixer,
         MixerWindow,
         ClearPeak,
+        AllEffects,
         Expand,
         ShowKeys,
         Instruments,
@@ -349,6 +353,8 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Rename),
         MuteTrack,
         Solo,
+        ClearSolo,
+        ClearMutes,
         Track(Choice::Duplicate),
         Track(Choice::Up),
         Track(Choice::Down),
@@ -434,6 +440,7 @@ impl ActionId {
             Self::ShowMixer => "view.mixer",
             Self::MixerWindow => "view.mixer_window",
             Self::ClearPeak => "view.clear_peak",
+            Self::AllEffects => "view.all_effects",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
             Self::Instruments => "view.instruments",
@@ -489,6 +496,8 @@ impl ActionId {
             Self::ReplaceSound => "track.replace_sound",
             Self::MuteTrack => "track.mute",
             Self::Solo => "track.solo",
+            Self::ClearSolo => "track.clear_solo",
+            Self::ClearMutes => "track.clear_mutes",
             Self::Track(choice) => match choice {
                 Choice::Rename => "track.rename",
                 Choice::Duplicate => "track.duplicate",
@@ -599,6 +608,7 @@ impl ActionId {
             | Self::ShowMixer
             | Self::MixerWindow
             | Self::ClearPeak
+            | Self::AllEffects
             | Self::Expand
             | Self::ShowKeys
             | Self::Instruments
@@ -635,6 +645,8 @@ impl ActionId {
             | Self::ReplaceSound
             | Self::MuteTrack
             | Self::Solo
+            | Self::ClearSolo
+            | Self::ClearMutes
             | Self::Track(_)
             | Self::Height(_)
             | Self::AllHeights(_)
@@ -704,6 +716,7 @@ impl ActionId {
             Self::ShowMixer => "levels volume pan faders meters balance",
             Self::MixerWindow => "separate second screen pop out detach float dock",
             Self::ClearPeak => "meter reset loud clip",
+            Self::AllEffects => "list every plug-in find echo reverb",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
             Self::Instruments => "panel browser sounds library presets",
@@ -761,6 +774,8 @@ impl ActionId {
             Self::ReplaceSound => "change swap sample audio wav load",
             Self::MuteTrack => "silence quiet",
             Self::Solo => "hear only alone",
+            Self::ClearSolo => "stop soloing all hear everything",
+            Self::ClearMutes => "unmute all",
             Self::Track(choice) => match choice {
                 Choice::Rename => "name",
                 Choice::Duplicate => "copy double clone",
@@ -1354,6 +1369,7 @@ mod tests {
             "view.mixer",
             "view.mixer_window",
             "view.clear_peak",
+            "view.all_effects",
             "view.expand",
             "view.keys",
             "view.instruments",
@@ -1474,6 +1490,8 @@ mod tests {
             "track.rename",
             "track.mute",
             "track.solo",
+            "track.clear_solo",
+            "track.clear_mutes",
             "track.duplicate",
             "track.up",
             "track.down",

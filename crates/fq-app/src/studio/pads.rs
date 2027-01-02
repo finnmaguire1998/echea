@@ -35,7 +35,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Makes several edits as one undo step, and shows the song.
-    fn one_step(&mut self, commands: Vec<Command>) -> bool {
+    pub(super) fn one_step(&mut self, commands: Vec<Command>) -> bool {
         if commands.is_empty() {
             return false;
         }
@@ -116,7 +116,8 @@ impl<O: Output> Studio<O> {
 
     fn is_pad_tool(&self, id: WidgetId, action: &Action) -> bool {
         let card = self.sound_panel.pad_card();
-        let solo = card.solo.contains(&id) && *action == Action::Pressed;
+        let pressed = *action == Action::Pressed;
+        let solo = (card.solo.contains(&id) || card.mute.contains(&id)) && pressed;
         let name = card.name == id && *action == Action::Submitted;
         solo || name
     }
@@ -124,14 +125,17 @@ impl<O: Output> Studio<O> {
     fn use_pad_tool(&mut self, id: WidgetId, action: &Action) {
         if *action == Action::Submitted {
             self.rename_pad();
-        } else if let Some(pad) = self.sound_panel.pad()
-            && self.sound_panel.pad_card().solo.contains(&id)
-        {
-            self.toggle_pad_solo(pad);
+        } else if let Some(pad) = self.sound_panel.pad() {
+            if self.sound_panel.pad_card().solo.contains(&id) {
+                self.press_pad_solo(pad, self.option_held);
+            } else {
+                self.press_pad_mute(pad, self.option_held);
+            }
         }
     }
 
     pub(super) fn toggle_pad_solo(&mut self, pad: PadId) {
+        self.before = None;
         let solo = &mut self.sound_panel.solo;
         if !solo.remove(&pad) {
             solo.insert(pad);
@@ -247,7 +251,7 @@ impl<O: Output> Studio<O> {
                 return self.files.ask_for_sounds(Some(over), false);
             }
             Choice::Color => new.color = (info.color + 1) % fq_model::TrackInfo::COLORS,
-            Choice::Mute => new.muted = !info.muted,
+            Choice::Mute => return self.press_pad_mute(pad, false),
             Choice::Solo => return self.toggle_pad_solo(pad),
             Choice::MoveOut => return self.pad_to_own_track(pad, false, text),
             Choice::CopyOut => return self.pad_to_own_track(pad, true, text),

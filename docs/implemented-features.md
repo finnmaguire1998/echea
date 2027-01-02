@@ -81,6 +81,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Balance every track in one place, with a strip for each and one for the whole song.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
+- Option-click Solo to hear one track or pad alone, and again to bring back what was soloed before. Option-click Mute mutes all the others in the same way.
+- Clear every solo or mute at once, with the buttons above the strips and above the tracks.
+- See every effect in the song on one page with All effects. Switch them off, open them, search them, group them by kind, drag them into another order, or choose several and delete them.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
 ## Timeline
