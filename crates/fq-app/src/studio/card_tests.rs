@@ -639,9 +639,9 @@ fn every_usual_name_shows_in_a_box_inside_the_window() {
                 checked.insert((synth::ID, id.0));
             }
         }
-        // 10 of the synth, 6 of the kit, 1 of a pad, 3 of Echo, 3 of Reverb, 1 of Filter and
+        // 10 of the synth, 6 of the kit, 2 of a pad, 3 of Echo, 3 of Reverb, 1 of Filter and
         // 5 of the compressor and 2 of the arpeggiator.
-        assert_eq!(checked.len(), 31, "{size:?} {checked:?}");
+        assert_eq!(checked.len(), 32, "{size:?} {checked:?}");
 
         let mut t = Test::new();
         t.resize(size);

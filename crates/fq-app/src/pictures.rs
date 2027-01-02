@@ -998,6 +998,8 @@ fn drum_shape(place: usize, value: Values) -> Vec<f32> {
             dirt: value(of_drum(place, DIRT)) / 100.0,
             own: value(of_drum(place, OWN)) / 100.0,
         },
+        // Only the kit has this picture, and it has no Force.
+        force: 0.0,
     });
     let mut sound = vec![0.0; (DRUM_SECONDS * DRUM_RATE) as usize];
     drum.add_to(&mut sound);

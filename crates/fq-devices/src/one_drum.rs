@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use fq_engine::device::{
-    Device, DeviceDescriptor, DeviceEvent, DeviceKind, ParameterDescriptor, ParameterId,
+    Curve, Device, DeviceDescriptor, DeviceEvent, DeviceKind, ParameterDescriptor, ParameterId,
     ParameterKind, ProcessConfig, ProcessContext, Tail, TimedEvent,
 };
 
@@ -53,15 +53,28 @@ pub const IDS: [(DrumKind, &str); DRUMS.len()] = [
     (DrumKind::HandDrum, "freequency.hand-drum"),
 ];
 
-/// How many controls it has. Their ids count from 1: Pitch, Length, Attack, Tone, Dirt and
-/// the drum's own. They are those of the drum kit, without Level.
+/// How many controls it shares with the drum kit. Their ids count from 1: Pitch, Length,
+/// Attack, Tone, Dirt and the drum's own. They are those of the kit, without Level.
 const COUNT: usize = CONTROLS.len() - 1;
+
+/// How much harder hits change the tone, in %. Only a drum on a pad has it. It comes after
+/// the others. Its default changes nothing, so that an older song sounds as it did; the app
+/// sets a new drum to half.
+pub const FORCE: ParameterId = ParameterId(COUNT as u32 + 1);
+
+const FORCE_CONTROL: Control = Control {
+    unit: "%",
+    range: (0.0, 100.0),
+    default: 0.0,
+    curve: Curve::Linear,
+};
 
 /// One drum. Any note plays it.
 pub struct OneDrum {
     kind: DrumKind,
     descriptor: Arc<DeviceDescriptor>,
     values: [f32; COUNT],
+    force: f32,
     /// Made by `prepare`.
     drum: Option<Box<Drum>>,
 }
@@ -77,6 +90,7 @@ impl OneDrum {
             kind,
             descriptor: Arc::new(descriptor(kind)),
             values,
+            force: 0.0,
             drum: None,
         }
     }
@@ -88,8 +102,11 @@ impl OneDrum {
     }
 
     /// Only the next hit uses it.
-    fn set(&mut self, ParameterId(id): ParameterId, value: f32) {
-        let id = id as usize;
+    fn set(&mut self, parameter: ParameterId, value: f32) {
+        if parameter == FORCE && value.is_finite() {
+            self.force = value.clamp(0.0, 100.0);
+        }
+        let id = parameter.0 as usize;
         let place = id.checked_sub(1).and_then(|i| self.values.get_mut(i));
         if let (Some(place), Some(control)) = (place, CONTROLS.get(id))
             && value.is_finite()
@@ -114,6 +131,7 @@ impl OneDrum {
                     semitones,
                     length: length / 100.0,
                     shape: shape(details),
+                    force: self.force / 100.0,
                 });
             }
             DeviceEvent::SetParameter { id, value } => self.set(id, value),
@@ -138,32 +156,35 @@ fn descriptor(kind: DrumKind) -> DeviceDescriptor {
     let place = DRUMS.iter().find(|place| place.kind == kind);
     let name = place.map_or("Drum", |place: &Place| place.name);
     let controls = CONTROLS.iter().enumerate().skip(1);
-    let parameters = controls
+    let shared = controls
         .zip(details(kind, name))
-        .map(|((id, control), (name, help))| {
-            let Control {
-                unit,
-                range: (min, max),
+        .map(|((id, control), (name, help))| (ParameterId(id as u32), control, name, help));
+    let help = "How much harder hits change the tone.".into();
+    let force = (FORCE, &FORCE_CONTROL, "Force", help);
+    let parameters = shared.chain([force]).map(|(id, control, name, help)| {
+        let Control {
+            unit,
+            range: (min, max),
+            default,
+            curve,
+        } = *control;
+        ParameterDescriptor {
+            id,
+            name: name.into(),
+            group: "".into(),
+            main: true,
+            help: Some(help.into()),
+            kind: ParameterKind::Number {
+                unit: unit.into(),
+                min,
+                max,
                 default,
                 curve,
-            } = *control;
-            ParameterDescriptor {
-                id: ParameterId(id as u32),
-                name: name.into(),
-                group: "".into(),
-                main: true,
-                help: Some(help.into()),
-                kind: ParameterKind::Number {
-                    unit: unit.into(),
-                    min,
-                    max,
-                    default,
-                    curve,
-                    // A ringing drum does not change, so there is nothing to smooth.
-                    smoothing_ms: 0.0,
-                },
-            }
-        });
+                // A ringing drum does not change, so there is nothing to smooth.
+                smoothing_ms: 0.0,
+            },
+        }
+    });
     DeviceDescriptor {
         id: id.map_or("", |(_, id)| id).into(),
         name: name.into(),

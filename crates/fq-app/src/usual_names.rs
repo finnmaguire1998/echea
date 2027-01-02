@@ -9,7 +9,7 @@ use fq_devices::{
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
         VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
     },
-    drum_kit, echo, filter, reverb, sampler, synth,
+    drum_kit, echo, filter, one_drum, reverb, sampler, synth,
 };
 use fq_engine::device::ParameterId;
 
@@ -19,6 +19,7 @@ use crate::rack;
 pub const LANE: &str = "Also called velocity, for loudness.";
 
 const DIRT: &str = "Also called drive or saturation.";
+const FORCE: &str = "Also called velocity to timbre.";
 const MIX: &str = "Also called mix, or wet and dry.";
 /// A drum's controls are Pitch, Length, Attack, Tone, Dirt and its own, counted from 1. A kit
 /// numbers them from ten times the drum's place.
@@ -102,7 +103,10 @@ pub fn also_called(device: &str, control: ParameterId) -> Option<&'static str> {
         return is_dirt.then_some(DIRT);
     }
     if rack::drum_of(device).is_some() {
-        return (number == DIRT_CONTROL).then_some(DIRT);
+        return match control {
+            one_drum::FORCE => Some(FORCE),
+            _ => (number == DIRT_CONTROL).then_some(DIRT),
+        };
     }
     if device == filter::ID && control == filter::TYPE {
         return Some(FILTER_TYPES);
@@ -201,6 +205,12 @@ mod tests {
         }
         for (_, id) in one_drum::IDS {
             rows.push((id, String::new(), "Dirt", DIRT));
+            rows.push((
+                id,
+                String::new(),
+                "Force",
+                "Also called velocity to timbre.",
+            ));
         }
         rows
     }

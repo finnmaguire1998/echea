@@ -188,6 +188,8 @@ impl DrumKit {
                     semitones,
                     length: length / 100.0,
                     shape: shape(details),
+                    // Only a drum on a pad has Force.
+                    force: 0.0,
                 });
             } else if place.kind == DrumKind::OpenHat && pitch == CLOSED_HAT_PITCH {
                 drum.cut();

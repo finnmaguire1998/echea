@@ -30,6 +30,7 @@ const FULL: Hit = Hit {
         dirt: 0.0,
         own: 0.0,
     },
+    force: 0.0,
 };
 
 const NEW: [(DrumKind, &str, &str); 6] = [
@@ -116,7 +117,7 @@ fn names_notes_and_ids_are_permanent() {
         assert_eq!(id.1, expected);
         let descriptor = OneDrum::with_id(id.1).unwrap().descriptor();
         assert_eq!(descriptor.name, name);
-        assert_eq!(descriptor.parameters.len(), 6);
+        assert_eq!(descriptor.parameters.len(), 7);
         assert_eq!(descriptor.parameters[5].name, own);
     }
 }

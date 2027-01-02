@@ -230,6 +230,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Drag a pad to move it, or to swap it with another. Its notes go with it. From the keyboard, hold ⌥ and press an arrow, or find "Move the pad".
 - Right-click a pad to rename it, change its colour or remove it. Find also changes the colour of the chosen pad.
 - Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
+- Set Force on a drum to make softer hits darker and rounder, not only quieter. It starts halfway on a new drum, and off in older songs.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.
 
