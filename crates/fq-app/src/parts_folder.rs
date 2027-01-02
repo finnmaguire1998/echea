@@ -338,6 +338,18 @@ mod tests {
     }
 
     #[test]
+    fn a_part_is_played_at_the_tempo_asked_for() {
+        let parts = folder("tempo");
+        let kept = keep(&parts, "Beat", &part(), &nowhere()).unwrap();
+        let heard = |bpm| {
+            let sound = render(&kept, Tempo::new(bpm).unwrap()).unwrap();
+            sound.frames()
+        };
+        assert!(heard(60.0) * 2 > heard(120.0) * 3);
+        fs::remove_dir_all(&parts).unwrap();
+    }
+
+    #[test]
     fn a_name_keeps_only_what_a_file_can_have() {
         assert_eq!(clean("  ..Drum/loop:\t1 "), Some("Drum loop 1".into()));
         assert_eq!(clean(" / "), None);

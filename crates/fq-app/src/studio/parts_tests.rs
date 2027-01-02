@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fq_model::{Chain, ClipId, Effect, Note, TrackId};
+use fq_model::{Chain, Clip, ClipId, ClipTimes, Effect, Note, TrackId};
 use fq_time::bar_start;
 use fq_ui::tree::{Key, Modifiers};
 
@@ -252,6 +252,33 @@ fn a_synth_part_sounds_the_same_in_an_empty_song() {
 }
 
 #[test]
+fn a_drum_part_sounds_the_same_in_an_empty_song() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.studio.add_track(drum_kit::ID, &mut t.text);
+    t.redraw();
+    let first = t.top_track();
+    t.run_command(Command::RemoveTrack(first));
+    let add = t.studio.song().new_clip_id();
+    let drums = t.top_track();
+    if t.studio
+        .song()
+        .track(drums)
+        .unwrap()
+        .clips()
+        .next()
+        .is_none()
+    {
+        let clip = Clip::new(ClipTimes::new(0, bar_start(1)));
+        t.run_command(Command::AddClip(drums, add, Box::new(clip)));
+    }
+    let clip = t.a_clip();
+    t.add_note_to(clip, 36, 0);
+    t.add_note_to(clip, 38, 960);
+    same_in_an_empty_song(&folder, t);
+}
+
+#[test]
 fn a_part_with_a_sound_file_works_after_its_song_is_deleted() {
     let folder = Folder::new();
     let mut t = start(&folder);
@@ -475,6 +502,7 @@ fn a_part_uses_the_tempo_of_the_song_it_goes_into() {
     t.press_part(0);
     t.key(Key::Enter);
     t.redraw();
+    assert_eq!(t.tracks_now(), 2, "{:?}", t.studio.note_message);
     assert_eq!(t.studio.song().tempo(), Tempo::new(90.0).unwrap());
 }
 
@@ -509,6 +537,20 @@ fn hiding_the_panel_stops_a_part() {
     let play = t.part_point(0, Part::Play);
     t.click_point(play);
     t.do_it(ActionId::Instruments);
+    t.redraw();
+    assert_eq!(t.studio.part_heard(), None::<&Path>);
+}
+
+#[test]
+fn a_window_too_narrow_for_the_panel_stops_a_part() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.a_synth_beat();
+    t.choose_clip(t.a_clip());
+    t.keep_as("Beat");
+    let play = t.part_point(0, Part::Play);
+    t.click_point(play);
+    t.resize((640.0, 420.0));
     t.redraw();
     assert_eq!(t.studio.part_heard(), None::<&Path>);
 }
