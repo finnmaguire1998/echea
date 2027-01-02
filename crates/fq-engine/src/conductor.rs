@@ -11,12 +11,13 @@
 //! that all of them jump and stop on the same sample.
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering, fence};
+use std::sync::{Arc, OnceLock};
 
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::player::{BlockClock, Place, PlayerBusy};
+use crate::recent::Recent;
 use crate::spsc::{Consumer, Producer, channel};
 
 const MESSAGE_QUEUE: usize = 64;
@@ -549,6 +550,8 @@ pub(crate) struct Beat {
     started: AtomicU64,
     /// See [`BlockClock`].
     nanos: Arc<AtomicU64>,
+    /// Where bar lines are noted, and how many ticks a bar has.
+    recent: OnceLock<(Arc<Recent>, i64)>,
 }
 
 impl Beat {
@@ -679,6 +682,13 @@ impl ConductorControls {
         self.plays > 0 && self.beat.ended.load(Ordering::Relaxed) == self.plays
     }
 
+    /// From now on, notes in `recent` where the bar lines of the song fall, and whether it
+    /// plays. Every bar has this many ticks. Only the first call counts.
+    pub fn keep_bar_lines(&self, recent: Arc<Recent>, ticks_per_bar: i64) {
+        // It is already set if this fails.
+        let _ = self.beat.recent.set((recent, ticks_per_bar));
+    }
+
     /// For telling every player at once when each block will be heard.
     pub fn block_clock(&self) -> BlockClock {
         BlockClock::new(Arc::clone(&self.beat.nanos))
@@ -728,6 +738,7 @@ impl Conductor {
             ended: AtomicU64::new(0),
             started: AtomicU64::new(0),
             nanos: Arc::default(),
+            recent: OnceLock::new(),
         });
         let conductor = Conductor {
             messages: messages_out,
@@ -786,6 +797,31 @@ impl Conductor {
     }
 }
 
+impl Conductor {
+    /// Tells [`Recent`] whether the song plays in the block that has just been worked out,
+    /// and where a bar line fell in it.
+    fn note_bar_lines(&self, frames: usize) {
+        let Some((recent, bar)) = self.beat.recent.get() else {
+            return;
+        };
+        let course = self
+            .course
+            .as_ref()
+            .filter(|course| course.count_left() == 0);
+        recent.set_playing(course.is_some());
+        let (Some(course), Some(samples_per_tick)) = (course, self.samples_per_tick) else {
+            return;
+        };
+        // How far the end of the block is past the last bar line.
+        let past = course.tick().rem_euclid((*bar).max(1) as f64) * samples_per_tick;
+        // The half lets rounding at the very start of a block through. A line that is
+        // noted twice is only counted once.
+        if past < frames as f64 + 0.5 {
+            recent.bar_line((frames as u64).saturating_sub(past.round() as u64));
+        }
+    }
+}
+
 impl Node for Conductor {
     fn process(&mut self, _inputs: &[Stereo<'_>], output: StereoMut<'_>) {
         let frames = output.left.len().min(output.right.len());
@@ -813,6 +849,7 @@ impl Node for Conductor {
             self.beat.started.store(course.play, Ordering::Relaxed);
         }
         let place = (self.course.as_ref()).map(|course| course.place(course.total(), &self.span));
+        self.note_bar_lines(frames);
         let position = place.map_or(STOPPED, |place| place.tick);
         // Relaxed: this value stands alone.
         self.beat.position.store(position, Ordering::Relaxed);

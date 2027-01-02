@@ -16,6 +16,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
 use fq_devices::click::{self, Click};
@@ -33,6 +34,7 @@ use fq_engine::player::{
     BlockClock, Clicks, LiveAction, LiveNote, Pattern, PatternError, PatternMove, PatternNote,
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
+use fq_engine::recent::{Guide, Recent};
 use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_engine::workers::WorkerHandle;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
@@ -184,6 +186,7 @@ fn build(
         old_news: VecDeque::new(),
         failed: Vec::new(),
         watched: None,
+        recent: None,
     };
     Playback {
         engine,
@@ -194,6 +197,8 @@ fn build(
 
 /// Keeps an engine playing what is in a song. Not for the audio thread.
 pub struct Band {
+    /// Where what goes out is kept, if anywhere.
+    recent: Option<Arc<Recent>>,
     sample_rate: u32,
     max_frames: usize,
     make_device: MakeDevice,
@@ -611,9 +616,13 @@ impl Member {
         self.row.latencies().fold(instrument, u32::saturating_add)
     }
 
+    fn is_metronome(&self) -> bool {
+        self.track.is_none() && !self.audition
+    }
+
     /// What it plays during a count, if it is the metronome.
     fn clicks(&self) -> Option<Clicks> {
-        (self.track.is_none() && !self.audition).then_some(Clicks {
+        self.is_metronome().then_some(Clicks {
             every: TICKS_PER_QUARTER,
             high_every: BEATS_PER_BAR * TICKS_PER_QUARTER,
             high: click::BAR,
@@ -623,6 +632,14 @@ impl Member {
 
     fn is_in_engine(&self) -> bool {
         self.nodes.is_empty()
+    }
+}
+
+/// `node`, which the main output leaves out of what it keeps if it is the metronome's.
+fn marked(node: Box<dyn Node>, is_metronome: bool, recent: &Option<Arc<Recent>>) -> Box<dyn Node> {
+    match recent {
+        Some(recent) if is_metronome => Box::new(Guide::new(node, Arc::clone(recent))),
+        _ => node,
     }
 }
 
@@ -1072,6 +1089,15 @@ impl Band {
         self.main.take_peak()
     }
 
+    /// Keeps the last minutes of what goes out in `recent`, without the metronome, and notes
+    /// where bar lines fall. Call this before the first [`update`](Self::update).
+    pub fn keep_recent(&mut self, recent: Arc<Recent>) {
+        self.main.keep(Arc::clone(&recent));
+        let bar = BEATS_PER_BAR * TICKS_PER_QUARTER;
+        self.conductor.keep_bar_lines(Arc::clone(&recent), bar);
+        self.recent = Some(recent);
+    }
+
     fn set_main_gain(&mut self, gain: f32) {
         if gain == self.main_gain {
             return;
@@ -1081,6 +1107,9 @@ impl Band {
         if self.sent_plans == 0 {
             // Nothing was heard yet, so the song starts at its volume and does not glide there.
             let (node, controls) = MainOutput::new(self.sample_rate.into(), gain);
+            if let Some(recent) = &self.recent {
+                controls.keep(Arc::clone(recent));
+            }
             if let Some((_, main)) = self.fixed.iter_mut().find(|(id, _)| *id == MAIN) {
                 (*main, self.main) = (Box::new(node), controls);
             }
@@ -1404,7 +1433,14 @@ impl Band {
         let metronome_failed = self.failed.iter().any(|(track, _)| track.is_none());
         if clicks && !metronome_failed && self.member_for(None).is_none() {
             // Nothing sounds before its next beat, so it needs no glide.
-            let member = self.new_member(None, "", Box::new(Click::new()), (self.click_gain, 0.0));
+            let click = Box::new(Click::new());
+            let mut member = self.new_member(None, "", click, (self.click_gain, 0.0));
+            let align = member
+                .nodes
+                .pop()
+                .expect("a member's last node is its align");
+            let node = marked(align.1, true, &self.recent);
+            member.nodes.push((align.0, node));
             self.add_member(member);
         }
         let wanted = self.audition.as_ref().filter(|tried| {
@@ -1683,12 +1719,14 @@ impl Band {
             }
             let id = member.align_id;
             let wait = waits.get(&id).copied().unwrap_or(0);
+            let is_metronome = member.is_metronome();
             let node = member.nodes.iter_mut().find(|(other, _)| *other == id);
             if let Some((_, node)) = node
                 && member.wait != wait
             {
                 let (align, controls) = Align::new(rate, wait);
-                (*node, member.align, member.wait) = (Box::new(align), controls, wait);
+                let align = marked(Box::new(align), is_metronome, &self.recent);
+                (*node, member.align, member.wait) = (align, controls, wait);
             }
         }
         for file in &mut self.files {
@@ -3445,6 +3483,61 @@ mod tests {
             }
         }
         (playback, sound)
+    }
+
+    /// Plays a loop and a bit of two tracks, and returns what was heard and what was kept.
+    fn heard_and_kept(song: &Song, metronome: bool, count: i64) -> (Vec<f32>, Vec<f32>, Vec<u64>) {
+        let mut playback = playback(RATE, 256, synth);
+        let recent = Recent::new(RATE);
+        playback.band.keep_recent(Arc::clone(&recent));
+        playback.band.set_metronome(metronome);
+        playback.band.count_in(0, count);
+        assert!(playback.band.update(song, &Sounds::default()).unwrap());
+        let mut heard = Vec::new();
+        while heard.len() < 200_000 {
+            heard.extend(left(&mut playback, 256));
+        }
+        let span = recent.freeze();
+        let kept = span.clone().map(|place| recent.frame(place)[0]).collect();
+        (heard, kept, recent.bars(span))
+    }
+
+    #[test]
+    fn what_is_kept_is_what_is_heard_without_the_metronome() {
+        let (mut song, _, melody) = two_tracks();
+        let (plain, kept, bars) = heard_and_kept(&song, false, 0);
+        assert!(kept == plain);
+        // A bar is four beats, at 173 beats a minute.
+        let bar = 4.0 * 60.0 / 173.0 * f64::from(RATE);
+        assert!(bars.len() >= 3);
+        for (line, place) in bars.iter().enumerate() {
+            assert!((*place as f64 - line as f64 * bar).abs() <= 1.0, "{bars:?}");
+        }
+        let (clicking, kept, _) = heard_and_kept(&song, true, 0);
+        assert!(clicking != plain, "the metronome is heard");
+        assert!(kept == plain);
+        // Drive is late, so the metronome has to wait for it, with another align node.
+        add_effect(&mut song, melody, fq_devices::drive::ID);
+        let (late, _, _) = heard_and_kept(&song, false, 0);
+        let (_, kept, _) = heard_and_kept(&song, true, 0);
+        assert!(kept == late);
+    }
+
+    #[test]
+    fn a_count_in_is_not_kept() {
+        let (song, _, _) = two_tracks();
+        let (heard, kept, bars) = heard_and_kept(&song, false, bar_start(1));
+        assert!(
+            heard[..1_000].iter().any(|sample| *sample != 0.0),
+            "a click"
+        );
+        let (plain, _, _) = heard_and_kept(&song, false, 0);
+        // What is kept begins with the block in which the count ends, and its first bar line
+        // is where the song starts.
+        let start = bars[0] as usize;
+        assert!(start < 256, "{start}");
+        let sounds = |sound: &[f32]| sound.iter().position(|sample| *sample != 0.0).unwrap();
+        assert!(sounds(&kept).abs_diff(start + sounds(&plain)) <= 1);
     }
 
     #[test]

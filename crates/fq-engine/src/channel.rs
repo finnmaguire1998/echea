@@ -1,11 +1,12 @@
 //! The volume and pan of each track, and the final sound.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::meter::{Meter, Peak};
 use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
+use crate::recent::{Again, Recent};
 
 /// How long a change of volume or pan takes.
 const GLIDE_SECONDS: f64 = 0.01;
@@ -20,6 +21,7 @@ fn checked_gain(gain: f32) -> Option<f32> {
 }
 
 /// Numbers that move to new ones in a straight line, all at once.
+#[derive(Clone, Copy)]
 struct Glide<const N: usize> {
     now: [f32; N],
     target: [f32; N],
@@ -286,6 +288,7 @@ struct MainShared {
     /// The bits of an `f32`, which is never below 0.
     gain: AtomicU32,
     meter: Meter,
+    recent: OnceLock<Arc<Recent>>,
 }
 
 /// Changes the volume of a [`MainOutput`] from another thread.
@@ -303,6 +306,13 @@ impl MainControls {
         }
     }
 
+    /// From now on, what goes out is also kept in `recent`, but for the
+    /// [metronome](crate::recent::Guide). Only the first call counts.
+    pub fn keep(&self, recent: Arc<Recent>) {
+        // It is already set if this fails.
+        let _ = self.shared.recent.set(recent);
+    }
+
     /// The highest level since the last call, after the volume and before the safety net.
     /// Above 1 is too loud. Never busy.
     pub fn take_peak(&self) -> Peak {
@@ -318,6 +328,7 @@ impl MainControls {
 pub struct MainOutput {
     shared: Arc<MainShared>,
     gain: Glide<1>,
+    again: Again,
 }
 
 impl MainOutput {
@@ -335,10 +346,12 @@ impl MainOutput {
         let shared = Arc::new(MainShared {
             gain: AtomicU32::new(gain.to_bits()),
             meter: Meter::default(),
+            recent: OnceLock::new(),
         });
         let main = MainOutput {
             shared: Arc::clone(&shared),
             gain: Glide::new(sample_rate, [gain]),
+            again: Again::default(),
         };
         (main, MainControls { shared })
     }
@@ -362,15 +375,36 @@ impl Node for MainOutput {
                 *output += input;
             }
         }
+        let mut gain_before = self.gain;
         for (left, right) in left.iter_mut().zip(right.iter_mut()) {
             let [gain] = self.gain.next();
             *left *= gain;
             *right *= gain;
         }
         self.shared.meter.note(Peak::of(left, right));
-        for sample in left.iter_mut().chain(right) {
+        for sample in left.iter_mut().chain(right.iter_mut()) {
             *sample = within_full_level(*sample);
         }
+        let Some(recent) = self.shared.recent.get() else {
+            return;
+        };
+        let guide = recent.take_guide();
+        let is_guide = |input: &Stereo<'_>| input.left.as_ptr() as usize == guide;
+        if inputs.iter().any(is_guide) {
+            // The same sums without the metronome.
+            recent.write((0..left.len().min(right.len())).map(|at| {
+                let [gain] = gain_before.next();
+                let mut sum = [0.0_f32; 2];
+                for input in inputs.iter().filter(|input| !is_guide(input)) {
+                    sum[0] += input.left.get(at).copied().unwrap_or(0.0);
+                    sum[1] += input.right.get(at).copied().unwrap_or(0.0);
+                }
+                sum.map(|sample| within_full_level(sample * gain))
+            }));
+        } else {
+            recent.write(left.iter().zip(right.iter()).map(|(l, r)| [*l, *r]));
+        }
+        self.again.add(recent, left, right);
     }
 }
 

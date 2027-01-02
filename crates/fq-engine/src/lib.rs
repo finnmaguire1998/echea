@@ -15,6 +15,7 @@ pub mod note_stage;
 pub mod phrase;
 pub mod plan;
 pub mod player;
+pub mod recent;
 pub mod sample;
 mod slides;
 pub mod song_time;
