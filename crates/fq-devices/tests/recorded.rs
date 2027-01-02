@@ -660,28 +660,29 @@ fn a_pressed_key_leaves_the_other_notes_alone() {
 
 #[test]
 fn pressure_does_not_click_and_stays_while_a_note_fades() {
-    // Not the key of the recording itself: leaving that, each bend begins with a change of
-    // level of about 0.2 dB, as one of the pitch wheel does too.
-    let note = [(0, tone(true)), (0, On(1, 62, 127))];
-    // Without a jump, the line through three samples bends no more than that of a pure tone.
-    let sharpest = |heard: &[f32]| {
-        let bends = heard[1_000..].windows(3);
-        let bends = bends.map(|w| f64::from(w[0] - 2.0 * w[1] + w[2]).abs());
-        bends.fold(0.0, f64::max)
-    };
-    let usual = sharpest(&hear(&note, 20_000));
-    for press in PRESSES {
-        let places = (2_000..20_000).step_by(701).enumerate();
-        let presses = places.map(|(i, at)| (at, press([1.0, 0.0][i % 2])));
-        let events: Vec<_> = note.iter().cloned().chain(presses).collect();
-        let most = sharpest(&hear(&events, 20_000));
-        assert!(most < usual * 1.15, "{most} {usual}");
+    // At the key of the recording itself, samples are copied until it is pressed.
+    for key in [60, 62] {
+        let note = [(0, tone(true)), (0, On(1, key, 127))];
+        // Without a jump, the line through three samples bends no more than that of a pure tone.
+        let sharpest = |heard: &[f32]| {
+            let bends = heard[1_000..].windows(3);
+            let bends = bends.map(|w| f64::from(w[0] - 2.0 * w[1] + w[2]).abs());
+            bends.fold(0.0, f64::max)
+        };
+        let usual = sharpest(&hear(&note, 20_000));
+        for press in PRESSES {
+            let places = (2_000..20_000).step_by(701).enumerate();
+            let presses = places.map(|(i, at)| (at, press([1.0, 0.0][i % 2])));
+            let events: Vec<_> = note.iter().cloned().chain(presses).collect();
+            let most = sharpest(&hear(&events, 20_000));
+            assert!(most < usual * 1.15, "{most} {usual}");
 
-        let fades = [(100, press(1.0)), (9_000, Off(1))];
-        let fades = [&note[..], &[(0, Set(RELEASE, 2_000.0))], &fades].concat();
-        let kept = hear(&fades, 20_000);
-        let let_go = [&fades[..], &[(9_000, press(0.0))]].concat();
-        assert!(hear(&let_go, 20_000) == kept);
+            let fades = [(100, press(1.0)), (9_000, Off(1))];
+            let fades = [&note[..], &[(0, Set(RELEASE, 2_000.0))], &fades].concat();
+            let kept = hear(&fades, 20_000);
+            let let_go = [&fades[..], &[(9_000, press(0.0))]].concat();
+            assert!(hear(&let_go, 20_000) == kept);
+        }
     }
 }
 

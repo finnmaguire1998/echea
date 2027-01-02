@@ -179,15 +179,16 @@ fn drums_only_have_loudness_and_swells() {
 
     // Its list gives way to the other buttons in a narrow window, where Find still has it.
     t.choose_track(1);
-    for width in [crate::SMALLEST_WINDOW.0, 1_280.0] {
-        t.resize((width, 700.0));
-        t.show_lane(Lane::Loudness);
-        if width == 1_280.0 {
-            t.choose_from_menu(Lane::Swell);
-        } else {
-            assert!(t.choose_in_box(ActionId::ShowLane(Lane::Swell)));
+    for size in [crate::SMALLEST_WINDOW, (1_280.0, 800.0)] {
+        t.resize(size);
+        for lane in [Lane::Loudness, Lane::Swell] {
+            if size == crate::SMALLEST_WINDOW {
+                assert!(t.choose_in_box(ActionId::ShowLane(lane)));
+            } else {
+                t.choose_from_menu(lane);
+            }
+            assert_eq!(t.studio.roll().lane(), lane, "{size:?}");
         }
-        assert_eq!(t.studio.roll().lane(), Lane::Swell, "{width}");
         t.studio.layout(t.size, &mut t.text);
         let Rect { x, y, h, .. } = t.areas()[1];
         t.drag([x + 40.0, y + 1.0], [x + 200.0, y + h - 1.0]);
@@ -526,4 +527,20 @@ fn a_swell_is_drawn_down_from_full() {
     assert_eq!(points[1], (2 * STEP, MoveKind::FULL_SWELL));
     t.key_with(Key::Up, COMMAND);
     assert_eq!(t.control_moves(MoveKind::Swell), []);
+}
+
+#[test]
+fn the_smallest_window_has_every_lane_from_the_start() {
+    for lane in MOVING {
+        let mut t = Test::with_notes(&[(60, 0, STEP)]);
+        t.resize(crate::SMALLEST_WINDOW);
+        t.show_keys(true);
+        let refused = t.reason(ActionId::ShowLane(lane));
+        assert_eq!(refused, Some("Hide the piano keys first."));
+        t.show_keys(false);
+        assert!(t.choose_in_box(ActionId::ShowLane(lane)));
+        t.studio.layout(t.size, &mut t.text);
+        assert_eq!(t.studio.roll().lane(), lane);
+        assert!(t.areas()[1].h > 0.0, "{lane:?}");
+    }
 }

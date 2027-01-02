@@ -734,7 +734,10 @@ impl<O: Output> Studio<O> {
                 if !lane.is_for_drums() && self.roll().is_drums() {
                     (false, "Drums have only loudness and swells.")
                 } else {
-                    (self.shell().can_expand(), "The window is too small.")
+                    // A window that is too low to expand the notes gives them all its room
+                    // already. That is enough, unless the piano keys take some of it.
+                    let has_room = self.shell().can_expand() || !self.has_keys_below();
+                    (has_room, "Hide the piano keys first.")
                 }
             }
             ActionId::Note(note) if self.effect_with_keys(action).is_some() => {

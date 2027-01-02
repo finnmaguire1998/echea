@@ -395,6 +395,11 @@ impl<O: Output> Studio<O> {
         keys.expect("this widget is the on-screen keys")
     }
 
+    /// The piano keys are below the notes.
+    pub(super) fn has_keys_below(&self) -> bool {
+        self.live.shown
+    }
+
     pub(super) fn toggle_keys(&mut self) {
         self.live.shown = !self.live.shown;
         if !self.live.shown {

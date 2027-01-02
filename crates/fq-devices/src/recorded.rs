@@ -479,6 +479,23 @@ struct Walk {
     is_odd: bool,
 }
 
+impl Walk {
+    /// Goes this far on, and back to the start of the loop after its end.
+    fn step(&mut self, speed: f64, repeat: Option<(f64, f64)>) {
+        self.place += speed;
+        if let Some((end, length)) = repeat
+            && self.place >= end
+        {
+            let past = self.place - end;
+            let rounds = (past / length).floor();
+            self.place = end - length + (past - rounds * length);
+            self.went_round = true;
+            // It has gone round once more than that.
+            self.is_odd ^= rounds % 2.0 == 0.0;
+        }
+    }
+}
+
 /// How a copy of a recording goes on after its last sample.
 #[derive(Clone, Copy)]
 struct Copied<'a> {
@@ -641,6 +658,9 @@ struct Note {
     level: usize,
     /// The copy that it read before, and how many samples it can still be heard.
     before: Option<(usize, u32)>,
+    /// Where that goes on as if the note had not been bent, if it copied samples. What is read
+    /// between samples is slightly louder or softer, so a vibrato must not begin with that at once.
+    straight: Option<Walk>,
     /// How long it takes to move to another copy.
     moving: u32,
     /// From the velocity and the recording.
@@ -705,6 +725,7 @@ impl Note {
             level: level(usual_speed, sound.levels().len()),
             sound,
             before: None,
+            straight: None,
             moving: samples(FADE_SECONDS, rate).max(1) as u32,
             gain,
             age: 0,
@@ -790,9 +811,26 @@ impl Note {
             }
         }
         let [most] = self.pressed.next_step();
-        let now = (self.cycle * std::f64::consts::TAU).sin() as f32;
+        let place = self.cycle;
         self.cycle = (self.cycle + self.cycle_step).fract();
-        most * now
+        if most == 0.0 {
+            return 0.0;
+        }
+        most * (place * std::f64::consts::TAU).sin() as f32
+    }
+
+    /// Bends it as far as the wheel and the pressure say for the next step.
+    fn follow(&mut self, wheel: f32, keyboard: f32, now: u64) {
+        let copied = self.reading_speed == 1.0 && self.walk.place.fract() == 0.0;
+        let (level, was_moving) = (self.level, self.before.is_some());
+        let vibrato = self.vibrato(keyboard, now);
+        self.wheel = wheel + vibrato;
+        self.follow_bend(now);
+        let begins = vibrato != 0.0 && copied && self.speed != 1.0;
+        if begins && !self.is_new && !was_moving {
+            self.before = Some((level, self.moving));
+            self.straight = Some(self.walk);
+        }
     }
 
     /// Moves along a line from now on.
@@ -835,17 +873,7 @@ impl Note {
 
     /// Goes one sample on.
     fn step(&mut self) {
-        self.walk.place += self.speed;
-        if let Some((end, length)) = self.repeat
-            && self.walk.place >= end
-        {
-            let past = self.walk.place - end;
-            let rounds = (past / length).floor();
-            self.walk.place = end - length + (past - rounds * length);
-            self.walk.went_round = true;
-            // It has gone round once more than that.
-            self.walk.is_odd ^= rounds % 2.0 == 0.0;
-        }
+        self.walk.step(self.speed, self.repeat);
     }
 
     /// Adds the next samples, at most [`STEP`].
@@ -859,10 +887,12 @@ impl Note {
         // Moving to another copy begins only between two calls.
         let old = self.before.map(|(level, _)| level);
         let mut walks = [self.walk; STEP];
+        let is_straight = self.straight.is_some();
+        let mut straight = [self.walk; STEP];
         let mut gains = [[0.0_f32; 2]; STEP];
         let mut count = 0;
-        for (now, (walk, gain)) in (now..)
-            .zip(walks.iter_mut().zip(&mut gains))
+        for (now, ((walk, straight), gain)) in (now..)
+            .zip(walks.iter_mut().zip(&mut straight).zip(&mut gains))
             .take(left.len())
         {
             if self.is_over() {
@@ -870,6 +900,10 @@ impl Note {
             }
             count += 1;
             *walk = self.walk;
+            if let Some(on) = &mut self.straight {
+                *straight = *on;
+                on.step(1.0, self.repeat);
+            }
             if self.has_moved {
                 let to = self.lines.loudness.at(now);
                 self.loudness = towards(self.loudness, to, self.most_move);
@@ -884,7 +918,7 @@ impl Note {
                 share = *left as f32 / self.moving as f32;
                 *left -= 1;
                 if *left == 0 {
-                    self.before = None;
+                    (self.before, self.straight) = (None, None);
                 }
             }
             *gain = [all * (1.0 - share), all * share];
@@ -906,13 +940,17 @@ impl Note {
                 }
             }
         }
-        let walks = &walks[..count];
-        for (level, which) in [(Some(self.level), 0), (old, 1)] {
+        let new = (Some(self.level), reading_speed, &walks);
+        let old = match is_straight {
+            true => (old, 1.0, &straight),
+            false => (old, reading_speed, &walks),
+        };
+        for (which, (level, speed, walks)) in [new, old].into_iter().enumerate() {
             let copied = level.and_then(|level| Copied::new(&self.sound, level));
             let Some(copied) = copied else { continue };
             let mut sides = [[0.0_f32; STEP]; 2];
             let [one, two] = &mut sides;
-            copied.read(reader, reading_speed, walks, one, two);
+            copied.read(reader, speed, &walks[..count], one, two);
             let out = left.iter_mut().zip(right.iter_mut());
             for (((left, right), gain), (l, r)) in
                 out.zip(&gains[..count]).zip(one.iter().zip(two.iter()))
@@ -1049,8 +1087,7 @@ impl Playing {
             self.bend.jump(bend);
             self.bend_now = bend;
         }
-        note.wheel = self.bend_now + note.vibrato(self.pressure, self.clock);
-        note.follow_bend(self.clock);
+        note.follow(self.bend_now, self.pressure, self.clock);
         if let Some(voice) = self.voices.get_mut(place) {
             voice.note = Some(note);
         }
@@ -1137,8 +1174,7 @@ impl Playing {
         self.bend_now = self.bend.next_sample();
         let (bend, pressure, now) = (self.bend_now, self.pressure, self.clock);
         for note in self.notes() {
-            note.wheel = bend + note.vibrato(pressure, now);
-            note.follow_bend(now);
+            note.follow(bend, pressure, now);
         }
     }
 
