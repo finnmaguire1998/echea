@@ -394,3 +394,25 @@ fn another_song_empties_the_picture_even_with_the_same_effect_in_it() {
     c.look();
     assert_eq!(c.picture().history.len(), 0);
 }
+
+#[test]
+fn listen_never_reaches_an_export() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.studio
+        .apply(Command::SetTempo(fq_time::Tempo::new(300.0).unwrap()));
+    t.click(60, 0);
+    let mut c = With::in_app(t);
+    c.set(STARTS_AT, -60.0);
+    let export = |c: &mut With, name: &str| {
+        c.t.export();
+        c.t.export_to(folder.join(name));
+        c.t.finish();
+        c.look();
+        std::fs::read(folder.join(name)).unwrap()
+    };
+    let without = export(&mut c, "Without.wav");
+    c.press(c.parts().listen);
+    assert_eq!(listened(&c), Some(c.id));
+    assert!(export(&mut c, "With.wav") == without);
+}
