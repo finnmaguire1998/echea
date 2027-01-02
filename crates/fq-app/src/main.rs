@@ -11,6 +11,7 @@ mod click_file;
 mod clip_drag;
 mod compressor_panel;
 mod control;
+mod crew;
 mod crowded;
 mod drop;
 mod edge_scroll;

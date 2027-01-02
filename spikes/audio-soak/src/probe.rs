@@ -312,13 +312,18 @@ mod tests {
     use super::*;
     use crate::song::{Edit, Song};
     use fq_engine::plan::compile;
+    use fq_platform::audio::StreamConfig;
 
     const BLOCK_NANOS: u64 = 1_333_333;
 
     fn play(fault: Fault, volume: f32) -> (Vec<Block>, Arc<Totals>, Vec<f32>) {
         let (engine, mut control) = Engine::new(64);
         let probe = Arc::default();
-        let (_song, Edit { graph, added }) = Song::new(48_000, Arc::clone(&probe));
+        let config = StreamConfig {
+            sample_rate: 48_000,
+            buffer_frames: 64,
+        };
+        let (_song, Edit { graph, added }) = Song::new(config, false, Arc::clone(&probe));
         control.submit(compile(&graph, 64).unwrap(), added).unwrap();
         let totals = Arc::new(Totals::new());
         let (mut callback, mut slow) = Callback::new(

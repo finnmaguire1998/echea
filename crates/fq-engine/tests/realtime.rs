@@ -11,12 +11,12 @@
 use std::hint::black_box;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fq_engine::engine::{Controller, Engine};
 use fq_engine::nodes::{Mix, Sine, Synth};
 use fq_engine::plan::{GraphSpec, Node, NodeId, Stereo, StereoMut, compile};
-use fq_engine::workers::{Returned, WorkerHandle};
+use fq_engine::workers::{Alone, Returned, WorkerHandle};
 
 const MAX_FRAMES: usize = 128;
 const SOURCES: u32 = 24;
@@ -55,6 +55,20 @@ fn sine(id: u32) -> (NodeId, Box<dyn Node>) {
 
 #[test]
 fn rendering_never_makes_an_audio_thread_wait() {
+    render_many(None);
+}
+
+#[test]
+fn nor_when_each_block_starts_alone() {
+    thread_local!(static START: Instant = Instant::now());
+    render_many(Some(Alone {
+        clock: || START.with(|start| start.elapsed().as_nanos() as u64),
+        // So little that help comes partway through most blocks.
+        nanos_per_frame: 20.0,
+    }));
+}
+
+fn render_many(alone: Option<Alone>) {
     let (handles_in, handles) = mpsc::channel();
     let workers: Vec<_> = (0..3)
         .map(|_| {
@@ -69,6 +83,9 @@ fn rendering_never_makes_an_audio_thread_wait() {
     let handles = handles.iter().take(workers.len()).collect();
     let (mut engine, mut controller): (Engine, Controller) =
         Engine::with_workers(MAX_FRAMES, handles);
+    if let Some(alone) = alone {
+        engine.set_alone(alone);
+    }
 
     let (synth, mut keys) = Synth::new(48_000.0);
     let mut added: Vec<(NodeId, Box<dyn Node>)> = (2..=SOURCES + 1).map(sine).collect();
