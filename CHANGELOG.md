@@ -13,17 +13,19 @@ The first version. It runs on macOS.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 
 ### Instruments and sounds
 
-- 122 synth sounds, and a synth with two waves and panels you can add.
+- 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
 
@@ -39,6 +41,7 @@ The first version. It runs on macOS.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
 - Stop all sound with one key, from held notes to long echoes.
+- Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
@@ -53,7 +56,7 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
-- Send feedback from the app, as a ready-filled email.
+- See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
 

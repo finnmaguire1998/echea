@@ -6,12 +6,13 @@ use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use fq_devices::presets::PRESETS;
-use fq_devices::{drum_kit, echo, one_drum, reverb, sampler};
+use fq_devices::{arpeggiator, drum_kit, echo, one_drum, reverb, sampler, sound_track};
 use fq_engine::device::{DeviceDescriptor, DeviceEvent, ProcessConfig, ProcessContext, Tail};
 use fq_engine::player::{LiveKey, Movement};
-use fq_engine::sample::SoundData;
+use fq_engine::sample::{Side, SoundData};
 use fq_model::{
-    Chain, Clip, ClipTimes, Command, ControlId, Effect, Note, Pad, PadInfo, SoundFile, Zone,
+    Chain, Clip, ClipTimes, Command, ControlId, Effect, Note, Pad, PadInfo, SoundClip, SoundFile,
+    SoundTimes, Zone,
 };
 
 use super::*;
@@ -365,6 +366,93 @@ fn the_sounds_of_the_synth_are_as_new_afterwards() {
         }
         assert_empties(&song, 48, preset.name);
     }
+}
+
+/// It keeps going without any keys, so nothing but this or a new chord ends it.
+#[test]
+fn an_arpeggio_ends_and_then_starts_as_in_a_new_engine() {
+    for playing in [false, true] {
+        let mut song = song_with(Track::SYNTH);
+        let track = first(&song);
+        let effect = add_effect(&mut song, Chain::Track(track), arpeggiator::ID);
+        set(&mut song, effect, arpeggiator::KEEP_GOING.0, 1.0);
+        let chord = |playback: &mut Playback, frames| {
+            for (key, pitch) in [(1, 60), (2, 64), (3, 67)] {
+                let action = LiveAction::Start {
+                    pitch,
+                    velocity: 100,
+                };
+                playback.band.play_live(track, live(key, action)).unwrap();
+            }
+            listen(playback, &song, frames, BLOCK)
+        };
+        let expected = chord(&mut fresh(&song), 48_000);
+
+        let mut playback = fresh(&song);
+        if playing {
+            playback.band.play_from(0);
+        }
+        chord(&mut playback, 24_000);
+        for key in [1, 2] {
+            let end = live(key, LiveAction::End);
+            playback.band.play_live(track, end).unwrap();
+        }
+        let before = listen(&mut playback, &song, 96_000, BLOCK);
+        assert!(peak(&before[72_000..]) > 0.05, "it keeps going");
+        playback.band.silence();
+        let after = listen(&mut playback, &song, 96_000, BLOCK);
+        assert_eq!(peak(&after[SOON..]), 0.0, "playing: {playing}");
+        let heard = chord(&mut playback, 48_000);
+        assert!(heard == expected, "playing: {playing}");
+    }
+}
+
+#[test]
+fn a_sound_on_the_timeline_ends_and_plays_again_from_the_start() {
+    let mut song = song_with(Track::SYNTH);
+    let old = first(&song);
+    let track = Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
+    let id = song.new_track_id();
+    song.apply(Command::AddTrack(id, usize::MAX, Box::new(track)))
+        .unwrap();
+    song.apply(Command::RemoveTrack(old)).unwrap();
+    let sound = SoundFile {
+        file: TONE.into(),
+        name: "Tone.wav".into(),
+        sample_rate: RATE,
+        frames: RATE.into(),
+    };
+    let times = SoundTimes::whole(0, &sound);
+    let clip = Box::new(SoundClip { sound, times });
+    song.apply(Command::AddSoundClip(id, song.new_clip_id(), clip))
+        .unwrap();
+    let samples: Vec<_> = (0..RATE)
+        .map(|i| (TAU * 220.0 * i as f32 / RATE as f32).sin() * 0.5)
+        .collect();
+    let long = sound_track::prepare(RATE, Side::Decimal(samples.into()), None).unwrap();
+    let mut sounds = Sounds::default();
+    sounds.insert_long(TONE.into(), long);
+
+    let mut playback = playback(RATE, BLOCK, real);
+    let mut play = |frames: usize, silence: bool| {
+        if silence {
+            playback.band.silence();
+        } else {
+            playback.band.play_from(0);
+        }
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        for (left, right) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+            playback.band.update(&song, &sounds).unwrap();
+            playback.engine.render(left, right);
+        }
+        left
+    };
+    let level = |sound: &[f32]| sound.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+    let once = play(20 * BLOCK, false);
+    assert!(level(&once) > 0.1);
+    let after = play(200 * BLOCK, true);
+    assert_eq!(level(&after[SOON..]), 0.0);
+    assert!(play(20 * BLOCK, false) == once);
 }
 
 fn add_pad(song: &mut Song, track: TrackId, pitch: u8, kind: &str) -> PadId {

@@ -157,3 +157,19 @@ fn frequencies_stop_at_half_the_sample_rate() {
         assert_eq!(limited.next_sample(), highest.next_sample());
     }
 }
+
+#[test]
+fn skipping_ends_where_playing_does() {
+    for samples in [0, 1, 16, 1_000_003] {
+        let mut played = Oscillator::new(48_000.0);
+        played.set_waveform(Waveform::Saw);
+        played.set_frequency(123.4);
+        played.next_sample();
+        let mut skipped = played.clone();
+        for _ in 0..samples {
+            played.next_sample();
+        }
+        skipped.skip(samples);
+        assert_eq!(played.next_sample(), skipped.next_sample(), "{samples}");
+    }
+}

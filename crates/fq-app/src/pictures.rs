@@ -7,10 +7,11 @@
 use std::f32::consts::TAU;
 
 use fq_devices::{
+    arpeggiator::{self, Order},
     controls::{
-        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, LEVEL_1, LEVEL_2,
-        RESONANCE, SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, TUNING_1, TUNING_2, VOLUME_ATTACK,
-        VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN, WAVE_1, WAVE_2, WOBBLE,
+        CUTOFF, FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, RESONANCE,
+        SHAPE_AMOUNT, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
+        VOLUME_SUSTAIN, WAVE_1, WOBBLE,
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
@@ -23,12 +24,13 @@ use fq_ui::graph::{Drawing, Graph, Point};
 
 use crate::{
     control::{SILENT_DB, shown},
+    synth_panels::{WAVE_CONTROLS, WAVE_NAMES},
     usual_names::also_called,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
-    /// One of the synth's two waves.
+    /// One of the synth's waves.
     Wave(usize),
     /// What the synth's filter lets through.
     Kept,
@@ -38,6 +40,8 @@ pub enum Picture {
     Sweep,
     /// How a note of the synth starts, holds and fades.
     Note,
+    /// The order in which the arpeggiator plays a chord.
+    Steps,
     Echo,
     /// What the Filter effect lets through.
     Filter,
@@ -98,6 +102,14 @@ const LAST_BEAT: f32 = 4.0;
 const FIRST_AT: f32 = 0.04;
 const LAST_AT: f32 = 0.94;
 
+/// The chord in the picture of the arpeggiator, from its lowest note and in the order that
+/// "As played" has, in semitones.
+const CHORD: [f32; 3] = [0.0, 4.0, 7.0];
+const CHORD_AS_PLAYED: [f32; 3] = [0.0, 7.0, 4.0];
+const OCTAVE: f32 = 12.0;
+/// Where the lowest note is, just above the line at the bottom.
+const LOWEST_NOTE: f32 = 0.08;
+
 /// How long the picture of a room is, in seconds. The start has more space, because most
 /// rooms are short. It holds the longest wait and the longest room.
 const ROOM_SECONDS: f32 = 12.5;
@@ -142,12 +154,12 @@ impl Picture {
     /// Words for people who cannot see it, and what is written below it.
     pub fn words(self) -> (&'static str, [&'static str; 2]) {
         match self {
-            Self::Wave(0) => ("Wave 1", ["", ""]),
-            Self::Wave(_) => ("Wave 2", ["", ""]),
+            Self::Wave(place) => (WAVE_NAMES[place], ["", ""]),
             Self::Kept => ("What the filter keeps", ["", ""]),
             Self::NoteFilter => ("The filter during each note", ["", ""]),
             Self::Sweep => ("The sweep of the filter", ["", ""]),
             Self::Note => ("Each note", ["", ""]),
+            Self::Steps => ("A chord, note by note", ["Now", "4 beats later"]),
             Self::Echo => ("Repeats", ["Now", "4 beats later"]),
             Self::Filter => ("What the filter keeps", ["Low", "High"]),
             Self::Bands => ("Lows, mids and highs", ["Low", "High"]),
@@ -180,7 +192,7 @@ impl Picture {
     /// The most points that it has.
     pub fn most_points(self) -> usize {
         match self {
-            Self::Wave(_) => 0,
+            Self::Wave(_) | Self::Steps => 0,
             Self::Kept | Self::Sweep | Self::Filter => 1,
             Self::Echo | Self::Room | Self::Drum(_) => 2,
             Self::Note | Self::NoteFilter | Self::Bands => 3,
@@ -191,7 +203,7 @@ impl Picture {
     /// has it both ways.
     pub fn arrows(self, point: usize) -> [ParameterId; 2] {
         let [across, up] = match (self, point) {
-            (Self::Wave(_), _) => unreachable!("a wave has no points"),
+            (Self::Wave(_) | Self::Steps, _) => unreachable!("it has no points"),
             (Self::Kept, _) => [Some(CUTOFF), Some(RESONANCE)],
             (Self::NoteFilter, 0) => [Some(FILTER_ATTACK), Some(SHAPE_AMOUNT)],
             (Self::NoteFilter, 1) => [Some(FILTER_DECAY), Some(FILTER_SUSTAIN)],
@@ -229,6 +241,7 @@ impl Picture {
             Self::NoteFilter => note_filter(value, |id| named(find(id), value(id))),
             Self::Sweep => sweep(value, |id| named(find(id), value(id))),
             Self::Note => note(value, find, words),
+            Self::Steps => (steps(value), Vec::new()),
             Self::Echo => repeats(value, words),
             Self::Filter => filtered(value, |id| named(find(id), value(id))),
             Self::Bands => bands(value, |id| named(find(id), value(id))),
@@ -279,7 +292,7 @@ impl Picture {
             })
         };
         match (self, point) {
-            (Self::Wave(_), _) => {}
+            (Self::Wave(_) | Self::Steps, _) => {}
             (Self::Kept, _) => {
                 set(CUTOFF, Some(hertz_at(x)));
                 let level = FLOOR_DB + y * (TOP_DB - FLOOR_DB);
@@ -399,7 +412,7 @@ impl Picture {
     /// The controls that a point changes.
     pub fn controls(self, point: usize) -> &'static [u32] {
         match (self, point) {
-            (Self::Wave(_), _) => &[],
+            (Self::Wave(_) | Self::Steps, _) => &[],
             (Self::Kept, _) => &[CUTOFF.0, RESONANCE.0],
             (Self::NoteFilter, 0) => &[FILTER_ATTACK.0, SHAPE_AMOUNT.0],
             (Self::NoteFilter, 1) => &[FILTER_DECAY.0, FILTER_SUSTAIN.0],
@@ -598,7 +611,7 @@ fn solve(parameter: &ParameterDescriptor, target: f32, heard: impl Fn(f32) -> f3
 
 /// Two or so turns of a wave, as high as it is loud.
 fn wave(place: usize, value: Values) -> Drawing {
-    let [shape, tuning, level] = [[WAVE_1, TUNING_1, LEVEL_1], [WAVE_2, TUNING_2, LEVEL_2]][place];
+    let [shape, tuning, _, level] = WAVE_CONTROLS[place];
     let count = WAVE_COUNT * (value(tuning) / 12.0).exp2();
     let level = value(level);
     let height = if level <= SILENT_DB {
@@ -809,6 +822,36 @@ fn note(value: Values, find: Find, words: impl Fn(ParameterId) -> String) -> (Dr
         },
     ];
     (Drawing::Line(line), points)
+}
+
+/// What the arpeggiator plays in four beats, while a chord of three notes is held.
+fn steps(value: Values) -> Drawing {
+    let order = Order::of(value(arpeggiator::ORDER));
+    let chord = match order {
+        Order::AsPlayed => CHORD_AS_PLAYED,
+        _ => CHORD,
+    };
+    let speed = value(arpeggiator::SPEED).max(0.0) as usize;
+    let beats = arpeggiator::STEPS[speed.min(arpeggiator::STEPS.len() - 1)] as f32;
+    let octaves = value(arpeggiator::OCTAVES).max(1.0);
+    let count = chord.len() * octaves as usize;
+    let long = beats * value(arpeggiator::LENGTH) / 100.0;
+    let highest = CHORD[2] + OCTAVE * (octaves - 1.0);
+    let many = (LAST_BEAT / beats).round() as usize;
+    let notes = (0..many).map(|step| {
+        let place = order.place(step, count);
+        let octave = (place / chord.len()) as f32;
+        let pitch = chord[place % chord.len()] + OCTAVE * octave;
+        let start = step as f32 * beats / LAST_BEAT;
+        // The last of an uneven speed ends with the picture.
+        let long = (long / LAST_BEAT).min(1.0 - start);
+        [
+            start,
+            LOWEST_NOTE + (1.0 - LOWEST_NOTE) * pitch / highest,
+            long,
+        ]
+    });
+    Drawing::Notes(notes.collect())
 }
 
 /// A bar for each echo of both sides. The points are on the first two that Time sets.
@@ -1025,6 +1068,7 @@ mod tests {
                 | Picture::NoteFilter
                 | Picture::Sweep
                 | Picture::Note => Track::SYNTH,
+                Picture::Steps => arpeggiator::ID,
                 Picture::Echo => echo::ID,
                 Picture::Filter => filter::ID,
                 Picture::Bands => tone::ID,
@@ -1079,12 +1123,15 @@ mod tests {
         }
     }
 
-    const ALL: [Picture; 16] = [
+    const ALL: [Picture; 19] = [
+        Picture::Steps,
         Picture::Filter,
         Picture::Bands,
         Picture::Room,
         Picture::Wave(0),
         Picture::Wave(1),
+        Picture::Wave(2),
+        Picture::Wave(3),
         Picture::Kept,
         Picture::NoteFilter,
         Picture::Sweep,
@@ -1266,6 +1313,9 @@ mod tests {
                             Drawing::Wave(wave) => {
                                 places.extend(wave.iter().map(|part| [0.0, *part]));
                             }
+                            Drawing::Notes(notes) => {
+                                places.extend(notes.iter().map(|[x, y, _]| [*x, *y]));
+                            }
                             Drawing::Empty => panic!("{picture:?} shows nothing"),
                         }
                         let inside = |part: &f32| (0.0..=1.0001).contains(part);
@@ -1277,6 +1327,42 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_steps_are_those_that_the_arpeggiator_plays() {
+        let mut test = Test::new(Picture::Steps);
+        let notes = |test: &Test| match test.draw().0 {
+            Drawing::Notes(notes) => notes,
+            _ => panic!("it draws notes"),
+        };
+        let order = |test: &Test| {
+            let notes = notes(test);
+            let mut heights: Vec<_> = notes.iter().map(|[_, y, _]| *y).collect();
+            heights.truncate(4);
+            let mut all = heights.clone();
+            all.sort_by(f32::total_cmp);
+            all.dedup();
+            let place = |y: &f32| all.iter().position(|other| other == y).unwrap();
+            heights.iter().map(place).collect::<Vec<_>>()
+        };
+        assert_eq!(notes(&test).len(), 16);
+        for (value, expected) in [[0, 1, 2, 0], [2, 1, 0, 2], [0, 1, 2, 1], [0, 2, 1, 0]]
+            .into_iter()
+            .enumerate()
+        {
+            test.values.insert(arpeggiator::ORDER.0, value as f32);
+            assert_eq!(order(&test), expected, "{value}");
+        }
+        // Each speed fills the picture, and no note sticks out.
+        for speed in 0..arpeggiator::STEPS.len() {
+            test.values.insert(arpeggiator::SPEED.0, speed as f32);
+            test.values.insert(arpeggiator::LENGTH.0, 100.0);
+            test.values.insert(arpeggiator::OCTAVES.0, 4.0);
+            let notes = notes(&test);
+            assert!(notes.iter().all(|[x, y, w]| x + w <= 1.0001 && *y <= 1.0));
+            assert!(notes.last().unwrap()[0] >= 0.7, "{speed}");
         }
     }
 

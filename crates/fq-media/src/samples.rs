@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use crate::{Audio, MOST_FRAMES, Refused};
+use crate::{LongAudio, Refused, long::Samples};
 
 pub(crate) const SAMPLE_RATES: RangeInclusive<u32> = 8_000..=192_000;
 
@@ -63,8 +63,9 @@ impl Format {
         bytes * usize::from(self.channels)
     }
 
-    /// Reads all the samples. Leaves out what is not a whole frame at the end.
-    pub fn read(&self, sound: &[u8]) -> Result<Audio, Refused> {
+    /// Reads all the samples, of which each side can have `most`. Leaves out what is not a whole
+    /// frame at the end.
+    pub fn read(&self, sound: &[u8], most: usize) -> Result<LongAudio, Refused> {
         if self.channels > 2 {
             return Err(Refused::TooManyChannels(self.channels));
         }
@@ -75,21 +76,19 @@ impl Format {
         if frames == 0 {
             return Err(Refused::Empty);
         }
-        if frames > MOST_FRAMES {
+        if frames > most {
             // Rounded so that `seconds` is always more than `most`.
             let rate = self.sample_rate as usize;
             return Err(Refused::TooLong {
                 seconds: u32::try_from(frames.div_ceil(rate)).unwrap_or(u32::MAX),
-                most: (MOST_FRAMES / rate) as u32,
+                most: (most / rate) as u32,
             });
         }
-        // Dividing by a power of two loses nothing.
+        // Multiplying and dividing by a power of two loses nothing.
         Ok(match self.numbers {
-            Numbers::Unsigned8 => self.convert(sound, |[b]| (f32::from(b) - 128.0) / 128.0),
-            Numbers::Whole8 => self.convert(sound, |b| f32::from(i8::from_le_bytes(b)) / 128.0),
-            Numbers::Whole16 => {
-                self.convert(sound, |b| f32::from(i16::from_le_bytes(b)) / 32_768.0)
-            }
+            Numbers::Unsigned8 => self.convert(sound, |[b]| (i16::from(b) - 128) * 256),
+            Numbers::Whole8 => self.convert(sound, |b| i16::from(i8::from_le_bytes(b)) * 256),
+            Numbers::Whole16 => self.convert(sound, i16::from_le_bytes),
             Numbers::Whole24 => self.convert(sound, |[a, b, c]| {
                 // At the top of 32 bits, so that the sign is in the right place.
                 i32::from_le_bytes([0, a, b, c]) as f32 / 2_147_483_648.0
@@ -103,11 +102,14 @@ impl Format {
     }
 
     /// `sample` takes the smallest byte first.
-    fn convert<const BYTES: usize>(
+    fn convert<const BYTES: usize, S>(
         &self,
         sound: &[u8],
-        sample: impl Fn([u8; BYTES]) -> f32,
-    ) -> Audio {
+        sample: impl Fn([u8; BYTES]) -> S,
+    ) -> LongAudio
+    where
+        Samples: From<Vec<S>>,
+    {
         let sample = |mut bytes: [u8; BYTES]| {
             if self.largest_first {
                 bytes.reverse();
@@ -115,7 +117,7 @@ impl Format {
             sample(bytes)
         };
         let samples = sound.as_chunks().0;
-        let (left, right) = if self.channels == 1 {
+        let (left, right): (Vec<S>, Option<Vec<S>>) = if self.channels == 1 {
             (samples.iter().map(|s| sample(*s)).collect(), None)
         } else {
             let frames: &[[_; 2]] = samples.as_chunks().0;
@@ -123,10 +125,10 @@ impl Format {
             let right = frames.iter().map(|[_, right]| sample(*right)).collect();
             (left, Some(right))
         };
-        Audio {
+        LongAudio {
             sample_rate: self.sample_rate,
-            left,
-            right,
+            left: left.into(),
+            right: right.map(Samples::from),
         }
     }
 }

@@ -8,7 +8,10 @@
 //! have no widgets any more, so the widgets show a [`view`] of the sound, in which Cutoff,
 //! Vibrato and the filter's sweep are as they are heard. [`turn`] takes a value from that view.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    array,
+    sync::{Arc, LazyLock},
+};
 
 use fq_devices::{
     controls::*,
@@ -18,6 +21,20 @@ use fq_engine::device::{Device, DeviceDescriptor, ParameterDescriptor, Parameter
 use fq_model::{Command, ControlId, DeviceId, Sound};
 
 static SYNTH: LazyLock<Arc<DeviceDescriptor>> = LazyLock::new(|| Synth::new().descriptor());
+
+/// Something for each wave.
+pub type Waves = [bool; MOST_WAVES];
+
+/// Wave, Tuning, Fine tuning and Level of each wave.
+pub const WAVE_CONTROLS: [[ParameterId; 4]; MOST_WAVES] = [
+    [WAVE_1, TUNING_1, FINE_1, LEVEL_1],
+    [WAVE_2, TUNING_2, FINE_2, LEVEL_2],
+    [WAVE_3, TUNING_3, FINE_3, LEVEL_3],
+    [WAVE_4, TUNING_4, FINE_4, LEVEL_4],
+];
+pub const WAVE_NAMES: [&str; MOST_WAVES] = ["Wave 1", "Wave 2", "Wave 3", "Wave 4"];
+/// What says whether each wave is on. Wave 1 always is, so its place has nothing of use.
+const WAVE_SWITCHES: [ParameterId; MOST_WAVES] = [WAVE_1, WAVE_2_ON, WAVE_3_STATE, WAVE_4_STATE];
 
 /// How far the filter sweeps when a sweep is chosen while there is none, in octaves.
 const FIRST_SWEEP: f32 = 1.2;
@@ -72,7 +89,7 @@ impl Panel {
 
     /// What goes back to its default when the panel goes. Of the two with a part in an old
     /// simple dial, [`remove`] sees to that part.
-    fn controls(self) -> &'static [ParameterId] {
+    pub(crate) fn controls(self) -> &'static [ParameterId] {
         match self {
             Self::Movement => &[VIBRATO, LFO_SPEED, LFO_WAVE, MOVEMENT_WAVES],
             Self::Filter => &[
@@ -162,14 +179,127 @@ pub fn state(panel: Panel, sound: &Sound) -> State {
     }
 }
 
-/// The place of the only wave that a panel is for, or `None` for both. While Wave 2 is off, it
-/// does not count, and every panel changes Wave 1.
-pub fn only_wave(panel: Panel, sound: &Sound) -> Option<usize> {
-    if value(sound, WAVE_2_ON) == 0.0 {
+/// Whether a wave is part of the sound, and whether it is heard.
+pub fn wave_state(wave: usize, sound: &Sound) -> State {
+    let on = |on| if on { State::On } else { State::Off };
+    match wave {
+        0 => State::On,
+        1 => on(value(sound, WAVE_2_ON) != 0.0),
+        _ => match value(
+            sound,
+            if wave == 2 {
+                WAVE_3_STATE
+            } else {
+                WAVE_4_STATE
+            },
+        ) {
+            WAVE_NOT_ADDED => State::Hidden,
+            state => on(state == WAVE_ON),
+        },
+    }
+}
+
+/// Which waves are part of the sound, on or off.
+pub fn waves_there(sound: &Sound) -> Waves {
+    array::from_fn(|wave| wave_state(wave, sound) != State::Hidden)
+}
+
+/// Whether the sound has more than the two waves that every sound has.
+pub fn has_more_waves(sound: &Sound) -> bool {
+    waves_there(sound)[2..].contains(&true)
+}
+
+/// The waves that a panel changes, or `None` for every wave. With only two, Wave 2 does not count
+/// while it is off, and every panel changes Wave 1.
+pub fn chosen_waves(panel: Panel, sound: &Sound) -> Option<Waves> {
+    if !has_more_waves(sound) && wave_state(1, sound) == State::Off {
         return None;
     }
-    let choice = value(sound, panel.waves()?);
-    (choice != BOTH_WAVES).then(|| usize::from(choice == ONLY_WAVE_2))
+    let choice = value(sound, panel.waves()?) as usize;
+    let there = waves_there(sound);
+    let chosen: Waves = array::from_fn(|wave| there[wave] && choice & (1 << wave) != 0);
+    (chosen != there && chosen.contains(&true)).then_some(chosen)
+}
+
+/// The place of the only wave that a panel changes, if it is only one.
+pub fn only_wave(panel: Panel, sound: &Sound) -> Option<usize> {
+    let chosen = chosen_waves(panel, sound)?;
+    let mut waves = (0..MOST_WAVES).filter(|wave| chosen[*wave]);
+    waves.next().filter(|_| waves.next().is_none())
+}
+
+/// Makes a panel change these waves. All of them are stored as every wave, which are then also
+/// those that are added later. So is none.
+fn choose_waves(sound: &mut Sound, panel: Panel, chosen: Waves) {
+    let Some(id) = panel.waves() else { return };
+    let there = waves_there(sound);
+    let places = (0..MOST_WAVES).filter(|wave| chosen[*wave] && there[*wave]);
+    let sum: usize = places.map(|wave| 1 << wave).sum();
+    let is_every = (0..MOST_WAVES).all(|wave| chosen[wave] || !there[wave]);
+    let choice = if is_every { EVERY_WAVE } else { sum as f32 };
+    set(sound, id, choice);
+}
+
+/// What a press on a panel's button for a wave does, or on the one for every wave. With only
+/// two waves, it chooses that one. With more, a wave joins the others or leaves them.
+pub fn press_wave(sound: &mut Sound, panel: Panel, wave: Option<usize>) {
+    let Some(wave) = wave else {
+        return choose_waves(sound, panel, [true; MOST_WAVES]);
+    };
+    let only = array::from_fn(|other| other == wave);
+    let chosen = match chosen_waves(panel, sound) {
+        Some(mut chosen) if has_more_waves(sound) => {
+            chosen[wave] = !chosen[wave];
+            // The last one stays.
+            if chosen.contains(&true) { chosen } else { only }
+        }
+        _ => only,
+    };
+    choose_waves(sound, panel, chosen);
+}
+
+/// The first wave that is missing, which [`add_wave`] adds.
+pub fn next_wave(sound: &Sound) -> Option<usize> {
+    waves_there(sound).iter().position(|there| !there)
+}
+
+/// Adds the first wave that is missing, which is heard at once.
+pub fn add_wave(sound: &mut Sound) {
+    if let Some(wave) = next_wave(sound) {
+        reset(sound, &WAVE_CONTROLS[wave]);
+        set(sound, WAVE_SWITCHES[wave], WAVE_ON);
+    }
+}
+
+/// Turns any wave but the first off, or on again. It keeps its settings.
+pub fn switch_wave(sound: &mut Sound, wave: usize) {
+    let to = match (wave_state(wave, sound), wave) {
+        (State::Hidden, _) | (_, 0) => return,
+        (State::On, 1) => 0.0,
+        (State::Off, 1) => 1.0,
+        (State::On, _) => WAVE_OFF,
+        (State::Off, _) => WAVE_ON,
+    };
+    set(sound, WAVE_SWITCHES[wave], to);
+}
+
+/// Takes Wave 3 or 4 away, and out of the choices of the panels. The others keep their places.
+pub fn remove_wave(sound: &mut Sound, wave: usize) {
+    if wave < 2 || wave_state(wave, sound) == State::Hidden {
+        return;
+    }
+    let choosers = [Panel::Movement, Panel::Filter];
+    let chosen = choosers.map(|panel| chosen_waves(panel, sound));
+    reset(sound, &WAVE_CONTROLS[wave]);
+    reset(sound, &[WAVE_SWITCHES[wave]]);
+    for (panel, chosen) in choosers.into_iter().zip(chosen) {
+        let mut chosen = chosen.unwrap_or([true; MOST_WAVES]);
+        chosen[wave] = false;
+        if !chosen.contains(&true) {
+            chosen = [true; MOST_WAVES];
+        }
+        choose_waves(sound, panel, chosen);
+    }
 }
 
 /// The sound with Cutoff, Vibrato and the filter's sweep as they are heard, for the widgets to
@@ -397,9 +527,12 @@ pub fn choose_note_shape(sound: &mut Sound, place: usize) {
     }
 }
 
-/// Whether Wave 2 makes any sound, apart from what Spread does.
-pub fn hears_wave_2(sound: &Sound) -> bool {
-    listen(sound).waves[1] > 0.0
+/// Whether two waves are heard that Spread can move apart: Waves 1 and 2, or Waves 3 and 4.
+pub fn hears_pair(sound: &Sound) -> bool {
+    let waves = listen(sound).waves;
+    waves
+        .chunks(2)
+        .any(|pair| pair.iter().all(|level| *level > 0.0))
 }
 
 #[cfg(test)]
@@ -542,6 +675,151 @@ mod tests {
             remove(&mut now, panel);
             add(&mut now, panel);
             assert_eq!(only_wave(panel, &now), None);
+        }
+    }
+
+    fn choices(sound: &Sound) -> [f32; 2] {
+        [MOVEMENT_WAVES, FILTER_WAVES].map(|id| value(sound, id))
+    }
+
+    #[test]
+    fn waves_are_added_in_order_and_others_keep_their_places() {
+        let start = sound(&[(WAVE_1, 1.0), (LEVEL_2, -9.0)]);
+        let mut now = start.clone();
+        add_wave(&mut now);
+        assert_eq!(waves_there(&now), [true, true, true, false]);
+        assert_eq!(now.controls().count(), start.controls().count() + 1);
+        let three = now.clone();
+        turn(&mut now, LEVEL_3, -20.0);
+        add_wave(&mut now);
+        assert_eq!(waves_there(&now), [true; 4]);
+        turn(&mut now, WAVE_4, 3.0);
+        let four = now.clone();
+        add_wave(&mut now);
+        assert_eq!(now, four, "there is no room for a fifth");
+        // Waves 1, 2 and 4.
+        remove_wave(&mut now, 2);
+        assert_eq!(waves_there(&now), [true, true, false, true]);
+        assert_eq!(value(&now, WAVE_4), 3.0);
+        assert!(is_default(&now, LEVEL_3));
+        add_wave(&mut now);
+        assert_eq!(waves_there(&now), [true; 4]);
+        assert!(is_default(&now, LEVEL_3), "it starts again");
+        remove_wave(&mut now, 3);
+        assert_eq!(now, three);
+        remove_wave(&mut now, 2);
+        assert_eq!(now, start);
+        for wave in [0, 1, 2] {
+            remove_wave(&mut now, wave);
+        }
+        assert_eq!(now, start, "the first two stay");
+    }
+
+    #[test]
+    fn any_wave_but_the_first_can_be_off() {
+        let mut now = sound(&[]);
+        add_wave(&mut now);
+        add_wave(&mut now);
+        turn(&mut now, LEVEL_4, -3.0);
+        let all_on = now.clone();
+        for wave in 0..MOST_WAVES {
+            switch_wave(&mut now, wave);
+            let off = if wave == 0 { On } else { Off };
+            assert_eq!(wave_state(wave, &now), off);
+            assert_eq!(listen(&now).waves[wave] > 0.0, wave == 0);
+            switch_wave(&mut now, wave);
+            assert_eq!(now, all_on);
+        }
+        let mut now = Sound::default();
+        switch_wave(&mut now, 2);
+        assert_eq!(now, Sound::default(), "it is not there");
+    }
+
+    #[test]
+    fn a_panel_is_for_any_of_more_than_two_waves() {
+        let panel = Panel::Filter;
+        let mut now = Sound::default();
+        add_wave(&mut now);
+        add_wave(&mut now);
+        // Each press, and the choice after it. Each wave has a number that is twice the last.
+        for (wave, expected) in [
+            (Some(1), 2.0),
+            (Some(2), 6.0),
+            (Some(2), 2.0),
+            (Some(1), 2.0),
+            (Some(3), 10.0),
+            (Some(1), 8.0),
+            (Some(0), 9.0),
+            (Some(1), 11.0),
+            (Some(2), 0.0),
+            (Some(0), 1.0),
+            (None, 0.0),
+        ] {
+            press_wave(&mut now, panel, wave);
+            assert_eq!(value(&now, FILTER_WAVES), expected, "{wave:?}");
+        }
+        // One that is off still counts.
+        switch_wave(&mut now, 1);
+        press_wave(&mut now, panel, Some(1));
+        assert_eq!(chosen_waves(panel, &now), Some([false, true, false, false]));
+    }
+
+    #[test]
+    fn every_wave_that_is_there_is_every_wave() {
+        let mut now = Sound::default();
+        add_wave(&mut now);
+        for wave in [0, 1, 2] {
+            press_wave(&mut now, Panel::Movement, Some(wave));
+        }
+        assert_eq!(choices(&now), [EVERY_WAVE; 2]);
+        add_wave(&mut now);
+        assert_eq!(
+            chosen_waves(Panel::Movement, &now),
+            None,
+            "also a later one"
+        );
+    }
+
+    #[test]
+    fn a_wave_that_goes_leaves_both_choices() {
+        for (before, wave, after) in [
+            // Only that wave, so nothing would be left.
+            (4.0, 2, 0.0),
+            (8.0, 2, 8.0),
+            (14.0, 2, 10.0),
+            // The others are every wave that is left.
+            (7.0, 3, 0.0),
+            (11.0, 2, 0.0),
+            (0.0, 2, 0.0),
+            (3.0, 3, 3.0),
+        ] {
+            let mut now = sound(&[
+                (WAVE_3_STATE, WAVE_ON),
+                (WAVE_4_STATE, WAVE_OFF),
+                (MOVEMENT_WAVES, before),
+                (FILTER_WAVES, before),
+            ]);
+            remove_wave(&mut now, wave);
+            assert_eq!(choices(&now), [after; 2], "{before} without {wave}");
+        }
+    }
+
+    #[test]
+    fn spread_needs_a_pair() {
+        for (values, expected) in [
+            (&[][..], true),
+            (&[(WAVE_2_ON, 0.0)], false),
+            (&[(WAVE_2_ON, 0.0), (WAVE_3_STATE, WAVE_ON)], false),
+            (
+                &[
+                    (WAVE_2_ON, 0.0),
+                    (WAVE_3_STATE, WAVE_ON),
+                    (WAVE_4_STATE, WAVE_ON),
+                ],
+                true,
+            ),
+        ] {
+            assert_eq!(hears_pair(&sound(values)), expected, "{values:?}");
         }
     }
 

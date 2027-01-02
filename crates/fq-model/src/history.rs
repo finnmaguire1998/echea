@@ -21,6 +21,9 @@ pub struct History {
     /// The last step that [`apply_to`](Self::apply_to) made, and how many steps there
     /// were with it. It is the latest one while there are still that many.
     joinable: Option<(StepId, usize)>,
+    /// The step that [`apply_beneath`](Self::apply_beneath) last put changes under, and
+    /// the step that holds them.
+    beneath: Option<(StepId, StepId)>,
     /// For the next [`StepId`].
     next_step: u64,
     /// What was done to the song since it was last asked about.
@@ -118,6 +121,33 @@ impl History {
         Ok(id)
     }
 
+    /// Like [`apply_to`](Self::apply_to), but leaves `over` as the latest step, if it still
+    /// is, and puts these changes in a step beneath it. This is for changes that arrive
+    /// while something else is being done, and must not split it, such as notes that are
+    /// recorded while a knob turns. The two must not change the same things.
+    pub fn apply_beneath(
+        &mut self,
+        over: StepId,
+        step: Option<StepId>,
+        commands: &[Command],
+    ) -> Result<StepId, EditError> {
+        self.end_step();
+        if !self.is_latest(over) {
+            return self.apply_to(step, commands);
+        }
+        let Some(top) = self.undo.pop() else {
+            return self.apply_to(step, commands);
+        };
+        let under = self.beneath.filter(|(other, _)| *other == over);
+        self.joinable = under.map(|(_, id)| (id, self.undo.len()));
+        let made = self.apply_to(step, commands);
+        self.undo.push(top);
+        self.joinable = Some((over, self.undo.len()));
+        let id = made?;
+        self.beneath = Some((over, id));
+        Ok(id)
+    }
+
     /// Takes back `step`, if it is still the latest one, and makes these changes in its place.
     /// Otherwise starts a new step. With no commands, no step is left. If one is refused,
     /// everything stays as it was.
@@ -165,6 +195,15 @@ impl History {
         !self.open && self.joinable == Some((step, self.undo.len()))
     }
 
+    /// Lets the next changes join `step` again, if it is still the latest one. This is for
+    /// changes that belong together but arrive apart, with others in between, such as the
+    /// turning of a knob.
+    pub fn reopen(&mut self, step: StepId) {
+        if self.is_latest(step) {
+            self.open = true;
+        }
+    }
+
     /// Makes the next change start a new step.
     pub fn end_step(&mut self) {
         if self.ends_in_nothing() {
@@ -194,6 +233,11 @@ impl History {
             Command::ChangeClip(id, track, times) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.times() == *times)
+                    && self.song.track_of(*id) == Some(*track)
+            }
+            Command::ChangeSoundClip(id, track, times) => {
+                let clip = self.song.sound_clip(*id);
+                clip.is_some_and(|clip| clip.times == *times)
                     && self.song.track_of(*id) == Some(*track)
             }
             Command::SetMoves(id, kind, range, moves) => {
@@ -246,6 +290,7 @@ impl History {
             | Command::AddMovingNote(..)
             | Command::RemoveNote(_)
             | Command::AddClip(..)
+            | Command::AddSoundClip(..)
             | Command::RemoveClip(_)
             | Command::AddTrack(..)
             | Command::RemoveTrack(_)
@@ -322,6 +367,10 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         (Command::RemoveNote(a), Command::SetNoteMoves(b, ..)) => a == b,
         (Command::SwitchNote(a, _) | Command::RemoveNote(a), Command::SwitchNote(b, _)) => a == b,
         (Command::ChangeClip(a, ..) | Command::RemoveClip(a), Command::ChangeClip(b, ..)) => a == b,
+        (
+            Command::ChangeSoundClip(a, ..) | Command::RemoveClip(a),
+            Command::ChangeSoundClip(b, ..),
+        ) => a == b,
         (Command::SetMoves(a, x, whole, _), Command::SetMoves(b, y, part, _)) => {
             (a, x) == (b, y) && whole.start <= part.start && part.end <= whole.end
         }
@@ -460,6 +509,69 @@ mod tests {
         assert!(history.apply(Command::RemoveNote(id)).is_err());
         assert!(history.redo());
         assert_eq!(history.song().note(id), Some(note(62, 0, 1)));
+    }
+
+    #[test]
+    fn changes_made_beneath_a_step_do_not_split_it() {
+        // The tempo stands for a knob, and new notes for recorded ones.
+        let add = |history: &History, pitch| {
+            let id = history.song().new_note_id();
+            [Command::AddNote(first_clip(), id, note(pitch, 0, 1))]
+        };
+        let mut history = History::default();
+        let before = history.song().notes().count();
+        history.apply(tempo(100.0)).unwrap();
+        let turn = history.latest_step().unwrap();
+        let commands = add(&history, 60);
+        let first = history.apply_beneath(turn, None, &commands).unwrap();
+        assert!(history.is_latest(turn));
+        history.reopen(turn);
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        let commands = add(&history, 62);
+        let second = history.apply_beneath(turn, Some(first), &commands);
+        assert_eq!(second, Ok(first), "they join one another");
+        assert!(history.undo());
+        assert_eq!(history.song().tempo(), Song::default().tempo());
+        assert_eq!(history.song().notes().count(), before + 2);
+        assert!(history.undo());
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.undo());
+        assert!(history.redo() && history.redo());
+        assert_eq!(history.song().notes().count(), before + 2);
+        assert_eq!(history.song().tempo(), Tempo::new(90.0).unwrap());
+    }
+
+    #[test]
+    fn a_step_can_be_reopened_while_it_is_the_latest() {
+        let mut history = History::default();
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.reopen(step);
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        assert!(history.is_latest(step), "it is still the same one");
+        assert!(history.undo());
+        assert_eq!(history.song(), &Song::default());
+        assert!(!history.undo());
+        // Once another step follows it, it stays shut.
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.apply(tempo(90.0)).unwrap();
+        history.end_step();
+        history.reopen(step);
+        history.apply(tempo(80.0)).unwrap();
+        assert!(history.undo());
+        assert_eq!(history.song().tempo(), Tempo::new(90.0).unwrap());
+        // One that comes back to where it began is not kept.
+        let mut history = History::default();
+        history.apply(tempo(100.0)).unwrap();
+        let step = history.latest_step().unwrap();
+        history.reopen(step);
+        history.apply(tempo(120.0)).unwrap();
+        history.end_step();
+        assert!(!history.is_latest(step));
+        assert!(!history.can_undo());
     }
 
     #[test]

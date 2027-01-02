@@ -15,20 +15,20 @@ use super::{
     *,
 };
 
-const PIANO: MidiSourceId = MidiSourceId(7);
+pub(super) const PIANO: MidiSourceId = MidiSourceId(7);
 /// Real ones can be negative.
 const ORGAN: MidiSourceId = MidiSourceId(-1_000);
 const SPARE_TIME: Duration = Duration::from_secs(60);
 
 /// The studio, with a pretend MIDI input that has started.
-struct Midi {
-    t: Test,
-    input: FakeMidi,
+pub(super) struct Midi {
+    pub t: Test,
+    pub input: FakeMidi,
 }
 
 impl Midi {
     /// With no keyboard yet.
-    fn start(mut t: Test) -> Self {
+    pub(super) fn start(mut t: Test) -> Self {
         let mut input = FakeMidi::default();
         let receive = t.studio.take_midi_receiver().expect("the first time");
         input.start(receive).unwrap();
@@ -37,18 +37,18 @@ impl Midi {
     }
 
     /// With one keyboard.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut midi = Self::start(Test::new());
         midi.connect(PIANO, "Stage piano");
         midi
     }
 
-    fn connect(&mut self, id: MidiSourceId, name: &str) {
+    pub(super) fn connect(&mut self, id: MidiSourceId, name: &str) {
         self.input.report(connected(id, name));
         self.t.studio.update();
     }
 
-    fn disconnect(&mut self, id: MidiSourceId) {
+    pub(super) fn disconnect(&mut self, id: MidiSourceId) {
         self.input.report(MidiNews::Disconnected(id));
         self.t.studio.update();
     }
@@ -61,7 +61,7 @@ impl Midi {
         });
     }
 
-    fn down_on(&self, source: MidiSourceId, channel: u8, note: u8, velocity: u8) {
+    pub(super) fn down_on(&self, source: MidiSourceId, channel: u8, note: u8, velocity: u8) {
         let message = MidiMessage::NoteOn {
             channel,
             note,
@@ -70,7 +70,7 @@ impl Midi {
         self.event(source, now_nanos(), message);
     }
 
-    fn up_on(&self, source: MidiSourceId, channel: u8, note: u8) {
+    pub(super) fn up_on(&self, source: MidiSourceId, channel: u8, note: u8) {
         self.event(source, now_nanos(), MidiMessage::NoteOff { channel, note });
     }
 
@@ -82,7 +82,7 @@ impl Midi {
         self.up_on(PIANO, 0, note);
     }
 
-    fn control_on(&self, source: MidiSourceId, controller: u8, value: u8) {
+    pub(super) fn control_on(&self, source: MidiSourceId, controller: u8, value: u8) {
         let message = MidiMessage::ControlChange {
             channel: 0,
             controller,

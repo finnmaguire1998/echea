@@ -61,6 +61,13 @@ impl Test {
     }
 }
 
+/// That the sound, the loudness and the peak are said.
+fn assert_exported(status: &str, seconds: u32) {
+    let start = format!("Exported. The sound lasts {seconds} seconds. Loudness −");
+    assert!(status.starts_with(&start), "{status}");
+    assert!(status.contains(" LUFS, highest peak "), "{status}");
+}
+
 /// The files that people see, and hidden ones.
 fn files(folder: &Folder) -> Vec<String> {
     let entries = fs::read_dir(folder.join("")).unwrap();
@@ -93,7 +100,7 @@ fn a_song_is_exported_by_button_and_by_key() {
     );
     t.finish();
     t.nothing_asked();
-    assert_eq!(t.status(), "Exported. The sound lasts 2 seconds.");
+    assert_exported(t.status(), 2);
     assert_eq!(
         t.export_names(),
         song_items(
@@ -379,9 +386,25 @@ fn warnings_come_before_the_progress() {
 
 #[test]
 fn the_length_is_said_in_words() {
-    let text = |millis| exported_text(Duration::from_millis(millis));
+    let text = |millis| exported_text(Duration::from_millis(millis), None);
     assert_eq!(text(1_400), "Exported. The sound lasts 1 second.");
     assert_eq!(text(96_600), "Exported. The sound lasts 97 seconds.");
+}
+
+#[test]
+fn the_loudness_and_peak_are_said_after_the_length() {
+    let text = |loudness, peak| {
+        let level = Level { loudness, peak };
+        exported_text(Duration::from_secs(192), Some(level))
+    };
+    assert_eq!(
+        text(-14.24, -1.0),
+        "Exported. The sound lasts 192 seconds. Loudness −14.2 LUFS, highest peak −1.0 dB."
+    );
+    assert_eq!(
+        text(-0.04, 0.44),
+        "Exported. The sound lasts 192 seconds. Loudness 0.0 LUFS, highest peak +0.4 dB."
+    );
 }
 
 #[test]
@@ -397,5 +420,5 @@ fn a_typed_tempo_counts() {
     t.finish();
     assert_eq!(t.studio.song().tempo().bpm(), 250.0);
     // Two bars at 250 beats per minute, and the end. At 120, they alone last 4 seconds.
-    assert_eq!(t.status(), "Exported. The sound lasts 2 seconds.");
+    assert_exported(t.status(), 2);
 }

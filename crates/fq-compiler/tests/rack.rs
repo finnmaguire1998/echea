@@ -221,6 +221,7 @@ fn stopping_all_sound_never_uses_the_heap() {
     let tracks: Vec<_> = song.tracks().map(|(id, _)| id).collect();
     // One track has every effect, and the others wait for it.
     for kind in [
+        fq_devices::arpeggiator::ID,
         reverb::ID,
         echo::ID,
         filter::ID,
