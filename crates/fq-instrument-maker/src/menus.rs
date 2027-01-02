@@ -9,18 +9,22 @@ pub const APP: &str = "Instrument maker";
 
 /// The whole menu bar. The id of each choice is its place in [`Choice::ALL`].
 pub fn menus(screen: &Screen, full_screen: bool) -> Vec<Menu> {
-    let mut view = Vec::new();
+    let (mut file, mut edit, mut view) = (Vec::new(), Vec::new(), Vec::new());
     for (id, choice) in Choice::ALL.into_iter().enumerate() {
-        if choice == Choice::ZoomIn {
-            view.push(Item::Line);
-        }
-        view.push(Item::Choice {
+        let item = Item::Choice {
             id,
             name: choice.name().into(),
-            keys: choice.key().map(|key| MenuKeys { key, shift: false }),
+            keys: choice.key().map(|(key, shift)| MenuKeys { key, shift }),
             ticked: choice == Choice::Theme(screen.theme()),
             enabled: screen.can(choice),
-        });
+        };
+        match choice {
+            Choice::AddRecordings => file.push(item),
+            Choice::Undo | Choice::Redo => edit.push(item),
+            Choice::Remove => edit.extend([Item::Line, item]),
+            Choice::ZoomIn => view.extend([Item::Line, item]),
+            Choice::Theme(_) | Choice::ZoomOut | Choice::ZoomReset => view.push(item),
+        }
     }
     view.extend([
         Item::Line,
@@ -43,6 +47,8 @@ pub fn menus(screen: &Screen, full_screen: bool) -> Vec<Menu> {
                 Item::System(SystemItem::Quit),
             ],
         ),
+        menu("File", file),
+        menu("Edit", edit),
         menu("View", view),
         menu(
             "Window",
@@ -57,15 +63,17 @@ pub fn menus(screen: &Screen, full_screen: bool) -> Vec<Menu> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::Pretend;
 
     #[test]
-    fn the_view_menu_has_every_choice_and_ticks_the_theme() {
-        let mut screen = Screen::new(None);
+    fn the_menus_have_every_choice_and_tick_the_theme() {
+        let mut screen = Screen::new(None, Box::new(Pretend::default()));
         screen.choose(Choice::Theme(fq_ui::look::Theme::Light));
         let bar = menus(&screen, false);
         let titles: Vec<_> = bar.iter().map(|menu| menu.title.as_str()).collect();
-        assert_eq!(titles, [APP, "View", "Window"]);
-        let choices = bar[1].items.iter().filter_map(|item| match item {
+        assert_eq!(titles, [APP, "File", "Edit", "View", "Window"]);
+        let items = bar.iter().flat_map(|menu| &menu.items);
+        let choices = items.filter_map(|item| match item {
             Item::Choice { id, ticked, .. } => Some((Choice::ALL[*id], *ticked)),
             _ => None,
         });
