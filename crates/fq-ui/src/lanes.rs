@@ -66,6 +66,8 @@ pub struct Clip {
     /// By when they start.
     marks: Vec<Mark>,
     longest: i64,
+    /// A mark that began before a pass is drawn in it if at least this much of it is left.
+    carried: Option<i64>,
 }
 
 impl Clip {
@@ -76,7 +78,15 @@ impl Clip {
             times,
             marks,
             longest,
+            carried: None,
         }
+    }
+
+    /// Also draws, from the start of a pass, a note that began before it, if at least
+    /// `least` of it is left there.
+    pub fn carrying(mut self, least: i64) -> Self {
+        self.carried = Some(least.max(1));
+        self
     }
 
     pub fn times(&self) -> Times {
@@ -285,6 +295,26 @@ impl Clip {
             return;
         }
         let content = content.start..content.start + length;
+        let thick = if view.area.h < TALL { MARK } else { TALL_MARK };
+        let room = view.area.h - 2.0 * PADDING - thick;
+        let draw = |mark: Mark, ticks: Range<i64>, scene: &mut Scene| {
+            let time = view.between(ticks);
+            let y = view.area.y + PADDING + (1.0 - mark.height) * room;
+            // A little shorter than it lasts, so that repeated notes stay apart.
+            let width = (time.w - 1.0).max(1.0);
+            scene.fill(Rect::new(time.x, y, width, thick), 0.0, color);
+        };
+        if let Some(least) = self.carried {
+            let earliest = content.start.saturating_sub(self.longest);
+            let first = self.marks.partition_point(|m| m.start < earliest);
+            let last = self.marks.partition_point(|m| m.start < content.start);
+            for &mark in &self.marks[first..last] {
+                let end = mark.start.saturating_add(mark.length).min(content.end);
+                if end - content.start >= least {
+                    draw(mark, at..at + end - content.start, scene);
+                }
+            }
+        }
         let first = self.marks.partition_point(|m| m.start < content.start);
         let last = self.marks.partition_point(|m| m.start < content.end);
         let marks = &self.marks[first..last];
@@ -297,8 +327,6 @@ impl Clip {
         let seen = seen.start.saturating_sub(away)..seen.end.saturating_sub(away);
         let from = marks.partition_point(|m| m.start.saturating_add(self.longest) <= seen.start);
         let to = marks.partition_point(|m| m.start < seen.end);
-        let thick = if view.area.h < TALL { MARK } else { TALL_MARK };
-        let room = view.area.h - 2.0 * PADDING - thick;
         for mark in (from.next_multiple_of(every)..to)
             .step_by(every)
             .map(|place| marks[place])
@@ -307,11 +335,7 @@ impl Clip {
             if end <= seen.start {
                 continue;
             }
-            let time = view.between(mark.start + away..end + away);
-            let y = view.area.y + PADDING + (1.0 - mark.height) * room;
-            // A little shorter than it lasts, so that repeated notes stay apart.
-            let width = (time.w - 1.0).max(1.0);
-            scene.fill(Rect::new(time.x, y, width, thick), 0.0, color);
+            draw(mark, mark.start + away..end + away, scene);
         }
     }
 }

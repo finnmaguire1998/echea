@@ -1569,7 +1569,8 @@ fn drawn(clip: &Clip) -> lanes::Clip {
         length: note.length,
         height: (f32::from(note.pitch - low) + below) / spread,
     });
-    lanes::Clip::new(lane_times(times), marks.collect())
+    // As it is played: see `track_notes`.
+    lanes::Clip::new(lane_times(times), marks.collect()).carrying(fq_time::TICKS_PER_SIXTEENTH)
 }
 
 /// Bar numbers and the loop, along the top.
@@ -1964,10 +1965,10 @@ mod tests {
         }
     }
 
-    /// The picture on the timeline draws each note where playing and exporting, which go
-    /// through the passes of the clip, hear it start.
+    /// The picture on the timeline draws each note for as long as playing and exporting,
+    /// which take their notes from `track_notes`, hear it.
     #[test]
-    fn the_picture_starts_each_note_where_the_passes_do_for_random_clips() {
+    fn the_picture_draws_each_note_as_it_is_played_for_random_clips() {
         const POINTS: f64 = 40.0;
         let mark_color = fq_gfx::Color::hex(0x010203);
         let mut random = 0x2545_F491_4F6C_DD1D_u64;
@@ -1986,17 +1987,30 @@ mod tests {
                 loop_start: loop_start * STEP,
                 loop_length: loop_length * STEP,
             };
-            let starts: Vec<i64> = (0..loop_start + loop_length)
-                .filter(|_| below(3) == 0)
-                .map(|step| step * STEP)
-                .collect();
-            let mark = |&start| lanes::Mark {
-                start,
-                length: STEP,
-                height: 0.5,
-            };
-            let marks = starts.iter().map(mark).collect();
-            let lane = Lane::new(vec![lanes::Clip::new(lane_times(times), marks)]);
+            let mut notes = Vec::new();
+            for pitch in 60..63 {
+                let mut at = below(8);
+                while at < loop_start + loop_length {
+                    let length = 1 + below(12);
+                    let note = fq_model::Note {
+                        pitch,
+                        velocity: 100,
+                        start: at * STEP,
+                        length: length * STEP,
+                    };
+                    notes.push(note);
+                    at += length + below(6);
+                }
+            }
+            let mut song = Song::default();
+            let (track, entry) = song.tracks().next().unwrap();
+            let id = entry.clips().next().unwrap().0;
+            song.apply(fq_model::Command::RemoveClip(id)).unwrap();
+            let ids = (song.new_note_id().number()..).map(fq_model::NoteId::new);
+            let clip = fq_model::Clip::new(times).with_notes(ids.zip(notes));
+            song.apply(fq_model::Command::AddClip(track, id, Box::new(clip)))
+                .unwrap();
+            let lane = Lane::new(vec![drawn(song.clip(id).unwrap())]);
             let view = lanes::View {
                 area: Rect::new(0.0, 0.0, 4_000.0, 60.0),
                 start: 0.0,
@@ -2010,26 +2024,24 @@ mod tests {
             };
             let mut scene = Scene::default();
             lane.paint(&view, |_| look, |_| None, &mut scene);
-            let mut drawn: Vec<i64> = scene
+            let steps = |points: f32| (f64::from(points) / POINTS).round() as i64;
+            let mut shown: Vec<(i64, i64)> = scene
                 .items()
                 .filter_map(|(item, _)| match item {
+                    // A mark is a point shorter than its note.
                     fq_gfx::Primitive::Quad { rect, fill, .. } if *fill == mark_color => {
-                        Some((f64::from(rect.x) / POINTS).round() as i64)
+                        Some((steps(rect.x), steps(rect.w + 1.0)))
                     }
                     _ => None,
                 })
                 .collect();
-            let mut heard: Vec<i64> = times
-                .passes()
-                .flat_map(|pass| {
-                    let content = pass.content.clone();
-                    let notes = starts.iter().filter(move |at| content.contains(at));
-                    notes.map(move |at| (pass.at + at - pass.content.start) / STEP)
-                })
+            let mut heard: Vec<(i64, i64)> = fq_compiler::track_notes(&song, track)
+                .iter()
+                .map(|note| (note.start / STEP, note.length / STEP))
                 .collect();
-            drawn.sort_unstable();
+            shown.sort_unstable();
             heard.sort_unstable();
-            assert_eq!(drawn, heard, "round {round}: {times:?} {starts:?}");
+            assert_eq!(shown, heard, "round {round}: {times:?}");
         }
     }
 }

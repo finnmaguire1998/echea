@@ -3518,6 +3518,16 @@ mod tests {
     }
 
     #[test]
+    fn several_clips_play_from_the_first_start_to_the_last_end() {
+        let (song, bass, melody) = arranged(120.0, None);
+        let chosen = Once::Clips(vec![clip(&song, melody), clip(&song, bass)]);
+        let mut times = [bass, melody].map(|id| song.clip(clip(&song, id)).unwrap().times());
+        times.sort_by_key(|times| times.start);
+        let end = times.iter().map(ClipTimes::end).max().unwrap();
+        assert_eq!(chosen.range(&song), Some(times[0].start..end));
+    }
+
+    #[test]
     fn playing_once_follows_the_end_of_the_part_and_leaves_the_loop_alone() {
         let (mut song, bass, melody) = arranged(120.0, Some(bar_start(1)..bar_start(3)));
         let id = clip(&song, melody);

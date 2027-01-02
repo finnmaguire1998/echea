@@ -80,3 +80,14 @@ fn space_stops_it() {
     t.key(Key::Space);
     assert!(!t.studio.is_playing());
 }
+
+#[test]
+fn it_is_refused_while_recording() {
+    let mut t = Test::with_keys();
+    t.shortcut('r');
+    assert!(t.is_recording());
+    let why = t.studio.refusal(ActionId::PlayOnce);
+    assert_eq!(why, Some("Stop recording first."));
+    play_once(&mut t);
+    assert!(t.is_recording());
+}

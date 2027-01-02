@@ -250,3 +250,47 @@ fn option_shift_drag_slides_the_notes_earlier_in_a_clip_at_the_start_of_the_song
     // Half a bar earlier, so the clip begins half a bar into its notes.
     assert_eq!(now.offset, bar_start(1) / 2);
 }
+
+/// Drags the flag a bar later, and chooses the first bar along the numbers.
+fn drag_the_flag_and_choose_a_bar(t: &mut Test) {
+    let from = ruler(t, 0, false, 3.0);
+    let to = ruler(t, bar_start(1), false, 3.0);
+    drag(t, from, to);
+    assert_eq!(times(t).offset, bar_start(1));
+    let from = ruler(t, 0, true, 2.0);
+    let to = ruler(t, bar_start(1), true, -2.0);
+    drag(t, from, to);
+}
+
+fn add_space(t: &mut Test) {
+    let action = ActionId::Part(PartEdit::Time(TimeEdit::Insert));
+    t.studio.run(action, false, &mut t.text);
+    t.studio.refresh();
+}
+
+#[test]
+fn the_ruler_works_above_the_drum_steps() {
+    let mut t = Test::with_steps();
+    let old = times(&t);
+    drag_the_flag_and_choose_a_bar(&mut t);
+    add_space(&mut t);
+    assert_eq!(times(&t).loop_length, old.loop_length + bar_start(1));
+}
+
+#[test]
+fn the_ruler_works_in_the_smallest_window() {
+    let mut t = two_notes();
+    t.resize((640.0, 420.0));
+    let roll = t.studio.tree.rect(t.studio.ids.roll);
+    assert!(roll.x >= 0.0 && roll.x + roll.w <= 640.0);
+    assert!(roll.y >= 0.0 && roll.y + roll.h <= 420.0);
+    // The flag, and the end of the first bar, are in sight.
+    for tick in [0, bar_start(1)] {
+        let point = ruler(&t, tick, false, 3.0);
+        assert!(roll.contains(point), "{point:?} {roll:?}");
+    }
+    let old = times(&t);
+    drag_the_flag_and_choose_a_bar(&mut t);
+    add_space(&mut t);
+    assert_eq!(times(&t).loop_length, old.loop_length + bar_start(1));
+}

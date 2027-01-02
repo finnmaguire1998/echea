@@ -229,11 +229,23 @@ pub fn edit_time(song: &Song, id: ClipId, edit: TimeEdit, range: Range<i64>) -> 
         .filter(|from| *from > times.start)
         .min();
     let mut stopped_short = false;
-    if let Some(next) = next
-        && new_times.end() > next
-    {
-        new_times.length = next - new_times.start;
-        stopped_short = true;
+    if let Some(next) = next {
+        // Straight before the next clip, what did not fit may be out of sight past the end.
+        // Taking time out uses that up first, and a clip that repeats goes on filling its
+        // place.
+        if edit == TimeEdit::Remove && times.end() == next {
+            let content = new_times.content_end() - new_times.offset;
+            let repeats = times.length > times.content_end() - times.offset;
+            new_times.length = if repeats {
+                times.length
+            } else {
+                times.length.min(content)
+            };
+        }
+        if new_times.end() > next {
+            new_times.length = next - new_times.start;
+            stopped_short = true;
+        }
     }
     let mut number = song.new_note_id().number();
     let mut after = content_after(clip, edit, &range, || {
@@ -428,6 +440,33 @@ mod tests {
         );
     }
 
+    /// Puts a clip on the first track, `gap` steps after the end of this one.
+    fn follow(song: &mut Song, id: ClipId, gap: i64) {
+        let (track, _) = first(song);
+        let start = song.clip(id).unwrap().times().end() + gap * STEP;
+        let next = song.new_clip_id();
+        let clip = Clip::new(ClipTimes::new(start, bar_start(1)));
+        song.apply(Command::AddClip(track, next, Box::new(clip)))
+            .unwrap();
+    }
+
+    #[test]
+    fn taking_out_what_did_not_fit_leaves_the_part_as_long_as_it_was() {
+        // Played once, and repeating, each with the next clip straight after.
+        for length in [bar_start(2), bar_start(6)] {
+            let times = ClipTimes {
+                length,
+                ..ClipTimes::new(0, bar_start(2))
+            };
+            let (mut song, id) = song_with(times, &[note(60, 0, 4), note(62, 20, 4)], &[]);
+            follow(&mut song, id, 0);
+            let before = song.clip(id).unwrap().clone();
+            assert!(apply(&mut song, id, TimeEdit::Insert, 16..20).stopped_short);
+            apply(&mut song, id, TimeEdit::Remove, 16..20);
+            assert_eq!(song.clip(id), Some(&before));
+        }
+    }
+
     #[test]
     fn adding_a_stretch_and_taking_it_out_gives_back_the_same_part() {
         let mut below = random_numbers(0x2545_F491_4F6C_DD1D);
@@ -457,6 +496,25 @@ mod tests {
                 at += 1 + up_to(8);
             }
             let (mut song, id) = song_with(times, &held, &moved);
+            // Often with a clip close after it: at any distance if the clip plays its notes
+            // just once, straight after if it ends before they do. Otherwise far off. Where
+            // only some of the new time fits, what the clip was before cannot be told.
+            let all = times.content_end() - times.offset;
+            if round % 2 == 0 {
+                let gap = match times.length.cmp(&all) {
+                    std::cmp::Ordering::Less => 0,
+                    std::cmp::Ordering::Equal => up_to(24),
+                    std::cmp::Ordering::Greater => 100,
+                };
+                follow(&mut song, id, gap);
+            } else if round % 10 == 1 {
+                // The plain case, which random times seldom give.
+                let mut plain = song.clip(id).unwrap().times();
+                plain.length = all;
+                let (track, _) = first(&song);
+                song.apply(Command::ChangeClip(id, track, plain)).unwrap();
+                follow(&mut song, id, up_to(24));
+            }
             let before = song.clip(id).unwrap().clone();
             let start = up_to(loop_start + loop_length + 1);
             let end = start + 1 + up_to(20);

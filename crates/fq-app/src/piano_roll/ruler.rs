@@ -42,6 +42,17 @@ pub(super) struct RulerDrag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PointedTime;
 
+/// The content before and after all that a clip ever plays, of content this long.
+fn never_played(times: ClipTimes, length: i64) -> [Range<i64>; 2] {
+    let end = times.content_end();
+    // One that ends before its content does never gets further.
+    let reached = end.min(times.offset.saturating_add(times.length));
+    [
+        0..times.offset.min(times.loop_start),
+        reached..length.max(end),
+    ]
+}
+
 impl PianoRoll {
     /// The stretch of time that is chosen along the bar numbers.
     pub fn chosen_time(&self) -> Option<Range<i64>> {
@@ -233,9 +244,7 @@ impl PianoRoll {
         };
         let grid = self.grid(roll);
         scene.push_clip(Rect::new(grid.x, roll.y, grid.w, grid.y + grid.h - roll.y));
-        let never = times.offset.min(times.loop_start);
-        let after = times.content_end()..self.length.max(times.content_end());
-        for dim in [0..never, after] {
+        for dim in never_played(times, self.length) {
             if dim.start < dim.end {
                 let [a, b] = [dim.start, dim.end].map(|tick| self.x(grid, tick));
                 let area = Rect::new(a, grid.y, b - a, grid.h);
@@ -273,5 +282,26 @@ impl PianoRoll {
         let pennant = Rect::new(flag, top, FLAG, LINE_HEIGHT + 1.0);
         scene.fill(pennant, 1.0, theme.text());
         scene.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_clip_never_reaches_is_dimmed() {
+        let times = |offset, length| ClipTimes {
+            offset,
+            length,
+            ..ClipTimes::new(0, 200)
+        };
+        // All of it plays, once or over and over.
+        assert_eq!(never_played(times(0, 200), 200), [0..0, 200..200]);
+        assert_eq!(never_played(times(0, 900), 200), [0..0, 200..200]);
+        // It ends halfway through its notes.
+        assert_eq!(never_played(times(0, 100), 200), [0..0, 100..200]);
+        // There are notes past what repeats.
+        assert_eq!(never_played(times(0, 900), 300), [0..0, 200..300]);
     }
 }
