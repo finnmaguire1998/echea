@@ -158,7 +158,7 @@ impl Mixer {
             all: tree.add(area, all_button(false)),
             search: tree.add(
                 area,
-                TextField::new("Search effects", "Effect, track or setting"),
+                TextField::new("Search effects", "Search effects, tracks and settings").bare(),
             ),
             by_kind: tree.add(area, kind_button(false)),
             list: tree.add(area, EffectsList::default()),
