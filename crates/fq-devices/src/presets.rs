@@ -654,6 +654,7 @@ pub const PRESETS: &[Preset] = &[
             (FILTER_SUSTAIN, 22.0),
             (VOLUME_ATTACK, 3.0),
             (VOLUME_RELEASE, 110.0),
+            (OUTPUT_LEVEL, 5.5),
         ],
     },
     Preset {
@@ -1543,6 +1544,7 @@ pub const PRESETS: &[Preset] = &[
             (VOLUME_DECAY, 500.0),
             (VOLUME_SUSTAIN, 0.0),
             (VOLUME_RELEASE, 300.0),
+            (OUTPUT_LEVEL, 4.5),
         ],
     },
     Preset {
@@ -3372,6 +3374,7 @@ pub const PRESETS: &[Preset] = &[
             (VOLUME_ATTACK, 300.0),
             (VOLUME_SUSTAIN, 100.0),
             (VOLUME_RELEASE, 400.0),
+            (OUTPUT_LEVEL, 4.5),
         ],
     },
     Preset {

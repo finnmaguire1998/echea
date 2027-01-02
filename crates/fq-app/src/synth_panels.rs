@@ -640,7 +640,10 @@ mod tests {
                 _ => Off,
             };
             let filter = when(preset.name != "Plain waves");
-            let expected = [when(heard.vibrato > 0.0), filter, when(spreads), slide];
+            // Some move in other ways than vibrato.
+            let moves = [PULSE_SWEEP, SWOOP, VIBRATO_AFTER].map(|id| !is_default(&sound, id));
+            let movement = when(heard.vibrato > 0.0 || moves.contains(&true));
+            let expected = [movement, filter, when(spreads), slide];
             assert_eq!(states(&sound), expected, "{}", preset.name);
         }
     }

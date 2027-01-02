@@ -375,11 +375,9 @@ mod tests {
             set(&mut song, id, 1.0);
             values.push((ParameterId(id), 1.0));
         }
-        let expected = play(
-            &melody(),
-            fq_devices::synth::Synth::with_values(&values),
-            64,
-        );
+        // The same song for both. With this many controls, they do not all fit at once, so a
+        // sample is rendered before it starts, and the sound begins one sample later.
+        let expected = play(&song, fq_devices::synth::Synth::with_values(&values), 64);
         assert!(play(&song, new(), 64) == expected);
     }
 
