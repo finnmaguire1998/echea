@@ -57,8 +57,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn edit_loop(&mut self, edit: LoopEdit) {
         // Where the song is, unless it is still counting in. While stopped, the cursor.
         let playing = self
-            .sound
-            .position()
+            .playing_at()
             .filter(|_| self.sound.count_left().is_none());
         let timeline = self.tracks.list.timeline();
         let place = playing.unwrap_or_else(|| timeline.cursor());

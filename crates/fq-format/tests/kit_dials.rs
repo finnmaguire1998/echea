@@ -118,3 +118,18 @@ fn dials_of_a_track_that_has_no_pads_any_more_are_not_saved() {
     assert!(!text.contains("\"kit\""), "{text}");
     assert!(text.contains("\"scenes\": []"), "{text}");
 }
+
+#[test]
+fn a_song_with_locks_and_turned_dials_opens_without_a_word() {
+    let (mut song, track) = turned();
+    song.apply(Command::LockTrack(track, true)).unwrap();
+    let text = text_of(&song);
+    let squeezed = text.split_whitespace().collect::<String>();
+    assert!(
+        squeezed.contains(r#""scenes":["locks","kit-dials"]"#),
+        "{text}"
+    );
+    let opened = open_text(&text).unwrap();
+    assert_eq!(opened.problems, [""; 0]);
+    assert_eq!(opened.song, song);
+}

@@ -163,7 +163,7 @@ impl<O: Output> Studio<O> {
             .map(|(id, _)| *id)
             .filter(|id| self.is_heard(*id))
             .collect();
-        let position = self.sound.position();
+        let position = self.playing_at();
         let moved = self.tracks.list.timeline().follow_loudness(
             self.history.song(),
             &louder,

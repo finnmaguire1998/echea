@@ -1,11 +1,9 @@
 //! Turns MIDI into live notes, and follows which MIDI keyboards are connected. The other
 //! apps do the same, so the code is in `fq-shell`.
 
-pub use fq_shell::midi::*;
-
 use std::sync::{
     Arc,
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicU8, AtomicU32, Ordering},
 };
 
 use fq_engine::{
@@ -13,26 +11,122 @@ use fq_engine::{
     player::{LiveAction, LiveNote},
     spsc::Producer,
 };
-use fq_platform::{clock, midi::MidiFn};
+use fq_model::{Play, Player};
+use fq_platform::{
+    clock,
+    midi::{MidiEvent, MidiFn, MidiMessage},
+};
 
 use crate::{
     knobs::{self, Turned},
     touch::Touch,
 };
 
-/// What to give to `MidiInput::start`. It is real-time safe. Notes go to the engine with the
-/// loudness that `touch` gives them, which is a place in [`Touch::ALL`]. Knobs go to `turns`.
+pub use fq_shell::midi::*;
+
+/// What the window and the thread that listens to keyboards tell each other.
+#[derive(Debug, Default)]
+pub struct Shared {
+    /// How keys play now. See [`Play::pack`].
+    pub plays: AtomicU32,
+    /// One more than the place in the key's scale of the last chord that a keyboard played,
+    /// until the window has taken it. 0 if there is none.
+    pub chord: AtomicU32,
+}
+
+/// The most notes that can be held at once and still be remembered.
+const MOST_HELD: usize = 256;
+
+/// Turns what a keyboard plays into live notes, as the song's key and the choices for
+/// playing in it say. It remembers what each held key started, so that letting go ends
+/// that, even after the choices have changed. It does not allocate once made.
+pub struct Translator {
+    shared: Arc<Shared>,
+    player: Player,
+    /// The first key and the number of voices of each note that is held, on any keyboard.
+    /// A place with no voices is free.
+    held: Box<[(u64, u8); MOST_HELD]>,
+}
+
+impl Translator {
+    pub fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            player: Player::default(),
+            held: Box::new([(0, 0); MOST_HELD]),
+        }
+    }
+
+    /// Passes on each live note that a message stands for. Real-time safe.
+    pub fn translate(&mut self, event: MidiEvent, mut send: impl FnMut(LiveNote)) {
+        let Some(note) = live_note(event) else {
+            return;
+        };
+        let (channel, pressed) = match event.message {
+            MidiMessage::NoteOn { channel, note, .. } | MidiMessage::NoteOff { channel, note } => {
+                (channel & 0x0F, note & 0x7F)
+            }
+            _ => return send(note),
+        };
+        let key = |voice| voice_key(event.source, channel, pressed, voice);
+        let first = key(0).0;
+        let held = self.held.iter_mut();
+        let mut place = held.filter(|(of, voices)| *of == first && *voices > 0);
+        let place = place.next();
+        let start = matches!(note.action, LiveAction::Start { .. });
+        // A key that is pressed again without coming up lets go first.
+        if let Some((_, voices)) = place {
+            for voice in 0..std::mem::take(voices) {
+                send(LiveNote {
+                    key: key(voice),
+                    action: LiveAction::End,
+                    ..note
+                });
+            }
+        } else if !start {
+            // It may be a note that there was no room to remember.
+            return send(note);
+        }
+        let LiveAction::Start { velocity, .. } = note.action else {
+            return;
+        };
+        let play = Play::unpack(self.shared.plays.load(Ordering::Relaxed));
+        let voicing = self.player.press(play, pressed);
+        if let Some((_, degree)) = play.and_then(|play| play.chord(pressed)) {
+            let last = degree as u32 + 1;
+            self.shared.chord.store(last, Ordering::Relaxed);
+        }
+        let Some(free) = self.held.iter_mut().find(|(_, voices)| *voices == 0) else {
+            return send(note);
+        };
+        free.0 = first;
+        for (voice, &pitch) in (0..).zip(voicing.pitches()) {
+            send(LiveNote {
+                key: key(voice),
+                action: LiveAction::Start { pitch, velocity },
+                ..note
+            });
+            free.1 = voice + 1;
+        }
+    }
+}
+
+/// What to give to `MidiInput::start`. It is real-time safe. Notes are played as `shared`
+/// says, and go to the engine with the loudness that `touch` gives them, which is a place in
+/// [`Touch::ALL`]. Knobs go to `turns`.
 pub fn receiver(
     mut sender: LiveSender,
+    shared: Arc<Shared>,
     touch: Arc<AtomicU8>,
     mut turns: Producer<Turned>,
 ) -> MidiFn {
+    let mut translator = Translator::new(shared);
     Box::new(move |event| {
         if let Some(turned) = knobs::turned(event) {
             // If there is no room, the window is far behind, and a later turn will tell it.
             let _ = turns.push(turned);
         }
-        if let Some(mut note) = live_note(event) {
+        translator.translate(event, |mut note| {
             if let LiveAction::Start { velocity, .. } = &mut note.action {
                 let touch = Touch::ALL.get(usize::from(touch.load(Ordering::Relaxed)));
                 *velocity = touch.copied().unwrap_or_default().velocity(*velocity);
@@ -42,7 +136,7 @@ pub fn receiver(
                 time_nanos: clock::recent(note.time_nanos),
                 ..note
             });
-        }
+        });
     })
 }
 
@@ -83,7 +177,7 @@ mod tests {
                 assert!(keys.insert(key));
             }
         }
-        let expected = 1 << 63 | 0xFFFF_FFFE << 11 | 2 << 7 | 5;
+        let expected = 1 << 63 | 0xFFFF_FFFE << 14 | 2 << 10 | 5 << 3;
         assert_eq!(live_key(MidiSourceId(-2), 2, 5), LiveKey(expected));
         assert!(!MIDI_KEYS.contains(&0) && !MIDI_KEYS.contains(&((1 << 63) - 1)));
     }
@@ -92,7 +186,8 @@ mod tests {
     fn the_keys_of_a_keyboard_are_its_own() {
         for source in SOURCES {
             let keys = keys_of(MidiSourceId(source));
-            assert_eq!(keys.end() - keys.start() + 1, 2_048);
+            // Room for the voices of a chord on each note.
+            assert_eq!(keys.end() - keys.start() + 1, 16_384);
             for (channel, note) in (0..16).flat_map(|c| (0..128).map(move |n| (c, n))) {
                 let own = live_key(MidiSourceId(source), channel, note).0;
                 assert!(keys.contains(&own));
@@ -204,7 +299,7 @@ mod tests {
         // Every curve, and knobs that fill their queue.
         let touch = Arc::new(AtomicU8::new(0));
         let (turns, mut turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Arc::clone(&touch), turns);
+        let mut receive = receiver(sender, Default::default(), Arc::clone(&touch), turns);
         let now = clock::now_nanos();
         let calls = heap_calls(|| {
             // More than fit, with every kind of message and time.
@@ -258,7 +353,7 @@ mod tests {
 
         let (sender, _keeper) = live_queue();
         let (turns, _turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Arc::default(), turns);
+        let mut receive = receiver(sender, Arc::default(), Arc::default(), turns);
         let (tell, times) = channel();
         let mut input = SystemMidi::new();
         let started = input.start(Box::new(move |event| {
